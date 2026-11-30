@@ -154,10 +154,11 @@ def test_tracing_logfire_enable_writes_env_and_gh_secret(
             "logfire",
             "enable",
             "--token",
-            "lf-test-token",
+            "-",
             "--project",
             "mergecraft-dev",
         ],
+        input="lf-test-token\n",
     )
 
     assert result.exit_code == 0, result.stdout + result.stderr
@@ -252,10 +253,11 @@ def test_tracing_logfire_enable_rejects_401(tmp_path: Path, monkeypatch: MonkeyP
             "logfire",
             "enable",
             "--token",
-            "bad-token",
+            "-",
             "--project",
             "mergecraft-dev",
         ],
+        input="bad-token\n",
     )
 
     assert result.exit_code != 0
@@ -285,10 +287,11 @@ def test_tracing_logfire_enable_rejects_302(tmp_path: Path, monkeypatch: MonkeyP
             "logfire",
             "enable",
             "--token",
-            "stale-token",
+            "-",
             "--project",
             "mergecraft-dev",
         ],
+        input="stale-token\n",
     )
 
     assert result.exit_code != 0
@@ -325,12 +328,13 @@ def test_tracing_logfire_enable_scope_local_only_writes_env(
             "logfire",
             "enable",
             "--token",
-            "lf-test-token",
+            "-",
             "--project",
             "mergecraft-dev",
             "--scope",
             "local",
         ],
+        input="lf-test-token\n",
     )
 
     assert result.exit_code == 0, result.stdout + result.stderr
@@ -411,8 +415,9 @@ def test_tracing_logfire_enable_flag_overrides_env_token(
             "logfire",
             "enable",
             "--token",
-            "pylf_v2_eu_NEW-token",
+            "-",
         ],
+        input="pylf_v2_eu_NEW-token\n",
     )
 
     assert result.exit_code == 0, result.stdout + result.stderr
@@ -620,12 +625,13 @@ def test_logfire_enable_sets_master_switch(tmp_path: Path, monkeypatch: MonkeyPa
             "logfire",
             "enable",
             "--token",
-            "pylf_test_xxx",
+            "-",
             "--project",
             "mergecraft-dev",
             "--scope",
             "local",
         ],
+        input="pylf_test_xxx\n",
     )
 
     assert result.exit_code == 0, result.stdout + result.stderr

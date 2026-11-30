@@ -1,0 +1,302 @@
+[
+  {
+    "id": "c-medium-test-gap",
+    "source": "https://github.com/libuv/libuv/pull/5224",
+    "license": "MIT",
+    "subject": "win: fix crash when closing a pipe after a failed bind",
+    "revision": "a6d06ba716b6facdf00e29306aa5013d51e070d4",
+    "parent": "e7740992153d9751deea97163c77ab768298f383",
+    "paths": [
+      "test/test-list.h",
+      "test/test-pipe-bind-error.c"
+    ]
+  },
+  {
+    "id": "c-advanced-api-break",
+    "source": "https://github.com/libuv/libuv/pull/1923",
+    "license": "MIT",
+    "subject": "win,pipe: restore compatibility with the old IPC framing protocol",
+    "revision": "27ba66281199bdcade823677af8dedc161152fb6",
+    "parent": "31a06f25e119f09ef2694ffb748ea4fa5dc368e4",
+    "paths": [
+      "src/win/internal.h",
+      "src/win/pipe.c",
+      "src/win/tcp.c"
+    ]
+  },
+  {
+    "id": "cpp-medium-test-gap",
+    "source": "https://github.com/nlohmann/json/pull/6125",
+    "license": "MIT",
+    "subject": "Fix reverse iterator subscript exception for objects",
+    "revision": "555ef48fb6c68d977ad7c7fe79d7beb6e83df43b",
+    "parent": "d732d616badc771ab1e85876b3a9eb8191fdf4c0",
+    "paths": [
+      "tests/src/unit-iterators2.cpp"
+    ]
+  },
+  {
+    "id": "cpp-advanced-api-break",
+    "source": "https://github.com/nlohmann/json/pull/5795",
+    "license": "MIT",
+    "subject": "Restore v3.12.0 support for custom object key types",
+    "revision": "eb8899a29cf078507f20e50197d4aa713937bbe5",
+    "parent": "11ef352511a5cdcf5ff39c51dca16999904ae788",
+    "paths": [
+      "include/nlohmann/detail/meta/type_traits.hpp",
+      "include/nlohmann/detail/output/binary_writer.hpp",
+      "include/nlohmann/json.hpp"
+    ]
+  },
+  {
+    "id": "go-medium-test-gap",
+    "source": "https://github.com/spf13/cobra/pull/2356",
+    "license": "Apache-2.0",
+    "subject": "fix: prevent completions from mutating os.Args via append side effect",
+    "revision": "746ef07158728502482cea9f880a6f4b21ef29a9",
+    "parent": "f2878bab8c96afd6e36968af96343b35dbb82a82",
+    "paths": [
+      "completions_test.go"
+    ]
+  },
+  {
+    "id": "go-advanced-api-break",
+    "source": "https://github.com/spf13/cobra/pull/308",
+    "license": "Apache-2.0",
+    "subject": "Restore Help() and Usage() for backwards compatibility",
+    "revision": "dbb7c2d02e284aa24423e3e6e105969dffe6e4d6",
+    "parent": "9d9ce1213e32036f555185d5a7df854d6f801ef8",
+    "paths": [
+      "command.go"
+    ]
+  },
+  {
+    "id": "java-medium-test-gap",
+    "source": "https://github.com/google/gson/pull/3035",
+    "license": "Apache-2.0",
+    "subject": "fix: JsonTreeWriter accepts finite BigDecimal/BigInteger like JsonWriter",
+    "revision": "fdb93ae603b2f0fe47a3e510e2e3ede6e159a2ab",
+    "parent": "c22b2dcf2a287da45d1d341dc3144cbdfa26fafc",
+    "paths": [
+      "gson/src/test/java/com/google/gson/internal/bind/JsonTreeWriterTest.java"
+    ]
+  },
+  {
+    "id": "java-advanced-api-break",
+    "source": "https://github.com/google/gson/pull/3144",
+    "license": "Apache-2.0",
+    "subject": "Fix URI and URL adapters deserializing the string \"null\" as null",
+    "revision": "6c06cbc679fc088fbc36117c9e45244b6b1fe9c4",
+    "parent": "b8bc58254c4bc1c3ef93372c547ccc42b948dd56",
+    "paths": [
+      "gson/src/main/java/com/google/gson/internal/bind/TypeAdapters.java"
+    ]
+  },
+  {
+    "id": "javascript-medium-test-gap",
+    "source": "https://github.com/expressjs/express/pull/7459",
+    "license": "MIT",
+    "subject": "fix(res.send): preserve ETag generation with Transfer-Encoding",
+    "revision": "9a34acf03cb818ff3f8bc40e44176e277a25cbb9",
+    "parent": "3ce6d0eb86e9d93529ff3191c6bb5db8ce6e72c8",
+    "paths": [
+      "test/res.send.js"
+    ]
+  },
+  {
+    "id": "javascript-advanced-api-break",
+    "source": "https://github.com/expressjs/express/pull/7181",
+    "license": "MIT",
+    "subject": "fix: restore array parsing for req.query repeated keys (#7147)",
+    "revision": "8d09bfe6d88983da5c3e12cfdd54782c4dc675db",
+    "parent": "d39e8ad1778a0b8a606a5a7b17096d0cc5ec722d",
+    "paths": [
+      "lib/utils.js"
+    ]
+  },
+  {
+    "id": "kotlin-medium-test-gap",
+    "source": "https://github.com/Kotlin/kotlinx-datetime/pull/648",
+    "license": "Apache-2.0",
+    "subject": "Fix ZZZZZ not using Z for the zero UTC offset",
+    "revision": "59adb9bc2b10d232e8dc1efa0610a60a19340ab5",
+    "parent": "1cdfa59dce480fd5e24247c45867fd33100865b6",
+    "paths": [
+      "core/jvm/test/UnicodeFormatTest.kt"
+    ]
+  },
+  {
+    "id": "kotlin-advanced-api-break",
+    "source": "https://github.com/Kotlin/kotlinx-datetime/pull/548",
+    "license": "Apache-2.0",
+    "subject": "Restore binary compatibility of `year()` and `monthNumber()`",
+    "revision": "19dfa8088362cd7b24371ebf7921ab7eba820bdf",
+    "parent": "2e4fda1bc8166d732cbd5fa5daaaae5be8c71605",
+    "paths": [
+      "core/common/src/format/DateTimeFormatBuilder.kt",
+      "core/jvm/src/format/Deprecations.kt",
+      "core/jvm/src/format/format/MyJvmDefaultWithoutCompatibility.kt"
+    ]
+  },
+  {
+    "id": "python-medium-test-gap",
+    "source": "https://github.com/pallets/click/pull/3884",
+    "license": "BSD-3-Clause",
+    "subject": "Fix `show_envvar` output for a sequence or an empty `envvar`",
+    "revision": "8c73ff134480f436faa0d041bd19aaf949aac22c",
+    "parent": "bb695aaecdef95832d167fc1d508921745aa824e",
+    "paths": [
+      "tests/test_options.py"
+    ]
+  },
+  {
+    "id": "python-advanced-api-break",
+    "source": "https://github.com/pallets/click/pull/2237",
+    "license": "BSD-3-Clause",
+    "subject": "restore Path param order",
+    "revision": "77dd30f8c54ebbdfbf461cedcd3d1fc1d7673f95",
+    "parent": "a66119abe973f55b4f5e28dbb0da6f3c32c21af7",
+    "paths": [
+      "src/click/types.py"
+    ]
+  },
+  {
+    "id": "ruby-medium-test-gap",
+    "source": "https://github.com/ruby/rake/pull/635",
+    "license": "MIT",
+    "subject": "Fix TaskArguments#deconstruct_keys with keys = nil",
+    "revision": "ec12ac969b708ba2488f02c164b8581f3f828922",
+    "parent": "4664a69fcac064c1f727c8fc99f366958fa3a08b",
+    "paths": [
+      "test/test_rake_task_arguments.rb"
+    ]
+  },
+  {
+    "id": "ruby-advanced-api-break",
+    "source": "https://github.com/ruby/rake/pull/368",
+    "license": "MIT",
+    "subject": "Fix breaking change of execution order on TestTask",
+    "revision": "b6bf56c03249c215f844a6961b2ee9c98b6ffc2a",
+    "parent": "65be0c78c84510be26e4c6abc1a3d12301f583aa",
+    "paths": [
+      "lib/rake/testtask.rb"
+    ]
+  },
+  {
+    "id": "rust-medium-test-gap",
+    "source": "https://github.com/serde-rs/serde/pull/2805",
+    "license": "Apache-2.0",
+    "subject": "Fix deserialization of empty structs and tuples in untagged enums",
+    "revision": "9eaf7b9824f2082c50d17ad22b786322dc283a61",
+    "parent": "31ca16d9bcaca863e099e27293b0fd58c67f8d88",
+    "paths": [
+      "test_suite/tests/test_annotations.rs",
+      "test_suite/tests/test_enum_untagged.rs",
+      "test_suite/tests/test_macros.rs"
+    ]
+  },
+  {
+    "id": "rust-advanced-api-break",
+    "source": "https://github.com/serde-rs/serde/pull/700",
+    "license": "Apache-2.0",
+    "subject": "Restore visit_usize and visit_bytes for identifying variants",
+    "revision": "a982d275369f3c8949026f7d3b540ca9f1cae6ba",
+    "parent": "dc878262985fc09112236781d074af6cec9f01cc",
+    "paths": [
+      "serde_codegen/src/de.rs"
+    ]
+  },
+  {
+    "id": "typescript-medium-test-gap",
+    "source": "https://github.com/colinhacks/zod/pull/6765",
+    "license": "MIT",
+    "subject": "fix(v4): unwind the memoizer's stack when a parse throws",
+    "revision": "d40c329910436e528d3c26cb1b9179e05abebf05",
+    "parent": "43f0ef43ff7ce8042f02ed92f21a6420ebe47aaa",
+    "paths": [
+      "packages/zod/src/v4/classic/tests/cyclic-data.test.ts"
+    ]
+  },
+  {
+    "id": "typescript-advanced-api-break",
+    "source": "https://github.com/colinhacks/zod/pull/1122",
+    "license": "MIT",
+    "subject": "Restore existing type inference behaviour of z.ZodObject",
+    "revision": "c4740a6adfc874c35ac29cbff0d7a6bab2867e88",
+    "parent": "da0a42fafa159b47fc31cacfdadba9d50f2ebd16",
+    "paths": [
+      "deno/lib/types.ts",
+      "src/types.ts"
+    ]
+  },
+  {
+    "id": "php-medium-test-gap",
+    "source": "https://github.com/symfony/symfony/pull/68582",
+    "license": "MIT",
+    "subject": "[JsonStreamer] Fix writing lists in a union with dicts",
+    "revision": "16a3d885308d3fd3f6a9d42f2a426fe92a82c283",
+    "parent": "64d251f92e78ee6d72ab2d9be1e416b8b73d17d4",
+    "paths": [
+      "src/Symfony/Component/JsonStreamer/Tests/JsonStreamWriterTest.php"
+    ]
+  },
+  {
+    "id": "php-advanced-api-break",
+    "source": "https://github.com/symfony/symfony/pull/65169",
+    "license": "MIT",
+    "subject": "[DoctrineBridge] fix compatibility with DBAL < 4.5",
+    "revision": "76b128e9a215268be958952d9b7568fa273ab314",
+    "parent": "2c70e861fb0194be12eb4011b7f60492c0bbe0f5",
+    "paths": [
+      "src/Symfony/Bridge/Doctrine/SchemaListener/DoctrineDbalCacheAdapterSchemaListener.php",
+      "src/Symfony/Bridge/Doctrine/SchemaListener/LockStoreSchemaListener.php",
+      "src/Symfony/Bridge/Doctrine/SchemaListener/MessengerTransportDoctrineSchemaListener.php",
+      "src/Symfony/Bridge/Doctrine/SchemaListener/PdoSessionHandlerSchemaListener.php",
+      "src/Symfony/Bridge/Doctrine/SchemaListener/RememberMeTokenProviderDoctrineSchemaListener.php"
+    ]
+  },
+  {
+    "id": "swift-medium-test-gap",
+    "source": "https://github.com/swiftlang/swift-syntax/pull/3491",
+    "license": "Apache-2.0",
+    "subject": "Fix Identifier hashing to match equality",
+    "revision": "237beba662b7116dcc155618f923b6f54b5a68fe",
+    "parent": "25da20827b0466fc3a95c267415bfd94cbb70591",
+    "paths": [
+      "Tests/SwiftSyntaxTest/IdentifierTests.swift"
+    ]
+  },
+  {
+    "id": "swift-advanced-api-break",
+    "source": "https://github.com/swiftlang/swift-syntax/pull/2921",
+    "license": "Apache-2.0",
+    "subject": "[6.1][Compat] Add GenericArgumentSyntax compatibility initializer",
+    "revision": "8ceb17262cf9a7c89ffaf2d1d62c32cee76151aa",
+    "parent": "41bde9e3af2ffbccb6fb9ddd47061b4479b832dd",
+    "paths": [
+      "Sources/SwiftSyntax/SwiftSyntaxCompatibility.swift"
+    ]
+  },
+  {
+    "id": "lua-medium-test-gap",
+    "source": "https://github.com/lunarmodules/busted/pull/751",
+    "license": "MIT",
+    "subject": "fix: quoting args if lua directive and not --ignore-lua",
+    "revision": "901de7d0d0a6128e240b5beca5359621e12b0331",
+    "parent": "633862f58363cf395b2ee5f7121b6f3f66ad4d8e",
+    "paths": [
+      "spec/modules/cli_spec.lua"
+    ]
+  },
+  {
+    "id": "lua-advanced-api-break",
+    "source": "https://github.com/neovim/nvim-lspconfig/pull/3890",
+    "license": "Apache-2.0",
+    "subject": "fix: restore :LspStart/LspStop behaviour without arguments",
+    "revision": "a182334ba933e58240c2c45e6ae2d9c7ae313e00",
+    "parent": "cd864ac0d4f253602fb176772389a4eeb16f8a57",
+    "paths": [
+      "plugin/lspconfig.lua"
+    ]
+  }
+]

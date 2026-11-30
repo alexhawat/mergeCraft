@@ -83,6 +83,7 @@ def inspect_cmd(
     repo_root: Path = typer.Option(
         Path("."),
         "--repo-root",
+        "--cwd",
         help="Repository root to read (output-only; nothing is written).",
     ),
     source: str = typer.Option(
@@ -125,6 +126,7 @@ def explain_cmd(
     repo_root: Path = typer.Option(
         Path("."),
         "--repo-root",
+        "--cwd",
         help="Repository root to read (output-only; nothing is written).",
     ),
     source: str = typer.Option(

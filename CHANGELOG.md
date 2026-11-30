@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Full OpenAI Agents SDK review harness with role-scoped tools, evidence capture, and a
+  capped public failure-trajectory harvest. The language corpus now has public sources
+  for 33 formats and 26 reproducible patches.
+
 - Revert-proof CI evidence: declare `ciEvidence.revertProofArtifacts` for a workflow
   artifact carrying `mergecraft.revert-proof/1` JSON. mergeCraft ingests which changed
   tests still pass when production is reverted to the merge base, and records
@@ -23,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   posts it ([Agents SDK docs](docs/agents-sdk.md)).
 
 ### Fixed
+
+- Local CLI repository flags accept `--cwd`, and credential flags require stdin for secret values.
+  Expensive CI checks wait for the rules job. Release publication verifies full CI on
+  the exact prepared commit.
 
 - Re-running a review on a commit mergeCraft already reviewed no longer fails the
   approval gate. The same-head skip reused any earlier review but reported a

@@ -2,9 +2,16 @@ name: agents-sdk-smoke
 
 on:
   workflow_dispatch:
+    inputs:
+      harvest:
+        description: Run the public failure-trajectory batch with a $10 total allowance
+        type: boolean
+        default: false
   pull_request:
     paths:
       - "src/mergecraft/agents_sdk/**"
+      - "src/mergecraft/agents/sdk.py"
+      - "scripts/harvest_failure_trajectories.py"
       - "examples/agents-sdk/**"
       - "tests/agents_sdk/**"
       - ".github/workflows/agents-sdk-smoke.yml"
@@ -34,7 +41,7 @@ jobs:
 
       - name: Live example (OpenCode Go when secret present)
         id: live
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && !inputs.harvest
         continue-on-error: true
         env:
           OPENCODE_GO_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
@@ -56,7 +63,7 @@ jobs:
           fi
 
       - name: Live smoke outcome
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && !inputs.harvest
         run: |
           set -euo pipefail
           if [[ "${{ steps.live.outcome }}" == "success" || "${{ steps.live.outcome }}" == "skipped" ]]; then
@@ -68,3 +75,39 @@ jobs:
           fi
           echo "::error title=agents-sdk live smoke::example failed (see live step log)"
           exit 1
+
+  harvest:
+    if: github.event_name == 'workflow_dispatch' && inputs.harvest && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check for the OpenAI API key
+        env:
+          HAS_KEY: ${{ secrets.OPENAI_API_KEY != '' }}
+        run: |
+          if [[ "$HAS_KEY" != "true" ]]; then
+            echo "::error::OPENAI_API_KEY is missing. No model requests were sent."
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/bootstrap
+      - name: Install SDK harness
+        run: uv sync --locked --extra agents
+      - name: Harvest public commits
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PATH="$PWD/.venv/bin:$PATH" .venv/bin/python scripts/harvest_failure_trajectories.py \
+            --harness agents-sdk --budget-usd 10 --phase all --execute --require-coverage \
+            --commit 989c80e6 --commit eff9ac6f --out-dir "$RUNNER_TEMP/harvest-drafts"
+      - name: Keep secret-scanned drafts for human adjudication
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: failure-harvest-drafts
+          path: ${{ runner.temp }}/harvest-drafts/*.json
+          if-no-files-found: ignore
+          retention-days: 7

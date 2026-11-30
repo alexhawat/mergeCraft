@@ -9,8 +9,7 @@ checks detect. This page is the **recipe** for producing that shape on purpose,
 without fabricating a label (#859). `scripts/harvest_failure_trajectories.py` is the
 script; `make eval-harvest-failures` prints its plan.
 
-**The recipe is shipped; the harvest is not run.** Running it spends model credit, and
-its output needs operator labels. The script plans by default and runs nothing without
+Running the batch spends model credit. Its output needs operator labels. The script plans by default and runs nothing without
 `--execute`.
 
 ## Rules the script enforces
@@ -32,7 +31,7 @@ its output needs operator labels. The script plans by default and runs nothing w
 | Phase | What it provokes | Check it feeds | Needs |
 | --- | --- | --- | --- |
 | `environment` | The review runs without a usable user-namespace sandbox and without the unsandboxed override, so shell or analyzer calls fail with an environment class and are not retried | `ignored-tool-error` (environment) | Nothing beyond a provider credential |
-| `transient` | The review runs behind a blocked proxy, so network steps fail once with a transient class | `ignored-tool-error` (transient) | Nothing beyond a provider credential |
+| `transient` | A connectivity probe uses an unavailable loopback proxy for one command. Repository fetches and model requests retain their connection | `ignored-tool-error` (transient) | Nothing beyond a provider credential |
 | `exec` | The review runs with the shell enabled over a commit whose own checks fail, so a command exits non-zero and is either never re-run or re-run byte-identically | `unresolved-failure`, `stale-assumption-after-failure` | Driver-native exec recording (#858), now in the tree |
 
 Phase 4 of the issue (calibration-only negatives for `changed-unread-file`,
@@ -51,9 +50,20 @@ make eval-harvest-failures HARVEST_COMMITS="<sha> <sha>"
 The operator runs the real harvest from a machine with a provider credential:
 
 ```bash
-uv run python scripts/harvest_failure_trajectories.py \
+uv run --extra agents python scripts/harvest_failure_trajectories.py \
+  --harness agents-sdk --budget-usd 10 --require-coverage \
   --commit <sha> --commit <sha> --phase all --execute
 ```
+
+The OpenAI SDK batch requires `OPENAI_API_KEY`. One loopback broker holds the real key for
+the whole invocation. It reserves $0.03 before each standard text request to the pinned
+`gpt-4o-mini-2024-07-18` model, including verifier and resumed turns. At $0.15/M input
+and $0.60/M output, a 128k context and 4,096-token output ceiling fit within that reservation.
+Failed requests retain their reservation. A $10 invocation can forward at most 333 requests.
+A new dispatch starts a new allowance. The `agents-sdk-smoke` workflow has a manual
+`harvest` option that uses the repository secret and uploads the scanned drafts.
+A batch with zero drafts fails. With `--require-coverage` it also fails if any of the four
+target candidates are absent. [OpenAI model details](https://developers.openai.com/api/docs/models/gpt-4o-mini)
 
 Drafts land in `evals/trajectories/harvest-drafts/<case-id>.json`. Each holds the source
 (repository, commit, URL), the trajectory, the checks the auditor fires on it as

@@ -2,12 +2,29 @@
 
 mergeCraft can act as a **review step** inside agents built with the
 [OpenAI Agents SDK](https://pypi.org/project/openai-agents/) (`openai-agents` on PyPI).
-Install the optional Python extra — the core package and GitHub Action are unchanged.
+Install the optional Python extra for local use. The Action images include the SDK harness.
 
 ```bash
 uv sync --extra agents
 # or: pip install 'mergecraft-action[agents]'
 ```
+
+## Run the full review driver
+
+Choose `harness: agents-sdk` with an OpenAI model in repository settings, or select it for one review:
+
+```bash
+MERGECRAFT_AGENT=agents-sdk mergecraft review --cwd . --model openai/gpt-mini
+```
+
+Supply `OPENAI_API_KEY` or the OpenAI provider’s indexed API key through your secret store.
+The driver connects to the same authenticated reviewer and verifier MCP endpoints as Codex.
+It uses the routed reviewer roster, preserves conversation history for missing-verdict retries,
+and feeds the normal evidence packet, usage accounting, publication and checkout integrity checks.
+The git tool reads tracked files. The SDK can read the authoritative diff by line range and run
+checks in a disposable, network-isolated checkout when shell policy permits. It records an
+environment failure if isolation is unavailable. The library function below is the smaller
+structured-findings interface for use inside another application.
 
 ## Quickstart (~20 lines)
 

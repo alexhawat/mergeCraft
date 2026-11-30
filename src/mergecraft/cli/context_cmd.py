@@ -65,7 +65,7 @@ def _symbol_kind(
 
 @app.command("inspect")
 def inspect_cmd(
-    repo_root: Path = typer.Option(..., "--repo-root", help="Repository root to inspect."),
+    repo_root: Path = typer.Option(..., "--repo-root", "--cwd", help="Repository root to inspect."),
     repo: str = typer.Option(..., "--repo", help="Logical repo name for citations."),
     commit_sha: str = typer.Option(..., "--commit-sha", help="Commit SHA for citations."),
     tree_sha: str = typer.Option(..., "--tree-sha", help="Tree SHA for indexed context."),
@@ -145,6 +145,7 @@ def search_cmd(
     repo_root: Path = typer.Option(
         Path("."),
         "--repo-root",
+        "--cwd",
         help="Repository root to search (output-only).",
     ),
 ) -> None:
@@ -172,6 +173,7 @@ def explain_cmd(
     repo_root: Path = typer.Option(
         Path("."),
         "--repo-root",
+        "--cwd",
         help="Repository root to explain (output-only).",
     ),
 ) -> None:

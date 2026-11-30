@@ -20,7 +20,7 @@ import yaml
 from pydantic import NonNegativeInt, TypeAdapter, ValidationError
 
 from mergecraft.cli.consoles import err_console as console
-from mergecraft.cli.errors import cli_bail
+from mergecraft.cli.errors import cli_bail, credential_option
 from mergecraft.cli.exits import CLI_SUCCESS_EXIT_CODE, CLI_USAGE_EXIT_CODE
 from mergecraft.cli.local_env import (
     local_env_path_for_cwd,
@@ -612,6 +612,8 @@ class AuthStrategy:
 
 
 def _entry_auth_kind(entry: Mapping[str, Any]) -> str:
+    if entry.get("harness") == "agents-sdk":
+        return AUTH_KIND_API_KEY
     explicit = entry.get("authKind")
     if explicit is not None:
         return str(explicit)
@@ -1382,7 +1384,7 @@ def provider_auth_cmd(
     api_key: str | None = typer.Option(
         None,
         "--api-key",
-        help="API key for api_key providers (non-interactive; skips the prompt).",
+        help="Pass - to read the local API key from stdin, or use --api-key-stdin.",
     ),
     api_key_stdin: bool = typer.Option(
         False, "--api-key-stdin", help="Read a local provider API key from standard input."
@@ -1398,6 +1400,8 @@ def provider_auth_cmd(
         api_key = sys.stdin.readline().rstrip("\r\n")
         if not api_key or not api_key.strip():
             cli_bail("standard input contained no API key", code=CLI_USAGE_EXIT_CODE)
+    else:
+        api_key = credential_option(api_key, option="--api-key", alternative="--api-key-stdin")
     repo_root = cwd.resolve()
     config_path = _config_path(repo_root)
     registry = load_provider_registry(config_path)

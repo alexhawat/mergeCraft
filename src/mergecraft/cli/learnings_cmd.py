@@ -84,6 +84,7 @@ def influence(
     repo: Path = typer.Option(
         Path("."),
         "--repo",
+        "--cwd",
         "-r",
         help="Path to the repository whose learnings file should be audited.",
         exists=True,
@@ -138,6 +139,7 @@ def active(
     repo: Path = typer.Option(
         Path("."),
         "--repo",
+        "--cwd",
         "-r",
         help="Path to the repository whose learnings file should be audited.",
         exists=True,
@@ -165,6 +167,7 @@ def staging(
     repo: Path = typer.Option(
         Path("."),
         "--repo",
+        "--cwd",
         "-r",
         help="Path to the repository whose learnings file should be audited.",
         exists=True,

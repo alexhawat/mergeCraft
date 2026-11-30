@@ -168,6 +168,24 @@ def credential_status_for_slug(
     except ValueError:
         return CredentialStatus(available=False, source=None, looked_for=())
 
+    from mergecraft.config.env import AgentRuntimeEnv
+    from mergecraft.config.runtime_provider_registry import (
+        indexed_api_key_for_entry,
+        indexed_env_key,
+        lookup_registry_entry,
+    )
+
+    entry = lookup_registry_entry(settings, provider)
+    harness = AgentRuntimeEnv().agent or settings.harness or (entry.harness if entry else None)
+    if harness == "agents-sdk":
+        keys: tuple[str, ...] = ("OPENAI_API_KEY",)
+        indexed = None
+        if entry and provider == "openai":
+            keys = (indexed_env_key(entry.env_index, "API_KEY"), *keys)
+            indexed = indexed_api_key_for_entry(entry)
+        if provider == "openai" and (indexed or has_openai_api_key_auth()):
+            return CredentialStatus(True, "registry-indexed" if indexed else "cli-auth", keys)
+        return CredentialStatus(False, None, keys)
     looked_for = _credential_looked_for_envs(provider, settings=settings)
 
     from mergecraft.agents.openai_compatible_gateways import (
@@ -179,10 +197,8 @@ def credential_status_for_slug(
     )
     from mergecraft.config.runtime_provider_registry import (
         indexed_credential_for_entry,
-        lookup_registry_entry,
     )
 
-    entry = lookup_registry_entry(settings, provider)
     if entry is not None and indexed_credential_for_entry(entry):
         return CredentialStatus(
             available=True,

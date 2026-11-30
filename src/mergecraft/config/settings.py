@@ -1306,7 +1306,7 @@ class RepoSettings(BaseModel):
     schema_version: str = Field(default=CONFIG_SCHEMA_VERSION, alias="schemaVersion")
     # HA3 / D11 — explicit harness selection. When unset, ``utils/agent_resolve``
     # infers the runtime from the model slug (today's behaviour).
-    harness: Literal["opencode", "codex", "claude", "gemini", "cursor"] | None = None
+    harness: Literal["agents-sdk", "opencode", "codex", "claude", "gemini", "cursor"] | None = None
     # Slice 6 — fail an attempt that stops emitting stream events for this many
     # seconds. Distinct from the wall-clock attempt budget: a silent provider is
     # diagnosed as a stall (infra_error), not as a review that ran out of time.

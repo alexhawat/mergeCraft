@@ -40,7 +40,7 @@ ANTHROPIC_SLUG = "anthropic/claude-sonnet"
 GEMINI_SLUG = "google/gemini-3.1-pro-preview"
 CURSOR_SLUG = "cursor/cloud-agent"
 
-_ALLOWED_HARNESSES = ("opencode", "codex", "claude", "gemini", "cursor")
+_ALLOWED_HARNESSES = ("agents-sdk", "opencode", "codex", "claude", "gemini", "cursor")
 
 # Today's inference (``_agent_mode_for_slug``): anthropic→claude, openai→codex,
 # google→gemini, cursor→cursor, else opencode. ``nous/*`` therefore already
@@ -126,6 +126,7 @@ def test_claude_gemini_cursor_remain_selectable() -> None:
         )
         assert resolve_agent(harness).name == harness
     assert {
+        "agents-sdk": frozenset({"openai"}),
         "codex": frozenset({"openai"}),
         "claude": frozenset({"anthropic"}),
         "gemini": frozenset({"google"}),
