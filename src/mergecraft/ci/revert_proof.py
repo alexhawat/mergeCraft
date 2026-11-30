@@ -35,8 +35,8 @@ from io import BytesIO
 from typing import TYPE_CHECKING, Any, Final, Literal
 from zipfile import BadZipFile, ZipFile
 
-from loguru import logger
 from defusedxml.ElementTree import ParseError, fromstring
+from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from mergecraft.analyzers.finding import Finding, make_finding
