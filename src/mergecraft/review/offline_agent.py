@@ -225,8 +225,10 @@ def _prepare_offline_agent(
         tool_state.setup_script_skip_reason = setup_script_skip_reason
     from mergecraft.config.env import AgentRuntimeEnv
 
-    sdk_harvest = AgentRuntimeEnv().agents_sdk_harvest_port is not None
-    chain = effective_model_chain(settings, head=model, pin=settings.model_pin or sdk_harvest)
+    if AgentRuntimeEnv().agents_sdk_harvest_port is not None:
+        # Preparation and dispatch must share the same single-model policy.
+        settings = settings.model_copy(update={"model_pin": True})
+    chain = effective_model_chain(settings, head=model, pin=settings.model_pin)
     if not chain:
         raise ConfigurationError(
             "no model chain configured — set models: in .mergecraft/config.yaml"

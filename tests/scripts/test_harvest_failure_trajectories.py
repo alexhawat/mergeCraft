@@ -11,15 +11,13 @@ from __future__ import annotations
 
 import json
 import subprocess
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 
 import pytest
 
 from mergecraft.evidence.trajectory_audit import TRAJECTORY_CHECKS
 from scripts import harvest_failure_trajectories as harvest
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 _COMMIT = "6197b478"
 _CANARY = "sk-canary-harvest-0123456789abcdef0123456789abcdef"
@@ -294,3 +292,33 @@ def test_execute_fails_when_no_candidate_coverage(tmp_path: Path) -> None:
 
 def test_a_malformed_packet_cannot_become_a_draft() -> None:
     assert harvest.make_draft({"trajectory": {"tool_calls": "broken"}}, _step()) is None
+
+
+def test_capped_child_can_fetch_public_sources_without_ambient_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    step = harvest.build_plan(
+        repo="acme/demo", commits=[_COMMIT], phases=["exec"], evidence_dir=tmp_path
+    )[0]
+    step.env.update(MERGECRAFT_AGENTS_SDK_HARVEST_PORT="1", OPENAI_API_KEY="mc-harvest-test")
+    monkeypatch.setenv("OPENAI_API_KEY", "billable-parent-key")
+    monkeypatch.setenv("LLM_PROVIDER_1_API_KEY", "another-parent-key")
+    monkeypatch.setenv("https_proxy", "http://proxy.example.invalid:8443")
+    monkeypatch.setenv("HTTP_PROXY", "http://account:credential@proxy.example.invalid")
+    monkeypatch.setenv("no_proxy", "example.invalid")
+    captured: dict[str, str] = {}
+
+    def review(
+        argv: Any, *, env: dict[str, str], cwd: Path, **kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
+        captured.update(env)
+        assert cwd == Path(env["HOME"])
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(harvest.subprocess, "run", review)
+    harvest._run_step(step, cwd=tmp_path)
+    assert captured["https_proxy"] == "http://proxy.example.invalid:8443"
+    assert {"127.0.0.1", "localhost"} <= set(captured["no_proxy"].split(","))
+    assert "HTTP_PROXY" not in captured
+    assert "LLM_PROVIDER_1_API_KEY" not in captured
+    assert captured["OPENAI_API_KEY"] == "mc-harvest-test"

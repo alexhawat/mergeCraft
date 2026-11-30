@@ -52,6 +52,7 @@ from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
+from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -289,8 +290,33 @@ def _run_step(step: HarvestStep, *, cwd: Path) -> dict[str, Any] | None:
     if "MERGECRAFT_AGENTS_SDK_HARVEST_PORT" in step.env:
         # Only the parent has billable credentials. Give reviews a fresh HOME so
         # cached vendor logins and CLI profiles cannot start an unmetered call.
-        allowed = ("PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "SYSTEMROOT")
+        allowed = (
+            "PATH",
+            "LANG",
+            "LC_ALL",
+            "SSL_CERT_FILE",
+            "REQUESTS_CA_BUNDLE",
+            "GIT_SSL_CAINFO",
+            "SYSTEMROOT",
+        )
         env = {name: os.environ[name] for name in allowed if name in os.environ}
+        # Public git fetches may need the host network proxy. Keep the local
+        # model broker and authenticated MCP transport off that proxy.
+        for name in (
+            "HTTPS_PROXY",
+            "HTTP_PROXY",
+            "ALL_PROXY",
+            "https_proxy",
+            "http_proxy",
+            "all_proxy",
+        ):
+            proxy = os.environ.get(name)
+            if proxy and urlsplit(proxy).hostname and urlsplit(proxy).username is None:
+                env[name] = proxy
+        bypass = os.environ.get("no_proxy") or os.environ.get("NO_PROXY") or ""
+        env["no_proxy"] = env["NO_PROXY"] = ",".join(
+            filter(None, (bypass, "127.0.0.1", "localhost", "::1"))
+        )
         home = Path(step.env["MERGECRAFT_EVIDENCE_DIR"]).parent.parent / "home"
         home.mkdir(mode=0o700, exist_ok=True)
         env.update(step.env, HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"))
