@@ -453,7 +453,9 @@
       "src/mergecraft/verify/models.py:variable:network_summary",
       "src/mergecraft/verify/models.py:variable:prior_screenshots",
       "src/mergecraft/verify/models.py:variable:video",
-      "src/mergecraft/verify/models.py:variable:yaml_input"
+      "src/mergecraft/verify/models.py:variable:yaml_input",
+      "src/mergecraft/verify/models.py:variable:VERIFICATION_SCHEMA_VERSION",
+      "src/mergecraft/verify/models.py:variable:CRITERION_STATUSES"
     ]
   },
   {
@@ -498,7 +500,10 @@
       "src/mergecraft/jev/questions.py:method:question_type",
       "src/mergecraft/utils/memory.py:method:add_rule",
       "src/mergecraft/yes/__init__.py:method:has",
-      "src/mergecraft/yes/__init__.py:method:invalidate"
+      "src/mergecraft/yes/__init__.py:method:invalidate",
+      "src/mergecraft/verify/models.py:function:verification_report_schema",
+      "src/mergecraft/verify/review.py:function:render_behavior_section",
+      "src/mergecraft/verify/review.py:function:verification_report_to_findings"
     ]
   },
   {
