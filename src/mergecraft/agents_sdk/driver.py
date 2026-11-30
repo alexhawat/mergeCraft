@@ -100,13 +100,14 @@ async def run(ctx: AgentRunContext) -> AgentResult:
         url = f"http://127.0.0.1:{port}/v1"
     render = render_for_run(ctx, "agents-sdk")
     run_config = RunConfig(tracing_disabled=True, trace_include_sensitive_data=False)
+    ctx.tool_state.driver_reports_reads = True
     hooks = _UsageHooks(ctx)
     async with AsyncExitStack() as stack:
         client = await stack.enter_async_context(
             AsyncOpenAI(api_key=key, base_url=url, max_retries=0)
         )
         model = OpenAIChatCompletionsModel(model=slug.removeprefix("openai/"), openai_client=client)
-        settings = ModelSettings(max_tokens=4096)
+        settings = ModelSettings(extra_args={"max_completion_tokens": 4096})
         primary = await stack.enter_async_context(_server(ctx, None))
         tools: list[Tool] = list(workspace_tools(ctx, primary=True))
         assert isinstance(render.payload, dict)

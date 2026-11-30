@@ -88,7 +88,8 @@ in the workflow so that changes can be checked against this inventory.
 | `ci-cd.yml` | `verify`, `e2e-gate`, `build-images`, `sbom-scan` | 3 | Verify source, image behavior, and scan results |
 | `ci-cd.yml` | `build-dist`, `sign-attest`, `verify-images`, `publish-canonical`, `promote` | 4 | Package and promote verified artifacts |
 | `release.yml` | `prepare`, `dispatch-build`, `tier-three`, `eval-gate`, `publish` | 4 | Bind the release to the prepared, tested revision |
-| `agents-sdk-smoke.yml` | `smoke` | 2 | Exercise the optional integration on changes |
+| `agents-sdk-smoke.yml` | `smoke` | 2 | Run the SDK and MCP integration tests on changes |
+| `agents-sdk-smoke.yml` | `harvest` | Manual evaluation | Collect public failure candidates under a single $10 allowance |
 | `auto-close-fixed-issues.yml` | `close-referenced-issues` | 2 | Reconcile issue state after a PR merges |
 | `changelog-preview.yml` | `changelog-preview` | 2 | Render release notes for a PR |
 | `findings-carryover.yml` | `carryover` | 2 | Carry review findings to the next revision |

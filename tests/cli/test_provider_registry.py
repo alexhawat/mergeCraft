@@ -88,3 +88,9 @@ def test_list_supported_harnesses_is_generated_from_code() -> None:
 
     names = {row[0] if isinstance(row, (tuple, list)) else row.name for row in list_fn()}
     assert names == {"agents-sdk", "opencode", "codex", "claude", "gemini", "cursor"}
+
+
+def test_sdk_provider_collects_an_api_key() -> None:
+    from mergecraft.cli.provider_cmd import AUTH_KIND_API_KEY, _entry_auth_kind
+
+    assert _entry_auth_kind({"label": "openai", "harness": "agents-sdk"}) == AUTH_KIND_API_KEY

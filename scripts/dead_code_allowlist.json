@@ -532,5 +532,20 @@
     "symbols": [
       "src/mergecraft/config/env/runtime.py:variable:build_commit"
     ]
+  },
+  {
+    "reason": "The OpenAI Agents SDK invokes its usage callback after each model response.",
+    "symbols": [
+      "src/mergecraft/agents_sdk/driver.py:method:on_llm_end"
+    ]
+  },
+  {
+    "reason": "The harvest script calls the broker externally. The stdlib HTTP server dispatches the method handlers and reads daemon_threads during shutdown.",
+    "symbols": [
+      "src/mergecraft/agents_sdk/harvest_budget.py:function:budget_broker",
+      "src/mergecraft/agents_sdk/harvest_budget.py:method:do_POST",
+      "src/mergecraft/agents_sdk/harvest_budget.py:method:log_message",
+      "src/mergecraft/agents_sdk/harvest_budget.py:attribute:daemon_threads"
+    ]
   }
 ]

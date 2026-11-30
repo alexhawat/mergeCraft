@@ -5,16 +5,14 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
-import httpx
 import pytest
-from openai import AsyncOpenAI
 
 from mergecraft.agents import resolve_agent
 from mergecraft.agents.gates import subagent_denied_tool_names
 from mergecraft.agents.shared import AgentRunContext, ResolvedInstructions
 from mergecraft.mcp.context_factory import minimal_tool_context
 from mergecraft.mcp.server import start_mcp_http_server
-from mergecraft.mcp.tool_state import primary_repo_state
+from mergecraft.mcp.verdict import establish_offline_review_scope
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -26,11 +24,26 @@ pytest.importorskip("agents")
 async def test_sdk_records_diff_and_mediated_calls(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import httpx2 as httpx
+    from openai import AsyncOpenAI
+
     from mergecraft.agents_sdk import driver
 
     tools_seen: list[set[str]] = []
     calls = iter(
-        [("read_review_diff", {"first_line": 1, "lines": 10}), ("git", {"command": "status"}), None]
+        [
+            ("select_mode", {"mode": "Review"}),
+            ("read_review_diff", {"first_line": 1, "lines": 10}),
+            ("mergecraft-verifier", {"input": "Check the change"}),
+            ("git", {"command": "status"}),
+            None,
+            None,
+            (
+                "submit_review_verdict",
+                {"verdict": "approve", "summary": "Reviewed", "findings": []},
+            ),
+            None,
+        ]
     )
 
     def complete(request: httpx.Request) -> httpx.Response:
@@ -74,7 +87,7 @@ async def test_sdk_records_diff_and_mediated_calls(
     tool_context.agent_id = "agents-sdk"
     patch = tmp_path / "patch.diff"
     patch.write_text("+changed line\n", encoding="utf-8")
-    primary_repo_state(tool_context.tool_state).diff_path = str(patch)
+    establish_offline_review_scope(tool_context.tool_state, diff_path=str(patch))
     url, stop = start_mcp_http_server(tool_context)
     ctx = AgentRunContext(
         payload={"shell": "disabled"},
@@ -93,8 +106,8 @@ async def test_sdk_records_diff_and_mediated_calls(
     assert result.success, result.error
     assert result.output == "Finished review"
     assert result.usage is not None
-    assert (result.usage.input_tokens, result.usage.output_tokens) == (30, 9)
-    assert ctx.stream_charges.input_tokens == 30
+    assert (result.usage.input_tokens, result.usage.output_tokens) == (80, 24)
+    assert ctx.stream_charges.input_tokens == 80
     assert {
         "read_review_diff",
         "git",
@@ -102,5 +115,8 @@ async def test_sdk_records_diff_and_mediated_calls(
         "mergecraft-verifier",
     } <= tools_seen[0]
     assert "run_workspace_check" not in tools_seen[0]
-    assert [row.tool for row in ctx.tool_state.tool_calls][-1] == "git"
+    assert result.terminal_submission_received
+    assert "submit_review_verdict" not in tools_seen[3]
+    assert "mergecraft-verifier" not in tools_seen[3]
+    assert [row.tool for row in ctx.tool_state.tool_calls][-1] == "submit_review_verdict"
     assert any(row.diff_read_path for row in ctx.tool_state.tool_calls)

@@ -178,7 +178,7 @@ def credential_status_for_slug(
     entry = lookup_registry_entry(settings, provider)
     harness = AgentRuntimeEnv().agent or settings.harness or (entry.harness if entry else None)
     if harness == "agents-sdk":
-        keys = ("OPENAI_API_KEY",)
+        keys: tuple[str, ...] = ("OPENAI_API_KEY",)
         indexed = None
         if entry and provider == "openai":
             keys = (indexed_env_key(entry.env_index, "API_KEY"), *keys)

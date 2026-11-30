@@ -612,6 +612,8 @@ class AuthStrategy:
 
 
 def _entry_auth_kind(entry: Mapping[str, Any]) -> str:
+    if entry.get("harness") == "agents-sdk":
+        return AUTH_KIND_API_KEY
     explicit = entry.get("authKind")
     if explicit is not None:
         return str(explicit)

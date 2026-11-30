@@ -245,6 +245,11 @@ module = ["mergecraft.agents_sdk.*"]
 disallow_untyped_decorators = false
 warn_return_any = false
 
+# CI also checks the core installation, where the optional SDK hook base is absent.
+[[tool.mypy.overrides]]
+module = ["mergecraft.agents_sdk.driver"]
+disallow_subclassing_any = false
+
 [[tool.mypy.overrides]]
 module = ["mergecraft.yes.*", "mergecraft.yes"]
 disallow_untyped_decorators = false
