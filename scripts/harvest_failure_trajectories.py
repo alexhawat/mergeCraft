@@ -226,12 +226,19 @@ def make_draft(packet: dict[str, Any], step: HarvestStep) -> dict[str, Any] | No
         return None
     from pydantic import ValidationError
 
-    from mergecraft.evidence.trajectory import TrajectoryRecord
+    from mergecraft.evidence.trajectory import SOURCE_RUN_DIFF, TrajectoryRecord
     from mergecraft.evidence.trajectory_audit import audit_trajectory
 
     try:
         record = TrajectoryRecord.model_validate(trajectory)
     except ValidationError:
+        return None
+    # The offline reviewer can still emit the input diff after inference was denied.
+    if (
+        record.sources == [SOURCE_RUN_DIFF]
+        and not record.tool_calls
+        and record.external_trace is None
+    ):
         return None
     candidates = sorted({finding.rule_id for finding in audit_trajectory(record)})
     return {
@@ -484,7 +491,9 @@ def _execute(
         draft = make_draft(packet, step) if packet is not None else None
         if draft is None:
             dropped += 1
-            sys.stdout.write(f"dropped {step.case_id} (no packet, or the secret scan hit)\n")
+            sys.stdout.write(
+                f"dropped {step.case_id} (no usable review trajectory or secret scan hit)\n"
+            )
             continue
         observed.update(draft["auditor_candidates"])
         (out_dir / f"{step.case_id}.json").write_text(

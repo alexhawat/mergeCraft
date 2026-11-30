@@ -327,3 +327,9 @@ def test_capped_child_can_fetch_public_sources_without_ambient_credentials(
     assert "HTTP_PROXY" not in captured
     assert "LLM_PROVIDER_1_API_KEY" not in captured
     assert captured["OPENAI_API_KEY"] == "mc-harvest-test"
+
+
+def test_diff_only_after_budget_denial_is_not_a_review_draft() -> None:
+    packet = _packet()
+    packet["trajectory"].update(sources=["run-diff"], files_modified=["review_target.py"])
+    assert harvest.make_draft(packet, _step()) is None
