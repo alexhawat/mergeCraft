@@ -649,6 +649,13 @@ class ReviewSettings(BaseModel):
     # RC3 / D2 — how many Critical/Major findings earn a verifier dispatch per run.
     # ``0`` means verify every eligible finding (no cap).
     verification_budget: int = Field(default=24, alias="verificationBudget", ge=0)
+    # Operator pin for the LLM judge (``mergecraft-verifier``) model identity.
+    # ``None`` keeps the harness-keyed ``PINNED_JUDGE_MODELS`` default;
+    # ``MERGECRAFT_JUDGE_MODEL`` in the environment wins over this value, so a
+    # multi-rung CI workflow can pin the judge per rung. Recorded with every
+    # verdict (``model_pinned=True``) and used as the verifier's default chain
+    # head — it is advisory identity, never a gate.
+    judge_model: str | None = Field(default=None, alias="judgeModel")
     # RC10 / D7 — optional adversarial recall pass after aggregation (default off).
     recall_pass: bool = Field(default=False, alias="recallPass")
     # Changed-line coverage gate (default: an incomplete run is ``inconclusive``).

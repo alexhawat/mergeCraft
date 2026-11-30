@@ -547,6 +547,13 @@ ALLOWED_READS: Final[tuple[AllowedRead, ...]] = (
         "the indexed multi-provider slot is enumerated, never a fixed setting",
     ),
     AllowedRead(
+        "src/mergecraft/agents/verifier.py",
+        "MERGECRAFT_JUDGE_MODEL",
+        "dynamic",
+        "the judge pin resolves per verdict — env wins over review.judgeModel so a "
+        "multi-rung workflow pins the judge per rung without editing config",
+    ),
+    AllowedRead(
         "src/mergecraft/cli/gha_cmd.py",
         "INPUT_REPOS",
         "dynamic",

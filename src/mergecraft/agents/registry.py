@@ -10,6 +10,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
+from loguru import logger
 from pydantic import BaseModel, ConfigDict
 
 from mergecraft.agents.lens_triggers import LensTriggers
@@ -184,7 +185,20 @@ def _default_model_chain(
     if not run_chain:
         run_chain = [AUTO_EFFICIENT]
     if role is AgentRole.verifier:
-        pinned = pinned_judge_model("claude")
+        from mergecraft.agents.verifier import configured_judge_model
+
+        configured = configured_judge_model(config_model=settings.review.judge_model)
+        pinned: str | None = None
+        if configured is not None:
+            if _model_reference_valid(configured):
+                pinned = configured
+            else:
+                logger.warning(
+                    "review.judgeModel {!r} is not a catalog model — ignoring it for the "
+                    "verifier chain; the recorded judge pin falls back to the harness default",
+                    configured,
+                )
+        pinned = pinned or pinned_judge_model("claude")
         if pinned is None:
             return run_chain
         tail = [entry for entry in run_chain if entry != pinned]
