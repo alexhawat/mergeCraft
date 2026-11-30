@@ -47,6 +47,7 @@ from mergecraft.utils.diff_paths import changed_paths_from_diff
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+    from xml.etree.ElementTree import Element
 
     from mergecraft.mcp.context import ToolContext
     from mergecraft.review_taxonomy import FindingSource
@@ -167,7 +168,7 @@ def _validation_summary(err: ValidationError) -> str:
     return f"receipt failed validation at {loc}: {first.get('type', 'invalid')}{more}"
 
 
-def _junit_status(case: object) -> RevertProofStatus:
+def _junit_status(case: Element) -> RevertProofStatus:
     tags = {child.tag for child in case}
     if "failure" in tags:
         return "failed"
@@ -176,7 +177,7 @@ def _junit_status(case: object) -> RevertProofStatus:
     return "passed"
 
 
-def _junit_node_id(case: object) -> tuple[str, str]:
+def _junit_node_id(case: Element) -> tuple[str, str]:
     """Return ``(node_id, file)`` for one JUnit testcase (pytest layout)."""
     name = str(case.get("name") or "").strip()
     file_attr = str(case.get("file") or "").strip()
