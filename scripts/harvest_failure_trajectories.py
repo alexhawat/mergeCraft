@@ -360,7 +360,7 @@ def main(
     )
     parser.add_argument("--phase", action="append", choices=[*PHASES, "all"], default=[])
     parser.add_argument("--harness", choices=["agents-sdk"])
-    parser.add_argument("--budget-usd", help="total prepaid allowance for the Agents SDK batch")
+    parser.add_argument("--budget-usd", help="total spending allowance for the Agents SDK batch")
     parser.add_argument("--model", help="review model slug, for example openai/gpt")
     parser.add_argument(
         "--require-coverage",
@@ -455,7 +455,11 @@ def main(
         from mergecraft.agents_sdk.harvest_budget import budget_broker
 
         broker = (
-            budget_broker(budget, os.environ["OPENAI_API_KEY"])
+            budget_broker(
+                budget,
+                os.environ["OPENAI_API_KEY"],
+                ledger_path=args.out_dir / "accounting" / f"{Path(scratch).name}.json",
+            )
             if budget is not None
             else nullcontext({})
         )
