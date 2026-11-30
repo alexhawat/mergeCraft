@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from typing import TYPE_CHECKING, Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -120,3 +121,64 @@ async def test_sdk_records_diff_and_mediated_calls(
     assert "mergecraft-verifier" not in tools_seen[3]
     assert [row.tool for row in ctx.tool_state.tool_calls][-1] == "submit_review_verdict"
     assert any(row.diff_read_path for row in ctx.tool_state.tool_calls)
+
+
+@pytest.mark.asyncio
+async def test_workspace_check_records_isolation_and_command_failures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agents.tool_context import ToolContext
+
+    from mergecraft.agents_sdk import workspace
+    from mergecraft.analyzers.sandbox import SandboxContext, SandboxPlan
+    from mergecraft.review_checks import StaticCheck, StaticCheckOutcome
+
+    state = minimal_tool_context(str(tmp_path)).tool_state
+    ctx = AgentRunContext(
+        payload={"shell": "restricted"},
+        mcp_server_url="",
+        tmpdir=str(tmp_path),
+        subagent_denied_tools=(),
+        instructions=None,
+        tool_state=state,
+    )
+    check = next(
+        t for t in workspace.workspace_tools(ctx, primary=True) if t.name == "run_workspace_check"
+    )
+    assert check.name not in {t.name for t in workspace.workspace_tools(ctx, primary=False)}
+    args = json.dumps({"command": "pytest -q"})
+    invocation = ToolContext(
+        context=None, tool_call_id="1", tool_name=check.name, tool_arguments=args
+    )
+    sandbox = Mock(spec=SandboxContext)
+    plan = Mock(
+        side_effect=[
+            SandboxPlan(False, skip_reason="Isolation unavailable"),
+            SandboxPlan(True, context=sandbox),
+        ]
+    )
+    execute = Mock(
+        return_value=[StaticCheckOutcome("sdk-check", "pytest -q", "failed", "1 test failed", 1)]
+    )
+    monkeypatch.setattr(workspace, "plan_sandbox", plan)
+    monkeypatch.setattr(workspace, "run_checks", execute)
+
+    assert await check.on_invoke_tool(invocation, args) == "Isolation unavailable"
+    execute.assert_not_called()
+    unavailable = state.tool_calls[-1]
+    assert (unavailable.ok, unavailable.outcome_ok, unavailable.failure_class) == (
+        False,
+        False,
+        "environment",
+    )
+
+    assert await check.on_invoke_tool(invocation, args) == "failed: 1 test failed"
+    assert plan.call_args.kwargs["copy_on_write_repo"] is True
+    execute.assert_called_once_with(
+        [StaticCheck("sdk-check", ("pytest", "-q"))],
+        root=tmp_path,
+        tier="untrusted",
+        sandbox_context=sandbox,
+    )
+    failed = state.tool_calls[-1]
+    assert (failed.ok, failed.outcome_ok) == (True, False)

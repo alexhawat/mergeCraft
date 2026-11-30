@@ -224,8 +224,8 @@ jobs:
         with:
           python-version: "3.14"
         env:
-          # Tracing extra: exporter unit tests are part of coverage-measure (D14 / TH8).
-          MERGECRAFT_UV_EXTRAS: tracing
+          # Measure the SDK review driver and tracing exporters inside the full coverage run.
+          MERGECRAFT_UV_EXTRAS: tracing --extra agents
       - name: Coverage floors and ratchet
         if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
         env:

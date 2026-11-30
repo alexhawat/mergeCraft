@@ -5,6 +5,7 @@ from __future__ import annotations
 from decimal import Decimal
 
 import httpx
+import pytest
 
 from mergecraft.agents_sdk.harvest_budget import budget_broker
 from mergecraft.models import HARVEST_OPENAI_MODEL
@@ -32,3 +33,36 @@ def test_two_clients_share_one_reservation_and_cannot_change_model() -> None:
         assert httpx.post(url, headers=headers, json=body).status_code == 402
     assert len(forwarded) == 1
     assert forwarded[0].headers["Authorization"] == "Bearer upstream-only"
+
+
+def test_non_text_and_hosted_tools_cannot_consume_the_text_allowance() -> None:
+    calls = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(200, json={"accepted": True})
+
+    with budget_broker(
+        Decimal("0.03"), "upstream-only", transport=httpx.MockTransport(upstream)
+    ) as env:
+        url = f"http://127.0.0.1:{env['MERGECRAFT_AGENTS_SDK_HARVEST_PORT']}/v1/chat/completions"
+        headers = {"Authorization": f"Bearer {env['OPENAI_API_KEY']}"}
+        message = {"role": "user", "content": [{"type": "text", "text": "Review this"}]}
+        body = {"model": HARVEST_OPENAI_MODEL, "messages": [message]}
+        for invalid in (
+            {"messages": []},
+            {"messages": [{"role": "user", "content": [{"type": "image_url"}]}]},
+            {"messages": [{"role": "user", "content": 1}]},
+            {"messages": [{**message, "audio": {}}]},
+            {"tools": [{"type": "web_search"}]},
+        ):
+            assert httpx.post(url, headers=headers, json={**body, **invalid}).status_code == 400
+        assert not calls
+        assert httpx.post(url, headers=headers, json=body).json() == {"accepted": True}
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("cap", ["0.02", "NaN", "Infinity"])
+def test_invalid_allowance_cannot_start_a_broker(cap: str) -> None:
+    with pytest.raises(ValueError, match="Budget"), budget_broker(Decimal(cap), "unused"):
+        pytest.fail("invalid allowance was accepted")
