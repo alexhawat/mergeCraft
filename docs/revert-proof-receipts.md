@@ -14,7 +14,7 @@ ciEvidence:
   revertProofArtifacts:
     - revert-proof-json
 revertProof:
-  mode: shadow   # shadow | enforce — default shadow (C-D5)
+  mode: shadow   # shadow | enforce — default is shadow
 ```
 
 - Empty `revertProofArtifacts` → no workflow artifact API call.
@@ -60,7 +60,9 @@ Example:
 }
 ```
 
-Parser: `mergecraft.ci.revert_proof.parse_revert_proof_receipt`.
+Parsers: `mergecraft.ci.revert_proof.parse_revert_proof_receipt`, and
+`mergecraft.ci.revert_proof.build_revert_proof_receipt_json` for turning pytest
+JUnit XML into the wire format.
 
 ## Findings
 
@@ -79,11 +81,12 @@ Illustrative steps for pytest; adapt paths and packaging to your repository.
         env:
           MERGE_BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REVERT_PROOF_JUNIT: ${{ runner.temp }}/revert-proof-junit.xml
         run: |
           set -euo pipefail
           git fetch --no-tags origin "${MERGE_BASE}"
           CHANGED_TESTS="$(git diff --name-only "${MERGE_BASE}"...HEAD \
-            | rg '^tests/.*\.py$' || true)"
+            | grep -E '^tests/.*\.py$' || true)"
           if [ -z "${CHANGED_TESTS}" ]; then
             echo '{"schema":"mergecraft.revert-proof/1","merge_base_sha":"'"${MERGE_BASE}"'","head_sha":"'"${HEAD_SHA}"'","tests":[]}' \
               > revert-proof.json
@@ -98,33 +101,22 @@ Illustrative steps for pytest; adapt paths and packaging to your repository.
             cp "${test_path}" "${WT}/${test_path}"
           done <<< "${CHANGED_TESTS}"
           pushd "${WT}" > /dev/null
-          pytest --tb=no -q ${CHANGED_TESTS//[$'\n']/ } > "${RUNNER_TEMP}/revert-proof-pytest.log"
+          # Failures are expected when production no longer matches the new tests;
+          # record them in JUnit and still emit the receipt.
+          pytest --tb=short ${CHANGED_TESTS//[$'\n']/ } --junitxml="${REVERT_PROOF_JUNIT}" || true
           popd > /dev/null
           git worktree remove --force "${WT}"
-          python3 - "${MERGE_BASE}" "${HEAD_SHA}" "${RUNNER_TEMP}/revert-proof-pytest.log" > revert-proof.json <<'PY'
-          import json, re, sys
-          merge_base, head, log_path = sys.argv[1:4]
-          tests = []
-          for line in open(log_path, encoding="utf-8"):
-              m = re.match(r"^(PASSED|FAILED|ERROR)\s+(\S+)", line.strip())
-              if not m:
-                  continue
-              outcome = m.group(1).lower()
-              node = m.group(2)
-              status = {"passed": "passed", "failed": "failed"}.get(outcome, "error")
-              tests.append(
-                  {"id": node, "status": status, "file": node.split("::", 1)[0]}
-              )
-          json.dump(
-              {
-                  "schema": "mergecraft.revert-proof/1",
-                  "merge_base_sha": merge_base,
-                  "head_sha": head,
-                  "tests": tests,
-              },
-              sys.stdout,
-              separators=(",", ":"),
+          python3 - <<'PY'
+          import os
+          from mergecraft.ci.revert_proof import build_revert_proof_receipt_json
+
+          receipt = build_revert_proof_receipt_json(
+              merge_base_sha=os.environ["MERGE_BASE"],
+              head_sha=os.environ["HEAD_SHA"],
+              junit_xml=open(os.environ["REVERT_PROOF_JUNIT"], encoding="utf-8").read(),
           )
+          with open("revert-proof.json", "w", encoding="utf-8") as out:
+              out.write(receipt)
           PY
 
       - uses: actions/upload-artifact@v4

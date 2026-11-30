@@ -22,12 +22,15 @@ Exports:
         revert_proof_findings — weak tests on changed paths only.
         collect_ci_revert_proof_findings — declared-artifact ingest (successful-only).
         pass_under_revert_rate — ``passed / total``; ``total=0`` is ``None``.
+        junit_xml_to_receipt_tests — pytest JUnit XML → receipt test rows.
+        build_revert_proof_receipt_json — emit a bounded receipt document from JUnit.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from io import BytesIO
 from typing import TYPE_CHECKING, Any, Final, Literal
@@ -162,6 +165,90 @@ def _validation_summary(err: ValidationError) -> str:
     loc = ".".join(str(part) for part in first.get("loc", ())) or "<document>"
     more = f" (and {len(errors) - 1} more)" if len(errors) > 1 else ""
     return f"receipt failed validation at {loc}: {first.get('type', 'invalid')}{more}"
+
+
+def _junit_status(case: ET.Element) -> RevertProofStatus:
+    tags = {child.tag for child in case}
+    if "failure" in tags:
+        return "failed"
+    if "error" in tags:
+        return "error"
+    return "passed"
+
+
+def _junit_node_id(case: ET.Element) -> tuple[str, str]:
+    """Return ``(node_id, file)`` for one JUnit testcase (pytest layout)."""
+    name = str(case.get("name") or "").strip()
+    file_attr = str(case.get("file") or "").strip()
+    if file_attr and name:
+        node_id = f"{_norm_path(file_attr)}::{name}"
+        return node_id, _norm_path(file_attr)
+    classname = str(case.get("classname") or "").strip()
+    if classname and name:
+        file_guess = classname.replace(".", "/") + ".py"
+        node_id = f"{_norm_path(file_guess)}::{name}"
+        return node_id, _norm_path(file_guess)
+    fallback = file_attr or classname or name
+    return fallback, _norm_path(file_attr) if file_attr else ""
+
+
+def junit_xml_to_receipt_tests(xml_text: str) -> tuple[RevertProofTest, ...]:
+    """Map pytest JUnit XML to receipt test rows under count bounds."""
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as err:
+        raise RevertProofReceiptError("junit xml is not well-formed", kind="invalid") from err
+
+    rows: list[RevertProofTest] = []
+    for case in root.iter("testcase"):
+        node_id, file_path = _junit_node_id(case)
+        if not node_id.strip():
+            continue
+        if len(node_id) > RECEIPT_MAX_ID_CHARS:
+            raise RevertProofReceiptError(
+                f"junit testcase id exceeds {RECEIPT_MAX_ID_CHARS} characters", kind="invalid"
+            )
+        file_value = file_path or None
+        if file_value and len(file_value) > RECEIPT_MAX_PATH_CHARS:
+            raise RevertProofReceiptError(
+                f"junit testcase file exceeds {RECEIPT_MAX_PATH_CHARS} characters", kind="invalid"
+            )
+        rows.append(
+            RevertProofTest(
+                id=node_id,
+                status=_junit_status(case),
+                file=file_value,
+            )
+        )
+    if len(rows) > RECEIPT_MAX_TESTS:
+        raise RevertProofReceiptError(
+            f"junit lists more than {RECEIPT_MAX_TESTS} tests", kind="oversized"
+        )
+    return tuple(rows)
+
+
+def build_revert_proof_receipt_json(
+    *,
+    merge_base_sha: str,
+    head_sha: str,
+    junit_xml: str,
+) -> str:
+    """Build a ``mergecraft.revert-proof/1`` JSON document from JUnit XML."""
+    tests = junit_xml_to_receipt_tests(junit_xml)
+    payload = {
+        "schema": RECEIPT_SCHEMA_ID,
+        "merge_base_sha": merge_base_sha,
+        "head_sha": head_sha,
+        "tests": [
+            {
+                "id": row.id,
+                "status": row.status,
+                **({"file": row.file} if row.file else {}),
+            }
+            for row in tests
+        ],
+    }
+    return json.dumps(payload, separators=(",", ":"))
 
 
 def parse_revert_proof_receipt(
@@ -527,8 +614,10 @@ __all__ = [
     "RevertProofReceipt",
     "RevertProofReceiptError",
     "RevertProofTest",
+    "build_revert_proof_receipt_json",
     "changed_test_paths_from_diff",
     "collect_ci_revert_proof_findings",
+    "junit_xml_to_receipt_tests",
     "parse_revert_proof_artifact",
     "parse_revert_proof_receipt",
     "pass_under_revert_rate",

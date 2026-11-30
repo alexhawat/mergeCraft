@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from mergecraft.ci.revert_proof import build_revert_proof_receipt_json
 from mergecraft.config.settings import GateMode, default_settings
 from mergecraft.config.settings_snapshot import RepoSettingsSnapshot
 from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
@@ -93,6 +94,37 @@ def _mode_snapshot(tmp_path: Path, mode: GateMode) -> RepoSettingsSnapshot:
     settings = default_settings()
     settings.revert_proof.mode = mode
     return RepoSettingsSnapshot(settings=settings, config_hash="", repo_root=tmp_path)
+
+
+def test_junit_built_receipt_end_to_end_finds_weak_test() -> None:
+    module = _revert_proof()
+    junit = (_FIXTURES / "pytest-junit.xml").read_text(encoding="utf-8")
+    document = build_revert_proof_receipt_json(merge_base_sha=BASE, head_sha=HEAD, junit_xml=junit)
+    parsed = module.parse_revert_proof_artifact(document, filename="revert-proof.json")
+    result = module.revert_proof_findings(
+        parsed, diff=_DIFF, mode="shadow", merge_base_sha=BASE, head_sha=HEAD
+    )
+    assert len(result.findings) == 1
+    assert result.findings[0].rule_id == "revert-proof-weak"
+
+
+def test_sha_mismatch_suppresses_findings() -> None:
+    module = _revert_proof()
+    document = (_FIXTURES / "weak-pass.json").read_text(encoding="utf-8")
+    parsed = module.parse_revert_proof_artifact(document)
+    result = module.revert_proof_findings(
+        parsed,
+        diff=_DIFF,
+        merge_base_sha="c" * 40,
+        head_sha="d" * 40,
+    )
+    assert result.findings == []
+
+
+def test_unsupported_artifact_format_records_skip() -> None:
+    module = _revert_proof()
+    parsed = module.parse_revert_proof_artifact("not json at all", filename="report.txt")
+    assert parsed.skip_reason is not None
 
 
 def test_weak_test_on_changed_path_is_evidence() -> None:

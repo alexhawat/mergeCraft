@@ -12,6 +12,8 @@ from mergecraft.ci.revert_proof import (
     RECEIPT_MAX_BYTES,
     RECEIPT_SCHEMA_ID,
     RevertProofReceiptError,
+    build_revert_proof_receipt_json,
+    junit_xml_to_receipt_tests,
     parse_revert_proof_receipt,
     pass_under_revert_rate,
 )
@@ -77,6 +79,27 @@ def test_extra_top_level_key_is_rejected() -> None:
 )
 def test_pass_under_revert_rate(passed: int, total: int, expected: float | None) -> None:
     assert pass_under_revert_rate(passed, total) == expected
+
+
+def test_junit_fixture_builds_receipt_rows_matching_parser() -> None:
+    xml_text = (_FIXTURES / "pytest-junit.xml").read_text(encoding="utf-8")
+    junit_rows = junit_xml_to_receipt_tests(xml_text)
+    assert len(junit_rows) == 3
+    json_doc = build_revert_proof_receipt_json(
+        merge_base_sha=BASE, head_sha=HEAD, junit_xml=xml_text
+    )
+    receipt = parse_revert_proof_receipt(json_doc)
+    assert len(receipt.tests) == 3
+    by_id = {row.id: row.status for row in receipt.tests}
+    assert by_id["tests/test_mod.py::test_watch"] == "passed"
+    assert by_id["tests/test_mod.py::test_fails_under_revert"] == "failed"
+    assert by_id["tests/test_other.py::test_unchanged"] == "passed"
+
+
+def test_malformed_junit_is_rejected() -> None:
+    with pytest.raises(RevertProofReceiptError) as err:
+        junit_xml_to_receipt_tests("<not-xml")
+    assert err.value.kind == "invalid"
 
 
 def test_receipt_model_forbids_unknown_test_fields() -> None:

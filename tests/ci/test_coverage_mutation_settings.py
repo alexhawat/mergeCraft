@@ -164,7 +164,12 @@ def test_c2_c4_deliverable_symbol_export() -> None:
     from mergecraft.ci.crap import CrapBands
     from mergecraft.ci.local_evidence import LocalEvidenceResult
     from mergecraft.ci.mutation import MutationIngestResult, MutationSurvivor, ParsedMutation
-    from mergecraft.ci.revert_proof import ParsedRevertProof, RevertProofIngestResult
+    from mergecraft.ci.revert_proof import (
+        ParsedRevertProof,
+        RevertProofIngestResult,
+        build_revert_proof_receipt_json,
+        junit_xml_to_receipt_tests,
+    )
     from mergecraft.config.settings import (
         CoverageBandSettings,
         CoverageSettings,
@@ -192,6 +197,8 @@ def test_c2_c4_deliverable_symbol_export() -> None:
     assert RevertProofIngestResult.__name__ == "RevertProofIngestResult"
     assert RevertProofSettings.__name__ == "RevertProofSettings"
     assert "ci_revert_proof_artifacts" in ToolContext.__dataclass_fields__
+    assert callable(build_revert_proof_receipt_json)
+    assert callable(junit_xml_to_receipt_tests)
     assert LocalEvidenceResult.__name__ == "LocalEvidenceResult"
 
 
