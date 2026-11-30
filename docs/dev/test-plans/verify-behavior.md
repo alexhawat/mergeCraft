@@ -47,7 +47,7 @@ real-Chrome test self-skips with a named CDP reason.
 | A failed Jev transport is `unverified` (`transport_error`), never an escaping exception | `test_jev_transport_failure.py` |
 | A Jev client failure yields a `partial` report, not an aborted run | `test_jev_transport_failure.py` |
 | No count/rate name is sent to Jev | `test_jev_seam.py` |
-| Protocol module does not import Playwright | `test_driver_protocol.py::test_protocol_module_does_not_import_playwright` |
+| No verify seam module imports Playwright, even behind `try` (fresh interpreter) | `test_driver_protocol.py::test_protocol_module_does_not_import_playwright` |
 | `--artifacts-dir` without stack is not a pass | `test_extra.py::test_cli_artifacts_dir_without_browser_stack_is_not_a_pass` |
 | Action failure still writes `report.json` | `test_cli.py::test_cli_action_failure_writes_report_json` |
 

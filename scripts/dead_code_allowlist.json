@@ -249,6 +249,16 @@
     ]
   },
   {
+    "reason": "Versioned behaviour-verification report contract in mergecraft.verify.models and mergecraft.verify.review: the schema version, criterion statuses, JSON Schema export, behaviour-section renderer and always-empty Findings mapping. tests/verify imports and pins them from these submodules; the package root no longer re-exports them, so the production scan sees no caller.",
+    "symbols": [
+      "src/mergecraft/verify/models.py:function:verification_report_schema",
+      "src/mergecraft/verify/models.py:variable:CRITERION_STATUSES",
+      "src/mergecraft/verify/models.py:variable:VERIFICATION_SCHEMA_VERSION",
+      "src/mergecraft/verify/review.py:function:render_behavior_section",
+      "src/mergecraft/verify/review.py:function:verification_report_to_findings"
+    ]
+  },
+  {
     "reason": "Named Pydantic/dataclass fields, enum values, and public state/type aliases form serialized results, configuration schemas, or supported integration contracts. They are reviewed individually, not exempted by model/module pattern.",
     "symbols": [
       "src/mergecraft/action/inputs.py:variable:Shorthand",
@@ -453,9 +463,7 @@
       "src/mergecraft/verify/models.py:variable:network_summary",
       "src/mergecraft/verify/models.py:variable:prior_screenshots",
       "src/mergecraft/verify/models.py:variable:video",
-      "src/mergecraft/verify/models.py:variable:yaml_input",
-      "src/mergecraft/verify/models.py:variable:VERIFICATION_SCHEMA_VERSION",
-      "src/mergecraft/verify/models.py:variable:CRITERION_STATUSES"
+      "src/mergecraft/verify/models.py:variable:yaml_input"
     ]
   },
   {
@@ -500,10 +508,7 @@
       "src/mergecraft/jev/questions.py:method:question_type",
       "src/mergecraft/utils/memory.py:method:add_rule",
       "src/mergecraft/yes/__init__.py:method:has",
-      "src/mergecraft/yes/__init__.py:method:invalidate",
-      "src/mergecraft/verify/models.py:function:verification_report_schema",
-      "src/mergecraft/verify/review.py:function:render_behavior_section",
-      "src/mergecraft/verify/review.py:function:verification_report_to_findings"
+      "src/mergecraft/yes/__init__.py:method:invalidate"
     ]
   },
   {
