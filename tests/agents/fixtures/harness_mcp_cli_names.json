@@ -18,5 +18,9 @@
   "gemini": {
     "create_pull_request_review": "mcp_mergecraft_create_pull_request_review",
     "cli_docs": "Gemini CLI MCP tools: mcp_<server>_<tool> (types.py format_mcp_tool_ref)"
+  },
+  "agents-sdk": {
+    "create_pull_request_review": "create_pull_request_review",
+    "cli_docs": "OpenAI Agents SDK MCP client exposes the server tool name when include_server_in_tool_names is false."
   }
 }

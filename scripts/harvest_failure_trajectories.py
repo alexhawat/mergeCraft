@@ -294,6 +294,7 @@ def _run_step(step: HarvestStep, *, cwd: Path) -> dict[str, Any] | None:
         home = Path(step.env["MERGECRAFT_EVIDENCE_DIR"]).parent.parent / "home"
         home.mkdir(mode=0o700, exist_ok=True)
         env.update(step.env, HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"))
+        cwd = home
     else:
         env = {**os.environ, **step.env}
     for key, value in step.env.items():
@@ -350,22 +351,23 @@ def main(
 
     budget = None
     if args.harness or args.budget_usd is not None:
-        from mergecraft.agents_sdk.harvest_budget import MODEL, REQUEST_USD
+        from mergecraft.agents_sdk.harvest_budget import REQUEST_USD
+        from mergecraft.models import HARVEST_OPENAI_MODEL
 
         try:
             budget = Decimal(args.budget_usd or "")
             if (
                 not budget.is_finite()
                 or budget < REQUEST_USD
-                or args.model not in (None, f"openai/{MODEL}")
+                or args.model not in (None, f"openai/{HARVEST_OPENAI_MODEL}")
             ):
                 raise ValueError
         except (ValueError, InvalidOperation):
             sys.stderr.write(
-                f"error: the SDK harvest requires a finite --budget-usd >= 0.03 and model openai/{MODEL}\n"
+                f"error: the SDK harvest requires a finite --budget-usd >= 0.03 and model openai/{HARVEST_OPENAI_MODEL}\n"
             )
             return 2
-        args.model = f"openai/{MODEL}"
+        args.model = f"openai/{HARVEST_OPENAI_MODEL}"
         if args.execute and not os.environ.get("OPENAI_API_KEY"):
             sys.stderr.write(
                 "error: OPENAI_API_KEY is required for the Agents SDK harvest; no requests were sent\n"

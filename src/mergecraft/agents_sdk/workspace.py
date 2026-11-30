@@ -41,7 +41,8 @@ def workspace_tools(ctx: AgentRunContext, *, primary: bool) -> list[FunctionTool
             return [line[:2000] for line in rows], any(len(line) > 2000 for line in rows)
 
         rows, truncated = await asyncio.to_thread(excerpt)
-        if rows and not truncated:
+        # A specialist reading the patch cannot fulfill the primary reviewer's coverage.
+        if primary and rows and not truncated:
             record_driver_read(
                 ctx.tool_state, path=path, span=(first_line, first_line + len(rows) - 1)
             )

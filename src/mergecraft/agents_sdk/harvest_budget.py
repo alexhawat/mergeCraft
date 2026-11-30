@@ -16,14 +16,15 @@ import httpx
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-MODEL = "gpt-4o-mini-2024-07-18"
+from mergecraft.models import HARVEST_OPENAI_MODEL
+
 # Standard text pricing: 128k input at $0.15/M plus 4096 output at $0.60/M < $0.022.
 # Round up and keep the reservation even on an upstream error or lost response.
 REQUEST_USD = Decimal("0.03")
 
 
 def _text_request(body: dict[str, Any]) -> dict[str, Any]:
-    if body.get("model") != MODEL or body.get("stream") or body.get("n", 1) != 1:
+    if body.get("model") != HARVEST_OPENAI_MODEL or body.get("stream") or body.get("n", 1) != 1:
         raise ValueError("Unsupported harvest request")
     messages = body["messages"]
     if not isinstance(messages, list) or not messages:
@@ -48,7 +49,7 @@ def _text_request(body: dict[str, Any]) -> dict[str, Any]:
     }
     return {
         **optional,
-        "model": MODEL,
+        "model": HARVEST_OPENAI_MODEL,
         "messages": messages,
         "max_completion_tokens": 4096,
         "service_tier": "default",
