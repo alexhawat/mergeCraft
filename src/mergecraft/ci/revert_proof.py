@@ -35,6 +35,7 @@ from io import BytesIO
 from typing import TYPE_CHECKING, Any, Final, Literal
 from zipfile import BadZipFile, ZipFile
 
+from defusedxml.common import DefusedXmlException
 from defusedxml.ElementTree import ParseError, fromstring
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -197,7 +198,7 @@ def junit_xml_to_receipt_tests(xml_text: str) -> tuple[RevertProofTest, ...]:
     """Map pytest JUnit XML to receipt test rows under count bounds."""
     try:
         root = fromstring(xml_text)
-    except ParseError as err:
+    except (ParseError, DefusedXmlException) as err:
         raise RevertProofReceiptError("junit xml is not well-formed", kind="invalid") from err
 
     rows: list[RevertProofTest] = []

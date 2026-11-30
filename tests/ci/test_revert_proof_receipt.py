@@ -102,6 +102,17 @@ def test_malformed_junit_is_rejected() -> None:
     assert err.value.kind == "invalid"
 
 
+def test_hostile_junit_dtd_is_rejected() -> None:
+    hostile = (
+        '<?xml version="1.0"?>'
+        '<!DOCTYPE testsuite [<!ENTITY xxe "x">]>'
+        '<testsuite><testcase name="t" file="f.py"/></testsuite>'
+    )
+    with pytest.raises(RevertProofReceiptError) as err:
+        junit_xml_to_receipt_tests(hostile)
+    assert err.value.kind == "invalid"
+
+
 def test_receipt_model_forbids_unknown_test_fields() -> None:
     from mergecraft.ci.revert_proof import RevertProofTest
 
