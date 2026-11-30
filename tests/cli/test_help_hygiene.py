@@ -87,7 +87,9 @@ def test_legacy_credential_can_read_stdin_without_echoing_it(tmp_path: Path) -> 
     assert "deprecated" not in piped.output
     assert secret not in piped.output
     legacy = runner.invoke(app, [*base, secret])
-    assert "deprecated" in legacy.stderr
+    assert legacy.exit_code == 2
+    assert "Pipe the credential" in legacy.stderr
+    assert "unknown provider" not in legacy.output
     assert secret not in legacy.output
     empty = runner.invoke(app, [*base, "-"], input="\n")
     assert "Standard input contained no credential" in empty.stderr

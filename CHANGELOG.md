@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Local CLI repository flags accept `--cwd`, and legacy credential flags accept stdin.
+- Local CLI repository flags accept `--cwd`, and credential flags require stdin for secret values.
   Expensive CI checks wait for the rules job. Release publication verifies full CI on
   the exact prepared commit.
 

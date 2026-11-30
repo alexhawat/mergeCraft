@@ -16,8 +16,8 @@ command-scoped short options remain available. For example, `-p` means
 Use `provider auth LABEL --api-key-stdin` for a local key. Private reviews read
 `GH_TOKEN` and Logfire reads `MERGECRAFT_LOGFIRE_TOKEN`. To pipe one credential
 from a secret manager, pass `--token -` or `--logfire-token -` on the command
-that consumes it. Literal argv credentials are deprecated because the process
-argument list is visible while the command runs.
+that consumes it. These flags require the stdin marker because process arguments
+are visible while the command runs.
 
 ## Repository and output locations
 

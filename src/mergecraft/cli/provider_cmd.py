@@ -1384,7 +1384,7 @@ def provider_auth_cmd(
     api_key: str | None = typer.Option(
         None,
         "--api-key",
-        help="Read a local API key with --api-key-stdin. Literal --api-key values are deprecated.",
+        help="Pass - to read the local API key from stdin, or use --api-key-stdin.",
     ),
     api_key_stdin: bool = typer.Option(
         False, "--api-key-stdin", help="Read a local provider API key from standard input."
