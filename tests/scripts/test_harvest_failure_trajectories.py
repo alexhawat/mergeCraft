@@ -10,9 +10,11 @@ repository that is not confirmed public is refused.
 from __future__ import annotations
 
 import json
+import secrets
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, Never
+from urllib.parse import urlunsplit
 
 import pytest
 
@@ -20,7 +22,7 @@ from mergecraft.evidence.trajectory_audit import TRAJECTORY_CHECKS
 from scripts import harvest_failure_trajectories as harvest
 
 _COMMIT = "6197b478"
-_CANARY = "sk-canary-harvest-0123456789abcdef0123456789abcdef"
+_CANARY = "sk-" + secrets.token_hex(20)
 
 
 def _packet(**extra: Any) -> dict[str, Any]:
@@ -127,7 +129,7 @@ def test_a_packet_with_no_trajectory_is_dropped() -> None:
 def test_without_execute_nothing_runs(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    def _forbidden(*_a: object, **_k: object) -> None:
+    def _forbidden(*_a: object, **_k: object) -> Never:
         msg = "the plan-only path must not spawn anything"
         raise AssertionError(msg)
 
@@ -304,7 +306,10 @@ def test_capped_child_can_fetch_public_sources_without_ambient_credentials(
     monkeypatch.setenv("OPENAI_API_KEY", "billable-parent-key")
     monkeypatch.setenv("LLM_PROVIDER_1_API_KEY", "another-parent-key")
     monkeypatch.setenv("https_proxy", "http://proxy.example.invalid:8443")
-    monkeypatch.setenv("HTTP_PROXY", "http://account:credential@proxy.example.invalid")
+    proxy_auth = f"account:{secrets.token_hex(8)}"
+    monkeypatch.setenv(
+        "HTTP_PROXY", urlunsplit(("http", f"{proxy_auth}@proxy.example.invalid", "", "", ""))
+    )
     monkeypatch.setenv("no_proxy", "example.invalid")
     captured: dict[str, str] = {}
 

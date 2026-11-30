@@ -198,7 +198,9 @@ RUN uv sync --frozen --no-dev --extra tracing --extra agents \
     && sed -i '/uv_cache\.json/d' \
         /opt/mergecraft/.venv/lib/python3.14/site-packages/mergecraft_action-*.dist-info/RECORD \
     && rm -rf /root/.cache/uv /tmp/* \
-    && { command -v setpriv >/dev/null && getent passwd mergecraft >/dev/null || { echo "FATAL: privilege drop unavailable (setpriv or mergecraft user missing)"; exit 1; }; }
+    && if ! command -v setpriv >/dev/null || ! getent passwd mergecraft >/dev/null; then \
+        echo "FATAL: privilege drop unavailable (setpriv or mergecraft user missing)" >&2; exit 1; \
+    fi
 
 # The container build has no .git directory. Stamp only the source S, never
 # the future manifest commit C or this image's own digest D.
