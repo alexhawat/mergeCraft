@@ -19,7 +19,7 @@ def test_two_clients_share_one_reservation_and_cannot_change_model() -> None:
         return httpx.Response(503)
 
     with budget_broker(
-        Decimal("10"), "upstream-only", transport=httpx.MockTransport(upstream)
+        REQUEST_USD, "upstream-only", transport=httpx.MockTransport(upstream)
     ) as env:
         url = f"http://127.0.0.1:{env['MERGECRAFT_AGENTS_SDK_HARVEST_PORT']}/v1/chat/completions"
         headers = {"Authorization": f"Bearer {env['OPENAI_API_KEY']}"}
@@ -46,7 +46,7 @@ def test_non_text_and_hosted_tools_cannot_consume_the_text_allowance() -> None:
         )
 
     with budget_broker(
-        REQUEST_USD + Decimal("0.00154"), "upstream-only", transport=httpx.MockTransport(upstream)
+        REQUEST_USD + Decimal("0.00077"), "upstream-only", transport=httpx.MockTransport(upstream)
     ) as env:
         url = f"http://127.0.0.1:{env['MERGECRAFT_AGENTS_SDK_HARVEST_PORT']}/v1/chat/completions"
         headers = {"Authorization": f"Bearer {env['OPENAI_API_KEY']}"}
@@ -78,7 +78,27 @@ def test_settles_valid_usage_and_preserves_unaccounted_reservations() -> None:
     from mergecraft.agents_sdk.harvest_budget import _unused_reservation
 
     assert _unused_reservation(httpx.Response(200, json={"usage": usage})) == REQUEST_USD - Decimal(
-        "5.072"
+        "2.536"
     )
     for invalid in ({}, {**usage, "total_tokens": 0}, {**usage, "prompt_tokens": -1}):
         assert _unused_reservation(httpx.Response(200, json={"usage": invalid})) == 0
+
+
+def test_provider_diagnostic_only_emits_recognized_fields() -> None:
+    from mergecraft.agents_sdk.harvest_budget import _provider_error
+
+    body = {
+        "code": "invalid_function_parameters",
+        "param": "tools[2].function.parameters",
+        "message": "Invalid schema: private input",
+    }
+    assert _provider_error(httpx.Response(400, json={"error": body})) == (
+        "OpenAI HTTP 400, code=invalid_function_parameters, param=tools[2].function.parameters, reason=invalid schema"
+    )
+    for response in (
+        httpx.Response(502, text="private input"),
+        httpx.Response(
+            400, json={"error": {"code": "private", "param": "tools.private", "message": "private"}}
+        ),
+    ):
+        assert "private" not in _provider_error(response)

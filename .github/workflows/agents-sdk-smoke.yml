@@ -7,6 +7,10 @@ on:
         description: Run the public failure-trajectory batch with a $10 total allowance
         type: boolean
         default: false
+      budget_usd:
+        description: Remaining harvest allowance in USD (maximum 10)
+        type: string
+        default: "10"
   pull_request:
     paths:
       - "src/mergecraft/agents_sdk/**"
@@ -99,9 +103,11 @@ jobs:
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GH_TOKEN: ${{ github.token }}
+          HARVEST_BUDGET: ${{ inputs.budget_usd }}
         run: |
+          .venv/bin/python -c 'import os; from decimal import Decimal; b = Decimal(os.environ["HARVEST_BUDGET"]); raise SystemExit(0 if b.is_finite() and 0 < b <= 10 else 1)'
           PATH="$PWD/.venv/bin:$PATH" .venv/bin/python scripts/harvest_failure_trajectories.py \
-            --harness agents-sdk --budget-usd 10 --phase all --execute --require-coverage \
+            --harness agents-sdk --budget-usd "$HARVEST_BUDGET" --phase all --execute --require-coverage \
             --commit 989c80e6 --commit eff9ac6f --out-dir "$RUNNER_TEMP/harvest-drafts"
       - name: Keep secret-scanned drafts for human adjudication
         if: always()
