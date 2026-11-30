@@ -30,13 +30,13 @@ from __future__ import annotations
 
 import json
 import re
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from io import BytesIO
 from typing import TYPE_CHECKING, Any, Final, Literal
 from zipfile import BadZipFile, ZipFile
 
 from loguru import logger
+from defusedxml.ElementTree import ParseError, fromstring
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from mergecraft.analyzers.finding import Finding, make_finding
@@ -167,7 +167,7 @@ def _validation_summary(err: ValidationError) -> str:
     return f"receipt failed validation at {loc}: {first.get('type', 'invalid')}{more}"
 
 
-def _junit_status(case: ET.Element) -> RevertProofStatus:
+def _junit_status(case: object) -> RevertProofStatus:
     tags = {child.tag for child in case}
     if "failure" in tags:
         return "failed"
@@ -176,7 +176,7 @@ def _junit_status(case: ET.Element) -> RevertProofStatus:
     return "passed"
 
 
-def _junit_node_id(case: ET.Element) -> tuple[str, str]:
+def _junit_node_id(case: object) -> tuple[str, str]:
     """Return ``(node_id, file)`` for one JUnit testcase (pytest layout)."""
     name = str(case.get("name") or "").strip()
     file_attr = str(case.get("file") or "").strip()
@@ -195,8 +195,8 @@ def _junit_node_id(case: ET.Element) -> tuple[str, str]:
 def junit_xml_to_receipt_tests(xml_text: str) -> tuple[RevertProofTest, ...]:
     """Map pytest JUnit XML to receipt test rows under count bounds."""
     try:
-        root = ET.fromstring(xml_text)
-    except ET.ParseError as err:
+        root = fromstring(xml_text)
+    except ParseError as err:
         raise RevertProofReceiptError("junit xml is not well-formed", kind="invalid") from err
 
     rows: list[RevertProofTest] = []
