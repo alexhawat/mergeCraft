@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Revert-proof CI evidence: declare `ciEvidence.revertProofArtifacts` for a workflow
+  artifact carrying `mergecraft.revert-proof/1` JSON. mergeCraft ingests which changed
+  tests still pass when production is reverted to the merge base, and records
+  `revert-proof-weak` findings (default `revertProof.mode: shadow`). The Action never
+  runs consumer tests; see `docs/revert-proof-receipts.md`.
 - `mergecraft.agents_sdk.report`: a versioned report document
   (`mergecraft.agents-sdk-review.v1`) for an Agents SDK pull-request review, with
   `build_review_report` to apply the guardrails and wrap the agent's output, and

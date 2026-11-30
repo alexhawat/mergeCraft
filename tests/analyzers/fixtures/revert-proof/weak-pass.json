@@ -1,0 +1,22 @@
+{
+  "schema": "mergecraft.revert-proof/1",
+  "merge_base_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "tests": [
+    {
+      "id": "tests/test_mod.py::test_watch",
+      "status": "passed",
+      "file": "tests/test_mod.py"
+    },
+    {
+      "id": "tests/test_other.py::test_unchanged",
+      "status": "passed",
+      "file": "tests/test_other.py"
+    },
+    {
+      "id": "tests/test_mod.py::test_fails_under_revert",
+      "status": "failed",
+      "file": "tests/test_mod.py"
+    }
+  ]
+}
