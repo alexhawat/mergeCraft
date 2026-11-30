@@ -7,7 +7,7 @@ from decimal import Decimal
 import httpx
 import pytest
 
-from mergecraft.agents_sdk.harvest_budget import budget_broker
+from mergecraft.agents_sdk.harvest_budget import REQUEST_USD, budget_broker
 from mergecraft.models import HARVEST_OPENAI_MODEL
 
 
@@ -19,7 +19,7 @@ def test_two_clients_share_one_reservation_and_cannot_change_model() -> None:
         return httpx.Response(503)
 
     with budget_broker(
-        Decimal("0.05"), "upstream-only", transport=httpx.MockTransport(upstream)
+        Decimal("10"), "upstream-only", transport=httpx.MockTransport(upstream)
     ) as env:
         url = f"http://127.0.0.1:{env['MERGECRAFT_AGENTS_SDK_HARVEST_PORT']}/v1/chat/completions"
         headers = {"Authorization": f"Bearer {env['OPENAI_API_KEY']}"}
@@ -40,10 +40,13 @@ def test_non_text_and_hosted_tools_cannot_consume_the_text_allowance() -> None:
 
     def upstream(request: httpx.Request) -> httpx.Response:
         calls.append(request)
-        return httpx.Response(200, json={"accepted": True})
+        return httpx.Response(
+            200,
+            json={"usage": {"prompt_tokens": 200, "completion_tokens": 30, "total_tokens": 230}},
+        )
 
     with budget_broker(
-        Decimal("0.03"), "upstream-only", transport=httpx.MockTransport(upstream)
+        REQUEST_USD + Decimal("0.00154"), "upstream-only", transport=httpx.MockTransport(upstream)
     ) as env:
         url = f"http://127.0.0.1:{env['MERGECRAFT_AGENTS_SDK_HARVEST_PORT']}/v1/chat/completions"
         headers = {"Authorization": f"Bearer {env['OPENAI_API_KEY']}"}
@@ -58,11 +61,24 @@ def test_non_text_and_hosted_tools_cannot_consume_the_text_allowance() -> None:
         ):
             assert httpx.post(url, headers=headers, json={**body, **invalid}).status_code == 400
         assert not calls
-        assert httpx.post(url, headers=headers, json=body).json() == {"accepted": True}
-    assert len(calls) == 1
+        assert httpx.post(url, headers=headers, json=body).status_code == 200
+        assert httpx.post(url, headers=headers, json=body).status_code == 200
+        assert httpx.post(url, headers=headers, json=body).status_code == 402
+    assert len(calls) == 2
 
 
 @pytest.mark.parametrize("cap", ["0.02", "NaN", "Infinity"])
 def test_invalid_allowance_cannot_start_a_broker(cap: str) -> None:
     with pytest.raises(ValueError, match="Budget"), budget_broker(Decimal(cap), "unused"):
         pytest.fail("invalid allowance was accepted")
+
+
+def test_settles_valid_usage_and_preserves_unaccounted_reservations() -> None:
+    usage = {"prompt_tokens": 1_000_000, "completion_tokens": 4000, "total_tokens": 1_004_000}
+    from mergecraft.agents_sdk.harvest_budget import _unused_reservation
+
+    assert _unused_reservation(httpx.Response(200, json={"usage": usage})) == REQUEST_USD - Decimal(
+        "5.072"
+    )
+    for invalid in ({}, {**usage, "total_tokens": 0}, {**usage, "prompt_tokens": -1}):
+        assert _unused_reservation(httpx.Response(200, json={"usage": invalid})) == 0

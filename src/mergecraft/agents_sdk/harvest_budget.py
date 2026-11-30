@@ -18,9 +18,33 @@ if TYPE_CHECKING:
 
 from mergecraft.models import HARVEST_OPENAI_MODEL
 
-# Standard text pricing: 128k input at $0.15/M plus 4096 output at $0.60/M < $0.022.
-# Round up and keep the reservation even on an upstream error or lost response.
-REQUEST_USD = Decimal("0.03")
+# Worst-case standard long-context rates, including the cache-write premium.
+# https://developers.openai.com/api/docs/models/gpt-5.6-terra
+_CONTEXT_TOKENS = 1_050_000
+_MAX_OUTPUT = 4096
+_INPUT_USD = Decimal("5") / 1_000_000
+_OUTPUT_USD = Decimal("18") / 1_000_000
+REQUEST_USD = _CONTEXT_TOKENS * _INPUT_USD + _MAX_OUTPUT * _OUTPUT_USD
+
+
+def _unused_reservation(response: httpx.Response) -> Decimal:
+    """Release unused headroom only for a successful, fully accounted completion."""
+    if response.is_success:
+        try:
+            usage = response.json()["usage"]
+            prompt = usage["prompt_tokens"]
+            output = usage["completion_tokens"]
+            if (
+                type(prompt) is int
+                and 0 < prompt <= _CONTEXT_TOKENS
+                and type(output) is int
+                and 0 <= output <= _MAX_OUTPUT
+                and usage["total_tokens"] == prompt + output
+            ):
+                return REQUEST_USD - prompt * _INPUT_USD - output * _OUTPUT_USD
+        except (ValueError, KeyError, TypeError):
+            pass
+    return Decimal(0)
 
 
 def _text_request(body: dict[str, Any]) -> dict[str, Any]:
@@ -51,7 +75,7 @@ def _text_request(body: dict[str, Any]) -> dict[str, Any]:
         **optional,
         "model": HARVEST_OPENAI_MODEL,
         "messages": messages,
-        "max_completion_tokens": 4096,
+        "max_completion_tokens": _MAX_OUTPUT,
         "service_tier": "default",
     }
 
@@ -62,7 +86,7 @@ def budget_broker(
 ) -> Iterator[dict[str, str]]:
     """Issue a loopback-only bearer to children. Only this process holds the billable key."""
     if not cap.is_finite() or cap < REQUEST_USD:
-        raise ValueError("Budget must cover at least $0.03")
+        raise ValueError(f"Budget must cover at least ${REQUEST_USD}")
     token = "mc-harvest-" + secrets.token_urlsafe(32)
     lock = threading.Lock()
     remaining = cap
@@ -91,15 +115,16 @@ def budget_broker(
                     self.send_error(402, "Harvest budget exhausted")
                     return
                 remaining -= REQUEST_USD
-            try:
-                response = client.post(
-                    "https://api.openai.com/v1/chat/completions",
-                    json=payload,
-                    headers={"Authorization": f"Bearer {key}"},
-                )
-            except httpx.HTTPError:
-                self.send_error(502)
-                return
+                try:
+                    response = client.post(
+                        "https://api.openai.com/v1/chat/completions",
+                        json=payload,
+                        headers={"Authorization": f"Bearer {key}"},
+                    )
+                except httpx.HTTPError:
+                    self.send_error(502)
+                    return
+                remaining += _unused_reservation(response)
             self.send_response(response.status_code)
             self.send_header("Content-Type", "application/json")
             self.end_headers()

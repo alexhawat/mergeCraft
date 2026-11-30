@@ -12,8 +12,8 @@ from typing import Literal, TypeGuard
 from pydantic import BaseModel, ConfigDict
 
 # The prepaid text harvest reserves against the context limit and standard rates
-# of this exact model snapshot. Reprice the allowance before changing the pin.
-HARVEST_OPENAI_MODEL = "gpt-4o-mini-2024-07-18"
+# of this model. Reprice the allowance before changing the pin.
+HARVEST_OPENAI_MODEL = "gpt-5.6-terra"
 
 
 ModelRouting = Literal["bedrock", "vertex"]

@@ -390,7 +390,7 @@ def main(
                 raise ValueError
         except (ValueError, InvalidOperation):
             sys.stderr.write(
-                f"error: the SDK harvest requires a finite --budget-usd >= 0.03 and model openai/{HARVEST_OPENAI_MODEL}\n"
+                f"error: the SDK harvest requires a finite --budget-usd >= {REQUEST_USD} and model openai/{HARVEST_OPENAI_MODEL}\n"
             )
             return 2
         args.model = f"openai/{HARVEST_OPENAI_MODEL}"
