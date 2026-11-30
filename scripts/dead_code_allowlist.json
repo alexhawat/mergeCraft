@@ -281,6 +281,7 @@
       "src/mergecraft/ci/flaky.py:variable:blame_on_author",
       "src/mergecraft/ci/providers/github_actions.py:variable:supports_retry_state",
       "src/mergecraft/ci/red_green.py:variable:schema_id",
+      "src/mergecraft/ci/revert_proof.py:variable:schema_id",
       "src/mergecraft/ci/types.py:variable:failure_fingerprint",
       "src/mergecraft/ci/types.py:variable:job_url",
       "src/mergecraft/ci/types.py:variable:run_attempt",

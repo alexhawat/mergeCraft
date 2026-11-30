@@ -58,6 +58,7 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [railway-sandbox-evaluation](railway-sandbox-evaluation.md) | contributor | Evaluation kit for Railway sandboxes as ephemeral review and test runners — spike script, measurement template, go/no-go criteria. |
 | [red-green-receipts](red-green-receipts.md) | consumer | Fail-then-pass receipts that prove a fix pull request — format, bounds, trust, and a CI sketch. |
 | [release-process](release-process.md) | contributor | Release candidates, soak periods, changelog, and per-release migration notes. |
+| [revert-proof-receipts](revert-proof-receipts.md) | consumer | Revert-proof receipts that flag changed tests still passing when production is reverted — format, bounds, and a CI sketch. |
 | [supply-chain](supply-chain.md) | contributor | Supply-chain and SBOM posture for releases and the Action image. |
 | [support-matrix](support-matrix.md) | consumer | Generated six-axis support matrix — OS, SCM, languages, analyzers, providers, models. |
 | [troubleshooting](troubleshooting.md) | consumer | Symptom-first fixes for a missing check, empty secrets, skipped fork runs, and non-zero exit codes. |

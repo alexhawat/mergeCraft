@@ -95,9 +95,8 @@ ENV IS_SANDBOX=1
 # 2.6.2, pinned the same way. The base also ships libpam* 1.5.2-6+deb12u2,
 # vulnerable to CVE-2025-6020 (HIGH: pam_namespace path traversal to local
 # root); 1.5.2-6+deb12u3 fixes it, and all four PAM packages are pinned
-# together so their exact-version dependencies resolve.
-# libzstd1 1.5.4+dfsg2-5 from the base fails the HIGH/CRITICAL image scan for
-# CVE-2026-124851; 1.5.4+dfsg2-5+deb12u1 fixes it and is pinned the same way.
+# together so their exact-version dependencies resolve. libzstd1 and zlib1g
+# from the slim base lag bookworm-security (CVE-2026-124851, CVE-2026-85091).
 RUN apt-get update -qq \
     && apt-get install -qq -y --no-install-recommends \
         apt=2.6.2 \
@@ -115,6 +114,7 @@ RUN apt-get update -qq \
         libpcre2-8-0=10.42-1+deb12u2 \
         libssl3=3.0.22-1~deb12u2 \
         libzstd1=1.5.4+dfsg2-5+deb12u1 \
+        zlib1g=1:1.2.13.dfsg-1+deb12u1 \
         openssh-client \
         openssl=3.0.22-1~deb12u2 \
         procps \
