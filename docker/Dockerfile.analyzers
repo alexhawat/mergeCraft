@@ -191,7 +191,7 @@ COPY integrations/opencode ./integrations/opencode
 
 # ``--extra tracing`` installs logfire + the OpenTelemetry SDK/exporter; without it
 # ``tracing-to: logfire`` silently exports nothing (same as docker/Dockerfile).
-RUN uv sync --frozen --no-dev --extra tracing \
+RUN uv sync --frozen --no-dev --extra tracing --extra agents \
     && useradd -m -u 10001 -s /bin/bash mergecraft \
     && python -m compileall -q /opt/mergecraft \
     && rm -f /opt/mergecraft/.venv/lib/python3.14/site-packages/mergecraft_action-*.dist-info/uv_cache.json \

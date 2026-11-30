@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from mergecraft.mcp.context import ToolContext
     from mergecraft.mcp.tool_state import ToolState
 
-HarnessName = Literal["claude", "opencode", "codex", "gemini", "cursor"]
+HarnessName = Literal["agents-sdk", "claude", "opencode", "codex", "gemini", "cursor"]
 
 _REVIEWER_DESCRIPTION = (
     "Read-only review subagent for lens-based code review. "
@@ -450,6 +450,17 @@ def render_agents(
         tool_state=tool_state,
     )
 
+    if harness_name == "agents-sdk":
+        payload = {
+            binding.agent_id: {
+                "role": binding.role.value,
+                "instructions": resolve_prompt_text(
+                    binding.prompt_id, version=binding.prompt_version
+                ),
+            }
+            for binding in bindings
+        }
+        return HarnessRenderResult(harness_name, payload, tuple(payload))
     if harness_name == "claude":
         return _render_claude(bindings, ctx=ctx, settings=settings)
     if harness_name == "opencode":

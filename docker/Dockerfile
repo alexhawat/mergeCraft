@@ -165,7 +165,7 @@ COPY integrations/opencode ./integrations/opencode
 # with a warning (src/mergecraft/tracing/sinks.py), so an Action run wired with
 # ``tracing-to: logfire`` would silently export nothing. The extra is exact-pinned
 # in pyproject and covered by ``uv.lock``, so ``--frozen`` still applies.
-RUN uv sync --frozen --no-dev --extra tracing \
+RUN uv sync --frozen --no-dev --extra tracing --extra agents \
     && useradd -m -u 10001 -s /bin/bash mergecraft \
     && python -m compileall -q /opt/mergecraft \
     && rm -f /opt/mergecraft/.venv/lib/python3.14/site-packages/mergecraft_action-*.dist-info/uv_cache.json \

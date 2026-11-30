@@ -197,7 +197,7 @@ jobs:
 
   coverage-gate:
     name: Verify (coverage gate py3.14)
-    needs: changes
+    needs: [changes, verify-rules]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -319,7 +319,7 @@ jobs:
   # classifier is read from the base blob so a PR cannot classify itself out.
   privileged-proofs:
     name: Privileged boundary proofs
-    needs: changes
+    needs: [changes, verify-rules]
     if: needs.changes.outputs.image_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -435,7 +435,7 @@ jobs:
   static-checks:
     name: Static checks (py${{ matrix.python }})
     # Static work needs only classification, not images or acceptance tests.
-    needs: changes
+    needs: [changes, verify-rules]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -618,7 +618,7 @@ jobs:
 
   security:
     name: Verify (security audit py${{ matrix.python }})
-    needs: changes
+    needs: [changes, verify-rules]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -765,7 +765,7 @@ jobs:
   # The check summary (GITHUB_STEP_SUMMARY / format_pr_gate_summary) states
   # that this proves structural replay, not live detection quality.
   eval-gate:
-    needs: changes
+    needs: [changes, verify-rules]
     if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
     name: Eval gate (structural replay, not live detection)
     runs-on: ubuntu-latest
@@ -810,7 +810,7 @@ jobs:
           make eval-trajectory-gate
 
   eval-rescore-delta:
-    needs: changes
+    needs: [changes, verify-rules]
     name: Eval rescore delta (advisory, reviewer surface)
     if: needs.changes.outputs.image_only != 'true' && (github.event_name == 'pull_request')
     runs-on: ubuntu-latest
@@ -849,7 +849,7 @@ jobs:
   # is not a live-reviewer comparison and leaves #737 open.
   # continue-on-error keeps it advisory, and it reads no provider secret.
   shadow-comparison:
-    needs: changes
+    needs: [changes, verify-rules]
     if: needs.changes.outputs.image_only != 'true'
     name: Shadow fixture replay (advisory, keyless)
     runs-on: ubuntu-latest

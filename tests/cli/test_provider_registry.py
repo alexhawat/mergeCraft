@@ -87,4 +87,4 @@ def test_list_supported_harnesses_is_generated_from_code() -> None:
         pytest.fail("provider_registry.list_supported_harnesses is not implemented")
 
     names = {row[0] if isinstance(row, (tuple, list)) else row.name for row in list_fn()}
-    assert names == {"opencode", "codex", "claude", "gemini", "cursor"}
+    assert names == {"agents-sdk", "opencode", "codex", "claude", "gemini", "cursor"}

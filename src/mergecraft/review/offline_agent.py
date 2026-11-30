@@ -223,7 +223,10 @@ def _prepare_offline_agent(
     setup_script_skip_reason = bind_filtered_execution_settings(settings, resolved_tier, drops)
     if setup_script_skip_reason:
         tool_state.setup_script_skip_reason = setup_script_skip_reason
-    chain = effective_model_chain(settings, head=model, pin=settings.model_pin)
+    from mergecraft.config.env import AgentRuntimeEnv
+
+    sdk_harvest = AgentRuntimeEnv().agents_sdk_harvest_port is not None
+    chain = effective_model_chain(settings, head=model, pin=settings.model_pin or sdk_harvest)
     if not chain:
         raise ConfigurationError(
             "no model chain configured — set models: in .mergecraft/config.yaml"

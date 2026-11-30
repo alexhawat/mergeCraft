@@ -77,7 +77,8 @@ def test_each_phase_provokes_its_failure_shape() -> None:
     execute = _step("exec")
 
     assert env_step.env["MERGECRAFT_ALLOW_UNSANDBOXED_SHELL"] == ""
-    assert transient.env["HTTPS_PROXY"].startswith("http://127.0.0.1:")
+    assert "HTTPS_PROXY" not in transient.env
+    assert "127.0.0.1:9" in transient.argv[transient.argv.index("--prompt") + 1]
     assert execute.argv[-2:] == ("--shell", "enabled")
     assert "--shell" not in env_step.argv
 
@@ -184,11 +185,12 @@ def test_execute_writes_a_null_label_draft_per_clean_packet(
         ],
         run_step=lambda *_a, **_k: next(packets),
         is_public=lambda _repo: True,
+        resolve_revision=lambda _repo, _rev: (_COMMIT.ljust(40, "0"), "1" * 40),
     )
 
     assert code == 0
     written = sorted(tmp_path.glob("*.json"))
-    assert [path.name for path in written] == [f"harvest-environment-{_COMMIT}.json"]
+    assert [path.name for path in written] == [f"harvest-environment-{_COMMIT.ljust(12, '0')}.json"]
     draft = json.loads(written[0].read_text(encoding="utf-8"))
     assert all(label["truth"] is None for label in draft["labels"])
     assert "1 draft(s) written, 1 dropped" in capsys.readouterr().out
@@ -273,3 +275,22 @@ def test_run_step_ignores_a_packet_left_by_an_earlier_run(
     _fake_review(monkeypatch, {})
 
     assert harvest._run_step(step, cwd=tmp_path) is None
+
+
+def test_execute_fails_when_no_candidate_coverage(tmp_path: Path) -> None:
+    options = ["--commit", _COMMIT, "--phase", "exec", "--execute", "--out-dir", str(tmp_path)]
+
+    def invoke(packet: dict[str, Any] | None, *flags: str) -> int:
+        return harvest.main(
+            [*options, *flags],
+            run_step=lambda *_a, **_k: packet,
+            is_public=lambda _: True,
+            resolve_revision=lambda *_: ("a" * 40, "b" * 40),
+        )
+
+    assert invoke(None) == 1
+    assert invoke(_packet(), "--require-coverage") == 1
+
+
+def test_a_malformed_packet_cannot_become_a_draft() -> None:
+    assert harvest.make_draft({"trajectory": {"tool_calls": "broken"}}, _step()) is None

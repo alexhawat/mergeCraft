@@ -149,6 +149,36 @@ jobs:
           gh workflow run ci-cd.yml --ref "${PREPARED_BRANCH}"
           echo "Dispatched CI/CD on ${PREPARED_BRANCH}; its build-dist job uploads artifact-python-dist." >> "$GITHUB_STEP_SUMMARY"
 
+  tier-three:
+    name: Require full CI on the prepared release SHA
+    needs: prepare
+    if: ${{ needs.prepare.outputs.sha != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    steps:
+      - name: Dispatch and verify full CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_BRANCH: ${{ needs.prepare.outputs.branch }}
+          RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          set -euo pipefail
+          run_id=$(gh api --method POST "repos/$GH_REPO/actions/workflows/ci.yml/dispatches" \
+            -f ref="$RELEASE_BRANCH" -F return_run_details=true --jq '.workflow_run_id')
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          actual=$(gh api "repos/$GH_REPO/actions/runs/$run_id" --jq '.head_sha')
+          if [[ "$actual" != "$RELEASE_SHA" ]]; then
+            echo "::error::CI run $run_id targets $actual, expected $RELEASE_SHA"
+            exit 1
+          fi
+          echo "Tier 3 for \`$RELEASE_SHA\`: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run_id" >> "$GITHUB_STEP_SUMMARY"
+          gh run watch "$run_id" --exit-status --interval 30
+
   # EV3 eval regression gate — structural replay of the eval bank compared
   # against the committed baseline with the declared tolerance band
   # (mergecraft.evals.gate.DEFAULT_GATE_TOLERANCE). Blocking: a metric that
@@ -197,7 +227,7 @@ jobs:
   # release, GHCR version tags and merge-back PR follow in the same job.
   publish:
     name: Publish release
-    needs: [prepare, dispatch-build, eval-gate]
+    needs: [prepare, dispatch-build, eval-gate, tier-three]
     if: ${{ needs.prepare.outputs.branch != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
