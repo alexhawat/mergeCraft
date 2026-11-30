@@ -249,6 +249,16 @@
     ]
   },
   {
+    "reason": "Versioned behaviour-verification report contract in mergecraft.verify.models and mergecraft.verify.review: the schema version, criterion statuses, JSON Schema export, behaviour-section renderer and always-empty Findings mapping. tests/verify imports and pins them from these submodules; the package root no longer re-exports them, so the production scan sees no caller.",
+    "symbols": [
+      "src/mergecraft/verify/models.py:function:verification_report_schema",
+      "src/mergecraft/verify/models.py:variable:CRITERION_STATUSES",
+      "src/mergecraft/verify/models.py:variable:VERIFICATION_SCHEMA_VERSION",
+      "src/mergecraft/verify/review.py:function:render_behavior_section",
+      "src/mergecraft/verify/review.py:function:verification_report_to_findings"
+    ]
+  },
+  {
     "reason": "Named Pydantic/dataclass fields, enum values, and public state/type aliases form serialized results, configuration schemas, or supported integration contracts. They are reviewed individually, not exempted by model/module pattern.",
     "symbols": [
       "src/mergecraft/action/inputs.py:variable:Shorthand",
