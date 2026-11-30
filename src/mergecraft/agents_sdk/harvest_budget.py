@@ -19,33 +19,24 @@ if TYPE_CHECKING:
 
 from mergecraft.models import HARVEST_OPENAI_MODEL
 
-# Worst-case Flex long-context rates, including the cache-write premium.
+# Worst-case standard long-context rates, including the cache-write premium.
 # https://developers.openai.com/api/docs/models/gpt-5.6-terra
 _CONTEXT_TOKENS = 1_050_000
 _MAX_OUTPUT = 4096
-_INPUT_USD = Decimal("2.50") / 1_000_000
-_OUTPUT_USD = Decimal("9") / 1_000_000
-REQUEST_USD = _CONTEXT_TOKENS * _INPUT_USD + _MAX_OUTPUT * _OUTPUT_USD
+_INPUT_USD = Decimal("5") / 1_000_000
+_OUTPUT_USD = Decimal("18") / 1_000_000
+MIN_REQUEST_USD = _INPUT_USD + _MAX_OUTPUT * _OUTPUT_USD
 
 
-def _unused_reservation(response: httpx.Response) -> Decimal:
-    """Release unused headroom only for a successful, fully accounted completion."""
-    if response.is_success:
-        try:
-            usage = response.json()["usage"]
-            prompt = usage["prompt_tokens"]
-            output = usage["completion_tokens"]
-            if (
-                type(prompt) is int
-                and 0 < prompt <= _CONTEXT_TOKENS
-                and type(output) is int
-                and 0 <= output <= _MAX_OUTPUT
-                and usage["total_tokens"] == prompt + output
-            ):
-                return REQUEST_USD - prompt * _INPUT_USD - output * _OUTPUT_USD
-        except (ValueError, KeyError, TypeError):
-            pass
-    return Decimal(0)
+def _count_input(client: httpx.Client, payload: dict[str, Any]) -> int:
+    result = client.post("https://api.openai.com/v1/responses/input_tokens", json=payload)
+    if not result.is_success:
+        sys.stderr.write("Input token count: " + _provider_error(result) + "\n")
+        raise ValueError("Input token count rejected")
+    count = result.json().get("input_tokens")
+    if type(count) is not int or not 0 < count <= _CONTEXT_TOKENS:
+        raise ValueError("Invalid input token count")
+    return count
 
 
 def _provider_error(response: httpx.Response) -> str:
@@ -77,7 +68,7 @@ def _provider_error(response: httpx.Response) -> str:
         code = "unknown"
     param = error.get("param")
     if not isinstance(param, str) or not re.fullmatch(
-        r"(?:tools|messages|model|service_tier|max_completion_tokens|tool_choice|"
+        r"(?:tools|messages|input|instructions|include|store|model|service_tier|max_output_tokens|max_completion_tokens|tool_choice|"
         r"temperature|top_p|parallel_tool_calls)(?:\[[0-9]{1,4}\]|\.(?:function|parameters|"
         r"name|content|role|type|description|items|properties|required|strict))*",
         param,
@@ -89,6 +80,8 @@ def _provider_error(response: httpx.Response) -> str:
             phrase
             for phrase in (
                 "invalid schema",
+                "not supported in the v1/chat/completions endpoint",
+                "not supported with this model",
                 "not supported",
                 "does not exist",
                 "organization must be verified",
@@ -105,35 +98,32 @@ def _provider_error(response: httpx.Response) -> str:
 
 
 def _text_request(body: dict[str, Any]) -> dict[str, Any]:
-    if body.get("model") != HARVEST_OPENAI_MODEL or body.get("stream") or body.get("n", 1) != 1:
+    if body.get("model") != HARVEST_OPENAI_MODEL or body.get("stream"):
         raise ValueError("Unsupported harvest request")
-    messages = body["messages"]
-    if not isinstance(messages, list) or not messages:
-        raise ValueError("Expected text messages")
-    for message in messages:
-        content = message.get("content")
-        if isinstance(content, list):
-            if not all(
-                part.get("type") == "text" and isinstance(part.get("text"), str) for part in content
+    items = body["input"]
+    if not isinstance(items, list) or not items:
+        raise ValueError("Expected self-contained text inputs")
+    for item in items:
+        kind = item.get("type", "message")
+        if kind not in ("message", "reasoning", "function_call", "function_call_output"):
+            raise ValueError("Unsupported input item")
+        if kind in ("message", "function_call_output"):
+            content = item["content" if kind == "message" else "output"]
+            if not isinstance(content, str) and not (
+                isinstance(content, list)
+                and all(
+                    part.get("type") in ("input_text", "output_text")
+                    and isinstance(part.get("text"), str)
+                    for part in content
+                )
             ):
                 raise ValueError("Only text content is supported")
-        elif content is not None and not isinstance(content, str):
-            raise ValueError("Only text content is supported")
-        if set(message) - {"role", "content", "name", "tool_calls", "tool_call_id", "refusal"}:
-            raise ValueError("Unsupported message fields")
     if any(tool.get("type") != "function" for tool in body.get("tools", [])):
         raise ValueError("Only local function tools are supported")
-    optional: dict[str, Any] = {
-        k: body[k]
-        for k in ("tools", "tool_choice", "parallel_tool_calls", "temperature", "top_p")
-        if k in body
-    }
     return {
-        **optional,
-        "model": HARVEST_OPENAI_MODEL,
-        "messages": messages,
-        "max_completion_tokens": _MAX_OUTPUT,
-        "service_tier": "flex",
+        k: body[k]
+        for k in ("input", "instructions", "model", "tools", "parallel_tool_calls", "tool_choice")
+        if k in body
     }
 
 
@@ -142,19 +132,20 @@ def budget_broker(
     cap: Decimal, key: str, *, transport: httpx.BaseTransport | None = None
 ) -> Iterator[dict[str, str]]:
     """Issue a loopback-only bearer to children. Only this process holds the billable key."""
-    if not cap.is_finite() or cap < REQUEST_USD:
-        raise ValueError(f"Budget must cover at least ${REQUEST_USD}")
+    if not cap.is_finite() or cap < MIN_REQUEST_USD:
+        raise ValueError(f"Budget must cover at least ${MIN_REQUEST_USD}")
     token = "mc-harvest-" + secrets.token_urlsafe(32)
     lock = threading.Lock()
     remaining = cap
+    rejected = False
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
             pass  # The batch summary and provider status are enough. Never log a request body.
 
         def do_POST(self) -> None:
-            nonlocal remaining
-            if self.path != "/v1/chat/completions" or not secrets.compare_digest(
+            nonlocal remaining, rejected
+            if self.path != "/v1/responses" or not secrets.compare_digest(
                 self.headers.get("Authorization", ""), f"Bearer {token}"
             ):
                 self.send_error(403)
@@ -168,22 +159,36 @@ def budget_broker(
                 self.send_error(400)
                 return
             with lock:
-                if remaining < REQUEST_USD:
+                if rejected:
+                    self.send_error(400, "Provider rejected the previous generation request")
+                    return
+                try:
+                    count = _count_input(client, payload)
+                except (ValueError, AttributeError, httpx.HTTPError):
+                    self.send_error(502, "Provider input count unavailable")
+                    return
+                reservation = count * _INPUT_USD + _MAX_OUTPUT * _OUTPUT_USD
+                if remaining < reservation:
                     self.send_error(402, "Harvest budget exhausted")
                     return
-                remaining -= REQUEST_USD
+                remaining -= reservation
                 try:
                     response = client.post(
-                        "https://api.openai.com/v1/chat/completions",
-                        json=payload,
-                        headers={"Authorization": f"Bearer {key}"},
+                        "https://api.openai.com/v1/responses",
+                        json={
+                            **payload,
+                            "max_output_tokens": _MAX_OUTPUT,
+                            "store": False,
+                            "service_tier": "default",
+                            "include": ["reasoning.encrypted_content"],
+                        },
                     )
                 except httpx.HTTPError:
                     self.send_error(502)
                     return
-                remaining += _unused_reservation(response)
+                rejected = response.status_code in (400, 401, 403, 404, 422)
             if not response.is_success:
-                sys.stderr.write(_provider_error(response) + "\n")
+                sys.stderr.write("Generation: " + _provider_error(response) + "\n")
             self.send_response(response.status_code)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -194,7 +199,12 @@ def budget_broker(
             )
 
     with (
-        httpx.Client(transport=transport, timeout=180, follow_redirects=False) as client,
+        httpx.Client(
+            transport=transport,
+            timeout=180,
+            follow_redirects=False,
+            headers={"Authorization": f"Bearer {key}"},
+        ) as client,
         ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server,
     ):
         server.daemon_threads = False

@@ -377,20 +377,20 @@ def main(
 
     budget = None
     if args.harness or args.budget_usd is not None:
-        from mergecraft.agents_sdk.harvest_budget import REQUEST_USD
+        from mergecraft.agents_sdk.harvest_budget import MIN_REQUEST_USD
         from mergecraft.models import HARVEST_OPENAI_MODEL
 
         try:
             budget = Decimal(args.budget_usd or "")
             if (
                 not budget.is_finite()
-                or budget < REQUEST_USD
+                or budget < MIN_REQUEST_USD
                 or args.model not in (None, f"openai/{HARVEST_OPENAI_MODEL}")
             ):
                 raise ValueError
         except (ValueError, InvalidOperation):
             sys.stderr.write(
-                f"error: the SDK harvest requires a finite --budget-usd >= {REQUEST_USD} and model openai/{HARVEST_OPENAI_MODEL}\n"
+                f"error: the SDK harvest requires a finite --budget-usd >= {MIN_REQUEST_USD} and model openai/{HARVEST_OPENAI_MODEL}\n"
             )
             return 2
         args.model = f"openai/{HARVEST_OPENAI_MODEL}"

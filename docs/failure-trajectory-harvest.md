@@ -56,13 +56,13 @@ uv run --extra agents python scripts/harvest_failure_trajectories.py \
 ```
 
 The OpenAI SDK batch requires `OPENAI_API_KEY`. One loopback broker holds the real key for
-the whole invocation. The broker sends one Flex text request at a time to `gpt-5.6-terra`, including
-verifier and resumed turns. Before each call it reserves $2.661864 for up to 1,050,000
-input tokens and 4,096 completion tokens. This bound includes long-context pricing and
-the cache-write premium. After a successful call with valid usage, it releases unused
-headroom. Failed or unaccounted calls retain the full reservation. The batch stops forwarding
-requests when the remaining allowance cannot cover another reservation.
-[OpenAI Flex pricing](https://developers.openai.com/api/docs/pricing)
+the whole invocation. The broker uses the Responses API for every Terra turn, including verifier and resumed
+turns. It sends the same text inputs, instructions and local function definitions to OpenAI's input
+token counter before submitting a request. It reserves the counted input at the maximum standard
+long-context cache-write rate ($5/M), plus the entire 4,096-token output ceiling at $18/M.
+Each forwarded request retains that reservation even if generation fails. An invalid count or
+insufficient remaining funds prevents generation. The reserved total is an upper bound on cost.
+[OpenAI pricing](https://developers.openai.com/api/docs/pricing)
 
 A new dispatch starts a new allowance. Set the workflow input `budget_usd` to the remaining balance when continuing an earlier run. The `agents-sdk-smoke` workflow has a manual
 `harvest` option that uses the repository secret and uploads the scanned drafts.
