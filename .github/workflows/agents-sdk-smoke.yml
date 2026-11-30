@@ -96,6 +96,7 @@ jobs:
           python - <<'PYTHON'
           import json
           import os
+          import time
           import urllib.error
           import urllib.request
 
@@ -103,6 +104,7 @@ jobs:
           for path, data in (
               (f"models/{model}", None),
               ("responses/input_tokens", {"model": model, "input": "Hello"}),
+              (f"organization/costs?start_time={int(time.time()) - 86400}&limit=1", None),
           ):
               request = urllib.request.Request(
                   f"https://api.openai.com/v1/{path}",
@@ -112,9 +114,15 @@ jobs:
               )
               try:
                   with urllib.request.urlopen(request, timeout=30) as response:
+                      if path.startswith("organization/costs"):
+                          print("OpenAI Costs API access:", response.status)
+                          continue
                       result = json.load(response)
                       print(path, response.status, result.get("input_tokens", "available"))
               except urllib.error.HTTPError as error:
+                  if path.startswith("organization/costs"):
+                      print("OpenAI Costs API access:", error.code)
+                      continue
                   # Only these fixed public requests are sent. Never echo headers or raw bodies.
                   detail = json.load(error).get("error", {})
                   code = detail.get("code")
