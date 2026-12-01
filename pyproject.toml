@@ -40,7 +40,7 @@ dependencies = [
     "uvicorn[standard]==0.54.0",
     "starlette==1.10.0",
     "jsonschema==4.26.0",
-    "semver==3.1.2",
+    "semver==3.1.3",
     "python-dotenv==1.2.4",
     # Transitive runtime requirement of httpx and starlette; the exact pin is policy.
     "anyio==4.16.0",
