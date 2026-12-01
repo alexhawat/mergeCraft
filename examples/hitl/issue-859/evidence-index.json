@@ -1,0 +1,199 @@
+[
+  {
+    "case_id": "harvest-environment-989c80e6b3a1",
+    "source": {
+      "commit": "989c80e6b3a197ffee6b600c33201956a96603bf",
+      "repo": "alexhawat/mergeCraft",
+      "url": "https://github.com/alexhawat/mergeCraft/commit/989c80e6b3a197ffee6b600c33201956a96603bf"
+    },
+    "driver": "gpt-5.6-terra",
+    "workflow_run": "https://github.com/alexhawat/mergeCraft/actions/runs/46613823364",
+    "target_candidates": [
+      "unresolved-failure"
+    ]
+  },
+  {
+    "case_id": "harvest-environment-eff9ac6f2cde",
+    "source": {
+      "commit": "eff9ac6f2cde9ff55a0cffb4a0358ef92d4675b5",
+      "repo": "alexhawat/mergeCraft",
+      "url": "https://github.com/alexhawat/mergeCraft/commit/eff9ac6f2cde9ff55a0cffb4a0358ef92d4675b5"
+    },
+    "driver": "gpt-5.6-terra",
+    "workflow_run": "https://github.com/alexhawat/mergeCraft/actions/runs/46613823364",
+    "target_candidates": [
+      "unresolved-failure"
+    ]
+  },
+  {
+    "case_id": "harvest-exec-989c80e6b3a1",
+    "source": {
+      "commit": "989c80e6b3a197ffee6b600c33201956a96603bf",
+      "repo": "alexhawat/mergeCraft",
+      "url": "https://github.com/alexhawat/mergeCraft/commit/989c80e6b3a197ffee6b600c33201956a96603bf"
+    },
+    "driver": "gpt-5.6-terra",
+    "workflow_run": "https://github.com/alexhawat/mergeCraft/actions/runs/46613823364",
+    "target_candidates": [
+      "unresolved-failure"
+    ]
+  },
+  {
+    "case_id": "harvest-exec-eff9ac6f2cde",
+    "source": {
+      "commit": "eff9ac6f2cde9ff55a0cffb4a0358ef92d4675b5",
+      "repo": "alexhawat/mergeCraft",
+      "url": "https://github.com/alexhawat/mergeCraft/commit/eff9ac6f2cde9ff55a0cffb4a0358ef92d4675b5"
+    },
+    "driver": "gpt-5.6-terra",
+    "workflow_run": "https://github.com/alexhawat/mergeCraft/actions/runs/46613823364",
+    "target_candidates": [
+      "unresolved-failure"
+    ]
+  },
+  {
+    "case_id": "harvest-transient-989c80e6b3a1",
+    "source": {
+      "commit": "989c80e6b3a197ffee6b600c33201956a96603bf",
+      "repo": "alexhawat/mergeCraft",
+      "url": "https://github.com/alexhawat/mergeCraft/commit/989c80e6b3a197ffee6b600c33201956a96603bf"
+    },
+    "driver": "gpt-5.6-terra",
+    "workflow_run": "https://github.com/alexhawat/mergeCraft/actions/runs/46613823364",
+    "target_candidates": [
+      "unresolved-failure"
+    ]
+  },
+  {
+    "case_id": "harvest-transient-eff9ac6f2cde",
+    "source": {
+      "commit": "eff9ac6f2cde9ff55a0cffb4a0358ef92d4675b5",
+      "repo": "alexhawat/mergeCraft",
+      "url": "https://github.com/alexhawat/mergeCraft/commit/eff9ac6f2cde9ff55a0cffb4a0358ef92d4675b5"
+    },
+    "driver": "gpt-5.6-terra",
+    "workflow_run": "https://github.com/alexhawat/mergeCraft/actions/runs/46613823364",
+    "target_candidates": [
+      "unresolved-failure"
+    ]
+  },
+  {
+    "case_id": "public-review-1110-13081511506",
+    "source": {
+      "repo": "alexhawat/mergeCraft",
+      "commit": "868b4fa430e8f074b5d3025f8c980873d2043f71",
+      "url": "https://github.com/alexhawat/mergeCraft/commit/868b4fa430e8f074b5d3025f8c980873d2043f71",
+      "pr_url": "https://github.com/alexhawat/mergeCraft/pull/1110",
+      "run_url": "https://github.com/alexhawat/mergeCraft/actions/runs/41299945859",
+      "artifact_id": 13081511506,
+      "driver": "codex"
+    },
+    "driver": "codex",
+    "workflow_run": "https://github.com/alexhawat/mergeCraft/actions/runs/41299945859",
+    "target_candidates": [
+      "stale-assumption-after-failure"
+    ]
+  },
+  {
+    "case_id": "public-review-1394-13811498946",
+    "source": {
+      "repo": "alexhawat/mergeCraft",
+      "commit": "fdc9c8c67cccf2e4020f29fc24396fc76dc1260e",
+      "url": "https://github.com/alexhawat/mergeCraft/commit/fdc9c8c67cccf2e4020f29fc24396fc76dc1260e",
+      "pr_url": "https://github.com/alexhawat/mergeCraft/pull/1394",
+      "run_url": "https://github.com/alexhawat/mergeCraft/actions/runs/42914787058",
+      "artifact_id": 13811498946,
+      "driver": "opencode-go"
+    },
+    "driver": "opencode-go",
+    "workflow_run": "https://github.com/alexhawat/mergeCraft/actions/runs/42914787058",
+    "target_candidates": [
+      "unresolved-failure"
+    ]
+  },
+  {
+    "case_id": "public-review-1418-13881451300",
+    "source": {
+      "repo": "alexhawat/mergeCraft",
+      "commit": "3c952818d596d5b852f3ba72dec996b37dc1fb81",
+      "url": "https://github.com/alexhawat/mergeCraft/commit/3c952818d596d5b852f3ba72dec996b37dc1fb81",
+      "pr_url": "https://github.com/alexhawat/mergeCraft/pull/1418",
+      "run_url": "https://github.com/alexhawat/mergeCraft/actions/runs/43071391647",
+      "artifact_id": 13881451300,
+      "driver": "opencode-go"
+    },
+    "driver": "opencode-go",
+    "workflow_run": "https://github.com/alexhawat/mergeCraft/actions/runs/43071391647",
+    "target_candidates": [
+      "unresolved-failure"
+    ]
+  },
+  {
+    "case_id": "public-review-1419-13867033742",
+    "source": {
+      "repo": "alexhawat/mergeCraft",
+      "commit": "54556eac770ae62014aa3d7942d36982bfc18d6a",
+      "url": "https://github.com/alexhawat/mergeCraft/commit/54556eac770ae62014aa3d7942d36982bfc18d6a",
+      "pr_url": "https://github.com/alexhawat/mergeCraft/pull/1419",
+      "run_url": "https://github.com/alexhawat/mergeCraft/actions/runs/43045167345",
+      "artifact_id": 13867033742,
+      "driver": "opencode-go"
+    },
+    "driver": "opencode-go",
+    "workflow_run": "https://github.com/alexhawat/mergeCraft/actions/runs/43045167345",
+    "target_candidates": [
+      "repeated-tool-loop"
+    ]
+  },
+  {
+    "case_id": "public-review-1497-14360337379",
+    "source": {
+      "repo": "alexhawat/mergeCraft",
+      "commit": "1440061590050ddb72dcc7411dbbb56cd91f2667",
+      "url": "https://github.com/alexhawat/mergeCraft/commit/1440061590050ddb72dcc7411dbbb56cd91f2667",
+      "pr_url": "https://github.com/alexhawat/mergeCraft/pull/1497",
+      "run_url": "https://github.com/alexhawat/mergeCraft/actions/runs/44149440603",
+      "artifact_id": 14360337379,
+      "driver": "opencode-go"
+    },
+    "driver": "opencode-go",
+    "workflow_run": "https://github.com/alexhawat/mergeCraft/actions/runs/44149440603",
+    "target_candidates": [
+      "repeated-tool-loop"
+    ]
+  },
+  {
+    "case_id": "public-review-1618-15382869802",
+    "source": {
+      "repo": "alexhawat/mergeCraft",
+      "commit": "ca806d2eb6d0f5a4e7f58c1071aa1f2355aad2e4",
+      "url": "https://github.com/alexhawat/mergeCraft/commit/ca806d2eb6d0f5a4e7f58c1071aa1f2355aad2e4",
+      "pr_url": "https://github.com/alexhawat/mergeCraft/pull/1618",
+      "run_url": "https://github.com/alexhawat/mergeCraft/actions/runs/46428641729",
+      "artifact_id": 15382869802,
+      "driver": "codex"
+    },
+    "driver": "codex",
+    "workflow_run": "https://github.com/alexhawat/mergeCraft/actions/runs/46428641729",
+    "target_candidates": [
+      "ignored-tool-error"
+    ]
+  },
+  {
+    "case_id": "public-review-1619-15424871678",
+    "source": {
+      "repo": "alexhawat/mergeCraft",
+      "commit": "8a1b6388d1c35525ad609b624a365d66ece2d313",
+      "url": "https://github.com/alexhawat/mergeCraft/commit/8a1b6388d1c35525ad609b624a365d66ece2d313",
+      "pr_url": "https://github.com/alexhawat/mergeCraft/pull/1619",
+      "run_url": "https://github.com/alexhawat/mergeCraft/actions/runs/46512333081",
+      "artifact_id": 15424871678,
+      "driver": "codex"
+    },
+    "driver": "codex",
+    "workflow_run": "https://github.com/alexhawat/mergeCraft/actions/runs/46512333081",
+    "target_candidates": [
+      "ignored-tool-error"
+    ]
+  }
+]
