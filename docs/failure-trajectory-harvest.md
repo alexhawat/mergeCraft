@@ -56,14 +56,35 @@ uv run --extra agents python scripts/harvest_failure_trajectories.py \
 ```
 
 The OpenAI SDK batch requires `OPENAI_API_KEY`. One loopback broker holds the real key for
-the whole invocation. It reserves $0.03 before each standard text request to the pinned
-`gpt-4o-mini-2024-07-18` model, including verifier and resumed turns. At $0.15/M input
-and $0.60/M output, a 128k context and 4,096-token output ceiling fit within that reservation.
-Failed requests retain their reservation. A $10 invocation can forward at most 333 requests.
-A new dispatch starts a new allowance. The `agents-sdk-smoke` workflow has a manual
+the whole invocation. The broker uses the Responses API for every Terra turn, including verifier and resumed
+turns. It sends the same text inputs, instructions and local function definitions to OpenAI's input
+token counter before each generation. The broker sets aside the maximum input and output cost
+for that request, using the applicable context tier and up to 4,096 output tokens. After a response,
+it prices reported input, cache reads, cache writes and output, then makes the unused balance
+available to the next turn. An ambiguous transport failure keeps its allowance. Missing cache
+counts retain an upper bound based on the usage that OpenAI did report. [Terra pricing](https://developers.openai.com/api/docs/models/gpt-5.6-terra)
+
+The `harvest-usage` workflow artifact contains a receipt for each forwarded request, including
+UTC time, provider identifiers when available, token counts, list-price cost or outstanding
+allowance, and the remaining budget. The workflow retains it for 90 days, including failed jobs.
+For provider-reported cost, export Costs for the UTC day and harvest project from the
+[OpenAI usage dashboard](https://platform.openai.com/usage), or query the
+[Costs API](https://developers.openai.com/api/reference/resources/admin/subresources/organization/subresources/usage/methods/costs)
+with billing read access. Group costs by API key and line item. A shared key's daily Terra total
+can include other runs. Keep billing credentials and exports local.
+
+With a billing credential in the local `OPENAI_ADMIN_KEY` environment variable, read the
+posted Terra line items with the project ID and public key identifier from the dashboard:
+
+```bash
+uv run python scripts/harvest_billing.py --utc-date 2026-11-30 \
+  --project-id "$OPENAI_PROJECT_ID" --api-key-id "$HARVEST_KEY_ID"
+```
+
+A new dispatch starts a new allowance. Set the workflow input `budget_usd` to the remaining balance when continuing an earlier run. The `agents-sdk-smoke` workflow has a manual
 `harvest` option that uses the repository secret and uploads the scanned drafts.
 A batch with zero drafts fails. With `--require-coverage` it also fails if any of the four
-target candidates are absent. [OpenAI model details](https://developers.openai.com/api/docs/models/gpt-4o-mini)
+target candidates are absent.
 
 Drafts land in `evals/trajectories/harvest-drafts/<case-id>.json`. Each holds the source
 (repository, commit, URL), the trajectory, the checks the auditor fires on it as

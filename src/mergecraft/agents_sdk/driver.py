@@ -8,7 +8,15 @@ from typing import TYPE_CHECKING, Any
 from agents.mcp import MCPServerStreamableHttp
 from openai import APIConnectionError, AsyncOpenAI, RateLimitError
 
-from agents import Agent, ModelSettings, OpenAIChatCompletionsModel, RunConfig, RunHooks, Runner
+from agents import (
+    Agent,
+    ModelSettings,
+    OpenAIChatCompletionsModel,
+    OpenAIResponsesModel,
+    RunConfig,
+    RunHooks,
+    Runner,
+)
 from mergecraft.agents.harness_render import merge_manifest_metadata, render_for_run
 from mergecraft.agents.post_run import run_post_run_retry_loop
 from mergecraft.agents.shared import AgentResult, AgentRunContext, AgentUsage, mcp_http_server_entry
@@ -106,8 +114,13 @@ async def run(ctx: AgentRunContext) -> AgentResult:
         client = await stack.enter_async_context(
             AsyncOpenAI(api_key=key, base_url=url, max_retries=0)
         )
-        model = OpenAIChatCompletionsModel(model=slug.removeprefix("openai/"), openai_client=client)
-        settings = ModelSettings(extra_args={"max_completion_tokens": 4096})
+        model_class = OpenAIResponsesModel if port is not None else OpenAIChatCompletionsModel
+        model = model_class(model=slug.removeprefix("openai/"), openai_client=client)
+        settings = (
+            ModelSettings(max_tokens=4096, store=False)
+            if port is not None
+            else ModelSettings(extra_args={"max_completion_tokens": 4096})
+        )
         primary = await stack.enter_async_context(_server(ctx, None))
         tools: list[Tool] = list(workspace_tools(ctx, primary=True))
         assert isinstance(render.payload, dict)

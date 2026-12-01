@@ -226,12 +226,19 @@ def make_draft(packet: dict[str, Any], step: HarvestStep) -> dict[str, Any] | No
         return None
     from pydantic import ValidationError
 
-    from mergecraft.evidence.trajectory import TrajectoryRecord
+    from mergecraft.evidence.trajectory import SOURCE_RUN_DIFF, TrajectoryRecord
     from mergecraft.evidence.trajectory_audit import audit_trajectory
 
     try:
         record = TrajectoryRecord.model_validate(trajectory)
     except ValidationError:
+        return None
+    # The offline reviewer can still emit the input diff after inference was denied.
+    if (
+        record.sources == [SOURCE_RUN_DIFF]
+        and not record.tool_calls
+        and record.external_trace is None
+    ):
         return None
     candidates = sorted({finding.rule_id for finding in audit_trajectory(record)})
     return {
@@ -360,7 +367,7 @@ def main(
     )
     parser.add_argument("--phase", action="append", choices=[*PHASES, "all"], default=[])
     parser.add_argument("--harness", choices=["agents-sdk"])
-    parser.add_argument("--budget-usd", help="total prepaid allowance for the Agents SDK batch")
+    parser.add_argument("--budget-usd", help="total spending allowance for the Agents SDK batch")
     parser.add_argument("--model", help="review model slug, for example openai/gpt")
     parser.add_argument(
         "--require-coverage",
@@ -377,20 +384,20 @@ def main(
 
     budget = None
     if args.harness or args.budget_usd is not None:
-        from mergecraft.agents_sdk.harvest_budget import REQUEST_USD
+        from mergecraft.agents_sdk.harvest_budget import MIN_REQUEST_USD
         from mergecraft.models import HARVEST_OPENAI_MODEL
 
         try:
             budget = Decimal(args.budget_usd or "")
             if (
                 not budget.is_finite()
-                or budget < REQUEST_USD
+                or budget < MIN_REQUEST_USD
                 or args.model not in (None, f"openai/{HARVEST_OPENAI_MODEL}")
             ):
                 raise ValueError
         except (ValueError, InvalidOperation):
             sys.stderr.write(
-                f"error: the SDK harvest requires a finite --budget-usd >= 0.03 and model openai/{HARVEST_OPENAI_MODEL}\n"
+                f"error: the SDK harvest requires a finite --budget-usd >= {MIN_REQUEST_USD} and model openai/{HARVEST_OPENAI_MODEL}\n"
             )
             return 2
         args.model = f"openai/{HARVEST_OPENAI_MODEL}"
@@ -455,7 +462,11 @@ def main(
         from mergecraft.agents_sdk.harvest_budget import budget_broker
 
         broker = (
-            budget_broker(budget, os.environ["OPENAI_API_KEY"])
+            budget_broker(
+                budget,
+                os.environ["OPENAI_API_KEY"],
+                ledger_path=args.out_dir / "accounting" / f"{Path(scratch).name}.json",
+            )
             if budget is not None
             else nullcontext({})
         )
@@ -480,7 +491,9 @@ def _execute(
         draft = make_draft(packet, step) if packet is not None else None
         if draft is None:
             dropped += 1
-            sys.stdout.write(f"dropped {step.case_id} (no packet, or the secret scan hit)\n")
+            sys.stdout.write(
+                f"dropped {step.case_id} (no usable review trajectory or secret scan hit)\n"
+            )
             continue
         observed.update(draft["auditor_candidates"])
         (out_dir / f"{step.case_id}.json").write_text(
