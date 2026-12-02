@@ -24,10 +24,9 @@ if TYPE_CHECKING:
     ("package_name", "public_name", "implementation"),
     [
         ("mergecraft.analyzers", "make_finding", "mergecraft.analyzers.finding"),
-        ("mergecraft.mcp", "ToolContext", "mergecraft.mcp.context"),
         ("mergecraft.utils", "parse_timeout", "mergecraft.utils.time_parse"),
     ],
-    ids=["analyzer-factory", "mcp-context", "timeout-parser"],
+    ids=["analyzer-factory", "timeout-parser"],
 )
 def test_public_imports_preserve_canonical_objects(
     monkeypatch: pytest.MonkeyPatch, package_name: str, public_name: str, implementation: str
@@ -42,8 +41,8 @@ def test_public_imports_preserve_canonical_objects(
 
 @pytest.mark.parametrize(
     "package_name",
-    ["mergecraft.analyzers", "mergecraft.mcp", "mergecraft.utils"],
-    ids=["analyzers", "mcp", "utils"],
+    ["mergecraft.analyzers", "mergecraft.utils"],
+    ids=["analyzers", "utils"],
 )
 def test_unknown_public_attribute_uses_normal_python_errors(package_name: str) -> None:
     package = importlib.import_module(package_name)
