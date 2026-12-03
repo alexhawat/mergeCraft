@@ -76,7 +76,6 @@ def _check_errors(workspace: Any, document: dict[str, Any]) -> list[dict[str, An
     return [item for item in check(workspace, document) if item["severity"] == "error"]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_create_reviewer_adds_an_entry(workspace: Any) -> None:
     result = _apply(
         workspace,
@@ -91,7 +90,6 @@ def test_create_reviewer_adds_an_entry(workspace: Any) -> None:
     assert entry["after"] == "reviewer"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_create_with_null_name_picks_the_first_free_name(workspace: Any) -> None:
     document = _document()
     del _agents(document)["reviewer3"]
@@ -100,13 +98,11 @@ def test_create_with_null_name_picks_the_first_free_name(workspace: Any) -> None
     assert set(_agents(result)) - before == {"reviewer3"}
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_create_duplicate_is_refused(workspace: Any) -> None:
     message = _refusal(workspace, _document(), KIND_CREATE, name="reviewer2", role="reviewer")
     assert "agent 'reviewer2' already exists" in message
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_create_bad_name_is_refused_with_the_cli_message(workspace: Any) -> None:
     from mergecraft.config.agent_roster import AgentRosterError, validate_agent_name
 
@@ -116,7 +112,6 @@ def test_create_bad_name_is_refused_with_the_cli_message(workspace: Any) -> None
     assert message == str(expected.value)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_second_orchestrator_is_refused_with_the_cli_message(workspace: Any) -> None:
     document = _document()
     _agents(document)["boss"] = {"role": "orchestrator", "modelChain": [SLUG]}
@@ -124,7 +119,6 @@ def test_second_orchestrator_is_refused_with_the_cli_message(workspace: Any) -> 
     assert "cannot create a second orchestrator" in message
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_create_lens_agent_sets_the_lens(workspace: Any) -> None:
     result = _apply(
         workspace,
@@ -137,7 +131,6 @@ def test_create_lens_agent_sets_the_lens(workspace: Any) -> None:
     assert _agents(result)["security2"]["lens"] == "security"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_delete_last_reviewer_is_refused_with_the_cli_message(workspace: Any) -> None:
     document = _document()
     del _agents(document)["reviewer2"]
@@ -146,7 +139,6 @@ def test_delete_last_reviewer_is_refused_with_the_cli_message(workspace: Any) ->
     assert "cannot delete the last 'reviewer' binding" in message
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_delete_rewires_dependants(workspace: Any) -> None:
     document = _document()
     _agents(document)["reviewer3"]["after"] = "reviewer2"
@@ -155,13 +147,11 @@ def test_delete_rewires_dependants(workspace: Any) -> None:
     assert _agents(result)["reviewer3"]["after"] == "reviewer"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_delete_implicit_agent_is_refused(workspace: Any) -> None:
     document = {"trust": {"selfReview": "off"}}
     _refusal(workspace, document, KIND_DELETE, name="reviewer")
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_rename_keeps_position_and_rewrites_after(workspace: Any) -> None:
     document = _document()
     _agents(document)["reviewer3"]["after"] = "reviewer2"
@@ -171,12 +161,10 @@ def test_rename_keeps_position_and_rewrites_after(workspace: Any) -> None:
     assert _agents(result)["reviewer9"]["role"] == "reviewer"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_rename_primary_is_refused(workspace: Any) -> None:
     _refusal(workspace, _document(), KIND_RENAME, name="reviewer", to="primary")
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_set_after_creating_a_cycle_is_refused_with_the_graph_message(
     workspace: Any,
 ) -> None:
@@ -186,13 +174,11 @@ def test_set_after_creating_a_cycle_is_refused_with_the_graph_message(
     assert "after: cycle detected" in message
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_set_after_null_removes_the_key(workspace: Any) -> None:
     result = _apply(workspace, _document(), KIND_SET, name="reviewer2", field="after", value=None)
     assert "after" not in _agents(result)["reviewer2"]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_set_after_unknown_agent_is_refused(workspace: Any) -> None:
     message = _refusal(
         workspace, _document(), KIND_SET, name="reviewer3", field="after", value="ghost"
@@ -201,24 +187,20 @@ def test_set_after_unknown_agent_is_refused(workspace: Any) -> None:
 
 
 @pytest.mark.parametrize("timeout", [0, -1, 901])
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_set_timeout_out_of_range_is_refused(workspace: Any, timeout: int) -> None:
     _refusal(workspace, _document(), KIND_SET, name="reviewer", field="timeoutS", value=timeout)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_set_timeout_in_range(workspace: Any) -> None:
     result = _apply(workspace, _document(), KIND_SET, name="reviewer", field="timeoutS", value=300)
     assert _agents(result)["reviewer"]["timeoutS"] == 300
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_set_required(workspace: Any) -> None:
     result = _apply(workspace, _document(), KIND_SET, name="reviewer", field="required", value=True)
     assert _agents(result)["reviewer"]["required"] is True
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_set_unknown_lens_is_refused(workspace: Any) -> None:
     _refusal(
         workspace,
@@ -230,7 +212,6 @@ def test_set_unknown_lens_is_refused(workspace: Any) -> None:
     )
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_assign_p0_replaces_the_primary(workspace: Any) -> None:
     result = _apply(
         workspace,
@@ -243,7 +224,6 @@ def test_assign_p0_replaces_the_primary(workspace: Any) -> None:
     assert _agents(result)["reviewer2"]["modelChain"] == [SLUG3, SLUG2]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_assign_past_the_end_is_refused_naming_the_next_slot(workspace: Any) -> None:
     message = _refusal(
         workspace,
@@ -256,20 +236,17 @@ def test_assign_past_the_end_is_refused_naming_the_next_slot(workspace: Any) -> 
     assert "next assignable slot is p2" in message
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_add_duplicate_is_a_no_op(workspace: Any) -> None:
     document = _document()
     result = _apply(workspace, document, KIND_ADD, name="reviewer2", slug=SLUG)
     assert result == document
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_remove_compacts_the_chain(workspace: Any) -> None:
     result = _apply(workspace, _document(), KIND_REMOVE, name="reviewer2", slot="p0")
     assert _agents(result)["reviewer2"]["modelChain"] == [SLUG2]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_move_reorders_and_stays_dense(workspace: Any) -> None:
     result = _apply(
         workspace, _document(), KIND_MOVE, name="reviewer2", **{"from": "p0", "to": "p1"}
@@ -277,13 +254,11 @@ def test_move_reorders_and_stays_dense(workspace: Any) -> None:
     assert _agents(result)["reviewer2"]["modelChain"] == [SLUG2, SLUG]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_unregistered_slug_is_refused(workspace: Any) -> None:
     message = _refusal(workspace, _document(), KIND_ADD, name="reviewer3", slug="acme/mystery")
     assert "unknown provider" in message
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_operation_on_an_implicit_agent_materialises_its_entry_first(
     workspace: Any,
 ) -> None:
@@ -297,7 +272,6 @@ def test_operation_on_an_implicit_agent_materialises_its_entry_first(
     assert "verifier" not in _agents(result)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_input_document_is_not_mutated(workspace: Any) -> None:
     document = _document()
     snapshot = copy.deepcopy(document)
@@ -320,7 +294,6 @@ ACCEPTED_CASES: tuple[tuple[str, dict[str, Any]], ...] = (
 
 
 @pytest.mark.parametrize(("kind", "fields"), ACCEPTED_CASES)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_result_passes_check_without_errors(
     workspace: Any, kind: str, fields: dict[str, Any]
 ) -> None:
@@ -369,7 +342,6 @@ EQUIVALENCE_CASES: tuple[tuple[list[str], dict[str, Any]], ...] = (
 
 
 @pytest.mark.parametrize(("argv", "op"), EQUIVALENCE_CASES)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_operation_matches_the_cli_config(
     tmp_path: Path, argv: list[str], op: dict[str, Any]
 ) -> None:

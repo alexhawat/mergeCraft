@@ -20,7 +20,6 @@ def registered_repo(friend_repo: Any) -> Any:
     return friend_repo
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_catalog_has_the_documented_shape(
     client: Any, auth: dict[str, str], workspace: Any
 ) -> None:
@@ -30,7 +29,6 @@ def test_catalog_has_the_documented_shape(
     assert set(body) == {"roles", "lenses", "providers", "limits"}
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_roles_contain_reviewer_and_verifier(
     client: Any, auth: dict[str, str], workspace: Any
 ) -> None:
@@ -40,7 +38,6 @@ def test_roles_contain_reviewer_and_verifier(
     assert {"reviewer", "verifier"} <= set(body["roles"])
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_every_lens_has_an_id_and_a_title(
     client: Any, auth: dict[str, str], workspace: Any
 ) -> None:
@@ -61,7 +58,6 @@ def test_every_lens_has_an_id_and_a_title(
     assert "security" in {lens["id"] for lens in body["lenses"]}
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_limits_carry_the_cli_name_pattern_and_timeout_bound(
     client: Any, auth: dict[str, str], workspace: Any
 ) -> None:
@@ -74,7 +70,6 @@ def test_limits_carry_the_cli_name_pattern_and_timeout_bound(
     assert body["limits"]["timeoutS"]["max"] == 900
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_providers_list_the_document_registered_models(
     client: Any, auth: dict[str, str], workspace: Any, registered_repo: Any
 ) -> None:
@@ -92,7 +87,6 @@ def test_providers_list_the_document_registered_models(
     }
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_catalog_route_needs_the_session_token(
     client: Any, auth: dict[str, str], workspace: Any
 ) -> None:

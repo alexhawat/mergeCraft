@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import pytest
-
 
 def _document(workspace: Any) -> dict[str, Any]:
     from mergecraft.config.io import load_config_dict
@@ -21,7 +19,6 @@ def _set_required(name: str, value: bool) -> dict[str, Any]:
     return {"kind": "agent.set", "name": name, "field": "required", "value": value}
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_edit_returns_document_view_and_issues(
     client: Any, auth: dict[str, str], workspace: Any
 ) -> None:
@@ -39,7 +36,6 @@ def test_edit_returns_document_view_and_issues(
     assert isinstance(body["issues"], list)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_refused_operation_is_422_op_refused_with_the_message(
     client: Any, auth: dict[str, str], workspace: Any
 ) -> None:
@@ -53,7 +49,6 @@ def test_refused_operation_is_422_op_refused_with_the_message(
     assert "agent 'reviewer2' already exists" in error["message"]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_unknown_operation_is_400_bad_op(client: Any, auth: dict[str, str], workspace: Any) -> None:
     response = client.post(
         _url(workspace),
@@ -64,7 +59,6 @@ def test_unknown_operation_is_400_bad_op(client: Any, auth: dict[str, str], work
     assert response.json()["error"]["code"] == "bad-op"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_edits_never_write_the_file(client: Any, auth: dict[str, str], workspace: Any) -> None:
     before = workspace.config_path.read_bytes()
     document = _document(workspace)
@@ -80,7 +74,6 @@ def test_edits_never_write_the_file(client: Any, auth: dict[str, str], workspace
     assert workspace.config_path.read_bytes() == before
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_edit_route_needs_the_session_token(
     client: Any, auth: dict[str, str], workspace: Any
 ) -> None:

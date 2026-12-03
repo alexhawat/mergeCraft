@@ -5,8 +5,6 @@ from __future__ import annotations
 import itertools
 from typing import Any
 
-import pytest
-
 MODEL = "anthropic/claude-sonnet"
 MODEL2 = "anthropic/claude-haiku"
 MODEL3 = "anthropic/claude-opus"
@@ -117,7 +115,6 @@ def _agents(view: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {agent["name"]: agent for agent in view["agents"]}
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_every_stage_and_agent_has_a_box(workspace: Any) -> None:
     view, drawing = _view_and_layout(workspace, _default_document())
     nodes = drawing["nodes"]
@@ -137,7 +134,6 @@ def test_every_stage_and_agent_has_a_box(workspace: Any) -> None:
     assert bad == []
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_boxes_do_not_overlap(workspace: Any) -> None:
     _, drawing = _view_and_layout(workspace, _three_level_document())
     items = list(drawing["nodes"].items())
@@ -150,7 +146,6 @@ def test_boxes_do_not_overlap(workspace: Any) -> None:
     assert overlaps == []
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_boxes_are_inside_width_and_height(workspace: Any) -> None:
     _, drawing = _view_and_layout(workspace, _six_parallel_document())
     width = drawing["width"]
@@ -167,7 +162,6 @@ def test_boxes_are_inside_width_and_height(workspace: Any) -> None:
     assert width >= 1000
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_all_numbers_are_integers(workspace: Any) -> None:
     _, drawing = _view_and_layout(workspace, _parallel_document())
     numbers: list[Any] = [drawing["width"], drawing["height"]]
@@ -179,7 +173,6 @@ def test_all_numbers_are_integers(workspace: Any) -> None:
     assert all(isinstance(number, int) and not isinstance(number, bool) for number in numbers)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_columns_follow_dispatch_levels(workspace: Any) -> None:
     view, drawing = _view_and_layout(workspace, _three_level_document())
     agents = _agents(view)
@@ -195,7 +188,6 @@ def test_columns_follow_dispatch_levels(workspace: Any) -> None:
     assert verifier_x > max(nodes[name]["x"] for name in non_verifier)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_same_level_is_in_name_order(workspace: Any) -> None:
     view, drawing = _view_and_layout(workspace, _six_parallel_document())
     nodes = drawing["nodes"]
@@ -207,7 +199,6 @@ def test_same_level_is_in_name_order(workspace: Any) -> None:
     assert by_y == sorted(names)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_paths_are_orthogonal(workspace: Any) -> None:
     _, drawing = _view_and_layout(workspace, _three_level_document())
     assert drawing["paths"]
@@ -222,7 +213,6 @@ def test_paths_are_orthogonal(workspace: Any) -> None:
     assert non_orthogonal == []
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_no_path_crosses_a_box(workspace: Any) -> None:
     _, drawing = _view_and_layout(workspace, _three_level_document())
     nodes = {node_id: _rect(node) for node_id, node in drawing["nodes"].items()}
@@ -240,7 +230,6 @@ def test_no_path_crosses_a_box(workspace: Any) -> None:
     assert crossings == []
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_after_edges_and_flow_edges_are_both_present_and_typed(workspace: Any) -> None:
     view, drawing = _view_and_layout(workspace, _lens_document())
     kinds = {path["kind"] for path in drawing["paths"]}
@@ -257,7 +246,6 @@ def test_after_edges_and_flow_edges_are_both_present_and_typed(workspace: Any) -
     assert {"from": "reviewer", "to": "security", "kind": "after"} in view["edges"]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_layout_is_deterministic(workspace: Any) -> None:
     document = _three_level_document()
     _, first = _view_and_layout(workspace, document)
@@ -271,7 +259,6 @@ def test_layout_is_deterministic(workspace: Any) -> None:
     assert third == first
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_card_height_grows_with_chain_length(workspace: Any) -> None:
     short = {"agents": {"reviewer": _entry(chain=[MODEL])}}
     long = {"agents": {"reviewer": _entry(chain=[MODEL, MODEL2, MODEL3])}}

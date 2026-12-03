@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import pytest
-
 
 def _document(workspace: Any) -> dict[str, Any]:
     from mergecraft.config.io import load_config_dict
@@ -97,7 +95,6 @@ def test_chain_entries_carry_slot_slug_provider_and_unknown_credential(
     ]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_view_has_a_layout_key(workspace: Any) -> None:
     view = _view(workspace, _document(workspace))
     assert "layout" in view
