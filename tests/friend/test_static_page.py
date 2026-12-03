@@ -7,10 +7,10 @@ from pathlib import Path
 
 STATIC = Path(__file__).resolve().parents[2] / "src" / "mergecraft" / "friend" / "static"
 
-URL_ATTR = re.compile(r'(?:src|href)="([^"]*)"')
-INLINE_SCRIPT = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>")
-STYLE_ATTR = re.compile(r"\bstyle\s*=")
-EVENT_ATTR = re.compile(r"\son[a-z]+\s*=")
+URL_ATTR = re.compile(r'(?:src|href)="([^"]*)"', re.IGNORECASE)
+INLINE_SCRIPT = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>", re.IGNORECASE)
+STYLE_ATTR = re.compile(r"\bstyle\s*=", re.IGNORECASE)
+EVENT_ATTR = re.compile(r"\son[a-z]+\s*=", re.IGNORECASE)
 
 
 def test_index_references_only_relative_urls() -> None:
@@ -26,6 +26,8 @@ def test_no_inline_script_or_style() -> None:
     assert INLINE_SCRIPT.search(html) is None
     assert STYLE_ATTR.search(html) is None
     assert EVENT_ATTR.search(html) is None
+    assert INLINE_SCRIPT.search("<SCRIPT>alert(1)</SCRIPT>") is not None
+    assert EVENT_ATTR.search(' <p ONCLICK ="alert(1)">') is not None
 
 
 def test_no_html_injection_sinks() -> None:
