@@ -31,13 +31,11 @@ def _errors(issues: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [issue for issue in issues if issue["severity"] == "error"]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_valid_document_has_no_errors(workspace: object) -> None:
     issues = _check(workspace, _document(workspace))
     assert _errors(issues) == []
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_unknown_top_level_key_is_a_settings_error(workspace: object) -> None:
     document = _document(workspace)
     document["nonsense"] = True
@@ -47,7 +45,6 @@ def test_unknown_top_level_key_is_a_settings_error(workspace: object) -> None:
     assert any(issue["path"] == "nonsense" for issue in errors)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_after_cycle_reports_the_graph_message(workspace: object) -> None:
     document = _document(workspace)
     document["agents"]["reviewer"]["after"] = "reviewer2"
@@ -55,7 +52,6 @@ def test_after_cycle_reports_the_graph_message(workspace: object) -> None:
     assert "after: cycle detected" in _messages(issues)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_unknown_after_target(workspace: object) -> None:
     document = _document(workspace)
     document["agents"]["reviewer2"]["after"] = "ghost"
@@ -63,7 +59,6 @@ def test_unknown_after_target(workspace: object) -> None:
     assert "after: unknown agent" in _messages(issues)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_bad_agent_name(workspace: object) -> None:
     document = _document(workspace)
     document["agents"]["Bad Name"] = {"role": "reviewer"}
@@ -71,7 +66,6 @@ def test_bad_agent_name(workspace: object) -> None:
     assert "invalid agent name" in _messages(issues)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_second_orchestrator(workspace: object) -> None:
     document = _document(workspace)
     document["agents"]["orchestrator"] = {"role": "orchestrator"}
@@ -80,7 +74,6 @@ def test_second_orchestrator(workspace: object) -> None:
     assert "orchestrator may not be duplicated" in _messages(issues)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_trust_change_on_commented_file_is_an_error(workspace: object) -> None:
     document = _document(workspace)
     document["trust"] = {"selfReview": "full", "agentSandbox": "dispatch"}
@@ -88,7 +81,6 @@ def test_trust_change_on_commented_file_is_an_error(workspace: object) -> None:
     assert "refusing to rewrite" in _messages(issues)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_trust_change_on_plain_file_is_allowed(workspace: object, friend_repo: Path) -> None:
     plain = "\n".join(line for line in CONFIG_YAML.splitlines() if not line.strip().startswith("#"))
     config_path = write_config(friend_repo, plain + "\n")
@@ -102,7 +94,6 @@ def test_trust_change_on_plain_file_is_allowed(workspace: object, friend_repo: P
     assert "refusing to rewrite" not in _messages(issues)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_changed_block_with_comments_warns_with_the_count(workspace: object) -> None:
     document = _document(workspace)
     document["agents"]["reviewer"]["budget"] = 3
@@ -113,7 +104,6 @@ def test_changed_block_with_comments_warns_with_the_count(workspace: object) -> 
     assert "1" in warnings[0]["message"]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_unwired_model_is_a_warning_without_a_fix(workspace: object) -> None:
     document = _document(workspace)
     document["agents"]["reviewer"]["modelChain"] = ["openai/gpt-5"]
@@ -124,7 +114,6 @@ def test_unwired_model_is_a_warning_without_a_fix(workspace: object) -> None:
     assert warnings[0]["fix"] is None
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_issues_are_collected_not_first_only(workspace: object) -> None:
     document = _document(workspace)
     document["nonsense"] = True
@@ -134,7 +123,6 @@ def test_issues_are_collected_not_first_only(workspace: object) -> None:
     assert "after: cycle detected" in _messages(issues)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_messages_are_the_underlying_text(workspace: object) -> None:
     from mergecraft.config.roster_graph import AfterEdge, RosterGraphError, validate_after_graph
 
@@ -151,7 +139,6 @@ def test_messages_are_the_underlying_text(workspace: object) -> None:
     assert str(raised.value) in _messages(issues)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_check_does_not_mutate_the_document(workspace: object) -> None:
     document = _document(workspace)
     snapshot = copy.deepcopy(document)

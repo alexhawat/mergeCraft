@@ -6,8 +6,6 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 
 def _document(workspace: object) -> dict[str, Any]:
     from mergecraft.config.io import load_config_dict
@@ -31,7 +29,6 @@ def _hashes(workspace: object) -> dict[str, str]:
     }
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_get_returns_document_hashes_view_issues(
     client: object, auth: dict[str, str], workspace: object
 ) -> None:
@@ -47,7 +44,6 @@ def test_get_returns_document_hashes_view_issues(
     assert body["view"]["stages"]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_check_route_returns_view_and_issues(
     client: object, auth: dict[str, str], workspace: object
 ) -> None:
@@ -62,7 +58,6 @@ def test_check_route_returns_view_and_issues(
     assert body["view"]["agents"]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_preview_shows_a_diff_and_writes_nothing(
     client: object, auth: dict[str, str], workspace: object
 ) -> None:
@@ -78,7 +73,6 @@ def test_preview_shows_a_diff_and_writes_nothing(
     assert workspace.config_path.read_bytes() == before
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_put_changes_one_key_and_keeps_every_other_line(
     client: object, auth: dict[str, str], workspace: object
 ) -> None:
@@ -113,7 +107,6 @@ def test_put_changes_one_key_and_keeps_every_other_line(
     assert load_config_dict(workspace.config_path)["agents"]["reviewer2"]["required"] is False
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_preview_after_equals_the_file_after_put(
     client: object, auth: dict[str, str], workspace: object
 ) -> None:
@@ -132,7 +125,6 @@ def test_preview_after_equals_the_file_after_put(
     assert workspace.config_path.read_text(encoding="utf-8") == config_file["after"]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_put_with_stale_hash_is_409_and_writes_nothing(
     client: object, auth: dict[str, str], workspace: object
 ) -> None:
@@ -149,7 +141,6 @@ def test_put_with_stale_hash_is_409_and_writes_nothing(
     assert workspace.config_path.read_bytes() == before
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_put_with_an_error_is_422_and_writes_nothing(
     client: object, auth: dict[str, str], workspace: object
 ) -> None:
@@ -165,13 +156,11 @@ def test_put_with_an_error_is_422_and_writes_nothing(
     assert workspace.config_path.read_bytes() == before
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_unknown_workspace_is_404(client: object, auth: dict[str, str]) -> None:
     response = client.get("/api/workspaces/nope/pipeline", headers=auth)
     assert response.status_code == 404
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_wire_workflow_is_refused_for_now(
     client: object, auth: dict[str, str], workspace: object
 ) -> None:
@@ -196,7 +185,6 @@ def test_wire_workflow_is_refused_for_now(
     assert save.json()["error"]["code"] == "feature-unavailable"
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_config_path_cannot_be_chosen_by_the_caller(
     client: object, auth: dict[str, str], workspace: object, tmp_path: Path
 ) -> None:

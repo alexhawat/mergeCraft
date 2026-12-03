@@ -51,7 +51,6 @@ def test_no_workspace_outside_a_repository(tmp_path: Path, auth: dict[str, str])
     assert body["workspaces"] == []
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_features_list_the_pipeline_router(client: object, auth: dict[str, str]) -> None:
     body = client.get("/api/session", headers=auth).json()
     assert "pipeline" in body["features"]
