@@ -220,7 +220,10 @@ export async function render({ api, session, workspaceId, reload }) {
   header.appendChild(status);
   const reloadButton = element("button", null, "Reload");
   reloadButton.type = "button";
-  reloadButton.addEventListener("click", () => reload());
+  reloadButton.addEventListener("click", () => {
+    stores.delete(workspaceId);
+    reload();
+  });
   header.appendChild(reloadButton);
   section.appendChild(header);
 
@@ -446,6 +449,7 @@ export async function render({ api, session, workspaceId, reload }) {
         reloadNow.type = "button";
         reloadNow.addEventListener("click", () => {
           closeDialog(dialog);
+          stores.delete(workspaceId);
           reload();
         });
         const keepMine = element("button", "secondary", "Keep my version open");
