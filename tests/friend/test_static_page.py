@@ -84,7 +84,6 @@ def test_new_modules_load_nothing_from_another_origin() -> None:
     assert offenders == []
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_pipeline_page_has_no_roster_mutation() -> None:
     missing = [name for name in MUTATION_FILES if not (STATIC / name).is_file()]
     assert missing == []
@@ -100,7 +99,6 @@ def test_pipeline_page_has_no_roster_mutation() -> None:
     assert violations == []
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_every_control_is_a_native_element() -> None:
     missing = [name for name in MUTATION_FILES if not (STATIC / name).is_file()]
     assert missing == []
@@ -113,7 +111,6 @@ def test_every_control_is_a_native_element() -> None:
     assert offenders == []
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_extensions_module_exports_the_three_arrays() -> None:
     assert (STATIC / "extensions.js").is_file()
     text = (STATIC / "extensions.js").read_text(encoding="utf-8")

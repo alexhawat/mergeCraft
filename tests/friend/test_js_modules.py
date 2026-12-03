@@ -30,12 +30,10 @@ def test_friend_modules_under_node() -> None:
     _run("app.test.js", "pipeline.test.js", "token.test.js")
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_store_module_under_node() -> None:
     _run("store.test.js")
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_graph_module_under_node() -> None:
     _run("graph.test.js")
 
