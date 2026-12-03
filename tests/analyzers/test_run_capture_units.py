@@ -72,10 +72,10 @@ def test_a_stream_within_the_byte_limit_is_kept_whole(
     monkeypatch.setattr(run_mod, "MAX_CAPTURED_OUTPUT_BYTES", limit)
     payload = _line(char) * lines
 
-    text, truncated = run_mod._read_bounded_stream(io.StringIO(payload), limit)
+    text, truncated, undecodable = run_mod._read_bounded_stream(io.StringIO(payload), limit)
     outcome = _outcome(tmp_path, text, truncated=truncated)
 
-    assert (text, truncated) == (payload, False)
+    assert (text, truncated, undecodable) == (payload, False, False)
     assert "exceeded" not in outcome.output
     assert _persisted(outcome).decode("utf-8") == payload.strip()
 
@@ -89,10 +89,11 @@ def test_a_stream_over_the_byte_limit_keeps_valid_utf8_within_it(
     monkeypatch.setattr(run_mod, "MAX_CAPTURED_OUTPUT_BYTES", limit)
     payload = _line(char) * (_LINES_AT_LIMIT + 1)
 
-    text, truncated = run_mod._read_bounded_stream(io.StringIO(payload), limit)
+    text, truncated, undecodable = run_mod._read_bounded_stream(io.StringIO(payload), limit)
     outcome = _outcome(tmp_path, text, truncated=truncated)
 
     assert truncated is True
+    assert undecodable is False
     assert len(text.encode("utf-8")) <= limit
     assert payload.startswith(text)
     persisted = _persisted(outcome)
