@@ -113,6 +113,7 @@ class _LazyClient:
     def _inner(self) -> Any:
         if self._client is None:
             from fastapi.testclient import TestClient
+
             from mergecraft.friend.server import create_friend_app
 
             self._client = TestClient(
