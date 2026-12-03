@@ -2,11 +2,7 @@
 
 from __future__ import annotations
 
-import pytest
-
 from tests.friend.conftest import PORT, TOKEN
-
-pytestmark = pytest.mark.xfail(reason="green after W2", strict=True)
 
 FOREIGN_HOST = "evil.example:43117"
 WRONG_PORT_HOST = "127.0.0.1:9999"
