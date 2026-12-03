@@ -226,6 +226,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reported as cut, and the run keeps the child's real exit status. A grandchild
   that outlives the timeout holds the capture for one shared five-second drain
   instead of one per stream (#1566).
+- The Action images bundle node-tar 8 behind a small stream-compatibility layer
+  for npm, so the npm they ship no longer carries the tar 7 advisories that were
+  fixed only in the new major.
 - Secondary roster reviewers and file-group reviewers now count toward the
   run's token and cost budget and toward the cost it reports: each dispatch's
   usage is priced from the catalog, listed with the run's usage, and charged to
