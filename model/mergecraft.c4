@@ -1,0 +1,155 @@
+specification {
+  element actor
+  element system
+  element container
+  element component
+  element database
+  element external
+}
+
+model {
+  author = actor 'PR author'
+  maintainer = actor 'Maintainer / integrator'
+
+  github = external 'GitHub' {
+    pr = component 'Pull request event' {
+      technology 'webhook payload'
+    }
+    checks = component 'Checks + review comments'
+    sarif = component 'Code scanning (SARIF)'
+  }
+
+  providers = external 'Model providers' {
+    technology 'Anthropic, OpenAI, OpenCode, Google, custom gateways'
+  }
+  telemetry = external 'Tracing backends' {
+    technology 'JSONL, Logfire, OTLP'
+  }
+
+  mergecraft = system 'mergeCraft' {
+    description 'BYOK AI pull-request review, shipped as a GitHub Action and an offline CLI'
+
+    action = container 'GitHub Action entry' {
+      technology 'Docker'
+      description 'review_prep, review_dispatch, review_finalize/publish'
+    }
+    cli = container 'Offline CLI' {
+      technology 'Python, Typer'
+      description 'mergecraft review - local diff, never posts'
+    }
+    engine = container 'Review engine' {
+      technology 'Python'
+      description 'review/engine.py + review/pipeline, shared by Action and CLI'
+    }
+
+    trust = component 'Trust policy' {
+      description 'Trusted vs untrusted tier from event and checkout'
+    }
+    gates = component 'Gates' {
+      description 'ignore paths, triage, re-approval'
+    }
+    analyzers = component 'Analyzers' {
+      technology 'deterministic tools, SARIF'
+    }
+    context = component 'Context + classification' {
+      description 'repo map, retrieval, blast radius'
+    }
+    reviewers = component 'Review agent(s)' {
+      description 'harness + lens + typed tools; roster extras'
+    }
+    verifier = component 'Verifier' {
+      description 'read-only second pass over Critical/Major'
+    }
+    findings = component 'Typed findings' {
+      description 'severity, location, evidence, scope'
+    }
+    verdict = component 'Structural verdict' {
+      description 'mergecraft-approval - pure function of findings, run state, trust'
+    }
+    publish = component 'Publish' {
+      description 'inline comments, checks, SARIF, evidence packet'
+    }
+    mcp = component 'Review-only MCP tools' {
+      description 'stdio server + in-run reviewer tools'
+    }
+    config = component 'Policy + settings' {
+      description '.mergecraft/config.yaml, trust policy, precedence layers'
+    }
+    evidence = database 'Evidence + run record' {
+      description 'run record, evidence packet'
+    }
+    evals = database 'Review memory + eval bank' {
+      description 'learnings, file-backed evals'
+    }
+  }
+
+  author -> github.pr 'opens / updates PR'
+  maintainer -> mergecraft.cli 'reviews locally'
+  github.pr -> mergecraft.action 'event payload'
+  mergecraft.action -> mergecraft.engine
+  mergecraft.cli -> mergecraft.engine
+  mergecraft.action -> mergecraft.trust
+  mergecraft.engine -> mergecraft.gates
+  mergecraft.trust -> mergecraft.gates 'limits analyzers and secrets'
+  mergecraft.gates -> mergecraft.analyzers 'when review is needed'
+  mergecraft.analyzers -> mergecraft.findings
+  mergecraft.gates -> mergecraft.context
+  mergecraft.context -> mergecraft.reviewers
+  mergecraft.reviewers -> mergecraft.mcp 'queries diff, files, history'
+  mergecraft.reviewers -> mergecraft.findings
+  mergecraft.verifier -> mergecraft.findings 're-checks Critical/Major'
+  mergecraft.reviewers -> mergecraft.verifier
+  mergecraft.findings -> mergecraft.verdict
+  mergecraft.verdict -> mergecraft.publish
+  mergecraft.config -> mergecraft.trust
+  mergecraft.config -> mergecraft.gates
+  mergecraft.reviewers -> providers
+  mergecraft.verifier -> providers
+  mergecraft.publish -> github.checks
+  mergecraft.publish -> github.sarif
+  mergecraft.publish -> mergecraft.evidence
+  mergecraft.evidence -> mergecraft.verdict 'run state'
+  mergecraft.engine -> mergecraft.evals
+  mergecraft.engine -> telemetry
+}
+
+views {
+  view index {
+    title 'mergeCraft - system context'
+    include *
+  }
+
+  view pipeline {
+    title 'One review: PR event to verdict'
+    include
+      github.pr,
+      mergecraft.action,
+      mergecraft.trust,
+      mergecraft.gates,
+      mergecraft.analyzers,
+      mergecraft.context,
+      mergecraft.reviewers,
+      mergecraft.verifier,
+      mergecraft.findings,
+      mergecraft.verdict,
+      mergecraft.publish,
+      github.checks,
+      github.sarif
+  }
+
+  view trust {
+    title 'Trust boundary'
+    include mergecraft.trust, mergecraft.config, mergecraft.gates, mergecraft.analyzers, mergecraft.reviewers, providers
+  }
+
+  view offline {
+    title 'Offline CLI path'
+    include maintainer, mergecraft.cli, mergecraft.engine, mergecraft.findings, mergecraft.evidence
+  }
+
+  view packages {
+    title 'Supporting packages'
+    include mergecraft.**, providers, telemetry
+    exclude github.**
+  }
+}
