@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+import yaml
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -76,7 +77,7 @@ def get_pipeline(request: Request, workspace_id: str) -> Any:
         return _error(404, "unknown-workspace", "unknown workspace")
     try:
         document = load_config_dict(workspace.config_path)
-    except ValueError:
+    except (ValueError, yaml.YAMLError):
         return _error(422, "document", "the configuration could not be read as a mapping")
     return {
         "document": document,

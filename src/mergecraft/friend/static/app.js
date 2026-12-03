@@ -68,7 +68,7 @@ function matchRoute(hash) {
   return null;
 }
 
-async function render() {
+export async function render() {
   if (!sessionToken) {
     main.replaceChildren(notice(MISSING_TOKEN));
     return;
@@ -82,7 +82,7 @@ async function render() {
     const page = await import(`./${matched.route.module}`);
     const session = await api("/api/session");
     const workspaceId = matched.params.workspace || session.workspaces[0]?.id;
-    const element = await page.render({ api, session, workspaceId });
+    const element = await page.render({ api, session, workspaceId, reload: render });
     main.replaceChildren(element);
   } catch (error) {
     main.replaceChildren(notice(error.message));

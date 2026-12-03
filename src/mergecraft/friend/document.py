@@ -171,7 +171,7 @@ def preview(workspace: Workspace, document: Mapping[str, Any]) -> dict[str, Any]
             shutil.copyfile(workspace.config_path, temporary)
         try:
             save_config_dict(temporary, dict(document))
-        except ValueError:
+        except (ValueError, yaml.YAMLError):
             after_config = before_config
         else:
             after_config = _read_text(temporary)
@@ -312,6 +312,8 @@ def _writer_issues(workspace: Workspace, document: Mapping[str, Any]) -> list[di
         before = _read_text(temporary)
         try:
             save_config_dict(temporary, dict(document))
+        except yaml.YAMLError as exc:
+            return [issue("error", "document", "", str(exc))]
         except ValueError as exc:
             return [issue("error", "writer", "", str(exc))]
         after = _read_text(temporary)

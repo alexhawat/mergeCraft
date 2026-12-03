@@ -44,7 +44,12 @@ def run(
     state = FriendState(token=token, port=resolved_port, workspaces=workspaces)
     address = f"http://{_LOOPBACK}:{resolved_port}/#token={token}"
 
-    console.print(address, markup=False, highlight=False, soft_wrap=True)
+    console.print(
+        f"mergecraft friend listening on {address}",
+        markup=False,
+        highlight=False,
+        soft_wrap=True,
+    )
     if not no_open:
         _open_browser(address)
 

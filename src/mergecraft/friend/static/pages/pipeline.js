@@ -90,7 +90,7 @@ function issueList(issues) {
   return list;
 }
 
-export async function render({ api, workspaceId }) {
+export async function render({ api, workspaceId, reload }) {
   if (!workspaceId) {
     return element(
       "p",
@@ -112,10 +112,10 @@ export async function render({ api, workspaceId }) {
         : "The configuration has no comments.",
     ),
   );
-  const reload = element("button", null, "Reload");
-  reload.type = "button";
-  reload.addEventListener("click", () => window.location.reload());
-  header.appendChild(reload);
+  const reloadButton = element("button", null, "Reload");
+  reloadButton.type = "button";
+  reloadButton.addEventListener("click", () => reload());
+  header.appendChild(reloadButton);
   section.appendChild(header);
 
   section.appendChild(element("h2", null, "Stages"));
