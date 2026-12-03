@@ -20,6 +20,11 @@ function makeElement(tag) {
     replaceChildren(...nodes) {
       this.children = nodes;
     },
+    append(...nodes) {
+      for (const node of nodes) {
+        this.appendChild(node);
+      }
+    },
     setAttribute(name, value) {
       this.attributes[name] = value;
     },
