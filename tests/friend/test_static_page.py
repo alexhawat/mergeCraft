@@ -5,8 +5,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
-
 STATIC = Path(__file__).resolve().parents[2] / "src" / "mergecraft" / "friend" / "static"
 NEW_MODULES = ("store.js", "graph.js", "inspector.js", "diff.js", "extensions.js")
 MUTATION_FILES = ("pages/pipeline.js", "inspector.js", "graph.js")
@@ -68,7 +66,6 @@ def test_routes_registry_lists_the_pipeline_page() -> None:
     assert "/pipeline/" in routes
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_new_modules_exist_and_have_no_injection_sinks() -> None:
     missing = [name for name in NEW_MODULES if not (STATIC / name).is_file()]
     assert missing == []
@@ -81,7 +78,6 @@ def test_new_modules_exist_and_have_no_injection_sinks() -> None:
     assert violations == []
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_new_modules_load_nothing_from_another_origin() -> None:
     # The allowance is exact: the namespace name is permitted, a real URL is not.
     assert not _loads_from_another_origin(f'createElementNS("{SVG_NAMESPACE}", "svg")')
