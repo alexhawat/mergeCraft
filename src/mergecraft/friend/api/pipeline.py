@@ -76,8 +76,8 @@ def get_pipeline(request: Request, workspace_id: str) -> Any:
         return _error(404, "unknown-workspace", "unknown workspace")
     try:
         document = load_config_dict(workspace.config_path)
-    except ValueError as exc:
-        return _error(422, "document", str(exc))
+    except ValueError:
+        return _error(422, "document", "the configuration could not be read as a mapping")
     return {
         "document": document,
         "hashes": file_hashes(workspace),
@@ -125,7 +125,13 @@ def save_pipeline(request: Request, workspace_id: str, body: SaveRequest) -> Any
         return _error(409, "stale", "a file changed since the page was opened")
     except DocumentHasErrors as exc:
         return JSONResponse(
-            {"error": {"code": "invalid-document", "message": str(exc)}, "issues": exc.issues},
+            {
+                "error": {
+                    "code": "invalid-document",
+                    "message": "the document has errors and cannot be saved",
+                },
+                "issues": exc.issues,
+            },
             status_code=422,
         )
     return {"hashes": hashes}
