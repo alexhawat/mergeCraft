@@ -6,12 +6,27 @@
  * itself and writes repository text with `textContent`.
  */
 
+import { classifyDiffLines } from "../diff.js";
 import { inspectorSections, stagePanels, toolbar } from "../extensions.js";
 import { renderGraph } from "../graph.js";
 import { renderInspector } from "../inspector.js";
 import { createStore } from "../store.js";
 
 const stores = new Map();
+const DIFF_PATH = ".mergecraft/config.yaml";
+const DIFF_DEBOUNCE_MS = 400;
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("beforeunload", (event) => {
+    for (const store of stores.values()) {
+      if (store.isDirty()) {
+        event.preventDefault();
+        event.returnValue = "";
+        return;
+      }
+    }
+  });
+}
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -137,13 +152,47 @@ function toolbarNode(entry, context) {
   return button;
 }
 
+function openDialog(dialog) {
+  if (typeof dialog.showModal === "function") {
+    dialog.showModal();
+  } else {
+    dialog.open = true;
+  }
+}
+
+function closeDialog(dialog) {
+  if (typeof dialog.close === "function") {
+    dialog.close();
+  } else {
+    dialog.open = false;
+  }
+}
+
+function renderDiff(container, file, warning) {
+  container.replaceChildren();
+  container.appendChild(element("h3", null, "YAML diff"));
+  if (warning) {
+    container.appendChild(element("p", "warning-line", warning.message));
+  }
+  if (!file || !file.diff) {
+    container.appendChild(element("p", "muted", "No changes to save."));
+    return;
+  }
+  const block = element("div", "diff-block");
+  for (const line of classifyDiffLines(file.diff)) {
+    block.appendChild(element("div", `diff-line diff-${line.kind}`, line.text || " "));
+  }
+  container.appendChild(block);
+}
+
 export async function render({ api, session, workspaceId, reload }) {
   if (!workspaceId) {
     return notice(
       "No local workspace is open. Start `mergecraft friend` inside a git checkout.",
     );
   }
-  const data = await api(`/api/workspaces/${workspaceId}/pipeline`);
+  const pipelinePath = `/api/workspaces/${workspaceId}/pipeline`;
+  const data = await api(pipelinePath);
   const features = (session && session.features) || [];
   const catalog = features.includes("catalog")
     ? await api(`/api/workspaces/${workspaceId}/catalog`)
@@ -185,24 +234,22 @@ export async function render({ api, session, workspaceId, reload }) {
     return section;
   }
 
-  let selectedId = null;
-  const edit = () => {};
-
-  const context = {
-    api,
-    workspaceId,
-    store,
+  const state = {
     view: data.view,
-    catalog,
-    edit,
-    redraw: () => drawSelection(),
+    issues: data.issues,
+    hashes: data.hashes || {},
   };
+  let selectedId = null;
+  let diffTimer = null;
 
-  const tools = element("div", "toolbar");
-  for (const entry of toolbar) {
-    tools.appendChild(toolbarNode(entry, context));
-  }
-  section.appendChild(tools);
+  const editPath = `${pipelinePath}/edit`;
+  const checkPath = `${pipelinePath}/check`;
+  const previewPath = `${pipelinePath}/preview`;
+
+  const inspectorError = element("p", "error");
+  const diffBox = element("div", "diff-pane");
+  const toolbarEl = element("div", "toolbar");
+  section.appendChild(toolbarEl);
 
   const workspace = element("div", "editor");
   const graphPane = element("div", "graph-pane");
@@ -211,26 +258,250 @@ export async function render({ api, session, workspaceId, reload }) {
   workspace.appendChild(inspectorPane);
   section.appendChild(workspace);
 
+  const saveButton = element("button", null, "Review and save");
+  saveButton.type = "button";
+  header.appendChild(saveButton);
+
+  const dialog = element("dialog", "save-dialog");
+  const dialogTitle = element("h2", null, "Review and save");
+  const dialogError = element("p", "error");
+  const dialogBody = element("div", "save-body");
+  const saveToCheckout = element("button", null, "Save to this checkout");
+  saveToCheckout.type = "button";
+  const closeSave = element("button", "secondary", "Close");
+  closeSave.type = "button";
+  closeSave.addEventListener("click", () => closeDialog(dialog));
+  saveToCheckout.addEventListener("click", () => save());
+  dialog.append(dialogTitle, dialogError, dialogBody, saveToCheckout, closeSave);
+  section.appendChild(dialog);
+
+  const lensDialog = element("dialog", "lens-dialog");
+  const lensSelect = element("select");
+  lensSelect.setAttribute("aria-label", "Lens");
+  const createLens = element("button", null, "Create lens agent");
+  createLens.type = "button";
+  const closeLens = element("button", "secondary", "Close");
+  closeLens.type = "button";
+  closeLens.addEventListener("click", () => closeDialog(lensDialog));
+  createLens.addEventListener("click", () => {
+    closeDialog(lensDialog);
+    edit({ kind: "agent.create", name: null, role: "reviewer", lens: lensSelect.value });
+  });
+  const lensField = element("label", "field");
+  lensField.appendChild(element("span", "field-label", "Lens"));
+  lensField.appendChild(lensSelect);
+  lensDialog.append(
+    element("h2", null, "Add a lens agent"),
+    lensField,
+    createLens,
+    closeLens,
+  );
+  section.appendChild(lensDialog);
+
   function selectionModel() {
     if (!selectedId) {
       return null;
     }
-    const isAgent = (data.view.agents || []).some((agent) => agent.name === selectedId);
+    const isAgent = (state.view.agents || []).some((agent) => agent.name === selectedId);
     return { id: selectedId, kind: isAgent ? "agent" : "stage" };
   }
 
-  function drawSelection() {
+  async function edit(op) {
+    const seq = store.begin();
+    inspectorError.textContent = "";
+    try {
+      const answer = await api(editPath, {
+        method: "POST",
+        body: { document: store.current(), op },
+      });
+      if (!store.accept(seq)) {
+        return false;
+      }
+      store.push(answer.document);
+      state.view = answer.view;
+      state.issues = answer.issues;
+      redraw();
+      scheduleDiff();
+      return true;
+    } catch (error) {
+      if (!store.accept(seq)) {
+        return false;
+      }
+      inspectorError.textContent = error.message || "The edit was refused.";
+      return false;
+    }
+  }
+
+  async function refreshFromHistory() {
+    try {
+      const answer = await api(checkPath, {
+        method: "POST",
+        body: { document: store.current() },
+      });
+      state.view = answer.view;
+      state.issues = answer.issues;
+    } catch (error) {
+      inspectorError.textContent = error.message || "The document could not be checked.";
+    }
+    redraw();
+    scheduleDiff();
+  }
+
+  async function undo() {
+    if (store.undo()) {
+      await refreshFromHistory();
+    }
+  }
+
+  async function redo() {
+    if (store.redo()) {
+      await refreshFromHistory();
+    }
+  }
+
+  async function connect(source, target) {
+    await edit({ kind: "agent.set", name: source, field: "after", value: target });
+  }
+
+  function scheduleDiff() {
+    if (diffTimer !== null) {
+      clearTimeout(diffTimer);
+    }
+    diffTimer = setTimeout(() => {
+      diffTimer = null;
+      refreshDiff();
+    }, DIFF_DEBOUNCE_MS);
+  }
+
+  async function previewDocument() {
+    return api(previewPath, {
+      method: "POST",
+      body: { document: store.current() },
+    });
+  }
+
+  function configFile(preview) {
+    const files = preview.files || [];
+    return files.find((file) => file.path === DIFF_PATH) || files[0];
+  }
+
+  async function refreshDiff() {
+    try {
+      const preview = await previewDocument();
+      const warning = (preview.issues || []).find(
+        (issue) => issue.code === "comments-removed",
+      );
+      renderDiff(diffBox, configFile(preview), warning);
+    } catch (error) {
+      diffBox.replaceChildren(element("p", "error", error.message));
+    }
+  }
+
+  async function openSave() {
+    dialogError.textContent = "";
+    saveToCheckout.disabled = false;
+    try {
+      const preview = await previewDocument();
+      dialogBody.replaceChildren();
+      for (const file of preview.files || []) {
+        if (file.before === file.after) {
+          continue;
+        }
+        const block = element("div", "diff-block");
+        for (const line of classifyDiffLines(file.diff)) {
+          block.appendChild(element("div", `diff-line diff-${line.kind}`, line.text || " "));
+        }
+        dialogBody.appendChild(element("h3", null, file.path));
+        dialogBody.appendChild(block);
+      }
+      dialogBody.appendChild(issueList(preview.issues || []));
+      saveToCheckout.disabled = (preview.issues || []).some(
+        (issue) => issue.severity === "error",
+      );
+    } catch (error) {
+      dialogError.textContent = error.message;
+      saveToCheckout.disabled = true;
+    }
+    openDialog(dialog);
+  }
+
+  async function save() {
+    dialogError.textContent = "";
+    try {
+      const answer = await api(pipelinePath, {
+        method: "PUT",
+        body: { document: store.current(), hashes: state.hashes },
+      });
+      state.hashes = answer.hashes || state.hashes;
+      store.saved(store.current());
+      closeDialog(dialog);
+      redraw();
+    } catch (error) {
+      if (error.status === 409) {
+        dialogError.textContent = "The files changed on disk.";
+        dialogBody.replaceChildren(
+          element("p", "muted", "Reload from disk, or keep the version in this page."),
+        );
+        const reloadNow = element("button", null, "Reload");
+        reloadNow.type = "button";
+        reloadNow.addEventListener("click", () => {
+          closeDialog(dialog);
+          reload();
+        });
+        const keepMine = element("button", "secondary", "Keep my version open");
+        keepMine.type = "button";
+        keepMine.addEventListener("click", () => closeDialog(dialog));
+        dialogBody.append(reloadNow, keepMine);
+        saveToCheckout.disabled = true;
+      } else {
+        dialogError.textContent = error.message;
+        saveToCheckout.disabled = true;
+      }
+    }
+  }
+
+  function openLensDialog() {
+    lensSelect.replaceChildren();
+    for (const lens of (catalog && catalog.lenses) || []) {
+      const option = element("option", null, lens.title || lens.id);
+      option.value = lens.id;
+      lensSelect.appendChild(option);
+    }
+    openDialog(lensDialog);
+  }
+
+  const context = {
+    api,
+    workspaceId,
+    store,
+    state,
+    catalog,
+    edit,
+    undo,
+    redo,
+    openLensDialog,
+  };
+
+  saveButton.addEventListener("click", () => openSave());
+
+  function redraw() {
     status.textContent = store.isDirty() ? "Unsaved changes" : "Saved";
+    toolbarEl.replaceChildren();
+    for (const entry of toolbar) {
+      toolbarEl.appendChild(toolbarNode(entry, context));
+    }
     graphPane.replaceChildren();
-    renderGraph(graphPane, data.view, selectedId, {
+    renderGraph(graphPane, state.view, selectedId, {
       select: (id) => {
         selectedId = id;
-        drawSelection();
+        redraw();
       },
+      connect,
     });
     inspectorPane.replaceChildren();
+    inspectorPane.appendChild(inspectorError);
     const selection = selectionModel();
-    renderInspector(inspectorPane, selection, data.view, catalog, { edit });
+    renderInspector(inspectorPane, selection, state.view, catalog, { edit });
     for (const extra of inspectorSections) {
       extra.render(inspectorPane, { ...context, selection });
     }
@@ -242,11 +513,11 @@ export async function render({ api, session, workspaceId, reload }) {
         }
       }
     }
-    inspectorPane.appendChild(
-      issueList(issuesFor(data.issues, selection, data.view)),
-    );
+    inspectorPane.appendChild(issueList(issuesFor(state.issues, selection, state.view)));
+    inspectorPane.appendChild(diffBox);
   }
 
-  drawSelection();
+  redraw();
+  refreshDiff();
   return section;
 }

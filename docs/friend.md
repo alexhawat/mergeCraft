@@ -32,21 +32,55 @@ address. Outside a git checkout the page starts with no workspace and says so.
 
 ## What the page shows
 
-This release is a read-only shell. It shows:
+The page draws the whole run as a graph:
 
 - the run's stages in order, each with a one-line summary;
-- the agent roster, grouped by dispatch level, with each agent's model chain as
-  `p0 <provider/model>` lines (a reviewer or verifier the configuration leaves
-  implicit is shown and marked implicit);
+- a dashed "Agent roster" region holding one card per agent, in columns by
+  dispatch level, with the verifier after the last level; each card shows the
+  agent's name, role or lens, and its model chain as `p0 <provider/model>`
+  lines (a reviewer or verifier the configuration leaves implicit is shown and
+  marked implicit);
+- verdict and publish on a bottom row;
 - the issues the server found, with severity, document path and the underlying
-  message;
+  message, filtered to the selected card;
 - whether the configuration file has comments, and a button that reloads the
   page.
 
-Editing controls, the graph, the inspector, the diff panel, saved pipelines and
-dry-runs arrive in later releases. A save is available through the API: it
-writes only the top-level keys that changed, so comments outside those keys stay
-byte-for-byte.
+Selecting a card with the pointer or with Tab and Enter opens its inspector on
+the right: the stages' summary, or an agent's role, "Runs after", lens, timeout,
+required flag and model chain. The graph is drawn from the layout the server
+computes, so the same document always produces the same drawing; the Fit and
+100% buttons scale the view.
+
+## Editing the roster
+
+The editor applies the same roster rules as the command line, and every edit is
+posted to the server as one operation that it checks before answering. A
+refused edit shows the command's own message next to the inspector and changes
+nothing. Nothing is written until you save.
+
+| Control | What it does | The command it follows |
+|---------|--------------|------------------------|
+| **+ Reviewer** | Adds a reviewer named `reviewer2`, `reviewer3`, … with the first free name. | `agent create` |
+| **+ Lens** | Adds a reviewer bound to one of the bundled lenses, named after the lens id. | `agent create --role reviewer` with a `lens:` key |
+| Select a card, then edit the inspector | Rename the agent, choose what it runs after, set a lens, a timeout of 1–900 seconds, or whether it is required. | `agent set-after`, or the entry's own keys |
+| Model chain (**Move up**, **Move down**, **Remove**, **+ Add fallback model**) | Reorders, removes or appends a model in the chain. Slots stay dense: `p0`, `p1`, … | `agent assign-model`, `agent add-model`, `agent remove-model` |
+| Drag a card's handle onto another card | Makes the first agent run after the second. The same change is always in the inspector's "Runs after" select. | `agent set-after` |
+| **Delete agent** | Removes an explicit binding and rewires any agent that ran after it. Disabled, with the reason shown, for an implicit binding or the last binding of a required role. | `agent delete` |
+| **Undo** / **Redo** | Moves through this page's edit history (up to 100 documents). | — |
+
+Naming a model whose provider has no credential step in
+`.github/workflows/mergecraft.yml` is refused where the CLI refuses it. Models
+must already be registered on a provider in the configuration; registering a new
+provider or model from the page is not part of this release.
+
+The inspector also shows the YAML diff of the edit against the file on disk as
+you work, and warns when a save would remove comment lines. **Review and save**
+opens a dialog with the diff and any remaining issues; **Save to this checkout**
+writes `.mergecraft/config.yaml` through mergeCraft's own config writer. If a
+file changed on disk since the page was opened, the save is refused and the
+dialog offers to reload or to keep the page's version open. A page with unsaved
+changes asks before closing the tab.
 
 ## Security model
 
@@ -78,8 +112,12 @@ server issued and resolved itself, and repository text is drawn with
 
 The contract is covered by `tests/friend/test_guard.py` (token, `Host`,
 `Origin`, body limits, response headers), `tests/friend/test_session.py`,
-`tests/friend/test_document_check.py`, `tests/friend/test_document_view.py`,
+`tests/friend/test_document_check.py`, `tests/friend/test_document_view.py`
+(the view and its layout), `tests/friend/test_layout.py` (boxes and paths),
+`tests/friend/test_catalog.py`, `tests/friend/test_operations.py` (each roster
+operation and its CLI equivalence), `tests/friend/test_edit_route.py`,
 `tests/friend/test_pipeline_routes.py` (check, preview, save and staleness),
 `tests/friend/test_static_page.py` and `tests/friend/test_js_modules.py` (the
-page shell and the token helper), `tests/friend/test_packaging.py`,
-`tests/friend/test_startup.py`, and `tests/cli/test_friend_cmd.py`.
+page shell, the store, the graph and the diff classifier),
+`tests/friend/test_packaging.py`, `tests/friend/test_startup.py`, and
+`tests/cli/test_friend_cmd.py`.

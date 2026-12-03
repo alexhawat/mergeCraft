@@ -112,6 +112,62 @@ function rosterRegion(view) {
   return { x: left, y: top, w: right - left + 48, h: bottom - top + 24 };
 }
 
+/**
+ * Start a pointer connection from one agent's handle; drop on an agent button.
+ */
+function startConnect(event, model, canvas, svg, handlers) {
+  if (event.preventDefault) {
+    event.preventDefault();
+  }
+  const preview = svgElement("path", "edge edge-preview");
+  svg.appendChild(preview);
+  const start = {
+    x: model.box.x + model.box.w,
+    y: model.box.y + Math.floor(model.box.h / 2),
+  };
+  const point = (pointerEvent) => {
+    const rect =
+      typeof canvas.getBoundingClientRect === "function"
+        ? canvas.getBoundingClientRect()
+        : { left: 0, top: 0 };
+    return {
+      x: Math.round(pointerEvent.clientX - rect.left),
+      y: Math.round(pointerEvent.clientY - rect.top),
+    };
+  };
+  const move = (moveEvent) => {
+    const current = point(moveEvent);
+    preview.setAttribute("d", `M ${start.x} ${start.y} L ${current.x} ${current.y}`);
+  };
+  const finish = (upEvent) => {
+    if (typeof document.removeEventListener === "function") {
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", finish);
+    }
+    if (typeof preview.remove === "function") {
+      preview.remove();
+    }
+    if (typeof document.elementFromPoint !== "function") {
+      return;
+    }
+    let target = document.elementFromPoint(upEvent.clientX, upEvent.clientY);
+    while (target && !(target.getAttribute && target.getAttribute("data-node"))) {
+      target = target.parentElement;
+    }
+    if (!target) {
+      return;
+    }
+    const targetId = target.getAttribute("data-node");
+    if (targetId && targetId !== model.id && handlers.connect) {
+      handlers.connect(model.id, targetId);
+    }
+  };
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", finish);
+  }
+}
+
 function fitScale(container, width, height) {
   const availableWidth = container.clientWidth || width;
   const availableHeight = container.clientHeight || height;
@@ -174,6 +230,18 @@ export function renderGraph(container, view, selectedId, handlers = {}) {
     button.addEventListener("click", () => handlers.select?.(model.id));
     button.addEventListener("focus", () => handlers.focus?.(model.id));
     canvas.appendChild(button);
+    if (model.kind === "agent") {
+      const handle = element("button", "node-handle", "⇢");
+      handle.type = "button";
+      handle.setAttribute("aria-label", `Connect ${model.id} to another agent`);
+      handle.setAttribute("title", `Drag to an agent that ${model.id} should run after`);
+      handle.style.left = `${model.box.x + model.box.w - 18}px`;
+      handle.style.top = `${model.box.y - 10}px`;
+      handle.addEventListener("pointerdown", (event) =>
+        startConnect(event, model, canvas, svg, handlers),
+      );
+      canvas.appendChild(handle);
+    }
   }
 
   canvas.style.transformOrigin = "top left";

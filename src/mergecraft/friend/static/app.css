@@ -321,3 +321,118 @@ button:hover {
   border-radius: 0.375rem;
   padding: 0.3rem 0.45rem;
 }
+
+/* Editing, the diff panel and the save dialog. */
+.error {
+  color: var(--danger);
+}
+
+.warning-line {
+  color: var(--warning);
+}
+
+.secondary {
+  background: var(--muted);
+}
+
+.small {
+  padding: 0.15rem 0.45rem;
+  font-size: 0.8rem;
+}
+
+.node-handle {
+  position: absolute;
+  padding: 0 0.25rem;
+  font-size: 0.8rem;
+  line-height: 1.2;
+  border-radius: 0.75rem;
+  background: var(--accent);
+  color: var(--surface);
+  z-index: 2;
+}
+
+.edge-preview {
+  stroke: var(--accent);
+  stroke-dasharray: 4 3;
+}
+
+.chain-rows {
+  list-style: none;
+  margin: 0 0 0.5rem;
+  padding: 0;
+}
+
+.chain-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-bottom: 0.35rem;
+}
+
+.chain-row .mono {
+  flex-basis: 100%;
+  font-size: 0.85rem;
+}
+
+.rename-row,
+.delete-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.diff-pane {
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+}
+
+.diff-block {
+  overflow-x: auto;
+  background: var(--code-ground);
+  color: var(--code-ink);
+  border-radius: 0.375rem;
+  padding: 0.5rem;
+}
+
+.diff-line {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8rem;
+  white-space: pre;
+}
+
+.diff-add {
+  color: var(--success);
+}
+
+.diff-del {
+  color: var(--danger);
+}
+
+.diff-file {
+  color: var(--muted);
+}
+
+.diff-hunk {
+  color: var(--accent);
+}
+
+.save-dialog,
+.lens-dialog {
+  max-width: 48rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.save-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: 50vh;
+  overflow: auto;
+  margin-bottom: 0.75rem;
+}

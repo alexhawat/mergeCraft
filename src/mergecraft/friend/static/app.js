@@ -32,7 +32,10 @@ async function api(path, options = {}) {
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     const message = payload.error ? payload.error.message : response.statusText;
-    throw new Error(message);
+    const error = new Error(message);
+    error.status = response.status;
+    error.code = payload.error ? payload.error.code : null;
+    throw error;
   }
   return payload;
 }
