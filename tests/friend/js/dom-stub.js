@@ -12,9 +12,13 @@ function makeElement(tag) {
     className: "",
     textContent: undefined,
     type: "",
+    style: {},
     appendChild(child) {
       this.children.push(child);
       return child;
+    },
+    replaceChildren(...nodes) {
+      this.children = nodes;
     },
     setAttribute(name, value) {
       this.attributes[name] = value;
@@ -39,6 +43,11 @@ export function installDom() {
       return id === "app" ? app : null;
     },
     createElement(tag) {
+      const element = makeElement(tag);
+      created.push(element);
+      return element;
+    },
+    createElementNS(namespace, tag) {
       const element = makeElement(tag);
       created.push(element);
       return element;
