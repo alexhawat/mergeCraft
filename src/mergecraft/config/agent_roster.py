@@ -16,6 +16,15 @@ from mergecraft.config.roster_graph import AfterEdge, RosterGraphError, validate
 from mergecraft.models import PROVIDERS
 
 _SLOT_RE = re.compile(r"^p(\d+)$")
+_AGENT_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+
+#: The accepted roster name pattern, as the CLI reports it.
+AGENT_NAME_PATTERN = r"^[a-z][a-z0-9_-]{0,31}$"
+#: Roles the pipeline requires at least one explicit binding of.
+REQUIRED_ROSTER_ROLES = frozenset({"reviewer", "verifier"})
+#: Mirrors ``mergecraft.agents.registry.AgentRole``; kept as strings here so this
+#: module stays free of the agent runtime and its MCP dependency graph.
+_ROSTER_ROLES = frozenset({"orchestrator", "reviewer", "verifier", "recall", "judge", "classifier"})
 
 _AGENTS_KEY = "agents"
 _MODEL_CHAIN_KEY = "modelChain"
@@ -25,6 +34,39 @@ _ROLE_KEY = "role"
 
 class AgentRosterError(ValueError):
     """Raised when roster config or slot operations are invalid."""
+
+
+def validate_agent_name(name: str) -> str:
+    """Return *name* when it matches the roster pattern; raise otherwise."""
+    if not _AGENT_NAME_RE.match(name):
+        msg = f"invalid agent name {name!r}: must match pattern {AGENT_NAME_PATTERN}"
+        raise AgentRosterError(msg)
+    return name
+
+
+def effective_roster_role(agent_name: str, entry: Mapping[str, Any]) -> str | None:
+    """Return the role an ``agents:`` entry binds, falling back to its name."""
+    role_value = entry.get(_ROLE_KEY)
+    if role_value is not None:
+        return str(role_value).lower()
+    lowered = agent_name.lower()
+    return lowered if lowered in _ROSTER_ROLES else None
+
+
+def count_role_bindings(agents: Mapping[str, Any], role: str) -> int:
+    """Count ``agents:`` entries whose effective role is *role*."""
+    return sum(
+        1
+        for agent_name, entry in agents.items()
+        if isinstance(entry, Mapping) and effective_roster_role(str(agent_name), entry) == role
+    )
+
+
+def validate_single_orchestrator(agents: Mapping[str, Any]) -> None:
+    """Refuse a roster that declares more than one orchestrator binding."""
+    if count_role_bindings(agents, "orchestrator") > 1:
+        msg = "cannot create a second orchestrator — orchestrator may not be duplicated"
+        raise AgentRosterError(msg)
 
 
 def parse_slot(token: str) -> int:
@@ -278,11 +320,15 @@ def write_roster(config: MutableMapping[str, Any], roster: Roster) -> None:
 
 
 __all__ = [
+    "AGENT_NAME_PATTERN",
+    "REQUIRED_ROSTER_ROLES",
     "AgentRosterError",
     "Roster",
     "RosterEntry",
     "add_model",
     "assign_slot",
+    "count_role_bindings",
+    "effective_roster_role",
     "load_roster",
     "model_chain_from_entry",
     "parse_slot",
@@ -290,5 +336,7 @@ __all__ = [
     "remove_slot",
     "reviewer_model_chain_is_empty",
     "seed_reviewer_p0_if_empty",
+    "validate_agent_name",
+    "validate_single_orchestrator",
     "write_roster",
 ]
