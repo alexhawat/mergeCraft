@@ -1,0 +1,19 @@
+"""Append-only router registry (D17).
+
+Each feature plan adds one line to ``ROUTERS``; ``server.py`` mounts every
+router under ``/api`` and ``GET /api/session`` reports the names as
+``features`` so the page hides what is not mounted.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from mergecraft.friend.api.session import router as session_router
+
+if TYPE_CHECKING:
+    from fastapi import APIRouter
+
+ROUTERS: tuple[tuple[str, APIRouter], ...] = (("session", session_router),)
+
+__all__ = ["ROUTERS"]
