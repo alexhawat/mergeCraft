@@ -23,6 +23,7 @@ def _free_port() -> int:
 def test_serves_session_on_loopback(friend_repo: Path, auth: dict[str, str]) -> None:
     import httpx
     import uvicorn
+
     from mergecraft.friend.server import create_friend_app
     from mergecraft.friend.state import FriendState
     from mergecraft.friend.workspaces import local_workspace
@@ -41,8 +42,8 @@ def test_serves_session_on_loopback(friend_repo: Path, auth: dict[str, str]) -> 
     started = threading.Event()
 
     class _StartedServer(uvicorn.Server):
-        def startup(self, sockets: Any = None) -> None:
-            super().startup(sockets)
+        async def startup(self, sockets: Any = None) -> None:
+            await super().startup(sockets)
             started.set()
 
     server = _StartedServer(config)

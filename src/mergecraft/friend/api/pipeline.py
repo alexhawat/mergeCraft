@@ -1,0 +1,134 @@
+"""The pipeline routes: read, check, preview and save (spec §5.2)."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from mergecraft.config.io import config_has_yaml_comments, load_config_dict
+from mergecraft.friend.document import (
+    DocumentHasErrors,
+    StaleDocument,
+    WorkspaceNotWritable,
+    check,
+    file_hashes,
+    preview,
+    save,
+    view,
+)
+
+if TYPE_CHECKING:
+    from mergecraft.friend.state import FriendState
+    from mergecraft.friend.workspaces import Workspace
+
+router = APIRouter()
+
+_CONFIG_PATH = ".mergecraft/config.yaml"
+
+
+class DocumentRequest(BaseModel):
+    """A document the browser holds."""
+
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
+    document: dict[str, Any]
+
+
+class PreviewRequest(DocumentRequest):
+    """A document plus the (not yet available) workflow-wiring request."""
+
+    wire_workflow: bool = Field(default=False, alias="wireWorkflow")
+
+
+class SaveRequest(PreviewRequest):
+    """A document, the hashes the browser was given, and the wiring request."""
+
+    hashes: dict[str, str] = Field(default_factory=dict)
+
+
+def _error(status: int, code: str, message: str) -> JSONResponse:
+    return JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
+
+
+def _workspace(request: Request, workspace_id: str) -> Workspace | None:
+    state: FriendState = request.app.state.friend
+    return state.workspace(workspace_id)
+
+
+def _wire_workflow_refused(wire_workflow: bool) -> JSONResponse | None:
+    if not wire_workflow:
+        return None
+    return _error(
+        400,
+        "feature-unavailable",
+        "workflow wiring arrives with a later release",
+    )
+
+
+@router.get("/workspaces/{workspace_id}/pipeline")
+def get_pipeline(request: Request, workspace_id: str) -> Any:
+    """Return the document, its hashes, the view and the issues."""
+    workspace = _workspace(request, workspace_id)
+    if workspace is None:
+        return _error(404, "unknown-workspace", "unknown workspace")
+    try:
+        document = load_config_dict(workspace.config_path)
+    except ValueError as exc:
+        return _error(422, "document", str(exc))
+    return {
+        "document": document,
+        "hashes": file_hashes(workspace),
+        "commented": config_has_yaml_comments(workspace.config_path),
+        "view": view(workspace, document),
+        "issues": check(workspace, document),
+    }
+
+
+@router.post("/workspaces/{workspace_id}/pipeline/check")
+def check_pipeline(request: Request, workspace_id: str, body: DocumentRequest) -> Any:
+    """Return the view and the issues for a document the page holds."""
+    workspace = _workspace(request, workspace_id)
+    if workspace is None:
+        return _error(404, "unknown-workspace", "unknown workspace")
+    return {"view": view(workspace, body.document), "issues": check(workspace, body.document)}
+
+
+@router.post("/workspaces/{workspace_id}/pipeline/preview")
+def preview_pipeline(request: Request, workspace_id: str, body: PreviewRequest) -> Any:
+    """Return the two files' before/after text and a diff; write nothing."""
+    workspace = _workspace(request, workspace_id)
+    if workspace is None:
+        return _error(404, "unknown-workspace", "unknown workspace")
+    refused = _wire_workflow_refused(body.wire_workflow)
+    if refused is not None:
+        return refused
+    return preview(workspace, body.document)
+
+
+@router.put("/workspaces/{workspace_id}/pipeline")
+def save_pipeline(request: Request, workspace_id: str, body: SaveRequest) -> Any:
+    """Write the document when the hashes match and the checks pass."""
+    workspace = _workspace(request, workspace_id)
+    if workspace is None:
+        return _error(404, "unknown-workspace", "unknown workspace")
+    refused = _wire_workflow_refused(body.wire_workflow)
+    if refused is not None:
+        return refused
+    try:
+        hashes = save(workspace, body.document, body.hashes)
+    except WorkspaceNotWritable:
+        return _error(403, "not-writable", "this workspace is not writable")
+    except StaleDocument:
+        return _error(409, "stale", "a file changed since the page was opened")
+    except DocumentHasErrors as exc:
+        return JSONResponse(
+            {"error": {"code": "invalid-document", "message": str(exc)}, "issues": exc.issues},
+            status_code=422,
+        )
+    return {"hashes": hashes}
+
+
+__all__ = ["check_pipeline", "get_pipeline", "preview_pipeline", "router", "save_pipeline"]

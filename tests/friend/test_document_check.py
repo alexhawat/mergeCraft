@@ -129,9 +129,9 @@ def test_issues_are_collected_not_first_only(workspace: object) -> None:
     document = _document(workspace)
     document["nonsense"] = True
     document["agents"]["reviewer"]["after"] = "reviewer2"
-    messages = _messages(_check(workspace, document))
-    assert "nonsense" in messages
-    assert "after: cycle detected" in messages
+    issues = _check(workspace, document)
+    assert any(item["path"] == "nonsense" for item in issues)
+    assert "after: cycle detected" in _messages(issues)
 
 
 @pytest.mark.xfail(reason="green after W3", strict=True)
