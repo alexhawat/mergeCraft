@@ -16,10 +16,19 @@ MODEL_CHAIN_MUTATE = re.compile(
     r"(?:\.modelChain\.(?:push|splice)\s*\(|\[[\"']modelChain[\"']\]\.(?:push|splice)\s*\()"
 )
 
+# The SVG XML namespace identifier, required by `document.createElementNS`. It is a
+# name, not a network location, so the cross-origin scan below permits this literal.
+SVG_NAMESPACE = "http://www.w3.org/2000/svg"
+EXTERNAL_URL = re.compile(r"https?://|//cdn")
 URL_ATTR = re.compile(r'(?:src|href)="([^"]*)"', re.IGNORECASE)
 INLINE_SCRIPT = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>", re.IGNORECASE)
 STYLE_ATTR = re.compile(r"\bstyle\s*=", re.IGNORECASE)
 EVENT_ATTR = re.compile(r"\son[a-z]+\s*=", re.IGNORECASE)
+
+
+def _loads_from_another_origin(text: str) -> bool:
+    """Return whether `text` names a cross-origin URL other than the SVG namespace."""
+    return EXTERNAL_URL.search(text.replace(SVG_NAMESPACE, "")) is not None
 
 
 def test_index_references_only_relative_urls() -> None:
@@ -74,12 +83,16 @@ def test_new_modules_exist_and_have_no_injection_sinks() -> None:
 
 @pytest.mark.xfail(reason="green after W4", strict=True)
 def test_new_modules_load_nothing_from_another_origin() -> None:
+    # The allowance is exact: the namespace name is permitted, a real URL is not.
+    assert not _loads_from_another_origin(f'createElementNS("{SVG_NAMESPACE}", "svg")')
+    assert _loads_from_another_origin('import "https://cdn.example/chart.js";')
+    assert _loads_from_another_origin('<img src="//cdn.example/logo.png">')
     missing = [name for name in NEW_MODULES if not (STATIC / name).is_file()]
     assert missing == []
     offenders = [
         name
         for name in NEW_MODULES
-        if re.search(r"https?://|//cdn", (STATIC / name).read_text(encoding="utf-8"))
+        if _loads_from_another_origin((STATIC / name).read_text(encoding="utf-8"))
     ]
     assert offenders == []
 
