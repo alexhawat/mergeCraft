@@ -9,3 +9,79 @@
 #
 # Baseline: operator must record HIGH/CRITICAL findings on the current pre-0.0.1
 # image before the blocking gate ships; add dated entries here or fix upstream.
+
+# justification: npm 11.19.1 bundles tar 7.5.22; npm 11.x and 12.x pin tar ^7 and tar 8 is an incompatible API rewrite (streams removed), so the analysers image cannot adopt the fix; the only runtime npm use is installing a repository's own package manager from its configured registry, and the image runs as a sandboxed unprivileged user. Re-review when npm allows tar 8.
+# expiry: 2027-01-31
+CVE-2026-140230
+
+# justification: npm 11.19.1 bundles tar 7.5.22; npm 11.x and 12.x pin tar ^7 and tar 8 is an incompatible API rewrite (streams removed), so the analysers image cannot adopt the fix; the only runtime npm use is installing a repository's own package manager from its configured registry, and the image runs as a sandboxed unprivileged user. Re-review when npm allows tar 8.
+# expiry: 2027-01-31
+CVE-2026-140231
+
+# justification: npm 11.19.1 bundles tar 7.5.22; npm 11.x and 12.x pin tar ^7 and tar 8 is an incompatible API rewrite (streams removed), so the analysers image cannot adopt the fix; the only runtime npm use is installing a repository's own package manager from its configured registry, and the image runs as a sandboxed unprivileged user. Re-review when npm allows tar 8.
+# expiry: 2027-01-31
+CVE-2026-140234
+
+# justification: npm 11.19.1 bundles tar 7.5.22; npm 11.x and 12.x pin tar ^7 and tar 8 is an incompatible API rewrite (streams removed), so the analysers image cannot adopt the fix; the only runtime npm use is installing a repository's own package manager from its configured registry, and the image runs as a sandboxed unprivileged user. Re-review when npm allows tar 8.
+# expiry: 2027-01-31
+CVE-2026-140235
+
+# justification: npm 11.19.1 bundles tar 7.5.22; npm 11.x and 12.x pin tar ^7 and tar 8 is an incompatible API rewrite (streams removed), so the analysers image cannot adopt the fix; the only runtime npm use is installing a repository's own package manager from its configured registry, and the image runs as a sandboxed unprivileged user. Re-review when npm allows tar 8.
+# expiry: 2027-01-31
+CVE-2026-140236
+
+# justification: npm 11.19.1 bundles tar 7.5.22; npm 11.x and 12.x pin tar ^7 and tar 8 is an incompatible API rewrite (streams removed), so the analysers image cannot adopt the fix; the only runtime npm use is installing a repository's own package manager from its configured registry, and the image runs as a sandboxed unprivileged user. Re-review when npm allows tar 8.
+# expiry: 2027-01-31
+CVE-2026-140238
+
+# justification: npm 11.19.1 bundles tar 7.5.22; npm 11.x and 12.x pin tar ^7 and tar 8 is an incompatible API rewrite (streams removed), so the analysers image cannot adopt the fix; the only runtime npm use is installing a repository's own package manager from its configured registry, and the image runs as a sandboxed unprivileged user. Re-review when npm allows tar 8.
+# expiry: 2027-01-31
+CVE-2026-140239
+
+# justification: npm 11.19.1 bundles tar 7.5.22; npm 11.x and 12.x pin tar ^7 and tar 8 is an incompatible API rewrite (streams removed), so the analysers image cannot adopt the fix; the only runtime npm use is installing a repository's own package manager from its configured registry, and the image runs as a sandboxed unprivileged user. Re-review when npm allows tar 8.
+# expiry: 2027-01-31
+CVE-2026-140240
+
+# justification: npm 11.19.1 bundles tar 7.5.22; npm 11.x and 12.x pin tar ^7 and tar 8 is an incompatible API rewrite (streams removed), so the analysers image cannot adopt the fix; the only runtime npm use is installing a repository's own package manager from its configured registry, and the image runs as a sandboxed unprivileged user. Re-review when npm allows tar 8.
+# expiry: 2027-01-31
+CVE-2026-140241
+
+# justification: npm 11.19.1 bundles tar 7.5.22; npm 11.x and 12.x pin tar ^7 and tar 8 is an incompatible API rewrite (streams removed), so the analysers image cannot adopt the fix; the only runtime npm use is installing a repository's own package manager from its configured registry, and the image runs as a sandboxed unprivileged user. Re-review when npm allows tar 8.
+# expiry: 2027-01-31
+CVE-2026-140242
+
+# justification: npm 11.19.1 bundles tar 7.5.22; npm 11.x and 12.x pin tar ^7 and tar 8 is an incompatible API rewrite (streams removed), so the analysers image cannot adopt the fix; the only runtime npm use is installing a repository's own package manager from its configured registry, and the image runs as a sandboxed unprivileged user. Re-review when npm allows tar 8.
+# expiry: 2027-01-31
+CVE-2026-140244
+
+# justification: npm 11.19.1 bundles tar 7.5.22; npm 11.x and 12.x pin tar ^7 and tar 8 is an incompatible API rewrite (streams removed), so the analysers image cannot adopt the fix; the only runtime npm use is installing a repository's own package manager from its configured registry, and the image runs as a sandboxed unprivileged user. Re-review when npm allows tar 8.
+# expiry: 2027-01-31
+CVE-2026-140245
+
+# justification: npm 11.19.1 bundles tar 7.5.22; npm 11.x and 12.x pin tar ^7 and tar 8 is an incompatible API rewrite (streams removed), so the analysers image cannot adopt the fix; the only runtime npm use is installing a repository's own package manager from its configured registry, and the image runs as a sandboxed unprivileged user. Re-review when npm allows tar 8.
+# expiry: 2027-01-31
+CVE-2026-140246
+
+# justification: npm 11.19.1 bundles tar 7.5.22; npm 11.x and 12.x pin tar ^7 and tar 8 is an incompatible API rewrite (streams removed), so the analysers image cannot adopt the fix; the only runtime npm use is installing a repository's own package manager from its configured registry, and the image runs as a sandboxed unprivileged user. Re-review when npm allows tar 8.
+# expiry: 2027-01-31
+CVE-2026-140247
+
+# justification: npm 11.19.1 bundles tar 7.5.22; npm 11.x and 12.x pin tar ^7 and tar 8 is an incompatible API rewrite (streams removed), so the analysers image cannot adopt the fix; the only runtime npm use is installing a repository's own package manager from its configured registry, and the image runs as a sandboxed unprivileged user. Re-review when npm allows tar 8.
+# expiry: 2027-01-31
+CVE-2026-140248
+
+# justification: npm 11.19.1 bundles tar 7.5.22; npm 11.x and 12.x pin tar ^7 and tar 8 is an incompatible API rewrite (streams removed), so the analysers image cannot adopt the fix; the only runtime npm use is installing a repository's own package manager from its configured registry, and the image runs as a sandboxed unprivileged user. Re-review when npm allows tar 8.
+# expiry: 2027-01-31
+CVE-2026-140249
+
+# justification: npm 11.19.1 bundles tar 7.5.22; npm 11.x and 12.x pin tar ^7 and tar 8 is an incompatible API rewrite (streams removed), so the analysers image cannot adopt the fix; the only runtime npm use is installing a repository's own package manager from its configured registry, and the image runs as a sandboxed unprivileged user. Re-review when npm allows tar 8.
+# expiry: 2027-01-31
+CVE-2026-140250
+
+# justification: npm 11.19.1 bundles tar 7.5.22; npm 11.x and 12.x pin tar ^7 and tar 8 is an incompatible API rewrite (streams removed), so the analysers image cannot adopt the fix; the only runtime npm use is installing a repository's own package manager from its configured registry, and the image runs as a sandboxed unprivileged user. Re-review when npm allows tar 8.
+# expiry: 2027-01-31
+CVE-2026-140251
+
+# justification: npm 11.19.1 bundles tar 7.5.22; npm 11.x and 12.x pin tar ^7 and tar 8 is an incompatible API rewrite (streams removed), so the analysers image cannot adopt the fix; the only runtime npm use is installing a repository's own package manager from its configured registry, and the image runs as a sandboxed unprivileged user. Re-review when npm allows tar 8.
+# expiry: 2027-01-31
+CVE-2026-140252
