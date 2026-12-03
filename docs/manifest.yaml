@@ -49,6 +49,12 @@ pages:
     generator: null
     purpose: Runnable mergecraft review CLI example trees under examples/cli/.
 
+  - path: docs/friend.md
+    audience: consumer
+    template: consumer
+    generator: null
+    purpose: "mergecraft friend: the local pipeline editor server, its page, and its security model."
+
   - path: docs/verify-behavior.md
     audience: consumer
     template: consumer

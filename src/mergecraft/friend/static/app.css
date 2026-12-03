@@ -1,0 +1,167 @@
+:root {
+  --ground: #fbf9f6;
+  --surface: #ffffff;
+  --ink: #1c1917;
+  --muted: #57504a;
+  --border: #ddd5c9;
+  --accent: #1f6aa8;
+  --danger: #a3360f;
+  --success: #1e6b3a;
+  --warning: #8a4b00;
+  --code-ground: #1c1917;
+  --code-ink: #ece7e1;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #1c1917;
+    --surface: #262220;
+    --ink: #ece7e1;
+    --muted: #c9c1b8;
+    --border: #44403b;
+    --accent: #7ab6e6;
+    --danger: #f08a68;
+    --success: #7ec89a;
+    --warning: #e0a75a;
+    --code-ground: #100f0e;
+    --code-ink: #ece7e1;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  line-height: 1.5;
+}
+
+code,
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.page-header {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  padding: 0.75rem 1.5rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.product {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+nav a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+nav a:hover {
+  text-decoration: underline;
+}
+
+main {
+  padding: 1.5rem;
+  max-width: 72rem;
+}
+
+h1 {
+  font-size: 1.4rem;
+  margin: 0 0 1rem;
+}
+
+h2 {
+  font-size: 1.05rem;
+  margin: 1.25rem 0 0.5rem;
+}
+
+button {
+  font: inherit;
+  color: var(--surface);
+  background: var(--accent);
+  border: 0;
+  border-radius: 0.375rem;
+  padding: 0.35rem 0.8rem;
+  cursor: pointer;
+}
+
+button:hover {
+  filter: brightness(1.08);
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 0.6rem 0.8rem;
+}
+
+.stages,
+.agents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.stage-title,
+.agent-name {
+  font-weight: 600;
+}
+
+.muted {
+  color: var(--muted);
+}
+
+.chain {
+  margin: 0.25rem 0 0;
+  padding: 0.35rem 0.5rem;
+  background: var(--code-ground);
+  color: var(--code-ink);
+  border-radius: 0.25rem;
+  font-size: 0.85rem;
+  list-style: none;
+}
+
+.issues {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.issue {
+  border-left: 3px solid var(--border);
+  padding: 0.3rem 0.6rem;
+  margin-bottom: 0.4rem;
+}
+
+.issue[data-severity="error"] {
+  border-left-color: var(--danger);
+}
+
+.issue[data-severity="warning"] {
+  border-left-color: var(--warning);
+}
+
+.status {
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.notice {
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 1rem;
+  border-radius: 0.5rem;
+}

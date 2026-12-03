@@ -150,3 +150,14 @@ def test_maintainer_commands_hidden_and_removed_pipeline_unavailable() -> None:
     assert runner.invoke(app, ["pipeline", "--help"]).exit_code == 2
     assert runner.invoke(app, ["eval", "--help"]).exit_code == 0
     assert runner.invoke(app, ["analyzers", "docs", "--help"]).exit_code == 0
+
+
+def test_catalog_registers_the_friend_command() -> None:
+    """The import-free catalog gains the local editor root command."""
+    from mergecraft.cli.app import app
+
+    assert "friend" in COMMANDS
+    root = get_command(app)
+    assert isinstance(root, TyperGroup)
+    with _click.Context(root) as ctx:
+        assert root.get_command(ctx, "friend") is not None

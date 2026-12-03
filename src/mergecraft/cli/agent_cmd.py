@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -35,13 +34,17 @@ from mergecraft.cli.workflow_cmd import (
     wire_registry_provider_to_workflow,
 )
 from mergecraft.config.agent_roster import (
+    REQUIRED_ROSTER_ROLES,
     AgentRosterError,
     add_model,
     assign_slot,
+    count_role_bindings,
+    effective_roster_role,
     load_roster,
     model_chain_from_entry,
     parse_slot,
     remove_slot,
+    validate_agent_name,
     write_roster,
 )
 from mergecraft.config.io import config_path_for_root, load_config_dict, save_config_dict
@@ -59,8 +62,6 @@ from mergecraft.workflow.auth_manifest import (
     parse_auth_manifest,
 )
 
-_AGENT_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
-_REQUIRED_ROLES = frozenset({AgentRole.reviewer.value, AgentRole.verifier.value})
 _LOCAL_CONFIG_GITIGNORE_LINE = ".mergecraft/config.local.yaml"
 
 
@@ -88,20 +89,11 @@ def _validate_role(role: str) -> str:
 
 
 def _validate_agent_name(name: str) -> str:
-    if not _AGENT_NAME_RE.match(name):
-        cli_bail(f"invalid agent name {name!r}: must match pattern ^[a-z][a-z0-9_-]{{0,31}}$")
-    return name
-
-
-def _effective_role(agent_name: str, entry: dict[str, Any]) -> str | None:
-    role_value = entry.get("role")
-    if role_value is not None:
-        return str(role_value).lower()
     try:
-        AgentRole(agent_name)
-    except ValueError:
-        return None
-    return agent_name.lower()
+        return validate_agent_name(name)
+    except AgentRosterError as exc:
+        cli_bail(str(exc))
+    return name  # unreachable — cli_bail exits
 
 
 def _scope_config_path(target_dir: Path, target: AgentRosterTarget) -> Path:
@@ -268,18 +260,8 @@ def _remove_entry(
     save_config_dict(config_path, raw)
 
 
-def _count_role_bindings(agents: dict[str, Any], role: str) -> int:
-    count = 0
-    for agent_name, entry in agents.items():
-        if not isinstance(entry, dict):
-            continue
-        if _effective_role(agent_name, entry) == role:
-            count += 1
-    return count
-
-
 def _orchestrator_exists(agents: dict[str, Any]) -> bool:
-    return _count_role_bindings(agents, AgentRole.orchestrator.value) > 0
+    return count_role_bindings(agents, AgentRole.orchestrator.value) > 0
 
 
 def _wired_providers_from_workflow(workflow_path: Path) -> frozenset[str]:
@@ -539,8 +521,8 @@ def create_agent_app(*, target: AgentRosterTarget) -> typer.Typer:
         if not isinstance(merged_agents, dict):
             merged_agents = agents
         entry = _agent_entry(agents, agent_name, target=target)
-        role = _effective_role(agent_name, entry)
-        if role in _REQUIRED_ROLES and _count_role_bindings(merged_agents, role) <= 1:
+        role = effective_roster_role(agent_name, entry)
+        if role in REQUIRED_ROSTER_ROLES and count_role_bindings(merged_agents, role) <= 1:
             cli_bail(
                 f"cannot delete the last {role!r} binding — the pipeline requires at least one"
             )
