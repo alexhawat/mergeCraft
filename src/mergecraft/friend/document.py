@@ -448,13 +448,17 @@ def _effective_agents(
 def _agent_from_entry(name: str, entry: Mapping[str, Any]) -> dict[str, Any]:
     chain = entry.get("modelChain")
     slugs = [str(slug) for slug in chain] if isinstance(chain, list) else []
+    try:
+        timeout_s = int(entry.get("timeoutS", 600))
+    except (TypeError, ValueError):
+        timeout_s = 600
     return {
         "name": name,
         "role": effective_roster_role(name, entry) or "reviewer",
         "lens": entry.get("lens") if isinstance(entry.get("lens"), str) else None,
         "after": str(entry["after"]) if entry.get("after") is not None else None,
         "required": bool(entry.get("required", False)),
-        "timeoutS": int(entry.get("timeoutS", 600)),
+        "timeoutS": timeout_s,
         "level": 0,
         "explicit": True,
         "deletable": False,
