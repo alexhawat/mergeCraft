@@ -6,14 +6,16 @@ import os
 import re
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import pytest
 from tests.support.cli_text import compact_cli_text
 from typer.testing import CliRunner
 
 from mergecraft.cli.app import app
 from mergecraft.cli.exits import CLI_CONFIGURATION_EXIT_CODE
+
+if TYPE_CHECKING:
+    import pytest
 
 ENV = {"COLUMNS": "200", "NO_COLOR": "1", "TERM": "dumb"}
 NARROW_ENV = {**ENV, "COLUMNS": "40"}
@@ -44,14 +46,12 @@ def _invoke(
     return result, captured, opened
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_root_help_lists_friend() -> None:
     result = CliRunner().invoke(app, ["--help"], env=ENV)
     assert result.exit_code == 0
     assert "Open the local visual editor for review pipelines." in compact_cli_text(result.stdout)
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_friend_help_has_no_host_option(monkeypatch: pytest.MonkeyPatch) -> None:
     from mergecraft.cli import friend_cmd  # noqa: F401  # the command module must exist
 
@@ -63,7 +63,6 @@ def test_friend_help_has_no_host_option(monkeypatch: pytest.MonkeyPatch) -> None
     assert "--host" not in text
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_binds_loopback_only(monkeypatch: pytest.MonkeyPatch) -> None:
     result, captured, _opened = _invoke(monkeypatch, [])
     assert result.exit_code == 0
@@ -72,7 +71,6 @@ def test_binds_loopback_only(monkeypatch: pytest.MonkeyPatch) -> None:
     assert config.access_log is False
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_prints_one_address_line_with_token_fragment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -85,7 +83,6 @@ def test_prints_one_address_line_with_token_fragment(
     assert match.group("port") == "43117"
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_opens_the_browser_once(monkeypatch: pytest.MonkeyPatch) -> None:
     result, _captured, opened = _invoke(monkeypatch, [])
     assert result.exit_code == 0
@@ -93,14 +90,12 @@ def test_opens_the_browser_once(monkeypatch: pytest.MonkeyPatch) -> None:
     assert ADDRESS.search(opened[0]) is not None
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_no_open_does_not_open(monkeypatch: pytest.MonkeyPatch) -> None:
     result, _captured, opened = _invoke(monkeypatch, ["--no-open"])
     assert result.exit_code == 0
     assert opened == []
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_browser_failure_keeps_serving(monkeypatch: pytest.MonkeyPatch) -> None:
     import uvicorn
 
@@ -123,7 +118,6 @@ def test_browser_failure_keeps_serving(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "could not open a browser" in compact_cli_text(result.stderr)
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_missing_cwd_exits_30(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     missing = tmp_path / "missing"
     from mergecraft.cli import friend_cmd  # noqa: F401
@@ -132,7 +126,6 @@ def test_missing_cwd_exits_30(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
     assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_token_is_not_in_environment_or_argv(monkeypatch: pytest.MonkeyPatch) -> None:
     result, _captured, _opened = _invoke(monkeypatch, [])
     assert result.exit_code == 0

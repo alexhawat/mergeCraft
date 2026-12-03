@@ -5,8 +5,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
-
 STATIC = Path(__file__).resolve().parents[2] / "src" / "mergecraft" / "friend" / "static"
 
 URL_ATTR = re.compile(r'(?:src|href)="([^"]*)"')
@@ -15,7 +13,6 @@ STYLE_ATTR = re.compile(r"\bstyle\s*=")
 EVENT_ATTR = re.compile(r"\son[a-z]+\s*=")
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_index_references_only_relative_urls() -> None:
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     urls = URL_ATTR.findall(html)
@@ -24,7 +21,6 @@ def test_index_references_only_relative_urls() -> None:
     assert absolute == []
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_no_inline_script_or_style() -> None:
     html = (STATIC / "index.html").read_text(encoding="utf-8")
     assert INLINE_SCRIPT.search(html) is None
@@ -32,7 +28,6 @@ def test_no_inline_script_or_style() -> None:
     assert EVENT_ATTR.search(html) is None
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_no_html_injection_sinks() -> None:
     files = [
         path for path in STATIC.rglob("*") if path.is_file() and path.suffix in {".html", ".js"}
@@ -47,14 +42,12 @@ def test_no_html_injection_sinks() -> None:
     assert violations == []
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_routes_registry_lists_the_pipeline_page() -> None:
     routes = (STATIC / "routes.js").read_text(encoding="utf-8")
     assert "pages/pipeline.js" in routes
     assert "/pipeline/" in routes
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_stylesheet_defines_the_colour_properties() -> None:
     css = (STATIC / "app.css").read_text(encoding="utf-8")
     expected = {

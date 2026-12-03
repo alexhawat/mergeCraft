@@ -152,7 +152,6 @@ def test_maintainer_commands_hidden_and_removed_pipeline_unavailable() -> None:
     assert runner.invoke(app, ["analyzers", "docs", "--help"]).exit_code == 0
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_catalog_registers_the_friend_command() -> None:
     """The import-free catalog gains the local editor root command."""
     from mergecraft.cli.app import app

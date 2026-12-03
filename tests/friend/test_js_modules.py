@@ -6,12 +6,9 @@ import shutil
 import subprocess
 from pathlib import Path
 
-import pytest
-
 REPO = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_token_module_under_node() -> None:
     node = shutil.which("node")
     assert node is not None, "node 20 or newer is required to test the browser modules"

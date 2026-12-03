@@ -19,7 +19,6 @@ def _free_port() -> int:
 
 
 @pytest.mark.timeout(20)
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_serves_session_on_loopback(friend_repo: Path, auth: dict[str, str]) -> None:
     import httpx
     import uvicorn
