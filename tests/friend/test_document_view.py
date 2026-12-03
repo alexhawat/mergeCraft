@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 
 def _document(workspace: Any) -> dict[str, Any]:
     from mergecraft.config.io import load_config_dict
@@ -95,10 +97,12 @@ def test_chain_entries_carry_slot_slug_provider_and_unknown_credential(
     ]
 
 
-def test_view_has_no_layout_key(workspace: Any) -> None:
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_view_has_a_layout_key(workspace: Any) -> None:
     view = _view(workspace, _document(workspace))
-    assert "layout" not in view
-    assert set(view) == {"stages", "agents", "edges"}
+    assert "layout" in view
+    assert set(view) == {"stages", "agents", "edges", "layout"}
+    assert {"width", "height", "nodes", "paths"} <= set(view["layout"])
 
 
 def test_same_document_same_view(workspace: Any) -> None:

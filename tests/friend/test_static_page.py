@@ -5,7 +5,16 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 STATIC = Path(__file__).resolve().parents[2] / "src" / "mergecraft" / "friend" / "static"
+NEW_MODULES = ("store.js", "graph.js", "inspector.js", "diff.js", "extensions.js")
+MUTATION_FILES = ("pages/pipeline.js", "inspector.js", "graph.js")
+AGENTS_ASSIGN = re.compile(r"\.agents\s*\[[^\]]*\]\s*=")
+AGENTS_DELETE = re.compile(r"\bdelete\s+[\w.$]*\.agents\b")
+MODEL_CHAIN_MUTATE = re.compile(
+    r"(?:\.modelChain\.(?:push|splice)\s*\(|\[[\"']modelChain[\"']\]\.(?:push|splice)\s*\()"
+)
 
 URL_ATTR = re.compile(r'(?:src|href)="([^"]*)"', re.IGNORECASE)
 INLINE_SCRIPT = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>", re.IGNORECASE)
@@ -48,6 +57,68 @@ def test_routes_registry_lists_the_pipeline_page() -> None:
     routes = (STATIC / "routes.js").read_text(encoding="utf-8")
     assert "pages/pipeline.js" in routes
     assert "/pipeline/" in routes
+
+
+@pytest.mark.xfail(reason="green after W4", strict=True)
+def test_new_modules_exist_and_have_no_injection_sinks() -> None:
+    missing = [name for name in NEW_MODULES if not (STATIC / name).is_file()]
+    assert missing == []
+    violations = [
+        f"{sink} in {name}"
+        for name in NEW_MODULES
+        for sink in ("innerHTML", "insertAdjacentHTML", "document.write")
+        if sink in (STATIC / name).read_text(encoding="utf-8")
+    ]
+    assert violations == []
+
+
+@pytest.mark.xfail(reason="green after W4", strict=True)
+def test_new_modules_load_nothing_from_another_origin() -> None:
+    missing = [name for name in NEW_MODULES if not (STATIC / name).is_file()]
+    assert missing == []
+    offenders = [
+        name
+        for name in NEW_MODULES
+        if re.search(r"https?://|//cdn", (STATIC / name).read_text(encoding="utf-8"))
+    ]
+    assert offenders == []
+
+
+@pytest.mark.xfail(reason="green after W4", strict=True)
+def test_pipeline_page_has_no_roster_mutation() -> None:
+    missing = [name for name in MUTATION_FILES if not (STATIC / name).is_file()]
+    assert missing == []
+    violations: list[str] = []
+    for name in MUTATION_FILES:
+        text = (STATIC / name).read_text(encoding="utf-8")
+        if AGENTS_ASSIGN.search(text):
+            violations.append(f"assigns an agents path in {name}")
+        if AGENTS_DELETE.search(text):
+            violations.append(f"deletes an agents path in {name}")
+        if MODEL_CHAIN_MUTATE.search(text):
+            violations.append(f"mutates a modelChain in {name}")
+    assert violations == []
+
+
+@pytest.mark.xfail(reason="green after W4", strict=True)
+def test_every_control_is_a_native_element() -> None:
+    missing = [name for name in MUTATION_FILES if not (STATIC / name).is_file()]
+    assert missing == []
+    files = [
+        path for path in STATIC.rglob("*") if path.is_file() and path.suffix in {".html", ".js"}
+    ]
+    offenders = [
+        path.name for path in files if 'role="button"' in path.read_text(encoding="utf-8").lower()
+    ]
+    assert offenders == []
+
+
+@pytest.mark.xfail(reason="green after W4", strict=True)
+def test_extensions_module_exports_the_three_arrays() -> None:
+    assert (STATIC / "extensions.js").is_file()
+    text = (STATIC / "extensions.js").read_text(encoding="utf-8")
+    for name in ("toolbar", "inspectorSections", "stagePanels"):
+        assert f"export const {name}" in text
 
 
 def test_stylesheet_defines_the_colour_properties() -> None:
