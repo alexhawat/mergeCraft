@@ -1,4 +1,4 @@
-"""Append-only router registry (D17).
+"""Append-only router registry.
 
 Each feature plan adds one line to ``ROUTERS``; ``server.py`` mounts every
 router under ``/api`` and ``GET /api/session`` reports the names as

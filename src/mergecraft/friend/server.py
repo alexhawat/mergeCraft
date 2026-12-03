@@ -1,4 +1,4 @@
-"""Build the local editor app (D12, D17)."""
+"""Build the local editor app."""
 
 from __future__ import annotations
 
