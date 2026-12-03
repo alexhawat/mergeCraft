@@ -324,6 +324,9 @@ ACCEPTED_CASES: tuple[tuple[str, dict[str, Any]], ...] = (
 def test_result_passes_check_without_errors(
     workspace: Any, kind: str, fields: dict[str, Any]
 ) -> None:
+    # Start from the same document on disk, so the writer check compares like
+    # with like and only an error the operation really introduces shows up.
+    write_config(workspace.root, REGISTERED_CONFIG_YAML)
     result = _apply(workspace, _document(), kind, **fields)
     assert _check_errors(workspace, result) == []
 
