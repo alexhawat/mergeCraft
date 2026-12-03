@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import os
 import re
@@ -453,9 +454,11 @@ class _CapturedProcess(subprocess.CompletedProcess[str]):
         stderr: str | None,
         *,
         truncated: frozenset[str],
+        undecodable: frozenset[str] = frozenset(),
     ) -> None:
         super().__init__(args, returncode, stdout, stderr)
         self.truncated = truncated
+        self.undecodable = undecodable
 
 
 class _StreamReader:
@@ -465,6 +468,7 @@ class _StreamReader:
         self.name = name
         self.text = ""
         self.truncated = False
+        self.undecodable = False
         self._stream = stream
         self._thread: threading.Thread | None = None
 
@@ -478,7 +482,7 @@ class _StreamReader:
 
     def _drain(self) -> None:
         if self._stream is not None:
-            self.text, self.truncated = _read_bounded_stream(
+            self.text, self.truncated, self.undecodable = _read_bounded_stream(
                 self._stream, MAX_CAPTURED_OUTPUT_BYTES
             )
 
@@ -505,43 +509,62 @@ class _StreamReader:
             self._stream.close()
 
 
-def _read_bounded_stream(stream: IO[str], cap: int) -> tuple[str, bool]:
+def _read_bounded_stream(stream: IO[str], cap: int) -> tuple[str, bool, bool]:
     """Read one pipe to EOF, keeping at most ``cap`` bytes and discarding the rest.
 
-    The cap counts UTF-8 bytes, so a multi-byte stream may retain fewer than
-    ``cap`` characters. Reading continues after the cap so the child never blocks
-    on a full pipe. Returns the retained text and whether bytes were dropped; a
-    read that ends before EOF (the parent closed the pipe after a bounded join)
-    or on undecodable bytes is a dropped tail, not a complete stream.
+    Reads the pipe's byte buffer rather than the text wrapper, so one undecodable
+    byte cannot end the drain: the bytes are decoded with replacement characters
+    and reading continues to EOF, and the child therefore never blocks on a full
+    pipe. The cap counts UTF-8 bytes, so a multi-byte stream may retain fewer than
+    ``cap`` characters. Returns the retained text, whether bytes were dropped at
+    the cap, and whether the stream carried bytes that are not valid UTF-8; a read
+    that ends before EOF (the parent closed the pipe after a bounded join) counts
+    as a dropped tail, not a complete stream.
     """
     kept: list[str] = []
     retained = 0
     truncated = False
+    decode_failed = False
+    buffer = getattr(stream, "buffer", None)
+    reader: IO[bytes] | IO[str] = buffer if buffer is not None else stream
+    byte_stream = buffer is not None
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="strict")
     try:
         while True:
-            chunk = stream.read(_CAPTURE_READ_CHARS)
+            chunk = reader.read(_CAPTURE_READ_CHARS)
             if not chunk:
                 break
+            if isinstance(chunk, bytes):
+                encoded = chunk
+                try:
+                    text = decoder.decode(chunk)
+                except UnicodeDecodeError:
+                    decode_failed = True
+                    text = chunk.decode("utf-8", "replace")
+                    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+            else:
+                text = chunk
+                encoded = chunk.encode("utf-8", "replace")
             if truncated:
                 continue
-            encoded = chunk.encode("utf-8", "replace")
             if retained + len(encoded) <= cap:
-                kept.append(chunk)
+                kept.append(text)
                 retained += len(encoded)
                 continue
             truncated = True
             remaining = cap - retained
             if remaining > 0:
                 kept.append(encoded[:remaining].decode("utf-8", "ignore"))
-    except UnicodeDecodeError:
-        # ``text=True`` decodes strictly: undecodable bytes end this stream, and
-        # the outcome must say output was dropped rather than report a clean pass.
-        return "".join(kept), True
+        if byte_stream and not decode_failed:
+            try:
+                decoder.decode(b"", final=True)
+            except UnicodeDecodeError:
+                decode_failed = True
     except (OSError, ValueError):
         # The parent closed the pipe after the bounded join, so the tail was
         # dropped: report a cut, never a complete stream.
-        return "".join(kept), True
-    return "".join(kept), truncated
+        return "".join(kept), True, decode_failed
+    return "".join(kept), truncated, decode_failed
 
 
 def _run_in_own_session(
@@ -617,8 +640,11 @@ def _run_in_own_session(
                     proc.kill()
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     proc.wait(timeout=1)
+            # One shared drain deadline: a pipe holder outside the group must not
+            # extend the timeout budget once per reader.
+            drain_deadline = time.monotonic() + _READER_JOIN_TIMEOUT_S
             for reader in readers:
-                reader.join()
+                reader.join(drain_deadline)
             raise
         finally:
             # Never close a pipe a reader is still blocked on: ``close()`` waits
@@ -632,6 +658,7 @@ def _run_in_own_session(
         readers[0].text,
         readers[1].text,
         truncated=frozenset(reader.name for reader in readers if reader.truncated),
+        undecodable=frozenset(reader.name for reader in readers if reader.undecodable),
     )
 
 
@@ -722,13 +749,16 @@ def _outcome_from_completed(
     command: str,
     output_dir: Path | None = None,
     truncated: frozenset[str] = frozenset(),
+    undecodable: frozenset[str] = frozenset(),
 ) -> AnalyzerOutcome:
     """Combine stdout/stderr, redact, persist to disk, and build the final outcome.
 
     Each stream is redacted exactly once, on input already bounded by the capture
     layer (:func:`_read_bounded_stream`). A stream whose reader dropped bytes is
     cut on a redaction-safe boundary and reported with the exceeded notice, even
-    when the retained text is under the capture limit (UTF-8 bytes).
+    when the retained text is under the capture limit (UTF-8 bytes). A stream that
+    carried bytes which are not valid UTF-8 gets its own notice: it was drained to
+    EOF, so it must not be reported as an over-cap cut.
     """
     stdout, stdout_cut = _redact_captured(
         completed.stdout or "", plan=plan, truncated="stdout" in truncated
@@ -749,11 +779,20 @@ def _outcome_from_completed(
     # neither stream; persisting that turned a clean run into "failed to parse".
     output_path = _persist_output(for_parser, plan=plan, output_dir=output_dir)
     display = _truncate(combined, output_path=output_path)
+    notices: list[str] = []
     if stdout_cut or stderr_cut:
-        display = (
+        notices.append(
             f"analyzer output exceeded the capture limit of {MAX_CAPTURED_OUTPUT_BYTES} "
-            f"bytes (UTF-8) per stream; the rest was dropped before parsing\n{display}"
+            "bytes (UTF-8) per stream; the rest was dropped before parsing"
         )
+    if undecodable:
+        streams = " and ".join(sorted(undecodable))
+        notices.append(
+            f"analyzer output on {streams} was not valid UTF-8; "
+            "undecodable bytes were replaced before parsing"
+        )
+    if notices:
+        display = "\n".join([*notices, display])
     return AnalyzerOutcome(
         name=plan.manifest_id,
         command=command,
@@ -884,6 +923,7 @@ def run_plan(
             command=command,
             output_dir=output_dir,
             truncated=result.truncated,
+            undecodable=result.undecodable,
         )
     except FilteredEgressSetupError as exc:
         return AnalyzerOutcome(
