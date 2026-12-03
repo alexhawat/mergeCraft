@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `mergecraft friend` starts a local, token-guarded editor page for the review pipeline on
+  `127.0.0.1`. This release shows the pipeline and its problems and saves through the config
+  writer; editing in the page follows.
+
 - Full OpenAI Agents SDK review harness with role-scoped tools, evidence capture, and a
   capped public failure-trajectory harvest. The language corpus now has public sources
   for 33 formats and 26 reproducible patches.
