@@ -104,3 +104,11 @@ def test_view_has_no_layout_key(workspace: object) -> None:
 def test_same_document_same_view(workspace: object) -> None:
     document = _document(workspace)
     assert _view(workspace, document) == _view(workspace, document)
+
+
+def test_view_of_a_document_with_a_bad_value_still_draws(workspace: object) -> None:
+    document = _document(workspace)
+    document["agents"]["reviewer"]["timeoutS"] = "not-a-number"
+    agents = _agents(_view(workspace, document))
+    assert agents["reviewer"]["timeoutS"] == 600
+    assert set(agents) == {"reviewer", "reviewer2", "verifier"}

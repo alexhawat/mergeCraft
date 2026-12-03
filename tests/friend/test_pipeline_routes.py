@@ -204,3 +204,15 @@ def test_config_path_cannot_be_chosen_by_the_caller(
     assert response.status_code == 200
     assert not elsewhere.exists()
     assert workspace.config_path.is_file()
+
+
+def test_check_route_draws_a_document_with_an_error(
+    client: object, auth: dict[str, str], workspace: object
+) -> None:
+    document = _document(workspace)
+    document["agents"]["reviewer"]["timeoutS"] = "not-a-number"
+    response = client.post(_url(workspace, "/check"), headers=auth, json={"document": document})
+    assert response.status_code == 200
+    body = response.json()
+    assert any(item["severity"] == "error" for item in body["issues"])
+    assert body["view"]["agents"]
