@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from typer.testing import CliRunner
 
 from mergecraft import __version__
@@ -10,6 +11,7 @@ from mergecraft.cli.app import app
 runner = CliRunner()
 
 
+@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_cli_help() -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
@@ -17,6 +19,7 @@ def test_cli_help() -> None:
     assert "auth" in result.stdout
     assert "watch" in result.stdout
     assert "review" in result.stdout
+    assert "friend" in result.stdout
     assert "diff-review" not in result.stdout
     assert "gha" in result.stdout
 
