@@ -7,17 +7,17 @@ from pathlib import Path
 from typing import Any
 
 
-def _document(workspace: object) -> dict[str, Any]:
+def _document(workspace: Any) -> dict[str, Any]:
     from mergecraft.config.io import load_config_dict
 
     return load_config_dict(workspace.config_path)
 
 
-def _url(workspace: object, suffix: str = "") -> str:
+def _url(workspace: Any, suffix: str = "") -> str:
     return f"/api/workspaces/{workspace.id}/pipeline{suffix}"
 
 
-def _hashes(workspace: object) -> dict[str, str]:
+def _hashes(workspace: Any) -> dict[str, str]:
     def digest(path: Path) -> str:
         if not path.is_file():
             return ""
@@ -30,7 +30,7 @@ def _hashes(workspace: object) -> dict[str, str]:
 
 
 def test_get_returns_document_hashes_view_issues(
-    client: object, auth: dict[str, str], workspace: object
+    client: Any, auth: dict[str, str], workspace: Any
 ) -> None:
     from mergecraft.config.io import load_config_dict
 
@@ -45,7 +45,7 @@ def test_get_returns_document_hashes_view_issues(
 
 
 def test_check_route_returns_view_and_issues(
-    client: object, auth: dict[str, str], workspace: object
+    client: Any, auth: dict[str, str], workspace: Any
 ) -> None:
     response = client.post(
         _url(workspace, "/check"),
@@ -59,7 +59,7 @@ def test_check_route_returns_view_and_issues(
 
 
 def test_preview_shows_a_diff_and_writes_nothing(
-    client: object, auth: dict[str, str], workspace: object
+    client: Any, auth: dict[str, str], workspace: Any
 ) -> None:
     before = workspace.config_path.read_bytes()
     document = _document(workspace)
@@ -74,7 +74,7 @@ def test_preview_shows_a_diff_and_writes_nothing(
 
 
 def test_put_changes_one_key_and_keeps_every_other_line(
-    client: object, auth: dict[str, str], workspace: object
+    client: Any, auth: dict[str, str], workspace: Any
 ) -> None:
     before = workspace.config_path.read_text(encoding="utf-8").splitlines()
     document = _document(workspace)
@@ -108,7 +108,7 @@ def test_put_changes_one_key_and_keeps_every_other_line(
 
 
 def test_preview_after_equals_the_file_after_put(
-    client: object, auth: dict[str, str], workspace: object
+    client: Any, auth: dict[str, str], workspace: Any
 ) -> None:
     document = _document(workspace)
     document["agents"]["reviewer2"]["required"] = False
@@ -126,7 +126,7 @@ def test_preview_after_equals_the_file_after_put(
 
 
 def test_put_with_stale_hash_is_409_and_writes_nothing(
-    client: object, auth: dict[str, str], workspace: object
+    client: Any, auth: dict[str, str], workspace: Any
 ) -> None:
     before = workspace.config_path.read_bytes()
     document = _document(workspace)
@@ -142,7 +142,7 @@ def test_put_with_stale_hash_is_409_and_writes_nothing(
 
 
 def test_put_with_an_error_is_422_and_writes_nothing(
-    client: object, auth: dict[str, str], workspace: object
+    client: Any, auth: dict[str, str], workspace: Any
 ) -> None:
     before = workspace.config_path.read_bytes()
     document = _document(workspace)
@@ -156,13 +156,13 @@ def test_put_with_an_error_is_422_and_writes_nothing(
     assert workspace.config_path.read_bytes() == before
 
 
-def test_unknown_workspace_is_404(client: object, auth: dict[str, str]) -> None:
+def test_unknown_workspace_is_404(client: Any, auth: dict[str, str]) -> None:
     response = client.get("/api/workspaces/nope/pipeline", headers=auth)
     assert response.status_code == 404
 
 
 def test_wire_workflow_is_refused_for_now(
-    client: object, auth: dict[str, str], workspace: object
+    client: Any, auth: dict[str, str], workspace: Any
 ) -> None:
     document = _document(workspace)
     preview = client.post(
@@ -186,7 +186,7 @@ def test_wire_workflow_is_refused_for_now(
 
 
 def test_config_path_cannot_be_chosen_by_the_caller(
-    client: object, auth: dict[str, str], workspace: object, tmp_path: Path
+    client: Any, auth: dict[str, str], workspace: Any, tmp_path: Path
 ) -> None:
     document = _document(workspace)
     document["agents"]["reviewer2"]["required"] = False
@@ -207,7 +207,7 @@ def test_config_path_cannot_be_chosen_by_the_caller(
 
 
 def test_check_route_draws_a_document_with_an_error(
-    client: object, auth: dict[str, str], workspace: object
+    client: Any, auth: dict[str, str], workspace: Any
 ) -> None:
     document = _document(workspace)
     document["agents"]["reviewer"]["timeoutS"] = "not-a-number"

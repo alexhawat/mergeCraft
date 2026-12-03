@@ -51,7 +51,7 @@ def test_no_workspace_outside_a_repository(tmp_path: Path, auth: dict[str, str])
     assert body["workspaces"] == []
 
 
-def test_features_list_the_pipeline_router(client: object, auth: dict[str, str]) -> None:
+def test_features_list_the_pipeline_router(client: Any, auth: dict[str, str]) -> None:
     body = client.get("/api/session", headers=auth).json()
     assert "pipeline" in body["features"]
 
@@ -64,5 +64,5 @@ def test_friend_state_is_frozen(friend_repo: Path) -> None:
     assert workspace is not None
     state = FriendState(token=TOKEN, port=PORT, workspaces=(workspace,))
     with pytest.raises(dataclasses.FrozenInstanceError):
-        state.port = 1
+        state.__setattr__("port", 1)
     assert state.token == TOKEN

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from tests.friend.conftest import PORT, TOKEN
 
 FOREIGN_HOST = "evil.example:43117"
@@ -14,23 +16,23 @@ SECURITY_HEADERS = {
 }
 
 
-def test_api_without_token_is_401(client: object) -> None:
+def test_api_without_token_is_401(client: Any) -> None:
     response = client.get("/api/session")
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "unauthorized"
 
 
-def test_api_with_wrong_token_is_401(client: object) -> None:
+def test_api_with_wrong_token_is_401(client: Any) -> None:
     response = client.get("/api/session", headers={"Authorization": "Bearer wrong-token"})
     assert response.status_code == 401
 
 
-def test_api_with_token_is_200(client: object, auth: dict[str, str]) -> None:
+def test_api_with_token_is_200(client: Any, auth: dict[str, str]) -> None:
     response = client.get("/api/session", headers=auth)
     assert response.status_code == 200
 
 
-def test_foreign_host_is_refused(client: object, auth: dict[str, str]) -> None:
+def test_foreign_host_is_refused(client: Any, auth: dict[str, str]) -> None:
     api = client.get("/api/session", headers={**auth, "Host": FOREIGN_HOST})
     page = client.get("/", headers={"Host": FOREIGN_HOST})
     assert api.status_code == 403
@@ -38,29 +40,29 @@ def test_foreign_host_is_refused(client: object, auth: dict[str, str]) -> None:
     assert page.status_code == 403
 
 
-def test_localhost_host_is_accepted(client: object, auth: dict[str, str]) -> None:
+def test_localhost_host_is_accepted(client: Any, auth: dict[str, str]) -> None:
     response = client.get("/api/session", headers={**auth, "Host": f"localhost:{PORT}"})
     assert response.status_code == 200
 
 
-def test_wrong_port_in_host_is_refused(client: object, auth: dict[str, str]) -> None:
+def test_wrong_port_in_host_is_refused(client: Any, auth: dict[str, str]) -> None:
     response = client.get("/api/session", headers={**auth, "Host": WRONG_PORT_HOST})
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "bad-host"
 
 
-def test_foreign_origin_is_refused(client: object, auth: dict[str, str]) -> None:
+def test_foreign_origin_is_refused(client: Any, auth: dict[str, str]) -> None:
     response = client.get("/api/session", headers={**auth, "Origin": "https://evil.example"})
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "bad-origin"
 
 
-def test_own_origin_is_accepted(client: object, auth: dict[str, str]) -> None:
+def test_own_origin_is_accepted(client: Any, auth: dict[str, str]) -> None:
     response = client.get("/api/session", headers={**auth, "Origin": OWN_ORIGIN})
     assert response.status_code == 200
 
 
-def test_preflight_gets_no_cors_headers(client: object, auth: dict[str, str]) -> None:
+def test_preflight_gets_no_cors_headers(client: Any, auth: dict[str, str]) -> None:
     response = client.options(
         "/api/session",
         headers={
@@ -72,7 +74,7 @@ def test_preflight_gets_no_cors_headers(client: object, auth: dict[str, str]) ->
     assert not [name for name in response.headers if name.startswith("access-control-")]
 
 
-def test_body_must_be_json(client: object, auth: dict[str, str]) -> None:
+def test_body_must_be_json(client: Any, auth: dict[str, str]) -> None:
     response = client.post(
         "/api/session",
         content="plain text",
@@ -81,7 +83,7 @@ def test_body_must_be_json(client: object, auth: dict[str, str]) -> None:
     assert response.status_code == 415
 
 
-def test_body_over_limit_is_413(client: object, auth: dict[str, str]) -> None:
+def test_body_over_limit_is_413(client: Any, auth: dict[str, str]) -> None:
     payload = b"x" * (1024 * 1024 + 1)
     response = client.post(
         "/api/session",
@@ -91,7 +93,7 @@ def test_body_over_limit_is_413(client: object, auth: dict[str, str]) -> None:
     assert response.status_code == 413
 
 
-def test_security_headers_on_every_response(client: object, auth: dict[str, str]) -> None:
+def test_security_headers_on_every_response(client: Any, auth: dict[str, str]) -> None:
     responses = (
         client.get("/"),
         client.get("/api/session", headers=auth),
@@ -106,13 +108,13 @@ def test_security_headers_on_every_response(client: object, auth: dict[str, str]
     assert wrong == []
 
 
-def test_static_needs_no_token_and_holds_none(client: object) -> None:
+def test_static_needs_no_token_and_holds_none(client: Any) -> None:
     response = client.get("/")
     assert response.status_code == 200
     assert TOKEN not in response.text
 
 
-def test_unauthorized_body_names_no_reason(client: object) -> None:
+def test_unauthorized_body_names_no_reason(client: Any) -> None:
     missing = client.get("/api/session")
     wrong = client.get("/api/session", headers={"Authorization": "Bearer wrong-token"})
     assert missing.json() == wrong.json()
