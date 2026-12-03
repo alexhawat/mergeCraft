@@ -157,6 +157,9 @@ def test_undecodable_bytes_do_not_stop_the_drain(tmp_path: Path) -> None:
     assert outcome.status == "passed"
     assert outcome.exit_code == 0
     assert time.monotonic() - started < 15
+    assert "on stdout was not valid UTF-8" in outcome.output
+    assert "undecodable bytes were replaced" in outcome.output
+    assert "exceeded the capture limit" not in outcome.output
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
