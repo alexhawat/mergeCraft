@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import os
 import re
@@ -508,40 +509,58 @@ class _StreamReader:
 def _read_bounded_stream(stream: IO[str], cap: int) -> tuple[str, bool]:
     """Read one pipe to EOF, keeping at most ``cap`` bytes and discarding the rest.
 
-    The cap counts UTF-8 bytes, so a multi-byte stream may retain fewer than
-    ``cap`` characters. Reading continues after the cap so the child never blocks
-    on a full pipe. Returns the retained text and whether bytes were dropped; a
-    read that ends before EOF (the parent closed the pipe after a bounded join)
-    or on undecodable bytes is a dropped tail, not a complete stream.
+    Reads the pipe's byte buffer rather than the text wrapper, so one undecodable
+    byte cannot end the drain: the bytes are decoded with replacement characters
+    and reading continues to EOF, and the child therefore never blocks on a full
+    pipe. The cap counts UTF-8 bytes, so a multi-byte stream may retain fewer than
+    ``cap`` characters. Returns the retained text and whether bytes were dropped;
+    a read that ends before EOF (the parent closed the pipe after a bounded join)
+    is a dropped tail, not a complete stream.
     """
     kept: list[str] = []
     retained = 0
     truncated = False
+    decode_failed = False
+    buffer = getattr(stream, "buffer", None)
+    reader: IO[bytes] | IO[str] = buffer if buffer is not None else stream
+    byte_stream = buffer is not None
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="strict")
     try:
         while True:
-            chunk = stream.read(_CAPTURE_READ_CHARS)
+            chunk = reader.read(_CAPTURE_READ_CHARS)
             if not chunk:
                 break
+            if isinstance(chunk, bytes):
+                encoded = chunk
+                try:
+                    text = decoder.decode(chunk)
+                except UnicodeDecodeError:
+                    decode_failed = True
+                    text = chunk.decode("utf-8", "replace")
+                    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+            else:
+                text = chunk
+                encoded = chunk.encode("utf-8", "replace")
             if truncated:
                 continue
-            encoded = chunk.encode("utf-8", "replace")
             if retained + len(encoded) <= cap:
-                kept.append(chunk)
+                kept.append(text)
                 retained += len(encoded)
                 continue
             truncated = True
             remaining = cap - retained
             if remaining > 0:
                 kept.append(encoded[:remaining].decode("utf-8", "ignore"))
-    except UnicodeDecodeError:
-        # ``text=True`` decodes strictly: undecodable bytes end this stream, and
-        # the outcome must say output was dropped rather than report a clean pass.
-        return "".join(kept), True
+        if byte_stream and not decode_failed:
+            try:
+                decoder.decode(b"", final=True)
+            except UnicodeDecodeError:
+                decode_failed = True
     except (OSError, ValueError):
         # The parent closed the pipe after the bounded join, so the tail was
         # dropped: report a cut, never a complete stream.
         return "".join(kept), True
-    return "".join(kept), truncated
+    return "".join(kept), truncated or decode_failed
 
 
 def _run_in_own_session(
@@ -617,8 +636,11 @@ def _run_in_own_session(
                     proc.kill()
                 with contextlib.suppress(subprocess.TimeoutExpired):
                     proc.wait(timeout=1)
+            # One shared drain deadline: a pipe holder outside the group must not
+            # extend the timeout budget once per reader.
+            drain_deadline = time.monotonic() + _READER_JOIN_TIMEOUT_S
             for reader in readers:
-                reader.join()
+                reader.join(drain_deadline)
             raise
         finally:
             # Never close a pipe a reader is still blocked on: ``close()`` waits
