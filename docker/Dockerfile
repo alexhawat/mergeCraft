@@ -42,15 +42,18 @@ ADD --checksum=sha256:9f58bff01604cb1b14008fef14dceb14d836a49225e45c6c2e37de3be3
     https://registry.npmjs.org/npm/-/npm-11.19.1.tgz /tmp/npm.tgz
 # No npm release (11.x or 12.x) bundles a fixed brace-expansion, undici or tar
 # yet, so each is replaced in place with the patched release, pinned by checksum.
-# npm's own ranges accept them: minimatch wants brace-expansion ^5.0.5, node-gyp
-# wants undici ^6.25.0 and npm wants tar ^7.5.22, which the tar 7.5.24 backport
-# satisfies. Drop these when npm ships them.
+# npm's own ranges accept brace-expansion ^5.0.5 and undici ^6.25.0. npm still
+# pins tar ^7, which has no fixed release in that major, so node-tar 8 ships
+# behind a stream-compatibility layer (docker/npm-tar-compat.cjs) that keeps
+# pacote, libnpmdiff, node-gyp and npm's own pack output on tar 8. Drop these
+# when npm ships the fixes.
 ADD --checksum=sha256:ef8448ec78f20b692f04fa6d01f39b5ab34c66404bea3429f5a39c6c9e0be8b4 \
     https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.0.12.tgz /tmp/brace-expansion.tgz
 ADD --checksum=sha256:29c4b8e0b2d86cb8795571c1959012ce057a14ecfd34858335f47c31e770a04f \
     https://registry.npmjs.org/undici/-/undici-6.29.1.tgz /tmp/undici.tgz
-ADD --checksum=sha256:c6720e7bb10839d1bc01261741b12ec0e5f46d16f15f5e5691ce6bae561d85f6 \
-    https://registry.npmjs.org/tar/-/tar-7.5.24.tgz /tmp/tar.tgz
+ADD --checksum=sha256:eec70368f61a0017a50be754b767432b1d554c3b9a4acc4650c4e1968988b222 \
+    https://registry.npmjs.org/tar/-/tar-8.0.2.tgz /tmp/tar.tgz
+COPY docker/npm-tar-compat.cjs /tmp/npm-tar-compat.cjs
 RUN rm -rf /usr/local/lib/node_modules/npm \
     && mkdir -p /usr/local/lib/node_modules/npm \
     && tar -xzf /tmp/npm.tgz --strip-components=1 -C /usr/local/lib/node_modules/npm \
@@ -66,9 +69,22 @@ RUN rm -rf /usr/local/lib/node_modules/npm \
         -C /usr/local/lib/node_modules/npm/node_modules/undici \
     && tar -xzf /tmp/tar.tgz --strip-components=1 \
         -C /usr/local/lib/node_modules/npm/node_modules/tar \
+    && mkdir -p /usr/local/lib/node_modules/npm/node_modules/tar7compat \
+    && cp /tmp/npm-tar-compat.cjs \
+        /usr/local/lib/node_modules/npm/node_modules/tar7compat/index.js \
+    && printf '{"name":"tar7compat","version":"1.0.0","main":"index.js"}\n' \
+        > /usr/local/lib/node_modules/npm/node_modules/tar7compat/package.json \
+    && for f in node_modules/pacote/lib/fetcher.js node_modules/pacote/lib/dir.js \
+        node_modules/node-gyp/lib/install.js node_modules/libnpmdiff/lib/untar.js \
+        node_modules/libnpmdiff/lib/tarball.js lib/utils/tar.js \
+        lib/commands/stage/download.js; do \
+        sed -i "s/require('tar')/require('tar7compat')/" \
+            "/usr/local/lib/node_modules/npm/$f"; \
+    done \
     && ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
-    && rm /tmp/npm.tgz /tmp/brace-expansion.tgz /tmp/undici.tgz /tmp/tar.tgz
+    && rm /tmp/npm.tgz /tmp/brace-expansion.tgz /tmp/undici.tgz /tmp/tar.tgz \
+        /tmp/npm-tar-compat.cjs
 
 # uv is the supported Python package installer in this image. Even pip's
 # latest release vendors vulnerable msgpack/setuptools; remove that unused
