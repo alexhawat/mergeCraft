@@ -7,13 +7,16 @@ import subprocess
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
+JS_TESTS = REPO / "tests" / "friend" / "js"
 
 
 def test_token_module_under_node() -> None:
     node = shutil.which("node")
     assert node is not None, "node 20 or newer is required to test the browser modules"
+    files = sorted(str(path) for path in JS_TESTS.glob("*.test.js"))
+    assert files, "no JavaScript test files found"
     result = subprocess.run(
-        [node, "--test", "tests/friend/js"],
+        [node, "--test", *files],
         cwd=REPO,
         capture_output=True,
         text=True,
