@@ -82,6 +82,22 @@ successful listings.
 - **Findings carry a scope.** `change` findings can block; `run` findings
   describe how the review executed and are advisory ([REVIEW-DOCTRINE](REVIEW-DOCTRINE.md)).
 
+## Executable model
+
+[`model/`](../model/README.md) holds a [LikeC4](https://likec4.dev) model of the
+pipeline above: one text source, five rendered views (context, pipeline, trust,
+offline CLI, packages). It is authored, not extracted from `src/`, so it only
+moves when a change moves it.
+
+Two CI gates keep it honest:
+
+- `likec4 validate model` rejects a malformed model or an unresolved reference.
+- `scripts/check_architecture_model.py` fails a pull request that changes
+  `src/mergecraft/` without touching `model/`.
+
+A package that gains, loses, or re-points a dependency should show that in the
+same pull request.
+
 ## See also
 
 - [Review doctrine](REVIEW-DOCTRINE.md)

@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: MIT
+# Architecture model gate: the LikeC4 model must stay valid and move with the code.
+name: Architecture model
+
+on:
+  pull_request:
+    branches: [main, pre-0.0.1, fix/review-pipeline-hardening, codex/audit-remediation]
+    paths:
+      - "src/mergecraft/**"
+      - "model/**"
+      - "scripts/check_architecture_model.py"
+      - ".github/workflows/architecture.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: architecture-model-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Authored model, no code extraction: require a model change with pipeline changes.
+      - name: Model updated with pipeline change
+        if: github.event_name == 'pull_request'
+        run: >-
+          python3 scripts/check_architecture_model.py
+          "${{ github.event.pull_request.base.sha }}"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+
+      - name: Validate model
+        run: npx --yes likec4@1.61.1 validate model

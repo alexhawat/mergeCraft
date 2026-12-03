@@ -115,6 +115,9 @@ make ci         # full pre-merge gate
 - **Review behaviour:** read [`docs/REVIEW-DOCTRINE.md`](docs/REVIEW-DOCTRINE.md) before
   editing review logic under `modes/`, `agents/`, or `analyzers/`
 - **Examples:** generated under `examples/` — edit templates in `scripts/`, not generated files
+- **Architecture model:** `model/` is a LikeC4 model of the pipeline; update it in the
+  same change as `src/mergecraft/` and run `npx likec4 validate model`
+  (see [`model/README.md`](model/README.md))
 - **MCP:** `mergecraft mcp serve` (HTTP, Bearer-required per-run token on an ephemeral port;
   reviewer role at `/mcp/reviewer`) and `mergecraft mcp list` — see [`docs/cli.md`](docs/cli.md)
 
@@ -138,3 +141,5 @@ Do not set these in CI or production workflows.
 - Do not weaken trust-tier or fail-closed security behaviour
   ([`docs/workflows.md`](docs/workflows.md), [`SECURITY.md`](SECURITY.md)).
 - Conventional Commits; subject ≤ 72 characters; no `--no-verify` unless the operator allows it.
+- A change under `src/mergecraft/` must touch `model/`; CI fails the pull request otherwise
+  ([`docs/architecture.md`](docs/architecture.md#executable-model)).
