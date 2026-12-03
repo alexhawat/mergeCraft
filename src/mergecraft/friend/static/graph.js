@@ -143,9 +143,13 @@ function startConnect(event, model, canvas, svg, handlers) {
     if (typeof document.removeEventListener === "function") {
       document.removeEventListener("pointermove", move);
       document.removeEventListener("pointerup", finish);
+      document.removeEventListener("pointercancel", cancel);
     }
     if (typeof preview.remove === "function") {
       preview.remove();
+    }
+    if (upEvent.type === "pointercancel") {
+      return;
     }
     if (typeof document.elementFromPoint !== "function") {
       return;
@@ -162,9 +166,11 @@ function startConnect(event, model, canvas, svg, handlers) {
       handlers.connect(model.id, targetId);
     }
   };
+  const cancel = () => finish({ type: "pointercancel" });
   if (typeof document.addEventListener === "function") {
     document.addEventListener("pointermove", move);
     document.addEventListener("pointerup", finish);
+    document.addEventListener("pointercancel", cancel);
   }
 }
 

@@ -216,18 +216,22 @@ function agentSection(agent, view, catalog, handlers) {
     : PRIMARY_NAMES.includes(agent.name)
       ? "A role-named primary agent cannot be renamed"
       : null;
-  renameRow.appendChild(
-    button(
-      "Rename",
-      () =>
-        handlers.edit?.({
-          kind: "agent.rename",
-          name: agent.name,
-          to: renameInput.value.trim(),
-        }),
-      renameReason,
-    ),
+  const renameButton = button(
+    "Rename",
+    () =>
+      handlers.edit?.({
+        kind: "agent.rename",
+        name: agent.name,
+        to: renameInput.value.trim(),
+      }),
+    renameReason,
   );
+  renameButton.disabled = Boolean(renameReason) || renameInput.value === agent.name;
+  renameInput.addEventListener("input", () => {
+    renameButton.disabled =
+      Boolean(renameReason) || renameInput.value.trim() === agent.name;
+  });
+  renameRow.appendChild(renameButton);
   section.appendChild(renameRow);
 
   const deleteReason = !agent.explicit
