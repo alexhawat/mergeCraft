@@ -69,10 +69,12 @@ nothing. Nothing is written until you save.
 | **Delete agent** | Removes an explicit binding and rewires any agent that ran after it. Disabled, with the reason shown, for an implicit binding or the last binding of a required role. | `agent delete` |
 | **Undo** / **Redo** | Moves through this page's edit history (up to 100 documents). | — |
 
-Naming a model whose provider has no credential step in
-`.github/workflows/mergecraft.yml` is refused where the CLI refuses it. Models
-must already be registered on a provider in the configuration; registering a new
-provider or model from the page is not part of this release.
+Models must already be registered on a provider in the configuration; registering
+a new provider or model from the page is not part of this release. A model whose
+provider has no credential step in `.github/workflows/mergecraft.yml` is shown as
+a warning, not refused here: this release does not wire the workflow when it
+saves, so run `mergecraft workflow sync --apply` (or add the provider with
+`mergecraft workflow provider add`) before CI can authenticate that model.
 
 The inspector also shows the YAML diff of the edit against the file on disk as
 you work, and warns when a save would remove comment lines. **Review and save**
