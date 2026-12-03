@@ -53,8 +53,6 @@ def test_root_help_lists_friend() -> None:
 
 
 def test_friend_help_has_no_host_option(monkeypatch: pytest.MonkeyPatch) -> None:
-    from mergecraft.cli import friend_cmd  # noqa: F401  # the command module must exist
-
     result = CliRunner().invoke(app, ["friend", "--help"], env=ENV)
     assert result.exit_code == 0
     text = compact_cli_text(result.stdout)
@@ -81,6 +79,7 @@ def test_prints_one_address_line_with_token_fragment(
     match = ADDRESS.search(lines[0])
     assert match is not None
     assert match.group("port") == "43117"
+    assert lines[0].startswith("mergecraft friend listening on http://127.0.0.1:")
 
 
 def test_opens_the_browser_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -120,8 +119,6 @@ def test_browser_failure_keeps_serving(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_missing_cwd_exits_30(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     missing = tmp_path / "missing"
-    from mergecraft.cli import friend_cmd  # noqa: F401
-
     result = CliRunner().invoke(app, ["friend", "--cwd", str(missing)], env=ENV)
     assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE
 

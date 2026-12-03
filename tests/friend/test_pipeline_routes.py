@@ -216,3 +216,42 @@ def test_check_route_draws_a_document_with_an_error(
     body = response.json()
     assert any(item["severity"] == "error" for item in body["issues"])
     assert body["view"]["agents"]
+
+
+DUPLICATE_KEY_CONFIG = """\
+# Duplicate keys make the loader refuse the file.
+review:
+  rosterRequired: all
+review:
+  rosterRequired: marked
+"""
+
+
+def test_get_reports_an_unparseable_config(
+    client: Any, auth: dict[str, str], workspace: Any
+) -> None:
+    workspace.config_path.write_text(DUPLICATE_KEY_CONFIG, encoding="utf-8")
+    response = client.get(_url(workspace), headers=auth)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "document"
+
+
+def test_check_route_reports_an_unparseable_config(
+    client: Any, auth: dict[str, str], workspace: Any
+) -> None:
+    workspace.config_path.write_text(DUPLICATE_KEY_CONFIG, encoding="utf-8")
+    response = client.post(_url(workspace, "/check"), headers=auth, json={"document": {}})
+    assert response.status_code == 200
+    issues = response.json()["issues"]
+    assert any(item["code"] == "document" and item["severity"] == "error" for item in issues)
+
+
+def test_preview_reports_an_unparseable_config(
+    client: Any, auth: dict[str, str], workspace: Any
+) -> None:
+    workspace.config_path.write_text(DUPLICATE_KEY_CONFIG, encoding="utf-8")
+    response = client.post(_url(workspace, "/preview"), headers=auth, json={"document": {}})
+    assert response.status_code == 200
+    body = response.json()
+    assert any(item["code"] == "document" for item in body["issues"])
+    assert body["files"]
