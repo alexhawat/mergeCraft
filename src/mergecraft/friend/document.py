@@ -160,10 +160,11 @@ def preview(workspace: Workspace, document: Mapping[str, Any]) -> dict[str, Any]
         else:
             after_config = _read_text(temporary)
     before_workflow = _read_text(workspace.workflow_path)
+    after_workflow = workspace.overlay.get("workflow_text", before_workflow)
     return {
         "files": [
             _file_entry(".mergecraft/config.yaml", before_config, after_config),
-            _file_entry(".github/workflows/mergecraft.yml", before_workflow, before_workflow),
+            _file_entry(".github/workflows/mergecraft.yml", before_workflow, after_workflow),
         ],
         "issues": issues,
     }

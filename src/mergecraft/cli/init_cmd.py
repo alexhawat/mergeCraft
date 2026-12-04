@@ -33,7 +33,7 @@ assert _DEFAULT_MODELS
 _DEFAULT_MODEL = str(_DEFAULT_MODELS[0])
 
 
-def _config_template(*, agent_sandbox: str = "dispatch") -> str:
+def config_template(*, agent_sandbox: str = "dispatch") -> str:
     """Return scaffolded ``.mergecraft/config.yaml`` with trust tier comments."""
     return f"""\
 models:
@@ -54,7 +54,7 @@ trust:
 """
 
 
-def _workflow_template() -> str:
+def workflow_template() -> str:
     """Render the init scaffold from the same template as ``examples/workflows/mergecraft.yml``."""
     return render_minimal_workflow()
 
@@ -170,7 +170,7 @@ def run(
         )
     else:
         config_path.write_text(
-            _config_template(agent_sandbox=sandbox_tier),
+            config_template(agent_sandbox=sandbox_tier),
             encoding="utf-8",
         )
         console.print(f"wrote [green]{config_path.relative_to(root)}[/green]")
@@ -181,7 +181,7 @@ def run(
     if workflow_path.exists() and not force:
         console.print(f"[yellow]{workflow_path.relative_to(root)} already exists[/yellow]")
     else:
-        workflow_path.write_text(_workflow_template(), encoding="utf-8")
+        workflow_path.write_text(workflow_template(), encoding="utf-8")
         console.print(f"wrote [green]{workflow_path.relative_to(root)}[/green]")
 
     learnings = config_dir / "learnings.md"
