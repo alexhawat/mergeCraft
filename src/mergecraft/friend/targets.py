@@ -366,7 +366,7 @@ def save_clone(
     if workspace.kind != "local":
         for key, path in (("config", clone.config_path), ("workflow", clone.workflow_path)):
             source = workspace.config_path if key == "config" else workspace.workflow_path
-            if not path.is_file() or path.read_bytes() != _read_bytes(source):
+            if _bytes_or_none(path) != _bytes_or_none(source):
                 raise TargetError(
                     409,
                     "clone-differs",
@@ -383,6 +383,7 @@ def save_clone(
     if workflow is not None and workflow.get("before") != workflow.get("after"):
         clone.workflow_path.parent.mkdir(parents=True, exist_ok=True)
         clone.workflow_path.write_text(str(workflow.get("after") or ""), encoding="utf-8")
+    workspace.overlay.clear()
     return SaveOutcome(
         target="clone",
         path=str(clone.root),
@@ -399,8 +400,8 @@ def _document_from(files: list[dict[str, Any]]) -> dict[str, Any]:
     return {}
 
 
-def _read_bytes(path: Path) -> bytes:
-    return path.read_bytes() if path.is_file() else b""
+def _bytes_or_none(path: Path) -> bytes | None:
+    return path.read_bytes() if path.is_file() else None
 
 
 def _paths() -> tuple[str, str]:
