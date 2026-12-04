@@ -13,15 +13,27 @@ import { renderInspector } from "../inspector.js";
 import { createStore } from "../store.js";
 
 const stores = new Map();
+const hashes = new Map();
 
 /** The unsaved document this page holds for *workspaceId*, or `null`. */
 export function storeFor(workspaceId) {
   return stores.get(workspaceId) || null;
 }
 
-/** Drop the unsaved document for *workspaceId* (a reload or a save). */
+/** Remember the file hashes the editor loaded for *workspaceId*. */
+export function rememberHashes(workspaceId, value) {
+  hashes.set(workspaceId, value || {});
+}
+
+/** The file hashes the editor loaded for *workspaceId*, or `null`. */
+export function hashesFor(workspaceId) {
+  return hashes.get(workspaceId) || null;
+}
+
+/** Drop the unsaved document and its captured hashes for *workspaceId*. */
 export function forgetStore(workspaceId) {
   stores.delete(workspaceId);
+  hashes.delete(workspaceId);
 }
 
 const DIFF_PATH = ".mergecraft/config.yaml";
@@ -213,6 +225,7 @@ export async function render({ api, session, workspaceId, reload }) {
   if (!store || (data.document && !store.isDirty())) {
     store = createStore(data.document ?? (store && store.current()) ?? {});
     stores.set(workspaceId, store);
+    rememberHashes(workspaceId, data.hashes || {});
   }
 
   const section = element("section");

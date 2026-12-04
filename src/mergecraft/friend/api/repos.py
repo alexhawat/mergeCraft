@@ -63,14 +63,18 @@ def _row(state: FriendState, item: dict[str, Any]) -> dict[str, Any]:
         login = owner.get("login") if isinstance(owner, dict) else ""
         repo = f"{login}/{item.get('name', '')}".strip("/")
     clone = state.clone_for(repo)
+    permissions = item.get("permissions")
+    push = permissions.get("push") if isinstance(permissions, dict) else None
+    archived = bool(item.get("archived"))
     return {
         "repo": repo,
         "private": bool(item.get("private")),
-        "archived": bool(item.get("archived")),
+        "archived": archived,
         "defaultBranch": item.get("default_branch"),
         "hasConfig": None,
         "hasWorkflow": None,
         "clone": {"workspace": clone.id} if clone is not None else None,
+        "writable": bool(push) and not archived,
     }
 
 

@@ -86,6 +86,14 @@ export function saveFailure(error, workspace) {
   };
 }
 
+/** Keep the hashes the editor captured; fall back to the ones just read. */
+export function chooseHashes(captured, fresh) {
+  if (captured && Object.keys(captured).length) {
+    return captured;
+  }
+  return fresh || {};
+}
+
 /** Return the request path that refreshes a repository, or `null`. */
 export function openPath(workspace) {
   const parts = repoParts(workspace && workspace.repo);

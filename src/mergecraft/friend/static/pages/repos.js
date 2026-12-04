@@ -131,7 +131,9 @@ export async function render({ api, session }) {
       row.shape = status.shape;
       row.runsOn = status.runsOn;
     } catch (failure) {
+      cells.runsOn.textContent = "status unavailable";
       cells.pipeline.textContent = failure.message || "status unavailable";
+      return;
     }
     cells.runsOn.textContent = row.runsOn || "Not set up";
     cells.pipeline.textContent = row.shape || "not set up";

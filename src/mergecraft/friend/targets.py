@@ -317,7 +317,7 @@ def save_pull_request(
             "pull-request-failed",
             f"branch {branch} was created but the pull request failed: {_message(pull)}",
         )
-    _refresh_remote(workspace, state)
+    _refresh_remote(workspace, state, files)
     return SaveOutcome(
         target="pull-request",
         url=str(pull.get("html_url") or ""),
@@ -349,7 +349,7 @@ def save_commit(
     )
     if status not in {200, 201}:
         raise TargetError(409, "refused", _message(reference))
-    _refresh_remote(workspace, state)
+    _refresh_remote(workspace, state, files)
     return SaveOutcome(
         target="commit",
         url=str(commit.get("html_url") or ""),
@@ -431,9 +431,10 @@ def _write_workspace_files(workspace: Workspace, files: list[dict[str, Any]]) ->
         path.write_text(str(entry.get("after") or ""), encoding="utf-8")
 
 
-def _refresh_remote(workspace: Workspace, state: FriendState) -> None:
-    """Re-read the default branch's file SHAs and clear the overlay."""
+def _refresh_remote(workspace: Workspace, state: FriendState, files: list[dict[str, Any]]) -> None:
+    """Make the workspace match the saved document and re-read the SHAs."""
     workspace.overlay.clear()
+    _write_workspace_files(workspace, files)
     if workspace.repo is None or workspace.default_branch is None:
         return
     owner, name = _split(workspace)

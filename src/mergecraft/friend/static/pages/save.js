@@ -8,8 +8,8 @@
 
 import { classifyDiffLines } from "../diff.js";
 import { saveSections } from "../extensions.js";
-import { openPath, saveFailure, targetLabel } from "../repos.js";
-import { forgetStore, storeFor } from "./pipeline.js";
+import { chooseHashes, openPath, saveFailure, targetLabel } from "../repos.js";
+import { forgetStore, hashesFor, rememberHashes, storeFor } from "./pipeline.js";
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -42,7 +42,7 @@ export async function render({ api, session, workspaceId, reload }) {
   const data = await api(pipelinePath);
   const store = storeFor(workspaceId);
   const document = store ? store.current() : data.document || {};
-  const hashes = data.hashes || {};
+  let hashes = chooseHashes(hashesFor(workspaceId), data.hashes || {});
   const workspace =
     ((session && session.workspaces) || []).find((item) => item.id === workspaceId) || {
       kind: "local",
@@ -140,7 +140,7 @@ export async function render({ api, session, workspaceId, reload }) {
   primary.textContent = chosen
     ? targetLabel({ target: chosen, branch: workspace.defaultBranch })
     : "No target is available";
-  primary.disabled = errors.length > 0 || chosen === null;
+  primary.disabled = errors.length > 0 || chosen === null || changed.length === 0;
 
   for (const extra of saveSections) {
     extra.render(right, { api, workspaceId, document });
@@ -185,6 +185,7 @@ export async function render({ api, session, workspaceId, reload }) {
         if (path) {
           try {
             await api(path, { method: "POST" });
+            forgetStore(workspaceId);
           } catch (failure) {
             error.textContent = failure.message || "GitHub could not be read again.";
             return;
@@ -219,6 +220,8 @@ export async function render({ api, session, workspaceId, reload }) {
       } else {
         result.appendChild(element("p", "muted", "Saved."));
       }
+      hashes = answer.hashes || hashes;
+      rememberHashes(workspaceId, hashes);
       if (store) {
         store.saved(document);
       }
