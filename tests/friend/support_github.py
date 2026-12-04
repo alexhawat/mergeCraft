@@ -272,6 +272,10 @@ class FakeGitHub:
             return self._commits(repo, method, rest[2:], body)
         if rest == ["pulls"] and method == "POST":
             return self._create_pull(repo, body)
+        if rest == ["pulls"] and method == "GET":
+            head = query.get("head", "")
+            branch = head.split(":", 1)[1] if ":" in head else head
+            return 200, [pull for pull in repo.pulls if pull["head"]["ref"] == branch]
         if rest and rest[0] == "rules" and rest[1] == "branches" and method == "GET":
             if repo.rules_status != 200:
                 return repo.rules_status, {"message": "rules unavailable"}

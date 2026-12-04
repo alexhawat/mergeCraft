@@ -566,3 +566,26 @@ def test_a_commit_save_updates_the_workspace_document(
     ).json()
     files = {entry["path"]: entry for entry in preview["files"]}
     assert all(entry["before"] == entry["after"] for entry in files.values())
+
+
+def test_a_reused_branch_returns_the_existing_pull_request(
+    client_with_github: Any,
+    state_with_github: Any,
+    github: Any,
+    auth: dict[str, str],
+) -> None:
+    github.pipeline_repo("alex/sample")
+    workspace = _open(client_with_github, auth)
+    document = _edited(_document(client_with_github, auth, workspace["id"])["document"])
+    first = _save(client_with_github, auth, workspace["id"], document, "pull-request")
+    assert first.status_code == 200, first.text
+    repo = github.repo("alex/sample")
+    commits_after_first = repo.commits_on()
+    remote = state_with_github.workspace(workspace["id"])
+    remote.config_path.write_text(CONFIG_TEXT, encoding="utf-8")
+    second = _save(client_with_github, auth, workspace["id"], document, "pull-request")
+    assert second.status_code == 200, second.text
+    assert second.json()["url"] == first.json()["url"]
+    assert len(repo.pulls) == 1
+    assert repo.commits_on() == commits_after_first
+    assert len(_branch_refs(github)) == 1

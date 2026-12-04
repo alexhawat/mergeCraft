@@ -82,3 +82,39 @@ test("the pipeline page remembers the hashes it loaded", async () => {
   page.forgetStore("local");
   assert.equal(page.hashesFor("local"), null);
 });
+
+
+test("a seeded scaffold document survives the first pipeline render", async () => {
+  const { created } = installDom();
+  const page = await import(
+    "../../../src/mergecraft/friend/static/pages/pipeline.js"
+  );
+  const seeded = { models: ["anthropic/claude-sonnet"], push: "restricted" };
+  page.seedStore("remote-9", seeded);
+  const previewBodies = [];
+  const view = { ...PIPELINE.view, layout: { width: 600, height: 400, nodes: {}, paths: [] } };
+  const api = async (path, options = {}) => {
+    if (path.endsWith("/catalog")) {
+      return { lenses: [], providers: [], limits: { timeoutS: { max: 900 } } };
+    }
+    if (path.endsWith("/pipeline/preview")) {
+      previewBodies.push(options.body);
+      return { files: [], issues: [] };
+    }
+    if (path.endsWith("/pipeline")) {
+      return { commented: false, view, document: {}, hashes: {}, issues: [] };
+    }
+    throw new Error(`unexpected request: ${path}`);
+  };
+  await page.render({
+    api,
+    workspaceId: "remote-9",
+    reload: () => {},
+    session: { features: ["pipeline"] },
+  });
+  for (let index = 0; index < 4; index += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.deepEqual(previewBodies[previewBodies.length - 1].document, seeded);
+  assert.ok(created.length > 0);
+});

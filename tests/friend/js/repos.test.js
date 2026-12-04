@@ -111,7 +111,8 @@ test("saveFailure explains an error that is not a stale answer", () => {
 
 test("openPath builds the request that refreshes a repository", () => {
   assert.equal(repos.openPath({ repo: "alex/sample" }), "/api/repos/alex/sample/open");
-  assert.equal(repos.openPath({ repo: null }), null);
+  assert.equal(repos.openPath({ repo: "alex/sample" }, true), "/api/repos/alex/sample/open?refresh=1");
+  assert.equal(repos.openPath({ repo: null }, true), null);
   assert.equal(repos.openPath({ repo: "alex/sample/extra" }), null);
 });
 

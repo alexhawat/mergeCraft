@@ -110,3 +110,24 @@ def test_clone_is_available_only_with_a_known_clone(
     add_clone(state_with_github, "alex/sample", clone)
     after = _by_name(_targets(client_with_github, auth, workspace_id))
     assert after["clone"]["available"] is True
+
+
+def test_a_scanned_clone_workspace_offers_only_the_clone_target(
+    client_with_github: Any,
+    state_with_github: Any,
+    github: Any,
+    auth: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    from mergecraft.friend.clones import scan_clones
+
+    github.pipeline_repo("alex/sample")
+    repos = tmp_path / "repos"
+    repos.mkdir()
+    git_repo_with_origin(repos / "clone", "git@github.com:alex/sample.git")
+    clone = scan_clones(tmp_path / "nowhere", [repos])[0]
+    state_with_github.add_workspace(clone)
+    rows = _by_name(_targets(client_with_github, auth, clone.id))
+    assert rows["pull-request"]["available"] is False
+    assert rows["commit"]["available"] is False
+    assert rows["clone"]["available"] is True

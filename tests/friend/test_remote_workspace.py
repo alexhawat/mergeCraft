@@ -148,3 +148,27 @@ def test_opening_twice_returns_the_same_id_and_refreshes(
         f"/api/workspaces/{second['id']}/pipeline", headers=auth
     ).json()["document"]
     assert document["review"]["rosterRequired"] == "any"
+
+
+def test_refresh_clears_a_scaffold_overlay(
+    client_with_github: Any, github: Any, auth: dict[str, str]
+) -> None:
+    github.add_repo("alex/fresh", files={})
+    workspace = _open(client_with_github, auth, "alex/fresh")
+    scaffolded = client_with_github.post(
+        f"/api/workspaces/{workspace['id']}/scaffold",
+        headers=auth,
+        json={"template": "default"},
+    )
+    assert scaffolded.status_code == 200
+    github.advance("alex/fresh", CONFIG_PATH, CONFIG_TEXT)
+    plain = _open(client_with_github, auth, "alex/fresh")
+    assert plain["id"] == workspace["id"]
+    assert plain["hasConfig"] is False
+    refreshed = client_with_github.post("/api/repos/alex/fresh/open?refresh=1", headers=auth)
+    assert refreshed.status_code == 200
+    assert refreshed.json()["hasConfig"] is True
+    document = client_with_github.get(
+        f"/api/workspaces/{workspace['id']}/pipeline", headers=auth
+    ).json()["document"]
+    assert document == yaml.safe_load(CONFIG_TEXT)
