@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from mergecraft.friend.api.catalog import router as catalog_router
 from mergecraft.friend.api.pipeline import router as pipeline_router
 from mergecraft.friend.api.session import router as session_router
 
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
 ROUTERS: tuple[tuple[str, APIRouter], ...] = (
     ("session", session_router),
     ("pipeline", pipeline_router),
+    ("catalog", catalog_router),
 )
 
 __all__ = ["ROUTERS"]

@@ -58,6 +58,46 @@ jobs:
           LLM_PROVIDER_1_API_KEY: ${{ secrets.LLM_PROVIDER_1_API_KEY }}
 """
 
+#: A fixture document with registered provider rows and top-level model slugs.
+#: The roster operations validate a chain slug against these rows, so tests that
+#: exercise ``chain.assign`` / ``chain.add`` need a document whose slugs pass.
+REGISTERED_CONFIG_YAML = """\
+providers:
+  - label: anthropic
+    harness: opencode
+    envIndex: 1
+    models:
+      - id: claude-sonnet
+        modelIndex: 1
+      - id: claude-haiku
+        modelIndex: 2
+      - id: claude-opus
+        modelIndex: 3
+models:
+  - anthropic/claude-sonnet
+  - anthropic/claude-haiku
+  - anthropic/claude-opus
+agents:
+  reviewer:
+    role: reviewer
+    modelChain:
+      - anthropic/claude-sonnet
+  reviewer2:
+    role: reviewer
+    after: reviewer
+    modelChain:
+      - anthropic/claude-sonnet
+      - anthropic/claude-haiku
+  reviewer3:
+    role: reviewer
+    modelChain:
+      - anthropic/claude-sonnet
+  verifier:
+    role: verifier
+    modelChain:
+      - anthropic/claude-sonnet
+"""
+
 
 def write_config(repo: Path, text: str = CONFIG_YAML) -> Path:
     """Write the fixture configuration under *repo* and return its path."""

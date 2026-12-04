@@ -165,3 +165,274 @@ button:hover {
   padding: 1rem;
   border-radius: 0.5rem;
 }
+
+/* Pipeline editor: the graph, the roster region and the inspector (screen S1). */
+.page-head {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.toolbar-item[disabled] {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 440px;
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (max-width: 899px) {
+  .editor {
+    grid-template-columns: 1fr;
+  }
+}
+
+.graph-pane {
+  position: relative;
+  overflow: auto;
+  min-height: 24rem;
+  background-color: var(--surface);
+  background-image: radial-gradient(var(--border) 1px, transparent 1px);
+  background-size: 16px 16px;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+}
+
+.graph-canvas {
+  position: relative;
+}
+
+.graph-edges {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.edge {
+  fill: none;
+  stroke: var(--border);
+  stroke-width: 2;
+}
+
+.edge-after {
+  stroke: var(--accent);
+}
+
+.graph-node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.1rem;
+  overflow: hidden;
+  padding: 0.45rem 0.6rem;
+  text-align: left;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  font: inherit;
+}
+
+.graph-node:hover {
+  filter: none;
+  border-color: var(--accent);
+}
+
+.graph-node.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.graph-node-stage {
+  background: var(--ground);
+}
+
+.node-title {
+  font-weight: 600;
+}
+
+.node-line {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.roster-region {
+  position: absolute;
+  border: 1px dashed var(--border);
+  border-radius: 0.75rem;
+}
+
+.roster-label {
+  position: absolute;
+  top: -0.7rem;
+  left: 0.75rem;
+  padding: 0 0.3rem;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.graph-tools {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.5rem;
+}
+
+.inspector-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  margin-bottom: 0.5rem;
+}
+
+.field-label {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.inspector input,
+.inspector select {
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  padding: 0.3rem 0.45rem;
+}
+
+/* Editing, the diff panel and the save dialog. */
+.error {
+  color: var(--danger);
+}
+
+.warning-line {
+  color: var(--warning);
+}
+
+.secondary {
+  background: var(--muted);
+}
+
+.small {
+  padding: 0.15rem 0.45rem;
+  font-size: 0.8rem;
+}
+
+.node-handle {
+  position: absolute;
+  padding: 0 0.25rem;
+  font-size: 0.8rem;
+  line-height: 1.2;
+  border-radius: 0.75rem;
+  background: var(--accent);
+  color: var(--surface);
+  z-index: 2;
+}
+
+.edge-preview {
+  stroke: var(--accent);
+  stroke-dasharray: 4 3;
+}
+
+.chain-rows {
+  list-style: none;
+  margin: 0 0 0.5rem;
+  padding: 0;
+}
+
+.chain-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-bottom: 0.35rem;
+}
+
+.chain-row .mono {
+  flex-basis: 100%;
+  font-size: 0.85rem;
+}
+
+.rename-row,
+.delete-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.diff-pane {
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+}
+
+.diff-block {
+  overflow-x: auto;
+  background: var(--code-ground);
+  color: var(--code-ink);
+  border-radius: 0.375rem;
+  padding: 0.5rem;
+}
+
+.diff-line {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8rem;
+  white-space: pre;
+}
+
+.diff-add {
+  color: var(--success);
+}
+
+.diff-del {
+  color: var(--danger);
+}
+
+.diff-file {
+  color: var(--muted);
+}
+
+.diff-hunk {
+  color: var(--accent);
+}
+
+.save-dialog,
+.lens-dialog {
+  max-width: 48rem;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.save-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: 50vh;
+  overflow: auto;
+  margin-bottom: 0.75rem;
+}

@@ -36,6 +36,7 @@ from mergecraft.config.roster_graph import (
 )
 from mergecraft.config.roster_unwired import collect_unwired_roster_models
 from mergecraft.config.settings import RepoSettings
+from mergecraft.friend.layout import layout as build_layout
 from mergecraft.models import parse_model
 from mergecraft.workflow.auth_manifest import (
     WorkflowAuthManifestError,
@@ -157,7 +158,9 @@ def view(workspace: Workspace, document: Mapping[str, Any]) -> dict[str, Any]:
         for agent in agents
         if agent["after"] is not None
     ]
-    return {"stages": stages, "agents": agents, "edges": edges}
+    payload: dict[str, Any] = {"stages": stages, "agents": agents, "edges": edges}
+    payload["layout"] = build_layout(payload)
+    return payload
 
 
 def preview(workspace: Workspace, document: Mapping[str, Any]) -> dict[str, Any]:
