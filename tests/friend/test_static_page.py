@@ -5,8 +5,12 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+
 STATIC = Path(__file__).resolve().parents[2] / "src" / "mergecraft" / "friend" / "static"
 NEW_MODULES = ("store.js", "graph.js", "inspector.js", "diff.js", "extensions.js")
+STAGE_MODULES = ("doc.js", "forms.js", "stages.js")
+EDITABLE_STAGES = ("trust", "gates", "analyzers", "verdict", "publish")
 MUTATION_FILES = ("pages/pipeline.js", "inspector.js", "graph.js")
 AGENTS_ASSIGN = re.compile(r"\.agents\s*\[[^\]]*\]\s*=")
 AGENTS_DELETE = re.compile(r"\bdelete\s+[\w.$]*\.agents\b")
@@ -125,6 +129,41 @@ def test_extensions_module_exports_the_three_arrays() -> None:
     text = (STATIC / "extensions.js").read_text(encoding="utf-8")
     for name in ("toolbar", "inspectorSections", "stagePanels"):
         assert f"export const {name}" in text
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_extensions_registers_a_panel_for_each_editable_stage() -> None:
+    assert (STATIC / "stages.js").is_file()
+    extensions = (STATIC / "extensions.js").read_text(encoding="utf-8")
+    stages = (STATIC / "stages.js").read_text(encoding="utf-8")
+    missing = [stage for stage in EDITABLE_STAGES if f'"{stage}"' not in stages]
+    assert "stagePanelEntries" in extensions
+    assert missing == []
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_forms_carries_no_literal_settings_default_or_bound() -> None:
+    assert (STATIC / "forms.js").is_file()
+    text = (STATIC / "forms.js").read_text(encoding="utf-8")
+    offenders = [
+        name
+        for name in ("maxReviewRounds", "fastPath", "selfReview", "agentSandbox")
+        if name in text
+    ]
+    assert offenders == []
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_stage_modules_have_no_injection_sinks() -> None:
+    missing = [name for name in STAGE_MODULES if not (STATIC / name).is_file()]
+    assert missing == []
+    violations = [
+        f"{sink} in {name}"
+        for name in STAGE_MODULES
+        for sink in ("innerHTML", "insertAdjacentHTML", "document.write")
+        if sink in (STATIC / name).read_text(encoding="utf-8")
+    ]
+    assert violations == []
 
 
 def test_stylesheet_defines_the_colour_properties() -> None:

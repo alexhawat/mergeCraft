@@ -1,0 +1,8 @@
+{
+  "description": "Empty (default) \u2014 no additional author gate; agentSandbox tier alone decides whether the sandbox override is honoured. Non-empty \u2014 every commit in the PR head range must have both its author and committer email in this list (case-insensitive) or the override is refused, even on a tier that would otherwise grant it. Additive only \u2014 never widens what a tier grants.",
+  "items": {
+    "type": "string"
+  },
+  "title": "Sandboxtrustedauthors",
+  "type": "array"
+}

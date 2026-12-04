@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 
 def _document(workspace: Any) -> dict[str, Any]:
     from mergecraft.config.io import load_config_dict
@@ -32,6 +34,29 @@ def test_stage_ids_in_run_order(workspace: Any) -> None:
         "verdict",
         "publish",
     ]
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_stages_come_from_the_stage_table(workspace: Any) -> None:
+    from mergecraft.friend.stages import STAGES
+
+    view = _view(workspace, _document(workspace))
+    assert [stage["id"] for stage in view["stages"]] == [stage.id for stage in STAGES]
+    assert [stage["title"] for stage in view["stages"]] == [stage.title for stage in STAGES]
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_stage_keys_match_the_table(workspace: Any) -> None:
+    from mergecraft.friend.stages import STAGES
+
+    view = _view(workspace, _document(workspace))
+    by_id = {stage["id"]: stage for stage in view["stages"]}
+    mismatched = {
+        stage.id: by_id[stage.id]["keys"]
+        for stage in STAGES
+        if by_id[stage.id]["keys"] != list(stage.keys)
+    }
+    assert mismatched == {}
 
 
 def test_agent_levels_match_dispatch_levels(workspace: Any) -> None:
