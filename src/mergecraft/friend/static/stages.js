@@ -193,7 +193,7 @@ function panelBody(stage, context, body, readOnly) {
     body.appendChild(warning);
     return;
   }
-  void build();
+  build().catch(fail);
 }
 
 function renderPanel(stage, context) {

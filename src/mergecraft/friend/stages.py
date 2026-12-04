@@ -139,7 +139,7 @@ def gates_summary(document: Mapping[str, Any]) -> str:
 
 def analyzers_summary(document: Mapping[str, Any]) -> str:
     """Return ``<n> of <m> on`` from the analyzer catalog and the document's overrides."""
-    catalog = load_catalog()
+    catalog = _catalog()
     analyzers = _mapping(document, "analyzers")
     if analyzers.get("enabled", True) is False:
         return f"0 of {len(catalog)} on"
@@ -154,6 +154,12 @@ def analyzers_summary(document: Mapping[str, Any]) -> str:
         if enabled is True or manifest.default_enabled is not False:
             enabled_count += 1
     return f"{enabled_count} of {len(catalog)} on"
+
+
+@functools.cache
+def _catalog() -> tuple[Any, ...]:
+    """Return the analyzer catalog once per process; the summaries run on every check."""
+    return load_catalog()
 
 
 def verdict_summary(document: Mapping[str, Any]) -> str:
