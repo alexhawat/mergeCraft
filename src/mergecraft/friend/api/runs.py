@@ -42,8 +42,23 @@ def _error(status: int, code: str, message: str, run_id: str | None = None) -> J
     return JSONResponse({"error": error}, status_code=status)
 
 
+#: Fixed refusal text per code. The exception's own message is never sent: a
+#: caught exception must not carry stack-trace detail to the page.
+_REFUSAL_MESSAGES: dict[str, str] = {
+    "bad-diff": "the diff choice is not valid for this checkout",
+    "bad-mode": "mode must be dry-run or review",
+    "busy": "another run is active",
+    "confirm-required": "a real review needs confirmation",
+    "patch-too-large": "the patch is too large",
+    "save-first": "save the pipeline to this checkout before running a review",
+    "unknown-run": "unknown run",
+}
+_REFUSAL_FALLBACK = "the run request was refused"
+
+
 def _refused(exc: RunRefused) -> JSONResponse:
-    return _error(exc.status, exc.code, str(exc), exc.run_id)
+    message = _REFUSAL_MESSAGES.get(exc.code, _REFUSAL_FALLBACK)
+    return _error(exc.status, exc.code, message, exc.run_id)
 
 
 def _workspace(request: Request, workspace_id: str) -> Workspace | None:
