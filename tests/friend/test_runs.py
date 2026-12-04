@@ -427,10 +427,10 @@ def test_unsaved_document_reaches_the_child_through_a_temp_file_and_the_tree_is_
     with _client(friend_repo) as client:
         run = _start(client, auth, workspace.id, _dry_run_body(document))
         assert _events(client, auth, run.json()["id"])[-1] == {"exit": 0}
-    child = _record(record)
-    named = Path(child["env"]["MERGECRAFT_CONFIG"])
-    assert named.is_file()
-    assert yaml.safe_load(named.read_text(encoding="utf-8")) == document
+        child = _record(record)
+        named = Path(child["env"]["MERGECRAFT_CONFIG"])
+        assert named.is_file()
+        assert yaml.safe_load(named.read_text(encoding="utf-8")) == document
     after = subprocess.run(
         ["git", "status", "--short"], cwd=friend_repo, capture_output=True, text=True, check=True
     ).stdout
