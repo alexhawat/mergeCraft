@@ -6,10 +6,9 @@
  */
 
 import { setPath, unsetPath } from "./doc.js";
-import { fieldModels, renderForm, unmatched } from "./forms.js";
+import { fieldModels, renderForm } from "./forms.js";
 
 const EDITABLE_STAGES = ["trust", "gates", "analyzers", "verdict", "publish"];
-const CHECK_DEBOUNCE_MS = 250;
 const TRUST_NOTE = "These settings decide what an untrusted pull request may do.";
 const TRUST_REFUSAL =
   "This configuration file has comments, so the trust block can only be edited by hand.";
@@ -53,10 +52,6 @@ function stageView(stage, context) {
   return stages.find((item) => item.id === stage) || null;
 }
 
-function pipelineBase(context) {
-  return `/api/workspaces/${context.workspaceId}/pipeline`;
-}
-
 async function prepareYaml(models, context) {
   for (const model of models) {
     if (model.kind === "group") {
@@ -74,50 +69,21 @@ async function prepareYaml(models, context) {
   }
 }
 
-function panelBody(stage, context, body, readOnly) {
+function stageRoots(stage, context) {
   const view = stageView(stage, context);
+  return view && Array.isArray(view.keys) ? view.keys : [];
+}
+
+function under(issuePath, root) {
+  return issuePath === root || issuePath.startsWith(`${root}.`);
+}
+
+function panelBody(stage, context, body, readOnly) {
   const panelError = element("p", "error");
   body.appendChild(panelError);
 
-  let timer = null;
-  let latest = 0;
-
   function fail(error) {
     panelError.textContent = error.message || "The document could not be checked.";
-  }
-
-  async function runCheck(document, ticket) {
-    const seq = context.store.begin();
-    try {
-      const answer = await context.api(`${pipelineBase(context)}/check`, {
-        method: "POST",
-        body: { document },
-      });
-      if (ticket !== latest || !context.store.accept(seq)) {
-        return;
-      }
-      context.store.push(document);
-      context.state.view = answer.view;
-      context.state.issues = answer.issues;
-      context.redraw();
-      context.scheduleDiff();
-    } catch (error) {
-      if (ticket === latest) {
-        fail(error);
-      }
-    }
-  }
-
-  function schedule(document) {
-    if (timer !== null) {
-      clearTimeout(timer);
-    }
-    latest += 1;
-    const ticket = latest;
-    timer = setTimeout(() => {
-      timer = null;
-      runCheck(document, ticket);
-    }, CHECK_DEBOUNCE_MS);
   }
 
   function applyValue(path, value, unset) {
@@ -126,7 +92,7 @@ function panelBody(stage, context, body, readOnly) {
       const next = unset
         ? unsetPath(context.store.current(), path)
         : setPath(context.store.current(), path, value);
-      schedule(next);
+      context.applyDocument(next);
     } catch (error) {
       fail(error);
     }
@@ -159,19 +125,10 @@ function panelBody(stage, context, body, readOnly) {
       return;
     }
     body.replaceChildren(panelError);
-    const issues = context.state && context.state.issues ? context.state.issues : [];
-    const paths = models.map((model) => model.path);
-    const orphans = unmatched(issues, paths);
-    if (orphans.length) {
-      const list = element("ul", "issues");
-      for (const issue of orphans) {
-        const item = element("li", "issue");
-        item.setAttribute("data-severity", issue.severity);
-        item.appendChild(element("p", null, `${issue.severity}: ${issue.message}`));
-        list.appendChild(item);
-      }
-      body.appendChild(list);
-    }
+    const roots = stageRoots(stage, context);
+    const issues = (context.state && context.state.issues ? context.state.issues : []).filter(
+      (issue) => roots.some((root) => under(typeof issue.path === "string" ? issue.path : "", root)),
+    );
     renderForm(body, models, {
       issues,
       onChange: (path, value) => applyValue(path, value, false),
@@ -204,9 +161,9 @@ function renderPanel(stage, context) {
   if (stage === "trust") {
     panel.appendChild(element("p", "stage-note", TRUST_NOTE));
     if (view && view.doc) {
-      const link = element("a", "stage-doc-link", "Trust policy");
-      link.setAttribute("href", view.doc);
-      panel.appendChild(link);
+      panel.appendChild(
+        element("p", "muted", `Operator policy: ${view.doc} (repository file).`),
+      );
     }
   }
   const body = element("div", "stage-panel-body");

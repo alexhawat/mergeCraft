@@ -5,6 +5,8 @@
  * from the schema the server sends.
  */
 
+import { getPath } from "./doc.js";
+
 const MAX_GROUP_DEPTH = 3;
 
 function hasOwn(value, key) {
@@ -30,17 +32,6 @@ function formatDefault(value) {
     return JSON.stringify(value);
   }
   return String(value);
-}
-
-function readPath(value, dotted) {
-  let node = value;
-  for (const part of dotted.split(".")) {
-    if (node === null || typeof node !== "object" || !hasOwn(node, part)) {
-      return undefined;
-    }
-    node = node[part];
-  }
-  return node;
 }
 
 function nullAlternative(schema) {
@@ -165,7 +156,7 @@ export function fieldModels(schema, value, path = "") {
   const raw = schema && typeof schema === "object" ? schema : {};
   if (path === "" && raw.properties) {
     return Object.entries(raw.properties).map(([key, child]) =>
-      fieldModel(child, readPath(value, key), key, 0),
+      fieldModel(child, getPath(value, key), key, 0),
     );
   }
   return [fieldModel(raw, value, path, 0)];
