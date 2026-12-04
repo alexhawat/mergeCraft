@@ -4,10 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import pytest
 
-
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_render_of_a_list_of_mappings_is_block_yaml_that_parses_back(
     client: Any, auth: dict[str, str]
 ) -> None:
@@ -22,7 +19,6 @@ def test_render_of_a_list_of_mappings_is_block_yaml_that_parses_back(
     assert parsed.json()["value"] == value
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_parse_of_a_duplicate_key_is_422_with_the_loader_message(
     client: Any, auth: dict[str, str]
 ) -> None:
@@ -36,7 +32,6 @@ def test_parse_of_a_duplicate_key_is_422_with_the_loader_message(
     assert "x" in error["message"]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_parse_of_a_document_with_a_yaml_tag_is_422(client: Any, auth: dict[str, str]) -> None:
     response = client.post(
         "/api/stages/parse", headers=auth, json={"text": "value: !!python/object:os.system {}\n"}
@@ -45,7 +40,6 @@ def test_parse_of_a_document_with_a_yaml_tag_is_422(client: Any, auth: dict[str,
     assert response.json()["error"]["message"]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_bodies_over_the_size_limit_are_413(client: Any, auth: dict[str, str]) -> None:
     assert (
         client.post("/api/stages/parse", headers=auth, json={"text": "a: 1\n"}).status_code == 200
@@ -55,7 +49,6 @@ def test_bodies_over_the_size_limit_are_413(client: Any, auth: dict[str, str]) -
     assert response.status_code == 413
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_both_routes_need_the_token(client: Any, auth: dict[str, str]) -> None:
     assert client.post("/api/stages/render", headers=auth, json={"value": []}).status_code == 200
     assert (

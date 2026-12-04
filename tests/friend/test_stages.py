@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import pytest
-
 STAGE_IDS = ["event", "trust", "gates", "analyzers", "context", "verdict", "publish"]
 
 
@@ -31,12 +29,10 @@ def _resolve(schema: dict[str, Any], path: str) -> dict[str, Any]:
     return node
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_stage_ids_and_order_unchanged() -> None:
     assert [stage.id for stage in _stages()] == STAGE_IDS
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_every_key_is_a_settings_field_or_nested_field() -> None:
     from mergecraft.config.settings import RepoSettings
 
@@ -50,7 +46,6 @@ def test_every_key_is_a_settings_field_or_nested_field() -> None:
     assert unresolved == []
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_event_and_context_are_not_editable() -> None:
     stages = _by_id()
     for stage_id in ("event", "context"):
@@ -58,7 +53,6 @@ def test_event_and_context_are_not_editable() -> None:
         assert stages[stage_id].keys == ()
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_trust_summary() -> None:
     from mergecraft.friend.stages import trust_summary
 
@@ -69,7 +63,6 @@ def test_trust_summary() -> None:
     assert trust_summary({}) == "dispatch: off"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_gates_summary_follows_fast_path() -> None:
     from mergecraft.friend.stages import gates_summary
 
@@ -78,7 +71,6 @@ def test_gates_summary_follows_fast_path() -> None:
     assert gates_summary({}) == "fast path off"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_analyzers_summary_counts() -> None:
     from mergecraft.analyzers.registry import load_catalog
     from mergecraft.friend.stages import analyzers_summary
@@ -95,7 +87,6 @@ def test_analyzers_summary_counts() -> None:
     assert without_one == f"{int(base.split()[0]) - 1} of {total} on"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_verdict_summary() -> None:
     from mergecraft.friend.stages import verdict_summary
 
@@ -103,7 +94,6 @@ def test_verdict_summary() -> None:
     assert verdict_summary({}) == "block at enforce"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_publish_summary_mentions_approve_when_enabled() -> None:
     from mergecraft.friend.stages import publish_summary
 
@@ -111,7 +101,6 @@ def test_publish_summary_mentions_approve_when_enabled() -> None:
     assert publish_summary({"prApproveEnabled": True}) == "comments + check + approve"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_summaries_are_at_most_28_characters() -> None:
     from mergecraft.friend.stages import summaries
 
@@ -128,7 +117,6 @@ def test_summaries_are_at_most_28_characters() -> None:
     assert {stage_id: len(value) for stage_id, value in values.items() if len(value) > 28} == {}
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_summary_of_an_invalid_document_does_not_raise() -> None:
     from mergecraft.friend.stages import summaries
 

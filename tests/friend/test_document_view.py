@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import pytest
-
 
 def _document(workspace: Any) -> dict[str, Any]:
     from mergecraft.config.io import load_config_dict
@@ -36,7 +34,6 @@ def test_stage_ids_in_run_order(workspace: Any) -> None:
     ]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_stages_come_from_the_stage_table(workspace: Any) -> None:
     from mergecraft.friend.stages import STAGES
 
@@ -45,7 +42,6 @@ def test_stages_come_from_the_stage_table(workspace: Any) -> None:
     assert [stage["title"] for stage in view["stages"]] == [stage.title for stage in STAGES]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_stage_keys_match_the_table(workspace: Any) -> None:
     from mergecraft.friend.stages import STAGES
 
