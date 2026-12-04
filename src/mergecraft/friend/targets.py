@@ -298,6 +298,8 @@ def save_pull_request(
         raise TargetError(409, "stale", "a pipeline file changed on GitHub since it was opened")
     if new_head is None:
         raise TargetError(409, "no-repository", "this workspace has no GitHub repository")
+    if not _changed(files):
+        raise TargetError(409, "no-changes", "nothing changed since the last save")
     tree_sha = _git_data(workspace, state, files, base_commit=new_head)
     branch = _resolve_branch(workspace, state, files, tree_sha, new_head)
     owner, name = _split(workspace)
@@ -338,6 +340,8 @@ def save_commit(
         raise TargetError(409, "stale", "a pipeline file changed on GitHub since it was opened")
     if new_head is None:
         raise TargetError(409, "no-repository", "this workspace has no GitHub repository")
+    if not _changed(files):
+        raise TargetError(409, "no-changes", "nothing changed since the last save")
     tree_sha = _git_data(workspace, state, files, base_commit=new_head)
     commit = _create_commit(workspace, state, tree_sha, new_head)
     owner, name = _split(workspace)
@@ -376,6 +380,8 @@ def save_clone(
                     "clone-differs",
                     f"the local clone's {key} file differs from the one fetched from GitHub",
                 )
+    if workspace.kind != "local" and not _changed(files):
+        raise TargetError(409, "no-changes", "nothing changed since the last save")
     document = _document_from(files)
     hashes = (
         dict(options.hashes) if workspace.kind == "local" and options.hashes else file_hashes(clone)

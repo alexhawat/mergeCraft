@@ -110,11 +110,6 @@ def save_workspace(request: Request, workspace_id: str, body: SaveTargetRequest)
         )
 
     files = list(preview(workspace, body.document)["files"])
-    if workspace.kind != "local" and all(
-        entry.get("before") == entry.get("after") for entry in files
-    ):
-        return _error(409, "no-changes", "nothing changed since the last save")
-
     available, reason = target.probe(workspace, _state(request))
     if not available:
         return _error(409, "target-unavailable", reason or "this target cannot be used")
