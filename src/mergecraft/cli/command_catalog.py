@@ -102,6 +102,13 @@ COMMANDS: dict[str, CommandEntry] = {
         "Scaffold ``.mergecraft/config.yaml`` and an example workflow (local, no API).",
         False,
     ),
+    "friend": CommandEntry(
+        "friend_cmd",
+        "run",
+        False,
+        "Open the local visual editor for review pipelines.",
+        False,
+    ),
     "report": CommandEntry(
         "report_cmd", "run", False, "Write review metrics from stored evidence packets."
     ),

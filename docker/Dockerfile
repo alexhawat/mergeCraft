@@ -23,7 +23,7 @@ RUN tar -xzf /tmp/gh-source.tar.gz --strip-components=1 -C /src/gh \
         -ldflags="-s -w -X github.com/cli/cli/v2/internal/build.Version=2.105.0" \
         -o /out/gh ./cmd/gh
 
-FROM python:3.14-slim-bookworm@sha256:3fe1a0b6c2d6b2ebb572906cdabeca75aeb558c0c17db5ffefbcf8094871c32b
+FROM python:3.14-slim-bookworm@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d
 
 ARG SOURCE_DATE_EPOCH
 ARG SOURCE_REVISION=""

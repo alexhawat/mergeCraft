@@ -133,6 +133,7 @@ needs a new review.
 | `mergecraft findings export --pr N` | Print the findings a merge would bury. Never writes anything. |
 | `mergecraft findings ledger --pr N` | Print the open-PR finding ledger from formal reviews. Never writes. |
 | `mergecraft findings outcomes --pr N` | Advisory human outcomes for published mergeCraft findings. |
+| `mergecraft friend` | Open the local visual editor for review pipelines. |
 | `mergecraft gha token` | Acquire a GitHub App installation token, or revoke it with `--post`. |
 | `mergecraft health run` | Emit JSON health status for the running mergeCraft installation. |
 | `mergecraft init` | Scaffold `.mergecraft/config.yaml` and an example workflow (local, no API). |
