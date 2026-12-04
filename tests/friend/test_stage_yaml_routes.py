@@ -56,3 +56,36 @@ def test_both_routes_need_the_token(client: Any, auth: dict[str, str]) -> None:
     )
     assert client.post("/api/stages/render", json={"value": []}).status_code == 401
     assert client.post("/api/stages/parse", json={"text": "a: 1\n"}).status_code == 401
+
+
+def test_parse_of_a_cyclic_alias_is_422(client: Any, auth: dict[str, str]) -> None:
+    response = client.post("/api/stages/parse", headers=auth, json={"text": "a: &a [*a]\n"})
+    assert response.status_code == 422
+    assert response.json()["error"]["message"]
+
+
+def test_parse_of_a_binary_tag_is_422(client: Any, auth: dict[str, str]) -> None:
+    response = client.post(
+        "/api/stages/parse", headers=auth, json={"text": "value: !!binary aGk=\n"}
+    )
+    assert response.status_code == 422
+
+
+def test_parse_of_a_deeply_nested_document_is_422(client: Any, auth: dict[str, str]) -> None:
+    response = client.post(
+        "/api/stages/parse",
+        headers=auth,
+        json={"text": "[" * 5000 + "]" * 5000},
+    )
+    assert response.status_code == 422
+
+
+def test_parse_of_an_expanding_anchor_is_422(client: Any, auth: dict[str, str]) -> None:
+    lines = ["b0: &b0 [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]"]
+    for level in range(1, 7):
+        lines.append(f"b{level}: &b{level} [" + ", ".join([f"*b{level - 1}"] * 10) + "]")
+    response = client.post(
+        "/api/stages/parse", headers=auth, json={"text": "\n".join(lines) + "\n"}
+    )
+    assert response.status_code == 422
+    assert "too large" in response.json()["error"]["message"]

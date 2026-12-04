@@ -108,11 +108,12 @@ the server's own message. Every edit is checked and kept in the page's history
 like a roster edit, and the YAML diff and save dialog work the same way.
 
 The trust panel carries a fixed note explaining that these settings decide what
-an untrusted pull request may do, and a link to the operator trust policy. On a
-configuration file that contains comments, the trust panel is read-only and
-shows the writer's refusal message: the config writer cannot rewrite a commented
-`trust` block without destroying the comments, so edit that block by hand.
-Every other stage stays editable on a commented file.
+an untrusted pull request may do, and names the operator trust policy file
+(`docs/trust-policy.md`) in the checkout. On a configuration file that contains
+comments, the trust panel is read-only and shows the writer's refusal message:
+the config writer cannot rewrite a commented `trust` block without destroying
+the comments, so edit that block by hand. Every other stage stays editable on a
+commented file.
 
 ## Security model
 

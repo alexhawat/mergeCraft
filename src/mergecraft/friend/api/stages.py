@@ -7,6 +7,7 @@ two routes.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import yaml
@@ -15,6 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 from mergecraft.config.yaml_unique import safe_load_unique
+from mergecraft.friend.guard import MAX_BODY_BYTES
 from mergecraft.friend.stages import get_stage, stage_schema
 
 router = APIRouter()
@@ -61,11 +63,22 @@ def render_yaml(body: RenderRequest) -> Any:
 
 @router.post("/stages/parse")
 def parse_yaml(body: ParseRequest) -> Any:
-    """Parse YAML text with the unique-key safe loader; a bad document is ``422``."""
+    """Parse YAML text with the unique-key safe loader; a bad document is ``422``.
+
+    The value must also be encodable as JSON: a cyclic alias, a non-JSON scalar
+    such as ``!!binary``, or an anchored document that expands past the request
+    size is refused instead of escaping as a 500 or a huge response.
+    """
     try:
         value = safe_load_unique(body.text)
-    except yaml.YAMLError as exc:
-        return _error(422, "yaml-parse", str(exc))
+    except (yaml.YAMLError, RecursionError) as exc:
+        return _error(422, "yaml-parse", str(exc) or "the document could not be parsed")
+    try:
+        encoded = json.dumps(value, allow_nan=False)
+    except (TypeError, ValueError, RecursionError) as exc:
+        return _error(422, "yaml-parse", f"the value is not a JSON document: {exc}")
+    if len(encoded.encode("utf-8")) > MAX_BODY_BYTES:
+        return _error(422, "yaml-parse", "the value is too large")
     return {"value": value}
 
 

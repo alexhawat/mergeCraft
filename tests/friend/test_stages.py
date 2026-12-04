@@ -85,13 +85,20 @@ def test_analyzers_summary_counts() -> None:
     )
     without_one = analyzers_summary({"analyzers": {"overrides": {default_on: {"enabled": False}}}})
     assert without_one == f"{int(base.split()[0]) - 1} of {total} on"
+    # An explicit override wins over the global switch, as the registry decides.
+    assert (
+        analyzers_summary(
+            {"analyzers": {"enabled": False, "overrides": {default_on: {"enabled": True}}}}
+        )
+        == f"1 of {total} on"
+    )
 
 
 def test_verdict_summary() -> None:
     from mergecraft.friend.stages import verdict_summary
 
-    assert verdict_summary({"gates": {"terminal_verdict": "shadow"}}) == "block at shadow"
-    assert verdict_summary({}) == "block at enforce"
+    assert verdict_summary({"gates": {"terminal_verdict": "shadow"}}) == "diagnostics only"
+    assert verdict_summary({}) == "blocks on findings"
 
 
 def test_publish_summary_mentions_approve_when_enabled() -> None:

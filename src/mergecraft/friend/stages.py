@@ -12,10 +12,13 @@ from __future__ import annotations
 import functools
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mergecraft.analyzers.registry import load_catalog
 from mergecraft.config.settings import RepoSettings
+
+if TYPE_CHECKING:
+    from mergecraft.analyzers.manifest import AnalyzerManifest
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,34 +141,45 @@ def gates_summary(document: Mapping[str, Any]) -> str:
 
 
 def analyzers_summary(document: Mapping[str, Any]) -> str:
-    """Return ``<n> of <m> on`` from the analyzer catalog and the document's overrides."""
+    """Return ``<n> of <m> on`` for the settings alone.
+
+    The count follows ``AnalyzerSettings`` precedence: an explicit override wins,
+    then the global switch, then the catalog default. ``auto`` is not counted:
+    whether it runs depends on the diff being reviewed, which a summary of the
+    settings cannot see.
+    """
     catalog = _catalog()
     analyzers = _mapping(document, "analyzers")
-    if analyzers.get("enabled", True) is False:
-        return f"0 of {len(catalog)} on"
     raw_overrides = analyzers.get("overrides")
     overrides = raw_overrides if isinstance(raw_overrides, Mapping) else {}
     enabled_count = 0
     for manifest in catalog:
         override = overrides.get(manifest.id)
-        enabled = override.get("enabled") if isinstance(override, Mapping) else None
-        if enabled is False:
+        if isinstance(override, Mapping) and "enabled" in override:
+            if override.get("enabled") is True:
+                enabled_count += 1
             continue
-        if enabled is True or manifest.default_enabled is not False:
+        if analyzers.get("enabled", True) is False:
+            continue
+        if manifest.default_enabled is True:
             enabled_count += 1
     return f"{enabled_count} of {len(catalog)} on"
 
 
 @functools.cache
-def _catalog() -> tuple[Any, ...]:
+def _catalog() -> tuple[AnalyzerManifest, ...]:
     """Return the analyzer catalog once per process; the summaries run on every check."""
     return load_catalog()
 
 
 def verdict_summary(document: Mapping[str, Any]) -> str:
-    """Return the terminal verdict gate's blocking mode."""
+    """Return whether the terminal verdict gate blocks or only records."""
     mode = _nested(document, "gates.terminal_verdict", "enforce")
-    return f"block at {_text(mode)}"
+    if mode == "shadow":
+        return "diagnostics only"
+    if mode == "enforce":
+        return "blocks on findings"
+    return f"verdict: {_text(mode)}"
 
 
 def publish_summary(document: Mapping[str, Any]) -> str:
