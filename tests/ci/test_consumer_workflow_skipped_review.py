@@ -26,7 +26,7 @@ from typing import Any
 import pytest
 import yaml
 
-from mergecraft.cli.init_cmd import _workflow_template
+from mergecraft.cli.init_cmd import workflow_template
 from tests.ci.workflow_support import REPO_ROOT, job
 
 _HAS_AUTH_FALSE_GATE = "env.HAS_AUTH != 'true'"
@@ -147,7 +147,7 @@ def test_self_workflow_skip_step_does_not_run_for_image_only_prs() -> None:
 def test_ungated_templates_always_run_the_action(source: str) -> None:
     """No credential gate and no ``continue-on-error``: the action's own failure is the job's."""
     text = (
-        _workflow_template()
+        workflow_template()
         if source == "init"
         else (REPO_ROOT / source).read_text(encoding="utf-8")
     )

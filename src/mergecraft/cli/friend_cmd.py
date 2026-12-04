@@ -12,6 +12,7 @@ import uvicorn
 
 from mergecraft.cli.consoles import err_console as console
 from mergecraft.cli.exits import CLI_CONFIGURATION_EXIT_CODE
+from mergecraft.friend.clones import scan_clones
 from mergecraft.friend.server import create_friend_app
 from mergecraft.friend.state import FriendState
 from mergecraft.friend.workspaces import Workspace, local_workspace
@@ -24,6 +25,11 @@ def run(
     port: int = typer.Option(0, "--port", help="Loopback port; 0 picks a free one."),
     no_open: bool = typer.Option(False, "--no-open", help="Print the address only."),
     cwd: Path = typer.Option(Path("."), "--cwd", help="Checkout to open as the local workspace."),
+    repos_dir: list[Path] = typer.Option(
+        [],
+        "--repos-dir",
+        help="Directory whose direct children are local clones (repeatable).",
+    ),
 ) -> None:
     """Open the local visual editor for review pipelines."""
     if not 0 <= port <= 65535:
@@ -37,11 +43,39 @@ def run(
         )
         raise typer.Exit(CLI_CONFIGURATION_EXIT_CODE)
 
+    for directory in repos_dir:
+        if not directory.is_dir():
+            console.print(
+                f"--repos-dir is not a directory: {directory}",
+                markup=False,
+                highlight=False,
+                soft_wrap=True,
+            )
+            raise typer.Exit(CLI_CONFIGURATION_EXIT_CODE)
+
     resolved_port = port if port else select_port()
     workspace = local_workspace(cwd)
-    workspaces: tuple[Workspace, ...] = (workspace,) if workspace is not None else ()
+    clones: dict[str, Workspace] = {}
+    extra: list[Workspace] = []
+    for candidate in scan_clones(cwd, repos_dir):
+        if candidate.repo is None:
+            continue
+        if workspace is not None and candidate.root == workspace.root:
+            clones[candidate.repo.lower()] = workspace
+        else:
+            clones[candidate.repo.lower()] = candidate
+            extra.append(candidate)
+    found: list[Workspace] = list(extra)
+    workspaces: tuple[Workspace, ...] = (
+        (workspace, *found) if workspace is not None else tuple(found)
+    )
     token = secrets.token_urlsafe(32)
-    state = FriendState(token=token, port=resolved_port, workspaces=workspaces)
+    state = FriendState(
+        token=token,
+        port=resolved_port,
+        workspaces=workspaces,
+        clones=clones,
+    )
     address = f"http://{_LOOPBACK}:{resolved_port}/#token={token}"
 
     console.print(

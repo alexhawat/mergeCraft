@@ -131,3 +131,22 @@ def test_token_is_not_in_environment_or_argv(monkeypatch: pytest.MonkeyPatch) ->
     token = match.group("token")
     assert token not in os.environ.values()
     assert token not in " ".join(sys.argv)
+
+
+def test_repos_dir_must_be_a_directory(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    missing = tmp_path / "missing"
+    result = CliRunner().invoke(app, ["friend", "--repos-dir", str(missing)], env=ENV)
+    assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE
+    assert "--repos-dir" in compact_cli_text(result.stderr)
+
+
+def test_repos_dir_is_repeatable(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    one = tmp_path / "one"
+    two = tmp_path / "two"
+    one.mkdir()
+    two.mkdir()
+    result, _captured, _opened = _invoke(
+        monkeypatch,
+        ["--repos-dir", str(one), "--repos-dir", str(two), "--no-open"],
+    )
+    assert result.exit_code == 0

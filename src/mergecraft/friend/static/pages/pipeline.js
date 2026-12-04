@@ -13,6 +13,37 @@ import { renderInspector } from "../inspector.js";
 import { createStore } from "../store.js";
 
 const stores = new Map();
+const hashes = new Map();
+
+/** The unsaved document this page holds for *workspaceId*, or `null`. */
+export function storeFor(workspaceId) {
+  return stores.get(workspaceId) || null;
+}
+
+/** Start *workspaceId* with a document that is not on disk yet (scaffolding). */
+export function seedStore(workspaceId, document) {
+  const store = createStore({});
+  store.push(document || {});
+  stores.set(workspaceId, store);
+  hashes.delete(workspaceId);
+}
+
+/** Remember the file hashes the editor loaded for *workspaceId*. */
+export function rememberHashes(workspaceId, value) {
+  hashes.set(workspaceId, value || {});
+}
+
+/** The file hashes the editor loaded for *workspaceId*, or `null`. */
+export function hashesFor(workspaceId) {
+  return hashes.get(workspaceId) || null;
+}
+
+/** Drop the unsaved document and its captured hashes for *workspaceId*. */
+export function forgetStore(workspaceId) {
+  stores.delete(workspaceId);
+  hashes.delete(workspaceId);
+}
+
 const DIFF_PATH = ".mergecraft/config.yaml";
 const DIFF_DEBOUNCE_MS = 400;
 
@@ -202,6 +233,7 @@ export async function render({ api, session, workspaceId, reload }) {
   if (!store || (data.document && !store.isDirty())) {
     store = createStore(data.document ?? (store && store.current()) ?? {});
     stores.set(workspaceId, store);
+    rememberHashes(workspaceId, data.hashes || {});
   }
 
   const section = element("section");
@@ -261,23 +293,6 @@ export async function render({ api, session, workspaceId, reload }) {
   workspace.appendChild(graphPane);
   workspace.appendChild(inspectorPane);
   section.appendChild(workspace);
-
-  const saveButton = element("button", null, "Review and save");
-  saveButton.type = "button";
-  header.appendChild(saveButton);
-
-  const dialog = element("dialog", "save-dialog");
-  const dialogTitle = element("h2", null, "Review and save");
-  const dialogError = element("p", "error");
-  const dialogBody = element("div", "save-body");
-  const saveToCheckout = element("button", null, "Save to this checkout");
-  saveToCheckout.type = "button";
-  const closeSave = element("button", "secondary", "Close");
-  closeSave.type = "button";
-  closeSave.addEventListener("click", () => closeDialog(dialog));
-  saveToCheckout.addEventListener("click", () => save());
-  dialog.append(dialogTitle, dialogError, dialogBody, saveToCheckout, closeSave);
-  section.appendChild(dialog);
 
   const lensDialog = element("dialog", "lens-dialog");
   const lensSelect = element("select");
@@ -454,70 +469,6 @@ export async function render({ api, session, workspaceId, reload }) {
     }
   }
 
-  async function openSave() {
-    dialogError.textContent = "";
-    saveToCheckout.disabled = false;
-    try {
-      const preview = await previewDocument();
-      dialogBody.replaceChildren();
-      for (const file of preview.files || []) {
-        if (file.before === file.after) {
-          continue;
-        }
-        const block = element("div", "diff-block");
-        for (const line of classifyDiffLines(file.diff)) {
-          block.appendChild(element("div", `diff-line diff-${line.kind}`, line.text || " "));
-        }
-        dialogBody.appendChild(element("h3", null, file.path));
-        dialogBody.appendChild(block);
-      }
-      dialogBody.appendChild(issueList(preview.issues || []));
-      saveToCheckout.disabled = (preview.issues || []).some(
-        (issue) => issue.severity === "error",
-      );
-    } catch (error) {
-      dialogError.textContent = error.message;
-      saveToCheckout.disabled = true;
-    }
-    openDialog(dialog);
-  }
-
-  async function save() {
-    dialogError.textContent = "";
-    try {
-      const answer = await api(pipelinePath, {
-        method: "PUT",
-        body: { document: store.current(), hashes: state.hashes },
-      });
-      state.hashes = answer.hashes || state.hashes;
-      store.saved(store.current());
-      closeDialog(dialog);
-      redraw();
-    } catch (error) {
-      if (error.status === 409) {
-        dialogError.textContent = "The files changed on disk.";
-        dialogBody.replaceChildren(
-          element("p", "muted", "Reload from disk, or keep the version in this page."),
-        );
-        const reloadNow = element("button", null, "Reload");
-        reloadNow.type = "button";
-        reloadNow.addEventListener("click", () => {
-          closeDialog(dialog);
-          stores.delete(workspaceId);
-          reload();
-        });
-        const keepMine = element("button", "secondary", "Keep my version open");
-        keepMine.type = "button";
-        keepMine.addEventListener("click", () => closeDialog(dialog));
-        dialogBody.append(reloadNow, keepMine);
-        saveToCheckout.disabled = true;
-      } else {
-        dialogError.textContent = error.message;
-        saveToCheckout.disabled = true;
-      }
-    }
-  }
-
   function openLensDialog() {
     lensSelect.replaceChildren();
     for (const lens of (catalog && catalog.lenses) || []) {
@@ -542,8 +493,6 @@ export async function render({ api, session, workspaceId, reload }) {
     scheduleDiff,
     applyDocument,
   };
-
-  saveButton.addEventListener("click", () => openSave());
 
   function redraw() {
     status.textContent = store.isDirty() ? "Unsaved changes" : "Saved";

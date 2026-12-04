@@ -7,6 +7,7 @@ lands on the assertion or the lazy import itself, never on collection.
 
 from __future__ import annotations
 
+import inspect
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -117,26 +118,62 @@ def write_workflow(repo: Path) -> Path:
     return path
 
 
-def build_state(root: Path) -> Any:
-    """Build the real :class:`FriendState` for *root* (product import here)."""
+def build_state(
+    root: Path,
+    *,
+    github: Any = None,
+    clones: Any = None,
+) -> Any:
+    """Build the real :class:`FriendState` for *root* (product import here).
+
+    *github* is the fake client a test passes; without one the state gets the
+    unavailable client, so no test ever starts ``gh`` or reaches the network.
+    """
     from mergecraft.friend.state import FriendState
     from mergecraft.friend.workspaces import local_workspace
+    from tests.friend.support_github import UnavailableGitHub
 
     workspace = local_workspace(root)
-    assert workspace is not None
-    return FriendState(token=TOKEN, port=PORT, workspaces=(workspace,))
+    workspaces = (workspace,) if workspace is not None else ()
+    kwargs: dict[str, Any] = {"token": TOKEN, "port": PORT, "workspaces": workspaces}
+    parameters = inspect.signature(FriendState).parameters
+    if "github" in parameters:
+        kwargs["github"] = github if github is not None else UnavailableGitHub()
+    if "clones" in parameters:
+        kwargs["clones"] = clones or {}
+    return FriendState(**kwargs)
+
+
+def add_clone(state: Any, repo: str, workspace: Any) -> None:
+    """Record *workspace* as the local clone of *repo* in *state*."""
+    index = getattr(state, "clones", None)
+    assert isinstance(index, dict), "the server state keeps a clone index"
+    index[repo.lower()] = workspace
+
+
+def build_client(state: Any) -> Any:
+    """A TestClient for *state*, addressed through the app's loopback origin."""
+    from fastapi.testclient import TestClient
+
+    from mergecraft.friend.server import create_friend_app
+
+    return TestClient(
+        create_friend_app(state),
+        base_url=f"http://127.0.0.1:{PORT}",
+    )
 
 
 class _LazyState:
     """A fixture value whose product object is built on first attribute use."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, github: Any = None) -> None:
         self._root = root
+        self._github = github
         self._state: Any = None
 
     def _inner(self) -> Any:
         if self._state is None:
-            self._state = build_state(self._root)
+            self._state = build_state(self._root, github=self._github)
         return self._state
 
     def __getattr__(self, name: str) -> Any:
@@ -220,3 +257,31 @@ def auth() -> dict[str, str]:
 def client(friend_state: Any) -> Any:
     """A TestClient addressed through the app's loopback origin, built on first request."""
     return _LazyClient(friend_state)
+
+
+@pytest.fixture
+def github() -> Any:
+    """An empty in-memory GitHub the test fills with repositories."""
+    from tests.friend.support_github import FakeGitHub
+
+    return FakeGitHub()
+
+
+@pytest.fixture
+def state_with_github(friend_repo: Path, github: Any) -> Any:
+    """The server state whose client is *github*, built on first attribute use."""
+    return _LazyState(friend_repo, github=github)
+
+
+@pytest.fixture
+def client_with_github(state_with_github: Any) -> Any:
+    """A TestClient whose server talks to :func:`github`."""
+    return _LazyClient(state_with_github)
+
+
+def git_repo_with_origin(path: Path, origin: str) -> Path:
+    """Create a git repository at *path* whose ``origin`` is *origin*."""
+    path.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "init", "-q"], cwd=path, check=True)
+    subprocess.run(["git", "remote", "add", "origin", origin], cwd=path, check=True)
+    return path

@@ -26,6 +26,7 @@ exit codes are `0` on a normal stop, `2` for an unknown option, and `30` when
 | `--port N` | Loopback port. `0` (the default) asks the operating system for a free one. |
 | `--no-open` | Print the address and do not open a browser. |
 | `--cwd DIR` | Checkout to open as the local workspace. Defaults to the git root of the current directory. |
+| `--repos-dir DIR` | A directory whose direct children are local clones. Repeatable. A value that is not a directory exits `30`. |
 
 There is no `--host` option: the bind address is always the literal loopback
 address. Outside a git checkout the page starts with no workspace and says so.
@@ -79,11 +80,64 @@ saves, so run `mergecraft workflow sync --apply` (or add the provider with
 
 The inspector also shows the YAML diff of the edit against the file on disk as
 you work, and warns when a save would remove comment lines. **Review and save**
-opens a dialog with the diff and any remaining issues; **Save to this checkout**
-writes `.mergecraft/config.yaml` through mergeCraft's own config writer. If a
-file changed on disk since the page was opened, the save is refused and the
-dialog offers to reload or to keep the page's version open. A page with unsaved
-changes asks before closing the tab.
+goes to the save page, which shows the diff, the remaining issues and the places
+the document can go (see [Saving](#saving)). A page with unsaved changes asks
+before closing the tab.
+
+## Repositories
+
+With `gh` installed and signed in, **Repositories** lists the account's
+repositories, most recently pushed first, fifty at a time. Each row shows the
+repository and its visibility and default branch, whether it carries
+mergeCraft's configuration and workflow, the pipeline shape, whether GitHub
+Actions runs it, and whether a local clone is known. The status of a row is read
+when the row is drawn and kept for a minute.
+
+The action depends on what the repository already has:
+
+- **Edit pipeline** opens the repository and goes to the pipeline page.
+- **Add reviewer** opens it, fills the document from `mergecraft init`'s config
+  template and holds `init`'s workflow text in the page, then goes to the
+  pipeline page. Nothing is written until a save; a pull request or a commit
+  carries both pipeline files, while the notes file and `.gitignore` lines that
+  `mergecraft init` writes locally are added only by a save to a local clone.
+- Archived repositories and repositories the account cannot push to show no
+  action, with the reason.
+
+Opening a repository does not clone it. The server reads the default branch's
+head commit and the two pipeline files at that commit into a temporary
+directory it owns, and removes that directory when the editor stops. A file over
+1 MiB is refused. The same repository opened twice returns the same workspace,
+refreshed from GitHub when the page holds no unsaved change.
+
+`--repos-dir` tells the editor where your clones live: it scans each directory
+once at start, reads every child's stored `origin` URL, and skips symlinked
+children. `--cwd` is scanned too.
+
+Without `gh`, the page shows the local checkouts it can edit and the sentence
+that says how to connect: **Run `gh auth login` to list and edit your GitHub
+repositories.** Everything else on the page keeps working.
+
+## Saving
+
+**Review and save** shows the two files' diffs, the issues and the places the
+document can go. Nothing is written until the primary button is pressed, and a
+document with an error cannot be saved.
+
+| Target | What it writes | When it is offered |
+|--------|----------------|--------------------|
+| **Open pull request** | One commit on a new branch `mergecraft/friend-<hash of the change>`, then a pull request titled `chore(mergecraft): update review pipeline` | `gh` is signed in, the repository is not archived, and the account has push access |
+| **Commit to the default branch** | The same single commit, then a non-forced update of the default branch | The same, and the branch has no rule that requires a pull request. When the branch rules cannot be read the target is offered with the note "may be refused by branch rules" |
+| **Write to local clone** | `.mergecraft/config.yaml` and the workflow in the clone's working tree. No commit and no push | A clone of the repository is known, or the workspace is the local checkout itself |
+
+Before a GitHub save the default branch is read again. If either pipeline file
+changed there since the repository was opened, the save is refused with `409` and
+nothing is created; the page offers **Reload from GitHub**. A save from a local
+workspace that found a file changed on disk keeps the choice the old dialog
+offered: **Reload** discards the open document and loads the files, and **Keep my
+version open** leaves the document untouched so it can be compared or copied.
+Neither choice writes anything. A clone whose two files differ from the ones
+fetched from GitHub is refused with `409`, naming the file.
 
 ## Editing stage settings
 
@@ -136,10 +190,12 @@ server issued and resolved itself, and repository text is drawn with
 - It never listens on an address other than loopback and offers no `--host`.
 - It never stores, echoes or logs a credential value.
 - It never takes a path from the browser, and it writes no file other than
-  `.mergecraft/config.yaml` inside the workspace.
+  `.mergecraft/config.yaml` and `.github/workflows/mergecraft.yml` inside a
+  workspace it resolved itself.
 - It never rewrites a commented file's `trust` block; that refusal is the config
   writer's own message.
-- It never touches a remote repository or a save target in this release.
+- It never deletes a branch or closes a pull request, never force-updates a
+  ref, and never writes to a clone with a git command.
 
 ## Tests
 
@@ -148,7 +204,10 @@ The contract is covered by `tests/friend/test_guard.py` (token, `Host`,
 `tests/friend/test_document_check.py`, `tests/friend/test_document_view.py`
 (the view and its layout), `tests/friend/test_layout.py` (boxes and paths),
 `tests/friend/test_catalog.py`, `tests/friend/test_operations.py` (each roster
-operation and its CLI equivalence), `tests/friend/test_edit_route.py`,
+operation and its CLI equivalence), `tests/friend/test_edit_route.py`, `tests/friend/test_github_client.py`
+(the `gh` client), `tests/friend/test_repos_routes.py`, `tests/friend/test_clones.py`,
+`tests/friend/test_remote_workspace.py`, `tests/friend/test_scaffold.py`,
+`tests/friend/test_targets.py`, `tests/friend/test_save_routes.py`,
 `tests/friend/test_pipeline_routes.py` (check, preview, save and staleness),
 `tests/friend/test_static_page.py` and `tests/friend/test_js_modules.py` (the
 page shell, the store, the graph, the diff classifier, the document path

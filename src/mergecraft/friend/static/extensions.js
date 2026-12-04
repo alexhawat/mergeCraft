@@ -6,6 +6,8 @@
  * `toolbar` entries: `{id, label, onClick(context)}` or `{id, label, href(context)}`,
  * optionally `disabled(context)` returning `false` or a reason string.
  * `inspectorSections` entries: `{id, render(container, context)}`.
+ * `saveSections` entries: `{id, render(container, context)}`, drawn on the save
+ * page between the targets and the primary button.
  * `stagePanels` entries: `{stage, load(context)}`.
  */
 
@@ -36,6 +38,11 @@ export const toolbar = [
     },
   },
   {
+    id: "review-and-save",
+    label: "Review and save",
+    href: (context) => `#/save/${context.workspaceId}`,
+  },
+  {
     id: "redo",
     label: "Redo",
     disabled: (context) =>
@@ -51,3 +58,5 @@ export const toolbar = [
 export const inspectorSections = [];
 
 export const stagePanels = [...stagePanelEntries];
+
+export const saveSections = [];
