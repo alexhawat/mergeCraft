@@ -25,7 +25,13 @@ def _run(*names: str) -> None:
 
 
 def test_friend_modules_under_node() -> None:
-    _run("app.test.js", "pipeline.test.js", "pipeline-reload.test.js", "token.test.js")
+    _run(
+        "app.test.js",
+        "pipeline.test.js",
+        "pipeline-reload.test.js",
+        "token.test.js",
+        "inspector.test.js",
+    )
 
 
 def test_store_module_under_node() -> None:

@@ -82,6 +82,8 @@ function panelBody(stage, context, body, readOnly) {
   const panelError = element("p", "error");
   body.appendChild(panelError);
 
+  let yamlTicket = 0;
+
   function fail(error) {
     panelError.textContent = error.message || "The document could not be checked.";
   }
@@ -99,10 +101,14 @@ function panelBody(stage, context, body, readOnly) {
   }
 
   async function parseYaml(path, text) {
+    const ticket = ++yamlTicket;
     const answer = await context.api("/api/stages/parse", {
       method: "POST",
       body: { text },
     });
+    if (ticket !== yamlTicket) {
+      return;
+    }
     applyValue(path, answer.value, false);
   }
 
