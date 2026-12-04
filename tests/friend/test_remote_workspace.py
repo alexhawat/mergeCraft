@@ -4,12 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-import pytest
 import yaml
 
 from tests.friend.support_github import CONFIG_PATH, CONFIG_TEXT
-
-pytestmark = pytest.mark.xfail(reason="green after W2", strict=True)
 
 
 def _open(client: Any, auth: dict[str, str], full_name: str = "alex/sample") -> dict[str, Any]:

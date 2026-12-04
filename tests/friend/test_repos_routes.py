@@ -10,8 +10,6 @@ import pytest
 from tests.friend.conftest import add_clone, git_repo_with_origin
 from tests.friend.support_github import CONFIG_PATH, CONFIG_TEXT
 
-pytestmark = pytest.mark.xfail(reason="green after W2", strict=True)
-
 ROW_KEYS = {
     "repo",
     "private",

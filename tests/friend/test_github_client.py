@@ -8,8 +8,6 @@ from typing import Any
 
 import pytest
 
-pytestmark = pytest.mark.xfail(reason="green after W2", strict=True)
-
 
 def _client() -> Any:
     from mergecraft.friend.github import GhCliClient

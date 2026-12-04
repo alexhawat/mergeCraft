@@ -10,8 +10,6 @@ import pytest
 
 from tests.friend.conftest import git_repo_with_origin
 
-pytestmark = pytest.mark.xfail(reason="green after W2", strict=True)
-
 
 def _scan(cwd: Path, repos_dir: Path, *, limit: int = 500) -> Any:
     from mergecraft.friend.clones import scan_clones
