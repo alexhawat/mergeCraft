@@ -127,7 +127,7 @@ def test_review_package_reexports_engine_types() -> None:
     assert review_pkg.ReviewEngine is ReviewEngine
     assert review_pkg.ReviewEngineResult is ReviewEngineResult
     assert review_pkg.ReviewRun is engine_mod.ReviewRun
-    assert "ReviewRun" in review_pkg.__all__
+    assert set(review_pkg.__all__) == {"ReviewEngine", "ReviewEngineResult", "ReviewRun"}
     assert "HookReviewRun" not in review_pkg.__all__
     assert "HookReviewRun" not in engine_mod.__all__
     assert not hasattr(review_pkg, "HookReviewRun")
@@ -136,6 +136,18 @@ def test_review_package_reexports_engine_types() -> None:
     assert "run_from_snapshot" not in review_pkg.__all__
     assert not hasattr(review_pkg, "run_from_snapshot")
     assert not hasattr(engine_mod, "run_from_snapshot")
+    removed_from_review_pkg = (
+        "LensRoutingDecision",
+        "LensRoutingEntry",
+        "ReviewSnapshot",
+        "ReviewStageSpec",
+        "canonical_review_snapshot",
+        "load_routing_registry",
+        "route_lenses",
+        "route_lenses_complement",
+    )
+    for name in removed_from_review_pkg:
+        assert not hasattr(review_pkg, name)
 
 
 def test_changed_paths_from_unified_diff_is_not_on_offline_stages() -> None:
