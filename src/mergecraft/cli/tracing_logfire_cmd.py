@@ -24,7 +24,7 @@ from mergecraft.cli.auth_cmd import (
     _write_env_value,
 )
 from mergecraft.cli.consoles import err_console as console
-from mergecraft.cli.errors import cli_bail
+from mergecraft.cli.errors import cli_bail, credential_option
 from mergecraft.cli.exits import (
     CLI_SUCCESS_EXIT_CODE,
     CLI_USAGE_EXIT_CODE,
@@ -144,7 +144,7 @@ def logfire_enable(
         None,
         "--token",
         help=(
-            "Logfire write token. Precedence: --token flag > "
+            "Pipe a Logfire write token into --token - or set MERGECRAFT_LOGFIRE_TOKEN. Precedence: --token flag > "
             "$MERGECRAFT_LOGFIRE_TOKEN in the .env > hidden prompt."
         ),
     ),
@@ -183,6 +183,7 @@ def logfire_enable(
     """
     from mergecraft.cli.auth_cmd import _normalise_scope
 
+    token = credential_option(token, option="--token", alternative="MERGECRAFT_LOGFIRE_TOKEN")
     target = _normalise_scope(scope)
 
     if region is not None:

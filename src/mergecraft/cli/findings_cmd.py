@@ -150,7 +150,7 @@ def _by_review_id(
     ctx: typer.Context,
     repo_root: Annotated[
         Path,
-        typer.Option("--repo-root", help=_REPO_ROOT_HELP),
+        typer.Option("--repo-root", "--cwd", help=_REPO_ROOT_HELP),
     ] = Path("."),
     output_format: Annotated[
         FindingsOutputFormat | None,

@@ -52,6 +52,7 @@ def _harness_rows() -> tuple[HarnessRow, ...]:
             "opencode",
             "any OpenAI-compatible endpoint (generic multi-provider harness)",
         ),
+        HarnessRow("agents-sdk", "OpenAI API key / OpenAI Agents SDK"),
         HarnessRow("codex", f"OpenAI / Codex CLI ({', '.join(sorted(native['codex']))})"),
         HarnessRow("claude", f"Anthropic / Claude CLI ({', '.join(sorted(native['claude']))})"),
         HarnessRow("gemini", f"Google / Gemini CLI ({', '.join(sorted(native['gemini']))})"),

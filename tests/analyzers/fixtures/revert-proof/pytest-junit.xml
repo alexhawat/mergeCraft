@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuite name="pytest" tests="2" failures="1" errors="0" skipped="0">
+  <testcase classname="tests.test_mod" name="test_watch" file="tests/test_mod.py" time="0.01"/>
+  <testcase classname="tests.test_mod" name="test_fails_under_revert" file="tests/test_mod.py" time="0.02">
+    <failure message="assert False">AssertionError</failure>
+  </testcase>
+  <testcase classname="tests.test_other" name="test_unchanged" file="tests/test_other.py" time="0.01"/>
+</testsuite>

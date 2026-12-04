@@ -98,7 +98,7 @@ mergecraft review --cwd ../feature-wt --base origin/main # linked worktree vs or
 mergecraft review --repo .                               # explicit local checkout
 mergecraft review --repo owner/repo --head feature --base main   # public GitHub repo at a branch
 mergecraft review --repo owner/repo --head pull/42/head --base main  # open or past GitHub PR
-mergecraft review --repo https://github.com/o/r --token "$GH_TOKEN"  # private repo
+mergecraft review --repo https://github.com/o/r # private repo, reads GH_TOKEN
 mergecraft review --staged                               # staged changes only
 mergecraft review --diff changes.patch --dry-run         # inspect the prompt, no LLM call
 gh pr diff 42 > /tmp/pr-42.diff && mergecraft review --diff /tmp/pr-42.diff

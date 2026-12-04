@@ -7,7 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `mergecraft friend` now draws the review pipeline as a graph and edits the agent roster in it:
+  add, rename and delete agents, set run order, lens, required and timeout, and reorder model
+  chains, with the same rules as `mergecraft agent`, a live YAML diff, and undo.
+
+- `mergecraft friend` starts a local, token-guarded editor page for the review pipeline on
+  `127.0.0.1`. This release shows the pipeline and its problems and saves through the config
+  writer; editing in the page follows.
+
+- Full OpenAI Agents SDK review harness with role-scoped tools, evidence capture, and a
+  capped public failure-trajectory harvest. The language corpus now has public sources
+  for 33 formats and 26 reproducible patches.
+
+- Revert-proof CI evidence: declare `ciEvidence.revertProofArtifacts` for a workflow
+  artifact carrying `mergecraft.revert-proof/1` JSON. mergeCraft ingests which changed
+  tests still pass when production is reverted to the merge base, and records
+  `revert-proof-weak` findings (default `revertProof.mode: shadow`). The Action never
+  runs consumer tests; see `docs/revert-proof-receipts.md`.
+- `mergecraft.agents_sdk.report`: a versioned report document
+  (`mergecraft.agents-sdk-review.v1`) for an Agents SDK pull-request review, with
+  `build_review_report` to apply the guardrails and wrap the agent's output, and
+  `render_review_markdown` to render it as an escaped mergeCraft review message.
+  A workflow without a GitHub token writes the document as the
+  `mergecraft-agents-sdk-review` artifact and a publisher that holds the login
+  posts it ([Agents SDK docs](docs/agents-sdk.md)).
+
 ### Fixed
+
+- Local CLI repository flags accept `--cwd`, and credential flags require stdin for secret values.
+  Expensive CI checks wait for the rules job. Release publication verifies full CI on
+  the exact prepared commit.
 
 - Re-running a review on a commit mergeCraft already reviewed no longer fails the
   approval gate. The same-head skip reused any earlier review but reported a
@@ -198,6 +229,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   truncated stream is cut on a redaction-safe boundary so no credential prefix is
   published, and an undecodable byte or a child that leaves a grandchild holding
   the pipe is reported instead of silently passing (#1566).
+- An analyzer byte that is not valid UTF-8 no longer stalls the drain and reports
+  a false timeout: the rest of the stream is read to end-of-stream, the stream is
+  reported as cut, and the run keeps the child's real exit status. A grandchild
+  that outlives the timeout holds the capture for one shared five-second drain
+  instead of one per stream (#1566).
+- The Action images bundle node-tar 8 behind a small stream-compatibility layer
+  for npm, so the npm they ship no longer carries the tar 7 advisories that were
+  fixed only in the new major.
 - Secondary roster reviewers and file-group reviewers now count toward the
   run's token and cost budget and toward the cost it reports: each dispatch's
   usage is priced from the catalog, listed with the run's usage, and charged to

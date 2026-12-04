@@ -62,6 +62,7 @@ def run(
     repo_root: Path = typer.Option(
         Path("."),
         "--repo-root",
+        "--cwd",
         help="Repository root for durable review replay (read-only).",
     ),
     trace_dir: Path | None = typer.Option(

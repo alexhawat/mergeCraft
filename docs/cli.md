@@ -8,6 +8,17 @@ Full `mergecraft` command reference derived from the live Typer application.
 
 Pass `--help` to any invocation below for its full flag set.
 
+Use long options in scripts. For local repository directory options, `--cwd`
+is the common spelling. Existing `--repo-root`, directory-valued `--repo`, and
+command-scoped short options remain available. For example, `-p` means
+`--prompt` on `review` and `--port` on `mcp serve`.
+
+Use `provider auth LABEL --api-key-stdin` for a local key. Private reviews read
+`GH_TOKEN` and Logfire reads `MERGECRAFT_LOGFIRE_TOKEN`. To pipe one credential
+from a secret manager, pass `--token -` or `--logfire-token -` on the command
+that consumes it. These flags require the stdin marker because process arguments
+are visible while the command runs.
+
 ## Repository and output locations
 
 `review` separates the shell's invocation directory, the selected source
@@ -122,6 +133,7 @@ needs a new review.
 | `mergecraft findings export --pr N` | Print the findings a merge would bury. Never writes anything. |
 | `mergecraft findings ledger --pr N` | Print the open-PR finding ledger from formal reviews. Never writes. |
 | `mergecraft findings outcomes --pr N` | Advisory human outcomes for published mergeCraft findings. |
+| `mergecraft friend` | Open the local visual editor for review pipelines. |
 | `mergecraft gha token` | Acquire a GitHub App installation token, or revoke it with `--post`. |
 | `mergecraft health run` | Emit JSON health status for the running mergeCraft installation. |
 | `mergecraft init` | Scaffold `.mergecraft/config.yaml` and an example workflow (local, no API). |
@@ -285,7 +297,7 @@ not part of the operator contract.
 
 | Variable | What it bounds | Default | Where it applies |
 | --- | --- | --- | --- |
-| `MERGECRAFT_AGENT` | Explicit agent harness (`claude`, `codex`, `opencode`, `gemini`, `cursor`); an unknown value falls through to auto-selection | unset — auto-select from credentials and model | local CLI and Action runs |
+| `MERGECRAFT_AGENT` | Explicit agent harness (`agents-sdk`, `claude`, `codex`, `opencode`, `gemini`, `cursor`); an unknown value falls through to auto-selection | unset — auto-select from credentials and model | local CLI and Action runs |
 | `MERGECRAFT_AGENT_TIMEOUT` | Seconds before an agent subprocess is killed | `3600` | every harness invocation and the credential broker |
 | `MERGECRAFT_CACHE_DIR` | Run-cache root directory | `~/.cache/mergecraft/run-cache` (honours `XDG_CACHE_HOME`) | CLI runs that use the cache |
 | `MERGECRAFT_CACHE_MAX_BYTES` | Byte ceiling for the run cache, in bytes | `536870912` (512 MiB) | cache prune and eviction |

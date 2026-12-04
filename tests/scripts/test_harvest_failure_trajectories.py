@@ -10,19 +10,19 @@ repository that is not confirmed public is refused.
 from __future__ import annotations
 
 import json
+import secrets
 import subprocess
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any, Never
+from urllib.parse import urlunsplit
 
 import pytest
 
 from mergecraft.evidence.trajectory_audit import TRAJECTORY_CHECKS
 from scripts import harvest_failure_trajectories as harvest
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
 _COMMIT = "6197b478"
-_CANARY = "sk-canary-harvest-0123456789abcdef0123456789abcdef"
+_CANARY = "sk-" + secrets.token_hex(20)
 
 
 def _packet(**extra: Any) -> dict[str, Any]:
@@ -77,7 +77,8 @@ def test_each_phase_provokes_its_failure_shape() -> None:
     execute = _step("exec")
 
     assert env_step.env["MERGECRAFT_ALLOW_UNSANDBOXED_SHELL"] == ""
-    assert transient.env["HTTPS_PROXY"].startswith("http://127.0.0.1:")
+    assert "HTTPS_PROXY" not in transient.env
+    assert "127.0.0.1:9" in transient.argv[transient.argv.index("--prompt") + 1]
     assert execute.argv[-2:] == ("--shell", "enabled")
     assert "--shell" not in env_step.argv
 
@@ -128,7 +129,7 @@ def test_a_packet_with_no_trajectory_is_dropped() -> None:
 def test_without_execute_nothing_runs(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
-    def _forbidden(*_a: object, **_k: object) -> None:
+    def _forbidden(*_a: object, **_k: object) -> Never:
         msg = "the plan-only path must not spawn anything"
         raise AssertionError(msg)
 
@@ -184,11 +185,12 @@ def test_execute_writes_a_null_label_draft_per_clean_packet(
         ],
         run_step=lambda *_a, **_k: next(packets),
         is_public=lambda _repo: True,
+        resolve_revision=lambda _repo, _rev: (_COMMIT.ljust(40, "0"), "1" * 40),
     )
 
     assert code == 0
     written = sorted(tmp_path.glob("*.json"))
-    assert [path.name for path in written] == [f"harvest-environment-{_COMMIT}.json"]
+    assert [path.name for path in written] == [f"harvest-environment-{_COMMIT.ljust(12, '0')}.json"]
     draft = json.loads(written[0].read_text(encoding="utf-8"))
     assert all(label["truth"] is None for label in draft["labels"])
     assert "1 draft(s) written, 1 dropped" in capsys.readouterr().out
@@ -273,3 +275,61 @@ def test_run_step_ignores_a_packet_left_by_an_earlier_run(
     _fake_review(monkeypatch, {})
 
     assert harvest._run_step(step, cwd=tmp_path) is None
+
+
+def test_execute_fails_when_no_candidate_coverage(tmp_path: Path) -> None:
+    options = ["--commit", _COMMIT, "--phase", "exec", "--execute", "--out-dir", str(tmp_path)]
+
+    def invoke(packet: dict[str, Any] | None, *flags: str) -> int:
+        return harvest.main(
+            [*options, *flags],
+            run_step=lambda *_a, **_k: packet,
+            is_public=lambda _: True,
+            resolve_revision=lambda *_: ("a" * 40, "b" * 40),
+        )
+
+    assert invoke(None) == 1
+    assert invoke(_packet(), "--require-coverage") == 1
+
+
+def test_a_malformed_packet_cannot_become_a_draft() -> None:
+    assert harvest.make_draft({"trajectory": {"tool_calls": "broken"}}, _step()) is None
+
+
+def test_capped_child_can_fetch_public_sources_without_ambient_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    step = harvest.build_plan(
+        repo="acme/demo", commits=[_COMMIT], phases=["exec"], evidence_dir=tmp_path
+    )[0]
+    step.env.update(MERGECRAFT_AGENTS_SDK_HARVEST_PORT="1", OPENAI_API_KEY="mc-harvest-test")
+    monkeypatch.setenv("OPENAI_API_KEY", "billable-parent-key")
+    monkeypatch.setenv("LLM_PROVIDER_1_API_KEY", "another-parent-key")
+    monkeypatch.setenv("https_proxy", "http://proxy.example.invalid:8443")
+    proxy_auth = f"account:{secrets.token_hex(8)}"
+    monkeypatch.setenv(
+        "HTTP_PROXY", urlunsplit(("http", f"{proxy_auth}@proxy.example.invalid", "", "", ""))
+    )
+    monkeypatch.setenv("no_proxy", "example.invalid")
+    captured: dict[str, str] = {}
+
+    def review(
+        argv: Any, *, env: dict[str, str], cwd: Path, **kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
+        captured.update(env)
+        assert cwd == Path(env["HOME"])
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(harvest.subprocess, "run", review)
+    harvest._run_step(step, cwd=tmp_path)
+    assert captured["https_proxy"] == "http://proxy.example.invalid:8443"
+    assert {"127.0.0.1", "localhost"} <= set(captured["no_proxy"].split(","))
+    assert "HTTP_PROXY" not in captured
+    assert "LLM_PROVIDER_1_API_KEY" not in captured
+    assert captured["OPENAI_API_KEY"] == "mc-harvest-test"
+
+
+def test_diff_only_after_budget_denial_is_not_a_review_draft() -> None:
+    packet = _packet()
+    packet["trajectory"].update(sources=["run-diff"], files_modified=["review_target.py"])
+    assert harvest.make_draft(packet, _step()) is None

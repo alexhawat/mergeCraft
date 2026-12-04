@@ -1,0 +1,146 @@
+"""The page shell: relative references, no inline code, no injection sinks."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+STATIC = Path(__file__).resolve().parents[2] / "src" / "mergecraft" / "friend" / "static"
+NEW_MODULES = ("store.js", "graph.js", "inspector.js", "diff.js", "extensions.js")
+MUTATION_FILES = ("pages/pipeline.js", "inspector.js", "graph.js")
+AGENTS_ASSIGN = re.compile(r"\.agents\s*\[[^\]]*\]\s*=")
+AGENTS_DELETE = re.compile(r"\bdelete\s+[\w.$]*\.agents\b")
+MODEL_CHAIN_MUTATE = re.compile(
+    r"(?:\.modelChain\.(?:push|splice)\s*\(|\[[\"']modelChain[\"']\]\.(?:push|splice)\s*\()"
+)
+
+# The SVG XML namespace identifier, required by `document.createElementNS`. It is a
+# name, not a network location, so the cross-origin scan below permits this literal.
+SVG_NAMESPACE = "http://www.w3.org/2000/svg"
+EXTERNAL_URL = re.compile(r"https?://|//cdn")
+URL_ATTR = re.compile(r'(?:src|href)="([^"]*)"', re.IGNORECASE)
+INLINE_SCRIPT = re.compile(r"<script(?![^>]*\bsrc=)[^>]*>", re.IGNORECASE)
+STYLE_ATTR = re.compile(r"\bstyle\s*=", re.IGNORECASE)
+EVENT_ATTR = re.compile(r"\son[a-z]+\s*=", re.IGNORECASE)
+
+
+def _loads_from_another_origin(text: str) -> bool:
+    """Return whether `text` names a cross-origin URL other than the SVG namespace."""
+    return EXTERNAL_URL.search(text.replace(SVG_NAMESPACE, "")) is not None
+
+
+def test_index_references_only_relative_urls() -> None:
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    urls = URL_ATTR.findall(html)
+    assert urls
+    absolute = [url for url in urls if url.startswith(("http:", "https:", "//"))]
+    assert absolute == []
+
+
+def test_no_inline_script_or_style() -> None:
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    assert INLINE_SCRIPT.search(html) is None
+    assert STYLE_ATTR.search(html) is None
+    assert EVENT_ATTR.search(html) is None
+    assert INLINE_SCRIPT.search("<SCRIPT>alert(1)</SCRIPT>") is not None
+    assert EVENT_ATTR.search(' <p ONCLICK ="alert(1)">') is not None
+
+
+def test_no_html_injection_sinks() -> None:
+    files = [
+        path for path in STATIC.rglob("*") if path.is_file() and path.suffix in {".html", ".js"}
+    ]
+    assert files
+    violations = [
+        f"{sink} in {path.name}"
+        for path in files
+        for sink in ("innerHTML", "insertAdjacentHTML", "document.write")
+        if sink in path.read_text(encoding="utf-8")
+    ]
+    assert violations == []
+
+
+def test_routes_registry_lists_the_pipeline_page() -> None:
+    routes = (STATIC / "routes.js").read_text(encoding="utf-8")
+    assert "pages/pipeline.js" in routes
+    assert "/pipeline/" in routes
+
+
+def test_new_modules_exist_and_have_no_injection_sinks() -> None:
+    missing = [name for name in NEW_MODULES if not (STATIC / name).is_file()]
+    assert missing == []
+    violations = [
+        f"{sink} in {name}"
+        for name in NEW_MODULES
+        for sink in ("innerHTML", "insertAdjacentHTML", "document.write")
+        if sink in (STATIC / name).read_text(encoding="utf-8")
+    ]
+    assert violations == []
+
+
+def test_new_modules_load_nothing_from_another_origin() -> None:
+    # The allowance is exact: the namespace name is permitted, a real URL is not.
+    assert not _loads_from_another_origin(f'createElementNS("{SVG_NAMESPACE}", "svg")')
+    assert _loads_from_another_origin('import "https://cdn.example/chart.js";')
+    assert _loads_from_another_origin('<img src="//cdn.example/logo.png">')
+    missing = [name for name in NEW_MODULES if not (STATIC / name).is_file()]
+    assert missing == []
+    offenders = [
+        name
+        for name in NEW_MODULES
+        if _loads_from_another_origin((STATIC / name).read_text(encoding="utf-8"))
+    ]
+    assert offenders == []
+
+
+def test_pipeline_page_has_no_roster_mutation() -> None:
+    missing = [name for name in MUTATION_FILES if not (STATIC / name).is_file()]
+    assert missing == []
+    violations: list[str] = []
+    for name in MUTATION_FILES:
+        text = (STATIC / name).read_text(encoding="utf-8")
+        if AGENTS_ASSIGN.search(text):
+            violations.append(f"assigns an agents path in {name}")
+        if AGENTS_DELETE.search(text):
+            violations.append(f"deletes an agents path in {name}")
+        if MODEL_CHAIN_MUTATE.search(text):
+            violations.append(f"mutates a modelChain in {name}")
+    assert violations == []
+
+
+def test_every_control_is_a_native_element() -> None:
+    missing = [name for name in MUTATION_FILES if not (STATIC / name).is_file()]
+    assert missing == []
+    files = [
+        path for path in STATIC.rglob("*") if path.is_file() and path.suffix in {".html", ".js"}
+    ]
+    offenders = [
+        path.name for path in files if 'role="button"' in path.read_text(encoding="utf-8").lower()
+    ]
+    assert offenders == []
+
+
+def test_extensions_module_exports_the_three_arrays() -> None:
+    assert (STATIC / "extensions.js").is_file()
+    text = (STATIC / "extensions.js").read_text(encoding="utf-8")
+    for name in ("toolbar", "inspectorSections", "stagePanels"):
+        assert f"export const {name}" in text
+
+
+def test_stylesheet_defines_the_colour_properties() -> None:
+    css = (STATIC / "app.css").read_text(encoding="utf-8")
+    expected = {
+        "--ground": "#fbf9f6",
+        "--surface": "#ffffff",
+        "--ink": "#1c1917",
+        "--muted": "#57504a",
+        "--border": "#ddd5c9",
+        "--accent": "#1f6aa8",
+        "--danger": "#a3360f",
+        "--success": "#1e6b3a",
+        "--warning": "#8a4b00",
+        "--code-ground": "#1c1917",
+        "--code-ink": "#ece7e1",
+    }
+    missing = [name for name, value in expected.items() if f"{name}: {value};" not in css]
+    assert missing == []

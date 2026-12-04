@@ -155,6 +155,10 @@ class CiEvidenceSettings(_OptionalFeatureModel):
     (mutmut or Stryker JSON) the reviewer may ingest as survivor findings.
     Empty means no ingest and no extra API call (C-D2).
 
+    ``revertProofArtifacts`` lists workflow artifact names whose revert-proof
+    JSON receipts the reviewer may ingest as weak-test findings. Empty means
+    no ingest and no extra API call (C-D2).
+
     Both attribute to changed functions, which resolves Python only: a report
     for a diff with no Python change records ``changed_function_language_unsupported``.
 
@@ -168,6 +172,7 @@ class CiEvidenceSettings(_OptionalFeatureModel):
     sarif_artifacts: list[str] = Field(default_factory=list, alias="sarifArtifacts")
     coverage_artifacts: list[str] = Field(default_factory=list, alias="coverageArtifacts")
     mutation_artifacts: list[str] = Field(default_factory=list, alias="mutationArtifacts")
+    revert_proof_artifacts: list[str] = Field(default_factory=list, alias="revertProofArtifacts")
     red_green: RedGreenReceiptSettings | None = Field(default=None, alias="redGreen")
 
 
@@ -237,6 +242,12 @@ class MutationSettings(_OptionalFeatureModel):
     timeout_seconds: int = Field(default=300, alias="timeoutSeconds", gt=0)
     max_mutants: int = Field(default=50, alias="maxMutants", ge=1)
     path_allowlist: list[str] = Field(default_factory=list, alias="pathAllowlist")
+
+
+class RevertProofSettings(_OptionalFeatureModel):
+    """Revert-proof weak-test evidence. Ships in ``shadow`` so rows never reach ``has_blockers`` (C-D5)."""
+
+    mode: GateMode = "shadow"
 
 
 class GatesSettings(BaseModel):
@@ -589,6 +600,44 @@ class ReviewBudgetSettings(BaseModel):
     window_size: int = Field(default=20, alias="windowSize", ge=1)
 
 
+class MergeAttentionSettings(_OptionalFeatureModel):
+    """Merge-attention grade display (#1609). Never affects gating."""
+
+    enabled: bool = Field(
+        default=True,
+        description=(
+            "Compute and show the merge-attention grade on the review summary and run "
+            "record. Does not change approval, checks, or exit codes."
+        ),
+    )
+    include_in_packet: bool = Field(
+        default=True,
+        alias="includeInPacket",
+        description="Persist the grade on the merge evidence packet.",
+    )
+    display_in_summary: bool = Field(
+        default=True,
+        alias="displayInSummary",
+        description="Append the grade block to the published review summary.",
+    )
+    user_facing_globs: list[str] = Field(
+        default_factory=list,
+        alias="userFacingGlobs",
+        description=(
+            "Extra path globs treated as user-facing for end-to-end proof (#1611). "
+            "Merged with built-in defaults for UI, CLI, and public API paths."
+        ),
+    )
+    perf_sensitive_globs: list[str] = Field(
+        default_factory=list,
+        alias="perfSensitiveGlobs",
+        description=(
+            "Extra globs for performance-sensitive changes requiring benchmark or "
+            "profiling proof. Merged with built-in perf defaults."
+        ),
+    )
+
+
 class ReviewSettings(BaseModel):
     """Review-depth knobs that are separate from analyzer placement (RC3, D2)."""
 
@@ -700,6 +749,10 @@ class ReviewSettings(BaseModel):
         ),
     )
     budget: ReviewBudgetSettings = Field(default_factory=ReviewBudgetSettings)
+    merge_attention: MergeAttentionSettings = Field(
+        default_factory=MergeAttentionSettings,
+        alias="mergeAttention",
+    )
 
 
 # Evidence keys a repository may declare a proof for under ``policy.evidence``.
@@ -1253,7 +1306,7 @@ class RepoSettings(BaseModel):
     schema_version: str = Field(default=CONFIG_SCHEMA_VERSION, alias="schemaVersion")
     # HA3 / D11 — explicit harness selection. When unset, ``utils/agent_resolve``
     # infers the runtime from the model slug (today's behaviour).
-    harness: Literal["opencode", "codex", "claude", "gemini", "cursor"] | None = None
+    harness: Literal["agents-sdk", "opencode", "codex", "claude", "gemini", "cursor"] | None = None
     # Slice 6 — fail an attempt that stops emitting stream events for this many
     # seconds. Distinct from the wall-clock attempt budget: a silent provider is
     # diagnosed as a stall (infra_error), not as a review that ran out of time.
@@ -1324,6 +1377,9 @@ class RepoSettings(BaseModel):
     ci_evidence: CiEvidenceSettings = Field(default_factory=CiEvidenceSettings, alias="ciEvidence")
     coverage: CoverageSettings = Field(default_factory=CoverageSettings)
     mutation: MutationSettings = Field(default_factory=MutationSettings)
+    revert_proof: RevertProofSettings = Field(
+        default_factory=RevertProofSettings, alias="revertProof"
+    )
     analyzers: AnalyzersSettings = Field(default_factory=AnalyzersSettings)
     review: ReviewSettings = Field(default_factory=ReviewSettings)
     agents: dict[str, AgentBindingOverride] = Field(default_factory=dict)

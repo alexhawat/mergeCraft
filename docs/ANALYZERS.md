@@ -249,7 +249,9 @@ blocks on a full pipe. The limit is enforced **while the output is read** and
 counts bytes: a stream of multi-byte text can be cut below 32 Mi characters.
 The retained head is then cut on a redaction-safe boundary, redacted, and capped
 for display; an over-cap stream's outcome carries an "exceeded … per stream"
-notice.
+notice. A stream that carries bytes which are not valid UTF-8 is drained to
+end-of-stream anyway and reports a separate invalid-UTF-8 notice, never the
+over-cap one.
 
 ## Overrides
 

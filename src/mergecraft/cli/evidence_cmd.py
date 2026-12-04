@@ -59,6 +59,7 @@ def show_cmd(
     repo_root: Path = typer.Option(
         Path("."),
         "--repo-root",
+        "--cwd",
         help="Repository root that may own .mergecraft/evidence (output-only).",
     ),
 ) -> None:
@@ -82,6 +83,7 @@ def verify_cmd(
     repo_root: Path = typer.Option(
         Path("."),
         "--repo-root",
+        "--cwd",
         help="Repository root that may own .mergecraft/evidence (output-only).",
     ),
 ) -> None:

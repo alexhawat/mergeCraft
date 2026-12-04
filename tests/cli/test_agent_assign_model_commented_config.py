@@ -23,8 +23,8 @@ _DUMB_ENV = {"TERM": "dumb", "NO_COLOR": "1"}
 _UNREGISTERED = "opencode-go/deepseek-v4.1-flash"
 
 
-def _invoke(*argv: str) -> object:
-    return runner.invoke(app, list(argv), env=_DUMB_ENV)
+def _invoke(*argv: str, stdin: str | None = None) -> object:
+    return runner.invoke(app, list(argv), env=_DUMB_ENV, input=stdin)
 
 
 def _quickstart_repo(tmp_path: Path, monkeypatch: MonkeyPatch) -> Path:
@@ -35,7 +35,9 @@ def _quickstart_repo(tmp_path: Path, monkeypatch: MonkeyPatch) -> Path:
     assert init.exit_code == CLI_SUCCESS_EXIT_CODE, init.stdout + init.stderr
     _patch_api_key_validator(monkeypatch)
     stub_mergecraft_env(monkeypatch, tmp_path)
-    auth = _invoke("provider", "auth", "opencode-go", "--api-key", "test-opencode-go-key")
+    auth = _invoke(
+        "provider", "auth", "opencode-go", "--api-key-stdin", stdin="test-opencode-go-key\n"
+    )
     assert auth.exit_code == CLI_SUCCESS_EXIT_CODE, auth.stdout + auth.stderr
     config_path = tmp_path / ".mergecraft" / "config.yaml"
     # The premise of these tests: init writes a config that carries comments.

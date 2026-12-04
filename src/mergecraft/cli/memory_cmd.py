@@ -60,6 +60,7 @@ def list_cmd(
     repo: Path = typer.Option(
         Path("."),
         "--repo",
+        "--cwd",
         "-r",
         help="Repository whose memory should be listed.",
         exists=True,
@@ -85,6 +86,7 @@ def validate_cmd(
     repo: Path = typer.Option(
         Path("."),
         "--repo",
+        "--cwd",
         "-r",
         help="Repository whose memory store should be validated.",
         exists=True,
@@ -108,6 +110,7 @@ def show_cmd(
     repo: Path = typer.Option(
         Path("."),
         "--repo",
+        "--cwd",
         "-r",
         help="Repository whose memory should be shown.",
         exists=True,
@@ -133,6 +136,7 @@ def forget_cmd(
     repo: Path = typer.Option(
         Path("."),
         "--repo",
+        "--cwd",
         "-r",
         help="Repository whose memory entry should be removed.",
         exists=True,
@@ -167,6 +171,7 @@ def feedback_cmd(
     repo: Path = typer.Option(
         Path("."),
         "--repo",
+        "--cwd",
         help="Repository whose feedback ledger should be updated.",
         exists=True,
         file_okay=False,
@@ -203,6 +208,7 @@ def export_cmd(
     repo: Path = typer.Option(
         Path("."),
         "--repo",
+        "--cwd",
         "-r",
         help="Repository whose memory bundle should be exported.",
         exists=True,
@@ -225,6 +231,7 @@ def import_cmd(
     repo: Path = typer.Option(
         Path("."),
         "--repo",
+        "--cwd",
         "-r",
         help="Repository that should receive the bundle.",
         exists=True,

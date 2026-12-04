@@ -85,6 +85,7 @@ def explain_cmd(
     repo_root: Path = typer.Option(
         Path("."),
         "--repo-root",
+        "--cwd",
         help="Repository root that owns .mergecraft/linked-repos.yaml (output-only).",
     ),
     producer: str | None = typer.Option(
