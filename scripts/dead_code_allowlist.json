@@ -517,7 +517,6 @@
     "symbols": [
       "src/mergecraft/analyzers/__init__.py:function:__getattr__",
       "src/mergecraft/config/__init__.py:function:__getattr__",
-      "src/mergecraft/mcp/__init__.py:function:__getattr__",
       "src/mergecraft/utils/__init__.py:function:__getattr__"
     ]
   },

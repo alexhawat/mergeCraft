@@ -46,6 +46,7 @@ event  ->  setup  ->  trust tier  ->  analyzers  ->  triage / skip gates
 | `mcp/`, `capabilities/` | The review-only tool surface shared by the public stdio MCP server and the reviewer's in-run MCP tools ([MCP](mcp.md)). The legacy publication tool is defined in `mcp/review.py`. |
 | `verify/`, `browser/` | Behaviour verification ([verify-behavior](verify-behavior.md)). |
 | `cli/` | The Typer command tree; the generated reference is [cli](cli.md), and exit codes are in [EXIT-CODES](EXIT-CODES.md). |
+| `friend/` | The local pipeline editor server (`mergecraft friend`): a loopback FastAPI app behind one request guard, one JSON router per feature, and the browser files it serves ([friend](friend.md)). |
 
 ## Repeated API reads within a run
 

@@ -57,6 +57,24 @@ Anything that does not satisfy every condition of a shape keeps the entropy
 rule, so a credential pasted into a path segment, an image tag or a version's
 build part is still redacted.
 
+## Local editor (`mergecraft friend`)
+
+`mergecraft friend` is a local, single-user page. The controls below hold for
+every request; the test column names the test that fails if a control stops
+holding.
+
+| Threat | Control | Where | Test |
+|--------|---------|-------|------|
+| Another machine reaches the server | Bind address is the literal `127.0.0.1`; there is no `--host` | `mergecraft.cli.friend_cmd:run` | `tests/cli/test_friend_cmd.py::test_binds_loopback_only`, `::test_friend_help_has_no_host_option` |
+| A web page the user visits calls the API | `/api/` requires the per-start bearer token, compared with `secrets.compare_digest`; an `Origin` that is not the server's own is refused; no `Access-Control-*` header is ever sent | `mergecraft.friend.guard:FriendGuard` | `tests/friend/test_guard.py::test_api_without_token_is_401`, `::test_foreign_origin_is_refused`, `::test_preflight_gets_no_cors_headers` |
+| DNS rebinding | `Host` must be `127.0.0.1:<port>` or `localhost:<port>` | `mergecraft.friend.guard:FriendGuard` | `tests/friend/test_guard.py::test_foreign_host_is_refused`, `::test_wrong_port_in_host_is_refused` |
+| Another local user reads the token | The token is made with `secrets.token_urlsafe(32)`, lives in memory, and is printed once to the starting terminal; it is not in a file, an environment variable or the process arguments | `mergecraft.cli.friend_cmd:run` | `tests/cli/test_friend_cmd.py::test_token_is_not_in_environment_or_argv` |
+| A repository's text runs script in the page | `textContent` only; a `default-src 'self'` policy; no inline script or style; no external URL | `mergecraft.friend.server`, `mergecraft/friend/static/` | `tests/friend/test_static_page.py::test_no_html_injection_sinks`, `::test_no_inline_script_or_style`, `::test_index_references_only_relative_urls` |
+| Request bodies are logged or oversized | A JSON-only body of at most 1 MiB; `access_log=False`; the guard never logs a body | `mergecraft.friend.guard:FriendGuard`, `mergecraft.cli.friend_cmd:run` | `tests/friend/test_guard.py::test_body_must_be_json`, `::test_body_over_limit_is_413` |
+| The page is tricked into writing an arbitrary path | Workspaces are ids the server issued, resolved to a root the server chose; a request path or file key is ignored | `mergecraft.friend.workspaces:local_workspace`, `mergecraft.friend.document:save` | `tests/friend/test_pipeline_routes.py::test_config_path_cannot_be_chosen_by_the_caller` |
+| A stale page overwrites a newer edit | The save re-reads both files and compares their SHA-256 with the hashes the page was given; a mismatch is `409` and nothing is written | `mergecraft.friend.document:save` | `tests/friend/test_pipeline_routes.py::test_put_with_stale_hash_is_409_and_writes_nothing` |
+| A commented configuration is rewritten | The save goes through `save_config_dict`, which keeps comments outside the changed top-level keys and refuses to rewrite `trust` in a commented file; the preview runs the same writer on a copy | `mergecraft.friend.document:preview`, `mergecraft.friend.document:save` | `tests/friend/test_document_check.py::test_trust_change_on_commented_file_is_an_error`, `tests/friend/test_pipeline_routes.py::test_put_changes_one_key_and_keeps_every_other_line` |
+
 ## Network egress
 
 mergeCraft does not filter outbound traffic from the review agent: the agent
