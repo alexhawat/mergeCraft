@@ -20,6 +20,7 @@ from mergecraft.friend.document import (
     save,
     view,
 )
+from mergecraft.friend.operations import BadOperation, OperationRefused, apply
 
 if TYPE_CHECKING:
     from mergecraft.friend.state import FriendState
@@ -42,6 +43,12 @@ class PreviewRequest(DocumentRequest):
     """A document plus the (not yet available) workflow-wiring request."""
 
     wire_workflow: bool = Field(default=False, alias="wireWorkflow")
+
+
+class EditRequest(DocumentRequest):
+    """A document and one roster operation to apply to it."""
+
+    op: dict[str, Any]
 
 
 class SaveRequest(PreviewRequest):
@@ -109,6 +116,25 @@ def preview_pipeline(request: Request, workspace_id: str, body: PreviewRequest) 
     return preview(workspace, body.document)
 
 
+@router.post("/workspaces/{workspace_id}/pipeline/edit")
+def edit_pipeline(request: Request, workspace_id: str, body: EditRequest) -> Any:
+    """Apply one roster operation and return the document, view and issues."""
+    workspace = _workspace(request, workspace_id)
+    if workspace is None:
+        return _error(404, "unknown-workspace", "unknown workspace")
+    try:
+        document = apply(workspace, body.document, body.op)
+    except BadOperation as exc:
+        return _error(400, "bad-op", str(exc))
+    except OperationRefused as exc:
+        return _error(422, "op-refused", str(exc))
+    return {
+        "document": document,
+        "view": view(workspace, document),
+        "issues": check(workspace, document),
+    }
+
+
 @router.put("/workspaces/{workspace_id}/pipeline")
 def save_pipeline(request: Request, workspace_id: str, body: SaveRequest) -> Any:
     """Write the document when the hashes match and the checks pass."""
@@ -138,4 +164,11 @@ def save_pipeline(request: Request, workspace_id: str, body: SaveRequest) -> Any
     return {"hashes": hashes}
 
 
-__all__ = ["check_pipeline", "get_pipeline", "preview_pipeline", "router", "save_pipeline"]
+__all__ = [
+    "check_pipeline",
+    "edit_pipeline",
+    "get_pipeline",
+    "preview_pipeline",
+    "router",
+    "save_pipeline",
+]

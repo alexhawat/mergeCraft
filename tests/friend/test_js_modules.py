@@ -10,11 +10,10 @@ REPO = Path(__file__).resolve().parents[2]
 JS_TESTS = REPO / "tests" / "friend" / "js"
 
 
-def test_token_module_under_node() -> None:
+def _run(*names: str) -> None:
     node = shutil.which("node")
     assert node is not None, "node 20 or newer is required to test the browser modules"
-    files = sorted(str(path) for path in JS_TESTS.glob("*.test.js"))
-    assert files, "no JavaScript test files found"
+    files = [str(JS_TESTS / name) for name in names]
     result = subprocess.run(
         [node, "--test", *files],
         cwd=REPO,
@@ -23,3 +22,19 @@ def test_token_module_under_node() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_friend_modules_under_node() -> None:
+    _run("app.test.js", "pipeline.test.js", "pipeline-reload.test.js", "token.test.js")
+
+
+def test_store_module_under_node() -> None:
+    _run("store.test.js")
+
+
+def test_graph_module_under_node() -> None:
+    _run("graph.test.js")
+
+
+def test_diff_module_under_node() -> None:
+    _run("diff.test.js")
