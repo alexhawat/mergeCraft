@@ -86,8 +86,8 @@ def test_pull_request_makes_one_branch_one_commit_one_pr(
 
     commit = repo.commits[commit_sha]
     assert [parent["sha"] for parent in commit["parents"]] == [base]
-    base_tree = repo.trees[repo.commits[base]["tree"]]
-    new_tree = repo.trees[commit["tree"]]
+    base_tree = repo.trees[repo.commits[base]["tree"]["sha"]]
+    new_tree = repo.trees[commit["tree"]["sha"]]
     changed = {
         path
         for path, entry in new_tree.items()
@@ -387,7 +387,7 @@ def test_scaffolded_repository_saves_both_files_in_one_commit(
     assert response.status_code == 200, response.text
     repo = github.repo("alex/fresh")
     _branch, commit_sha = next(iter(repo.branch_refs("mergecraft/friend-").items()))
-    tree = repo.trees[repo.commits[commit_sha]["tree"]]
+    tree = repo.trees[repo.commits[commit_sha]["tree"]["sha"]]
     assert set(tree) == {CONFIG_PATH, WORKFLOW_PATH}
     assert len(repo.pulls) == 1
 

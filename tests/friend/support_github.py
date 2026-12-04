@@ -104,12 +104,12 @@ class FakeRepo:
 
     def files_at(self, commit_sha: str) -> dict[str, str]:
         """Return ``path -> text`` for the tree of *commit_sha*."""
-        tree = self.trees[self.commits[commit_sha]["tree"]]
+        tree = self.trees[self.commits[commit_sha]["tree"]["sha"]]
         return {path: self.blobs[entry["sha"]] for path, entry in tree.items()}
 
     def file_sha_at(self, commit_sha: str, path: str) -> str | None:
         """Return the blob SHA of *path* in *commit_sha*'s tree, or ``None``."""
-        tree = self.trees[self.commits[commit_sha]["tree"]]
+        tree = self.trees[self.commits[commit_sha]["tree"]["sha"]]
         entry = tree.get(path)
         return None if entry is None else str(entry["sha"])
 
@@ -369,7 +369,7 @@ class FakeGitHub:
             sha = _digest("commit", tree, parent, message)
             repo.commits[sha] = {
                 "sha": sha,
-                "tree": tree,
+                "tree": {"sha": tree},
                 "parents": [{"sha": parent}],
                 "message": message,
                 "html_url": f"{API_ROOT}/repos/{repo.full_name}/commits/{sha}",
@@ -415,7 +415,7 @@ class FakeGitHub:
         sha = _digest("commit", tree, parent or "", message)
         repo.commits[sha] = {
             "sha": sha,
-            "tree": tree,
+            "tree": {"sha": tree},
             "parents": [{"sha": item} for item in parents],
             "message": message,
             "html_url": f"{API_ROOT}/repos/{repo.full_name}/commits/{sha}",

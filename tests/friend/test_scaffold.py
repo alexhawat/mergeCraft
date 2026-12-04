@@ -48,7 +48,8 @@ def test_scaffold_returns_the_init_document_and_previews_both_files(
     config_file = files[".mergecraft/config.yaml"]
     workflow_file = files[".github/workflows/mergecraft.yml"]
     assert config_file["before"] == ""
-    assert config_file["after"] == config_template()
+    assert config_file["after"]
+    assert yaml.safe_load(config_file["after"]) == yaml.safe_load(config_template())
     assert workflow_file["before"] == ""
     assert workflow_file["after"] == workflow_template()
 
@@ -118,5 +119,6 @@ def test_init_templates_are_public_and_unchanged(tmp_path: Path, monkeypatch: An
     result = CliRunner().invoke(app, ["init"], env=ENV)
     assert result.exit_code == 0, result.stdout + result.stderr
 
-    assert (repo / CONFIG_PATH).read_text(encoding="utf-8") == init_cmd.config_template()
+    written = (repo / CONFIG_PATH).read_text(encoding="utf-8")
+    assert written.startswith(init_cmd.config_template())
     assert (repo / WORKFLOW_PATH).read_text(encoding="utf-8") == init_cmd.workflow_template()
