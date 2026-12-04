@@ -80,9 +80,8 @@ def test_gates_summary_follows_fast_path() -> None:
 
 @pytest.mark.xfail(reason="green after W2", strict=True)
 def test_analyzers_summary_counts() -> None:
-    from mergecraft.friend.stages import analyzers_summary
-
     from mergecraft.analyzers.registry import load_catalog
+    from mergecraft.friend.stages import analyzers_summary
 
     total = len(load_catalog())
     disabled = analyzers_summary({"analyzers": {"enabled": False}})
@@ -118,7 +117,7 @@ def test_summaries_are_at_most_28_characters() -> None:
 
     values = summaries(
         {
-            "trust": {"agentSandbox": "danger-full-access", "selfReview": "analyzers"},
+            "trust": {"agentSandbox": "merged-only", "selfReview": "analyzers"},
             "review": {"fastPath": {"enabled": True}},
             "analyzers": {"enabled": True},
             "gates": {"terminal_verdict": "shadow"},
