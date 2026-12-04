@@ -30,7 +30,9 @@ def test_serves_session_on_loopback(friend_repo: Path, auth: dict[str, str]) -> 
     workspace = local_workspace(friend_repo)
     assert workspace is not None
     port = _free_port()
-    state = FriendState(token=TOKEN, port=port, workspaces=(workspace,))
+    from tests.friend.support_github import UnavailableGitHub
+
+    state = FriendState(token=TOKEN, port=port, workspaces=(workspace,), github=UnavailableGitHub())
     config = uvicorn.Config(
         create_friend_app(state),
         host="127.0.0.1",

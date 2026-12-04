@@ -71,3 +71,14 @@ test("the reload button re-renders in place instead of navigating", async () => 
   assert.match(text, /reviewer/);
   assert.match(text, /p0 anthropic\/claude-sonnet/);
 });
+
+
+test("the pipeline page remembers the hashes it loaded", async () => {
+  const page = await import(
+    "../../../src/mergecraft/friend/static/pages/pipeline.js"
+  );
+  page.rememberHashes("local", { config: "captured", workflow: "captured" });
+  assert.deepEqual(page.hashesFor("local"), { config: "captured", workflow: "captured" });
+  page.forgetStore("local");
+  assert.equal(page.hashesFor("local"), null);
+});

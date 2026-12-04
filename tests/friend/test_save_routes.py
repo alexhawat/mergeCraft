@@ -523,3 +523,38 @@ def test_a_second_clone_save_of_the_same_document_succeeds(
         hashes=first.json()["hashes"],
     )
     assert second.status_code == 200, second.text
+
+
+def test_unchanged_document_is_refused_before_it_writes(
+    client_with_github: Any, github: Any, auth: dict[str, str]
+) -> None:
+    github.pipeline_repo("alex/sample")
+    workspace = _open(client_with_github, auth)
+    document = _document(client_with_github, auth, workspace["id"])["document"]
+    repo = github.repo("alex/sample")
+    commits_before = repo.commits_on()
+    refs_before = dict(repo.refs)
+    response = _save(client_with_github, auth, workspace["id"], document, "commit")
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "no-changes"
+    assert repo.commits_on() == commits_before
+    assert repo.refs == refs_before
+    assert repo.pulls == []
+
+
+def test_a_commit_save_updates_the_workspace_document(
+    client_with_github: Any, github: Any, auth: dict[str, str]
+) -> None:
+    github.pipeline_repo("alex/sample")
+    workspace = _open(client_with_github, auth)
+    document = _edited(_document(client_with_github, auth, workspace["id"])["document"])
+    assert _save(client_with_github, auth, workspace["id"], document, "commit").status_code == 200
+    refreshed = _document(client_with_github, auth, workspace["id"])["document"]
+    assert refreshed["agents"]["reviewer"]["timeoutS"] == 700
+    preview = client_with_github.post(
+        f"/api/workspaces/{workspace['id']}/pipeline/preview",
+        headers=auth,
+        json={"document": refreshed},
+    ).json()
+    files = {entry["path"]: entry for entry in preview["files"]}
+    assert all(entry["before"] == entry["after"] for entry in files.values())

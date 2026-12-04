@@ -18,6 +18,7 @@ ROW_KEYS = {
     "hasConfig",
     "hasWorkflow",
     "clone",
+    "writable",
 }
 
 
@@ -37,6 +38,7 @@ def test_list_shape_and_paging(client_with_github: Any, github: Any, auth: dict[
     assert row["defaultBranch"] == "main"
     assert row["hasConfig"] is None
     assert row["hasWorkflow"] is None
+    assert row["writable"] is True
 
     second = client_with_github.get("/api/repos?page=2", headers=auth).json()
     assert [row["repo"] for row in second["repos"]] == ["alex/repo-50"]
@@ -156,3 +158,12 @@ def test_unknown_repository_is_404(
 ) -> None:
     github.pipeline_repo("alex/sample")
     assert client_with_github.post("/api/repos/alex/missing/open", headers=auth).status_code == 404
+
+
+def test_a_read_only_repository_row_is_not_writable(
+    client_with_github: Any, github: Any, auth: dict[str, str]
+) -> None:
+    github.pipeline_repo("alex/readonly", can_push=False)
+    rows = client_with_github.get("/api/repos?page=1", headers=auth).json()["repos"]
+    row = next(item for item in rows if item["repo"] == "alex/readonly")
+    assert row["writable"] is False

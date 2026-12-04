@@ -114,3 +114,13 @@ test("openPath builds the request that refreshes a repository", () => {
   assert.equal(repos.openPath({ repo: null }), null);
   assert.equal(repos.openPath({ repo: "alex/sample/extra" }), null);
 });
+
+
+test("chooseHashes keeps the hashes the editor captured", () => {
+  assert.deepEqual(
+    repos.chooseHashes({ config: "captured" }, { config: "re-read" }),
+    { config: "captured" },
+  );
+  assert.deepEqual(repos.chooseHashes(null, { config: "re-read" }), { config: "re-read" });
+  assert.deepEqual(repos.chooseHashes({}, { config: "re-read" }), { config: "re-read" });
+});
