@@ -47,9 +47,13 @@ def _save(
     hashes: dict[str, str] | None = None,
     **extra: Any,
 ) -> Any:
+    if hashes is None:
+        hashes = client.get(f"/api/workspaces/{workspace_id}/pipeline", headers=auth).json()[
+            "hashes"
+        ]
     body = {
         "document": document,
-        "hashes": hashes if hashes is not None else {"config": "", "workflow": ""},
+        "hashes": hashes,
         "wireWorkflow": False,
         "target": target,
         **extra,
