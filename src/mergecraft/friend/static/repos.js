@@ -94,13 +94,14 @@ export function chooseHashes(captured, fresh) {
   return fresh || {};
 }
 
-/** Return the request path that refreshes a repository, or `null`. */
-export function openPath(workspace) {
+/** Return the request path that opens (or refreshes) a repository, or `null`. */
+export function openPath(workspace, refresh = false) {
   const parts = repoParts(workspace && workspace.repo);
   if (!parts) {
     return null;
   }
-  return `/api/repos/${encodeURIComponent(parts.owner)}/${encodeURIComponent(parts.name)}/open`;
+  const path = `/api/repos/${encodeURIComponent(parts.owner)}/${encodeURIComponent(parts.name)}/open`;
+  return refresh ? `${path}?refresh=1` : path;
 }
 
 /** Return the repository owner and name for a `"owner/name"` slug. */

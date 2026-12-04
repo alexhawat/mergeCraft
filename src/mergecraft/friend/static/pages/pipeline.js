@@ -20,6 +20,14 @@ export function storeFor(workspaceId) {
   return stores.get(workspaceId) || null;
 }
 
+/** Start *workspaceId* with a document that is not on disk yet (scaffolding). */
+export function seedStore(workspaceId, document) {
+  const store = createStore({});
+  store.push(document || {});
+  stores.set(workspaceId, store);
+  hashes.delete(workspaceId);
+}
+
 /** Remember the file hashes the editor loaded for *workspaceId*. */
 export function rememberHashes(workspaceId, value) {
   hashes.set(workspaceId, value || {});

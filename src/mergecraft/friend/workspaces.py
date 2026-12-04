@@ -85,7 +85,9 @@ def local_workspace(root: Path) -> Workspace | None:
     )
 
 
-def open_remote_workspace(state: FriendState, owner: str, name: str) -> Workspace:
+def open_remote_workspace(
+    state: FriendState, owner: str, name: str, *, refresh: bool = False
+) -> Workspace:
     """Fetch both pipeline files into a temporary directory and return it."""
     client = state.github
     status, repository = client.api("GET", repo_path(owner, name))
@@ -112,6 +114,8 @@ def open_remote_workspace(state: FriendState, owner: str, name: str) -> Workspac
     )
 
     existing = _remote_for(state, owner, name)
+    if existing is not None and refresh:
+        existing.overlay.clear()
     if existing is not None and not existing.overlay:
         workspace = _write_remote(
             owner,

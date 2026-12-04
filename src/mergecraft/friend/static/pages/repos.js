@@ -5,6 +5,7 @@
  * that comes from GitHub is written with `textContent`.
  */
 
+import { seedStore } from "./pipeline.js";
 import { actionFor, filterRepos, repoParts } from "../repos.js";
 
 function element(tag, className, text) {
@@ -188,10 +189,11 @@ export async function render({ api, session }) {
         { method: "POST" },
       );
       if (action === "add") {
-        await api(`/api/workspaces/${workspace.id}/scaffold`, {
+        const scaffolded = await api(`/api/workspaces/${workspace.id}/scaffold`, {
           method: "POST",
           body: { template: "default" },
         });
+        seedStore(workspace.id, scaffolded.document || {});
       }
       window.location.hash = `#/pipeline/${workspace.id}`;
     } catch (failure) {

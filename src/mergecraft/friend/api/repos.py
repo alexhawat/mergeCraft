@@ -169,7 +169,7 @@ def _shape(config_text: str | None) -> str:
 
 
 @router.post("/repos/{owner}/{name}/open")
-def open_repo(request: Request, owner: str, name: str) -> Any:
+def open_repo(request: Request, owner: str, name: str, refresh: bool = False) -> Any:
     """Fetch both files into a server-owned temporary directory."""
     state = _state(request)
     if not state.github.available():
@@ -179,7 +179,7 @@ def open_repo(request: Request, owner: str, name: str) -> Any:
     except ValueError as exc:
         return _error(400, "invalid-repo", str(exc))
     try:
-        workspace = open_remote_workspace(state, owner, name)
+        workspace = open_remote_workspace(state, owner, name, refresh=refresh)
     except UnknownRepository as exc:
         return _error(404, "unknown-repository", str(exc))
     except FileTooLarge as exc:

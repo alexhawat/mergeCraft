@@ -112,6 +112,8 @@ def _github_probe(workspace: Workspace, state: FriendState) -> tuple[bool, str |
         return False, "GitHub is not connected. Run `gh auth login`."
     if workspace.repo is None:
         return False, "this workspace has no GitHub repository"
+    if workspace.default_branch is None:
+        return False, "save to this workspace's local clone instead"
     owner, name = _split(workspace)
     status, repository = state.github.api("GET", repo_path(owner, name))
     if status == 200 and isinstance(repository, dict):
@@ -286,6 +288,27 @@ def _resolve_branch(
     raise TargetError(502, "branch-name-exhausted", "every branch name for this change is taken")
 
 
+def _open_pull(
+    workspace: Workspace, state: FriendState, owner: str, branch: str
+) -> dict[str, Any] | None:
+    """Return the open pull request for *branch*, or ``None``."""
+    owner_and_name = _split(workspace)
+    status, pulls = state.github.api(
+        "GET",
+        repo_path(
+            owner_and_name[0],
+            owner_and_name[1],
+            f"pulls?head={owner}:{branch}&state=open",
+        ),
+    )
+    if status != 200 or not isinstance(pulls, list):
+        return None
+    for pull in pulls:
+        if isinstance(pull, dict) and pull.get("html_url"):
+            return pull
+    return None
+
+
 def save_pull_request(
     workspace: Workspace,
     state: FriendState,
@@ -303,22 +326,24 @@ def save_pull_request(
     tree_sha = _git_data(workspace, state, files, base_commit=new_head)
     branch = _resolve_branch(workspace, state, files, tree_sha, new_head)
     owner, name = _split(workspace)
-    status, pull = state.github.api(
-        "POST",
-        repo_path(owner, name, "pulls"),
-        body={
-            "title": options.title or PULL_REQUEST_TITLE,
-            "head": branch,
-            "base": workspace.default_branch or "main",
-            "body": _pr_body(files),
-        },
-    )
-    if status not in {200, 201} or not isinstance(pull, dict):
-        raise TargetError(
-            502,
-            "pull-request-failed",
-            f"branch {branch} was created but the pull request failed: {_message(pull)}",
+    pull = _open_pull(workspace, state, owner, branch)
+    if pull is None:
+        status, pull = state.github.api(
+            "POST",
+            repo_path(owner, name, "pulls"),
+            body={
+                "title": options.title or PULL_REQUEST_TITLE,
+                "head": branch,
+                "base": workspace.default_branch or "main",
+                "body": _pr_body(files),
+            },
         )
+        if status not in {200, 201} or not isinstance(pull, dict):
+            raise TargetError(
+                502,
+                "pull-request-failed",
+                f"branch {branch} was created but the pull request failed: {_message(pull)}",
+            )
     _refresh_remote(workspace, state, files)
     return SaveOutcome(
         target="pull-request",

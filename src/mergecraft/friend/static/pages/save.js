@@ -181,7 +181,7 @@ export async function render({ api, session, workspaceId, reload }) {
       const reloadRemote = element("button", null, "Reload from GitHub");
       reloadRemote.type = "button";
       reloadRemote.addEventListener("click", async () => {
-        const path = openPath(workspace);
+        const path = openPath(workspace, true);
         if (path) {
           try {
             await api(path, { method: "POST" });
