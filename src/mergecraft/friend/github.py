@@ -44,8 +44,12 @@ class GitHubClient(Protocol):
     def available(self) -> bool:
         """Return whether ``gh`` is installed and signed in."""
 
+        ...
+
     def login(self) -> str | None:
         """Return the signed-in account name, or ``None``."""
+
+        ...
 
     def api(
         self,
@@ -56,6 +60,8 @@ class GitHubClient(Protocol):
         body: dict[str, Any] | None = None,
     ) -> tuple[int, Any]:
         """Make one REST call and return ``(status, payload)``."""
+
+        ...
 
 
 class GhCliClient:
