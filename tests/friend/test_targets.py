@@ -5,11 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from tests.friend.conftest import add_clone, git_repo_with_origin
-
-pytestmark = pytest.mark.xfail(reason="green after W3", strict=True)
 
 
 def _open(client: Any, auth: dict[str, str], full_name: str = "alex/sample") -> str:

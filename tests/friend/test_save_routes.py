@@ -5,15 +5,16 @@ from __future__ import annotations
 import copy
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import pytest
 import yaml
 
 from tests.friend.conftest import add_clone, git_repo_with_origin
-from tests.friend.support_github import CONFIG_PATH, CONFIG_TEXT, WORKFLOW_PATH, WORKFLOW_TEXT
 
-pytestmark = pytest.mark.xfail(reason="green after W3", strict=True)
+if TYPE_CHECKING:
+    import pytest
+
+from tests.friend.support_github import CONFIG_PATH, CONFIG_TEXT, WORKFLOW_PATH, WORKFLOW_TEXT
 
 TITLE = "chore(mergecraft): update review pipeline"
 

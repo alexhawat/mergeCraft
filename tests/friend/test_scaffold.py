@@ -6,12 +6,9 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-import pytest
 import yaml
 
 from tests.friend.support_github import CONFIG_PATH, WORKFLOW_PATH
-
-pytestmark = pytest.mark.xfail(reason="green after W3", strict=True)
 
 ENV = {"COLUMNS": "200", "NO_COLOR": "1", "TERM": "dumb"}
 
