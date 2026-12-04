@@ -91,3 +91,26 @@ test("staleChoices keeps the local dialog behaviour", () => {
     choices: [],
   });
 });
+
+test("saveFailure explains an error that is not a stale answer", () => {
+  const advice = repos.saveFailure(
+    {
+      status: 502,
+      code: "pull-request-failed",
+      message: "branch mergecraft/friend-1 was created but the pull request failed: boom",
+    },
+    { kind: "remote" },
+  );
+  assert.match(advice.message, /pull request failed/);
+  assert.deepEqual(advice.choices, []);
+
+  const stale = repos.saveFailure({ status: 409, code: "stale" }, { kind: "remote" });
+  assert.equal(stale.message, "Reload from GitHub");
+  assert.deepEqual(stale.choices, ["reload-remote"]);
+});
+
+test("openPath builds the request that refreshes a repository", () => {
+  assert.equal(repos.openPath({ repo: "alex/sample" }), "/api/repos/alex/sample/open");
+  assert.equal(repos.openPath({ repo: null }), null);
+  assert.equal(repos.openPath({ repo: "alex/sample/extra" }), null);
+});

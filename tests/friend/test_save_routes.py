@@ -43,11 +43,13 @@ def _save(
     workspace_id: str,
     document: dict[str, Any],
     target: str,
+    *,
+    hashes: dict[str, str] | None = None,
     **extra: Any,
 ) -> Any:
     body = {
         "document": document,
-        "hashes": {"config": "", "workflow": ""},
+        "hashes": hashes if hashes is not None else {"config": "", "workflow": ""},
         "wireWorkflow": False,
         "target": target,
         **extra,
@@ -445,3 +447,75 @@ def test_clone_save_of_an_unscaffolded_repository_writes_both_files(
     ).json()
     files = {entry["path"]: entry for entry in preview["files"]}
     assert files[WORKFLOW_PATH]["before"] == files[WORKFLOW_PATH]["after"]
+
+
+def test_local_save_with_a_stale_hash_is_409_and_writes_nothing(
+    client: Any, auth: dict[str, str], friend_repo: Path
+) -> None:
+    (friend_repo / CONFIG_PATH).write_text(CONFIG_TEXT, encoding="utf-8")
+    pipelined = client.get("/api/workspaces/local/pipeline", headers=auth).json()
+    stale_hashes = dict(pipelined["hashes"])
+    (friend_repo / CONFIG_PATH).write_text(CONFIG_TEXT + "\n# changed on disk\n", encoding="utf-8")
+    before = (friend_repo / CONFIG_PATH).read_text(encoding="utf-8")
+    response = _save(
+        client,
+        auth,
+        "local",
+        yaml.safe_load(CONFIG_TEXT),
+        "clone",
+        hashes=stale_hashes,
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "stale"
+    assert (friend_repo / CONFIG_PATH).read_text(encoding="utf-8") == before
+
+
+def test_github_error_during_the_stale_check_is_502(
+    client_with_github: Any, github: Any, auth: dict[str, str]
+) -> None:
+    github.pipeline_repo("alex/sample")
+    workspace = _open(client_with_github, auth)
+    document = _edited(_document(client_with_github, auth, workspace["id"])["document"])
+    github.fail(
+        "GET",
+        "repos/alex/sample/contents/.mergecraft/config.yaml",
+        500,
+        {"message": "server error"},
+    )
+    response = _save(client_with_github, auth, workspace["id"], document, "pull-request")
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "github-error"
+
+
+def test_a_second_clone_save_of_the_same_document_succeeds(
+    client_with_github: Any,
+    state_with_github: Any,
+    github: Any,
+    auth: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    github.add_repo("alex/fresh", files={})
+    workspace = _open(client_with_github, auth, "alex/fresh")
+    document = client_with_github.post(
+        f"/api/workspaces/{workspace['id']}/scaffold",
+        headers=auth,
+        json={"template": "default"},
+    ).json()["document"]
+    clone = git_repo_with_origin(tmp_path / "clone", "git@github.com:alex/fresh.git")
+    from mergecraft.friend.workspaces import local_workspace
+
+    clone_workspace = local_workspace(clone)
+    assert clone_workspace is not None
+    add_clone(state_with_github, "alex/fresh", clone_workspace)
+
+    first = _save(client_with_github, auth, workspace["id"], document, "clone")
+    assert first.status_code == 200, first.text
+    second = _save(
+        client_with_github,
+        auth,
+        workspace["id"],
+        document,
+        "clone",
+        hashes=first.json()["hashes"],
+    )
+    assert second.status_code == 200, second.text

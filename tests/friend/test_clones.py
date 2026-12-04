@@ -69,6 +69,7 @@ def test_at_most_the_limit_is_examined(tmp_path: Path) -> None:
         ("ssh://git@github.com/alex/one.git", ("alex", "one")),
         ("git@gitlab.com:alex/one.git", None),
         ("https://example.com/alex/one.git", None),
+        ("https://github.com.example.net/alex/one.git", None),
         ("nonsense", None),
     ],
 )
