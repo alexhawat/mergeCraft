@@ -8,4 +8,16 @@ export const ROUTES = [
     title: "Pipeline",
     nav: true,
   },
+  {
+    path: "/repos",
+    module: "pages/repos.js",
+    title: "Repositories",
+    nav: true,
+  },
+  {
+    path: "/save/:workspace",
+    module: "pages/save.js",
+    title: "Review and save",
+    nav: false,
+  },
 ];

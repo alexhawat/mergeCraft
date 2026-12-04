@@ -540,3 +540,97 @@ button:hover {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   resize: vertical;
 }
+
+/* Repositories (S2) and review-and-save (S3). */
+.repo-controls {
+  display: flex;
+  gap: 16px;
+  align-items: end;
+  margin: 16px 0;
+}
+
+table.repos {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+table.repos th,
+table.repos td {
+  text-align: left;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+
+table.repos th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.repo-help,
+.save-layout {
+  display: grid;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+.repo-help {
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
+.repos-local {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.repos-local li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.save-layout {
+  grid-template-columns: minmax(0, 1fr) 320px;
+  align-items: start;
+}
+
+.save-targets {
+  display: grid;
+  gap: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 16px;
+}
+
+.save-targets fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.save-targets legend {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+label.target {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+  align-items: center;
+}
+
+label.target .muted {
+  grid-column: 2;
+}
+
+.save-result {
+  display: grid;
+  gap: 8px;
+}
