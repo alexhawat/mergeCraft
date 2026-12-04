@@ -15,7 +15,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
-from mergecraft.config.yaml_unique import safe_load_unique
+from mergecraft.config.yaml_unique import DuplicateKeyError, safe_load_unique
 from mergecraft.friend.guard import MAX_BODY_BYTES
 from mergecraft.friend.stages import get_stage, stage_schema
 
@@ -56,8 +56,8 @@ def render_yaml(body: RenderRequest) -> Any:
     """Render a value as block-style YAML text, keeping its key order."""
     try:
         text = yaml.safe_dump(body.value, sort_keys=False, default_flow_style=False)
-    except yaml.YAMLError as exc:
-        return _error(422, "yaml-render", str(exc))
+    except yaml.YAMLError:
+        return _error(422, "yaml-render", "the value could not be rendered as YAML")
     return {"text": text}
 
 
@@ -71,12 +71,14 @@ def parse_yaml(body: ParseRequest) -> Any:
     """
     try:
         value = safe_load_unique(body.text)
-    except (yaml.YAMLError, RecursionError) as exc:
-        return _error(422, "yaml-parse", str(exc) or "the document could not be parsed")
+    except DuplicateKeyError:
+        return _error(422, "yaml-parse", "a mapping repeats a key")
+    except (yaml.YAMLError, RecursionError):
+        return _error(422, "yaml-parse", "the document is not valid YAML")
     try:
         encoded = json.dumps(value, allow_nan=False)
-    except (TypeError, ValueError, RecursionError) as exc:
-        return _error(422, "yaml-parse", f"the value is not a JSON document: {exc}")
+    except (TypeError, ValueError, RecursionError):
+        return _error(422, "yaml-parse", "the value is not a JSON document")
     if len(encoded.encode("utf-8")) > MAX_BODY_BYTES:
         return _error(422, "yaml-parse", "the value is too large")
     return {"value": value}

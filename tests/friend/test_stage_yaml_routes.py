@@ -19,17 +19,25 @@ def test_render_of_a_list_of_mappings_is_block_yaml_that_parses_back(
     assert parsed.json()["value"] == value
 
 
-def test_parse_of_a_duplicate_key_is_422_with_the_loader_message(
-    client: Any, auth: dict[str, str]
-) -> None:
+def test_parse_of_a_duplicate_key_is_422(client: Any, auth: dict[str, str]) -> None:
     response = client.post(
         "/api/stages/parse", headers=auth, json={"text": "thresholds:\n  x: 1\n  x: 2\n"}
     )
     assert response.status_code == 422
     error = response.json()["error"]
     assert error["code"]
-    assert "duplicate key" in error["message"]
-    assert "x" in error["message"]
+    assert "duplicate" in error["message"].lower() or "repeats" in error["message"].lower()
+
+
+def test_parse_error_does_not_echo_the_document(client: Any, auth: dict[str, str]) -> None:
+    response = client.post(
+        "/api/stages/parse",
+        headers=auth,
+        json={"text": "password: hunter2\npassword: hunter3\n"},
+    )
+    assert response.status_code == 422
+    assert "hunter2" not in response.text
+    assert "hunter3" not in response.text
 
 
 def test_parse_of_a_document_with_a_yaml_tag_is_422(client: Any, auth: dict[str, str]) -> None:
