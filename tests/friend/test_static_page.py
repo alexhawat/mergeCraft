@@ -5,8 +5,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
-
 STATIC = Path(__file__).resolve().parents[2] / "src" / "mergecraft" / "friend" / "static"
 NEW_MODULES = ("store.js", "graph.js", "inspector.js", "diff.js", "extensions.js")
 STAGE_MODULES = ("doc.js", "forms.js", "stages.js")
@@ -240,21 +238,18 @@ def test_save_page_keeps_the_stale_behaviour_of_the_dialog() -> None:
 DRYRUN_MODULES = ("stream.js", "pages/dryrun.js")
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_routes_registry_lists_the_dry_run_page() -> None:
     routes = (STATIC / "routes.js").read_text(encoding="utf-8")
     assert "pages/dryrun.js" in routes
     assert "/dryrun" in routes
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_extensions_registers_the_dry_run_toolbar_entry() -> None:
     extensions = (STATIC / "extensions.js").read_text(encoding="utf-8")
     assert '"Dry-run"' in extensions
     assert "#/dryrun/" in extensions
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_dry_run_page_never_puts_the_token_in_a_url() -> None:
     page = STATIC / "pages" / "dryrun.js"
     assert page.is_file(), "pages/dryrun.js must exist"
@@ -263,7 +258,6 @@ def test_dry_run_page_never_puts_the_token_in_a_url() -> None:
     assert "token=" not in text
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_dry_run_modules_have_no_injection_sinks() -> None:
     missing = [name for name in DRYRUN_MODULES if not (STATIC / name).is_file()]
     assert missing == []
