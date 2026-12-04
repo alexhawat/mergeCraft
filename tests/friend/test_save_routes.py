@@ -411,3 +411,37 @@ def test_wire_workflow_still_refused(
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "feature-unavailable"
     assert [call for call in github.calls if call[0] != "GET"] == before
+
+
+def test_clone_save_of_an_unscaffolded_repository_writes_both_files(
+    client_with_github: Any,
+    state_with_github: Any,
+    github: Any,
+    auth: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    github.add_repo("alex/fresh", files={})
+    workspace = _open(client_with_github, auth, "alex/fresh")
+    document = client_with_github.post(
+        f"/api/workspaces/{workspace['id']}/scaffold",
+        headers=auth,
+        json={"template": "default"},
+    ).json()["document"]
+    clone = git_repo_with_origin(tmp_path / "clone", "git@github.com:alex/fresh.git")
+    from mergecraft.friend.workspaces import local_workspace
+
+    clone_workspace = local_workspace(clone)
+    assert clone_workspace is not None
+    add_clone(state_with_github, "alex/fresh", clone_workspace)
+
+    response = _save(client_with_github, auth, workspace["id"], document, "clone")
+    assert response.status_code == 200, response.text
+    assert (clone / CONFIG_PATH).is_file()
+    assert (clone / WORKFLOW_PATH).is_file()
+    preview = client_with_github.post(
+        f"/api/workspaces/{workspace['id']}/pipeline/preview",
+        headers=auth,
+        json={"document": document},
+    ).json()
+    files = {entry["path"]: entry for entry in preview["files"]}
+    assert files[WORKFLOW_PATH]["before"] == files[WORKFLOW_PATH]["after"]
