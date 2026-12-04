@@ -6,6 +6,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[2]
 JS_TESTS = REPO / "tests" / "friend" / "js"
 
@@ -32,6 +34,11 @@ def test_friend_modules_under_node() -> None:
         "token.test.js",
         "inspector.test.js",
     )
+
+
+@pytest.mark.xfail(reason="green after W4", strict=True)
+def test_repos_module_under_node() -> None:
+    _run("repos.test.js")
 
 
 def test_store_module_under_node() -> None:
