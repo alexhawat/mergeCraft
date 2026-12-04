@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   settings as a form built from the settings schema, checked and saved like roster edits. Trust
   stays read-only on a config file that has comments.
 
+- `mergecraft friend`: with `gh` signed in, lists your GitHub repositories, opens one for
+  editing without a clone, adds mergeCraft to a repository that lacks it, and saves as a pull
+  request, a commit to the default branch or to a local clone, chosen on each save. New option
+  `--repos-dir` tells it where your clones are.
+
 - `mergecraft friend` now draws the review pipeline as a graph and edits the agent roster in it:
   add, rename and delete agents, set run order, lens, required and timeout, and reorder model
   chains, with the same rules as `mergecraft agent`, a live YAML diff, and undo.
