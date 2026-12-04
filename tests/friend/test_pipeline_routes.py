@@ -3,8 +3,26 @@
 from __future__ import annotations
 
 import hashlib
+import subprocess
 from pathlib import Path
 from typing import Any
+
+UNCOMMENTED_CONFIG = """\
+trust:
+  selfReview: "off"
+  agentSandbox: dispatch
+agents:
+  reviewer:
+    role: reviewer
+    modelChain:
+      - anthropic/claude-sonnet
+  verifier:
+    role: verifier
+    modelChain:
+      - anthropic/claude-sonnet
+review:
+  rosterRequired: all
+"""
 
 
 def _document(workspace: Any) -> dict[str, Any]:
@@ -255,3 +273,60 @@ def test_preview_reports_an_unparseable_config(
     body = response.json()
     assert any(item["code"] == "document" for item in body["issues"])
     assert body["files"]
+
+
+def test_trust_change_on_a_commented_config_is_refused_through_the_routes(
+    client: Any, auth: dict[str, str], workspace: Any
+) -> None:
+    before = workspace.config_path.read_bytes()
+    document = _document(workspace)
+    document["trust"]["agentSandbox"] = "same-repo"
+
+    check = client.post(_url(workspace, "/check"), headers=auth, json={"document": document})
+    assert check.status_code == 200
+    issues = check.json()["issues"]
+    assert any(
+        item["severity"] == "error"
+        and item["code"] in {"writer", "settings"}
+        and "comment" in item["message"].lower()
+        for item in issues
+    )
+
+    response = client.put(
+        _url(workspace),
+        headers=auth,
+        json={"document": document, "hashes": _hashes(workspace)},
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid-document"
+    assert workspace.config_path.read_bytes() == before
+
+
+def test_trust_change_on_an_uncommented_config_saves_through_the_routes(
+    tmp_path: Path,
+) -> None:
+    from fastapi.testclient import TestClient
+
+    from mergecraft.config.io import load_config_dict
+    from mergecraft.friend.server import create_friend_app
+    from tests.friend.conftest import build_state, write_config, write_workflow
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    write_config(repo, UNCOMMENTED_CONFIG)
+    write_workflow(repo)
+    state = build_state(repo)
+    workspace = state.workspaces[0]
+    auth = {"Authorization": f"Bearer {state.token}"}
+    client = TestClient(create_friend_app(state), base_url=f"http://127.0.0.1:{state.port}")
+
+    document = _document(workspace)
+    document["trust"]["agentSandbox"] = "same-repo"
+    response = client.put(
+        f"/api/workspaces/{workspace.id}/pipeline",
+        headers=auth,
+        json={"document": document, "hashes": _hashes(workspace)},
+    )
+    assert response.status_code == 200
+    assert load_config_dict(workspace.config_path)["trust"]["agentSandbox"] == "same-repo"

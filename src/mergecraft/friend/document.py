@@ -37,6 +37,7 @@ from mergecraft.config.roster_graph import (
 from mergecraft.config.roster_unwired import collect_unwired_roster_models
 from mergecraft.config.settings import RepoSettings
 from mergecraft.friend.layout import layout as build_layout
+from mergecraft.friend.stages import STAGES, summaries
 from mergecraft.models import parse_model
 from mergecraft.workflow.auth_manifest import (
     WorkflowAuthManifestError,
@@ -47,27 +48,6 @@ if TYPE_CHECKING:
     from mergecraft.friend.workspaces import Workspace
 
 _REQUIRED_ROLES = ("reviewer", "verifier")
-
-_STAGES: tuple[tuple[str, str, bool, tuple[str, ...]], ...] = (
-    ("event", "Pull request event", False, ()),
-    ("trust", "Trust tier", True, ("trust",)),
-    (
-        "gates",
-        "Review gates",
-        True,
-        (
-            "review.fastPath",
-            "review.skipWhenOnly",
-            "review.maxReviewRounds",
-            "review.trigger",
-            "jev",
-        ),
-    ),
-    ("analyzers", "Analyzers", True, ("analyzers", "staticChecks", "ciEvidence")),
-    ("context", "Context", False, ()),
-    ("verdict", "Verdict", True, ("gates", "review.rosterRequired", "runBounds")),
-    ("publish", "Publish", True, ("prApproveEnabled", "reviewerBotLogin")),
-)
 
 
 class WorkspaceNotWritable(Exception):
@@ -142,16 +122,17 @@ def view(workspace: Workspace, document: Mapping[str, Any]) -> dict[str, Any]:
     agents = _effective_agents(document, explicit)
     _apply_levels(agents)
     _apply_deletable(agents)
-    summaries = _stage_summaries(document)
+    stage_summaries = summaries(document)
     stages = [
         {
-            "id": stage_id,
-            "title": title,
-            "summary": summaries[stage_id],
-            "editable": editable,
-            "keys": list(keys),
+            "id": stage.id,
+            "title": stage.title,
+            "summary": stage_summaries[stage.id],
+            "editable": stage.editable,
+            "keys": list(stage.keys),
+            "doc": stage.doc,
         }
-        for stage_id, title, editable, keys in _STAGES
+        for stage in STAGES
     ]
     edges = [
         {"from": agent["after"], "to": agent["name"], "kind": "after"}
@@ -380,27 +361,6 @@ def _block_comments(lines: list[str]) -> dict[str, list[str]]:
         elif current is not None and stripped.startswith("#"):
             blocks[current].append(stripped)
     return blocks
-
-
-def _stage_summaries(document: Mapping[str, Any]) -> dict[str, str]:
-    trust = document.get("trust")
-    review = document.get("review")
-    trust_map = trust if isinstance(trust, Mapping) else {}
-    review_map = review if isinstance(review, Mapping) else {}
-    analyzers = document.get("analyzers")
-    analyzer_count = len(analyzers) if isinstance(analyzers, (list, Mapping)) else 0
-    return {
-        "event": "pull request events from GitHub",
-        "trust": (
-            f"self-review {trust_map.get('selfReview', 'off')}; "
-            f"sandbox {trust_map.get('agentSandbox', 'dispatch')}"
-        ),
-        "gates": f"roster requirement {review_map.get('rosterRequired', 'all')}",
-        "analyzers": f"{analyzer_count} configured",
-        "context": "repository context per scope",
-        "verdict": "typed findings decide the outcome",
-        "publish": "inline comments and the approval check",
-    }
 
 
 def _effective_agents(

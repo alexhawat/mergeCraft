@@ -1,0 +1,7 @@
+{
+  "default": 3,
+  "description": "After this many mergeCraft review rounds on one PR, post one 'reconsider the approach' finding and keep reviewing only the new diff. Never auto-approves because of the cap; 0 disables.",
+  "minimum": 0,
+  "title": "Maxreviewrounds",
+  "type": "integer"
+}

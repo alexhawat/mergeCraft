@@ -238,6 +238,7 @@ export async function render({ api, session, workspaceId, reload }) {
   }
 
   const state = {
+    commented: data.commented === true,
     view: data.view,
     issues: data.issues,
     hashes: data.hashes || {},
@@ -310,6 +311,7 @@ export async function render({ api, session, workspaceId, reload }) {
   }
 
   async function edit(op) {
+    cancelPendingCheck();
     const seq = store.begin();
     inspectorError.textContent = "";
     try {
@@ -336,6 +338,7 @@ export async function render({ api, session, workspaceId, reload }) {
   }
 
   async function refreshFromHistory() {
+    cancelPendingCheck();
     try {
       const answer = await api(checkPath, {
         method: "POST",
@@ -353,6 +356,57 @@ export async function render({ api, session, workspaceId, reload }) {
   async function undo() {
     if (store.undo()) {
       await refreshFromHistory();
+    }
+  }
+
+  let checkTimer = null;
+  let checkTicket = 0;
+
+  function cancelPendingCheck() {
+    checkTicket += 1;
+    if (checkTimer !== null) {
+      clearTimeout(checkTimer);
+      checkTimer = null;
+    }
+  }
+
+  /**
+   * Compose one stage-form edit into the page: push it onto the history first
+   * so the next edit, the diff and the save all see it, then check it on a
+   * 250 ms debounce. The newest check wins; an answer to an older one is
+   * dropped, and a roster edit or undo/redo cancels it.
+   */
+  function applyDocument(next) {
+    store.push(next);
+    redraw();
+    scheduleDiff();
+    if (checkTimer !== null) {
+      clearTimeout(checkTimer);
+    }
+    const ticket = ++checkTicket;
+    checkTimer = setTimeout(() => {
+      checkTimer = null;
+      void checkDocument(store.current(), ticket);
+    }, 250);
+  }
+
+  async function checkDocument(document, ticket) {
+    try {
+      const answer = await api(checkPath, {
+        method: "POST",
+        body: { document },
+      });
+      if (ticket !== checkTicket) {
+        return;
+      }
+      state.view = answer.view;
+      state.issues = answer.issues;
+      redraw();
+      scheduleDiff();
+    } catch (error) {
+      if (ticket === checkTicket) {
+        inspectorError.textContent = error.message || "The document could not be checked.";
+      }
     }
   }
 
@@ -484,6 +538,9 @@ export async function render({ api, session, workspaceId, reload }) {
     undo,
     redo,
     openLensDialog,
+    redraw,
+    scheduleDiff,
+    applyDocument,
   };
 
   saveButton.addEventListener("click", () => openSave());

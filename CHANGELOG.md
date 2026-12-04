@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `mergecraft friend`: clicking the trust, gates, analyzers, verdict or publish stage opens its
+  settings as a form built from the settings schema, checked and saved like roster edits. Trust
+  stays read-only on a config file that has comments.
+
 - `mergecraft friend` now draws the review pipeline as a graph and edits the agent roster in it:
   add, rename and delete agents, set run order, lens, required and timeout, and reorder model
   chains, with the same rules as `mergecraft agent`, a live YAML diff, and undo.

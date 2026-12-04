@@ -9,6 +9,8 @@
  * `stagePanels` entries: `{stage, load(context)}`.
  */
 
+import { stagePanelEntries } from "./stages.js";
+
 export const toolbar = [
   {
     id: "add-reviewer",
@@ -48,4 +50,4 @@ export const toolbar = [
 
 export const inspectorSections = [];
 
-export const stagePanels = [];
+export const stagePanels = [...stagePanelEntries];

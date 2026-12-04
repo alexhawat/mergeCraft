@@ -34,6 +34,27 @@ def test_stage_ids_in_run_order(workspace: Any) -> None:
     ]
 
 
+def test_stages_come_from_the_stage_table(workspace: Any) -> None:
+    from mergecraft.friend.stages import STAGES
+
+    view = _view(workspace, _document(workspace))
+    assert [stage["id"] for stage in view["stages"]] == [stage.id for stage in STAGES]
+    assert [stage["title"] for stage in view["stages"]] == [stage.title for stage in STAGES]
+
+
+def test_stage_keys_match_the_table(workspace: Any) -> None:
+    from mergecraft.friend.stages import STAGES
+
+    view = _view(workspace, _document(workspace))
+    by_id = {stage["id"]: stage for stage in view["stages"]}
+    mismatched = {
+        stage.id: by_id[stage.id]["keys"]
+        for stage in STAGES
+        if by_id[stage.id]["keys"] != list(stage.keys)
+    }
+    assert mismatched == {}
+
+
 def test_agent_levels_match_dispatch_levels(workspace: Any) -> None:
     from mergecraft.config.roster_graph import AfterEdge, dispatch_levels
 
