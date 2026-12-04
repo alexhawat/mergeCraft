@@ -13,8 +13,6 @@ import pytest
 from tests.friend import support_child
 from tests.friend.conftest import PORT, TOKEN, build_client
 
-pytestmark = pytest.mark.xfail(reason="green after W2", strict=True)
-
 SUPPORT_CHILD = Path(__file__).with_name("support_child.py")
 
 TRUST_ALTERNATIVES: dict[str, Any] = {

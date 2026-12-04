@@ -11,10 +11,7 @@ import pytest
 from tests.friend import support_child
 from tests.friend.conftest import PORT, TOKEN, build_client
 
-pytestmark = [
-    pytest.mark.xfail(reason="green after W2", strict=True),
-    pytest.mark.timeout(30),
-]
+pytestmark = pytest.mark.timeout(30)
 
 
 def _document(friend_repo: Path) -> dict[str, Any]:
@@ -33,7 +30,6 @@ def _workspace(friend_repo: Path) -> Any:
 
 def _client(friend_repo: Path, **manager_kwargs: Any) -> Any:
     from mergecraft.friend.runs import RunManager
-
     from mergecraft.friend.state import FriendState
     from tests.friend.support_github import UnavailableGitHub
 
