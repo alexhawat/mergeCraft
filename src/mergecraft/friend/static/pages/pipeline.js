@@ -238,6 +238,7 @@ export async function render({ api, session, workspaceId, reload }) {
   }
 
   const state = {
+    commented: data.commented === true,
     view: data.view,
     issues: data.issues,
     hashes: data.hashes || {},
@@ -484,6 +485,8 @@ export async function render({ api, session, workspaceId, reload }) {
     undo,
     redo,
     openLensDialog,
+    redraw,
+    scheduleDiff,
   };
 
   saveButton.addEventListener("click", () => openSave());

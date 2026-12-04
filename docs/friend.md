@@ -34,7 +34,8 @@ address. Outside a git checkout the page starts with no workspace and says so.
 
 The page draws the whole run as a graph:
 
-- the run's stages in order, each with a one-line summary;
+- the run's stages in order, each with a one-line summary; selecting an
+  editable stage opens its settings (see [Editing stage settings](#editing-stage-settings));
 - a dashed "Agent roster" region holding one card per agent, in columns by
   dispatch level, with the verifier after the last level; each card shows the
   agent's name, role or lens, and its model chain as `p0 <provider/model>`
@@ -84,6 +85,35 @@ file changed on disk since the page was opened, the save is refused and the
 dialog offers to reload or to keep the page's version open. A page with unsaved
 changes asks before closing the tab.
 
+## Editing stage settings
+
+Selecting the trust, gates, analyzers, verdict or publish card opens that
+stage's settings in the inspector. The form is built from the JSON Schema of the
+settings the server sends for that stage: the field list, labels, defaults and
+bounds all come from the configured settings model, so the page never carries a
+copy of them. The event and context cards describe the run and have no editable
+fields.
+
+A field whose key is not in the configuration shows its schema default as a
+placeholder and a **default** tag; leaving it alone keeps the key absent.
+Choosing **not set** on a nullable field removes the key, and removes any parent
+mapping that the removal leaves empty. Setting a field to its default value
+writes the value: it does not unset it.
+
+Values a form cannot draw field by field — a list of mappings, a free-form
+mapping, or a value nested too deeply — are edited as YAML text. The server
+renders and parses that text, so the browser never parses YAML; a value the
+settings reject, or text that is not valid YAML, is shown next to its field with
+the server's own message. Every edit is checked and kept in the page's history
+like a roster edit, and the YAML diff and save dialog work the same way.
+
+The trust panel carries a fixed note explaining that these settings decide what
+an untrusted pull request may do, and a link to the operator trust policy. On a
+configuration file that contains comments, the trust panel is read-only and
+shows the writer's refusal message: the config writer cannot rewrite a commented
+`trust` block without destroying the comments, so edit that block by hand.
+Every other stage stays editable on a commented file.
+
 ## Security model
 
 The server binds the literal `127.0.0.1` and refuses any request whose `Host`
@@ -120,6 +150,9 @@ The contract is covered by `tests/friend/test_guard.py` (token, `Host`,
 operation and its CLI equivalence), `tests/friend/test_edit_route.py`,
 `tests/friend/test_pipeline_routes.py` (check, preview, save and staleness),
 `tests/friend/test_static_page.py` and `tests/friend/test_js_modules.py` (the
-page shell, the store, the graph and the diff classifier),
-`tests/friend/test_packaging.py`, `tests/friend/test_startup.py`, and
+page shell, the store, the graph, the diff classifier, the document path
+helpers and the schema-driven forms), `tests/friend/test_stages.py` and
+`tests/friend/test_stage_schema_route.py` (the stage table, its summaries and
+the schema route), `tests/friend/test_stage_yaml_routes.py` (YAML render and
+parse), `tests/friend/test_packaging.py`, `tests/friend/test_startup.py`, and
 `tests/cli/test_friend_cmd.py`.
