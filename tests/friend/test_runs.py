@@ -255,13 +255,18 @@ def test_matching_document_starts_a_review_with_nothing_trust_related(
         run = _start(client, auth, workspace.id, _review_body(document))
         assert _events(client, auth, run.json()["id"])[-1] == {"exit": 0}
     child = _record(record)
+    assert child["env"]["NO_COLOR"] == "1"
+    assert child["env"]["COLUMNS"] == "120"
     added = set(child["env"]) - set(os.environ)
-    assert added == {"NO_COLOR", "COLUMNS"}
+    assert added <= {"NO_COLOR", "COLUMNS"}
     offending = [
+        name for name in added if any(word in name.lower() for word in FORBIDDEN_TRUST_WORDS)
+    ]
+    offending.extend(
         argument
         for argument in child["argv"]
         if any(word in argument.lower() for word in FORBIDDEN_TRUST_WORDS)
-    ]
+    )
     assert offending == []
 
 
