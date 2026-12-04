@@ -5,8 +5,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
-
 STATIC = Path(__file__).resolve().parents[2] / "src" / "mergecraft" / "friend" / "static"
 NEW_MODULES = ("store.js", "graph.js", "inspector.js", "diff.js", "extensions.js")
 STAGE_MODULES = ("doc.js", "forms.js", "stages.js")
@@ -131,7 +129,6 @@ def test_extensions_module_exports_the_three_arrays() -> None:
         assert f"export const {name}" in text
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_extensions_registers_a_panel_for_each_editable_stage() -> None:
     assert (STATIC / "stages.js").is_file()
     extensions = (STATIC / "extensions.js").read_text(encoding="utf-8")
@@ -141,7 +138,6 @@ def test_extensions_registers_a_panel_for_each_editable_stage() -> None:
     assert missing == []
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_forms_carries_no_literal_settings_default_or_bound() -> None:
     assert (STATIC / "forms.js").is_file()
     text = (STATIC / "forms.js").read_text(encoding="utf-8")
@@ -153,7 +149,6 @@ def test_forms_carries_no_literal_settings_default_or_bound() -> None:
     assert offenders == []
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_stage_modules_have_no_injection_sinks() -> None:
     missing = [name for name in STAGE_MODULES if not (STATIC / name).is_file()]
     assert missing == []
