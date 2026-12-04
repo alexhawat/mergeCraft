@@ -184,16 +184,19 @@ def test_existing_branch_with_same_tree_is_reused(
         == 200
     )
     commits_after_first = repo.commits_on()
-    assert (
-        _save(client_with_github, auth, workspace["id"], document, "pull-request").status_code
-        == 200
-    )
+    again = _save(client_with_github, auth, workspace["id"], document, "pull-request")
+    assert again.status_code == 409
+    assert again.json()["error"]["code"] == "no-changes"
     assert repo.commits_on() == commits_after_first
     assert len(_branch_refs(github)) == 1
+    assert len(repo.pulls) == 1
 
 
 def test_existing_branch_with_other_tree_gets_a_suffix(
-    client_with_github: Any, github: Any, auth: dict[str, str]
+    client_with_github: Any,
+    state_with_github: Any,
+    github: Any,
+    auth: dict[str, str],
 ) -> None:
     github.pipeline_repo("alex/sample")
     workspace = _open(client_with_github, auth)
@@ -204,6 +207,8 @@ def test_existing_branch_with_other_tree_gets_a_suffix(
     )
     original = next(iter(_branch_refs(github)))
     github.advance("alex/sample", "docs/other.md", "unrelated\n")
+    remote = state_with_github.workspace(workspace["id"])
+    remote.config_path.write_text(CONFIG_TEXT, encoding="utf-8")
     response = _save(client_with_github, auth, workspace["id"], document, "pull-request")
     assert response.status_code == 200, response.text
     refs = _branch_refs(github)
@@ -522,7 +527,8 @@ def test_a_second_clone_save_of_the_same_document_succeeds(
         "clone",
         hashes=first.json()["hashes"],
     )
-    assert second.status_code == 200, second.text
+    assert second.status_code == 409
+    assert second.json()["error"]["code"] == "no-changes"
 
 
 def test_unchanged_document_is_refused_before_it_writes(
@@ -530,7 +536,9 @@ def test_unchanged_document_is_refused_before_it_writes(
 ) -> None:
     github.pipeline_repo("alex/sample")
     workspace = _open(client_with_github, auth)
-    document = _document(client_with_github, auth, workspace["id"])["document"]
+    document = _edited(_document(client_with_github, auth, workspace["id"])["document"])
+    first = _save(client_with_github, auth, workspace["id"], document, "commit")
+    assert first.status_code == 200, first.text
     repo = github.repo("alex/sample")
     commits_before = repo.commits_on()
     refs_before = dict(repo.refs)
