@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from mergecraft.friend.api.catalog import router as catalog_router
 from mergecraft.friend.api.pipeline import router as pipeline_router
+from mergecraft.friend.api.repos import router as repos_router
 from mergecraft.friend.api.session import router as session_router
 from mergecraft.friend.api.stages import router as stages_router
 
@@ -22,6 +23,7 @@ ROUTERS: tuple[tuple[str, APIRouter], ...] = (
     ("pipeline", pipeline_router),
     ("catalog", catalog_router),
     ("stages", stages_router),
+    ("repos", repos_router),
 )
 
 __all__ = ["ROUTERS"]

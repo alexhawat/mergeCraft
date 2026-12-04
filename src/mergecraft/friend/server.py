@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -13,6 +14,8 @@ from mergecraft.friend.api import ROUTERS
 from mergecraft.friend.guard import FriendGuard
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
     from mergecraft.friend.state import FriendState
 
 _STATIC_PACKAGE = "mergecraft.friend"
@@ -25,11 +28,18 @@ def static_directory() -> Path:
 
 def create_friend_app(state: FriendState) -> FastAPI:
     """Return the loopback app guarded by *state*'s token and port."""
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        yield
+        state.close()
+
     app = FastAPI(
         title="mergecraft friend",
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
+        lifespan=lifespan,
     )
     app.state.friend = state
     app.state.features = [name for name, _router in ROUTERS]

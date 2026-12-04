@@ -32,10 +32,14 @@ def workspace_payload(workspace: Workspace) -> dict[str, Any]:
 def get_session(request: Request) -> dict[str, Any]:
     """Return what the page needs before it draws anything."""
     state: FriendState = request.app.state.friend
+    available = state.github.available()
     return {
         "version": __version__,
         "workspaces": [workspace_payload(item) for item in state.workspaces],
-        "github": {"available": False, "login": None},
+        "github": {
+            "available": available,
+            "login": state.github.login() if available else None,
+        },
         "features": list(request.app.state.features),
     }
 
