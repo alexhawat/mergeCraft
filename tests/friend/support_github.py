@@ -256,8 +256,8 @@ class FakeGitHub:
             return 200, repo.row()
         if rest and rest[0] == "contents":
             return self._contents(repo, "/".join(rest[1:]), query)
-        if rest[:2] == ["git", "ref"] and len(rest) == 3 and method == "GET":
-            branch = rest[2].removeprefix("heads/")
+        if rest[:2] == ["git", "ref"] and method == "GET":
+            branch = "/".join(rest[2:]).removeprefix("heads/")
             sha = repo.refs.get(branch)
             if sha is None:
                 return 404, {"message": "Not Found"}
