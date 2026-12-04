@@ -11,7 +11,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from mergecraft.friend.api.session import workspace_payload
-from mergecraft.friend.github import check_owner_name, repo_path
+from mergecraft.friend.github import check_owner_name, contents_entry
 from mergecraft.friend.workspaces import (
     CONFIG_RELATIVE_PATH,
     WORKFLOW_RELATIVE_PATH,
@@ -123,10 +123,10 @@ def repo_status(request: Request, owner: str, name: str) -> Any:
 
 
 def _content(client: GitHubClient, owner: str, name: str, path: str) -> str | JSONResponse | None:
-    status, payload = client.api("GET", repo_path(owner, name, f"contents/{path}"))
+    status, payload = contents_entry(client, owner, name, path)
     if status == 404:
         return None
-    if status != 200 or not isinstance(payload, dict):
+    if status != 200 or payload is None:
         return _error(502, "github-error", f"GitHub answered {status} for {path}")
     if payload.get("encoding") != "base64":
         return None

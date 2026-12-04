@@ -71,6 +71,30 @@ export function staleChoices(error, workspace) {
   return { message: "Reload from GitHub", choices: ["reload-remote"] };
 }
 
+/**
+ * Return the message and choices for a failed save. A stale `409` keeps the
+ * stale choices; every other failure shows its own message.
+ */
+export function saveFailure(error, workspace) {
+  const advice = staleChoices(error, workspace);
+  if (advice.message) {
+    return advice;
+  }
+  return {
+    message: (error && error.message) || "The save failed.",
+    choices: [],
+  };
+}
+
+/** Return the request path that refreshes a repository, or `null`. */
+export function openPath(workspace) {
+  const parts = repoParts(workspace && workspace.repo);
+  if (!parts) {
+    return null;
+  }
+  return `/api/repos/${encodeURIComponent(parts.owner)}/${encodeURIComponent(parts.name)}/open`;
+}
+
 /** Return the repository owner and name for a `"owner/name"` slug. */
 export function repoParts(slug) {
   const parts = String(slug || "").split("/");

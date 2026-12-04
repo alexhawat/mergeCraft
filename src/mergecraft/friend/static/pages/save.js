@@ -8,7 +8,7 @@
 
 import { classifyDiffLines } from "../diff.js";
 import { saveSections } from "../extensions.js";
-import { staleChoices, targetLabel } from "../repos.js";
+import { openPath, saveFailure, targetLabel } from "../repos.js";
 import { forgetStore, storeFor } from "./pipeline.js";
 
 function element(tag, className, text) {
@@ -154,7 +154,7 @@ export async function render({ api, session, workspaceId, reload }) {
   section.appendChild(error);
 
   function showStale(failure) {
-    const advice = staleChoices(failure, workspace);
+    const advice = saveFailure(failure, workspace);
     error.textContent = advice.message;
     result.replaceChildren();
     if (!advice.choices.length) {
@@ -180,7 +180,18 @@ export async function render({ api, session, workspaceId, reload }) {
     if (advice.choices.includes("reload-remote")) {
       const reloadRemote = element("button", null, "Reload from GitHub");
       reloadRemote.type = "button";
-      reloadRemote.addEventListener("click", () => reload());
+      reloadRemote.addEventListener("click", async () => {
+        const path = openPath(workspace);
+        if (path) {
+          try {
+            await api(path, { method: "POST" });
+          } catch (failure) {
+            error.textContent = failure.message || "GitHub could not be read again.";
+            return;
+          }
+        }
+        reload();
+      });
       result.appendChild(reloadRemote);
     }
   }

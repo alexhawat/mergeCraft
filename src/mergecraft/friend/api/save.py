@@ -12,6 +12,7 @@ from mergecraft.cli.init_cmd import config_template, workflow_template
 from mergecraft.config.yaml_unique import safe_load_unique
 from mergecraft.friend.document import check, preview
 from mergecraft.friend.targets import TARGETS, TargetError, TargetOptions, target_named
+from mergecraft.friend.workspaces import GitHubRequestFailed
 
 if TYPE_CHECKING:
     from mergecraft.friend.state import FriendState
@@ -118,10 +119,12 @@ def save_workspace(request: Request, workspace_id: str, body: SaveTargetRequest)
             workspace,
             _state(request),
             files,
-            TargetOptions(branch=body.branch, title=body.title),
+            TargetOptions(branch=body.branch, title=body.title, hashes=dict(body.hashes)),
         )
     except TargetError as exc:
         return _error(exc.status, exc.code, exc.message)
+    except GitHubRequestFailed as exc:
+        return _error(502, "github-error", exc.message)
     answer: dict[str, Any] = {"target": outcome.target, "hashes": outcome.hashes}
     if outcome.url is not None:
         answer["url"] = outcome.url

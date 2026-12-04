@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from mergecraft.friend.github import repo_path
+from mergecraft.friend.github import branch_head, contents_entry, repo_path
 from mergecraft.utils.workspace import git_repo_root
 
 if TYPE_CHECKING:
@@ -97,18 +97,15 @@ def open_remote_workspace(state: FriendState, owner: str, name: str) -> Workspac
         raise GitHubRequestFailed(status, msg)
 
     branch = str(repository.get("default_branch") or "main")
-    ref_status, reference = client.api("GET", repo_path(owner, name, f"git/ref/heads/{branch}"))
-    if ref_status != 200 or not isinstance(reference, dict):
+    ref_status, head = branch_head(client, owner, name, branch)
+    if head is None:
         msg = f"GitHub answered {ref_status} for the {branch} ref"
         raise GitHubRequestFailed(ref_status, msg)
-    base_commit = str(reference.get("object", {}).get("sha", ""))
-    if not base_commit:
-        msg = f"GitHub returned no commit for {owner}/{name}@{branch}"
-        raise GitHubRequestFailed(ref_status, msg)
+    base_commit = head
 
-    config_text, config_sha = _fetch_file(state, owner, name, CONFIG_RELATIVE_PATH, base_commit)
+    config_text, config_sha = _fetch_file(client, owner, name, CONFIG_RELATIVE_PATH, base_commit)
     workflow_text, workflow_sha = _fetch_file(
-        state, owner, name, WORKFLOW_RELATIVE_PATH, base_commit
+        client, owner, name, WORKFLOW_RELATIVE_PATH, base_commit
     )
     writable = bool(repository.get("permissions", {}).get("push")) and not bool(
         repository.get("archived")
@@ -153,18 +150,16 @@ def open_remote_workspace(state: FriendState, owner: str, name: str) -> Workspac
 
 
 def _fetch_file(
-    state: FriendState,
+    client: Any,
     owner: str,
     name: str,
     relative: Path,
     commit: str,
 ) -> tuple[str | None, str | None]:
-    status, payload = state.github.api(
-        "GET", repo_path(owner, name, f"contents/{relative.as_posix()}?ref={commit}")
-    )
-    if status == 404:
+    status, payload = contents_entry(client, owner, name, relative.as_posix(), commit)
+    if status == 404 or (payload is None and status == 200):
         return None, None
-    if status != 200 or not isinstance(payload, dict):
+    if status != 200 or payload is None:
         msg = f"GitHub answered {status} for {relative.as_posix()}"
         raise GitHubRequestFailed(status, msg)
     size = payload.get("size")
@@ -242,12 +237,9 @@ def remote_is_stale(
     if workspace.repo is None or workspace.default_branch is None:
         return None, None
     owner, name = workspace.repo.split("/", 1)
-    status, reference = client.api(
-        "GET", repo_path(owner, name, f"git/ref/heads/{workspace.default_branch}")
-    )
-    if status != 200 or not isinstance(reference, dict):
+    status, new_head = branch_head(client, owner, name, workspace.default_branch)
+    if new_head is None:
         raise GitHubRequestFailed(status, f"GitHub answered {status} for the branch head")
-    new_head = str(reference.get("object", {}).get("sha", ""))
     for key, relative in (
         ("config", str(CONFIG_RELATIVE_PATH)),
         ("workflow", str(WORKFLOW_RELATIVE_PATH)),

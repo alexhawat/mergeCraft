@@ -122,9 +122,36 @@ def _parse_answer(stdout: str) -> tuple[int, Any]:
     return int(match.group(1)), payload
 
 
+def branch_head(client: GitHubClient, owner: str, name: str, branch: str) -> tuple[int, str | None]:
+    """Return ``(status, commit_sha)`` for *branch*; ``sha`` is ``None`` on failure."""
+    status, reference = client.api("GET", repo_path(owner, name, f"git/ref/heads/{branch}"))
+    if status != 200 or not isinstance(reference, dict):
+        return status, None
+    obj = reference.get("object")
+    sha = obj.get("sha") if isinstance(obj, dict) else None
+    return status, str(sha) if sha else None
+
+
+def contents_entry(
+    client: GitHubClient,
+    owner: str,
+    name: str,
+    path: str,
+    ref: str | None = None,
+) -> tuple[int, dict[str, Any] | None]:
+    """Return ``(status, entry)`` for one file of the contents API."""
+    suffix = f"contents/{path}"
+    if ref is not None:
+        suffix = f"{suffix}?ref={ref}"
+    status, payload = client.api("GET", repo_path(owner, name, suffix))
+    return status, payload if isinstance(payload, dict) else None
+
+
 __all__ = [
     "GhCliClient",
     "GitHubClient",
+    "branch_head",
     "check_owner_name",
+    "contents_entry",
     "repo_path",
 ]

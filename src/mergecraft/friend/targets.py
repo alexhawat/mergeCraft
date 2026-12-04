@@ -20,8 +20,12 @@ from mergecraft.friend.document import (
     file_hashes,
     save,
 )
-from mergecraft.friend.github import repo_path
-from mergecraft.friend.workspaces import remote_is_stale
+from mergecraft.friend.github import branch_head, contents_entry, repo_path
+from mergecraft.friend.workspaces import (
+    CONFIG_RELATIVE_PATH,
+    WORKFLOW_RELATIVE_PATH,
+    remote_is_stale,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -62,6 +66,7 @@ class TargetOptions:
 
     branch: str | None = None
     title: str | None = None
+    hashes: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,7 +157,7 @@ def _pr_body(files: list[dict[str, Any]]) -> str:
     listed = "\n".join(f"- {entry['path']}" for entry in changed) or "- (no file changed)"
     roster = "the roster is unchanged"
     for entry in files:
-        if entry.get("path") == ".mergecraft/config.yaml" and entry.get("after"):
+        if entry.get("path") == CONFIG_RELATIVE_PATH.as_posix() and entry.get("after"):
             try:
                 document = yaml.safe_load(str(entry["after"])) or {}
             except yaml.YAMLError:
@@ -359,7 +364,6 @@ def save_clone(
     options: TargetOptions,
 ) -> SaveOutcome:
     """Write the working tree of a known clone; no commit, no push (D14)."""
-    del options
     clone = workspace if workspace.kind == "local" else state.clone_for(workspace.repo)
     if clone is None:
         raise TargetError(409, "no-clone", "no local clone of this repository was found")
@@ -373,16 +377,24 @@ def save_clone(
                     f"the local clone's {key} file differs from the one fetched from GitHub",
                 )
     document = _document_from(files)
+    hashes = (
+        dict(options.hashes) if workspace.kind == "local" and options.hashes else file_hashes(clone)
+    )
     try:
-        save(clone, document, file_hashes(clone))
-    except (DocumentHasErrors, StaleDocument, WorkspaceNotWritable, ValueError, OSError) as exc:
+        save(clone, document, hashes)
+    except StaleDocument as exc:
+        raise TargetError(409, "stale", str(exc)) from None
+    except (DocumentHasErrors, WorkspaceNotWritable, ValueError, OSError) as exc:
         raise TargetError(409, "clone-refused", str(exc)) from None
     workflow = next(
-        (entry for entry in files if str(entry.get("path")).endswith("mergecraft.yml")), None
+        (entry for entry in files if str(entry.get("path")) == WORKFLOW_RELATIVE_PATH.as_posix()),
+        None,
     )
     if workflow is not None and workflow.get("before") != workflow.get("after"):
         clone.workflow_path.parent.mkdir(parents=True, exist_ok=True)
         clone.workflow_path.write_text(str(workflow.get("after") or ""), encoding="utf-8")
+    if workspace.kind != "local":
+        _write_workspace_files(workspace, files)
     workspace.overlay.clear()
     return SaveOutcome(
         target="clone",
@@ -393,7 +405,7 @@ def save_clone(
 
 def _document_from(files: list[dict[str, Any]]) -> dict[str, Any]:
     for entry in files:
-        if str(entry.get("path")).endswith("config.yaml"):
+        if str(entry.get("path")) == CONFIG_RELATIVE_PATH.as_posix():
             loaded = yaml.safe_load(str(entry.get("after") or "")) or {}
             if isinstance(loaded, dict):
                 return loaded
@@ -405,7 +417,18 @@ def _bytes_or_none(path: Path) -> bytes | None:
 
 
 def _paths() -> tuple[str, str]:
-    return ".mergecraft/config.yaml", ".github/workflows/mergecraft.yml"
+    return CONFIG_RELATIVE_PATH.as_posix(), WORKFLOW_RELATIVE_PATH.as_posix()
+
+
+def _write_workspace_files(workspace: Workspace, files: list[dict[str, Any]]) -> None:
+    """Make a remote workspace's copy match what the clone just received."""
+    for entry in files:
+        relative = str(entry.get("path") or "")
+        if relative not in _paths():
+            continue
+        path = workspace.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(entry.get("after") or ""), encoding="utf-8")
 
 
 def _refresh_remote(workspace: Workspace, state: FriendState) -> None:
@@ -414,18 +437,13 @@ def _refresh_remote(workspace: Workspace, state: FriendState) -> None:
     if workspace.repo is None or workspace.default_branch is None:
         return
     owner, name = _split(workspace)
-    status, reference = state.github.api(
-        "GET", repo_path(owner, name, f"git/ref/heads/{workspace.default_branch}")
-    )
-    if status != 200 or not isinstance(reference, dict):
+    _status, head = branch_head(state.github, owner, name, workspace.default_branch)
+    if head is None:
         return
-    head = str(reference.get("object", {}).get("sha", ""))
     object.__setattr__(workspace, "base_commit", head)
     for relative in _paths():
-        status, payload = state.github.api(
-            "GET", repo_path(owner, name, f"contents/{relative}?ref={head}")
-        )
-        if status == 200 and isinstance(payload, dict):
+        status, payload = contents_entry(state.github, owner, name, relative, head)
+        if status == 200 and payload is not None:
             workspace.blob_shas[relative] = str(payload.get("sha") or "") or None
 
 
