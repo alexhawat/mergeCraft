@@ -66,11 +66,8 @@ function whatWouldRun(view, withCredentials) {
   list.appendChild(element("li", null, `Analyzers: ${summaryOf(view, "analyzers")}`));
   for (const agent of view.agents || []) {
     const line = element("li", null, `${agent.name} — level ${agent.level}`);
-    if (withCredentials) {
-      const state = readiness(agent);
-      line.textContent = state
-        ? `${line.textContent} — ${state}`
-        : `${line.textContent} — no key`;
+    if (withCredentials && agent.credential !== undefined) {
+      line.textContent = `${line.textContent} — ${readiness(agent)}`;
     }
     list.appendChild(line);
   }

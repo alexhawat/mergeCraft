@@ -303,7 +303,10 @@ class RunManager:
         if diff.kind == DIFF_BRANCH:
             return ["--base", _safe_branch(diff.base, await list_refs(request.workspace_root))]
         if diff.kind == DIFF_PATCH:
-            text = diff.text or ""
+            text = diff.text
+            if not isinstance(text, str):
+                msg = "the patch text is missing"
+                raise RunRefused("bad-diff", msg)
             if len(text.encode("utf-8")) > MAX_PATCH_BYTES:
                 msg = "the patch is too large"
                 raise RunRefused("patch-too-large", msg, status=413)
@@ -317,6 +320,7 @@ class RunManager:
     async def _pump(self, run: _Run, stream: str, reader: asyncio.StreamReader) -> None:
         """Read *stream* to EOF and emit each complete line as it arrives."""
         buffer = b""
+        discarding = False
         while True:
             chunk = await reader.read(65_536)
             if not chunk:
@@ -324,8 +328,19 @@ class RunManager:
             buffer += chunk
             while b"\n" in buffer:
                 raw, buffer = buffer.split(b"\n", 1)
+                if discarding:
+                    discarding = False
+                    continue
                 self._emit_line(run, stream, raw)
-        if buffer:
+            if discarding:
+                buffer = b""
+            elif len(buffer) > self._max_line_bytes:
+                # A line with no newline in sight must not grow the buffer: keep
+                # its head (truncated), then drop the rest until the line ends.
+                self._emit_line(run, stream, buffer)
+                buffer = b""
+                discarding = True
+        if buffer and not discarding:
             self._emit_line(run, stream, buffer)
 
     def _emit_line(self, run: _Run, stream: str, raw: bytes) -> None:
