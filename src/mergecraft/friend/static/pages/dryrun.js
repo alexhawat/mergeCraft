@@ -6,6 +6,7 @@
  */
 
 import { createParser } from "../stream.js";
+import { storeFor } from "./pipeline.js";
 
 // The exit-code reference is a link to the docs on GitHub, built from parts so
 // the page carries no cross-origin URL literal and fetches nothing.
@@ -51,10 +52,11 @@ function summaryOf(view, id) {
 }
 
 function readiness(agent) {
-  if (agent.credential === "ready") {
+  const slots = agent.modelChain || [];
+  if (slots.some((slot) => slot.credential === "ready")) {
     return "ready";
   }
-  if (agent.credential) {
+  if (slots.some((slot) => slot.credential && slot.credential !== "unknown")) {
     return "no key";
   }
   return null;
@@ -66,8 +68,9 @@ function whatWouldRun(view, withCredentials) {
   list.appendChild(element("li", null, `Analyzers: ${summaryOf(view, "analyzers")}`));
   for (const agent of view.agents || []) {
     const line = element("li", null, `${agent.name} — level ${agent.level}`);
-    if (withCredentials && agent.credential !== undefined) {
-      line.textContent = `${line.textContent} — ${readiness(agent)}`;
+    const state = withCredentials ? readiness(agent) : null;
+    if (state) {
+      line.textContent = `${line.textContent} — ${state}`;
     }
     list.appendChild(line);
   }
@@ -102,7 +105,8 @@ export async function render({ api, session, workspaceId }) {
     return notice(NEEDS_CLONE);
   }
   const pipeline = await api(`/api/workspaces/${workspaceId}/pipeline`);
-  const document = pipeline.document || {};
+  const store = storeFor(workspaceId);
+  const document = store ? store.current() : pipeline.document || {};
   const withCredentials = ((session && session.features) || []).includes("credentials");
 
   const section = element("section");
@@ -258,15 +262,38 @@ export async function render({ api, session, workspaceId }) {
   async function readEvents(response) {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
-    while (runId !== null) {
-      const { value, done } = await reader.read();
-      if (done) {
-        break;
+    try {
+      while (runId !== null) {
+        const { value, done } = await reader.read();
+        if (done) {
+          break;
+        }
+        for (const event of parser.push(decoder.decode(value, { stream: true }))) {
+          handle(event);
+        }
       }
-      for (const event of parser.push(decoder.decode(value, { stream: true }))) {
-        handle(event);
+      if (runId !== null) {
+        error.textContent = "The stream ended before the run reported an exit. Stop and run again.";
+        await stopRun();
       }
+    } catch (failure) {
+      error.textContent = failureMessage(failure);
+      await stopRun();
+    } finally {
+      setRunning(false);
     }
+  }
+
+  async function stopRun() {
+    if (runId === null) {
+      return;
+    }
+    try {
+      await api(`/api/runs/${runId}`, { method: "DELETE" });
+    } catch (failure) {
+      error.textContent = failureMessage(failure);
+    }
+    runId = null;
   }
 
   function diffPayload() {
@@ -367,14 +394,7 @@ export async function render({ api, session, workspaceId }) {
   });
 
   stopButton.addEventListener("click", async () => {
-    if (runId === null) {
-      return;
-    }
-    try {
-      await api(`/api/runs/${runId}`, { method: "DELETE" });
-    } catch (failure) {
-      error.textContent = failureMessage(failure);
-    }
+    await stopRun();
   });
 
   copyButton.addEventListener("click", async () => {

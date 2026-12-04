@@ -486,3 +486,36 @@ def test_time_limit_ends_the_run_with_reason_timeout(
         pid = _record(record)["pid"]
     gone = asyncio.run(support_child.wait_until(lambda: not support_child.pid_alive(pid), 5.0))
     assert gone
+
+
+def test_local_overlay_that_changes_trust_blocks_a_real_review(
+    friend_repo: Path, auth: dict[str, str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    record = support_child.install_spec(monkeypatch, tmp_path)
+    (friend_repo / ".mergecraft" / "config.local.yaml").write_text(
+        "trust:\n  selfReview: full\n", encoding="utf-8"
+    )
+    workspace = _workspace(friend_repo)
+    with _client(friend_repo) as client:
+        response = _post(client, auth, workspace.id, **_review_body(_document(friend_repo)))
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "save-first"
+        assert not record.exists()
+
+
+def test_dry_run_sends_the_page_document_with_an_overlay_present(
+    friend_repo: Path, auth: dict[str, str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import yaml
+
+    record = support_child.install_spec(monkeypatch, tmp_path)
+    (friend_repo / ".mergecraft" / "config.local.yaml").write_text(
+        "trust:\n  selfReview: full\n", encoding="utf-8"
+    )
+    workspace = _workspace(friend_repo)
+    document = _document(friend_repo)
+    with _client(friend_repo) as client:
+        run = _start(client, auth, workspace.id, _dry_run_body(document))
+        assert _events(client, auth, run.json()["id"])[-1] == {"exit": 0}
+        named = Path(_record(record)["env"]["MERGECRAFT_CONFIG"])
+        assert yaml.safe_load(named.read_text(encoding="utf-8")) == document

@@ -15,7 +15,6 @@ import contextlib
 import json
 import os
 import secrets
-import signal
 import sys
 import tempfile
 from dataclasses import dataclass, field
@@ -25,8 +24,14 @@ from typing import TYPE_CHECKING, Any
 import yaml
 
 from mergecraft.analyzers.redact import redact_secrets
-from mergecraft.config.io import load_config_dict
+from mergecraft.config.compat import migrate_config
+from mergecraft.config.layered import load_layered_config_dict
 from mergecraft.utils.git_hardening import git_argv
+from mergecraft.utils.process_group import (
+    kill_process_group,
+    register_process_group,
+    unregister_process_group,
+)
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Mapping, Sequence
@@ -54,13 +59,14 @@ DEFAULT_HISTORY = 5
 MAX_PATCH_BYTES = 1024 * 1024
 #: Most branch names the refs route returns.
 MAX_REFS = 200
+#: How often the supervisor checks whether the child exited.
+EXIT_POLL_SECONDS = 0.05
 #: Placeholder stored in place of a line the redactor failed on.
 WITHHELD_LINE = "[line withheld]"
 #: One line announcing that the line budget was reached.
 TRUNCATED_LINE = "output truncated"
 
 DEFAULT_ARGV_PREFIX: tuple[str, ...] = (sys.executable, "-m", "mergecraft")
-CONFIG_RELATIVE_PATH = Path(".mergecraft") / "config.yaml"
 
 
 class RunRefused(Exception):
@@ -144,9 +150,14 @@ def _safe_branch(base: str | None, refs: Sequence[str]) -> str:
 
 
 def _saved_document(root: Path) -> dict[str, Any] | None:
-    """Return the pipeline saved at *root*, or ``None`` when it cannot be read."""
+    """Return the pipeline a child would load at *root*, including any overlay.
+
+    The comparison is against the effective config, not only the committed file:
+    a ``config.local.yaml`` overlay or an inherited ``MERGECRAFT_CONFIG`` must
+    not let a review run a pipeline the page never showed and nobody confirmed.
+    """
     try:
-        return load_config_dict(root / CONFIG_RELATIVE_PATH)
+        return load_layered_config_dict(root=root)
     except (OSError, ValueError, yaml.YAMLError):
         return None
 
@@ -157,7 +168,7 @@ def _require_saved(root: Path, document: Mapping[str, Any]) -> None:
     if disk is None:
         msg = "the saved pipeline could not be read"
         raise RunRefused("save-first", msg, status=409)
-    if dict(document) != disk:
+    if migrate_config(dict(document)) != disk:
         msg = "save the pipeline to this checkout before running a review"
         raise RunRefused("save-first", msg, status=409)
 
@@ -165,7 +176,7 @@ def _require_saved(root: Path, document: Mapping[str, Any]) -> None:
 def _matches_saved(root: Path, document: Mapping[str, Any]) -> bool:
     """Return whether *document* holds the same parsed values as the saved file."""
     disk = _saved_document(root)
-    return disk is not None and dict(document) == disk
+    return disk is not None and migrate_config(dict(document)) == disk
 
 
 async def list_refs(root: Path) -> list[str]:
@@ -288,6 +299,7 @@ class RunManager:
                 asyncio.create_task(self._pump(run, "stdout", process.stdout)),
                 asyncio.create_task(self._pump(run, "stderr", process.stderr)),
             ]
+            register_process_group(process.pid)
             run.supervisor = asyncio.create_task(self._supervise(run))
             self._runs[run.id] = run
             self._active = run
@@ -367,13 +379,23 @@ class RunManager:
     async def _supervise(self, run: _Run) -> None:
         """Wait for one child, enforce its time limit and emit its exit event."""
         reason: str | None = None
-        try:
-            code = await asyncio.wait_for(run.process.wait(), run.timeout)
-        except TimeoutError:
+        code = await self._wait_exit(run)
+        if code is None:
             reason = "timeout"
             await self._terminate(run)
-            code = await run.process.wait()
-        await asyncio.gather(*run.readers, return_exceptions=True)
+            code = await self._wait_exit(run, self._grace_seconds + 2.0) or -1
+        drain_deadline = max(self._grace_seconds, 1.0) + 5.0
+        try:
+            await asyncio.wait_for(
+                asyncio.gather(*run.readers, return_exceptions=True), drain_deadline
+            )
+        except TimeoutError:
+            # A descendant that inherited the pipes can keep them open after the
+            # child died; stop waiting so the run never wedges the manager.
+            for task in run.readers:
+                task.cancel()
+            await asyncio.gather(*run.readers, return_exceptions=True)
+            self._close_pipes(run)
         if run.stop_reason is not None:
             reason = run.stop_reason
         event: dict[str, Any] = (
@@ -381,19 +403,37 @@ class RunManager:
         )
         self._finish(run, event)
 
+    async def _wait_exit(self, run: _Run, limit: float | None = None) -> int | None:
+        """Wait for the child itself to exit, without waiting for its pipes.
+
+        ``asyncio``'s transport only finishes once every holder of the pipe is
+        gone, so a descendant that inherited stdout would otherwise keep a
+        finished run looking active. The transport exposes no exit event until
+        the pipes close, so the leader's return code is polled instead.
+        """
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + (run.timeout if limit is None else limit)
+        while run.process.returncode is None:
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return None
+            await asyncio.sleep(min(EXIT_POLL_SECONDS, remaining))
+        return run.process.returncode
+
     async def _terminate(self, run: _Run) -> None:
         """Send SIGTERM to the child's group, then SIGKILL after the grace period."""
         process = run.process
         if process.returncode is not None:
             return
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(process.pid, signal.SIGTERM)
-        try:
-            await asyncio.wait_for(process.wait(), self._grace_seconds)
-        except TimeoutError:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
-            await process.wait()
+        await asyncio.to_thread(kill_process_group, process.pid, grace_s=self._grace_seconds)
+
+    @staticmethod
+    def _close_pipes(run: _Run) -> None:
+        """Close our read ends when a surviving descendant holds them open."""
+        transport = getattr(run.process, "_transport", None)
+        if transport is not None:
+            with contextlib.suppress(Exception):
+                transport.close()
 
     def _finish(self, run: _Run, event: dict[str, Any]) -> None:
         """Mark *run* finished, publish its exit event and release its files."""
@@ -411,6 +451,8 @@ class RunManager:
         while len(self._finished) > self._history:
             evicted = self._finished.pop(0)
             self._release(self._runs.pop(evicted))
+        unregister_process_group(run.process.pid)
+        self._close_pipes(run)
         self._release_patch(run)
 
     @staticmethod

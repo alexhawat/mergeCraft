@@ -70,7 +70,10 @@ def main() -> int:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
     grandchild_file = spec.get("grandchild_pid_file")
     if grandchild_file:
-        grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        grandchild = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            start_new_session=bool(spec.get("grandchild_isolated")),
+        )
         Path(grandchild_file).write_text(str(grandchild.pid), encoding="utf-8")
     for line in spec.get("stdout", []):
         print(line, flush=True)

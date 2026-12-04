@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import signal
 from pathlib import Path
 from typing import Any
 
@@ -138,3 +140,30 @@ def test_no_zombie_after_normal_exit(
     assert events[-1] == {"exit": 0}
     pid = _pid(record)
     assert not support_child.pid_alive(pid)
+
+
+def test_stop_does_not_wait_forever_for_a_descendant_holding_the_pipes(
+    friend_repo: Path, auth: dict[str, str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    grandchild_file = tmp_path / "isolated-grandchild.pid"
+    record = support_child.install_spec(
+        monkeypatch,
+        tmp_path,
+        sleep=30,
+        grandchild_pid_file=str(grandchild_file),
+        grandchild_isolated=True,
+    )
+    workspace = _workspace(friend_repo)
+    with _client(friend_repo, grace_seconds=0.5) as client:
+        run_id = _start(client, auth, workspace.id, _document(friend_repo))
+        pid = _pid(record)
+        assert asyncio.run(support_child.wait_until(grandchild_file.exists, 5.0))
+        grandchild = int(grandchild_file.read_text(encoding="utf-8"))
+        assert client.delete(f"/api/runs/{run_id}", headers=auth).status_code == 200
+        assert _events(client, auth, run_id)[-1] == {"exit": None, "reason": "stopped"}
+    try:
+        gone = asyncio.run(support_child.wait_until(lambda: not support_child.pid_alive(pid), 5.0))
+        assert gone
+    finally:
+        if support_child.pid_alive(grandchild):
+            os.kill(grandchild, signal.SIGKILL)

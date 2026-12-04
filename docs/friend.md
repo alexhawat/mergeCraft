@@ -199,7 +199,7 @@ shown while the child keeps running. Copy copies what is on screen.
 One run is active at a time; a second start is refused until the first ends. A
 run can be stopped, and it is stopped when its time limit passes (120 s for a
 dry run, 1800 s for a review) or when the server shuts down. Stopping ends the
-child and the processes it started.
+child and the processes in its process group.
 
 A real review asks first: it runs with the keys on the machine, calls the model
 provider and may cost money. The confirmation says so, and cancelling starts
