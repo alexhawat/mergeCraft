@@ -5,8 +5,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
-
 STATIC = Path(__file__).resolve().parents[2] / "src" / "mergecraft" / "friend" / "static"
 NEW_MODULES = ("store.js", "graph.js", "inspector.js", "diff.js", "extensions.js")
 STAGE_MODULES = ("doc.js", "forms.js", "stages.js")
@@ -185,7 +183,6 @@ def test_stylesheet_defines_the_colour_properties() -> None:
 W4_MODULES = ("repos.js", "pages/repos.js", "pages/save.js")
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_routes_registry_lists_the_repositories_and_save_pages() -> None:
     path = STATIC / "routes.js"
     assert path.is_file(), "routes.js must exist"
@@ -196,7 +193,6 @@ def test_routes_registry_lists_the_repositories_and_save_pages() -> None:
     assert "/save/:workspace" in text
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_pipeline_page_has_no_save_dialog() -> None:
     path = STATIC / "pages" / "pipeline.js"
     assert path.is_file(), "pages/pipeline.js must exist"
@@ -205,20 +201,17 @@ def test_pipeline_page_has_no_save_dialog() -> None:
     assert "Save to this checkout" not in text
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_toolbar_links_to_the_save_page() -> None:
     text = (STATIC / "extensions.js").read_text(encoding="utf-8")
     assert "#/save/" in text
     assert "Review and save" in text
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_extensions_module_exports_save_sections() -> None:
     text = (STATIC / "extensions.js").read_text(encoding="utf-8")
     assert "export const saveSections" in text
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_new_page_modules_have_no_injection_sinks() -> None:
     missing = [name for name in W4_MODULES if not (STATIC / name).is_file()]
     assert missing == []
@@ -231,7 +224,6 @@ def test_new_page_modules_have_no_injection_sinks() -> None:
     assert violations == []
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_save_page_keeps_the_stale_behaviour_of_the_dialog() -> None:
     logic = STATIC / "repos.js"
     page = STATIC / "pages" / "save.js"
