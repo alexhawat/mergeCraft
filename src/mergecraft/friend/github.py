@@ -31,7 +31,7 @@ def check_owner_name(owner: str, name: str) -> None:
 
 
 def repo_path(owner: str, name: str, suffix: str = "") -> str:
-    """Return a ``repos/{owner}/{name}`` path built from validated parts (D2)."""
+    """Return a ``repos/{owner}/{name}`` path built from validated parts."""
     check_owner_name(owner, name)
     base = f"repos/{owner}/{name}"
     return f"{base}/{suffix}" if suffix else base
@@ -39,7 +39,7 @@ def repo_path(owner: str, name: str, suffix: str = "") -> str:
 
 @runtime_checkable
 class GitHubClient(Protocol):
-    """What a route needs from GitHub, and what the tests replace (D1)."""
+    """What a route needs from GitHub, and what the tests replace."""
 
     def available(self) -> bool:
         """Return whether ``gh`` is installed and signed in."""
@@ -59,7 +59,7 @@ class GitHubClient(Protocol):
 
 
 class GhCliClient:
-    """``GitHubClient`` backed by ``gh api`` (D1)."""
+    """``GitHubClient`` backed by ``gh api``."""
 
     def available(self) -> bool:
         """Return whether ``gh`` answers an authenticated call."""

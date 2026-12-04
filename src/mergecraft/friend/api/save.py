@@ -1,4 +1,4 @@
-"""Scaffolding, the target list and the save route (spec §5.5; D7-D15)."""
+"""Scaffolding, the target list and the save route (spec §5.5)."""
 
 from __future__ import annotations
 
@@ -86,7 +86,7 @@ def list_targets(request: Request, workspace_id: str) -> Any:
 
 @router.post("/workspaces/{workspace_id}/save")
 def save_workspace(request: Request, workspace_id: str, body: SaveTargetRequest) -> Any:
-    """Check the document, build the files and run the chosen target (D15)."""
+    """Check the document, build the files and run the chosen target."""
     workspace = _workspace(request, workspace_id)
     if workspace is None:
         return _error(404, "unknown-workspace", "unknown workspace")

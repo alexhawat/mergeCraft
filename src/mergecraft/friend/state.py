@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from mergecraft.friend.github import GitHubClient
     from mergecraft.friend.workspaces import Workspace
 
-#: How long one repository's status answer is reused (D3).
+#: How long one repository's status answer is reused.
 STATUS_TTL_SECONDS = 60.0
 
 
@@ -96,7 +96,7 @@ class FriendState:
         return Path(root.name)
 
     def status_recent(self, key: str) -> dict[str, Any] | None:
-        """Return the cached status for *key* while it is fresh (D3)."""
+        """Return the cached status for *key* while it is fresh."""
         cached = self.status_cache.get(key)
         if cached is None:
             return None
@@ -110,7 +110,7 @@ class FriendState:
         self.status_cache[key] = (time.monotonic(), payload)
 
     def close(self) -> None:
-        """Remove the temporary directory that held fetched remote files (D4)."""
+        """Remove the temporary directory that held fetched remote files."""
         root = self._temporary_root
         if root is not None:
             root.cleanup()

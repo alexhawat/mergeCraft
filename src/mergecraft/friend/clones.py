@@ -1,4 +1,4 @@
-"""Find the local clones of GitHub repositories (spec §8; D6, D18).
+"""Find the local clones of GitHub repositories (spec §8).
 
 The scan runs once at start. ``--cwd`` is examined too, so the checkout the
 editor is opened in counts as a clone; each direct child of a ``--repos-dir``
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
 
-#: Directories the scan examines at most (D6).
+#: Directories the scan examines at most.
 MAX_CLONES = 500
 
 _GITHUB_ORIGIN = re.compile(r"github\.com(?::\d+)?[:/]+([^/]+)/(.+?)(?:\.git)?(?:/)?$")

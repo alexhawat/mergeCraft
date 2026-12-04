@@ -1,6 +1,6 @@
 """Save targets: a pull request, a commit to the default branch, a local clone.
 
-The registry is append-only (D9); a later plan adds ``library`` without touching
+The registry is append-only; a later plan adds ``library`` without touching
 these entries. Every GitHub step is one function that takes the client, and the
 sequence stops at the first failed call, reporting its status and message.
 """
@@ -84,7 +84,7 @@ def probe_pull_request(workspace: Workspace, state: FriendState) -> tuple[bool, 
 
 
 def probe_commit(workspace: Workspace, state: FriendState) -> tuple[bool, str | None]:
-    """Return whether a commit to the default branch can work (D13)."""
+    """Return whether a commit to the default branch can work."""
     available, reason = _github_probe(workspace, state)
     if not available:
         return available, reason
@@ -99,7 +99,7 @@ def probe_commit(workspace: Workspace, state: FriendState) -> tuple[bool, str | 
 
 
 def probe_clone(workspace: Workspace, state: FriendState) -> tuple[bool, str | None]:
-    """Return whether a local clone of this workspace's repository is known (D14)."""
+    """Return whether a local clone of this workspace's repository is known."""
     if workspace.kind == "local":
         return True, None
     if state.clone_for(workspace.repo) is None:
@@ -177,7 +177,7 @@ def _git_data(
     *,
     base_commit: str,
 ) -> str:
-    """Create the blobs and the tree; return the tree SHA (D10)."""
+    """Create the blobs and the tree; return the tree SHA."""
     client = state.github
     owner, name = _split(workspace)
     changed = _changed(files)
@@ -292,7 +292,7 @@ def save_pull_request(
     files: list[dict[str, Any]],
     options: TargetOptions,
 ) -> SaveOutcome:
-    """Create one commit on one new branch and open one pull request (D10-D12)."""
+    """Create one commit on one new branch and open one pull request."""
     stale, new_head = remote_is_stale(workspace, state.github)
     if stale is not None:
         raise TargetError(409, "stale", "a pipeline file changed on GitHub since it was opened")
@@ -331,7 +331,7 @@ def save_commit(
     files: list[dict[str, Any]],
     options: TargetOptions,
 ) -> SaveOutcome:
-    """Create the same single commit and update the default branch without force (D13)."""
+    """Create the same single commit and update the default branch without force."""
     del options
     stale, new_head = remote_is_stale(workspace, state.github)
     if stale is not None:
@@ -363,7 +363,7 @@ def save_clone(
     files: list[dict[str, Any]],
     options: TargetOptions,
 ) -> SaveOutcome:
-    """Write the working tree of a known clone; no commit, no push (D14)."""
+    """Write the working tree of a known clone; no commit, no push."""
     clone = workspace if workspace.kind == "local" else state.clone_for(workspace.repo)
     if clone is None:
         raise TargetError(409, "no-clone", "no local clone of this repository was found")
@@ -432,7 +432,7 @@ def _write_workspace_files(workspace: Workspace, files: list[dict[str, Any]]) ->
 
 
 def _refresh_remote(workspace: Workspace, state: FriendState) -> None:
-    """Re-read the default branch's file SHAs and clear the overlay (D15)."""
+    """Re-read the default branch's file SHAs and clear the overlay."""
     workspace.overlay.clear()
     if workspace.repo is None or workspace.default_branch is None:
         return

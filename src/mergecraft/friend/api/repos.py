@@ -1,4 +1,4 @@
-"""Repository list, lazy status and open-without-a-clone (spec §5.5; D3, D4, D17)."""
+"""Repository list, lazy status and open-without-a-clone (spec §5.5)."""
 
 from __future__ import annotations
 
@@ -166,7 +166,7 @@ def _shape(config_text: str | None) -> str:
 
 @router.post("/repos/{owner}/{name}/open")
 def open_repo(request: Request, owner: str, name: str) -> Any:
-    """Fetch both files into a server-owned temporary directory (D4)."""
+    """Fetch both files into a server-owned temporary directory."""
     state = _state(request)
     if not state.github.available():
         return _unavailable()

@@ -2,7 +2,7 @@
 
 A local workspace is a checkout the server resolved itself. A remote workspace
 is a temporary directory holding the two pipeline files fetched from GitHub and
-their blob SHAs (spec §8; D4). The browser only ever holds a workspace id.
+their blob SHAs (spec §8). The browser only ever holds a workspace id.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 CONFIG_RELATIVE_PATH = Path(".mergecraft") / "config.yaml"
 #: The consumer workflow file, relative to a workspace root.
 WORKFLOW_RELATIVE_PATH = Path(".github") / "workflows" / "mergecraft.yml"
-#: Files larger than this are refused when a remote workspace is opened (D4).
+#: Files larger than this are refused when a remote workspace is opened.
 MAX_REMOTE_FILE_BYTES = 1024 * 1024
 
 
@@ -86,7 +86,7 @@ def local_workspace(root: Path) -> Workspace | None:
 
 
 def open_remote_workspace(state: FriendState, owner: str, name: str) -> Workspace:
-    """Fetch both pipeline files into a temporary directory and return it (D4)."""
+    """Fetch both pipeline files into a temporary directory and return it."""
     client = state.github
     status, repository = client.api("GET", repo_path(owner, name))
     if status == 404:
@@ -228,7 +228,7 @@ def remote_is_stale(
     workspace: Workspace,
     client: Any,
 ) -> tuple[str | None, str | None]:
-    """Return ``(stale_file, new_head)`` for a remote workspace (D11).
+    """Return ``(stale_file, new_head)`` for a remote workspace.
 
     ``stale_file`` is the relative path whose blob SHA at the default branch head
     differs from the one recorded at open, or ``None``. The branch head is read
