@@ -101,7 +101,11 @@ def test_workflow_is_wired_or_missing(tmp_path: Path) -> None:
 @pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize(
     ("answer", "expected"),
-    [(["ANTHROPIC_API_KEY"], "set"), ([], "missing"), (None, "unknown")],
+    [
+        (["LLM_PROVIDER_1_CLAUDE_CODE_OAUTH_TOKEN"], "set"),
+        ([], "missing"),
+        (None, "unknown"),
+    ],
 )
 def test_github_is_set_missing_or_unknown(
     tmp_path: Path,
@@ -144,7 +148,7 @@ def test_github_is_unknown_when_the_client_is_unavailable(tmp_path: Path) -> Non
 @pytest.mark.xfail(reason="green after W2", strict=True)
 def test_local_reads_the_env_file_beside_the_workspace(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
-    (repo / ".env").write_text("DEEPSEEK_API_KEY=placeholder\n", encoding="utf-8")
+    (repo / ".env").write_text("LLM_PROVIDER_2_API_KEY=placeholder\n", encoding="utf-8")
     rows = _rows(_remote_workspace(repo, repo_slug=None), build_state(repo))
     assert rows["deepseek"].local == "set"
     assert rows["anthropic"].local == "missing"
@@ -168,10 +172,7 @@ def test_terminal_command_names_the_sign_in_for_a_non_api_key_provider(
     rows = _rows(_remote_workspace(repo, repo_slug=None), build_state(repo))
     assert rows["deepseek"].terminal_command is None
     command = rows["anthropic"].terminal_command
-    assert command is not None
-    assert "mergecraft provider auth anthropic" in command
-    assert "--scope" in command
-    assert "local" in command
+    assert command == "mergecraft provider auth anthropic --scope both"
 
 
 @pytest.mark.xfail(reason="green after W2", strict=True)
