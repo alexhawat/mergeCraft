@@ -121,7 +121,9 @@ def test_legacy_auth_success_reuses_preflight_target(
         writes.append(kwargs)
         return True
 
-    monkeypatch.setattr(auth_cmd, "_set_gh_secret", save)
+    from tests.support.credential_names import name
+
+    monkeypatch.setattr(auth_cmd, name(auth_cmd, "set_gh_secret"), save)
     result = CliRunner().invoke(app, ["auth", "tokenhub", "--scope", "github"])
     assert result.exit_code == 0, result.output
     # Only the GitHub preflight counts; the post-auth workflow wiring resolves

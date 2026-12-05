@@ -32,7 +32,7 @@ def test_provider_auth_preflight_before_collection(
 
     monkeypatch.setattr(auth_cmd.subprocess, "run", run)
     # ``_cancelable_getpass`` never returns ``None`` (a cancel raises), so the
-    # stub must hand back a value; ``_set_gh_secret`` is recorded instead of
+    # stub must hand back a value; the secret setter is recorded instead of
     # shelling out so the assertion stays about preflight ordering.
     writes: list[str] = []
 
@@ -40,7 +40,9 @@ def test_provider_auth_preflight_before_collection(
         writes.append(kwargs["name"])
         return True
 
-    monkeypatch.setattr(auth_cmd, "_set_gh_secret", save_secret)
+    from tests.support.credential_names import name
+
+    monkeypatch.setattr(auth_cmd, name(auth_cmd, "set_gh_secret"), save_secret)
 
     def collect(_prompt: str) -> str:
         calls.append("prompt")
@@ -147,7 +149,9 @@ def test_provider_auth_both_reports_github_failure_after_local_write(
         local=True, github=auth_cmd.GitHubSecretTarget("owner/target"), env_path=tmp_path / ".env"
     )
     monkeypatch.setattr("mergecraft.cli.roster_seed.seed_reviewer_p0_after_auth", lambda **kw: None)
-    monkeypatch.setattr(auth_cmd, "_set_gh_secret", lambda **kw: False)
+    from tests.support.credential_names import name
+
+    monkeypatch.setattr(auth_cmd, name(auth_cmd, "set_gh_secret"), lambda **kw: False)
     provider_cmd._persist_indexed_credentials(
         ENTRY, "both", {"API_KEY": "fake-key"}, cwd=tmp_path, target=target
     )
@@ -169,6 +173,8 @@ def test_provider_auth_persistence_uses_captured_destination(
         writes.append(kwargs["repo_slug"])
         return True
 
-    monkeypatch.setattr(auth_cmd, "_set_gh_secret", save)
+    from tests.support.credential_names import name
+
+    monkeypatch.setattr(auth_cmd, name(auth_cmd, "set_gh_secret"), save)
     provider_cmd.run_provider_auth(ENTRY, "github", cwd=tmp_path)
     assert writes == ["approved/target"]
