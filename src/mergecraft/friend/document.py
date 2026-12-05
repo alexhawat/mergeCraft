@@ -125,14 +125,19 @@ def check(workspace: Workspace, document: Mapping[str, Any]) -> list[dict[str, A
     return issues
 
 
-def view(workspace: Workspace, document: Mapping[str, Any]) -> dict[str, Any]:
+def view(
+    workspace: Workspace,
+    document: Mapping[str, Any],
+    *,
+    state: Any | None = None,
+) -> dict[str, Any]:
     """Return the stages, agents and edges the page draws (spec §4.3)."""
     raw_agents = document.get("agents")
     explicit = raw_agents if isinstance(raw_agents, Mapping) else {}
     agents = _effective_agents(document, explicit)
     _apply_levels(agents)
     _apply_deletable(agents)
-    _apply_credentials(workspace, document, agents)
+    _apply_credentials(workspace, document, agents, state)
     stage_summaries = summaries(document)
     stages = [
         {
@@ -258,11 +263,12 @@ def _apply_credentials(
     workspace: Workspace,
     document: Mapping[str, Any],
     agents: list[dict[str, Any]],
+    state: Any | None,
 ) -> None:
     """Fill each chain entry's ``credential`` from its provider's status (spec §4.3)."""
     if not workspace.workflow_path.is_file() and "workflow_text" not in workspace.overlay:
         return
-    rows = {row.provider: row for row in status_for_document(workspace, document)}
+    rows = {row.provider: row for row in status_for_document(workspace, document, state)}
     for agent in agents:
         for entry in agent["modelChain"]:
             row = rows.get(str(entry["provider"]))

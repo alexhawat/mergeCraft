@@ -87,11 +87,12 @@ def get_pipeline(request: Request, workspace_id: str) -> Any:
         document = load_config_dict(workspace.config_path)
     except (ValueError, yaml.YAMLError):
         return _error(422, "document", "the configuration could not be read as a mapping")
+    state: FriendState = request.app.state.friend
     return {
         "document": document,
         "hashes": file_hashes(workspace),
         "commented": config_has_yaml_comments(workspace.config_path),
-        "view": view(workspace, document),
+        "view": view(workspace, document, state=state),
         "issues": check(workspace, document),
     }
 
@@ -102,7 +103,11 @@ def check_pipeline(request: Request, workspace_id: str, body: DocumentRequest) -
     workspace = _workspace(request, workspace_id)
     if workspace is None:
         return _error(404, "unknown-workspace", "unknown workspace")
-    return {"view": view(workspace, body.document), "issues": check(workspace, body.document)}
+    state: FriendState = request.app.state.friend
+    return {
+        "view": view(workspace, body.document, state=state),
+        "issues": check(workspace, body.document),
+    }
 
 
 @router.post("/workspaces/{workspace_id}/pipeline/preview")
@@ -129,9 +134,10 @@ def edit_pipeline(request: Request, workspace_id: str, body: EditRequest) -> Any
         return _error(400, "bad-op", str(exc))
     except OperationRefused as exc:
         return _error(422, "op-refused", str(exc))
+    state: FriendState = request.app.state.friend
     return {
         "document": document,
-        "view": view(workspace, document),
+        "view": view(workspace, document, state=state),
         "issues": check(workspace, document),
     }
 

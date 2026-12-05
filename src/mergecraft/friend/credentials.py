@@ -108,7 +108,7 @@ def status_for_document(
     providers = _providers(document)
     wired = _wired_providers(workspace)
     secrets = _local_secrets(workspace)
-    return [_row(provider, workspace, settings, wired, secrets) for provider in providers]
+    return [_row(provider, workspace, settings, wired, secrets, state) for provider in providers]
 
 
 def _row(
@@ -117,6 +117,7 @@ def _row(
     settings: RepoSettings | None,
     wired: frozenset[str],
     local_secrets: Mapping[str, str],
+    state: FriendState | None,
 ) -> ProviderStatus:
     entry = lookup_registry_entry(settings, provider)
     auth_kind = _auth_kind(provider, entry)
@@ -126,7 +127,7 @@ def _row(
         auth_kind=auth_kind,
         secret_names=names,
         workflow="wired" if provider in wired else "missing",
-        github=_github_state(workspace, names),
+        github=_github_state(workspace, names, state),
         local=_local_state(workspace, names, local_secrets),
         terminal_command=_terminal_command(provider, auth_kind, workspace),
     )
@@ -227,7 +228,9 @@ def repo_slug(workspace: Workspace) -> str | None:
     return f"{match.group(1)}/{match.group(2)}" if match else None
 
 
-def _github_state(workspace: Workspace, names: tuple[str, ...]) -> str:
+def _github_state(workspace: Workspace, names: tuple[str, ...], state: FriendState | None) -> str:
+    if state is not None and not state.github.available():
+        return "unknown"
     slug = repo_slug(workspace)
     if slug is None or not names:
         return "unknown"

@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from tests.friend.conftest import TOKEN, build_state, write_config
+from tests.friend.support_github import FakeGitHub
 
 STATUS_CONFIG = """\
 providers:
@@ -115,7 +116,7 @@ def test_github_is_set_missing_or_unknown(
     repo = _repo(tmp_path)
     monkeypatch.setattr(credentials, "list_repo_secrets", lambda _repo: answer)
     credentials.clear_github_cache()
-    rows = _rows(_remote_workspace(repo), build_state(repo))
+    rows = _rows(_remote_workspace(repo), build_state(repo, github=FakeGitHub()))
     assert rows["anthropic"].github == expected
 
 
@@ -127,7 +128,7 @@ def test_github_is_unknown_without_a_repository_and_never_asks_gh(
     repo = _repo(tmp_path)
     calls: list[str] = []
     monkeypatch.setattr(credentials, "list_repo_secrets", lambda name: calls.append(name))
-    rows = _rows(_remote_workspace(repo, repo_slug=None), build_state(repo))
+    rows = _rows(_remote_workspace(repo, repo_slug=None), build_state(repo, github=FakeGitHub()))
     assert rows["anthropic"].github == "unknown"
     assert calls == []
 
@@ -198,7 +199,7 @@ def test_the_github_answer_is_cached_until_it_is_dropped(
     monkeypatch.setattr(credentials, "list_repo_secrets", answer)
     credentials.clear_github_cache()
     workspace = _remote_workspace(repo)
-    state = build_state(repo)
+    state = build_state(repo, github=FakeGitHub())
     _rows(workspace, state)
     _rows(workspace, state)
     assert calls == ["alex/sample"]
