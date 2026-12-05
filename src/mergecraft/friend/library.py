@@ -83,17 +83,14 @@ def pipeline_keys(document: Mapping[str, Any]) -> dict[str, Any]:
 def _entry_path(directory: Path, name: str, *, must_exist: bool) -> Path:
     if not valid_name(name):
         raise LibraryError(400, "invalid-name", f"invalid pipeline name {name!r}")
-    # The regex above is what makes the name safe; ``basename`` makes that
-    # explicit to a reader and removes any directory component before the join.
-    safe_name = os.path.basename(name)
-    if safe_name != name:
-        raise LibraryError(400, "invalid-name", "the name escapes the library directory")
     base = Path(directory).resolve()
-    path = base / f"{safe_name}.yaml"
+    candidate = os.path.normpath(os.path.join(str(base), f"{name}.yaml"))
+    prefix = str(base) if base == Path(base.anchor) else str(base) + os.sep
+    if not candidate.startswith(prefix):
+        raise LibraryError(400, "invalid-name", "the name escapes the library directory")
+    path = Path(candidate)
     if path.is_symlink():
         raise LibraryError(400, "symlink", "a symlink is not a library entry")
-    if not path.resolve().is_relative_to(base):
-        raise LibraryError(400, "invalid-name", "the name escapes the library directory")
     if must_exist and not path.is_file():
         raise LibraryError(404, "not-found", f"no saved pipeline named {name!r}")
     return path
