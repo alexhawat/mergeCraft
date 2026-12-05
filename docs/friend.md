@@ -179,10 +179,12 @@ provider the pipeline names but the repository does not register is reported
 with the `mergecraft provider add --label <label>` command to run, and no row is
 added. Applying is one history step, so **Undo** restores the previous roster.
 
-On the Library page, **Edit** opens a saved pipeline in the same graph,
-**Apply to a repository** applies it to the chosen workspace, **Duplicate** saves
-a copy under the next free `-copy` name, and **Delete** asks for confirmation
-before removing the file. **New blank pipeline** creates an empty entry.
+On the Library page, **Use template** applies a template to the chosen
+workspace, **Save to library** starts a new saved pipeline from one, **Edit**
+opens a saved pipeline in the same graph, **Apply to a repository** applies it to
+the chosen workspace, **Duplicate** saves a copy under the next free `-copy`
+name, and **Delete** asks for confirmation before removing the file. **New blank
+pipeline** creates an empty entry.
 
 ## Editing stage settings
 

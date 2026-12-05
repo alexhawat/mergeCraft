@@ -170,6 +170,7 @@ export async function render({ api, session, reload }) {
     article.appendChild(element("h2", null, card.title));
     article.appendChild(element("p", "muted", card.summary));
     article.appendChild(button("Use template", () => useTemplate(card, article)));
+    article.appendChild(button("Save to library", () => templateToLibrary(card, article)));
     grid.appendChild(article);
   }
   section.appendChild(grid);
@@ -183,9 +184,38 @@ export async function render({ api, session, reload }) {
       return;
     }
     try {
-      await applyToWorkspace(api, workspaces[0].id, { template: card.id });
+      await applyToWorkspace(api, target.value || workspaces[0].id, {
+        template: card.id,
+      });
     } catch (error) {
       status.textContent = error.message || "The template was not applied.";
+    }
+  }
+
+  async function templateToLibrary(card, article) {
+    status.textContent = "";
+    if (!workspaces.length) {
+      article.appendChild(
+        notice("Open a repository first, then save this template to the library."),
+      );
+      return;
+    }
+    try {
+      const answer = await api(
+        `/api/workspaces/${target.value || workspaces[0].id}/apply`,
+        { method: "POST", body: { source: { template: card.id } } },
+      );
+      const name = nextCopyName(
+        card.id,
+        entries.map((item) => item.name),
+      );
+      await api(`/api/library/${encodeURIComponent(name)}`, {
+        method: "PUT",
+        body: { document: answer.document, overwrite: false },
+      });
+      await openLibraryEntry(api, name);
+    } catch (error) {
+      status.textContent = error.message || "The template was not saved.";
     }
   }
 
