@@ -157,6 +157,10 @@ export async function render({ api, session, workspaceId, reload }) {
   libraryFields.appendChild(nameFeedback);
   right.appendChild(libraryFields);
 
+  function currentName() {
+    return String(nameInput.value || "").trim();
+  }
+
   function syncLibraryFields() {
     const library = chosen === "library";
     libraryFields.hidden = !library;
@@ -166,7 +170,7 @@ export async function render({ api, session, workspaceId, reload }) {
     if (!nameInput.value) {
       nameInput.value = workspace.kind === "library" ? workspace.label || "" : "";
     }
-    nameFeedback.textContent = validName(nameInput.value.trim())
+    nameFeedback.textContent = validName(currentName())
       ? ""
       : "Use lower-case letters, digits and hyphens.";
     syncPrimary();
@@ -180,7 +184,7 @@ export async function render({ api, session, workspaceId, reload }) {
     : "No target is available";
 
   function syncPrimary() {
-    const missingName = chosen === "library" && !validName(nameInput.value.trim());
+    const missingName = chosen === "library" && !validName(currentName());
     primary.disabled = errors.length > 0 || chosen === null || changed.length === 0 || missingName;
   }
 
@@ -255,8 +259,8 @@ export async function render({ api, session, workspaceId, reload }) {
         target: chosen,
       };
       if (chosen === "library") {
-        body.name = nameInput.value.trim();
-        body.overwrite = overwriteInput.checked;
+        body.name = currentName();
+        body.overwrite = overwriteInput.checked === true;
       }
       const answer = await api(`/api/workspaces/${workspaceId}/save`, {
         method: "POST",
