@@ -1,0 +1,20 @@
+id: primary-backup
+title: Primary and backup model
+summary: One reviewer with a second model in its chain, so a provider failure does not stop the review.
+shape:
+  - reviewer
+  - verifier
+pipeline:
+  models:
+    - "{primary}"
+    - "{secondary}"
+  agents:
+    reviewer:
+      role: reviewer
+      modelChain:
+        - "{primary}"
+        - "{secondary}"
+    verifier:
+      role: verifier
+      modelChain:
+        - "{primary}"

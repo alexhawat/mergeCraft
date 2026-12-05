@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from mergecraft.friend.github import GhCliClient
+from mergecraft.friend.library import default_library_dir
 from mergecraft.friend.runs import RunManager
 
 if TYPE_CHECKING:
@@ -36,6 +37,7 @@ class FriendState:
     workspaces: list[Workspace]
     github: GitHubClient
     clones: dict[str, Workspace]
+    library_dir: Path
     status_cache: dict[str, tuple[float, dict[str, Any]]]
     _temporary_root: tempfile.TemporaryDirectory[str] | None
     _remote_seq: int
@@ -50,12 +52,18 @@ class FriendState:
         github: GitHubClient | None = None,
         clones: Mapping[str, Workspace] | None = None,
         runs: RunManager | None = None,
+        library_dir: Path | None = None,
     ) -> None:
         object.__setattr__(self, "token", token)
         object.__setattr__(self, "port", port)
         object.__setattr__(self, "workspaces", list(workspaces))
         object.__setattr__(self, "github", github if github is not None else GhCliClient())
         object.__setattr__(self, "clones", dict(clones or {}))
+        object.__setattr__(
+            self,
+            "library_dir",
+            library_dir if library_dir is not None else default_library_dir(),
+        )
         object.__setattr__(self, "status_cache", {})
         object.__setattr__(self, "_temporary_root", None)
         object.__setattr__(self, "_remote_seq", 0)

@@ -1,0 +1,18 @@
+id: single-reviewer
+title: Single reviewer
+summary: One reviewer reads the diff; a verifier checks the findings before they publish.
+shape:
+  - reviewer
+  - verifier
+pipeline:
+  models:
+    - "{primary}"
+  agents:
+    reviewer:
+      role: reviewer
+      modelChain:
+        - "{primary}"
+    verifier:
+      role: verifier
+      modelChain:
+        - "{primary}"
