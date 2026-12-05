@@ -75,7 +75,11 @@ class NoWorkflowFile(Exception):
 
 
 class WiringFailure(ValueError):
-    """Raised when the workflow cannot be wired; the message names the provider."""
+    """Raised when the workflow cannot be wired; ``message`` is safe to return."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
 
 
 def issue(
@@ -187,7 +191,7 @@ def preview(
         try:
             after_workflow = _wired_workflow_text(workspace, document)
         except WiringFailure as exc:
-            issues.append(issue("error", "workflow-wiring", "", str(exc)))
+            issues.append(issue("error", "workflow-wiring", "", exc.message))
             after_workflow = workspace.overlay.get("workflow_text", before_workflow)
     return {
         "files": [
@@ -221,7 +225,7 @@ def save(
         try:
             after_workflow = _wired_workflow_text(workspace, document)
         except WiringFailure as exc:
-            raise DocumentHasErrors([issue("error", "workflow-wiring", "", str(exc))]) from None
+            raise DocumentHasErrors([issue("error", "workflow-wiring", "", exc.message)]) from None
     save_config_dict(workspace.config_path, dict(document))
     if after_workflow is not None:
         current_workflow = _read_text(workspace.workflow_path)
@@ -250,10 +254,11 @@ def _wired_workflow_text(workspace: Workspace, document: Mapping[str, Any]) -> s
         try:
             change = apply_workflow_sync(root, workflow_target)
         except WorkflowSyncError as exc:
-            raise WiringFailure(str(exc)) from None
-        except WorkflowAuthManifestError as exc:
-            raise WiringFailure(str(exc)) from None
-        except typer.Exit:
+            raise WiringFailure(
+                f"provider {exc.provider!r} is not registered — run "
+                f"mergecraft provider add --label {exc.provider} first"
+            ) from None
+        except (WorkflowAuthManifestError, typer.Exit):
             raise WiringFailure("the workflow file could not be read") from None
         if change is None:
             return start

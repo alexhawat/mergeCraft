@@ -77,7 +77,15 @@ app.add_typer(agents_app, name="agents")
 
 
 class WorkflowSyncError(ValueError):
-    """Raised when workflow sync cannot proceed; the message is operator-facing."""
+    """Raised when workflow sync cannot proceed; ``provider`` names the missing row."""
+
+    def __init__(self, provider: str) -> None:
+        message = (
+            f"provider {provider!r} is not registered — run "
+            f"mergecraft provider add --label {provider} first"
+        )
+        super().__init__(message)
+        self.provider = provider
 
 
 def _workflow_option() -> Path:
@@ -450,10 +458,7 @@ def apply_workflow_sync(repo_root: Path, workflow_path: Path) -> WorkflowChange 
         for provider_label in unique_providers:
             entry = registry.lookup(provider_label)
             if entry is None:
-                raise WorkflowSyncError(
-                    f"provider {provider_label!r} is not registered — run "
-                    f"mergecraft provider add --label {provider_label} first"
-                )
+                raise WorkflowSyncError(provider_label)
             base_url = _registry_entry_base_url(entry)
             if base_url:
                 provider_change = apply_provider_env_wiring(
