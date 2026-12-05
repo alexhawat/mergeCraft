@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from mergecraft.friend.github import GhCliClient
+from mergecraft.friend.runs import RunManager
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -38,6 +39,7 @@ class FriendState:
     status_cache: dict[str, tuple[float, dict[str, Any]]]
     _temporary_root: tempfile.TemporaryDirectory[str] | None
     _remote_seq: int
+    runs: RunManager
 
     def __init__(
         self,
@@ -47,6 +49,7 @@ class FriendState:
         workspaces: Iterable[Workspace] = (),
         github: GitHubClient | None = None,
         clones: Mapping[str, Workspace] | None = None,
+        runs: RunManager | None = None,
     ) -> None:
         object.__setattr__(self, "token", token)
         object.__setattr__(self, "port", port)
@@ -56,6 +59,7 @@ class FriendState:
         object.__setattr__(self, "status_cache", {})
         object.__setattr__(self, "_temporary_root", None)
         object.__setattr__(self, "_remote_seq", 0)
+        object.__setattr__(self, "runs", runs if runs is not None else RunManager())
 
     def workspace(self, workspace_id: str) -> Workspace | None:
         """Return the workspace with *workspace_id*, or ``None`` when unknown."""

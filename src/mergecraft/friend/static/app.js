@@ -29,6 +29,9 @@ async function api(path, options = {}) {
   }
   const body = options.body === undefined ? undefined : JSON.stringify(options.body);
   const response = await fetch(path, { ...options, headers, body });
+  if (options.stream) {
+    return response;
+  }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
     const message = payload.error ? payload.error.message : response.statusText;

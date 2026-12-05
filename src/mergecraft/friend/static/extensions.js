@@ -38,6 +38,11 @@ export const toolbar = [
     },
   },
   {
+    id: "dry-run",
+    label: "Dry-run",
+    href: (context) => `#/dryrun/${context.workspaceId}`,
+  },
+  {
     id: "review-and-save",
     label: "Review and save",
     href: (context) => `#/save/${context.workspaceId}`,

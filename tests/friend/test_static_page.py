@@ -233,3 +233,38 @@ def test_save_page_keeps_the_stale_behaviour_of_the_dialog() -> None:
     assert "The files changed on disk" in text
     assert "Keep my version open" in text
     assert "Reload from GitHub" in text
+
+
+DRYRUN_MODULES = ("stream.js", "pages/dryrun.js")
+
+
+def test_routes_registry_lists_the_dry_run_page() -> None:
+    routes = (STATIC / "routes.js").read_text(encoding="utf-8")
+    assert "pages/dryrun.js" in routes
+    assert "/dryrun" in routes
+
+
+def test_extensions_registers_the_dry_run_toolbar_entry() -> None:
+    extensions = (STATIC / "extensions.js").read_text(encoding="utf-8")
+    assert '"Dry-run"' in extensions
+    assert "#/dryrun/" in extensions
+
+
+def test_dry_run_page_never_puts_the_token_in_a_url() -> None:
+    page = STATIC / "pages" / "dryrun.js"
+    assert page.is_file(), "pages/dryrun.js must exist"
+    text = page.read_text(encoding="utf-8")
+    assert "EventSource" not in text
+    assert "token=" not in text
+
+
+def test_dry_run_modules_have_no_injection_sinks() -> None:
+    missing = [name for name in DRYRUN_MODULES if not (STATIC / name).is_file()]
+    assert missing == []
+    violations = [
+        f"{sink} in {name}"
+        for name in DRYRUN_MODULES
+        for sink in ("innerHTML", "insertAdjacentHTML", "document.write")
+        if sink in (STATIC / name).read_text(encoding="utf-8")
+    ]
+    assert violations == []
