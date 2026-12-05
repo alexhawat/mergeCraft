@@ -28,16 +28,14 @@ def _workspace(tmp_path: Path, config: dict[str, Any] | None = None) -> Any:
 
 
 def _document(workspace: Any, resolved: dict[str, Any]) -> dict[str, Any]:
-    from mergecraft.friend.library import apply
-
     from mergecraft.cli.init_cmd import config_template
     from mergecraft.config.yaml_unique import safe_load_unique
+    from mergecraft.friend.library import apply
 
     base = safe_load_unique(config_template()) or {}
     return apply(base, resolved["pipeline"])
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_four_templates_with_cards_exist() -> None:
     from mergecraft.friend.templates import list_templates
 
@@ -49,13 +47,11 @@ def test_four_templates_with_cards_exist() -> None:
     )
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_every_template_pipeline_is_already_only_roster_keys() -> None:
     from importlib.resources import files
 
-    from mergecraft.friend.library import pipeline_keys
-
     from mergecraft.config.yaml_unique import safe_load_unique
+    from mergecraft.friend.library import pipeline_keys
 
     resource = files("mergecraft.data").joinpath("friend/templates")
     names = sorted(path.name for path in resource.iterdir() if path.name.endswith(".yaml"))
@@ -73,12 +69,10 @@ def test_every_template_pipeline_is_already_only_roster_keys() -> None:
     assert violations == []
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize("template_id", IDS)
 def test_each_template_applied_to_init_passes_the_check(tmp_path: Path, template_id: str) -> None:
-    from mergecraft.friend.templates import resolve
-
     from mergecraft.friend.document import check
+    from mergecraft.friend.templates import resolve
 
     workspace = _workspace(tmp_path)
     resolved = resolve(template_id, workspace)
@@ -87,11 +81,9 @@ def test_each_template_applied_to_init_passes_the_check(tmp_path: Path, template
     assert errors == []
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_two_reviewers_run_at_the_same_dispatch_level(tmp_path: Path) -> None:
-    from mergecraft.friend.templates import resolve
-
     from mergecraft.friend.document import view
+    from mergecraft.friend.templates import resolve
 
     workspace = _workspace(tmp_path)
     document = _document(workspace, resolve("two-reviewers", workspace))
@@ -105,11 +97,9 @@ def test_two_reviewers_run_at_the_same_dispatch_level(tmp_path: Path) -> None:
     assert len({agent["level"] for agent in reviewers}) == 1
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_security_lens_runs_after_the_reviewer(tmp_path: Path) -> None:
-    from mergecraft.friend.templates import resolve
-
     from mergecraft.friend.document import view
+    from mergecraft.friend.templates import resolve
 
     workspace = _workspace(tmp_path)
     document = _document(workspace, resolve("reviewer-security-lens", workspace))
@@ -120,7 +110,6 @@ def test_the_security_lens_runs_after_the_reviewer(tmp_path: Path) -> None:
     assert lens_agents[0]["level"] == 1
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_primary_and_backup_has_a_two_long_chain(tmp_path: Path) -> None:
     from mergecraft.friend.templates import resolve
 
@@ -131,7 +120,6 @@ def test_primary_and_backup_has_a_two_long_chain(tmp_path: Path) -> None:
     assert chain[0] != chain[1]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_one_unknown_provider_with_one_model_drops_the_secondary(tmp_path: Path) -> None:
     from mergecraft.friend.templates import resolve
 

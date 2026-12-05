@@ -25,7 +25,6 @@ PIPELINE: dict[str, Any] = {
 }
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_list_get_put_delete(client: Any, auth: dict[str, str], library_dir: Path) -> None:
     put = client.put("/api/library/two-eyes", headers=auth, json={"document": PIPELINE})
     assert put.status_code == 200, put.text
@@ -50,7 +49,6 @@ def test_list_get_put_delete(client: Any, auth: dict[str, str], library_dir: Pat
     assert client.get("/api/library", headers=auth).json() == []
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_library_workspace_offers_only_the_library_target(
     client: Any, auth: dict[str, str], library_dir: Path
 ) -> None:
@@ -62,7 +60,6 @@ def test_a_library_workspace_offers_only_the_library_target(
     assert available == ["library"]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_library_check_skips_wiring_and_writer_steps_by_kind(
     client: Any, auth: dict[str, str], library_dir: Path
 ) -> None:
@@ -93,7 +90,6 @@ def test_library_check_skips_wiring_and_writer_steps_by_kind(
     assert "comments-removed" not in codes
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_used_by_lists_a_known_workspace_same_true_and_false(
     client: Any, auth: dict[str, str], friend_state: Any, library_dir: Path
 ) -> None:
@@ -133,7 +129,6 @@ def test_every_library_route_needs_the_token(client: Any, method: str, path: str
     assert response.status_code == 401
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_get_templates_returns_the_card_shape(client: Any, auth: dict[str, str]) -> None:
     response = client.get("/api/templates", headers=auth)
     assert response.status_code == 200

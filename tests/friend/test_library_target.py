@@ -5,8 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 
 def _save(client: Any, workspace: Any, auth: dict[str, str], document: dict[str, Any], **body: Any):
     return client.post(
@@ -16,7 +14,6 @@ def _save(client: Any, workspace: Any, auth: dict[str, str], document: dict[str,
     )
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_target_stores_pipeline_keys_not_the_document(
     client: Any, workspace: Any, auth: dict[str, str], library_dir: Path
 ) -> None:
@@ -33,7 +30,6 @@ def test_the_target_stores_pipeline_keys_not_the_document(
     assert stored == pipeline_keys(document)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_an_existing_name_is_409_without_overwrite(
     client: Any, workspace: Any, auth: dict[str, str]
 ) -> None:
@@ -49,7 +45,6 @@ def test_an_existing_name_is_409_without_overwrite(
     assert third.status_code == 200, third.text
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_save_without_a_name_is_refused(
     client: Any, workspace: Any, auth: dict[str, str]
 ) -> None:

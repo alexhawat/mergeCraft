@@ -6,7 +6,6 @@ import copy
 from pathlib import Path
 from typing import Any
 
-import pytest
 import yaml
 
 PIPELINE_KEY_SET = {
@@ -52,7 +51,6 @@ PIPELINE: dict[str, Any] = {
 }
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_only_the_roster_keys_differ_between_input_and_output() -> None:
     from mergecraft.friend.library import apply
 
@@ -69,7 +67,6 @@ def test_only_the_roster_keys_differ_between_input_and_output() -> None:
     assert result["review"]["fastPath"] is True
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_key_the_pipeline_lacks_is_removed() -> None:
     from mergecraft.friend.library import apply
 
@@ -78,11 +75,9 @@ def test_a_key_the_pipeline_lacks_is_removed() -> None:
     assert "allowFallback" not in result
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_comments_outside_the_roster_keys_survive_a_save(tmp_path: Path) -> None:
-    from mergecraft.friend.library import apply
-
     from mergecraft.config.io import save_config_dict
+    from mergecraft.friend.library import apply
 
     path = tmp_path / "config.yaml"
     path.write_text(
@@ -111,7 +106,6 @@ def test_comments_outside_the_roster_keys_survive_a_save(tmp_path: Path) -> None
     assert "trust:" in text
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_existing_provider_rows_keep_their_env_index_and_fields() -> None:
     from mergecraft.friend.library import apply
 
@@ -123,7 +117,6 @@ def test_existing_provider_rows_keep_their_env_index_and_fields() -> None:
     assert result["providers"] == rows_before
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_missing_provider_is_reported_and_no_row_is_added() -> None:
     from mergecraft.friend.library import apply, missing_providers
 
@@ -136,7 +129,6 @@ def test_a_missing_provider_is_reported_and_no_row_is_added() -> None:
     assert missing_providers(target, pipeline) == ["openai"]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_applying_the_same_pipeline_twice_is_a_no_op() -> None:
     from mergecraft.friend.library import apply
 
@@ -144,7 +136,6 @@ def test_applying_the_same_pipeline_twice_is_a_no_op() -> None:
     assert apply(once, PIPELINE) == once
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_apply_route_returns_the_document_view_and_issues_and_writes_nothing(
     client: Any, workspace: Any, auth: dict[str, str]
 ) -> None:
@@ -162,7 +153,6 @@ def test_the_apply_route_returns_the_document_view_and_issues_and_writes_nothing
     assert workspace.config_path.read_text(encoding="utf-8") == before
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_apply_route_reports_a_missing_provider_with_the_command(
     client: Any, workspace: Any, auth: dict[str, str], library_dir: Path
 ) -> None:

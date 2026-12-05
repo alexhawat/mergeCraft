@@ -122,7 +122,6 @@ def test_init_templates_are_public_and_unchanged(tmp_path: Path, monkeypatch: An
     assert (repo / WORKFLOW_PATH).read_text(encoding="utf-8") == init_cmd.workflow_template()
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize(
     "template",
     ["single-reviewer", "primary-backup", "two-reviewers", "reviewer-security-lens"],

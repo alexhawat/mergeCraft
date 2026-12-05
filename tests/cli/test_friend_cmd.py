@@ -6,14 +6,16 @@ import os
 import re
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import pytest
 from tests.support.cli_text import compact_cli_text
 from typer.testing import CliRunner
 
 from mergecraft.cli.app import app
 from mergecraft.cli.exits import CLI_CONFIGURATION_EXIT_CODE
+
+if TYPE_CHECKING:
+    import pytest
 
 ENV = {"COLUMNS": "200", "NO_COLOR": "1", "TERM": "dumb"}
 NARROW_ENV = {**ENV, "COLUMNS": "40"}
@@ -151,14 +153,12 @@ def test_repos_dir_is_repeatable(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     assert result.exit_code == 0
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_library_dir_appears_in_help() -> None:
     result = CliRunner().invoke(app, ["friend", "--help"], env=ENV)
     assert result.exit_code == 0
     assert "--library-dir" in compact_cli_text(result.stdout)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_library_dir_that_is_a_file_exits_30(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -169,7 +169,6 @@ def test_library_dir_that_is_a_file_exits_30(
     assert str(not_a_directory) in compact_cli_text(result.stderr)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_xdg_config_home_does_not_move_the_default(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -181,7 +180,6 @@ def test_xdg_config_home_does_not_move_the_default(
     assert str(tmp_path / "elsewhere") not in str(captured["state"].library_dir)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_repos_dir_and_library_dir_together(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -204,7 +202,6 @@ def test_repos_dir_and_library_dir_together(
         assert text not in os.environ.values()
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_either_bad_directory_exits_30_and_names_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -9,8 +9,6 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-import pytest
-
 DOCUMENT: dict[str, Any] = {
     "trust": {"selfReview": "full", "agentSandbox": "same-repo"},
     "setupScript": "make setup",
@@ -41,7 +39,6 @@ DOCUMENT: dict[str, Any] = {
 }
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_pipeline_keys_keeps_only_the_roster_keys() -> None:
     from mergecraft.friend.library import pipeline_keys
 
@@ -66,7 +63,6 @@ def test_pipeline_keys_keeps_only_the_roster_keys() -> None:
         assert forbidden not in keys
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_pipeline_keys_does_not_mutate_the_input() -> None:
     from mergecraft.friend.library import pipeline_keys
 
@@ -77,7 +73,6 @@ def test_pipeline_keys_does_not_mutate_the_input() -> None:
     assert before == DOCUMENT
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_absent_keys_stay_absent() -> None:
     from mergecraft.friend.library import pipeline_keys
 
@@ -86,7 +81,6 @@ def test_absent_keys_stay_absent() -> None:
     assert pipeline_keys({"trust": {"selfReview": "off"}}) == {}
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_pipeline_keys_is_idempotent() -> None:
     from mergecraft.friend.library import pipeline_keys
 
