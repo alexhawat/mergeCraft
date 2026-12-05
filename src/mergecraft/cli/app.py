@@ -148,7 +148,7 @@ def _load_local_env(args: list[str] | None = None) -> None:
 
     The auth command writes ``MERGECRAFT_LOGFIRE_TOKEN`` and
     ``MERGECRAFT_TRACING_PROJECT`` to ``.env`` via ``python-dotenv`` (see
-    :func:`mergecraft.cli.auth_cmd._write_env_value`). Without this loader, the
+    :func:`mergecraft.cli.auth_cmd.write_env_value`). Without this loader, the
     next CLI invocation in the same shell sees the new key in the file but not
     in ``os.environ`` — ``mergecraft config tracing`` reports ``enabled: false``
     because the env layer is empty.

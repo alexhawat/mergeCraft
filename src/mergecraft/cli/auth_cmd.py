@@ -119,7 +119,7 @@ def _parse_git_remote(cwd: Path | None = None) -> tuple[str, str]:
     return match.group(1), match.group(2)
 
 
-def _set_gh_secret(*, name: str, value: str, repo_slug: str | None = None) -> bool:
+def set_gh_secret(*, name: str, value: str, repo_slug: str | None = None) -> bool:
     if "\n" in value:
         logger.warning(
             "refusing to set Actions secret {} — multi-line values break GitHub "
@@ -295,7 +295,7 @@ def _persist_credential(
         succeeded_keys: list[str] = []
         failed_keys: list[str] = []
         for key, entry in entries.items():
-            if _write_env_value(env_path, key, _single_line_credential(name=key, value=entry)):
+            if write_env_value(env_path, key, _single_line_credential(name=key, value=entry)):
                 succeeded_keys.append(key)
             else:
                 failed_keys.append(key)
@@ -326,7 +326,7 @@ def _persist_credential(
 
     console.print(f"saving [cyan]{name}[/cyan] via gh secret set...")
     secret_value = _single_line_credential(name=name, value=value)
-    wrote_github = _set_gh_secret(name=name, value=secret_value, repo_slug=target.github.repo_slug)
+    wrote_github = set_gh_secret(name=name, value=secret_value, repo_slug=target.github.repo_slug)
     secrets_url = f"https://github.com/{target.github.repo_slug}/settings/secrets/actions"
     if wrote_github:
         console.print(f"[green]saved {name}[/green] to GitHub Actions secrets")
@@ -752,7 +752,7 @@ def _refuse_tracked_env(env_path: Path, key: str) -> None:
         )
 
 
-def _write_env_value(env_path: Path, key: str, value: str) -> bool:
+def write_env_value(env_path: Path, key: str, value: str) -> bool:
     """Write ``key=value`` into ``env_path`` idempotently via ``python-dotenv``.
 
     Returns ``True`` when the write landed, ``False`` when ``python-dotenv``
