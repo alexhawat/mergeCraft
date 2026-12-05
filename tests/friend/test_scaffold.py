@@ -6,6 +6,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 from tests.friend.support_github import CONFIG_PATH, WORKFLOW_PATH
@@ -119,3 +120,47 @@ def test_init_templates_are_public_and_unchanged(tmp_path: Path, monkeypatch: An
     written = (repo / CONFIG_PATH).read_text(encoding="utf-8")
     assert written.startswith(init_cmd.config_template())
     assert (repo / WORKFLOW_PATH).read_text(encoding="utf-8") == init_cmd.workflow_template()
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+@pytest.mark.parametrize(
+    "template",
+    ["single-reviewer", "primary-backup", "two-reviewers", "reviewer-security-lens"],
+)
+def test_scaffold_from_a_starter_template_passes_the_check(
+    client_with_github: Any, github: Any, auth: dict[str, str], template: str
+) -> None:
+    github.add_repo(f"alex/{template}", files={})
+    workspace = _open(client_with_github, auth, f"alex/{template}")
+    response = client_with_github.post(
+        f"/api/workspaces/{workspace['id']}/scaffold",
+        headers=auth,
+        json={"template": template},
+    )
+    assert response.status_code == 200, response.text
+    document = response.json()["document"]
+    assert document["agents"]
+    checked = client_with_github.post(
+        f"/api/workspaces/{workspace['id']}/pipeline/check",
+        headers=auth,
+        json={"document": document},
+    )
+    assert checked.status_code == 200, checked.text
+    errors = [item for item in checked.json()["issues"] if item["severity"] == "error"]
+    assert errors == []
+
+
+def test_default_scaffold_is_still_the_init_document(
+    client_with_github: Any, github: Any, auth: dict[str, str]
+) -> None:
+    from mergecraft.cli.init_cmd import config_template
+
+    github.add_repo("alex/plain", files={})
+    workspace = _open(client_with_github, auth, "alex/plain")
+    response = client_with_github.post(
+        f"/api/workspaces/{workspace['id']}/scaffold",
+        headers=auth,
+        json={"template": "default"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["document"] == yaml.safe_load(config_template())
