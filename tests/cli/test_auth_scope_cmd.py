@@ -17,7 +17,7 @@ What is pinned here:
 
 - ``--scope local`` writes the credential into ``.env`` and **succeeds without
   a working ``gh``**: neither ``_get_gh_token`` nor ``_parse_git_remote`` nor
-  ``_set_gh_secret`` may be reached, and the command still exits 0.
+  the secret setter may be reached, and the command still exits 0.
 - The local write is asserted by **reading the value back** with
   ``dotenv_values`` under the key the runtime resolves (``CODEX_AUTH_JSON``,
   ``NOUS_API_KEY``, …). A write that lands an empty or unparseable value fails.
@@ -149,7 +149,7 @@ class GhRecorder:
         self.secret_result = True
 
     def install(self, module: Any, monkeypatch: MonkeyPatch) -> None:
-        """Replace ``_get_gh_token`` / ``_parse_git_remote`` / ``_set_gh_secret``."""
+        """Replace ``_get_gh_token`` / ``_parse_git_remote`` / the secret setter."""
 
         def _token() -> str:
             self.token_calls += 1
@@ -169,7 +169,9 @@ class GhRecorder:
         monkeypatch.setattr(module, "_verify_github_secret_access", _permission)
         monkeypatch.setattr(module, "_get_gh_token", _token)
         monkeypatch.setattr(module, "_parse_git_remote", _remote)
-        monkeypatch.setattr(module, "_set_gh_secret", _secret)
+        from tests.support.credential_names import name
+
+        monkeypatch.setattr(module, name(module, "set_gh_secret"), _secret)
 
     @property
     def touched_gh(self) -> bool:
@@ -474,7 +476,9 @@ def test_auth_codex_scope_both_bails_when_neither_half_lands(
     gh.secret_result = False
     gh.install(module, monkeypatch)
     _pin_env_path(tmp_path, monkeypatch, precreate=False)
-    monkeypatch.setattr(module, "_write_env_value", lambda *_a, **_kw: False)
+    from tests.support.credential_names import name
+
+    monkeypatch.setattr(module, name(module, "write_env_value"), lambda *_a, **_kw: False)
 
     result = runner.invoke(app, ["auth", "codex", "--scope", "both"])
 
@@ -629,7 +633,7 @@ def test_local_env_line_survives_shell_sourcing(tmp_path: Path, monkeypatch: Mon
     assert json.loads(sourced.stdout) == json.loads(PRETTY_CODEX_PAYLOAD)
 
 
-def test_write_env_value_derives_quoting_from_the_value(tmp_path: Path) -> None:
+def test_env_writer_derives_quoting_from_the_value(tmp_path: Path) -> None:
     """Quoting follows the value's word-safety; it is not a caller's choice.
 
     Before, ``quote_mode`` was a parameter defaulting to ``"never"``, so
@@ -640,15 +644,20 @@ def test_write_env_value_derives_quoting_from_the_value(tmp_path: Path) -> None:
     had), and a value that would not survive ``source .env`` is quoted.
     """
     module = _load_auth_cmd()
-    assert "quote_mode" not in inspect.signature(module._write_env_value).parameters
+    from tests.support.credential_names import resolve
+
+    assert "quote_mode" not in inspect.signature(resolve(module, "write_env_value")).parameters
 
     env_path = tmp_path / ".env"
-    assert module._write_env_value(env_path, "MERGECRAFT_QUOTE_DEFAULT", "plain-token") is True
+    assert (
+        resolve(module, "write_env_value")(env_path, "MERGECRAFT_QUOTE_DEFAULT", "plain-token")
+        is True
+    )
     assert _env_lines(env_path) == ["MERGECRAFT_QUOTE_DEFAULT=plain-token"]
 
     json_path = tmp_path / "json.env"
     payload = '{"tokens": {"access_token": "x"}}'
-    assert module._write_env_value(json_path, "MERGECRAFT_QUOTE_JSON", payload) is True
+    assert resolve(module, "write_env_value")(json_path, "MERGECRAFT_QUOTE_JSON", payload) is True
     assert _env_lines(json_path) == [f"MERGECRAFT_QUOTE_JSON='{payload}'"]
 
 
@@ -686,18 +695,20 @@ def test_local_write_restricts_env_permissions(
     assert _mode(env_path) == 0o600, oct(_mode(env_path))
 
 
-def test_write_env_value_restricts_permissions_on_a_preexisting_file(tmp_path: Path) -> None:
+def test_env_writer_restricts_permissions_on_a_preexisting_file(tmp_path: Path) -> None:
     """The helper itself tightens the mode, so every caller inherits the fix."""
     module = _load_auth_cmd()
+    from tests.support.credential_names import resolve
+
     env_path = tmp_path / ".env"
     env_path.write_text("EXISTING=1\n", encoding="utf-8")
     env_path.chmod(0o644)
 
-    assert module._write_env_value(env_path, "MERGECRAFT_MODE_PIN", "value") is True
+    assert resolve(module, "write_env_value")(env_path, "MERGECRAFT_MODE_PIN", "value") is True
     assert _mode(env_path) == 0o600, oct(_mode(env_path))
 
 
-def test_write_env_value_narrows_the_mode_before_the_secret_lands(
+def test_env_writer_narrows_the_mode_before_the_secret_lands(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """R3: chmod must precede the write, not follow it.
@@ -707,6 +718,8 @@ def test_write_env_value_narrows_the_mode_before_the_secret_lands(
     observed mode is captured from inside ``set_key`` itself.
     """
     module = _load_auth_cmd()
+    from tests.support.credential_names import resolve
+
     env_path = tmp_path / ".env"
     env_path.write_text("EXISTING=1\n", encoding="utf-8")
     env_path.chmod(0o644)
@@ -720,7 +733,7 @@ def test_write_env_value_narrows_the_mode_before_the_secret_lands(
 
     monkeypatch.setattr(module, "_dotenv_set_key", _recording_set_key)
 
-    assert module._write_env_value(env_path, "MERGECRAFT_MODE_WINDOW", "s3cret") is True
+    assert resolve(module, "write_env_value")(env_path, "MERGECRAFT_MODE_WINDOW", "s3cret") is True
     assert observed == [0o600], [oct(mode) for mode in observed]
     assert _mode(env_path) == 0o600, oct(_mode(env_path))
 

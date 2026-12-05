@@ -31,7 +31,7 @@ import yaml
 from loguru import logger
 from pydantic import ValidationError
 
-from mergecraft.cli.auth_cmd import _set_gh_secret, _write_env_value
+from mergecraft.cli.auth_cmd import set_gh_secret, write_env_value
 from mergecraft.cli.consoles import err_console as console
 from mergecraft.cli.errors import cli_bail
 from mergecraft.cli.interactive import is_interactive_session
@@ -488,7 +488,7 @@ def _request_typesafe_api_key() -> str | None:
 def _save_typesafe_api_key_locally(cwd: Path, key: str) -> Path | None:
     """Write *key* to the repo ``.env``. Return the path on success, else ``None``."""
     env_path = local_env_path_for_cwd(cwd)
-    if _write_env_value(env_path, TYPESAFE_API_KEY_ENV, key):
+    if write_env_value(env_path, TYPESAFE_API_KEY_ENV, key):
         return env_path
     return None
 
@@ -531,7 +531,7 @@ def _maybe_persist_github_secret(*, key: str | None) -> None:
             f"  gh secret set {TYPESAFE_API_KEY_ENV} --repo {repo_slug}"
         )
         return
-    if _set_gh_secret(name=TYPESAFE_API_KEY_ENV, value=key, repo_slug=repo_slug):
+    if set_gh_secret(name=TYPESAFE_API_KEY_ENV, value=key, repo_slug=repo_slug):
         console.print(f"saved [green]{TYPESAFE_API_KEY_ENV}[/green] Actions secret on {repo_slug}")
         return
     console.print(

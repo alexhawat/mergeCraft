@@ -688,3 +688,44 @@ label.target .muted {
 .run-exit {
   margin: 8px 0 0;
 }
+
+/* Credential status: the state is written out, never carried by colour alone. */
+
+.credential-line {
+  margin: 4px 0;
+}
+
+.credential-wired,
+.credential-set {
+  color: var(--success);
+}
+
+.credential-missing {
+  color: var(--danger);
+}
+
+.credential-unknown,
+.credential-unchecked {
+  color: var(--muted);
+}
+
+.credential-list {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
+.terminal-command {
+  display: block;
+  background: var(--code-ground);
+  color: var(--code-ink);
+  padding: 6px 8px;
+  border-radius: 4px;
+  overflow-x: auto;
+}
+
+.save-credentials {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}

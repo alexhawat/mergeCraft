@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from mergecraft.cli.init_cmd import config_template, workflow_template
 from mergecraft.config.yaml_unique import safe_load_unique
-from mergecraft.friend.document import check, preview
+from mergecraft.friend.document import NoWorkflowFile, check, preview
 from mergecraft.friend.targets import TARGETS, TargetError, TargetOptions, target_named
 from mergecraft.friend.workspaces import GitHubRequestFailed
 
@@ -90,8 +90,6 @@ def save_workspace(request: Request, workspace_id: str, body: SaveTargetRequest)
     workspace = _workspace(request, workspace_id)
     if workspace is None:
         return _error(404, "unknown-workspace", "unknown workspace")
-    if body.wire_workflow:
-        return _error(400, "feature-unavailable", "workflow wiring arrives with a later release")
     target = target_named(body.target)
     if target is None:
         return _error(400, "unknown-target", f"unknown save target {body.target!r}")
@@ -109,7 +107,23 @@ def save_workspace(request: Request, workspace_id: str, body: SaveTargetRequest)
             status_code=422,
         )
 
-    files = list(preview(workspace, body.document)["files"])
+    try:
+        previewed = preview(workspace, body.document, wire_workflow=body.wire_workflow)
+    except NoWorkflowFile:
+        return _error(409, "no-workflow", "this workspace has no workflow file")
+    wiring_errors = [item for item in previewed["issues"] if item["severity"] == "error"]
+    if wiring_errors:
+        return JSONResponse(
+            {
+                "error": {
+                    "code": "invalid-document",
+                    "message": "the document has errors and cannot be saved",
+                },
+                "issues": wiring_errors,
+            },
+            status_code=422,
+        )
+    files = list(previewed["files"])
     available, reason = target.probe(workspace, _state(request))
     if not available:
         return _error(409, "target-unavailable", reason or "this target cannot be used")

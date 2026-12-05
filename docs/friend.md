@@ -139,6 +139,46 @@ version open** leaves the document untouched so it can be compared or copied.
 Neither choice writes anything. A clone whose two files differ from the ones
 fetched from GitHub is refused with `409`, naming the file.
 
+## Credentials
+
+Every model the roster names carries a credential state on the graph card and in
+the inspector:
+
+| State | What it means |
+|-------|---------------|
+| **credential wired** | The workflow passes a secret for the provider, and the repository either has that secret or could not be asked |
+| **needs key: `<provider>`** | The workflow does not wire the provider, or the repository is missing its secret |
+| **not checked** | The workspace has no workflow file, so there is nothing to compare |
+
+The state comes from three sources: the workflow wiring (`mergecraft` review
+steps' `env:`), the repository Actions secrets read with `gh secret list`, and
+the `.env` beside a local workspace. The repository answer is cached for thirty
+seconds and is read again after a key is written. A local `.env` is read from the
+file only; the editor never consults the process environment.
+
+**Review and save** lists each provider's secret as **Secret set**, **Missing on
+GitHub** or **Not checked**. For a provider that signs in with an API key, a
+password field appears, together with a choice to store the key in the repository
+Actions secrets, the local `.env`, or both. The value is read once when the
+primary button is pressed, the field is cleared before the request leaves the
+page, and the server hands the value to `gh secret set` (on standard input) or to
+the same `.env` writer the CLI uses. It is never stored by the editor, shown in a
+response, written to a log line or placed in the page URL. The button reads **Set
+secret and `<target>`** while a key is present; a failed secret write leaves the
+document unsaved and names the secret that failed.
+
+Ticking **Wire the workflow** runs the same wiring `mergecraft workflow sync
+--apply` uses, on the previewed copy: the added `env:` line references the same
+secret name the status row reports. The save writes exactly what the preview
+showed. A workspace with no workflow file answers `409` and offers no wiring. A
+provider the configuration does not register comes back as an issue with the
+CLI's message, and nothing is written.
+
+Providers that sign in through a browser, a device code or a cloud chain are not
+handled in the page. Their row shows the exact terminal command, with a copy
+button: `mergecraft provider auth <provider> --scope github` (or `--scope both`
+in a local checkout).
+
 ## Editing stage settings
 
 Selecting the trust, gates, analyzers, verdict or publish card opens that

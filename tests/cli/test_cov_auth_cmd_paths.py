@@ -24,11 +24,21 @@ import pytest
 import typer
 from dotenv import dotenv_values
 from rich.console import Console
+from tests.support.credential_names import name, resolve
 from typer.testing import CliRunner
 
 from mergecraft.cli import auth_cmd
 from mergecraft.cli.app import app
 from mergecraft.cli.exits import CLI_CONFIGURATION_EXIT_CODE, CLI_USAGE_EXIT_CODE
+
+
+def _secret_setter(**kwargs: Any) -> bool:
+    return bool(resolve(auth_cmd, "set_gh_secret")(**kwargs))
+
+
+def _env_writer(*args: Any, **kwargs: Any) -> bool:
+    return bool(resolve(auth_cmd, "write_env_value")(*args, **kwargs))
+
 
 pytestmark = pytest.mark.coverage
 
@@ -141,16 +151,16 @@ def test_git_remote_parser_bails_when_there_is_no_origin(monkeypatch: MonkeyPatc
     assert excinfo.value.exit_code == CLI_CONFIGURATION_EXIT_CODE
 
 
-def test_set_gh_secret_reports_failure_instead_of_raising(monkeypatch: MonkeyPatch) -> None:
+def test_secret_setter_reports_failure_instead_of_raising(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setattr(
         auth_cmd.subprocess,
         "run",
         _raiser(subprocess.CalledProcessError(1, ["gh"])),
     )
-    assert auth_cmd._set_gh_secret(name="X", value="v", repo_slug="acme/widgets") is False
+    assert _secret_setter(name="X", value="v", repo_slug="acme/widgets") is False
 
 
-def test_set_gh_secret_passes_the_value_on_stdin(monkeypatch: MonkeyPatch) -> None:
+def test_secret_setter_passes_the_value_on_stdin(monkeypatch: MonkeyPatch) -> None:
     seen: dict[str, Any] = {}
 
     def _run(cmd: list[str], **kwargs: Any) -> Any:
@@ -159,7 +169,7 @@ def test_set_gh_secret_passes_the_value_on_stdin(monkeypatch: MonkeyPatch) -> No
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
     monkeypatch.setattr(auth_cmd.subprocess, "run", _run)
-    assert auth_cmd._set_gh_secret(name="X", value="v", repo_slug="acme/widgets") is True
+    assert _secret_setter(name="X", value="v", repo_slug="acme/widgets") is True
     assert seen["cmd"] == ["gh", "secret", "set", "X", "--repo", "acme/widgets"]
     assert seen["input"] == "v"
 
@@ -254,8 +264,8 @@ def test_env_path_bails_outside_a_repository(
 
 def test_env_writer_quotes_only_values_that_need_it(tmp_path: Path) -> None:
     env_path = tmp_path / ".env"
-    assert auth_cmd._write_env_value(env_path, "NOUS_API_KEY", "nk-abc_123") is True
-    assert auth_cmd._write_env_value(env_path, "CODEX_AUTH_JSON", '{"a": "b"}') is True
+    assert _env_writer(env_path, "NOUS_API_KEY", "nk-abc_123") is True
+    assert _env_writer(env_path, "CODEX_AUTH_JSON", '{"a": "b"}') is True
     raw = env_path.read_text(encoding="utf-8")
     assert "NOUS_API_KEY=nk-abc_123" in raw
     assert 'CODEX_AUTH_JSON=\'{"a": "b"}\'' in raw
@@ -266,7 +276,7 @@ def test_env_writer_reports_failure_rather_than_raising(
     monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(auth_cmd, "_dotenv_set_key", _raiser(OSError("read-only fs")))
-    assert auth_cmd._write_env_value(tmp_path / ".env", "K", "v") is False
+    assert _env_writer(tmp_path / ".env", "K", "v") is False
 
 
 def test_env_writer_still_succeeds_when_the_file_cannot_be_narrowed(
@@ -280,7 +290,7 @@ def test_env_writer_still_succeeds_when_the_file_cannot_be_narrowed(
         raise OSError("chmod not permitted")
 
     monkeypatch.setattr(Path, "chmod", _chmod)
-    assert auth_cmd._write_env_value(env_path, "NOUS_API_KEY", "nk-abc") is True
+    assert _env_writer(env_path, "NOUS_API_KEY", "nk-abc") is True
     assert dotenv_values(env_path)["NOUS_API_KEY"] == "nk-abc"
 
 
@@ -290,7 +300,7 @@ def test_env_writer_narrows_permissions_on_an_existing_world_readable_file(
     env_path = tmp_path / ".env"
     env_path.write_text("EXISTING=1\n", encoding="utf-8")
     env_path.chmod(0o644)
-    assert auth_cmd._write_env_value(env_path, "NOUS_API_KEY", "nk-abc") is True
+    assert _env_writer(env_path, "NOUS_API_KEY", "nk-abc") is True
     assert env_path.stat().st_mode & 0o777 == 0o600
 
 
@@ -329,7 +339,9 @@ def test_local_only_success_writes_env_and_never_calls_gh(
     monkeypatch: MonkeyPatch, tmp_path: Path, capsys: CaptureFixture[str]
 ) -> None:
     env_path = _local_env(monkeypatch, tmp_path)
-    monkeypatch.setattr(auth_cmd, "_set_gh_secret", _raiser(AssertionError("gh called")))
+    monkeypatch.setattr(
+        auth_cmd, name(auth_cmd, "set_gh_secret"), _raiser(AssertionError("gh called"))
+    )
     auth_cmd._persist_credential(
         target=auth_cmd.AuthTarget(local=True, github=None), name="NOUS_API_KEY", value="nk-1"
     )
@@ -341,7 +353,7 @@ def test_local_only_failure_bails_because_nothing_was_written(
     monkeypatch: MonkeyPatch, tmp_path: Path, capsys: CaptureFixture[str]
 ) -> None:
     _local_env(monkeypatch, tmp_path)
-    monkeypatch.setattr(auth_cmd, "_write_env_value", lambda *a, **k: False)
+    monkeypatch.setattr(auth_cmd, name(auth_cmd, "write_env_value"), lambda *a, **k: False)
     with pytest.raises(typer.Exit) as excinfo:
         auth_cmd._persist_credential(
             target=auth_cmd.AuthTarget(local=True, github=None), name="NOUS_API_KEY", value="nk-1"
@@ -355,7 +367,7 @@ def test_local_only_failure_bails_because_nothing_was_written(
 def test_github_only_failure_bails_with_the_manual_secrets_url(
     monkeypatch: MonkeyPatch, capsys: CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(auth_cmd, "_set_gh_secret", lambda **_k: False)
+    monkeypatch.setattr(auth_cmd, name(auth_cmd, "set_gh_secret"), lambda **_k: False)
     target = auth_cmd.AuthTarget(
         local=False, github=auth_cmd.GitHubSecretTarget(repo_slug="acme/widgets")
     )
@@ -370,7 +382,7 @@ def test_both_scope_tolerates_a_failed_secret_when_the_local_write_landed(
 ) -> None:
     """Partial success: the operator still got a usable local credential."""
     env_path = _local_env(monkeypatch, tmp_path)
-    monkeypatch.setattr(auth_cmd, "_set_gh_secret", lambda **_k: False)
+    monkeypatch.setattr(auth_cmd, name(auth_cmd, "set_gh_secret"), lambda **_k: False)
     target = auth_cmd.AuthTarget(
         local=True, github=auth_cmd.GitHubSecretTarget(repo_slug="acme/widgets")
     )
@@ -383,8 +395,8 @@ def test_both_scope_bails_only_when_neither_half_lands(
     monkeypatch: MonkeyPatch, tmp_path: Path, capsys: CaptureFixture[str]
 ) -> None:
     _local_env(monkeypatch, tmp_path)
-    monkeypatch.setattr(auth_cmd, "_write_env_value", lambda *a, **k: False)
-    monkeypatch.setattr(auth_cmd, "_set_gh_secret", lambda **_k: False)
+    monkeypatch.setattr(auth_cmd, name(auth_cmd, "write_env_value"), lambda *a, **k: False)
+    monkeypatch.setattr(auth_cmd, name(auth_cmd, "set_gh_secret"), lambda **_k: False)
     target = auth_cmd.AuthTarget(
         local=True, github=auth_cmd.GitHubSecretTarget(repo_slug="acme/widgets")
     )
@@ -401,7 +413,9 @@ def test_local_entries_override_the_secret_pair_for_the_env_write(
     env_path = _local_env(monkeypatch, tmp_path)
     sent: dict[str, Any] = {}
     monkeypatch.setattr(
-        auth_cmd, "_set_gh_secret", lambda **kwargs: bool(sent.update(kwargs) or True)
+        auth_cmd,
+        name(auth_cmd, "set_gh_secret"),
+        lambda **kwargs: bool(sent.update(kwargs) or True),
     )
     target = auth_cmd.AuthTarget(
         local=True, github=auth_cmd.GitHubSecretTarget(repo_slug="acme/widgets")

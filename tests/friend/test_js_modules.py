@@ -60,3 +60,7 @@ def test_forms_and_stages_modules_under_node() -> None:
 
 def test_stream_module_under_node() -> None:
     _run("stream.test.js")
+
+
+def test_credentials_module_under_node() -> None:
+    _run("credentials.test.js")

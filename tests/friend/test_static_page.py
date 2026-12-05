@@ -268,3 +268,45 @@ def test_dry_run_modules_have_no_injection_sinks() -> None:
         if sink in (STATIC / name).read_text(encoding="utf-8")
     ]
     assert violations == []
+
+
+CREDENTIALS_MODULE = "credentials.js"
+
+
+def test_credentials_module_is_a_plain_browser_module() -> None:
+    path = STATIC / CREDENTIALS_MODULE
+    assert path.is_file(), "static/credentials.js must exist"
+    text = path.read_text(encoding="utf-8")
+    assert "export function summarise" in text
+    assert "export function cardLine" in text
+    assert "export function saveButtonLabel" in text
+    for forbidden in ("localStorage", "sessionStorage", "console.", "location"):
+        assert forbidden not in text
+
+
+def test_extensions_registers_one_inspector_and_one_save_section() -> None:
+    extensions = (STATIC / "extensions.js").read_text(encoding="utf-8")
+    credentials = (STATIC / CREDENTIALS_MODULE).read_text(encoding="utf-8")
+    assert "./credentials.js" in extensions
+    assert "credentialsInspectorSection" in extensions
+    assert "credentialsSaveSection" in extensions
+    assert "export const credentialsInspectorSection" in credentials
+    assert "export const credentialsSaveSection" in credentials
+
+
+def test_credentials_module_has_no_injection_sinks() -> None:
+    path = STATIC / CREDENTIALS_MODULE
+    assert path.is_file(), "static/credentials.js must exist"
+    text = path.read_text(encoding="utf-8")
+    assert [
+        sink for sink in ("innerHTML", "insertAdjacentHTML", "document.write") if sink in text
+    ] == []
+
+
+def test_the_key_field_is_password_and_opts_out_of_autocomplete() -> None:
+    path = STATIC / CREDENTIALS_MODULE
+    assert path.is_file(), "static/credentials.js must exist"
+    text = path.read_text(encoding="utf-8")
+    assert '"password"' in text
+    assert '"off"' in text
+    assert "autocomplete" in text
