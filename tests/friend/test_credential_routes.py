@@ -124,7 +124,6 @@ class _Recorder:
         return self.result
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_github_scope_calls_the_secret_setter_once_per_name(
     client_with_github: Any, github: Any, auth: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -140,7 +139,6 @@ def test_github_scope_calls_the_secret_setter_once_per_name(
     assert response.json()["written"] == [DEEPSEEK_SECRET]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_github_scope_writes_every_name_for_a_built_in_provider(
     client_with_github: Any, github: Any, auth: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -155,7 +153,6 @@ def test_github_scope_writes_every_name_for_a_built_in_provider(
     assert response.json()["written"] == names
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_local_scope_writes_the_env_file(
     friend_repo: Path,
     friend_state: Any,
@@ -172,7 +169,6 @@ def test_local_scope_writes_the_env_file(
     assert response.json()["written"] == [DEEPSEEK_SECRET]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_local_scope_on_a_remote_workspace_is_409(
     client_with_github: Any, github: Any, auth: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -187,7 +183,6 @@ def test_local_scope_on_a_remote_workspace_is_409(
     assert response.json()["error"]["code"] == "local-not-available"
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_both_scopes_write_both_targets(
     friend_repo: Path, friend_state: Any, auth: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -217,7 +212,6 @@ def test_both_scopes_write_both_targets(
     ]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize(
     "value",
     ["line-one\nline-two", "", "x" * 8193, "  padded  "],
@@ -232,7 +226,6 @@ def test_a_refused_value_is_400_and_never_echoed(
     assert leaked not in response.text
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_non_api_key_provider_is_409_terminal_required(
     friend_repo: Path, friend_state: Any, client: Any, auth: dict[str, str]
 ) -> None:
@@ -242,7 +235,6 @@ def test_a_non_api_key_provider_is_409_terminal_required(
     assert response.json()["error"]["code"] == "terminal-required"
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_writer_failure_is_502_and_names_the_secret(
     client_with_github: Any, github: Any, auth: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -258,7 +250,6 @@ def test_a_writer_failure_is_502_and_names_the_secret(
     assert SECRET not in response.text
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_no_other_file_is_written(
     friend_repo: Path,
     friend_state: Any,
@@ -286,7 +277,6 @@ def _raise_if_called(*_args: Any, **_kwargs: Any) -> None:
     raise AssertionError("the key route must not touch the roster or the workflow")
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_an_unknown_provider_is_404(
     friend_repo: Path, friend_state: Any, client: Any, auth: dict[str, str]
 ) -> None:

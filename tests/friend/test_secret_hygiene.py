@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import pytest
+if TYPE_CHECKING:
+    import pytest
 
 from tests.friend.conftest import write_config
 from tests.friend.support_github import CONFIG_PATH, WORKFLOW_PATH
@@ -97,7 +98,6 @@ def _records() -> tuple[list[str], int]:
     return records, handler
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_value_is_in_no_response_body(
     client_with_github: Any, github: Any, auth: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -116,7 +116,6 @@ def test_the_value_is_in_no_response_body(
     assert MARK not in status.text
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_value_is_in_no_log_record(
     client_with_github: Any, github: Any, auth: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -154,7 +153,6 @@ def _raiser(exc: Exception) -> Any:
     return _raise
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_value_is_only_in_subprocess_input(
     client_with_github: Any, github: Any, auth: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -179,7 +177,6 @@ def test_the_value_is_only_in_subprocess_input(
     assert all(SECRET not in str(value) for value in environment.values())
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_value_is_in_no_exception_text(
     client_with_github: Any, github: Any, auth: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -204,7 +201,6 @@ def test_the_value_is_in_no_exception_text(
     assert MARK not in "\n".join(records)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_request_model_repr_hides_the_value() -> None:
     from mergecraft.friend.api.credentials import CredentialRequest
 
@@ -213,7 +209,6 @@ def test_the_request_model_repr_hides_the_value() -> None:
     assert "SecretStr" in repr(model) or "**" in repr(model)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_no_file_written_by_the_editor_holds_the_value(
     friend_repo: Path,
     friend_state: Any,
