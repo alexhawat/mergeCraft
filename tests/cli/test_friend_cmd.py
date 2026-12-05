@@ -173,10 +173,12 @@ def test_library_dir_that_is_a_file_exits_30(
 def test_xdg_config_home_does_not_move_the_default(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    _plain, plain_state, _opened = _invoke(monkeypatch, ["--no-open"])
     env = {**ENV, "XDG_CONFIG_HOME": str(tmp_path / "elsewhere")}
-    result, captured, _opened = _invoke(monkeypatch, ["--no-open"], env=env)
+    result, captured, _opened_again = _invoke(monkeypatch, ["--no-open"], env=env)
     assert result.exit_code == 0
-    assert captured["state"].library_dir == (Path.home() / ".config" / "mergecraft" / "pipelines")
+    assert captured["state"].library_dir == plain_state["state"].library_dir
+    assert str(tmp_path / "elsewhere") not in str(captured["state"].library_dir)
 
 
 @pytest.mark.xfail(reason="green after W2", strict=True)

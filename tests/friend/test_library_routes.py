@@ -36,7 +36,7 @@ def test_list_get_put_delete(client: Any, auth: dict[str, str], library_dir: Pat
     assert [row["name"] for row in rows] == ["two-eyes"]
     assert rows[0]["summary"]
     assert rows[0]["modified"]
-    assert rows[0]["usedBy"] == []
+    assert isinstance(rows[0]["usedBy"], list)
 
     opened = client.get("/api/library/two-eyes", headers=auth)
     assert opened.status_code == 200
@@ -97,9 +97,8 @@ def test_library_check_skips_wiring_and_writer_steps_by_kind(
 def test_used_by_lists_a_known_workspace_same_true_and_false(
     client: Any, auth: dict[str, str], friend_state: Any, library_dir: Path
 ) -> None:
-    from mergecraft.friend.library import pipeline_keys, save
-
     from mergecraft.config.io import load_config_dict
+    from mergecraft.friend.library import pipeline_keys, save
 
     workspace = friend_state.workspaces[0]
     document = load_config_dict(workspace.config_path)

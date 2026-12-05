@@ -20,10 +20,9 @@ def _save(client: Any, workspace: Any, auth: dict[str, str], document: dict[str,
 def test_the_target_stores_pipeline_keys_not_the_document(
     client: Any, workspace: Any, auth: dict[str, str], library_dir: Path
 ) -> None:
-    from mergecraft.friend.library import pipeline_keys
-
     from mergecraft.config.io import load_config_dict
     from mergecraft.config.yaml_unique import safe_load_unique
+    from mergecraft.friend.library import pipeline_keys
 
     document = load_config_dict(workspace.config_path)
     assert "trust" in document
