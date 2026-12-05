@@ -7,7 +7,7 @@
  * be wired and can submit one key before the save runs.
  */
 
-import { saveButtonLabel } from "../credentials.js";
+import { saveButtonLabel, saveEnabled } from "../credentials.js";
 import { classifyDiffLines } from "../diff.js";
 import { saveSections } from "../extensions.js";
 import { chooseHashes, openPath, saveFailure, targetLabel } from "../repos.js";
@@ -69,8 +69,8 @@ export async function render({ api, session, workspaceId, reload }) {
   section.appendChild(error);
 
   let files = [];
-  let issues = [];
-  let errors = [];
+  let issues = Array.isArray(data.issues) ? data.issues : [];
+  let errors = issues.filter((item) => item.severity === "error");
   let chosen = null;
 
   const button = element("button", null, "Save");
@@ -104,6 +104,7 @@ export async function render({ api, session, workspaceId, reload }) {
   }
 
   async function refreshPreview() {
+    primary.disabled = true;
     try {
       const preview = await api(`${pipelinePath}/preview`, {
         method: "POST",
@@ -123,8 +124,6 @@ export async function render({ api, session, workspaceId, reload }) {
     }
   }
 
-  await refreshPreview();
-
   const targets = await api(`/api/workspaces/${workspaceId}/targets`);
   const group = element("fieldset");
   group.appendChild(element("legend", null, "Where should this go?"));
@@ -138,10 +137,7 @@ export async function render({ api, session, workspaceId, reload }) {
     const keyEntered = Boolean(credentialState.hasKey && credentialState.hasKey());
     primary.textContent =
       label === null ? "No target is available" : keyEntered ? saveButtonLabel(label) : label;
-    primary.disabled =
-      errors.length > 0 ||
-      chosen === null ||
-      files.every((file) => file.before === file.after);
+    primary.disabled = !saveEnabled({ files, errors, target: chosen, keyEntered });
   }
 
   for (const target of targets) {
@@ -188,10 +184,13 @@ export async function render({ api, session, workspaceId, reload }) {
     });
   }
   right.appendChild(primary);
-  setPrimaryState();
 
   const result = element("div", "save-result");
   right.appendChild(result);
+
+  // The credentials section has now set its default wire state, so the first
+  // preview shows the wiring the checked box promises.
+  await refreshPreview();
 
   function showStale(failure) {
     const advice = saveFailure(failure, workspace);
@@ -241,8 +240,15 @@ export async function render({ api, session, workspaceId, reload }) {
     error.textContent = "";
     primary.disabled = true;
     try {
-      if (credentialState.hasKey && credentialState.hasKey()) {
+      const keyEntered = Boolean(credentialState.hasKey && credentialState.hasKey());
+      if (keyEntered) {
         await credentialState.submit();
+      }
+      const changed = files.some((file) => file.before !== file.after);
+      if (!changed) {
+        result.replaceChildren(element("p", "muted", "Secret set."));
+        setPrimaryState();
+        return;
       }
       const answer = await api(`/api/workspaces/${workspaceId}/save`, {
         method: "POST",
@@ -268,10 +274,10 @@ export async function render({ api, session, workspaceId, reload }) {
       if (store) {
         store.saved(document);
       }
-      primary.disabled = false;
+      setPrimaryState();
     } catch (failure) {
       showStale(failure);
-      primary.disabled = false;
+      setPrimaryState();
     }
   }
 

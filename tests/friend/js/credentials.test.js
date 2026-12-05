@@ -36,3 +36,26 @@ test("the key field is a password field with autocomplete off", async () => {
     autocomplete: "off",
   });
 });
+
+test("an unwired-model warning ticks the wiring box", async () => {
+  const { wireWorkflowDefault } = await import(MOD);
+  assert.equal(wireWorkflowDefault([{ code: "unwired-model" }]), true);
+  assert.equal(wireWorkflowDefault([]), false);
+});
+
+test("a key makes a no-file-change save reachable", async () => {
+  const { saveEnabled } = await import(MOD);
+  const files = [{ before: "same", after: "same" }];
+  assert.equal(saveEnabled({ files, errors: [], target: "pull-request", keyEntered: false }), false);
+  assert.equal(saveEnabled({ files, errors: [], target: "pull-request", keyEntered: true }), true);
+  assert.equal(
+    saveEnabled({
+      files: [{ before: "a", after: "b" }],
+      errors: [],
+      target: "pull-request",
+      keyEntered: false,
+    }),
+    true,
+  );
+  assert.equal(saveEnabled({ files, errors: [{}], target: "pull-request", keyEntered: true }), false);
+});

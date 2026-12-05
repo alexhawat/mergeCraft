@@ -63,6 +63,14 @@ export function wireWorkflowDefault(issues) {
   return (issues || []).some((issue) => issue.code === "unwired-model");
 }
 
+export function saveEnabled({ files, errors, target, keyEntered }) {
+  if (!target || (errors || []).length > 0) {
+    return false;
+  }
+  const changed = (files || []).some((file) => file.before !== file.after);
+  return changed || Boolean(keyEntered);
+}
+
 export function defaultScope(workspace) {
   const kind = (workspace && workspace.kind) || "local";
   const repo = workspace && workspace.repo;
