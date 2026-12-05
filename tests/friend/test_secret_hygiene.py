@@ -202,9 +202,11 @@ def test_the_value_is_in_no_exception_text(
 
 
 def test_the_request_model_repr_hides_the_value() -> None:
+    from pydantic import SecretStr
+
     from mergecraft.friend.api.credentials import CredentialRequest
 
-    model = CredentialRequest(value=SECRET, scope="local")
+    model = CredentialRequest(value=SecretStr(SECRET), scope="local")
     assert MARK not in repr(model)
     assert "SecretStr" in repr(model) or "**" in repr(model)
 
