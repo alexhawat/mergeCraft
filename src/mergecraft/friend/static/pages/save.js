@@ -3,9 +3,11 @@
  * holds no validity rule of its own: it draws the diff and the issues the
  * server returns, disables the button on an error, and shows the target's
  * reason when it cannot be used. The stale answer keeps the two choices the
- * old save dialog offered.
+ * old save dialog offered. The credentials section can ask for the workflow to
+ * be wired and can submit one key before the save runs.
  */
 
+import { saveButtonLabel } from "../credentials.js";
 import { classifyDiffLines } from "../diff.js";
 import { saveSections } from "../extensions.js";
 import { chooseHashes, openPath, saveFailure, targetLabel } from "../repos.js";
@@ -47,59 +49,96 @@ export async function render({ api, session, workspaceId, reload }) {
     ((session && session.workspaces) || []).find((item) => item.id === workspaceId) || {
       kind: "local",
     };
+  const credentialState = {};
 
   const section = element("section");
   const head = element("div", "card page-head");
   head.appendChild(element("h1", null, "Review and save"));
   head.appendChild(
-    element(
-      "p",
-      "muted",
-      workspace.repo ? workspace.repo : "the local checkout",
-    ),
+    element("p", "muted", workspace.repo ? workspace.repo : "the local checkout"),
   );
   section.appendChild(head);
 
   const error = element("p", "error");
-  const preview = await api(`${pipelinePath}/preview`, {
-    method: "POST",
-    body: { document },
-  });
-  const files = preview.files || [];
-  const issues = preview.issues || [];
-  const errors = issues.filter((item) => item.severity === "error");
-
   const layout = element("div", "save-layout");
   const left = element("div", "save-diff");
-  const changed = files.filter((file) => file.before !== file.after);
-  if (!changed.length) {
-    left.appendChild(notice("No changes to save."));
-  }
-  for (const file of changed) {
-    left.appendChild(element("h2", null, file.path));
-    left.appendChild(diffBlock(file));
-  }
-  left.appendChild(
-    element(
-      "p",
-      errors.length ? "error" : "muted",
-      errors.length
-        ? `${errors.length} error${errors.length === 1 ? "" : "s"} must be fixed before saving.`
-        : "No errors.",
-    ),
-  );
-  for (const issue of issues) {
-    left.appendChild(
-      element("p", issue.severity === "error" ? "error" : "warning-line", issue.message),
-    );
-  }
-  layout.appendChild(left);
-
   const right = element("aside", "save-targets");
+  layout.appendChild(left);
+  layout.appendChild(right);
+  section.appendChild(layout);
+  section.appendChild(error);
+
+  let files = [];
+  let issues = [];
+  let errors = [];
+  let chosen = null;
+
+  const button = element("button", null, "Save");
+  button.type = "button";
+  const primary = button;
+
+  function renderLeft() {
+    left.replaceChildren();
+    const changed = files.filter((file) => file.before !== file.after);
+    if (!changed.length) {
+      left.appendChild(notice("No changes to save."));
+    }
+    for (const file of changed) {
+      left.appendChild(element("h2", null, file.path));
+      left.appendChild(diffBlock(file));
+    }
+    left.appendChild(
+      element(
+        "p",
+        errors.length ? "error" : "muted",
+        errors.length
+          ? `${errors.length} error${errors.length === 1 ? "" : "s"} must be fixed before saving.`
+          : "No errors.",
+      ),
+    );
+    for (const issue of issues) {
+      left.appendChild(
+        element("p", issue.severity === "error" ? "error" : "warning-line", issue.message),
+      );
+    }
+  }
+
+  async function refreshPreview() {
+    const preview = await api(`${pipelinePath}/preview`, {
+      method: "POST",
+      body: {
+        document,
+        wireWorkflow: Boolean(credentialState.wireWorkflow && credentialState.wireWorkflow()),
+      },
+    });
+    files = preview.files || [];
+    issues = preview.issues || [];
+    errors = issues.filter((item) => item.severity === "error");
+    renderLeft();
+    setPrimaryState();
+  }
+
+  await refreshPreview();
+
   const targets = await api(`/api/workspaces/${workspaceId}/targets`);
   const group = element("fieldset");
   group.appendChild(element("legend", null, "Where should this go?"));
-  let chosen = null;
+
+  function baseLabel() {
+    return chosen ? targetLabel({ target: chosen, branch: workspace.defaultBranch }) : null;
+  }
+
+  function setPrimaryState() {
+    const label = baseLabel();
+    const keyEntered = Boolean(credentialState.hasKey && credentialState.hasKey());
+    primary.textContent =
+      label === null ? "No target is available" : keyEntered ? saveButtonLabel(label) : label;
+    primary.disabled =
+      errors.length > 0 ||
+      chosen === null ||
+      files.every((file) => file.before === file.after);
+  }
+
   for (const target of targets) {
     const label = element("label", "target");
     const radio = element("input");
@@ -124,34 +163,30 @@ export async function render({ api, session, workspaceId, reload }) {
     radio.addEventListener("change", () => {
       if (radio.checked) {
         chosen = target.target;
-        primary.textContent = targetLabel({
-          target: chosen,
-          branch: workspace.defaultBranch,
-        });
+        setPrimaryState();
       }
     });
     group.appendChild(label);
   }
   right.appendChild(group);
 
-  const button = element("button", null, "Save");
-  button.type = "button";
-  const primary = button;
-  primary.textContent = chosen
-    ? targetLabel({ target: chosen, branch: workspace.defaultBranch })
-    : "No target is available";
-  primary.disabled = errors.length > 0 || chosen === null || changed.length === 0;
-
+  credentialState.onKeyChange = setPrimaryState;
   for (const extra of saveSections) {
-    extra.render(right, { api, workspaceId, document });
+    extra.render(right, {
+      api,
+      workspaceId,
+      document,
+      issues,
+      workspace,
+      credentials: credentialState,
+      onWireWorkflowChange: refreshPreview,
+    });
   }
   right.appendChild(primary);
+  setPrimaryState();
 
   const result = element("div", "save-result");
   right.appendChild(result);
-  layout.appendChild(right);
-  section.appendChild(layout);
-  section.appendChild(error);
 
   function showStale(failure) {
     const advice = saveFailure(failure, workspace);
@@ -201,12 +236,15 @@ export async function render({ api, session, workspaceId, reload }) {
     error.textContent = "";
     primary.disabled = true;
     try {
+      if (credentialState.hasKey && credentialState.hasKey()) {
+        await credentialState.submit(api, workspaceId);
+      }
       const answer = await api(`/api/workspaces/${workspaceId}/save`, {
         method: "POST",
         body: {
           document,
           hashes,
-          wireWorkflow: false,
+          wireWorkflow: Boolean(credentialState.wireWorkflow && credentialState.wireWorkflow()),
           target: chosen,
         },
       });
