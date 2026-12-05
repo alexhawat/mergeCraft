@@ -118,8 +118,8 @@ def preview_pipeline(request: Request, workspace_id: str, body: PreviewRequest) 
         return _error(404, "unknown-workspace", "unknown workspace")
     try:
         return preview(workspace, body.document, wire_workflow=body.wire_workflow)
-    except NoWorkflowFile as exc:
-        return _error(409, "no-workflow", str(exc))
+    except NoWorkflowFile:
+        return _error(409, "no-workflow", "this workspace has no workflow file")
 
 
 @router.post("/workspaces/{workspace_id}/pipeline/edit")
@@ -162,8 +162,8 @@ def save_pipeline(request: Request, workspace_id: str, body: SaveRequest) -> Any
         return _error(403, "not-writable", "this workspace is not writable")
     except StaleDocument:
         return _error(409, "stale", "a file changed since the page was opened")
-    except NoWorkflowFile as exc:
-        return _error(409, "no-workflow", str(exc))
+    except NoWorkflowFile:
+        return _error(409, "no-workflow", "this workspace has no workflow file")
     except DocumentHasErrors as exc:
         return JSONResponse(
             {

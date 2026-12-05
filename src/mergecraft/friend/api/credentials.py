@@ -129,16 +129,16 @@ def put_credential(
     if needs_local and workspace.kind != "local":
         return _error(409, "local-not-available", "only a local checkout has a .env")
     written: list[str] = []
-    try:
-        for name in row.secret_names:
+    for name in row.secret_names:
+        try:
             if needs_github:
                 if slug is None:
                     return _error(409, "no-repository", "this workspace has no GitHub repository")
                 _write_secret(name, secret, slug)
             if needs_local:
                 _write_env(name, secret, local_env_path_for_cwd(workspace.root))
-            written.append(name)
-    except WriteFailure as exc:
-        return _error(502, "write-failed", str(exc))
+        except WriteFailure:
+            return _error(502, "write-failed", f"could not write {name}")
+        written.append(name)
     clear_github_cache(slug)
     return {"written": written}

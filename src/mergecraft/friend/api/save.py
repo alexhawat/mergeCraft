@@ -109,8 +109,8 @@ def save_workspace(request: Request, workspace_id: str, body: SaveTargetRequest)
 
     try:
         previewed = preview(workspace, body.document, wire_workflow=body.wire_workflow)
-    except NoWorkflowFile as exc:
-        return _error(409, "no-workflow", str(exc))
+    except NoWorkflowFile:
+        return _error(409, "no-workflow", "this workspace has no workflow file")
     wiring_errors = [item for item in previewed["issues"] if item["severity"] == "error"]
     if wiring_errors:
         return JSONResponse(
