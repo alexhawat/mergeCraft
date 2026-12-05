@@ -74,6 +74,10 @@ class NoWorkflowFile(Exception):
     """Raised when workflow wiring is asked for on a workspace with no workflow."""
 
 
+class DocumentWriteFailed(OSError):
+    """Raised when the configuration and the workflow could not both be written."""
+
+
 class WiringFailure(ValueError):
     """Raised when the workflow cannot be wired; ``message`` is safe to return."""
 
@@ -226,11 +230,16 @@ def save(
             after_workflow = _wired_workflow_text(workspace, document)
         except WiringFailure as exc:
             raise DocumentHasErrors([issue("error", "workflow-wiring", "", exc.message)]) from None
+    before_config = workspace.config_path.read_bytes() if workspace.config_path.is_file() else None
     save_config_dict(workspace.config_path, dict(document))
     if after_workflow is not None:
         current_workflow = _read_text(workspace.workflow_path)
         if after_workflow != current_workflow:
-            _write_text_atomic(workspace.workflow_path, after_workflow)
+            try:
+                _write_text_atomic(workspace.workflow_path, after_workflow)
+            except OSError as exc:
+                _restore_file(workspace.config_path, before_config)
+                raise DocumentWriteFailed("the pipeline files could not be written") from exc
     return file_hashes(workspace)
 
 
@@ -296,6 +305,14 @@ def _write_text_atomic(path: Path, text: str) -> None:
     except OSError:
         temporary.unlink(missing_ok=True)
         raise
+
+
+def _restore_file(path: Path, data: bytes | None) -> None:
+    """Put *path* back the way it was before a two-file save started."""
+    if data is None:
+        path.unlink(missing_ok=True)
+        return
+    path.write_bytes(data)
 
 
 def _digest(path: Path) -> str:
@@ -580,6 +597,7 @@ def _apply_deletable(agents: list[dict[str, Any]]) -> None:
 
 __all__ = [
     "DocumentHasErrors",
+    "DocumentWriteFailed",
     "NoWorkflowFile",
     "StaleDocument",
     "WiringFailure",

@@ -245,3 +245,31 @@ def test_the_remote_pull_request_commit_carries_the_wired_workflow(
     files = repo.files_at(branch)
     assert EXPECTED_SECRET in files[WORKFLOW_PATH]
     assert "LLM_PROVIDER_2: deepseek" in files[WORKFLOW_PATH]
+
+
+def test_a_failed_workflow_write_rolls_the_config_back(
+    friend_repo: Path,
+    friend_state: Any,
+    client: Any,
+    auth: dict[str, str],
+    monkeypatch: Any,
+) -> None:
+    _prepare(friend_repo)
+    pipeline = _pipeline(client, auth)
+    document = copy.deepcopy(pipeline["document"])
+    document["agents"]["reviewer"]["timeoutS"] = 700
+    config_path = friend_repo / ".mergecraft" / "config.yaml"
+    before = config_path.read_bytes()
+
+    def _fail(_path: Path, _text: str) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("mergecraft.friend.document._write_text_atomic", _fail)
+    response = client.put(
+        "/api/workspaces/local/pipeline",
+        headers=auth,
+        json={"document": document, "hashes": pipeline["hashes"], "wireWorkflow": True},
+    )
+    assert response.status_code == 500
+    assert response.json()["error"]["code"] == "write-failed"
+    assert config_path.read_bytes() == before

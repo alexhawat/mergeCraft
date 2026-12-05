@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from mergecraft.config.io import config_has_yaml_comments, load_config_dict
 from mergecraft.friend.document import (
     DocumentHasErrors,
+    DocumentWriteFailed,
     NoWorkflowFile,
     StaleDocument,
     WorkspaceNotWritable,
@@ -164,6 +165,8 @@ def save_pipeline(request: Request, workspace_id: str, body: SaveRequest) -> Any
         return _error(409, "stale", "a file changed since the page was opened")
     except NoWorkflowFile:
         return _error(409, "no-workflow", "this workspace has no workflow file")
+    except DocumentWriteFailed:
+        return _error(500, "write-failed", "the pipeline files could not be written")
     except DocumentHasErrors as exc:
         return JSONResponse(
             {
