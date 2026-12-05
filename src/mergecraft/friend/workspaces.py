@@ -235,7 +235,7 @@ def _remote_for(state: FriendState, owner: str, name: str) -> Workspace | None:
 
 
 def open_library_workspace(state: FriendState, name: str) -> Workspace:
-    """Return the ``lib-<name>`` workspace for a saved pipeline, after reading it (D8)."""
+    """Return the ``lib-<name>`` workspace for a saved pipeline, after reading it."""
     from mergecraft.friend.library import load as load_library
 
     load_library(name, directory=state.library_dir)

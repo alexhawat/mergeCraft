@@ -24,11 +24,11 @@ from mergecraft.config.yaml_unique import DuplicateKeyError, safe_load_unique
 #: The name pattern spec §2 fixes for a library entry.
 NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,62}$"
 _NAME_RE = re.compile(NAME_PATTERN)
-#: A library file larger than this is refused when read (D4).
+#: A library file larger than this is refused when read.
 MAX_LIBRARY_FILE_BYTES = 256 * 1024
-#: The top-level keys a pipeline keeps verbatim (D3).
+#: The top-level keys a pipeline keeps verbatim.
 _VERBATIM_KEYS = ("agents", "models", "modelFallbacks", "allowFallback", "modelPin")
-#: The per-row provider fields a pipeline keeps (D3).
+#: The per-row provider fields a pipeline keeps.
 _PROVIDER_FIELDS = ("label", "harness")
 
 
@@ -52,7 +52,7 @@ def default_library_dir() -> Path:
 
 
 def valid_name(name: str) -> bool:
-    """Return whether *name* is a legal library entry name (D2)."""
+    """Return whether *name* is a legal library entry name."""
     return isinstance(name, str) and _NAME_RE.match(name) is not None
 
 
@@ -95,7 +95,7 @@ def _entry_path(directory: Path, name: str, *, must_exist: bool) -> Path:
 
 
 def load(name: str, *, directory: Path) -> dict[str, Any]:
-    """Read one pipeline and refuse anything that is not exactly a pipeline (D4)."""
+    """Read one pipeline and refuse anything that is not exactly a pipeline."""
     path = _entry_path(directory, name, must_exist=True)
     try:
         size = path.stat().st_size
@@ -203,7 +203,7 @@ def list_entries(*, directory: Path) -> list[dict[str, Any]]:
 
 
 def apply(target_document: Mapping[str, Any], pipeline: Mapping[str, Any]) -> dict[str, Any]:
-    """Replace the roster keys of *target_document* with *pipeline*'s (D5)."""
+    """Replace the roster keys of *target_document* with *pipeline*'s."""
     result: dict[str, Any] = copy.deepcopy(dict(target_document))
     for key in _VERBATIM_KEYS:
         if key in pipeline:
@@ -227,7 +227,7 @@ def apply(target_document: Mapping[str, Any], pipeline: Mapping[str, Any]) -> di
 
     # Providers merge rather than replace: an existing row keeps its envIndex and
     # every other field (spec §10.2). A row the target lacks is reported by
-    # ``missing_providers`` and never added here (W0.6).
+    # ``missing_providers`` and never added here.
     return result
 
 

@@ -136,7 +136,7 @@ def list_library(request: Request) -> list[dict[str, Any]]:
     return rows
 
 
-@router.get("/library/{name}")
+@router.get("/library/{name:path}")
 def open_library(request: Request, name: str) -> Any:
     """Open one saved pipeline as a ``library`` workspace."""
     state = _state(request)
@@ -153,7 +153,7 @@ def open_library(request: Request, name: str) -> Any:
     }
 
 
-@router.put("/library/{name}")
+@router.put("/library/{name:path}")
 def put_library(request: Request, name: str, body: LibraryRequest) -> Any:
     """Store a document's roster keys under *name*."""
     state = _state(request)
@@ -169,7 +169,7 @@ def put_library(request: Request, name: str, body: LibraryRequest) -> Any:
     return {"name": name}
 
 
-@router.delete("/library/{name}")
+@router.delete("/library/{name:path}")
 def delete_library(request: Request, name: str) -> Any:
     """Remove one saved pipeline."""
     state = _state(request)

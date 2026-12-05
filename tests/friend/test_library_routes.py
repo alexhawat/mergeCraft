@@ -129,6 +129,14 @@ def test_every_library_route_needs_the_token(client: Any, method: str, path: str
     assert response.status_code == 401
 
 
+@pytest.mark.parametrize("name", ["Upper", "a%2Fb", "..%2Fx"])
+def test_a_name_that_is_not_a_plain_name_is_400(
+    client: Any, auth: dict[str, str], name: str
+) -> None:
+    response = client.put(f"/api/library/{name}", headers=auth, json={"document": {}})
+    assert response.status_code == 400
+
+
 def test_get_templates_returns_the_card_shape(client: Any, auth: dict[str, str]) -> None:
     response = client.get("/api/templates", headers=auth)
     assert response.status_code == 200
