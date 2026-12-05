@@ -68,7 +68,7 @@ def _workspace(request: Request, workspace_id: str) -> Workspace | None:
     return state.workspace(workspace_id)
 
 
-def _remote_put_refused(workspace: Workspace) -> JSONResponse | None:
+def _direct_put_refused(workspace: Workspace) -> JSONResponse | None:
     if workspace.kind == "remote":
         return _error(
             403,
@@ -161,7 +161,7 @@ def save_pipeline(request: Request, workspace_id: str, body: SaveRequest) -> Any
     workspace = _workspace(request, workspace_id)
     if workspace is None:
         return _error(404, "unknown-workspace", "unknown workspace")
-    refused = _remote_put_refused(workspace) or _wire_workflow_refused(body.wire_workflow)
+    refused = _direct_put_refused(workspace) or _wire_workflow_refused(body.wire_workflow)
     if refused is not None:
         return refused
     try:
