@@ -5,8 +5,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
-
 STATIC = Path(__file__).resolve().parents[2] / "src" / "mergecraft" / "friend" / "static"
 NEW_MODULES = ("store.js", "graph.js", "inspector.js", "diff.js", "extensions.js")
 STAGE_MODULES = ("doc.js", "forms.js", "stages.js")
@@ -275,7 +273,6 @@ def test_dry_run_modules_have_no_injection_sinks() -> None:
 CREDENTIALS_MODULE = "credentials.js"
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_credentials_module_is_a_plain_browser_module() -> None:
     path = STATIC / CREDENTIALS_MODULE
     assert path.is_file(), "static/credentials.js must exist"
@@ -287,7 +284,6 @@ def test_credentials_module_is_a_plain_browser_module() -> None:
         assert forbidden not in text
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_extensions_registers_one_inspector_and_one_save_section() -> None:
     extensions = (STATIC / "extensions.js").read_text(encoding="utf-8")
     credentials = (STATIC / CREDENTIALS_MODULE).read_text(encoding="utf-8")
@@ -298,7 +294,6 @@ def test_extensions_registers_one_inspector_and_one_save_section() -> None:
     assert "export const credentialsSaveSection" in credentials
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_credentials_module_has_no_injection_sinks() -> None:
     path = STATIC / CREDENTIALS_MODULE
     assert path.is_file(), "static/credentials.js must exist"
@@ -308,7 +303,6 @@ def test_credentials_module_has_no_injection_sinks() -> None:
     ] == []
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_the_key_field_is_password_and_opts_out_of_autocomplete() -> None:
     path = STATIC / CREDENTIALS_MODULE
     assert path.is_file(), "static/credentials.js must exist"
