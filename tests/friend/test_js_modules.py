@@ -60,3 +60,11 @@ def test_forms_and_stages_modules_under_node() -> None:
 
 def test_stream_module_under_node() -> None:
     _run("stream.test.js")
+
+
+def test_library_module_under_node() -> None:
+    _run("library.test.js")
+
+
+def test_save_library_page_under_node() -> None:
+    _run("save-library.test.js")

@@ -58,10 +58,16 @@ class Workspace:
     base_commit: str | None = None
     blob_shas: dict[str, str | None] = field(default_factory=dict)
     overlay: dict[str, str] = field(default_factory=dict)
+    library_name: str | None = None
 
     @property
     def config_path(self) -> Path:
-        """The committed pipeline document inside this workspace."""
+        """The committed pipeline document inside this workspace.
+
+        A library workspace's document is the named file in the library directory.
+        """
+        if self.kind == "library" and self.library_name is not None:
+            return self.root / f"{self.library_name}.yaml"
         return self.root / CONFIG_RELATIVE_PATH
 
     @property
@@ -228,6 +234,24 @@ def _remote_for(state: FriendState, owner: str, name: str) -> Workspace | None:
     return None
 
 
+def open_library_workspace(state: FriendState, name: str) -> Workspace:
+    """Return the ``lib-<name>`` workspace for a saved pipeline, after reading it."""
+    from mergecraft.friend.library import load as load_library
+
+    load_library(name, directory=state.library_dir)
+    workspace = Workspace(
+        id=f"lib-{name}",
+        kind="library",
+        root=state.library_dir,
+        repo=None,
+        label=name,
+        writable=True,
+        library_name=name,
+    )
+    state.replace_workspace(workspace)
+    return workspace
+
+
 def remote_is_stale(
     workspace: Workspace,
     client: Any,
@@ -272,6 +296,7 @@ __all__ = [
     "UnknownRepository",
     "Workspace",
     "local_workspace",
+    "open_library_workspace",
     "open_remote_workspace",
     "remote_is_stale",
 ]

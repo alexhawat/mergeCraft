@@ -688,3 +688,113 @@ label.target .muted {
 .run-exit {
   margin: 8px 0 0;
 }
+
+.template-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 12px;
+  margin: 12px 0 24px;
+}
+
+.template-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+
+.template-card h2 {
+  font-size: 1rem;
+  margin: 0;
+}
+
+.template-card p {
+  margin: 0;
+}
+
+.shape-sketch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.shape-node {
+  border: 1px dashed var(--border);
+  border-radius: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 2px 8px;
+}
+
+.shape-node + .shape-node::before {
+  content: "→ ";
+  color: var(--muted);
+}
+
+.library-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 12px 0 24px;
+}
+
+.library-table th,
+.library-table td {
+  border-bottom: 1px solid var(--border);
+  padding: 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.library-table .row-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.dialog-list,
+.template-dialog ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.dialog-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.confirm-dialog,
+.template-dialog {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 16px;
+  max-width: 520px;
+  display: grid;
+  gap: 12px;
+}
+
+.library-fields {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.library-fields[hidden] {
+  display: none;
+}
+
+.library-fields .checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

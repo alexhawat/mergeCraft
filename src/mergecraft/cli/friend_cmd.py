@@ -13,6 +13,7 @@ import uvicorn
 from mergecraft.cli.consoles import err_console as console
 from mergecraft.cli.exits import CLI_CONFIGURATION_EXIT_CODE
 from mergecraft.friend.clones import scan_clones
+from mergecraft.friend.library import default_library_dir
 from mergecraft.friend.server import create_friend_app
 from mergecraft.friend.state import FriendState
 from mergecraft.friend.workspaces import Workspace, local_workspace
@@ -29,6 +30,11 @@ def run(
         [],
         "--repos-dir",
         help="Directory whose direct children are local clones (repeatable).",
+    ),
+    library_dir: Path = typer.Option(
+        default_library_dir(),
+        "--library-dir",
+        help="Where saved pipelines are kept.",
     ),
 ) -> None:
     """Open the local visual editor for review pipelines."""
@@ -53,6 +59,15 @@ def run(
             )
             raise typer.Exit(CLI_CONFIGURATION_EXIT_CODE)
 
+    if library_dir.exists() and not library_dir.is_dir():
+        console.print(
+            f"--library-dir is not a directory: {library_dir}",
+            markup=False,
+            highlight=False,
+            soft_wrap=True,
+        )
+        raise typer.Exit(CLI_CONFIGURATION_EXIT_CODE)
+
     resolved_port = port if port else select_port()
     workspace = local_workspace(cwd)
     clones: dict[str, Workspace] = {}
@@ -75,6 +90,7 @@ def run(
         port=resolved_port,
         workspaces=workspaces,
         clones=clones,
+        library_dir=library_dir,
     )
     address = f"http://{_LOOPBACK}:{resolved_port}/#token={token}"
 
