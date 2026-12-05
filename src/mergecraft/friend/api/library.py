@@ -199,8 +199,8 @@ def apply_source(request: Request, workspace_id: str, body: ApplyRequest) -> Any
         return _error(404, "unknown-template", f"unknown template {body.source.template!r}")
     except LibraryError as exc:
         return _error(exc.status, exc.code, exc.message)
-    except (ValueError, OSError, yaml.YAMLError) as exc:
-        return _error(422, "document", f"the configuration could not be read: {exc}")
+    except (ValueError, OSError, yaml.YAMLError):
+        return _error(422, "document", "the configuration could not be read")
 
     document = apply(current, pipeline)
     issues = check(workspace, document)

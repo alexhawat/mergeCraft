@@ -83,11 +83,16 @@ def pipeline_keys(document: Mapping[str, Any]) -> dict[str, Any]:
 def _entry_path(directory: Path, name: str, *, must_exist: bool) -> Path:
     if not valid_name(name):
         raise LibraryError(400, "invalid-name", f"invalid pipeline name {name!r}")
-    path = Path(directory) / f"{name}.yaml"
+    # The regex above is what makes the name safe; ``basename`` makes that
+    # explicit to a reader and removes any directory component before the join.
+    safe_name = os.path.basename(name)
+    if safe_name != name:
+        raise LibraryError(400, "invalid-name", "the name escapes the library directory")
+    base = Path(directory).resolve()
+    path = base / f"{safe_name}.yaml"
     if path.is_symlink():
         raise LibraryError(400, "symlink", "a symlink is not a library entry")
-    resolved_directory = Path(directory).resolve()
-    if path.resolve().parent != resolved_directory:
+    if not path.resolve().is_relative_to(base):
         raise LibraryError(400, "invalid-name", "the name escapes the library directory")
     if must_exist and not path.is_file():
         raise LibraryError(404, "not-found", f"no saved pipeline named {name!r}")
@@ -99,22 +104,20 @@ def load(name: str, *, directory: Path) -> dict[str, Any]:
     path = _entry_path(directory, name, must_exist=True)
     try:
         size = path.stat().st_size
-    except OSError as exc:
-        raise LibraryError(422, "unreadable", f"the pipeline could not be read: {exc}") from None
+    except OSError:
+        raise LibraryError(422, "unreadable", "the pipeline could not be read") from None
     if size > MAX_LIBRARY_FILE_BYTES:
         raise LibraryError(422, "too-large", "the pipeline file is larger than 256 KiB")
     try:
         text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise LibraryError(422, "unreadable", f"the pipeline could not be read: {exc}") from None
+    except (OSError, UnicodeDecodeError):
+        raise LibraryError(422, "unreadable", "the pipeline could not be read") from None
     try:
         parsed = safe_load_unique(text)
-    except DuplicateKeyError as exc:
-        raise LibraryError(422, "not-a-pipeline", str(exc)) from None
-    except yaml.YAMLError as exc:
-        raise LibraryError(
-            422, "not-a-pipeline", f"the pipeline could not be parsed: {exc}"
-        ) from None
+    except DuplicateKeyError:
+        raise LibraryError(422, "not-a-pipeline", "the pipeline contains a duplicate key") from None
+    except yaml.YAMLError:
+        raise LibraryError(422, "not-a-pipeline", "the pipeline could not be parsed") from None
     if not isinstance(parsed, Mapping):
         raise LibraryError(422, "not-a-pipeline", "a pipeline must be a mapping")
     canonical = pipeline_keys(parsed)
@@ -146,7 +149,7 @@ def _extra_keys(parsed: Mapping[str, Any], canonical: Mapping[str, Any]) -> list
 def save(name: str, document: Mapping[str, Any], *, directory: Path) -> Path:
     """Write ``pipeline_keys(document)`` as ``<name>.yaml`` atomically, mode 0600."""
     path = _entry_path(directory, name, must_exist=False)
-    library_directory = Path(directory)
+    library_directory = path.parent
     created = not library_directory.exists()
     library_directory.mkdir(parents=True, exist_ok=True)
     if created:
@@ -179,8 +182,8 @@ def delete(name: str, *, directory: Path) -> None:
     path = _entry_path(directory, name, must_exist=True)
     try:
         path.unlink()
-    except OSError as exc:
-        raise LibraryError(422, "unwritable", f"the pipeline could not be removed: {exc}") from None
+    except OSError:
+        raise LibraryError(422, "unwritable", "the pipeline could not be removed") from None
 
 
 def list_entries(*, directory: Path) -> list[dict[str, Any]]:
