@@ -81,7 +81,6 @@ def _remote_workspace(repo: Path, *, repo_slug: str | None = "alex/sample") -> A
     )
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_one_row_per_provider_named_by_the_roster(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     workspace = _remote_workspace(repo)
@@ -90,7 +89,6 @@ def test_one_row_per_provider_named_by_the_roster(tmp_path: Path) -> None:
     assert "openai" not in rows
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_workflow_is_wired_or_missing(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     rows = _rows(_remote_workspace(repo), build_state(repo))
@@ -98,7 +96,6 @@ def test_workflow_is_wired_or_missing(tmp_path: Path) -> None:
     assert rows["deepseek"].workflow == "missing"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize(
     ("answer", "expected"),
     [
@@ -122,7 +119,6 @@ def test_github_is_set_missing_or_unknown(
     assert rows["anthropic"].github == expected
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_github_is_unknown_without_a_repository_and_never_asks_gh(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -136,7 +132,6 @@ def test_github_is_unknown_without_a_repository_and_never_asks_gh(
     assert calls == []
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_github_is_unknown_when_the_client_is_unavailable(tmp_path: Path) -> None:
     from mergecraft.friend import credentials
     from tests.friend.support_github import UnavailableGitHub
@@ -148,7 +143,6 @@ def test_github_is_unknown_when_the_client_is_unavailable(tmp_path: Path) -> Non
     assert rows["anthropic"].github == "unknown"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_local_reads_the_env_file_beside_the_workspace(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     (repo / ".env").write_text("LLM_PROVIDER_2_API_KEY=placeholder\n", encoding="utf-8")
@@ -157,7 +151,6 @@ def test_local_reads_the_env_file_beside_the_workspace(tmp_path: Path) -> None:
     assert rows["anthropic"].local == "missing"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_local_never_reads_the_process_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -167,7 +160,6 @@ def test_local_never_reads_the_process_environment(
     assert rows["anthropic"].local == "missing"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_terminal_command_names_the_sign_in_for_a_non_api_key_provider(
     tmp_path: Path,
 ) -> None:
@@ -178,7 +170,6 @@ def test_terminal_command_names_the_sign_in_for_a_non_api_key_provider(
     assert command == "mergecraft provider auth anthropic --scope both"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_an_overlay_workflow_counts_as_the_workflow(tmp_path: Path) -> None:
     repo = _repo(tmp_path, workflow=WIRED_WORKFLOW.replace("LLM_PROVIDER_2: deepseek", ""))
     workspace = _remote_workspace(repo, repo_slug=None)
@@ -192,7 +183,6 @@ def test_an_overlay_workflow_counts_as_the_workflow(tmp_path: Path) -> None:
     assert rows["deepseek"].workflow == "wired"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_github_answer_is_cached_until_it_is_dropped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -217,7 +207,6 @@ def test_the_github_answer_is_cached_until_it_is_dropped(
     assert calls == ["alex/sample", "alex/sample"]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_route_returns_names_only_and_needs_the_token(
     client: Any, auth: dict[str, str], workspace: Any
 ) -> None:

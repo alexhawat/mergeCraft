@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import pytest
-
 
 def _document(workspace: Any) -> dict[str, Any]:
     from mergecraft.config.io import load_config_dict
@@ -135,7 +133,6 @@ def test_view_of_a_document_with_a_bad_value_still_draws(workspace: Any) -> None
     assert set(agents) == {"reviewer", "reviewer2", "verifier"}
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_credential_is_wired_when_the_workflow_is_wired_and_github_is_unknown(
     workspace: Any,
 ) -> None:
@@ -144,7 +141,6 @@ def test_credential_is_wired_when_the_workflow_is_wired_and_github_is_unknown(
     assert agents["reviewer"]["modelChain"][0]["credential"] == "wired"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_credential_is_missing_when_the_workflow_does_not_wire_the_provider(
     workspace: Any,
 ) -> None:

@@ -6,8 +6,6 @@ import copy
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from tests.friend.conftest import write_config
 from tests.friend.support_github import CONFIG_PATH, WORKFLOW_PATH
 
@@ -98,7 +96,6 @@ def _status_rows(client: Any, auth: dict[str, str]) -> dict[str, Any]:
     return {row["provider"]: row for row in response.json()}
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_preview_wires_the_missing_provider_and_names_the_reported_secret(
     friend_repo: Path, friend_state: Any, client: Any, auth: dict[str, str]
 ) -> None:
@@ -126,7 +123,6 @@ def test_preview_without_the_flag_leaves_the_workflow_unchanged(
     assert workflow["diff"] == ""
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_save_writes_both_files_and_matches_the_preview(
     friend_repo: Path, friend_state: Any, client: Any, auth: dict[str, str]
 ) -> None:
@@ -150,7 +146,6 @@ def test_save_writes_both_files_and_matches_the_preview(
     )
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_nothing_to_wire_leaves_the_workflow_byte_equal(
     friend_repo: Path, friend_state: Any, client: Any, auth: dict[str, str]
 ) -> None:
@@ -166,7 +161,6 @@ def test_nothing_to_wire_leaves_the_workflow_byte_equal(
     assert workflow_path.read_bytes() == before
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_workspace_with_no_workflow_file_is_409(
     friend_repo: Path, friend_state: Any, client: Any, auth: dict[str, str]
 ) -> None:
@@ -178,7 +172,6 @@ def test_a_workspace_with_no_workflow_file_is_409(
     assert response.json()["error"]["code"] == "no-workflow"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_an_unregistered_provider_is_an_issue_and_writes_nothing(
     friend_repo: Path, friend_state: Any, client: Any, auth: dict[str, str]
 ) -> None:
@@ -201,7 +194,6 @@ def test_an_unregistered_provider_is_an_issue_and_writes_nothing(
     assert workflow_path.read_bytes() == before
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_unwired_warning_carries_the_wiring_fix(
     friend_repo: Path, friend_state: Any, client: Any, auth: dict[str, str]
 ) -> None:
@@ -212,7 +204,6 @@ def test_the_unwired_warning_carries_the_wiring_fix(
     assert unwired[0]["fix"] == {"kind": "wire-workflow"}
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_remote_pull_request_commit_carries_the_wired_workflow(
     client_with_github: Any, github: Any, auth: dict[str, str]
 ) -> None:
