@@ -76,6 +76,10 @@ app.add_typer(model_app, name="model")
 app.add_typer(agents_app, name="agents")
 
 
+class WorkflowSyncError(ValueError):
+    """Raised when workflow sync cannot proceed; the message is operator-facing."""
+
+
 def _workflow_option() -> Path:
     return Path(DEFAULT_WORKFLOW_RELATIVE_PATH)
 
@@ -180,7 +184,7 @@ def wire_registry_provider_to_workflow(
                 env_index=env_index,
                 label=label,
                 base_url=base_url,
-                secret_name=_primary_secret_name(dict(entry)),
+                secret_name=primary_secret_name(dict(entry)),
                 step_selector="primary",
                 force=force,
             )
@@ -272,7 +276,7 @@ def build_harness_provider_env_canonical(entry: dict[str, Any]) -> list[tuple[st
     indexed = indexed_credential_keys(entry)
     if auth_kind == AUTH_KIND_API_KEY:
         flat = flat_credential_env_keys(label)
-        secret = _primary_secret_name(entry)
+        secret = primary_secret_name(entry)
         secret_ref = f"${{{{ secrets.{secret} }}}}"
         if flat:
             canonical.append((flat[0], secret_ref))
@@ -378,7 +382,7 @@ def _plan_provider_for_workflow(
     return entry, env_index, _commit_new_provider
 
 
-def _primary_secret_name(entry: dict[str, Any]) -> str:
+def primary_secret_name(entry: dict[str, Any]) -> str:
     keys = indexed_credential_keys(entry)
     for key in keys:
         if key.endswith("_API_KEY"):
@@ -424,7 +428,7 @@ def _collect_unwired_roster_models(
     return collect_unwired_roster_models(roster=roster, wired_providers=wired)
 
 
-def _apply_workflow_sync(repo_root: Path, workflow_path: Path) -> WorkflowChange | None:
+def apply_workflow_sync(repo_root: Path, workflow_path: Path) -> WorkflowChange | None:
     unwired = _collect_unwired_roster_models(repo_root, workflow_path)
     if not unwired:
         return None
@@ -446,9 +450,9 @@ def _apply_workflow_sync(repo_root: Path, workflow_path: Path) -> WorkflowChange
         for provider_label in unique_providers:
             entry = registry.lookup(provider_label)
             if entry is None:
-                cli_bail(
+                raise WorkflowSyncError(
                     f"provider {provider_label!r} is not registered — run "
-                    f"[cyan]mergecraft provider add --label {provider_label}[/cyan] first"
+                    f"mergecraft provider add --label {provider_label} first"
                 )
             base_url = _registry_entry_base_url(entry)
             if base_url:
@@ -457,7 +461,7 @@ def _apply_workflow_sync(repo_root: Path, workflow_path: Path) -> WorkflowChange
                     env_index=int(entry["envIndex"]),
                     label=str(entry.get("label", provider_label)),
                     base_url=base_url,
-                    secret_name=_primary_secret_name(entry),
+                    secret_name=primary_secret_name(entry),
                     step_selector="primary",
                     force=False,
                 )
@@ -533,7 +537,10 @@ def sync_cmd(
         console.print("[green]workflow auth manifest matches the committed roster[/green]")
         return
 
-    change = _apply_workflow_sync(repo_root, workflow)
+    try:
+        change = apply_workflow_sync(repo_root, workflow)
+    except WorkflowSyncError as exc:
+        cli_bail(str(exc))
     if change is None or not change.was_modified:
         console.print(
             f"[dim]{workflow} already matches the committed roster; no changes needed.[/dim]"
@@ -638,7 +645,7 @@ def provider_add_cmd(
         harness=harness,
         persist=apply,
     )
-    secret_name = _primary_secret_name(entry)
+    secret_name = primary_secret_name(entry)
     base_url = _registry_entry_base_url(entry)
 
     try:

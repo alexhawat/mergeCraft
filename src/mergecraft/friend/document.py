@@ -15,10 +15,12 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import typer
 import yaml
 from pydantic import ValidationError
 
 from mergecraft.agents.registry import RegistryValidationError, load_registry
+from mergecraft.cli.workflow_cmd import WorkflowSyncError, apply_workflow_sync
 from mergecraft.config.agent_roster import (
     REQUIRED_ROSTER_ROLES,
     AgentRosterError,
@@ -36,6 +38,7 @@ from mergecraft.config.roster_graph import (
 )
 from mergecraft.config.roster_unwired import collect_unwired_roster_models
 from mergecraft.config.settings import RepoSettings
+from mergecraft.friend.credentials import status_for_document
 from mergecraft.friend.layout import layout as build_layout
 from mergecraft.friend.stages import STAGES, summaries
 from mergecraft.models import parse_model
@@ -64,6 +67,14 @@ class DocumentHasErrors(Exception):
     def __init__(self, issues: list[dict[str, Any]]) -> None:
         super().__init__("the document has errors and cannot be saved")
         self.issues = issues
+
+
+class NoWorkflowFile(Exception):
+    """Raised when workflow wiring is asked for on a workspace with no workflow."""
+
+
+class WiringFailure(ValueError):
+    """Raised when the workflow cannot be wired; the message names the provider."""
 
 
 def issue(
@@ -116,12 +127,12 @@ def check(workspace: Workspace, document: Mapping[str, Any]) -> list[dict[str, A
 
 def view(workspace: Workspace, document: Mapping[str, Any]) -> dict[str, Any]:
     """Return the stages, agents and edges the page draws (spec §4.3)."""
-    del workspace  # the view is a pure function of the document in this plan
     raw_agents = document.get("agents")
     explicit = raw_agents if isinstance(raw_agents, Mapping) else {}
     agents = _effective_agents(document, explicit)
     _apply_levels(agents)
     _apply_deletable(agents)
+    _apply_credentials(workspace, document, agents)
     stage_summaries = summaries(document)
     stages = [
         {
@@ -144,7 +155,12 @@ def view(workspace: Workspace, document: Mapping[str, Any]) -> dict[str, Any]:
     return payload
 
 
-def preview(workspace: Workspace, document: Mapping[str, Any]) -> dict[str, Any]:
+def preview(
+    workspace: Workspace,
+    document: Mapping[str, Any],
+    *,
+    wire_workflow: bool = False,
+) -> dict[str, Any]:
     """Return the two files' before/after text and a unified diff; write nothing."""
     issues = check(workspace, document)
     before_config = _read_text(workspace.config_path)
@@ -161,6 +177,12 @@ def preview(workspace: Workspace, document: Mapping[str, Any]) -> dict[str, Any]
             after_config = _read_text(temporary)
     before_workflow = _read_text(workspace.workflow_path)
     after_workflow = workspace.overlay.get("workflow_text", before_workflow)
+    if wire_workflow:
+        try:
+            after_workflow = _wired_workflow_text(workspace, document)
+        except WiringFailure as exc:
+            issues.append(issue("error", "workflow-wiring", "", str(exc)))
+            after_workflow = workspace.overlay.get("workflow_text", before_workflow)
     return {
         "files": [
             _file_entry(".mergecraft/config.yaml", before_config, after_config),
@@ -174,6 +196,8 @@ def save(
     workspace: Workspace,
     document: Mapping[str, Any],
     hashes: Mapping[str, str],
+    *,
+    wire_workflow: bool = False,
 ) -> dict[str, str]:
     """Write the document when the hashes still match, else refuse."""
     if not workspace.writable:
@@ -186,8 +210,69 @@ def save(
     errors = [item for item in check(workspace, document) if item["severity"] == "error"]
     if errors:
         raise DocumentHasErrors(errors)
+    after_workflow: str | None = None
+    if wire_workflow:
+        try:
+            after_workflow = _wired_workflow_text(workspace, document)
+        except WiringFailure as exc:
+            raise DocumentHasErrors([issue("error", "workflow-wiring", "", str(exc))]) from None
     save_config_dict(workspace.config_path, dict(document))
+    if after_workflow is not None:
+        current_workflow = _read_text(workspace.workflow_path)
+        if after_workflow != current_workflow:
+            workspace.workflow_path.parent.mkdir(parents=True, exist_ok=True)
+            workspace.workflow_path.write_text(after_workflow, encoding="utf-8")
     return file_hashes(workspace)
+
+
+def _wired_workflow_text(workspace: Workspace, document: Mapping[str, Any]) -> str:
+    """Return the workflow text after ``apply_workflow_sync`` runs on a temporary copy."""
+    overlay = workspace.overlay.get("workflow_text")
+    if overlay is None and not workspace.workflow_path.is_file():
+        msg = "this workspace has no workflow file"
+        raise NoWorkflowFile(msg)
+    start = overlay if overlay is not None else _read_text(workspace.workflow_path)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        config_target = root / ".mergecraft" / "config.yaml"
+        config_target.parent.mkdir(parents=True, exist_ok=True)
+        if workspace.config_path.is_file():
+            shutil.copyfile(workspace.config_path, config_target)
+        save_config_dict(config_target, dict(document))
+        workflow_target = root / ".github" / "workflows" / "mergecraft.yml"
+        workflow_target.parent.mkdir(parents=True, exist_ok=True)
+        workflow_target.write_text(start, encoding="utf-8")
+        try:
+            change = apply_workflow_sync(root, workflow_target)
+        except WorkflowSyncError as exc:
+            raise WiringFailure(str(exc)) from None
+        except WorkflowAuthManifestError as exc:
+            raise WiringFailure(str(exc)) from None
+        except typer.Exit:
+            raise WiringFailure("the workflow file could not be read") from None
+        if change is None:
+            return start
+        return change.new_text
+
+
+def _apply_credentials(
+    workspace: Workspace,
+    document: Mapping[str, Any],
+    agents: list[dict[str, Any]],
+) -> None:
+    """Fill each chain entry's ``credential`` from its provider's status (spec §4.3)."""
+    if not workspace.workflow_path.is_file() and "workflow_text" not in workspace.overlay:
+        return
+    rows = {row.provider: row for row in status_for_document(workspace, document)}
+    for agent in agents:
+        for entry in agent["modelChain"]:
+            row = rows.get(str(entry["provider"]))
+            if row is None:
+                continue
+            if row.workflow == "missing" or row.github == "missing":
+                entry["credential"] = "missing"
+            else:
+                entry["credential"] = "wired"
 
 
 def _digest(path: Path) -> str:
@@ -282,6 +367,7 @@ def _wiring_issues(workspace: Workspace, roster: Any) -> list[dict[str, Any]]:
             "unwired-model",
             f"agents.{agent}.modelChain.{slot}",
             f"model {slug!r} is not wired into the workflow for provider {provider!r}",
+            fix={"kind": "wire-workflow"},
         )
         for agent, slot, slug, provider in unwired
     ]
@@ -471,7 +557,9 @@ def _apply_deletable(agents: list[dict[str, Any]]) -> None:
 
 __all__ = [
     "DocumentHasErrors",
+    "NoWorkflowFile",
     "StaleDocument",
+    "WiringFailure",
     "WorkspaceNotWritable",
     "check",
     "file_hashes",
