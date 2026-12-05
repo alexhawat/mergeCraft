@@ -153,6 +153,23 @@ def test_the_apply_route_returns_the_document_view_and_issues_and_writes_nothing
     assert workspace.config_path.read_text(encoding="utf-8") == before
 
 
+def test_apply_preserves_an_unsaved_non_roster_edit(
+    client: Any, workspace: Any, auth: dict[str, str]
+) -> None:
+    data = client.get(f"/api/workspaces/{workspace.id}/pipeline", headers=auth).json()
+    document = data["document"]
+    document["push"] = "unrestricted"
+    response = client.post(
+        f"/api/workspaces/{workspace.id}/apply",
+        headers=auth,
+        json={"source": {"template": "two-reviewers"}, "document": document},
+    )
+    assert response.status_code == 200, response.text
+    applied = response.json()["document"]
+    assert applied["push"] == "unrestricted"
+    assert applied["agents"]["reviewer2"]
+
+
 def test_the_apply_route_reports_a_missing_provider_with_the_command(
     client: Any, workspace: Any, auth: dict[str, str], library_dir: Path
 ) -> None:

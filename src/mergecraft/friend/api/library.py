@@ -52,9 +52,10 @@ class ApplySource(BaseModel):
 
 
 class ApplyRequest(BaseModel):
-    """The source an apply reads (spec §5.7)."""
+    """The source an apply reads, and optionally the document the page holds."""
 
     source: ApplySource
+    document: dict[str, Any] | None = None
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
@@ -194,7 +195,7 @@ def apply_source(request: Request, workspace_id: str, body: ApplyRequest) -> Any
             pipeline = load(body.source.library, directory=state.library_dir)
         else:
             return _error(400, "bad-source", "name a template or a saved pipeline")
-        current = load_document(workspace)
+        current = body.document if body.document is not None else load_document(workspace)
     except UnknownTemplate:
         return _error(404, "unknown-template", f"unknown template {body.source.template!r}")
     except LibraryError as exc:

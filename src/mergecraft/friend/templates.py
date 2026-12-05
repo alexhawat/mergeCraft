@@ -115,24 +115,6 @@ def _init_slug() -> str:
     return str(models[0])
 
 
-def _preferred(label: str | None) -> str:
-    if label is None:
-        return _init_slug()
-    try:
-        return preferred_model_slug(label)
-    except AgentRosterError:
-        return _init_slug()
-
-
-def _preferred_optional(label: str | None) -> str | None:
-    if label is None:
-        return None
-    try:
-        return preferred_model_slug(label)
-    except AgentRosterError:
-        return None
-
-
 def _next_catalog_model(label: str, *, after: str | None = None) -> str | None:
     from mergecraft.models import PROVIDERS
 
@@ -160,17 +142,76 @@ def _next_catalog_model(label: str, *, after: str | None = None) -> str | None:
     return None
 
 
+def _catalog_preferred(label: str | None) -> str | None:
+    if label is None:
+        return None
+    try:
+        return preferred_model_slug(label)
+    except AgentRosterError:
+        return None
+
+
+def _registered_models(document: Mapping[str, Any], label: str) -> list[str]:
+    """Return this document's registered slugs for *label*, in declaration order."""
+    lowered = label.strip().lower()
+    slugs: list[str] = []
+
+    models = document.get("models")
+    if isinstance(models, list):
+        slugs.extend(str(item) for item in models if str(item).lower().startswith(f"{lowered}/"))
+
+    rows = document.get("providers")
+    if isinstance(rows, list):
+        for row in rows:
+            if not isinstance(row, Mapping):
+                continue
+            if str(row.get("label", "")).strip().lower() != lowered:
+                continue
+            entries = row.get("models")
+            if isinstance(entries, list):
+                slugs.extend(
+                    f"{lowered}/{entry['id']}"
+                    for entry in entries
+                    if isinstance(entry, Mapping) and entry.get("id")
+                )
+
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for slug in slugs:
+        if slug in seen:
+            continue
+        seen.add(slug)
+        ordered.append(slug)
+    return ordered
+
+
 def _slugs(document: Mapping[str, Any]) -> tuple[str, str | None]:
     rows = _provider_rows(document)
     if not rows:
         primary = _init_slug()
         provider_label, _slash, model_id = primary.partition("/")
         return primary, _next_catalog_model(provider_label, after=model_id)
+
     first = str(rows[0]["label"])
-    primary = _preferred(first)
+    catalog_primary = _catalog_preferred(first)
+    if catalog_primary is not None:
+        primary = catalog_primary
+    else:
+        registered = _registered_models(document, first)
+        primary = _init_slug() if not registered else registered[0]
+
     secondary: str | None = None
     if len(rows) > 1:
-        secondary = _preferred_optional(str(rows[1]["label"]))
+        second = str(rows[1]["label"])
+        secondary = _catalog_preferred(second)
+        if secondary is None:
+            registered = _registered_models(document, second)
+            secondary = registered[0] if registered else None
+    if secondary is None:
+        for slug in _registered_models(document, first):
+            if slug != primary:
+                secondary = slug
+                break
     if secondary is None:
         secondary = _next_catalog_model(first)
     return primary, secondary

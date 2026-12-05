@@ -294,3 +294,11 @@ def test_library_modules_have_no_injection_sinks() -> None:
         if sink in (STATIC / name).read_text(encoding="utf-8")
     ]
     assert violations == []
+
+
+def test_save_page_collects_the_library_name_and_overwrite() -> None:
+    page = (STATIC / "pages" / "save.js").read_text(encoding="utf-8")
+    assert "validName" in page
+    assert "Pipeline name" in page
+    assert "body.name" in page
+    assert "body.overwrite" in page

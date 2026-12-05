@@ -132,5 +132,20 @@ def test_one_unknown_provider_with_one_model_drops_the_secondary(tmp_path: Path)
     )
     resolved = resolve("primary-backup", workspace)
     chain = resolved["pipeline"]["agents"]["reviewer"]["modelChain"]
-    assert len(chain) == 1
+    assert chain == ["acme/only"]
     assert resolved["notes"]
+
+
+def test_a_custom_provider_uses_its_registered_models(tmp_path: Path) -> None:
+    from mergecraft.friend.templates import resolve
+
+    workspace = _workspace(
+        tmp_path,
+        {
+            "providers": [{"label": "acme", "harness": "opencode", "envIndex": 1}],
+            "models": ["acme/only", "acme/backup"],
+        },
+    )
+    resolved = resolve("primary-backup", workspace)
+    chain = resolved["pipeline"]["agents"]["reviewer"]["modelChain"]
+    assert chain == ["acme/only", "acme/backup"]

@@ -8,6 +8,7 @@
 
 import { classifyDiffLines } from "../diff.js";
 import { saveSections } from "../extensions.js";
+import { validName } from "../library.js";
 import { chooseHashes, openPath, saveFailure, targetLabel } from "../repos.js";
 import { forgetStore, hashesFor, rememberHashes, storeFor } from "./pipeline.js";
 
@@ -128,11 +129,48 @@ export async function render({ api, session, workspaceId, reload }) {
           target: chosen,
           branch: workspace.defaultBranch,
         });
+        syncLibraryFields();
       }
     });
     group.appendChild(label);
   }
   right.appendChild(group);
+
+  const libraryFields = element("div", "library-fields");
+  const nameLabel = element("label", "field");
+  nameLabel.appendChild(element("span", "field-label", "Pipeline name"));
+  const nameInput = element("input");
+  nameInput.type = "text";
+  nameInput.setAttribute("aria-label", "Saved pipeline name");
+  nameLabel.appendChild(nameInput);
+  libraryFields.appendChild(nameLabel);
+  const overwriteLabel = element("label", "field checkbox");
+  const overwriteInput = element("input");
+  overwriteInput.type = "checkbox";
+  overwriteInput.setAttribute("aria-label", "Replace an existing saved pipeline");
+  overwriteLabel.appendChild(overwriteInput);
+  overwriteLabel.appendChild(
+    element("span", null, "Replace an existing pipeline with this name"),
+  );
+  libraryFields.appendChild(overwriteLabel);
+  const nameFeedback = element("p", "muted");
+  libraryFields.appendChild(nameFeedback);
+  right.appendChild(libraryFields);
+
+  function syncLibraryFields() {
+    const library = chosen === "library";
+    libraryFields.hidden = !library;
+    if (!library) {
+      return;
+    }
+    if (!nameInput.value) {
+      nameInput.value = workspace.kind === "library" ? workspace.label || "" : "";
+    }
+    nameFeedback.textContent = validName(nameInput.value.trim())
+      ? ""
+      : "Use lower-case letters, digits and hyphens.";
+    syncPrimary();
+  }
 
   const button = element("button", null, "Save");
   button.type = "button";
@@ -140,7 +178,16 @@ export async function render({ api, session, workspaceId, reload }) {
   primary.textContent = chosen
     ? targetLabel({ target: chosen, branch: workspace.defaultBranch })
     : "No target is available";
-  primary.disabled = errors.length > 0 || chosen === null || changed.length === 0;
+
+  function syncPrimary() {
+    const missingName = chosen === "library" && !validName(nameInput.value.trim());
+    primary.disabled = errors.length > 0 || chosen === null || changed.length === 0 || missingName;
+  }
+
+  nameInput.addEventListener("input", syncLibraryFields);
+  overwriteInput.addEventListener("change", syncPrimary);
+  syncPrimary();
+  syncLibraryFields();
 
   for (const extra of saveSections) {
     extra.render(right, { api, workspaceId, document });
@@ -201,14 +248,19 @@ export async function render({ api, session, workspaceId, reload }) {
     error.textContent = "";
     primary.disabled = true;
     try {
+      const body = {
+        document,
+        hashes,
+        wireWorkflow: false,
+        target: chosen,
+      };
+      if (chosen === "library") {
+        body.name = nameInput.value.trim();
+        body.overwrite = overwriteInput.checked;
+      }
       const answer = await api(`/api/workspaces/${workspaceId}/save`, {
         method: "POST",
-        body: {
-          document,
-          hashes,
-          wireWorkflow: false,
-          target: chosen,
-        },
+        body,
       });
       result.replaceChildren();
       if (answer.url) {

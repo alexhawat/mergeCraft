@@ -782,3 +782,19 @@ label.target .muted {
   display: grid;
   gap: 12px;
 }
+
+.library-fields {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.library-fields[hidden] {
+  display: none;
+}
+
+.library-fields .checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

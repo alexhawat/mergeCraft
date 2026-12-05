@@ -83,7 +83,7 @@ export async function openApplyTemplate(context) {
     try {
       const answer = await context.api(`/api/workspaces/${context.workspaceId}/apply`, {
         method: "POST",
-        body: { source },
+        body: { source, document: context.store.current() },
       });
       context.store.push(answer.document);
       context.state.view = answer.view;
