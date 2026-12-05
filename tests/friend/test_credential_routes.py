@@ -76,9 +76,8 @@ SECRET = "sk-test-DO-NOT-LEAK-7f3a"
 DEEPSEEK_SECRET = "LLM_PROVIDER_2_API_KEY"
 
 
-def _prepared(tmp_path: Path, config: str = ROUTE_CONFIG) -> Path:
-    repo = tmp_path / "repo"
-    repo.mkdir()
+def _prepared(repo: Path, config: str = ROUTE_CONFIG) -> Path:
+    repo.mkdir(parents=True, exist_ok=True)
     write_config(repo, config)
     workflow = repo / ".github" / "workflows" / "mergecraft.yml"
     workflow.parent.mkdir(parents=True, exist_ok=True)
@@ -229,7 +228,8 @@ def test_a_refused_value_is_400_and_never_echoed(
     _prepared(friend_repo)
     response = _put(client, auth, "local", "deepseek", scope="local", value=value)
     assert response.status_code == 400
-    assert value.strip() not in response.text
+    leaked = value.strip() or "DO-NOT-LEAK"
+    assert leaked not in response.text
 
 
 @pytest.mark.xfail(reason="green after W3", strict=True)

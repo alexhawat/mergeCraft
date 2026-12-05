@@ -55,9 +55,8 @@ jobs:
 """
 
 
-def _local_repo(tmp_path: Path) -> Path:
-    repo = tmp_path / "repo"
-    repo.mkdir()
+def _local_repo(repo: Path) -> Path:
+    repo.mkdir(parents=True, exist_ok=True)
     write_config(repo, CONFIG)
     workflow = repo / ".github" / "workflows" / "mergecraft.yml"
     workflow.parent.mkdir(parents=True, exist_ok=True)
@@ -126,6 +125,9 @@ def test_the_value_is_in_no_log_record(
     _github_repo(github)
     monkeypatch.setattr("mergecraft.friend.api.credentials.set_gh_secret", lambda **kwargs: True)
     records, handler = _records()
+    from loguru import logger as capture_logger
+
+    capture_logger.info("hygiene-capture-control")
     try:
         workspace = _open(client_with_github, auth)
         _put(client_with_github, auth, workspace["id"])
@@ -141,7 +143,7 @@ def test_the_value_is_in_no_log_record(
     finally:
         logger.remove(handler)
     joined = "\n".join(records)
-    assert records
+    assert any("hygiene-capture-control" in record for record in records)
     assert MARK not in joined
 
 
@@ -169,10 +171,11 @@ def test_the_value_is_only_in_subprocess_input(
     workspace = _open(client_with_github, auth)
     response = _put(client_with_github, auth, workspace["id"])
     assert response.status_code == 200, response.text
-    assert seen
-    assert seen[0]["input"] == SECRET
-    assert all(SECRET not in argument for argument in seen[0]["argv"])
-    environment = seen[0].get("env") or {}
+    writes = [call for call in seen if call["argv"][:3] == ["gh", "secret", "set"]]
+    assert len(writes) == 1
+    assert writes[0]["input"] == SECRET
+    assert all(SECRET not in argument for argument in writes[0]["argv"])
+    environment = writes[0].get("env") or {}
     assert all(SECRET not in str(value) for value in environment.values())
 
 
@@ -188,6 +191,9 @@ def test_the_value_is_in_no_exception_text(
         _raiser(RuntimeError(f"writer saw {SECRET}")),
     )
     records, handler = _records()
+    from loguru import logger as capture_logger
+
+    capture_logger.info("hygiene-capture-control")
     try:
         workspace = _open(client_with_github, auth)
         response = _put(client_with_github, auth, workspace["id"])
