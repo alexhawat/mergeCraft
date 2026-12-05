@@ -179,7 +179,7 @@ def test_unknown_workspace_is_404(client: Any, auth: dict[str, str]) -> None:
     assert response.status_code == 404
 
 
-def test_wire_workflow_is_refused_for_now(
+def test_wire_workflow_is_accepted_when_nothing_needs_wiring(
     client: Any, auth: dict[str, str], workspace: Any
 ) -> None:
     document = _document(workspace)
@@ -188,6 +188,11 @@ def test_wire_workflow_is_refused_for_now(
         headers=auth,
         json={"document": document, "wireWorkflow": True},
     )
+    assert preview.status_code == 200, preview.text
+    workflow = next(
+        item for item in preview.json()["files"] if item["path"].endswith("mergecraft.yml")
+    )
+    assert workflow["after"] == workflow["before"]
     save = client.put(
         _url(workspace),
         headers=auth,
@@ -197,10 +202,7 @@ def test_wire_workflow_is_refused_for_now(
             "wireWorkflow": True,
         },
     )
-    assert preview.status_code == 400
-    assert preview.json()["error"]["code"] == "feature-unavailable"
-    assert save.status_code == 400
-    assert save.json()["error"]["code"] == "feature-unavailable"
+    assert save.status_code == 200, save.text
 
 
 def test_config_path_cannot_be_chosen_by_the_caller(

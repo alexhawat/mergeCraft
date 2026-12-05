@@ -117,6 +117,7 @@ def test_github_is_set_missing_or_unknown(
 
     repo = _repo(tmp_path)
     monkeypatch.setattr(credentials, "list_repo_secrets", lambda _repo: answer)
+    credentials.clear_github_cache()
     rows = _rows(_remote_workspace(repo), build_state(repo))
     assert rows["anthropic"].github == expected
 
@@ -137,9 +138,11 @@ def test_github_is_unknown_without_a_repository_and_never_asks_gh(
 
 @pytest.mark.xfail(reason="green after W2", strict=True)
 def test_github_is_unknown_when_the_client_is_unavailable(tmp_path: Path) -> None:
+    from mergecraft.friend import credentials
     from tests.friend.support_github import UnavailableGitHub
 
     repo = _repo(tmp_path)
+    credentials.clear_github_cache()
     state = build_state(repo, github=UnavailableGitHub())
     rows = _rows(_remote_workspace(repo), state)
     assert rows["anthropic"].github == "unknown"
