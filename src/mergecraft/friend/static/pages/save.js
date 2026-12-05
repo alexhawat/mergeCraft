@@ -104,18 +104,23 @@ export async function render({ api, session, workspaceId, reload }) {
   }
 
   async function refreshPreview() {
-    const preview = await api(`${pipelinePath}/preview`, {
-      method: "POST",
-      body: {
-        document,
-        wireWorkflow: Boolean(credentialState.wireWorkflow && credentialState.wireWorkflow()),
-      },
-    });
-    files = preview.files || [];
-    issues = preview.issues || [];
-    errors = issues.filter((item) => item.severity === "error");
-    renderLeft();
-    setPrimaryState();
+    try {
+      const preview = await api(`${pipelinePath}/preview`, {
+        method: "POST",
+        body: {
+          document,
+          wireWorkflow: Boolean(credentialState.wireWorkflow && credentialState.wireWorkflow()),
+        },
+      });
+      files = preview.files || [];
+      issues = preview.issues || [];
+      errors = issues.filter((item) => item.severity === "error");
+      renderLeft();
+      setPrimaryState();
+    } catch (failure) {
+      error.textContent = failure.message || "The preview could not be built.";
+      primary.disabled = true;
+    }
   }
 
   await refreshPreview();

@@ -170,7 +170,8 @@ export const credentialsSaveSection = {
           list.appendChild(command);
         }
       }
-      summary.textContent = `${summarise(rows).set} set · ${summarise(rows).missing} missing`;
+      const totals = summarise(rows);
+      summary.textContent = `${totals.set} set · ${totals.missing} missing`;
       providerSelect.replaceChildren();
       for (const row of rows.filter(needsKey)) {
         providerSelect.appendChild(option(row.provider, row.provider));

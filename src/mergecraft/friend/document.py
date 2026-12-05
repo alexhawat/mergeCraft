@@ -48,6 +48,7 @@ from mergecraft.workflow.auth_manifest import (
 )
 
 if TYPE_CHECKING:
+    from mergecraft.friend.state import FriendState
     from mergecraft.friend.workspaces import Workspace
 
 _REQUIRED_ROLES = ("reviewer", "verifier")
@@ -129,7 +130,7 @@ def view(
     workspace: Workspace,
     document: Mapping[str, Any],
     *,
-    state: Any | None = None,
+    state: FriendState | None = None,
 ) -> dict[str, Any]:
     """Return the stages, agents and edges the page draws (spec §4.3)."""
     raw_agents = document.get("agents")
@@ -263,7 +264,7 @@ def _apply_credentials(
     workspace: Workspace,
     document: Mapping[str, Any],
     agents: list[dict[str, Any]],
-    state: Any | None,
+    state: FriendState | None,
 ) -> None:
     """Fill each chain entry's ``credential`` from its provider's status (spec §4.3)."""
     if not workspace.workflow_path.is_file() and "workflow_text" not in workspace.overlay:
