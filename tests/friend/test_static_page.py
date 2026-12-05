@@ -5,8 +5,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
-
 STATIC = Path(__file__).resolve().parents[2] / "src" / "mergecraft" / "friend" / "static"
 NEW_MODULES = ("store.js", "graph.js", "inspector.js", "diff.js", "extensions.js")
 STAGE_MODULES = ("doc.js", "forms.js", "stages.js")
@@ -275,20 +273,17 @@ def test_dry_run_modules_have_no_injection_sinks() -> None:
 LIBRARY_MODULES = ("library.js", "pages/library.js")
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_routes_registry_lists_the_library_page() -> None:
     routes = (STATIC / "routes.js").read_text(encoding="utf-8")
     assert "pages/library.js" in routes
     assert "/library" in routes
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_extensions_registers_the_apply_template_toolbar_entry() -> None:
     extensions = (STATIC / "extensions.js").read_text(encoding="utf-8")
     assert '"Apply template"' in extensions
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_library_modules_have_no_injection_sinks() -> None:
     missing = [name for name in LIBRARY_MODULES if not (STATIC / name).is_file()]
     assert missing == []
