@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `mergecraft friend`: shows for each model whether CI can authenticate it, can add the
+  missing workflow wiring to a save, and accepts an API key once, passing it to
+  `gh secret set` or the local `.env` without storing, showing or logging it.
+
 - `mergecraft friend`: dry-run from the page. Runs `mergecraft review --dry-run` against the local checkout with the pipeline being edited and streams the review prompt; a real local review can be started after a confirmation. One run at a time, with a stop button and time limits.
 
 - `mergecraft friend`: clicking the trust, gates, analyzers, verdict or publish stage opens its
