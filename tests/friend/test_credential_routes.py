@@ -309,3 +309,20 @@ def test_github_scope_resolves_a_local_checkout_origin(
     response = _put(build_client(build_state(repo)), auth, "local", "deepseek")
     assert response.status_code == 200, response.text
     assert recorder.calls[0]["repo_slug"] == "acme/widgets"
+
+
+def test_github_scope_refuses_an_origin_that_is_not_github(
+    tmp_path: Path, auth: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.friend.conftest import build_client, build_state, git_repo_with_origin
+
+    repo = git_repo_with_origin(
+        tmp_path / "repo", "https://example.com/github.com/evil/widgets.git"
+    )
+    _prepared(repo)
+    recorder = _Recorder()
+    monkeypatch.setattr("mergecraft.friend.api.credentials.set_gh_secret", recorder.secret)
+    response = _put(build_client(build_state(repo)), auth, "local", "deepseek")
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "no-repository"
+    assert recorder.calls == []

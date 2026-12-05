@@ -124,17 +124,18 @@ def put_credential(
     if problem is not None:
         return _error(400, "invalid-value", problem)
     slug = repo_slug(workspace)
-    if body.scope in {"github", "both"} and slug is None:
-        return _error(409, "no-repository", "this workspace has no GitHub repository")
-    if body.scope in {"local", "both"} and workspace.kind != "local":
+    needs_github = body.scope in {"github", "both"}
+    needs_local = body.scope in {"local", "both"}
+    if needs_local and workspace.kind != "local":
         return _error(409, "local-not-available", "only a local checkout has a .env")
     written: list[str] = []
     try:
         for name in row.secret_names:
-            if body.scope in {"github", "both"}:
-                assert slug is not None
+            if needs_github:
+                if slug is None:
+                    return _error(409, "no-repository", "this workspace has no GitHub repository")
                 _write_secret(name, secret, slug)
-            if body.scope in {"local", "both"}:
+            if needs_local:
                 _write_env(name, secret, local_env_path_for_cwd(workspace.root))
             written.append(name)
     except WriteFailure as exc:

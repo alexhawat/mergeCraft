@@ -220,8 +220,7 @@ def save(
     if after_workflow is not None:
         current_workflow = _read_text(workspace.workflow_path)
         if after_workflow != current_workflow:
-            workspace.workflow_path.parent.mkdir(parents=True, exist_ok=True)
-            workspace.workflow_path.write_text(after_workflow, encoding="utf-8")
+            _write_text_atomic(workspace.workflow_path, after_workflow)
     return file_hashes(workspace)
 
 
@@ -273,6 +272,18 @@ def _apply_credentials(
                 entry["credential"] = "missing"
             else:
                 entry["credential"] = "wired"
+
+
+def _write_text_atomic(path: Path, text: str) -> None:
+    """Replace *path* with *text* without leaving a half-written workflow behind."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.friend.tmp")
+    temporary.write_text(text, encoding="utf-8")
+    try:
+        temporary.replace(path)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def _digest(path: Path) -> str:

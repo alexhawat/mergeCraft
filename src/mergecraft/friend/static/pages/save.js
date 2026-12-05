@@ -237,7 +237,7 @@ export async function render({ api, session, workspaceId, reload }) {
     primary.disabled = true;
     try {
       if (credentialState.hasKey && credentialState.hasKey()) {
-        await credentialState.submit(api, workspaceId);
+        await credentialState.submit();
       }
       const answer = await api(`/api/workspaces/${workspaceId}/save`, {
         method: "POST",

@@ -47,6 +47,12 @@ GITHUB_TTL_SECONDS = 30.0
 
 _GITHUB_CACHE: dict[str, tuple[float, list[str] | None]] = {}
 
+#: A GitHub origin URL in its https, ssh or scp form; the host must be GitHub.
+_GITHUB_ORIGIN = re.compile(
+    r"^(?:https?://(?:[^@/]+@)?|ssh://git@|git://(?:[^@/]+@)?|git@)?github\.com[:/]+"
+    r"([^/]+)/(.+?)(?:\.git)?/*$"
+)
+
 _API_KEY = "api_key"
 
 
@@ -217,7 +223,7 @@ def repo_slug(workspace: Workspace) -> str | None:
         url = read_remote_origin_url(str(workspace.root.resolve()))
     except (RuntimeError, OSError):
         return None
-    match = re.search(r"github\.com(?::\d+)?[:/]+([^/]+)/(.+?)(?:\.git)?(?:/)?$", url)
+    match = _GITHUB_ORIGIN.match(url.strip())
     return f"{match.group(1)}/{match.group(2)}" if match else None
 
 
