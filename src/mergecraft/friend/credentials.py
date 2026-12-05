@@ -9,6 +9,7 @@ the local reader loads the file only, never the process environment.
 
 from __future__ import annotations
 
+import re
 import tempfile
 import time
 from dataclasses import dataclass
@@ -28,6 +29,7 @@ from mergecraft.config.roster_unwired import iter_roster_model_slots
 from mergecraft.config.runtime_provider_registry import lookup_registry_entry
 from mergecraft.config.settings import RepoSettings
 from mergecraft.models import parse_model
+from mergecraft.utils.git_hardening import read_remote_origin_url
 from mergecraft.workflow.auth_manifest import (
     WorkflowAuthManifestError,
     flat_credential_env_keys,
@@ -205,10 +207,25 @@ def _local_state(
     return "set" if any(str(local_secrets.get(name, "")).strip() for name in names) else "missing"
 
 
+def repo_slug(workspace: Workspace) -> str | None:
+    """Return the workspace's ``owner/repo``, reading a local checkout's origin when needed."""
+    if workspace.repo is not None:
+        return workspace.repo
+    if workspace.kind != "local":
+        return None
+    try:
+        url = read_remote_origin_url(str(workspace.root.resolve()))
+    except (RuntimeError, OSError):
+        return None
+    match = re.search(r"github\.com(?::\d+)?[:/]+([^/]+)/(.+?)(?:\.git)?(?:/)?$", url)
+    return f"{match.group(1)}/{match.group(2)}" if match else None
+
+
 def _github_state(workspace: Workspace, names: tuple[str, ...]) -> str:
-    if workspace.repo is None or not names:
+    slug = repo_slug(workspace)
+    if slug is None or not names:
         return "unknown"
-    secrets = _repo_secret_names(workspace.repo)
+    secrets = _repo_secret_names(slug)
     if secrets is None:
         return "unknown"
     present = set(secrets)
@@ -237,6 +254,7 @@ __all__ = [
     "GITHUB_TTL_SECONDS",
     "ProviderStatus",
     "clear_github_cache",
+    "repo_slug",
     "status",
     "status_for_document",
 ]

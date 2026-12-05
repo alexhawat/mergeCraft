@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, SecretStr
 
 from mergecraft.cli.auth_cmd import set_gh_secret, write_env_value
 from mergecraft.cli.local_env import local_env_path_for_cwd
-from mergecraft.friend.credentials import clear_github_cache, status
+from mergecraft.friend.credentials import clear_github_cache, repo_slug, status
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -123,7 +123,8 @@ def put_credential(
     secret, problem = _normalise(body.value)
     if problem is not None:
         return _error(400, "invalid-value", problem)
-    if body.scope in {"github", "both"} and workspace.repo is None:
+    slug = repo_slug(workspace)
+    if body.scope in {"github", "both"} and slug is None:
         return _error(409, "no-repository", "this workspace has no GitHub repository")
     if body.scope in {"local", "both"} and workspace.kind != "local":
         return _error(409, "local-not-available", "only a local checkout has a .env")
@@ -131,12 +132,12 @@ def put_credential(
     try:
         for name in row.secret_names:
             if body.scope in {"github", "both"}:
-                assert workspace.repo is not None
-                _write_secret(name, secret, workspace.repo)
+                assert slug is not None
+                _write_secret(name, secret, slug)
             if body.scope in {"local", "both"}:
                 _write_env(name, secret, local_env_path_for_cwd(workspace.root))
             written.append(name)
     except WriteFailure as exc:
         return _error(502, "write-failed", str(exc))
-    clear_github_cache(workspace.repo)
+    clear_github_cache(slug)
     return {"written": written}

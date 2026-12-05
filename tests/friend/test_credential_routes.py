@@ -295,3 +295,17 @@ def test_the_route_needs_the_token(friend_repo: Path, friend_state: Any, client:
         ).status_code
         == 401
     )
+
+
+def test_github_scope_resolves_a_local_checkout_origin(
+    tmp_path: Path, auth: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.friend.conftest import build_client, build_state, git_repo_with_origin
+
+    repo = git_repo_with_origin(tmp_path / "repo", "https://github.com/acme/widgets.git")
+    _prepared(repo)
+    recorder = _Recorder()
+    monkeypatch.setattr("mergecraft.friend.api.credentials.set_gh_secret", recorder.secret)
+    response = _put(build_client(build_state(repo)), auth, "local", "deepseek")
+    assert response.status_code == 200, response.text
+    assert recorder.calls[0]["repo_slug"] == "acme/widgets"
