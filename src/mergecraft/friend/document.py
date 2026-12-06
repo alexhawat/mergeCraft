@@ -29,7 +29,7 @@ from mergecraft.config.agent_roster import (
     validate_agent_name,
     validate_single_orchestrator,
 )
-from mergecraft.config.io import save_config_dict
+from mergecraft.config.io import load_config_dict, save_config_dict
 from mergecraft.config.roster_graph import (
     AfterEdge,
     RosterGraphError,
@@ -128,10 +128,25 @@ def check(workspace: Workspace, document: Mapping[str, Any]) -> list[dict[str, A
         if str(exc) not in {item["message"] for item in issues}:
             issues.append(issue("error", "roster", "agents", str(exc)))
 
+    if workspace.kind == "library":
+        # A library workspace has no workflow, no .env and no repository. Steps 4
+        # (wiring) and 5 (writer limits) are skipped by the kind, never by the
+        # absence of a file: a file that happens to sit in the library directory
+        # must not drag either step in.
+        return issues
     if roster is not None:
         issues.extend(_wiring_issues(workspace, roster))
     issues.extend(_writer_issues(workspace, document))
     return issues
+
+
+def load_document(workspace: Workspace) -> dict[str, Any]:
+    """Read a workspace's document, applying the library's strict reader for its kind."""
+    if workspace.kind == "library":
+        from mergecraft.friend.library import load as load_library
+
+        return load_library(str(workspace.library_name), directory=workspace.root)
+    return load_config_dict(workspace.config_path)
 
 
 def view(
@@ -141,6 +156,7 @@ def view(
     state: FriendState | None = None,
 ) -> dict[str, Any]:
     """Return the stages, agents and edges the page draws (spec §4.3)."""
+    library = workspace.kind == "library"
     raw_agents = document.get("agents")
     explicit = raw_agents if isinstance(raw_agents, Mapping) else {}
     agents = _effective_agents(document, explicit)
@@ -153,7 +169,7 @@ def view(
             "id": stage.id,
             "title": stage.title,
             "summary": stage_summaries[stage.id],
-            "editable": stage.editable,
+            "editable": stage.editable and not library,
             "keys": list(stage.keys),
             "doc": stage.doc,
         }
@@ -605,6 +621,7 @@ __all__ = [
     "check",
     "file_hashes",
     "issue",
+    "load_document",
     "preview",
     "save",
     "view",

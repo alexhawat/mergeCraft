@@ -13,6 +13,7 @@
 
 import { credentialsInspectorSection, credentialsSaveSection } from "./credentials.js";
 import { stagePanelEntries } from "./stages.js";
+import { openApplyTemplate } from "./pages/library.js";
 
 export const toolbar = [
   {
@@ -27,6 +28,13 @@ export const toolbar = [
     label: "+ Lens",
     onClick: (context) => {
       context.openLensDialog();
+    },
+  },
+  {
+    id: "apply-template",
+    label: "Apply template",
+    onClick: (context) => {
+      void openApplyTemplate(context);
     },
   },
   {

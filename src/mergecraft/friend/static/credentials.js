@@ -205,9 +205,9 @@ export const credentialsSaveSection = {
     });
 
     context.credentials.wireWorkflow = () => wire.checked;
-    context.credentials.hasKey = () => field.value.trim() !== "";
+    context.credentials.hasKey = () => String(field.value || "").trim() !== "";
     context.credentials.submit = async () => {
-      const value = field.value;
+      const value = String(field.value || "");
       field.value = "";
       if (context.credentials.onKeyChange) {
         context.credentials.onKeyChange();

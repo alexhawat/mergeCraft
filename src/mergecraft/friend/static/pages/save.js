@@ -10,6 +10,7 @@
 import { saveButtonLabel, saveEnabled } from "../credentials.js";
 import { classifyDiffLines } from "../diff.js";
 import { saveSections } from "../extensions.js";
+import { validName } from "../library.js";
 import { chooseHashes, openPath, saveFailure, targetLabel } from "../repos.js";
 import { forgetStore, hashesFor, rememberHashes, storeFor } from "./pipeline.js";
 
@@ -137,7 +138,8 @@ export async function render({ api, session, workspaceId, reload }) {
     const keyEntered = Boolean(credentialState.hasKey && credentialState.hasKey());
     primary.textContent =
       label === null ? "No target is available" : keyEntered ? saveButtonLabel(label) : label;
-    primary.disabled = !saveEnabled({ files, errors, target: chosen, keyEntered });
+    const missingName = chosen === "library" && !validName(currentName());
+    primary.disabled = !saveEnabled({ files, errors, target: chosen, keyEntered }) || missingName;
   }
 
   for (const target of targets) {
@@ -164,7 +166,7 @@ export async function render({ api, session, workspaceId, reload }) {
     radio.addEventListener("change", () => {
       if (radio.checked) {
         chosen = target.target;
-        setPrimaryState();
+        syncLibraryFields();
       }
     });
     group.appendChild(label);
@@ -172,6 +174,46 @@ export async function render({ api, session, workspaceId, reload }) {
   right.appendChild(group);
 
   credentialState.onKeyChange = setPrimaryState;
+
+  const libraryFields = element("div", "library-fields");
+  const nameLabel = element("label", "field");
+  nameLabel.appendChild(element("span", "field-label", "Pipeline name"));
+  const nameInput = element("input");
+  nameInput.type = "text";
+  nameInput.setAttribute("aria-label", "Saved pipeline name");
+  nameLabel.appendChild(nameInput);
+  libraryFields.appendChild(nameLabel);
+  const overwriteLabel = element("label", "field checkbox");
+  const overwriteInput = element("input");
+  overwriteInput.type = "checkbox";
+  overwriteInput.setAttribute("aria-label", "Replace an existing saved pipeline");
+  overwriteLabel.appendChild(overwriteInput);
+  overwriteLabel.appendChild(
+    element("span", null, "Replace an existing pipeline with this name"),
+  );
+  libraryFields.appendChild(overwriteLabel);
+  const nameFeedback = element("p", "muted");
+  libraryFields.appendChild(nameFeedback);
+  right.appendChild(libraryFields);
+
+  function currentName() {
+    return String(nameInput.value || "").trim();
+  }
+
+  function syncLibraryFields() {
+    const library = chosen === "library";
+    libraryFields.hidden = !library;
+    if (library && !nameInput.value) {
+      nameInput.value = workspace.kind === "library" ? workspace.label || "" : "";
+    }
+    nameFeedback.textContent =
+      library && !validName(currentName()) ? "Use lower-case letters, digits and hyphens." : "";
+    setPrimaryState();
+  }
+
+  nameInput.addEventListener("input", syncLibraryFields);
+  overwriteInput.addEventListener("change", setPrimaryState);
+  syncLibraryFields();
   for (const extra of saveSections) {
     extra.render(right, {
       api,
@@ -250,14 +292,19 @@ export async function render({ api, session, workspaceId, reload }) {
         setPrimaryState();
         return;
       }
+      const body = {
+        document,
+        hashes,
+        wireWorkflow: Boolean(credentialState.wireWorkflow && credentialState.wireWorkflow()),
+        target: chosen,
+      };
+      if (chosen === "library") {
+        body.name = currentName();
+        body.overwrite = overwriteInput.checked === true;
+      }
       const answer = await api(`/api/workspaces/${workspaceId}/save`, {
         method: "POST",
-        body: {
-          document,
-          hashes,
-          wireWorkflow: Boolean(credentialState.wireWorkflow && credentialState.wireWorkflow()),
-          target: chosen,
-        },
+        body,
       });
       result.replaceChildren();
       if (answer.url) {

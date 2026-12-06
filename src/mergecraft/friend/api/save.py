@@ -22,7 +22,7 @@ router = APIRouter()
 
 
 class ScaffoldRequest(BaseModel):
-    """Which template to scaffold from (only ``default`` in this plan)."""
+    """Which template to scaffold from: ``default`` or one of the four starter ids."""
 
     template: str = "default"
 
@@ -38,6 +38,8 @@ class SaveTargetRequest(BaseModel):
     target: str
     branch: str | None = None
     title: str | None = None
+    name: str | None = None
+    overwrite: bool = False
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
@@ -59,13 +61,18 @@ def scaffold(request: Request, workspace_id: str, body: ScaffoldRequest) -> Any:
     workspace = _workspace(request, workspace_id)
     if workspace is None:
         return _error(404, "unknown-workspace", "unknown workspace")
-    if body.template != "default":
-        return _error(404, "unknown-template", "only the default template is available")
     if workspace.config_path.is_file():
         return _error(409, "has-config", "this workspace already has a configuration")
     loaded = safe_load_unique(config_template()) or {}
     if not isinstance(loaded, dict):
         return _error(500, "template", "the configuration template is not a mapping")
+    if body.template != "default":
+        from mergecraft.friend.library import apply as apply_pipeline
+        from mergecraft.friend.templates import resolve, template_ids
+
+        if body.template not in template_ids():
+            return _error(404, "unknown-template", f"unknown template {body.template!r}")
+        loaded = apply_pipeline(loaded, resolve(body.template, workspace)["pipeline"])
     workspace.overlay["workflow_text"] = workflow_template()
     return {"document": loaded}
 
@@ -133,7 +140,14 @@ def save_workspace(request: Request, workspace_id: str, body: SaveTargetRequest)
             workspace,
             _state(request),
             files,
-            TargetOptions(branch=body.branch, title=body.title, hashes=dict(body.hashes)),
+            TargetOptions(
+                branch=body.branch,
+                title=body.title,
+                hashes=dict(body.hashes),
+                name=body.name,
+                overwrite=body.overwrite,
+                document=body.document,
+            ),
         )
     except TargetError as exc:
         return _error(exc.status, exc.code, exc.message)

@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   missing workflow wiring to a save, and accepts an API key once, passing it to
   `gh secret set` or the local `.env` without storing, showing or logging it.
 
+- `mergecraft friend`: saved pipelines. Keep named rosters in a library on your machine
+  (`--library-dir`, default `~/.config/mergecraft/pipelines`), apply one to any repository, and
+  start from four templates: single reviewer, primary and backup model, two reviewers in
+  parallel, reviewer and security lens. A library entry holds roster keys only.
+
 - `mergecraft friend`: dry-run from the page. Runs `mergecraft review --dry-run` against the local checkout with the pipeline being edited and streams the review prompt; a real local review can be started after a confirmation. One run at a time, with a stop button and time limits.
 
 - `mergecraft friend`: clicking the trust, gates, analyzers, verdict or publish stage opens its
