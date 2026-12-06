@@ -1,0 +1,23 @@
+id: two-reviewers
+title: Two reviewers in parallel
+summary: Two reviewers read the same diff at once; their findings merge with the strictest severity.
+shape:
+  - reviewer
+  - reviewer
+  - verifier
+pipeline:
+  models:
+    - "{primary}"
+  agents:
+    reviewer:
+      role: reviewer
+      modelChain:
+        - "{primary}"
+    reviewer2:
+      role: reviewer
+      modelChain:
+        - "{primary}"
+    verifier:
+      role: verifier
+      modelChain:
+        - "{primary}"

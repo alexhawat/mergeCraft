@@ -21,6 +21,12 @@ export const ROUTES = [
     nav: true,
   },
   {
+    path: "/library",
+    module: "pages/library.js",
+    title: "Library",
+    nav: true,
+  },
+  {
     path: "/save/:workspace",
     module: "pages/save.js",
     title: "Review and save",

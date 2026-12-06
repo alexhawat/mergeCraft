@@ -268,3 +268,37 @@ def test_dry_run_modules_have_no_injection_sinks() -> None:
         if sink in (STATIC / name).read_text(encoding="utf-8")
     ]
     assert violations == []
+
+
+LIBRARY_MODULES = ("library.js", "pages/library.js")
+
+
+def test_routes_registry_lists_the_library_page() -> None:
+    routes = (STATIC / "routes.js").read_text(encoding="utf-8")
+    assert "pages/library.js" in routes
+    assert "/library" in routes
+
+
+def test_extensions_registers_the_apply_template_toolbar_entry() -> None:
+    extensions = (STATIC / "extensions.js").read_text(encoding="utf-8")
+    assert '"Apply template"' in extensions
+
+
+def test_library_modules_have_no_injection_sinks() -> None:
+    missing = [name for name in LIBRARY_MODULES if not (STATIC / name).is_file()]
+    assert missing == []
+    violations = [
+        f"{sink} in {name}"
+        for name in LIBRARY_MODULES
+        for sink in ("innerHTML", "insertAdjacentHTML", "document.write")
+        if sink in (STATIC / name).read_text(encoding="utf-8")
+    ]
+    assert violations == []
+
+
+def test_save_page_collects_the_library_name_and_overwrite() -> None:
+    page = (STATIC / "pages" / "save.js").read_text(encoding="utf-8")
+    assert "validName" in page
+    assert "Pipeline name" in page
+    assert "body.name" in page
+    assert "body.overwrite" in page

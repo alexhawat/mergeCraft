@@ -19,7 +19,8 @@ mergecraft friend listening on http://127.0.0.1:<port>/#token=<token>
 
 The editor stops when you press Ctrl-C in the terminal that started it. Its
 exit codes are `0` on a normal stop, `2` for an unknown option, and `30` when
-`--cwd` names a directory that does not exist.
+`--cwd`, `--repos-dir` or `--library-dir` names something that is not a usable
+directory.
 
 | Option | Meaning |
 |--------|---------|
@@ -27,6 +28,7 @@ exit codes are `0` on a normal stop, `2` for an unknown option, and `30` when
 | `--no-open` | Print the address and do not open a browser. |
 | `--cwd DIR` | Checkout to open as the local workspace. Defaults to the git root of the current directory. |
 | `--repos-dir DIR` | A directory whose direct children are local clones. Repeatable. A value that is not a directory exits `30`. |
+| `--library-dir DIR` | Where saved pipelines are kept. Defaults to `~/.config/mergecraft/pipelines`; it does not follow `XDG_CONFIG_HOME`. A value that exists and is not a directory exits `30`. |
 
 There is no `--host` option: the bind address is always the literal loopback
 address. Outside a git checkout the page starts with no workspace and says so.
@@ -129,6 +131,7 @@ document with an error cannot be saved.
 | **Open pull request** | One commit on a new branch `mergecraft/friend-<hash of the change>`, then a pull request titled `chore(mergecraft): update review pipeline` | `gh` is signed in, the repository is not archived, and the account has push access |
 | **Commit to the default branch** | The same single commit, then a non-forced update of the default branch | The same, and the branch has no rule that requires a pull request. When the branch rules cannot be read the target is offered with the note "may be refused by branch rules" |
 | **Write to local clone** | `.mergecraft/config.yaml` and the workflow in the clone's working tree. No commit and no push | A clone of the repository is known, or the workspace is the local checkout itself |
+| **Save to the library** | The pipeline's roster keys under a name in the library on this machine | Always. A name that already exists is refused with `409` unless you confirm that it may be replaced |
 
 Before a GitHub save the default branch is read again. If either pipeline file
 changed there since the repository was opened, the save is refused with `409` and
@@ -138,6 +141,50 @@ offered: **Reload** discards the open document and loads the files, and **Keep m
 version open** leaves the document untouched so it can be compared or copied.
 Neither choice writes anything. A clone whose two files differ from the ones
 fetched from GitHub is refused with `409`, naming the file.
+
+## Library and templates
+
+The **Library** page keeps pipelines you want to reuse. Each pipeline is one
+YAML file in the library directory (`--library-dir`, by default
+`~/.config/mergecraft/pipelines`); the directory is created `0700` on the first
+save and each file is written atomically with mode `0600`. Names match
+`^[a-z0-9][a-z0-9-]{0,62}$`, and a name that would leave the directory is
+refused.
+
+A library entry carries a roster and nothing else: the agents, the model list
+and fallbacks, `allowFallback`, `modelPin`, `review.rosterRequired`, and the
+`label` and `harness` of each provider. It never carries a credential, a trust
+setting, a provider URL, an `envIndex` or a path. A file edited by hand to
+contain anything else is refused when it is read, with the extra keys named.
+
+Four templates start a pipeline:
+
+| Template | Roster |
+|----------|--------|
+| Single reviewer | `reviewer` with one model, `verifier` |
+| Primary and backup model | `reviewer` with a two-model chain, `verifier` |
+| Two reviewers in parallel | `reviewer` and `reviewer2` at the same level, `verifier` |
+| Reviewer and security lens | `reviewer`, then a `security` lens agent after it, `verifier` |
+
+A template's model slugs come from the workspace's first registered provider
+(the catalog's preferred model), or from the model `mergecraft init` scaffolds
+when no provider is registered. When no second model is available, the backup
+entry is dropped and the page says so.
+
+**Apply template** on the pipeline page lists the templates and the saved
+pipelines. Applying replaces only the roster keys of the open document and
+leaves every other key alone; a provider the document already has keeps its
+`envIndex` and its other fields, so the secret names CI reads do not move. A
+provider the pipeline names but the repository does not register is reported
+with the `mergecraft provider add --label <label>` command to run, and no row is
+added. Applying is one history step, so **Undo** restores the previous roster.
+
+On the Library page, **Use template** applies a template to the chosen
+workspace, **Save to library** starts a new saved pipeline from one, **Edit**
+opens a saved pipeline in the same graph, **Apply to a repository** applies it to
+the chosen workspace, **Duplicate** saves a copy under the next free `-copy`
+name, and **Delete** asks for confirmation before removing the file. **New blank
+pipeline** creates an empty entry.
 
 ## Editing stage settings
 
@@ -253,5 +300,9 @@ helpers and the schema-driven forms), `tests/friend/test_runs.py`,
 stops), `tests/friend/test_stages.py` and
 `tests/friend/test_stage_schema_route.py` (the stage table, its summaries and
 the schema route), `tests/friend/test_stage_yaml_routes.py` (YAML render and
-parse), `tests/friend/test_packaging.py`, `tests/friend/test_startup.py`, and
+parse), `tests/friend/test_pipeline_keys.py`, `tests/friend/test_library_store.py`
+(the library directory, its modes and its strict reader), `tests/friend/test_templates.py`
+(the four starter templates), `tests/friend/test_apply.py`,
+`tests/friend/test_library_routes.py`, `tests/friend/test_library_target.py`,
+`tests/friend/test_packaging.py`, `tests/friend/test_startup.py`, and
 `tests/cli/test_friend_cmd.py`.
