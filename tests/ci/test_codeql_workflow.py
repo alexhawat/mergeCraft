@@ -11,8 +11,6 @@ from __future__ import annotations
 
 from typing import Any, Final
 
-import pytest
-
 from tests.ci.workflow_support import job, load_workflow, workflow_on
 
 # The fork/Dependabot read-only cases the upload condition must exclude.
@@ -61,9 +59,6 @@ def test_analysis_failure_fails_the_job_without_gating_the_repo() -> None:
     assert workflow_on(doc)["schedule"], "the weekly CodeQL schedule must stay"
 
 
-@pytest.mark.xfail(
-    reason="green after W2: dep_test is not yet in the CI trigger lists", strict=True
-)
 def test_triggers_are_the_release_bases_plus_the_staging_branch() -> None:
     """CodeQL scans pushes to and pull requests into the release bases and ``dep_test``."""
     triggers = workflow_on(load_workflow("codeql.yml"))

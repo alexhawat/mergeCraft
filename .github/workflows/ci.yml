@@ -6,9 +6,9 @@ on:
   pull_request:
     # fix/review-pipeline-hardening is the stacked hardening base: its layer
     # PRs must run the same verify gate as a main-targeted PR.
-    branches: [main, pre-0.0.1, fix/review-pipeline-hardening, codex/audit-remediation]
+    branches: [main, pre-0.0.1, fix/review-pipeline-hardening, codex/audit-remediation, dep_test]
   push:
-    branches: [main, pre-0.0.1, "release/**"]
+    branches: [main, pre-0.0.1, "release/**", dep_test]
   schedule:
     # Nightly mutation advisory (non-blocking); runs on schedule only.
     - cron: "17 6 * * *"

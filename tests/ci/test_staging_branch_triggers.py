@@ -31,10 +31,6 @@ from tests.ci.workflow_support import WORKFLOWS, as_list, load_workflow, workflo
 
 STAGING: Final = "dep_test"
 
-_RED_UNTIL_TRIGGERS = pytest.mark.xfail(
-    reason="green after W2: dep_test is not yet in the CI trigger lists", strict=True
-)
-
 # The trigger lists the staging lane must join, with the entries each carried
 # before it did. Adding ``dep_test`` must keep every one of these.
 _LANE_TRIGGERS: Final[dict[tuple[str, str], frozenset[str]]] = {
@@ -145,7 +141,6 @@ def staging_exposure(name: str, block: dict[str, Any]) -> str | None:
 # --- CI runs for the staging branch -----------------------------------------------------
 
 
-@_RED_UNTIL_TRIGGERS
 @pytest.mark.parametrize(("workflow", "event"), sorted(_LANE_TRIGGERS))
 def test_staging_branch_is_a_literal_entry_of_each_ci_trigger(workflow: str, event: str) -> None:
     """``dep_test`` appears verbatim, not through a pattern, in each CI branch list."""
@@ -153,7 +148,6 @@ def test_staging_branch_is_a_literal_entry_of_each_ci_trigger(workflow: str, eve
     assert STAGING in branches, f"{workflow}: on.{event}.branches {branches} lacks {STAGING!r}"
 
 
-@_RED_UNTIL_TRIGGERS
 def test_a_push_to_the_staging_branch_publishes_a_coverage_baseline() -> None:
     """A lane PR's coverage delta needs a successful push run of ``dep_test`` with the artifact.
 
