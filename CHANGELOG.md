@@ -56,6 +56,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `mergecraft friend`: adding a second reviewer no longer empties the first one's model chain.
+  With a custom reviewer declared and no explicit `reviewer`, the page drew the implicit
+  reviewer with the custom agent's chain and run order, and "runs after reviewer" then saved
+  `reviewer` with no models.
+
 - `mergecraft friend`: YAML typed into a stage text area is refused when it nests more than
   64 collections deep, before the loader runs. The refusal used to depend on reaching the
   interpreter's recursion limit, which made one test fail under coverage on `main`.

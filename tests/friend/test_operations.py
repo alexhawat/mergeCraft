@@ -272,6 +272,51 @@ def test_operation_on_an_implicit_agent_materialises_its_entry_first(
     assert "verifier" not in _agents(result)
 
 
+def _view_agents(workspace: Any, document: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    from mergecraft.friend.document import view
+
+    return {str(agent["name"]): agent for agent in view(workspace, document)["agents"]}
+
+
+def test_implicit_reviewer_keeps_its_own_chain_beside_a_custom_reviewer(workspace: Any) -> None:
+    """A custom reviewer must not lend its chain or ``after`` to the implicit one."""
+    document = _document()
+    del document["agents"]
+    before = _view_agents(workspace, document)["reviewer"]
+    assert before["modelChain"]
+
+    added = _apply(workspace, document, KIND_CREATE, name="reviewer2", role="reviewer")
+    agents = _view_agents(workspace, added)
+    assert agents["reviewer"]["explicit"] is False
+    assert agents["reviewer"]["modelChain"] == before["modelChain"]
+    assert agents["reviewer"]["after"] is None
+    assert agents["reviewer2"]["modelChain"] == []
+
+
+def test_running_after_the_implicit_reviewer_writes_its_real_chain(workspace: Any) -> None:
+    document = _document()
+    del document["agents"]
+    expected = [
+        entry["slug"] for entry in _view_agents(workspace, document)["reviewer"]["modelChain"]
+    ]
+    assert expected
+
+    added = _apply(workspace, document, KIND_CREATE, name="reviewer2", role="reviewer")
+    result = _apply(workspace, added, KIND_SET, name="reviewer2", field="after", value="reviewer")
+
+    assert _agents(result)["reviewer"]["modelChain"] == expected
+    assert _agents(result)["reviewer2"]["after"] == "reviewer"
+    agents = _view_agents(workspace, result)
+    assert agents["reviewer"]["level"] == 0
+    assert agents["reviewer2"]["level"] == 1
+    roster_errors = [
+        item
+        for item in _check_errors(workspace, result)
+        if item["code"] in {"roster", "graph", "settings"}
+    ]
+    assert roster_errors == []
+
+
 def test_input_document_is_not_mutated(workspace: Any) -> None:
     document = _document()
     snapshot = copy.deepcopy(document)
