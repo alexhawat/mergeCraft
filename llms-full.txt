@@ -3362,6 +3362,9 @@ The default `mergecraft init` workflow does not listen for `@mergecraft review`
 comments — reviews run on `pull_request` (opened / ready_for_review /
 synchronize) and `workflow_dispatch`.
 
+To set or inspect a provider key from the local editor, see
+[`docs/friend.md`](friend.md#credentials).
+
 ## Provider reference
 
 <!-- BEGIN:provider-table -->

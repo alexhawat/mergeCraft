@@ -62,6 +62,10 @@ def test_stream_module_under_node() -> None:
     _run("stream.test.js")
 
 
+def test_credentials_module_under_node() -> None:
+    _run("credentials.test.js")
+
+
 def test_library_module_under_node() -> None:
     _run("library.test.js")
 

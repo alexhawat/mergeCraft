@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `mergecraft friend`: shows for each model whether CI can authenticate it, can add the
+  missing workflow wiring to a save, and accepts an API key once, passing it to
+  `gh secret set` or the local `.env` without storing, showing or logging it.
+
 - `mergecraft friend`: saved pipelines. Keep named rosters in a library on your machine
   (`--library-dir`, default `~/.config/mergecraft/pipelines`), apply one to any repository, and
   start from four templates: single reviewer, primary and backup model, two reviewers in
