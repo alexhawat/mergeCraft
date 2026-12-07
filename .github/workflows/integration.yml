@@ -20,9 +20,9 @@ name: Integration
 
 on:
   pull_request:
-    branches: [main, pre-0.0.1, codex/audit-remediation]
+    branches: [main, pre-0.0.1, codex/audit-remediation, dep_test]
   push:
-    branches: [main, pre-0.0.1, "release/**"]
+    branches: [main, pre-0.0.1, "release/**", dep_test]
   schedule:
     - cron: "47 5 * * *"
   workflow_dispatch:
