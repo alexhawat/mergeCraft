@@ -28,6 +28,13 @@ column says where it runs today.
   these jobs there. They stay on PRs, and stay required through
   `Verify (static + build …)`, until a merge queue requires them. Moving them
   off PRs is a follow-up that has to land together with the ruleset change.
+- **The `dep_test` staging branch runs the same tiers as `main`.** `ci.yml`,
+  `integration.yml`, `codeql.yml` and `ci-matrix.yml` list it in both their
+  `pull_request` and `push` branch filters, so their tier 1–3 jobs run on a
+  pull request into `dep_test` and on a push to it as they do for `main`. The
+  `mergecraft.yml` review jobs do not run for `dep_test`, and nothing on it is
+  released or published (`ci-cd.yml` and `release.yml` do not run for it); see
+  [The `dep_test` staging branch](workflows.md#the-dep_test-staging-branch).
 - **Tier 4 requires a passing tier 3.** After Craft prepares the release
   branch, the release workflow dispatches full CI on that branch, verifies the
   run ID belongs to the prepared SHA, and waits for success before publishing.

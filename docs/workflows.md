@@ -308,6 +308,48 @@ head branch — the base moved, say — because nothing then re-triggers the run
 A conflicted PR is unmergeable on its own account anyway, so weigh this against
 running with secrets in scope rather than treating it as decisive.
 
+## The `dep_test` staging branch
+
+This repository stages dependency updates and mechanical refactors on a
+long-lived `dep_test` branch, then promotes them to `main` together. The branch
+gets CI but no mergeCraft review.
+
+**A pull request into `dep_test`, or a push to it, runs:**
+
+- `ci.yml`: every required `Verify (…)` job, with the same tiers as `main`
+  ([CI tiers](ci-tiers.md)). A push publishes the `mergecraft-coverage-json`
+  artifact that a later `dep_test` pull request's coverage-delta step uses as its
+  baseline.
+- `integration.yml`, `codeql.yml` and `ci-matrix.yml`.
+- Workflows with no branch filter, as for any base: `agents-sdk-smoke.yml`
+  (when its paths change), and `bump-action-pin.yml` when a pull request is
+  closed (its job is skipped unless the merged head branch is
+  `chore/action-manifest-*`).
+
+`dep_test` is listed by name in each of those trigger lists, not matched by a
+pattern.
+
+**The review workflow does not run.** `mergecraft.yml` is a
+`pull_request_target` workflow, so it runs with repository secrets, and its
+branch list leaves `dep_test` out on purpose. A pull request into `dep_test`
+gets no `mergecraft review` and no `mergecraft-approval` check, and costs no
+model call. A test in `tests/ci/` fails if any `pull_request_target` workflow's
+branch list names `dep_test` or has a pattern that matches it.
+
+Three `pull_request_target` workflows have no branch filter, so they also run
+for `dep_test` pull requests. None of them checks out or runs pull-request
+code:
+
+| Workflow | When it runs | What it does for a `dep_test` pull request |
+|---|---|---|
+| `changelog-preview.yml` | opened, synchronized, edited, labelled | Posts a changelog preview comment and status. It receives no repository secrets and is not a required check |
+| `auto-close-fixed-issues.yml` | on close | When the pull request is merged, it closes every issue its body references with a closing keyword (`Closes #N`, `Fixes #N`) and comments that the fix was merged into `dep_test`. This happens before the change reaches `main`, so leave closing keywords out of `dep_test` pull requests that should not close an issue yet |
+| `findings-carryover.yml` | on close | Files an issue for each mergeCraft review finding the pull request left unresolved. A `dep_test` pull request is not reviewed, so it has no findings and the sweep files nothing |
+
+**Promotion into `main` is an ordinary pull request.** It runs every workflow a
+pull request into `main` runs, including the mergeCraft review, and needs the
+approval and required checks the `main` rulesets ask for.
+
 ## Action pin and evidence artifacts
 
 Pin `uses: alexhawat/mergeCraft@…` to a full commit SHA or a release tag
