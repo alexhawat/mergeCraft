@@ -13,12 +13,38 @@ function hasOwn(value, key) {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
 
-function labelFor(path, schema) {
-  if (typeof schema.title === "string" && schema.title) {
-    return schema.title;
+/**
+ * Turn a settings key into words: `someSettingKey` → "Some setting key".
+ */
+export function humanise(key) {
+  const words = String(key)
+    .replace(/[_-]+/g, " ")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => (/^[A-Z0-9]+$/.test(word) && word.length > 1 ? word : word.toLowerCase()));
+  if (!words.length) {
+    return String(key);
   }
+  words[0] = words[0].charAt(0).toUpperCase() + words[0].slice(1);
+  return words.join(" ");
+}
+
+function labelFor(path, schema) {
   const parts = path.split(".");
-  return parts[parts.length - 1] || path;
+  const key = parts[parts.length - 1] || path;
+  // The schema's generated title is the key with its capitals flattened
+  // ("Somesettingkey"), which reads worse than the key itself. Keep a title
+  // only when someone wrote one.
+  if (typeof schema.title === "string" && schema.title) {
+    const flattened = schema.title.replace(/[\s_-]+/g, "").toLowerCase();
+    if (flattened !== key.replace(/[_-]+/g, "").toLowerCase()) {
+      return schema.title;
+    }
+  }
+  return humanise(key);
 }
 
 function formatDefault(value) {

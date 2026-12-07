@@ -1982,7 +1982,10 @@ treats any failure to read the pull request as a reason to review.
 it reuses a trusted earlier pass, never invents one. The same-head skip carries
 only a block: it reuses requested changes from the newest verified review of the
 same head SHA as a failing check, and a head whose newest review passed is
-reviewed again. It applies only when the new
+reviewed again. A run whose pull request has moved past the head it was started
+for is superseded and reviews nothing: checkout follows the pull request, so
+without this an older run still in flight would review and publish on the newer
+head in place of that head's own run. The re-approval path applies only when the new
 head's PR-authored changes are the reviewed ones byte for byte plus changelog
 prose, proven against the base, the reviewed head and the new head, and it says
 on the check which pass it reused and what it skipped.

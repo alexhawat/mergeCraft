@@ -399,6 +399,37 @@ async def _same_head_skip_gate(ctx: RunContext) -> SkipAgentReview | None:
     return SkipAgentReview(reason=decision.reason)
 
 
+async def _superseded_head_gate(ctx: RunContext) -> SkipAgentReview | None:
+    """Skip the agent when the pull request has moved past the head this run was started for."""
+    if ctx.tool_state is None or ctx.tool_context is None:
+        return None
+    from mergecraft.config.trust_policy import bound_head_sha
+    from mergecraft.review_policy.same_head_review import evaluate_superseded_head
+
+    event = ctx.gh_event if isinstance(ctx.gh_event, dict) else {}
+    pull = event.get("pull_request")
+    if not isinstance(pull, dict) or not isinstance(pull.get("number"), int):
+        return None
+    event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+    if event_name not in {"pull_request", "pull_request_target"}:
+        return None
+    head_sha = bound_head_sha(event, event_name=event_name)
+    if not head_sha:
+        return None
+    decision = await evaluate_superseded_head(
+        ctx.tool_context, head_sha=head_sha, pull_number=int(pull["number"])
+    )
+    if decision is None:
+        return None
+    ctx.tool_state.triage = decision
+    logger.warning("» {} — the pull request head moved past this run", decision.record_line())
+    gha_log.notice(
+        "mergeCraft: The pull request has a newer head than the one this run was started "
+        "for. Skipping agent dispatch; the newer head's run reviews it."
+    )
+    return SkipAgentReview(reason=decision.reason)
+
+
 async def _ignore_paths_gate(ctx: RunContext) -> SkipAgentReview | None:
     """Resolve review path ignoring (#1109); skip the agent when every changed file is ignored.
 

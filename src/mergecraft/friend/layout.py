@@ -12,7 +12,7 @@ import itertools
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-STAGE_W = 144
+STAGE_W = 176
 STAGE_H = 64
 STAGE_GAP = 48
 MARGIN_LEFT = 32
@@ -224,6 +224,16 @@ class _Router:
 
     def _from_stage(self, start: Box, end: Box, target_column: int) -> list[Point]:
         center = start["x"] + start["w"] // 2
+        if end["y"] == ROSTER_TOP + PADDING:
+            # The top card of a column has nothing above it, so the run enters
+            # from above instead of looping round to the card's side.
+            target_center = end["x"] + end["w"] // 2
+            return [
+                (center, start["y"] + start["h"]),
+                (center, self.top_corridor),
+                (target_center, self.top_corridor),
+                (target_center, end["y"]),
+            ]
         if target_column == 0:
             entry_gap = end["x"] + end["w"] + COLUMN_GAP // 2
             edge = end["x"] + end["w"]
@@ -273,14 +283,17 @@ def _paths(
     if "context" in nodes:
         for agent in sorted(agents, key=lambda item: str(item["name"])):
             name = str(agent["name"])
-            if int(agent.get("level", 0)) == 0:
+            # The context feeds the first reviewers; the verifier is fed by the
+            # reviewers, not by the context, whatever its dispatch level says.
+            if int(agent.get("level", 0)) == 0 and str(agent["role"]) != "verifier":
                 add("context", name, "flow")
 
-    dependants = {str(edge["to"]) for edge in edges if str(edge.get("kind")) == "after"}
+    # An agent hands over to the verifier when no other agent runs after it.
+    followed = {str(edge["from"]) for edge in edges if str(edge.get("kind")) == "after"}
     verifiers = [str(agent["name"]) for agent in agents if str(agent["role"]) == "verifier"]
     for agent in sorted(agents, key=lambda item: str(item["name"])):
         name = str(agent["name"])
-        if str(agent["role"]) != "verifier" and name not in dependants:
+        if str(agent["role"]) != "verifier" and name not in followed:
             for verifier in verifiers:
                 add(name, verifier, "flow")
 
