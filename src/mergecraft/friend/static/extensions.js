@@ -11,6 +11,7 @@
  * `stagePanels` entries: `{stage, load(context)}`.
  */
 
+import { credentialsInspectorSection, credentialsSaveSection } from "./credentials.js";
 import { stagePanelEntries } from "./stages.js";
 import { openApplyTemplate } from "./pages/library.js";
 
@@ -68,8 +69,8 @@ export const toolbar = [
   },
 ];
 
-export const inspectorSections = [];
+export const inspectorSections = [credentialsInspectorSection];
 
 export const stagePanels = [...stagePanelEntries];
 
-export const saveSections = [];
+export const saveSections = [credentialsSaveSection];

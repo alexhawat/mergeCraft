@@ -48,14 +48,16 @@ def _local_env(monkeypatch: MonkeyPatch, tmp_path: Path) -> Path:
 
 
 def _patch_write_fail_key(monkeypatch: MonkeyPatch, fail_key: str) -> None:
-    real_write = auth_cmd._write_env_value
+    from tests.support.credential_names import name, resolve
+
+    real_write = resolve(auth_cmd, "write_env_value")
 
     def _write(path: Path, key: str, value: str) -> bool:
         if key == fail_key:
             return False
         return real_write(path, key, value)
 
-    monkeypatch.setattr(auth_cmd, "_write_env_value", _write)
+    monkeypatch.setattr(auth_cmd, name(auth_cmd, "write_env_value"), _write)
 
 
 def _mock_httpx(
@@ -172,7 +174,9 @@ def test_total_local_failure_may_still_report_nothing_was_written(
 ) -> None:
     """When every local entry fails, the existing bail message remains valid."""
     _local_env(monkeypatch, tmp_path)
-    monkeypatch.setattr(auth_cmd, "_write_env_value", lambda *a, **k: False)
+    from tests.support.credential_names import name
+
+    monkeypatch.setattr(auth_cmd, name(auth_cmd, "write_env_value"), lambda *a, **k: False)
     with pytest.raises(typer.Exit) as excinfo:
         auth_cmd._persist_credential(
             target=auth_cmd.AuthTarget(local=True, github=None),

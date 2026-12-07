@@ -104,14 +104,14 @@ def test_changed_block_with_comments_warns_with_the_count(workspace: Any) -> Non
     assert "1" in warnings[0]["message"]
 
 
-def test_unwired_model_is_a_warning_without_a_fix(workspace: Any) -> None:
+def test_unwired_model_is_a_warning_that_offers_the_wiring_fix(workspace: Any) -> None:
     document = _document(workspace)
     document["agents"]["reviewer"]["modelChain"] = ["openai/gpt-5"]
     issues = _check(workspace, document)
     warnings = [issue for issue in issues if issue["code"] == "unwired-model"]
     assert warnings
     assert warnings[0]["severity"] == "warning"
-    assert warnings[0]["fix"] is None
+    assert warnings[0]["fix"] == {"kind": "wire-workflow"}
 
 
 def test_issues_are_collected_not_first_only(workspace: Any) -> None:

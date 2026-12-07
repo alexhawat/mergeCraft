@@ -119,8 +119,9 @@ dev = [
 # 3.32.7: thirteen OSV advisories (CVE-2026-112907..112940) that `make security`
 # rejects. 4.0 changed only `SoftReadWriteLock`; litellm uses `FileLock` and
 # harbor `AsyncFileLock`, both unchanged, so lift the cap and keep 4.x
-# everywhere. Drop this once litellm permits filelock 4 (1.109.0 per PyPI).
-override-dependencies = ["filelock>=4"]
+# everywhere. 4.3.0 clears CVE-2026-144333..144405 (30 advisories against 4.2.1).
+# Drop this once litellm permits filelock 4 (1.109.0 per PyPI).
+override-dependencies = ["filelock>=4.3"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mergecraft"]

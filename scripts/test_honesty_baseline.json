@@ -1,5 +1,5 @@
 {
-  "violation_count": 1344,
+  "violation_count": 1331,
   "fingerprints": [
     "tests/action/test_action_yml_contract.py:conditional_assert:test_default_string_is_accepted:assert:assert DiscussActionEnv().discuss == \"disabled\"#1",
     "tests/action/test_action_yml_contract.py:conditional_assert:test_default_string_is_accepted:assert:assert _allow_pr_target_comments_optin() is False#1",
@@ -535,8 +535,6 @@
     "tests/cli/test_output_formats.py:conditional_assert:test_jsonl_is_one_object_per_line:assert:assert isinstance(obj, dict)#1",
     "tests/cli/test_policy_help_honest.py:conditional_assert:test_policy_group_help_says_review_enforces_the_rules_file:assert:assert phrase not in text, f\"the stale non-enforcement claim survived: {phrase!r}\"#1",
     "tests/cli/test_protocol_wired_into_agent.py:conditional_assert:test_start_agent_protocol_negotiates_default_offer:assert:assert field in started#1",
-    "tests/cli/test_provider_auth_preflight.py:conditional_assert:test_provider_auth_preflight_before_collection:assert:assert calls == [\"repos/owner/target\"]#1",
-    "tests/cli/test_provider_auth_preflight.py:conditional_assert:test_provider_auth_preflight_before_collection:assert:assert calls == [#1",
     "tests/cli/test_provider_auth_registry.py:conditional_assert:test_cloud_chain_bedrock_keys_exclude_api_key_suffix:assert:assert indexed_env_key(3, suffix) in keys#1",
     "tests/cli/test_provider_auth_registry.py:conditional_assert:test_cloud_chain_vertex_keys_prefer_credentials_path:assert:assert indexed_env_key(4, suffix) in keys#1",
     "tests/cli/test_provider_cloud_chain_failclosed.py:conditional_assert:test_bedrock_cloud_chain_unchanged:assert:assert indexed_env_key(3, suffix) in keys#1",
@@ -544,7 +542,6 @@
     "tests/cli/test_provider_cloud_chain_failclosed.py:conditional_assert:test_vertex_cloud_chain_unchanged:assert:assert indexed_env_key(4, suffix) in keys#1",
     "tests/cli/test_provider_cmd.py:conditional_assert:test_deleted_builtin_provider_is_not_reseeded_on_next_load:assert:assert seed.exit_code == CLI_SUCCESS_EXIT_CODE, seed.stdout + seed.stderr#1",
     "tests/cli/test_provider_cmd.py:conditional_assert:test_provider_harnesses_lists_supported_values_from_code:assert:assert name in output.lower()#1",
-    "tests/cli/test_provider_env_map.py:conditional_assert:test_read_env_map_round_trips_write_env_value_quoting:assert:assert _write_env_value(env_path, key, value) is True#1",
     "tests/cli/test_provider_migrate_cmd.py:conditional_assert:test_provider_migrate_bedrock_maps_multi_secret_under_one_index:assert:assert env.get(indexed_env_key(env_index, suffix)) == legacy[suffix]#1",
     "tests/cli/test_provider_migrate_cmd.py:conditional_assert:test_provider_migrate_config_yaml_never_contains_credential_values:assert:assert \"cursor-secret-VALUE999\" not in value#1",
     "tests/cli/test_provider_migrate_cmd.py:conditional_assert:test_provider_migrate_config_yaml_never_contains_credential_values:assert:assert _OPENAI_LEGACY_SECRET not in value#1",

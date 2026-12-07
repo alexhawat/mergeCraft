@@ -82,11 +82,13 @@ def _capture_secret_set(monkeypatch: MonkeyPatch) -> list[dict[str, Any]]:
         return True
 
     # The consumer module imports by name, so the monkeypatch must land on the
-    # *consumer* module — auth_cmd._set_gh_secret and consumer._set_gh_secret
-    # are two distinct references that resolve to the same callable.
+    # *consumer* module — auth_cmd and the consumer each hold a reference
+    # that resolves to the same callable.
+    from tests.support.credential_names import name
+
     import mergecraft.cli.tracing_logfire_cmd as consumer_module
 
-    monkeypatch.setattr(consumer_module, "_set_gh_secret", _recorder)
+    monkeypatch.setattr(consumer_module, name(consumer_module, "set_gh_secret"), _recorder)
     return captured
 
 

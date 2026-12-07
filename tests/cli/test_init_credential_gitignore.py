@@ -15,10 +15,11 @@ from typing import TYPE_CHECKING
 import pytest
 import typer
 from dotenv import dotenv_values
+from tests.support.credential_names import resolve
 from typer.testing import CliRunner
 
+from mergecraft.cli import auth_cmd
 from mergecraft.cli.app import app
-from mergecraft.cli.auth_cmd import _write_env_value
 from mergecraft.cli.startup_env import implicit_env_is_tracked
 
 if TYPE_CHECKING:
@@ -112,7 +113,7 @@ def test_writer_refuses_a_tracked_env(repo: Path, deleted: bool) -> None:
         env_path.unlink()
 
     with pytest.raises(typer.Exit) as excinfo:
-        _write_env_value(env_path, "ANTHROPIC_API_KEY", "sk-test-value")
+        resolve(auth_cmd, "write_env_value")(env_path, "ANTHROPIC_API_KEY", "sk-test-value")
 
     assert excinfo.value.exit_code != 0
     if deleted:
@@ -145,13 +146,17 @@ def test_cli_local_scope_refuses_a_tracked_env(repo: Path, deleted: bool) -> Non
 def test_writer_accepts_an_untracked_env_in_a_repo(repo: Path) -> None:
     env_path = repo / ".env"
     env_path.write_text("OTHER=1\n", encoding="utf-8")
-    assert _write_env_value(env_path, "ANTHROPIC_API_KEY", "sk-test-value") is True
+    assert (
+        resolve(auth_cmd, "write_env_value")(env_path, "ANTHROPIC_API_KEY", "sk-test-value") is True
+    )
     assert dotenv_values(env_path)["ANTHROPIC_API_KEY"] == "sk-test-value"
 
 
 def test_writer_creates_a_new_env_in_a_repo(repo: Path) -> None:
     env_path = repo / ".env"
-    assert _write_env_value(env_path, "ANTHROPIC_API_KEY", "sk-test-value") is True
+    assert (
+        resolve(auth_cmd, "write_env_value")(env_path, "ANTHROPIC_API_KEY", "sk-test-value") is True
+    )
     assert dotenv_values(env_path)["ANTHROPIC_API_KEY"] == "sk-test-value"
 
 

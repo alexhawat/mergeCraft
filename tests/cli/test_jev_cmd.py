@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 import yaml
 from dotenv import dotenv_values
+from tests.support.credential_names import name
 from typer.testing import CliRunner
 
 from mergecraft.cli import jev_cmd
@@ -490,7 +491,7 @@ def test_enable_github_sets_secret_when_key_available_and_secret_absent(
         captured.append({"name": name, "value": value, "repo_slug": repo_slug})
         return True
 
-    monkeypatch.setattr(jev_cmd, "_set_gh_secret", _recorder)
+    monkeypatch.setattr(jev_cmd, name(jev_cmd, "set_gh_secret"), _recorder)
 
     result = runner.invoke(app, ["jev", "enable", "--cwd", str(tmp_path), "--github"])
 
@@ -514,7 +515,7 @@ def test_enable_github_leaves_existing_secret(
     monkeypatch.setattr(jev_cmd, "_github_secret_present", lambda **_kw: True)
     monkeypatch.setattr(
         jev_cmd,
-        "_set_gh_secret",
+        name(jev_cmd, "set_gh_secret"),
         lambda **_kw: (_ for _ in ()).throw(AssertionError("must not overwrite a present secret")),
     )
 
@@ -537,7 +538,7 @@ def test_enable_github_does_not_write_when_secret_lookup_fails(
     monkeypatch.setattr(jev_cmd, "_github_secret_present", lambda **_kw: None)
     monkeypatch.setattr(
         jev_cmd,
-        "_set_gh_secret",
+        name(jev_cmd, "set_gh_secret"),
         lambda **_kw: (_ for _ in ()).throw(
             AssertionError("must not write when secret presence is unknown")
         ),
@@ -566,7 +567,7 @@ def test_enable_github_prints_set_command_when_key_and_secret_absent(
     monkeypatch.setattr(jev_cmd, "_github_secret_present", lambda **_kw: False)
     monkeypatch.setattr(
         jev_cmd,
-        "_set_gh_secret",
+        name(jev_cmd, "set_gh_secret"),
         lambda **_kw: (_ for _ in ()).throw(AssertionError("no key to store")),
     )
 

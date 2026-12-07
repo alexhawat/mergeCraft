@@ -1112,9 +1112,9 @@ then run the CLI locally: the credential exists in GitHub Actions secrets and no
 
 | Item | Anchor used | Plan text | Verdict |
 |---|---|---|---|
-| #221 defect | `cli/auth_cmd.py:108-146` (`auth_codex`) — `_set_gh_secret` is the only persistence call; identical shape in `auth_claude` `:149-180`, `auth_gemini` `:203-230`, `auth_cursor` `:260-288`, `auth_nous` `:351-382`, `auth_tokenhub` `:385-420`, `auth_minimax` `:780-821` | `cli/auth_cmd.py:109-146` | matches |
-| Reference impl | `LogfireScope` `:58`, `_write_env_value` `:543-565`, `_local_env_path` `:568-580`, `_normalise_scope` `:583-598`, `auth_logfire` `:601-743` | `:58,583-733` | matches |
-| Tempdir half | `cli/auth_cmd.py:123-138` — `tempfile.TemporaryDirectory` as `CODEX_HOME`; `auth.json` is read into `value` **inside** the block, `_set_gh_secret` runs after it | `:123-138` | matches |
+| #221 defect | `cli/auth_cmd.py:108-146` (`auth_codex`) — `set_gh_secret` is the only persistence call; identical shape in `auth_claude` `:149-180`, `auth_gemini` `:203-230`, `auth_cursor` `:260-288`, `auth_nous` `:351-382`, `auth_tokenhub` `:385-420`, `auth_minimax` `:780-821` | `cli/auth_cmd.py:109-146` | matches |
+| Reference impl | `LogfireScope` `:58`, `write_env_value` `:543-565`, `_local_env_path` `:568-580`, `_normalise_scope` `:583-598`, `auth_logfire` `:601-743` | `:58,583-733` | matches |
+| Tempdir half | `cli/auth_cmd.py:123-138` — `tempfile.TemporaryDirectory` as `CODEX_HOME`; `auth.json` is read into `value` **inside** the block, `set_gh_secret` runs after it | `:123-138` | matches |
 | **D11** | present at plan line 183, naming all seven provider commands | W23.1 / W24.1 cite "per D11" | **plan's D11 exists — see the resolution note below** |
 
 ### The "missing D11" question — resolved
@@ -1159,7 +1159,7 @@ W24 unchanged.
 | Contract | Test | Layer / class | Marker |
 |---|---|---|---|
 | `--scope local` lands a credential a local run can read back, for each of the seven providers | `test_auth_scope_local_writes_env_without_gh` (7 arms) | Functional, the bug | xfail W24 |
-| `--scope local` needs **no** working `gh`: `_get_gh_token` / `_parse_git_remote` / `_set_gh_secret` are never reached and the command still exits 0 | same test, tripwire counters | Functional, the DX requirement | xfail W24 |
+| `--scope local` needs **no** working `gh`: `_get_gh_token` / `_parse_git_remote` / `set_gh_secret` are never reached and the command still exits 0 | same test, tripwire counters | Functional, the DX requirement | xfail W24 |
 | `--scope local` preserves unrelated `.env` keys | same test, `MERGECRAFT_SCOPE_RED_PRESERVED` | Integration, idempotence | xfail W24 |
 | Explicit `--scope github` sets exactly one secret, under the provider's own name, and creates no `.env` | `test_auth_scope_github_writes_secret_only` (7 arms) | Functional, compatibility | xfail W24 |
 | `--scope both` does both layers | `test_auth_scope_both_writes_env_and_secret` (7 arms) | Functional, D11 | xfail W24 |
@@ -1224,7 +1224,7 @@ policy.
 The rationale is that partial success is still success from the operator's side: they asked for a
 usable credential in two places and got one, and telling them which half failed is more useful than
 refusing the half that worked. Note this makes `--scope both` **more** forgiving than today's
-github-only path, which `_bail`s when `_set_gh_secret` returns `False` — that stricter behaviour is
+github-only path, which `_bail`s when `set_gh_secret` returns `False` — that stricter behaviour is
 preserved for `--scope github` and the default by the compatibility arms.
 
 ### Left to W24 (deliberately unpinned)
@@ -1234,7 +1234,7 @@ preserved for `--scope github` and the default by the compatibility arms.
    compacts the JSON (`json.dumps(json.loads(...), separators=…)`) before writing, or quotes it, or
    refuses, is a design decision this suite does not make. It only requires that whatever is written
    comes back out of `dotenv_values` equal to what went in.
-2. **Quote mode.** `_write_env_value` hard-codes `quote_mode="never"`, justified in its docstring for
+2. **Quote mode.** `write_env_value` hard-codes `quote_mode="never"`, justified in its docstring for
    Logfire tokens and project labels. A raw JSON value written unquoted is `dotenv`-readable but not
    `source`-able from a shell. Whether codex needs a different quote mode is W24's call; the
    round-trip pin passes either way.
@@ -1275,7 +1275,7 @@ preserved for `--scope github` and the default by the compatibility arms.
 | A multi-line value that is **not** JSON bails (exit 1, names the key) and writes **no** `.env` at all | `test_multiline_non_json_credential_bails_instead_of_writing` | Error handling, fail-closed | green |
 | `gh secret set` receives the **uncompacted** payload while the local write is compacted | `test_gh_secret_receives_the_uncompacted_payload` | Integration, the deliberate asymmetry | green |
 | The written line is **shell-sourceable**: a real `/bin/sh` sources the `.env` and echoes back the exact value | `test_local_env_line_survives_shell_sourcing` | Functional, the property `dotenv` cannot see | green |
-| `_write_env_value`'s `quote_mode` default stays `"never"` for pre-#221 callers | `test_write_env_value_defaults_to_unquoted` | Unit, load-bearing default | green |
+| `write_env_value`'s `quote_mode` default stays `"never"` for pre-#221 callers | `test_env_writer_defaults_to_unquoted` | Unit, load-bearing default | green |
 
 - **Multi-line compaction (item 1 of "Left to W24").** W24 confirmed empirically that `codex login`
   pretty-prints (`~/.codex/auth.json` is ten lines), so this is the *normal* case for
@@ -1302,7 +1302,7 @@ preserved for `--scope github` and the default by the compatibility arms.
   `sh` does not honour — the pinned payload contains none, and `codex login` does not emit that shape.
 - **The `quote_mode` default is pinned too.** W24 kept `auth logfire` byte-identical by making
   quoting opt-in, and that default is load-bearing. Pinned both ways — the declared default in
-  `inspect.signature(_write_env_value)` and the bytes a default-mode write actually produces
+  `inspect.signature(write_env_value)` and the bytes a default-mode write actually produces
   (`KEY=plain-token`, unquoted) — because a flip to `"always"` would be invisible to every
   `dotenv`-based assertion in the repo.
 - **Note for a future wave (not pinned here, by instruction):** `_local_env_path()` falls back to
