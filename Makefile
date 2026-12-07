@@ -76,6 +76,9 @@ npm-lockcheck: ## Fail when npm lockfiles drift from package.json
 	cd scripts && npm ci --dry-run --ignore-scripts --no-audit --no-fund
 	cd docker/agent-clis && npm ci --dry-run --ignore-scripts --no-audit --no-fund
 
+design-tokens-check: ## Fail when the friend UI drifts from the taste canvas
+	$(UV) run python scripts/check_design_tokens.py
+
 lint: dead-code-check import-layer-check ## Ruff check + formatting + loguru-only + action-yml-hygiene + tracked-markdown + hook-pins-check + privilege-drop chown + type-ignore reasons + called-workflow permissions + import layers
 	$(RUFF) check src tests scripts
 	$(RUFF) format --check src tests scripts
@@ -362,11 +365,11 @@ reference-docs-check: docs-check ## Fail when README reference tables drift (ali
 evals-check: ## Lint, typecheck, and test the repeated detection harness
 	$(MAKE) -C evals check UV="$(UV)"
 
-ci-static: lockcheck lint typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check test-durations-check mcp-server-json-check ## Static/build tier
+ci-static: lockcheck lint design-tokens-check typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check test-durations-check mcp-server-json-check ## Static/build tier
 	@echo "ci-static OK"
 
 # Ordered expansion of `make ci`, consumed by the resumable runner (scripts/ci_resume.sh).
-CI_STEPS := lockcheck lint typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check test-durations-check pyright-new-tests security coverage-gate mcp-server-json-check
+CI_STEPS := lockcheck lint design-tokens-check typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check test-durations-check pyright-new-tests security coverage-gate mcp-server-json-check
 
 ci-steps: ## Print the ordered `make ci` step list (consumed by ci-resume)
 	@echo $(CI_STEPS)
