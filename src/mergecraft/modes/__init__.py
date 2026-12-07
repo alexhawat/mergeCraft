@@ -296,8 +296,6 @@ modes: list[Mode] = compute_modes("opencode")
 
 __all__ = [
     "PR_SUMMARY_FORMAT",
-    "REVIEWER_SHAPED_MODE_NAMES",
-    "WRITE_CAPABLE_MODE_NAMES",
     "_MODE_DEFS",
     "Mode",
     "_custom_modes",
