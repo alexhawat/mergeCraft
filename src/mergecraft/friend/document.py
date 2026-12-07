@@ -19,7 +19,12 @@ import typer
 import yaml
 from pydantic import ValidationError
 
-from mergecraft.agents.registry import AgentRole, RegistryValidationError, load_registry
+from mergecraft.agents.registry import (
+    AgentBinding,
+    AgentRole,
+    RegistryValidationError,
+    load_registry,
+)
 from mergecraft.cli.workflow_cmd import WorkflowSyncError, apply_workflow_sync
 from mergecraft.config.agent_roster import (
     REQUIRED_ROSTER_ROLES,
@@ -527,7 +532,7 @@ def _effective_agents(
     # role name as "the primary binding of that role", which is another agent as
     # soon as a custom reviewer is declared without an explicit ``reviewer``: the
     # implicit one would then be drawn with that agent's chain and ``after``.
-    by_key: dict[str, Any] = {}
+    by_key: dict[str, AgentBinding] = {}
     for role in AgentRole:
         by_key.update(registry.ordered_role_entries(role))
     agents: list[dict[str, Any]] = []

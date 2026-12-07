@@ -45,27 +45,38 @@ MAX_YAML_DEPTH = 64
 
 
 def _nests_too_deep(text: str) -> bool:
-    """Return True when *text* opens more than ``MAX_YAML_DEPTH`` nested collections.
+    """Return True when *text* nests more than ``MAX_YAML_DEPTH`` collections.
 
-    The scanner is iterative, so this never recurses. A document the scanner
-    rejects is not too deep; the loader reports it as invalid YAML.
+    Depth is read from parser events, which the parser produces iteratively, so
+    this never recurses. Events mark every collection, including a block
+    sequence written at its parent key's indentation, which the scanner gives no
+    start token. An alias counts as deep as the collection it names, so nesting
+    cannot be hidden behind anchors. A document the parser rejects is not too
+    deep; the loader reports it as invalid YAML.
     """
-    opens = (
-        yaml.FlowSequenceStartToken,
-        yaml.FlowMappingStartToken,
-        yaml.BlockSequenceStartToken,
-        yaml.BlockMappingStartToken,
-    )
-    closes = (yaml.FlowSequenceEndToken, yaml.FlowMappingEndToken, yaml.BlockEndToken)
-    depth = 0
+    open_children: list[int] = []
+    open_anchors: list[str | None] = []
+    anchored: dict[str, int] = {}
     try:
-        for token in yaml.scan(text, Loader=yaml.SafeLoader):
-            if isinstance(token, opens):
-                depth += 1
-                if depth > MAX_YAML_DEPTH:
+        for event in yaml.parse(text, Loader=yaml.SafeLoader):
+            if isinstance(event, yaml.CollectionStartEvent):
+                open_children.append(0)
+                open_anchors.append(event.anchor)
+                if len(open_children) > MAX_YAML_DEPTH:
                     return True
-            elif isinstance(token, closes):
-                depth -= 1
+            elif isinstance(event, yaml.CollectionEndEvent):
+                depth = 1 + open_children.pop()
+                anchor = open_anchors.pop()
+                if anchor is not None:
+                    anchored[anchor] = depth
+                if open_children:
+                    open_children[-1] = max(open_children[-1], depth)
+            elif isinstance(event, yaml.AliasEvent):
+                depth = anchored.get(event.anchor or "", 0)
+                if len(open_children) + depth > MAX_YAML_DEPTH:
+                    return True
+                if open_children:
+                    open_children[-1] = max(open_children[-1], depth)
     except yaml.YAMLError:
         return False
     return False
