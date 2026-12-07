@@ -351,6 +351,17 @@ a.toolbar-item:hover {
   color: var(--muted);
 }
 
+/* A checkbox sits beside its label, not above it. */
+.field-inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.field[hidden] {
+  display: none;
+}
+
 .inspector input,
 .inspector select {
   font: inherit;

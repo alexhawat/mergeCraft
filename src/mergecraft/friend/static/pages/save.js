@@ -11,7 +11,7 @@ import { saveButtonLabel, saveEnabled } from "../credentials.js";
 import { classifyDiffLines } from "../diff.js";
 import { saveSections } from "../extensions.js";
 import { validName } from "../library.js";
-import { chooseHashes, openPath, saveFailure, targetLabel } from "../repos.js";
+import { chooseHashes, openPath, saveFailure, savedMessage, targetLabel } from "../repos.js";
 import { forgetStore, hashesFor, rememberHashes, storeFor } from "./pipeline.js";
 
 function element(tag, className, text) {
@@ -307,14 +307,15 @@ export async function render({ api, session, workspaceId, reload }) {
         body,
       });
       result.replaceChildren();
+      result.appendChild(element("p", "save-done", savedMessage(answer.target || chosen)));
       if (answer.url) {
         const link = element("a", null, "Open it on GitHub");
         link.setAttribute("href", answer.url);
+        link.setAttribute("target", "_blank");
+        link.setAttribute("rel", "noopener noreferrer");
         result.appendChild(link);
       } else if (answer.path) {
-        result.appendChild(element("p", "muted", `Written to ${answer.path}`));
-      } else {
-        result.appendChild(element("p", "muted", "Saved."));
+        result.appendChild(element("p", "muted", answer.path));
       }
       hashes = answer.hashes || hashes;
       rememberHashes(workspaceId, hashes);

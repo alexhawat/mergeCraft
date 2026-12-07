@@ -29,7 +29,7 @@ from mergecraft.config.provider_registry import default_auth_kind_for_label
 from mergecraft.config.roster_unwired import iter_roster_model_slots
 from mergecraft.config.runtime_provider_registry import lookup_registry_entry
 from mergecraft.config.settings import RepoSettings
-from mergecraft.models import parse_model
+from mergecraft.models import is_auto_tier, parse_model
 from mergecraft.utils.git_hardening import read_remote_origin_url
 from mergecraft.workflow.auth_manifest import (
     WorkflowAuthManifestError,
@@ -164,11 +164,14 @@ def effective_model_slots(document: Mapping[str, Any]) -> list[tuple[str, str, s
             for role_name in (AgentRole.reviewer.value, AgentRole.verifier.value):
                 if role_name not in names:
                     names.append(role_name)
+            # An auto tier ("auto/efficient") is not a provider: it picks a model
+            # at run time, so it names no credential to check or wire.
             return [
                 (name, f"p{index}", str(slug))
                 for name in names
                 if name in by_key
                 for index, slug in enumerate(by_key[name].model_chain)
+                if not is_auto_tier(str(slug))
             ]
     try:
         roster = load_roster(document)

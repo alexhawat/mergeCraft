@@ -71,6 +71,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or verifier the config leaves implicit. They run with the default chain, and the editor
   reported nothing for them even when the workflow passed no credential.
 
+- `mergecraft friend`: the save page says what a finished save did ("Pull request opened."),
+  names the library target "Save to library", hides the key fields with their labels when no
+  key is needed, and no longer lists the `auto` model tier as a provider that needs a key.
+
 - `mergecraft friend`: stage form labels read as words ("Max review rounds") instead of the
   schema's flattened key ("Maxreviewrounds").
 

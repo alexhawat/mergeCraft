@@ -70,6 +70,7 @@ test("targetLabel names the button for each target", () => {
   assert.equal(repos.targetLabel("pull-request"), "Open pull request");
   assert.equal(repos.targetLabel({ target: "commit", branch: "trunk" }), "Commit to trunk");
   assert.equal(repos.targetLabel("clone"), "Write to local clone");
+  assert.equal(repos.targetLabel("library"), "Save to library");
 });
 
 test("staleChoices keeps the local dialog behaviour", () => {
@@ -124,4 +125,11 @@ test("chooseHashes keeps the hashes the editor captured", () => {
   );
   assert.deepEqual(repos.chooseHashes(null, { config: "re-read" }), { config: "re-read" });
   assert.deepEqual(repos.chooseHashes({}, { config: "re-read" }), { config: "re-read" });
+});
+
+test("savedMessage states what a finished save did", () => {
+  assert.equal(repos.savedMessage("pull-request"), "Pull request opened.");
+  assert.equal(repos.savedMessage("commit"), "Committed to the default branch.");
+  assert.match(repos.savedMessage("clone"), /Nothing was committed/);
+  assert.equal(repos.savedMessage("library"), "Saved to your library.");
 });

@@ -158,12 +158,15 @@ export const credentialsSaveSection = {
     scopeSelect.appendChild(option("both", "Both"));
     scopeSelect.value = defaultScope(context.workspace);
 
-    const wireRow = element("label", "field");
+    const wireRow = element("label", "field field-inline");
     const wire = element("input");
     wire.type = "checkbox";
     wire.checked = wireWorkflowDefault(context.issues);
     wireRow.appendChild(wire);
     wireRow.appendChild(element("span", "field-label", "Wire the workflow"));
+
+    const providerRow = fieldable("Provider", providerSelect);
+    const scopeRow = fieldable("Store in", scopeSelect);
 
     let rows = [];
 
@@ -184,8 +187,12 @@ export const credentialsSaveSection = {
       for (const row of rows.filter(needsKey)) {
         providerSelect.appendChild(option(row.provider, row.provider));
       }
-      fieldRow.hidden = providerSelect.options.length === 0;
-      scopeSelect.hidden = context.workspace.kind !== "local";
+      // Hide a control together with its label: a label left behind reads as
+      // a field that lost its input.
+      const keyNeeded = providerSelect.options.length > 0;
+      fieldRow.hidden = !keyNeeded;
+      providerRow.hidden = !keyNeeded;
+      scopeRow.hidden = !keyNeeded || context.workspace.kind !== "local";
     }
 
     async function refresh() {
@@ -224,8 +231,8 @@ export const credentialsSaveSection = {
     };
 
     section.appendChild(fieldRow);
-    section.appendChild(fieldable("Provider", providerSelect));
-    section.appendChild(fieldable("Store in", scopeSelect));
+    section.appendChild(providerRow);
+    section.appendChild(scopeRow);
     section.appendChild(wireRow);
     container.appendChild(section);
     refresh().catch((failure) => {
