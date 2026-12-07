@@ -38,6 +38,39 @@ class ParseRequest(BaseModel):
     text: str
 
 
+#: Collections may nest this deep in YAML typed into a text area. Settings
+#: values are a few levels deep; the bound keeps the recursive loader and the
+#: JSON encoder far from the interpreter's recursion limit.
+MAX_YAML_DEPTH = 64
+
+
+def _nests_too_deep(text: str) -> bool:
+    """Return True when *text* opens more than ``MAX_YAML_DEPTH`` nested collections.
+
+    The scanner is iterative, so this never recurses. A document the scanner
+    rejects is not too deep; the loader reports it as invalid YAML.
+    """
+    opens = (
+        yaml.FlowSequenceStartToken,
+        yaml.FlowMappingStartToken,
+        yaml.BlockSequenceStartToken,
+        yaml.BlockMappingStartToken,
+    )
+    closes = (yaml.FlowSequenceEndToken, yaml.FlowMappingEndToken, yaml.BlockEndToken)
+    depth = 0
+    try:
+        for token in yaml.scan(text, Loader=yaml.SafeLoader):
+            if isinstance(token, opens):
+                depth += 1
+                if depth > MAX_YAML_DEPTH:
+                    return True
+            elif isinstance(token, closes):
+                depth -= 1
+    except yaml.YAMLError:
+        return False
+    return False
+
+
 def _error(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
 
@@ -67,8 +100,12 @@ def parse_yaml(body: ParseRequest) -> Any:
 
     The value must also be encodable as JSON: a cyclic alias, a non-JSON scalar
     such as ``!!binary``, or an anchored document that expands past the request
-    size is refused instead of escaping as a 500 or a huge response.
+    size is refused instead of escaping as a 500 or a huge response. Nesting
+    deeper than ``MAX_YAML_DEPTH`` is refused before the loader runs, so the
+    answer does not depend on how much stack the caller has left.
     """
+    if _nests_too_deep(body.text):
+        return _error(422, "yaml-parse", "the document nests too deeply")
     try:
         value = safe_load_unique(body.text)
     except DuplicateKeyError:

@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import pytest
 
 
 def test_render_of_a_list_of_mappings_is_block_yaml_that_parses_back(
@@ -86,6 +89,42 @@ def test_parse_of_a_deeply_nested_document_is_422(client: Any, auth: dict[str, s
         json={"text": "[" * 5000 + "]" * 5000},
     )
     assert response.status_code == 422
+
+
+def test_deep_nesting_is_refused_before_the_loader_runs(
+    client: Any, auth: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refusal must not rely on hitting the interpreter's recursion limit."""
+    from mergecraft.friend.api import stages as stages_api
+
+    def never(_text: str) -> Any:
+        raise AssertionError("the loader ran on a document that nests too deeply")
+
+    monkeypatch.setattr(stages_api, "safe_load_unique", never)
+    flow = "[" * (stages_api.MAX_YAML_DEPTH + 1) + "]" * (stages_api.MAX_YAML_DEPTH + 1)
+    levels = stages_api.MAX_YAML_DEPTH + 1
+    block_map = "".join("  " * level + f"k{level}:\n" for level in range(levels))
+    block_map += "  " * levels + "v\n"
+    for text in (flow, "[" * 5000 + "]" * 5000, block_map):
+        response = client.post("/api/stages/parse", headers=auth, json={"text": text})
+        assert response.status_code == 422, text[:40]
+        assert "too deeply" in response.json()["error"]["message"]
+
+
+def test_nesting_at_the_limit_parses(client: Any, auth: dict[str, str]) -> None:
+    from mergecraft.friend.api import stages as stages_api
+
+    depth = stages_api.MAX_YAML_DEPTH
+    response = client.post(
+        "/api/stages/parse", headers=auth, json={"text": "[" * depth + "]" * depth}
+    )
+    assert response.status_code == 200
+    value = response.json()["value"]
+    for _ in range(depth - 1):
+        assert isinstance(value, list)
+        assert len(value) == 1
+        value = value[0]
+    assert value == []
 
 
 def test_parse_of_an_expanding_anchor_is_422(client: Any, auth: dict[str, str]) -> None:

@@ -56,6 +56,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `mergecraft friend`: YAML typed into a stage text area is refused when it nests more than
+  64 collections deep, before the loader runs. The refusal used to depend on reaching the
+  interpreter's recursion limit, which made one test fail under coverage on `main`.
+
 - Local CLI repository flags accept `--cwd`, and credential flags require stdin for secret values.
   Expensive CI checks wait for the rules job. Release publication verifies full CI on
   the exact prepared commit.
