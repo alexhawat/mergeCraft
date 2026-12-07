@@ -119,12 +119,10 @@ def test_nesting_at_the_limit_parses(client: Any, auth: dict[str, str]) -> None:
         "/api/stages/parse", headers=auth, json={"text": "[" * depth + "]" * depth}
     )
     assert response.status_code == 200
-    value = response.json()["value"]
+    expected: list[Any] = []
     for _ in range(depth - 1):
-        assert isinstance(value, list)
-        assert len(value) == 1
-        value = value[0]
-    assert value == []
+        expected = [expected]
+    assert response.json()["value"] == expected
 
 
 def test_parse_of_an_expanding_anchor_is_422(client: Any, auth: dict[str, str]) -> None:
