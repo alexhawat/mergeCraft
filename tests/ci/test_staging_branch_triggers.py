@@ -122,6 +122,11 @@ def _matches(branch: str, pattern: str) -> bool:
     return not pattern.startswith("!") and fnmatch.fnmatchcase(branch, pattern)
 
 
+def _has_branch_filter(block: dict[str, Any]) -> bool:
+    """Whether a trigger filters by branch at all (``branches`` or ``branches-ignore``)."""
+    return "branches" in block or "branches-ignore" in block
+
+
 def staging_exposure(name: str, block: dict[str, Any]) -> str | None:
     """Explain how a ``pull_request_target`` trigger would run for ``dep_test``, or ``None``."""
     branches = [str(entry) for entry in as_list(block.get("branches"))]
@@ -218,7 +223,7 @@ def test_no_pull_request_target_workflow_runs_for_the_staging_branch() -> None:
         exposure
         for name, block in _pull_request_target_workflows().items()
         if (exposure := staging_exposure(name, block)) is not None
-        and not ("branches" not in block and name in _UNFILTERED_ALLOWED)
+        and not (not _has_branch_filter(block) and name in _UNFILTERED_ALLOWED)
     ]
     assert not offenders, "pull_request_target workflows that would run for dep_test:\n" + (
         "\n".join(offenders)
@@ -229,7 +234,7 @@ def test_allow_listed_pull_request_target_workflows_are_still_unfiltered() -> No
     """An exemption is dropped once the workflow gains a branch filter, so none goes stale."""
     found = _pull_request_target_workflows()
     stale = sorted(
-        name for name in _UNFILTERED_ALLOWED if name in found and "branches" in found[name]
+        name for name in _UNFILTERED_ALLOWED if name in found and _has_branch_filter(found[name])
     )
     assert not stale, f"allow-list entries now filtered by branch, remove them: {stale}"
 
