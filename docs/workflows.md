@@ -316,13 +316,15 @@ gets CI but no mergeCraft review.
 
 **A pull request into `dep_test`, or a push to it, runs:**
 
-- `ci.yml`: every `Verify (…)` job, with the same tiers as `main`
+- `ci.yml`: every required `Verify (…)` job, with the same tiers as `main`
   ([CI tiers](ci-tiers.md)). A push publishes the `mergecraft-coverage-json`
   artifact that a later `dep_test` pull request's coverage-delta step uses as its
   baseline.
 - `integration.yml`, `codeql.yml` and `ci-matrix.yml`.
 - Workflows with no branch filter, as for any base: `agents-sdk-smoke.yml`
-  (when its paths change).
+  (when its paths change), and `bump-action-pin.yml` when a pull request is
+  closed (its job is skipped unless the merged head branch is
+  `chore/action-manifest-*`).
 
 `dep_test` is listed by name in each of those trigger lists, not matched by a
 pattern.
