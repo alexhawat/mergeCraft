@@ -417,7 +417,6 @@ def test_ineligible_protocol_is_refused_before_review(
     assert not (tmp_path / "results").exists()
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_summary_reports_unsafe_approval_and_false_block_rates(tmp_path: Path) -> None:
     """The summary carries the two verdict-based rates with intervals and per-run values."""
     from tests.evals.fixtures.synthetic_campaign import build, write_runs

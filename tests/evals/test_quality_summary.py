@@ -23,7 +23,6 @@ def _summary(tmp_path: Path) -> dict[str, Any]:
     return write_runs(campaign)
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_unsafe_approval_and_false_block_rates_match_the_fixture_verdicts(
     tmp_path: Path,
 ) -> None:
@@ -45,7 +44,6 @@ def test_unsafe_approval_and_false_block_rates_match_the_fixture_verdicts(
     ] == [pytest.approx([0.25, 0.25, 0.25]), pytest.approx([0.25, 0.25, 0.25])]
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_the_new_rates_carry_case_clustered_intervals(tmp_path: Path) -> None:
     provider = _summary(tmp_path)["providers"][0]
     for name, point in (
@@ -58,14 +56,17 @@ def test_the_new_rates_carry_case_clustered_intervals(tmp_path: Path) -> None:
         assert 0.0 <= low <= point <= high <= 1.0
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_resummarizing_the_same_runs_is_byte_identical(tmp_path: Path) -> None:
     from evals.repeated_detection import summarize_campaign
 
     campaign = build(tmp_path)
     first = write_runs(campaign)
     second = summarize_campaign(campaign.protocol_path, campaign.results_dir)
-    assert json.dumps(first, sort_keys=True) == json.dumps(second, sort_keys=True)
+    # The fixture summary carries the synthetic marker; the production summary
+    # is otherwise a pure function of the recorded runs.
+    assert json.dumps(
+        {key: value for key, value in first.items() if key != "synthetic"}, sort_keys=True
+    ) == json.dumps(second, sort_keys=True)
 
 
 def test_a_rate_with_no_denominator_is_null() -> None:
@@ -74,7 +75,6 @@ def test_a_rate_with_no_denominator_is_null() -> None:
     assert _ratio(0, 0) is None
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_location_scoring_summarizes_without_a_judge_receipt(tmp_path: Path) -> None:
     campaign = build(tmp_path)
     manifest = json.loads(campaign.manifest_path.read_text(encoding="utf-8"))
@@ -84,7 +84,6 @@ def test_location_scoring_summarizes_without_a_judge_receipt(tmp_path: Path) -> 
     assert summary["providers"]
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_judge_scoring_without_a_calibration_receipt_is_refused(tmp_path: Path) -> None:
     from evals.repeated_detection import summarize_campaign
 
