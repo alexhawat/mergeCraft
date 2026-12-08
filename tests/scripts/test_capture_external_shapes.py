@@ -16,10 +16,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
-import pytest
 
 if TYPE_CHECKING:
     from types import ModuleType
+
+    import pytest
 
 _SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 
@@ -113,7 +114,6 @@ def _capture(out: Path, source: str, scenario: str) -> Path:
     return out / source / scenario
 
 
-@pytest.mark.xfail(reason="green after W3: the capture script is not written yet", strict=True)
 def test_an_ok_capture_is_labelled_and_sanitised(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -142,7 +142,6 @@ def test_an_ok_capture_is_labelled_and_sanitised(
     assert str(bin_dir) not in json.dumps(manifest)
 
 
-@pytest.mark.xfail(reason="green after W3: the capture script is not written yet", strict=True)
 def test_an_auth_error_keeps_the_exit_code_and_stderr(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -163,7 +162,6 @@ def test_an_auth_error_keeps_the_exit_code_and_stderr(
     assert "invalid x-api-key" in (directory / "stderr.txt").read_text(encoding="utf-8")
 
 
-@pytest.mark.xfail(reason="green after W3: the capture script is not written yet", strict=True)
 def test_an_exit_zero_error_event_is_also_filed_under_error_exit0(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -183,7 +181,6 @@ def test_an_exit_zero_error_event_is_also_filed_under_error_exit0(
     assert "error" in (directory / "stream.ndjson").read_text(encoding="utf-8")
 
 
-@pytest.mark.xfail(reason="green after W3: the capture script is not written yet", strict=True)
 def test_a_truncated_capture_keeps_complete_lines(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -211,7 +208,6 @@ def test_a_truncated_capture_keeps_complete_lines(
         json.loads(line)
 
 
-@pytest.mark.xfail(reason="green after W3: the capture script is not written yet", strict=True)
 def test_a_cli_version_that_differs_from_the_pin_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -245,7 +241,6 @@ def test_a_cli_version_that_differs_from_the_pin_is_refused(
     assert "9.9.9" in manifest["notes"]
 
 
-@pytest.mark.xfail(reason="green after W3: the capture script is not written yet", strict=True)
 def test_the_mergecraft_repository_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -277,7 +272,6 @@ def _refusal(
     return httpx.Response(status, request=request, json=body, headers=headers or {})
 
 
-@pytest.mark.xfail(reason="green after W3: the capture script is not written yet", strict=True)
 def test_the_github_flow_records_a_refused_review_and_cleans_up(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -339,7 +333,6 @@ def test_the_github_flow_records_a_refused_review_and_cleans_up(
     assert any(method == "DELETE" and "/git/refs/" in path for method, path in seen), seen
 
 
-@pytest.mark.xfail(reason="green after W3: the capture script is not written yet", strict=True)
 def test_the_index_names_every_scenario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     module = _script()
     bin_dir = tmp_path / "bin"
@@ -357,7 +350,6 @@ def test_the_index_names_every_scenario(tmp_path: Path, monkeypatch: pytest.Monk
     assert all(entry.get("reason") for entry in uncaptured)
 
 
-@pytest.mark.xfail(reason="green after W3: the capture script is not written yet", strict=True)
 def test_dry_run_prints_a_command_per_scenario_and_writes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -385,7 +377,6 @@ def test_dry_run_prints_a_command_per_scenario_and_writes_nothing(
     assert "<PROMPT>" in printed.out
 
 
-@pytest.mark.xfail(reason="green after W3: the capture script is not written yet", strict=True)
 def test_nothing_is_written_outside_the_output_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

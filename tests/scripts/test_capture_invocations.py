@@ -134,7 +134,6 @@ _DRIVERS = (
 )
 
 
-@pytest.mark.xfail(reason="green after W3: the capture script is not written yet", strict=True)
 @pytest.mark.parametrize("driver", _DRIVERS, ids=[driver.source for driver in _DRIVERS])
 def test_the_capture_invocation_matches_the_product(
     driver: _Driver, tmp_path: Path, monkeypatch: MonkeyPatch
