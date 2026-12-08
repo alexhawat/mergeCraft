@@ -16,7 +16,6 @@ from __future__ import annotations
 import re
 from typing import NamedTuple
 
-import pytest
 import yaml
 
 from mergecraft.config.settings import RepoSettings
@@ -104,7 +103,6 @@ def test_config_example_selector_finds_the_known_blocks() -> None:
     assert "tracing:" in first_lines
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_every_config_shaped_block_validates() -> None:
     """Each configuration-shaped block must pass ``RepoSettings.model_validate``."""
     failures: list[str] = []

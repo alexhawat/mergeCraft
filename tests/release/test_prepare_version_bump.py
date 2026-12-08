@@ -67,6 +67,7 @@ _GENERATOR_SCRIPT = "scripts/gen_mcp_server_json.py"
 _PYPROJECT = "pyproject.toml"
 _SERVER_JSON = "server.json"
 _UV_LOCK = "uv.lock"
+_PLUGIN_JSON = ".claude-plugin/plugin.json"
 
 # The locked prepare command and the post-release hook it sits beside.
 _PRE_RELEASE_COMMAND = "bash scripts/bump-version.sh"
@@ -80,7 +81,7 @@ _EMPTY_OLD_VERSION = "0.0.0"
 
 # The inputs a prepare run rewrites, plus the files it must leave alone: the
 # changelog Craft writes itself and the generator's sibling page.
-_PREPARE_INPUTS = (_PYPROJECT, _SERVER_JSON, _UV_LOCK)
+_PREPARE_INPUTS = (_PYPROJECT, _SERVER_JSON, _UV_LOCK, _PLUGIN_JSON)
 _WATCHED_SIBLINGS = ("CHANGELOG.md", "docs/mcp-tools.md")
 
 
@@ -211,7 +212,7 @@ def _uv_lock_version(root: Path) -> str:
 
 
 def _assert_bumped(root: Path, new_version: str) -> None:
-    """Assert all four version fields moved to *new_version*."""
+    """Assert every version field, including the plugin manifest, moved to *new_version*."""
     assert _pyproject_version(root) == new_version
     data = _server_json(root)
     assert data.get("version") == new_version, data.get("version")
@@ -220,6 +221,8 @@ def _assert_bumped(root: Path, new_version: str) -> None:
     assert packages, data.get("packages")
     assert packages[0].get("version") == new_version, packages[0]
     assert _uv_lock_version(root) == new_version
+    plugin = json.loads((root / _PLUGIN_JSON).read_text(encoding="utf-8"))
+    assert plugin.get("version") == new_version, plugin.get("version")
 
 
 def _drop_top_level_version(data: dict[str, Any]) -> None:
@@ -353,6 +356,7 @@ def test_prepare_bump_touches_only_the_versioned_files(tmp_path: Path) -> None:
             _PYPROJECT,
             _SERVER_JSON,
             _UV_LOCK,
+            _PLUGIN_JSON,
             METADATA,
             SECURITY_DOC,
             "skills-lock.json",

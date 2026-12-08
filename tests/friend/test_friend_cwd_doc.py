@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import pytest
+if TYPE_CHECKING:
+    import pytest
 
 from mergecraft.friend.workspaces import local_workspace
 from tests.ci.workflow_support import REPO_ROOT
@@ -43,7 +45,6 @@ def test_local_workspace_root_is_the_current_directory(
     assert workspace.root != repo.resolve()
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_friend_cwd_doc_matches_the_code() -> None:
     """The --cwd row describes the current directory, not a git-root default."""
     row = _cwd_row().lower()

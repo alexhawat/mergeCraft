@@ -188,7 +188,6 @@ def _copy_release_tree(destination: Path) -> None:
     )
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_plugin_version_matches_pyproject() -> None:
     """The plugin manifest's version is the package version, not a second source."""
     project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
@@ -198,7 +197,6 @@ def test_plugin_version_matches_pyproject() -> None:
     )
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_bump_version_script_updates_the_plugin_manifest(tmp_path: Path) -> None:
     """A release bump rewrites the plugin manifest like server.json."""
     _copy_release_tree(tmp_path)
