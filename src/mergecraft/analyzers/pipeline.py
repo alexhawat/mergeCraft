@@ -140,10 +140,10 @@ def _snapshot_attrs(
 
 
 def _load_learnings(repo_root: Path) -> str:
-    learnings = repo_root / ".mergecraft" / "learnings.md"
-    if not learnings.is_file():
-        return ""
-    return learnings.read_text(encoding="utf-8")
+    """Read the workspace learnings file, leniently and capped, for the CLI/offline path."""
+    from mergecraft.utils.learnings import load_learnings_text
+
+    return load_learnings_text(repo_root / ".mergecraft" / "learnings.md") or ""
 
 
 def _pipeline_settings(
