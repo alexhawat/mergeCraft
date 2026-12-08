@@ -19,12 +19,22 @@ if TYPE_CHECKING:
 
 def test_configured_judge_model_prefers_env_over_config(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(JUDGE_MODEL_ENV_VAR, "openai/gpt-terra")
-    assert configured_judge_model(config_model="nous/tencent/hy3") == "openai/gpt-terra"
+    assert (
+        configured_judge_model(config_model="opencode-go/deepseek-v4.1-flash") == "openai/gpt-terra"
+    )
 
 
 def test_configured_judge_model_falls_back_to_config(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(JUDGE_MODEL_ENV_VAR, raising=False)
-    assert configured_judge_model(config_model="nous/tencent/hy3") == "nous/tencent/hy3"
+    assert (
+        configured_judge_model(config_model="opencode-go/deepseek-v4.1-flash")
+        == "opencode-go/deepseek-v4.1-flash"
+    )
+
+
+def test_unknown_configured_judge_model_is_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(JUDGE_MODEL_ENV_VAR, raising=False)
+    assert configured_judge_model(config_model="unknown/misspelled-model") is None
 
 
 def test_configured_judge_model_treats_blank_as_absent(monkeypatch: pytest.MonkeyPatch) -> None:

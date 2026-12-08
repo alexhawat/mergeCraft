@@ -106,25 +106,30 @@ async def test_env_judge_model_wins_over_the_harness_map(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The per-rung pin: the recorded judge is the model that actually judged."""
-    monkeypatch.setenv("MERGECRAFT_JUDGE_MODEL", "nous/tencent/hy3")
+    monkeypatch.setenv("MERGECRAFT_JUDGE_MODEL", "opencode-go/deepseek-v4.1-flash")
     ctx = _ctx(tmp_path, agent_id="opencode")
     fingerprint = _seed_finding(ctx, "this token is logged in plaintext")
 
     payload = await _verdict(ctx, fingerprint=fingerprint, verdict="confirm", reason="Confirmed.")
 
-    assert payload["judgeModel"] == "nous/tencent/hy3"
+    assert payload["judgeModel"] == "opencode-go/deepseek-v4.1-flash"
     assert payload["judgeModelPinned"] is True
     assert payload["judgeProvider"] == "opencode"
-    assert ctx.tool_state.judge_verdicts[0]["pin"]["model"] == "nous/tencent/hy3"
+    assert ctx.tool_state.judge_verdicts[0]["pin"]["model"] == "opencode-go/deepseek-v4.1-flash"
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("override", [None, "unknown/misspelled-model"])
 async def test_unpinned_harness_records_the_runs_own_model(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    override: str | None,
 ) -> None:
     """No map entry and no operator pin: honest ``model_pinned=False``."""
-    monkeypatch.delenv("MERGECRAFT_JUDGE_MODEL", raising=False)
+    if override is None:
+        monkeypatch.delenv("MERGECRAFT_JUDGE_MODEL", raising=False)
+    else:
+        monkeypatch.setenv("MERGECRAFT_JUDGE_MODEL", override)
     ctx = _ctx(tmp_path, agent_id="opencode")
     ctx.resolved_model = "nous/tencent/hy3"
     fingerprint = _seed_finding(ctx, "this token is logged in plaintext")
@@ -133,3 +138,6 @@ async def test_unpinned_harness_records_the_runs_own_model(
 
     assert payload["judgeModel"] == "nous/tencent/hy3"
     assert payload["judgeModelPinned"] is False
+    pin = ctx.tool_state.judge_verdicts[0]["pin"]
+    assert pin["model"] == ctx.resolved_model
+    assert pin["model_pinned"] is False

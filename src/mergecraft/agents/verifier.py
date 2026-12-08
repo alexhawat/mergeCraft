@@ -46,6 +46,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from mergecraft.analyzers.scope import withdrawn_fingerprints
 from mergecraft.mcp.shared import VERIFIER_ALLOWED_TOOL_CLASSES
+from mergecraft.models import MODEL_ALIASES, resolve_display_alias
 from mergecraft.policy.schema import SeverityLiteral
 from mergecraft.review_taxonomy import (
     FINDING_SEVERITIES,
@@ -79,6 +80,7 @@ __all__ = [
     "configured_judge_model",
     "judge_pin",
     "log_judge_verdict",
+    "model_reference_valid",
     "pinned_judge_model",
     "plan_agent_verifications",
     "record_verifier_verdict",
@@ -537,22 +539,32 @@ def pinned_judge_model(provider: str, *, resolved_model: str | None = None) -> s
     return PINNED_JUDGE_MODELS.get(provider)
 
 
+def model_reference_valid(ref: str) -> bool:
+    """Return whether an agent binding may reference this model."""
+    if resolve_display_alias(ref) is not None:
+        return True
+    pinned = pinned_judge_model("claude")
+    if pinned is not None and ref == pinned:
+        return True
+    return any(alias.resolve == ref for alias in MODEL_ALIASES)
+
+
 def configured_judge_model(*, config_model: str | None = None) -> str | None:
     """Resolve the operator-pinned judge model, environment over config.
 
     ``MERGECRAFT_JUDGE_MODEL`` wins so a multi-rung CI workflow can pin the
     judge per rung without editing the committed config; ``review.judgeModel``
-    is the durable per-repo form. An empty value is treated as absent. The
-    value is not validated against the model catalog here — a judge pin is an
-    identity record, and refusing it would silently drop verdicts instead.
+    is the durable per-repo form. Blank values are absent. An unknown model
+    leaves dispatch and verdict recording to use their normal defaults.
     """
     import os
 
-    env_model = os.environ.get(JUDGE_MODEL_ENV_VAR, "").strip()
-    if env_model:
-        return env_model
-    if config_model is not None and config_model.strip():
-        return config_model.strip()
+    model = os.environ.get(JUDGE_MODEL_ENV_VAR, "").strip() or (config_model or "").strip()
+    if not model:
+        return None
+    if model_reference_valid(model):
+        return model
+    logger.warning("Ignoring unknown judge model override {!r}", model)
     return None
 
 
