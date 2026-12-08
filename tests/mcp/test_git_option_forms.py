@@ -75,7 +75,7 @@ def _ctx(root: Path, shell: Literal["restricted", "enabled"]) -> ToolContext:
     )
 
 
-# --- W1.1 a path-valued option is checked in every spelling -----------------
+# --- a path-valued option is checked in every spelling ---------------------
 
 # (verb, option spelling before the value, value glued?, id)
 _PATH_REQUIRED_SPELLINGS: list[tuple[str, str, bool, str]] = [
@@ -195,7 +195,7 @@ def test_in_workspace_pattern_file_value_stays_allowed(tmp_path: Path) -> None:
     _validate("diff", ["-Opatterns.txt", "HEAD"], tmp_path)
 
 
-# --- W1.1 ls-remote reaches only origin ------------------------------------
+# --- ls-remote reaches only origin -----------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -251,7 +251,7 @@ def test_ls_remote_ht_before_origin_keeps_origin_as_the_repository(tmp_path: Pat
     _validate("ls-remote", ["-ht", "origin", "refs/heads/*"], tmp_path)
 
 
-# --- W1.1 unknown, ambiguous and value-less options are refused -------------
+# --- unknown, ambiguous and value-less options are refused -----------------
 
 
 @pytest.mark.parametrize(
@@ -301,7 +301,7 @@ def test_missing_required_value_is_refused(verb: str, args: list[str], tmp_path:
         _validate(verb, args, tmp_path)
 
 
-# --- W1.2 leak tests through the tool ---------------------------------------
+# --- leak tests through the tool -------------------------------------------
 
 _LEAK_CASES: list[tuple[str, list[str]]] = [
     ("grep", ["-Pf{out}", "-n", "--", "README.md"]),
