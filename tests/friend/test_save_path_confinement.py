@@ -101,7 +101,6 @@ def _assert_unsafe(response: Any, relative: str, tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("case", CASES)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_preview_refuses_a_linked_path(
     client: Any, auth: dict[str, str], friend_repo: Path, tmp_path: Path, case: str
 ) -> None:
@@ -119,7 +118,6 @@ def test_preview_refuses_a_linked_path(
 
 
 @pytest.mark.parametrize("case", CASES)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_get_pipeline_refuses_a_linked_path(
     client: Any, auth: dict[str, str], friend_repo: Path, tmp_path: Path, case: str
 ) -> None:

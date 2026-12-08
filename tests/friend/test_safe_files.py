@@ -107,7 +107,6 @@ BUILDERS: dict[str, Callable[[Path, Path], tuple[Path, str]]] = {
 }
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_confined_path_accepts_a_plain_relative_path(tmp_path: Path) -> None:
     from mergecraft.friend.safe_files import confined_path
 
@@ -118,7 +117,6 @@ def test_confined_path_accepts_a_plain_relative_path(tmp_path: Path) -> None:
     assert confined_path(root, CONFIG) == root / CONFIG
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_confined_path_refuses_a_directory_where_a_file_belongs(tmp_path: Path) -> None:
     from mergecraft.friend.safe_files import UnsafePath, confined_path
 
@@ -133,7 +131,6 @@ def test_confined_path_refuses_a_directory_where_a_file_belongs(tmp_path: Path) 
 
 
 @pytest.mark.parametrize("case", CASES)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_confined_path_refuses_each_linked_component(tmp_path: Path, case: str) -> None:
     from mergecraft.friend.safe_files import UnsafePath, confined_path
 
@@ -148,7 +145,6 @@ def test_confined_path_refuses_each_linked_component(tmp_path: Path, case: str) 
     assert SECRET.strip() not in str(caught.value)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_confined_read_never_opens_the_target(tmp_path: Path) -> None:
     from mergecraft.friend.safe_files import UnsafePath, read_confined_bytes, read_confined_text
 
@@ -165,7 +161,6 @@ def test_confined_read_never_opens_the_target(tmp_path: Path) -> None:
     assert target.read_text(encoding="utf-8") == SECRET
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_confined_read_answers_missing_and_plain_files(tmp_path: Path) -> None:
     from mergecraft.friend.safe_files import read_confined_bytes, read_confined_text
 
