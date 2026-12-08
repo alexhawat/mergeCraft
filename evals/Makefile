@@ -3,12 +3,19 @@ UV ?= uv
 UV_PROJECT_ENVIRONMENT ?= $(abspath ../.venv-dev)
 export UV_PROJECT_ENVIRONMENT
 
-.PHONY: check test detection-run detection-summarize detection-context-sha256 campaign-cases-check adjudication-blank adjudication-compare adjudication-freeze
+.PHONY: check test detection-run detection-summarize detection-context-sha256 campaign-cases-check adjudication-blank adjudication-compare adjudication-freeze quality-report quality-report-check
 
 check:
-	cd .. && $(UV) run --no-sync ruff check evals/repeated_detection.py evals/campaign_cases.py evals/adjudication_pair.py evals/tests
-	cd .. && $(UV) run --no-sync ruff format --check evals/repeated_detection.py evals/campaign_cases.py evals/adjudication_pair.py evals/tests
-	cd .. && $(UV) run --no-sync mypy --explicit-package-bases evals/repeated_detection.py evals/campaign_cases.py evals/adjudication_pair.py
+	cd .. && $(UV) run --no-sync ruff check evals/repeated_detection.py evals/campaign_cases.py evals/adjudication_pair.py evals/quality_report.py evals/tests
+	cd .. && $(UV) run --no-sync ruff format --check evals/repeated_detection.py evals/campaign_cases.py evals/adjudication_pair.py evals/quality_report.py evals/tests
+	cd .. && $(UV) run --no-sync mypy --explicit-package-bases evals/repeated_detection.py evals/campaign_cases.py evals/adjudication_pair.py evals/quality_report.py
+	@for summary in $(abspath ../evals/results/campaigns)/*/summary.json; do \
+		[ -f "$$summary" ] || continue; \
+		campaign=$$(basename "$$(dirname "$$summary")"); \
+		( cd .. && $(UV) run --no-sync python -m evals.quality_report check \
+			"$$summary" "evals/campaigns/$$campaign/cases.json" \
+			"$$(dirname "$$summary")/report.md" ) || exit 1; \
+	done
 	$(MAKE) test
 
 test:
@@ -34,3 +41,9 @@ adjudication-compare:
 
 adjudication-freeze:
 	@cd .. && $(UV) run --no-sync python -m evals.adjudication_pair freeze "$(MANIFEST)" "$(CASES)" "$(LABELS_A)" "$(LABELS_B)" "$(RESOLUTION)" "$(OUTPUT)" --slack $(or $(SLACK),3)
+
+quality-report:
+	@cd .. && $(UV) run --no-sync python -m evals.quality_report render "$(SUMMARY)" "$(CASES)" "$(OUTPUT)"
+
+quality-report-check:
+	@cd .. && $(UV) run --no-sync python -m evals.quality_report check "$(SUMMARY)" "$(CASES)" "$(REPORT)"

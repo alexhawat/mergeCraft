@@ -683,7 +683,7 @@ def summarize_campaign(protocol_path: Path, results_dir: Path) -> dict[str, obje
     loaded_runs = [result for runs in all_results.values() for result, _ in runs]
     _validate_common_protocol(loaded_runs, campaign.judge)
     # Convention 14: the labels were frozen before the first provider call.
-    load_label_receipt(
+    label_receipt = load_label_receipt(
         campaign.manifest,
         manifest_root=campaign.manifest_path.parent,
         first_run_at=min(result.pins.recorded_at for result in loaded_runs),
@@ -711,6 +711,13 @@ def summarize_campaign(protocol_path: Path, results_dir: Path) -> dict[str, obje
         "repetitions": campaign.protocol.repetitions,
         "bootstrap_samples": _BOOTSTRAP_SAMPLES,
         "bootstrap_seed": _BOOTSTRAP_SEED,
+        "label_receipt": {
+            "raters": label_receipt.raters,
+            "case_kappa": label_receipt.agreement.case_kappa if label_receipt.agreement else None,
+            "location_agreement": (
+                label_receipt.agreement.location_agreement if label_receipt.agreement else None
+            ),
+        },
         "providers": providers,
     }
 
