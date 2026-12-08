@@ -177,8 +177,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Managed analyzer installs ignore repository and workflow package-manager configuration: the
   pinned semgrep install runs from mergeCraft's analyzer cache with `--no-config` and an
-  allowlisted environment, so a pull request's `uv.toml`, its `pyproject.toml [tool.uv]`, or a
-  `UV_*`/`PIP_*` variable cannot choose where the package comes from.
+  allowlisted environment, and installs only the pinned version.
 
 - OpenTelemetry is pinned past CVE-2026-126360, a denial of service in trace
   context parsing (#1469).
