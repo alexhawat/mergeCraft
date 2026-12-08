@@ -1,15 +1,13 @@
-"""Call the packet approval gate from tests across the accepted-verdict change.
+"""Call the packet approval gate with the accepted verdict it now requires.
 
-``decide_approval``'s packet overload gained a required ``accepted_verdict``
-keyword. Tests that drive it directly need the keyword after that change and
-must still run (and stay green) before it. :func:`packet_approval` passes the
-keyword only when the shipped signature declares it, and builds the verdict
-lazily so a revision without ``AcceptedVerdict`` still imports.
+``decide_approval``'s packet overload requires an ``accepted_verdict`` keyword.
+:func:`packet_approval` supplies an ``approve`` bound to the packet's reviewed
+head by default, so a test whose point is elsewhere keeps its historical
+assertion; pass ``verdict=None`` to exercise the no-accepted-verdict branch.
 """
 
 from __future__ import annotations
 
-import inspect
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -34,7 +32,7 @@ def packet_approval(
     verdict: str | None = "approve",
     commit_sha: str | None = None,
 ) -> Any:
-    """Return the packet overload's decision, supplying the accepted verdict when supported.
+    """Return the packet overload's decision with an accepted verdict supplied.
 
     Args:
         packet: The evidence packet to judge.
@@ -49,8 +47,10 @@ def packet_approval(
     """
     from mergecraft.agents import gates
 
-    kwargs: dict[str, Any] = {"run_succeeded": run_succeeded, "tier": tier}
-    if "accepted_verdict" in inspect.signature(gates.decide_approval).parameters:
-        bound = packet.reviewed_head_sha if commit_sha is None else commit_sha
-        kwargs["accepted_verdict"] = None if verdict is None else accepted_verdict(bound, verdict)
-    return gates.decide_approval(packet, **kwargs)
+    bound = packet.reviewed_head_sha if commit_sha is None else commit_sha
+    return gates.decide_approval(
+        packet,
+        run_succeeded=run_succeeded,
+        tier=tier,
+        accepted_verdict=None if verdict is None else accepted_verdict(bound, verdict),
+    )

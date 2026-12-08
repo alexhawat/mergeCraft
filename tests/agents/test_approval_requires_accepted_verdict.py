@@ -194,7 +194,6 @@ def _expected(
     return "success" if accepted else "neutral"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @settings(
     max_examples=200,
     deadline=None,
@@ -247,7 +246,6 @@ def test_no_accepted_verdict_never_succeeds(
     )
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize(
     ("mode", "protocol", "final_summary_written", "label"),
     [
