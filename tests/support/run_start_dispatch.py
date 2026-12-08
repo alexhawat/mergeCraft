@@ -50,11 +50,11 @@ class OperatorInputsGitHub(RecordingReviewGitHub):
         self.listing_error = listing_error
         self.contents_refs: list[tuple[str, str]] = []
 
-    def _payload(self, name: str) -> dict[str, str]:
+    def _payload(self, text: str) -> dict[str, str]:
         return {
             "type": "file",
             "encoding": "base64",
-            "content": base64.b64encode(self.base_files[name].encode()).decode(),
+            "content": base64.b64encode(text.encode()).decode(),
         }
 
     async def get(self, path: str, **kwargs: Any) -> Any:
@@ -66,9 +66,10 @@ class OperatorInputsGitHub(RecordingReviewGitHub):
             return self.listing
         if "/contents/" in path:
             name = path.rsplit("/contents/", 1)[1]
+            key = name.rsplit("/", 1)[-1]
             self.contents_refs.append((name, str((kwargs.get("params") or {}).get("ref"))))
-            if name in self.base_files:
-                return self._payload(name)
+            if key in self.base_files:
+                return self._payload(self.base_files[key])
             request = httpx.Request("GET", "https://api.github.test/x")
             raise httpx.HTTPStatusError(
                 "404", request=request, response=httpx.Response(404, request=request)
