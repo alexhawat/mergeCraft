@@ -83,12 +83,9 @@ def test_declared_unavailable_count_is_computed() -> None:
 
 
 def test_every_managed_manifest_has_a_status() -> None:
-    from mergecraft.analyzers import execution
+    from mergecraft.analyzers.execution import PIP_PROVISIONED_IDS
 
-    # The plan's decision: semgrep is the only pip-provisioned id. Until the
-    # constant exists the expectation is pinned here, so this test fails on its
-    # assertion rather than on the missing symbol.
-    provisioned = getattr(execution, "PIP_PROVISIONED_IDS", frozenset({"semgrep"}))
+    provisioned = PIP_PROVISIONED_IDS
     doc = _doc()
     wrong: list[str] = []
     for manifest in _manifests():
@@ -167,16 +164,14 @@ def test_unprovisioned_managed_still_runs_ci_result(tmp_path: Path) -> None:
     assert wrong == [], "these must still use CI-provided analyzer output"
 
 
-def test_presidio_without_a_route_is_skipped_for_its_container_runtime() -> None:
+def test_presidio_without_a_route_is_skipped_for_its_container_runtime(tmp_path: Path) -> None:
     """Guard: with no repo tool and no CI artifact, presidio skips for its runtime."""
-    import tempfile
-
     from mergecraft.analyzers.registry import get_manifest
     from mergecraft.analyzers.resolve import resolve_analyzer
 
     plan = resolve_analyzer(
         manifest=get_manifest("presidio"),
-        repo_root=Path(tempfile.mkdtemp(prefix="mc-presidio-")),
+        repo_root=tmp_path,
         repo_has_tool=False,
         tier="trusted",
     )

@@ -147,26 +147,9 @@ async def test_tool_payload_reports_incomplete(
     from mergecraft.analyzers import adapters, pipeline
     from mergecraft.analyzers.registry import get_manifest
     from mergecraft.mcp.analyzers import run_analyzers_tool
-    from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
-    from mergecraft.mcp.tool_state import init_tool_state
-    from mergecraft.modes import compute_modes
-    from mergecraft.utils.github import GitHubClient
+    from tests.support.tool_context import make_tool_context
 
-    ctx = ToolContext(
-        agent_id="claude",
-        repo=RepoIdentity(owner="acme", name="demo"),
-        payload=ResolvedPayload(event=PayloadEvent(trigger="pull_request"), shell="restricted"),
-        github=GitHubClient(token=""),
-        github_installation_token="",
-        git_token="",
-        api_token="",
-        modes=compute_modes("claude"),
-        tool_state=init_tool_state(owner="acme", name="demo", dir=str(tmp_path)),
-        mcp_server_url="",
-        tmpdir=str(tmp_path),
-        analyzers_settings_enabled=True,
-        trust_tier="trusted",
-    )
+    ctx = make_tool_context(tmp_path, trust_tier="trusted", analyzers_settings_enabled=True)
     monkeypatch.setattr(
         pipeline,
         "detect_enabled",
@@ -194,6 +177,42 @@ async def test_tool_payload_reports_incomplete(
     assert payload["catalogScanStatus"] == "incomplete"
     rows = {row["id"]: row["status"] for row in payload["analyzers"]}
     assert rows["ruff"] == "tool-error"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "failed: https://user:supersecretpw@internal.example/path",
+        "GET https://token:ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@github.com/x failed",
+    ],
+    ids=["url-userinfo-password", "url-userinfo-token"],
+)
+def test_crash_reason_drops_url_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, message: str
+) -> None:
+    """A credential embedded in a URL never reaches the row, the log or the span."""
+    state = _run_or_fail(tmp_path=tmp_path, monkeypatch=monkeypatch, crash_message=message)
+
+    reason = next(row for row in state.analyzers if row.id == "ruff").reason or ""
+    assert "supersecretpw" not in reason
+    assert "ghp_" not in reason
+    assert "analyzer crashed" in reason
+
+
+def test_crash_reason_is_bounded_and_single_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The published reason is the exception's first line, capped at 200 characters."""
+    state = _run_or_fail(
+        tmp_path=tmp_path,
+        monkeypatch=monkeypatch,
+        crash_message="y" * 500 + "\nsecond line must not be published",
+    )
+
+    reason = next(row for row in state.analyzers if row.id == "ruff").reason or ""
+    assert "\n" not in reason
+    assert "second line" not in reason
+    assert len(reason) <= len("analyzer crashed: TypeError: ") + 200
 
 
 def test_crash_reason_is_redacted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
