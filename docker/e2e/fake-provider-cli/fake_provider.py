@@ -35,7 +35,7 @@ OUTPUT_SCHEMA = {
 
 
 def _mode() -> str:
-    """Read the provider mode from the sibling ``mode`` file (D1); default approve."""
+    """Read the provider mode from the sibling ``mode`` file; default approve."""
     path = Path(__file__).with_name("mode")
     if not path.is_file():
         return "approve"

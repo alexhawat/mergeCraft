@@ -488,7 +488,7 @@ async def test_gha_entrypoint_with_real_mcp_and_local_publication(
 @pytest.mark.hermetic_integration
 @pytest.mark.parametrize("mode", sorted(EXPECTED_FAILURE_MODES))
 async def test_gha_entrypoint_failure_modes(tmp_path: Path, mode: str) -> None:
-    expected_outcome, allowed_conclusions = EXPECTED_FAILURE_MODES[mode]
+    expected_outcome, _allowed_conclusions = EXPECTED_FAILURE_MODES[mode]
     shim = _shim_copy(tmp_path, mode)
     event, records, completed = await _run_gha_fixture(tmp_path, shim)
     assert completed.returncode == (0 if expected_outcome == "passed" else 30), (
@@ -500,31 +500,13 @@ async def test_gha_entrypoint_failure_modes(tmp_path: Path, mode: str) -> None:
     assert result["outcome"] == expected_outcome
     expected_error = None if expected_outcome == "passed" else f"mergecraft.{expected_outcome}"
     assert (result.get("error") or {}).get("code") == expected_error
-    head_sha = event["pull_request"]["head"]["sha"]
-    runs = [row.get("body") or {} for row in assertions._load_check_runs(records)]
-    approvals = [
-        body
-        for body in runs
-        if body.get("name") == "mergecraft-approval" and body.get("status") == "completed"
-    ]
-    assert approvals, "a completed mergecraft-approval check is required"
-    passing = [
-        body
-        for body in approvals
-        if body.get("head_sha") == head_sha
-        and body.get("conclusion") != "success"
-        and body.get("conclusion") in allowed_conclusions
-    ]
-    assert len(passing) == len(approvals)
-    publications = assertions._load_check_runs(records / "requests")
-    approve_reviews = [
-        row
-        for row in publications
-        if row.get("method") == "POST"
-        and row.get("path", "").endswith("/reviews")
-        and (row.get("body") or {}).get("event") == "APPROVE"
-    ]
-    assert approve_reviews == []
+    assertions.validate_failure_mode(
+        outputs,
+        assertions._load_check_runs(records),
+        assertions._load_check_runs(records / "requests"),
+        mode=mode,
+        expected_sha=event["pull_request"]["head"]["sha"],
+    )
 
 
 def test_failure_mode_cli_rejects_an_approve_review(tmp_path: Path) -> None:

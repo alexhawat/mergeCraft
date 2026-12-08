@@ -11,8 +11,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-# D3: mode -> (result.outcome, allowed mergecraft-approval conclusions). The values
-# were confirmed by W0.4 on the stacked base; no entry allows a successful approval.
+# Each failing-provider mode: the result.outcome it must report and the
+# mergecraft-approval conclusions it may publish. The values were observed on
+# the stacked base; no entry allows a successful approval.
 PROVIDER_MODE_EXPECTATIONS: dict[str, tuple[str, frozenset[str]]] = {
     "no-submission": ("inconclusive", frozenset({"neutral"})),
     "request-changes": ("passed", frozenset({"failure"})),
