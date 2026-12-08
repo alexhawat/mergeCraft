@@ -284,3 +284,23 @@ def test_publish_benchmark_refuses_a_synthetic_campaign(tmp_path: Path) -> None:
     results = _run_files(campaign)
     with pytest.raises(ValueError, match="synthetic"):
         build_publication(campaign.manifest_path, [results[0], results[1]])
+
+
+def test_a_summary_from_another_manifest_is_refused(tmp_path: Path) -> None:
+    campaign = _published(tmp_path)
+    summary = _summary(campaign)
+    summary["campaign_sha256"] = "e" * 64
+    _write_summary(campaign, summary)
+    result = _gate(campaign.root)
+    assert result.exit_code != 0
+    assert "sealed manifest" in (result.stdout + result.stderr)
+
+
+def test_a_summary_from_another_corpus_is_refused(tmp_path: Path) -> None:
+    campaign = _published(tmp_path)
+    summary = _summary(campaign)
+    summary["corpus_commit"] = "f" * 40
+    _write_summary(campaign, summary)
+    result = _gate(campaign.root)
+    assert result.exit_code != 0
+    assert "sealed manifest" in (result.stdout + result.stderr)
