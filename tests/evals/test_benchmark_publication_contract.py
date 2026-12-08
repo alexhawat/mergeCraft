@@ -54,6 +54,28 @@ def _aggregate() -> AggregateScoreReport:
     )
 
 
+def _provenance(number: int, case_class: str = "defective") -> dict[str, Any]:
+    """A valid permissive-licence provenance record for a test-only case."""
+    repo = f"example-org/example-{number:03d}"
+    base = hashlib.sha256(f"base-{number}".encode()).hexdigest()[:40]
+    head = hashlib.sha256(f"head-{number}".encode()).hexdigest()[:40]
+    fix = hashlib.sha256(f"fix-{number}".encode()).hexdigest()[:40]
+    return {
+        "source_repo": repo,
+        "pull_url": f"https://github.com/{repo}/pull/{number}",
+        "base_sha": base,
+        "head_sha": head,
+        "fix_commit_url": (
+            f"https://github.com/{repo}/commit/{fix}" if case_class == "defective" else None
+        ),
+        "licence_spdx": "MIT",
+        "licence_url": f"https://github.com/{repo}/blob/{head}/LICENSE",
+        "selected_by": f"sample:20260922:{number}",
+        "class": case_class,
+        "excluded_reason": None,
+    }
+
+
 def _write_prerequisites(root: Path, patch_hash: str, baseline_hash: str) -> tuple[str, str]:
     label_receipt = root / "receipts" / "labels.json"
     judge_receipt = root / "receipts" / "judge.json"
@@ -291,6 +313,7 @@ def _campaign(tmp_path: Path) -> tuple[Path, list[Path]]:
                 "baseline_sha256": baseline_hash,
                 "closed_world": False,
                 "label_status": "independently_adjudicated",
+                "provenance": _provenance(1),
             }
         ],
         "detection_label_receipt_path": "receipts/labels.json",
@@ -408,6 +431,7 @@ def test_manifest_rejects_same_provider_agent_seeded_and_nonfinite_budget() -> N
                 "baseline_sha256": "2" * 64,
                 "closed_world": False,
                 "label_status": "independently_adjudicated",
+                "provenance": _provenance(1),
             }
         ],
         "detection_label_receipt_path": "labels.json",

@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 from evals.repeated_detection import context_sha256, run_campaign, summarize_campaign
-from tests.evals.test_benchmark_publication_contract import _campaign
+from tests.evals.test_benchmark_publication_contract import _campaign, _provenance
 
 from mergecraft.evals.benchmark import run_structural_replay
 from mergecraft.evidence.packet import PACKET_SCHEMA_VERSION
@@ -68,6 +68,7 @@ def _protocol(tmp_path: Path) -> tuple[Path, list[str]]:
             "baseline_sha256": _sha(baseline),
             "closed_world": True,
             "label_status": "independently_adjudicated",
+            "provenance": _provenance(number, "clean" if number == 3 else "defective"),
         }
         cases[number - 1 : number] = [case]
         labels["case_hashes"][case_id] = {
