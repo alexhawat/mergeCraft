@@ -28,11 +28,12 @@ from typing import TYPE_CHECKING, Any
 
 from evals.campaign_cases import validate_case_list
 
-from mergecraft.evals.publication import (
-    BenchmarkCampaignManifest,
+from mergecraft.evals.campaign import BenchmarkCampaignManifest
+from mergecraft.evals.labelling import (
     DetectionLabelReceipt,
     LabelSet,
     compute_label_agreement,
+    load_label_receipt,
 )
 
 if TYPE_CHECKING:
@@ -183,6 +184,20 @@ def freeze_receipt(
     }
     DetectionLabelReceipt.model_validate(receipt)
     _write_json(output_path, receipt)
+    try:
+        load_label_receipt(
+            manifest.model_copy(
+                update={
+                    "detection_label_receipt_path": relative(output_path),
+                    "detection_label_receipt_sha256": _sha256(output_path),
+                }
+            ),
+            manifest_root=root,
+            slack=slack,
+        )
+    except ValueError:
+        output_path.unlink(missing_ok=True)
+        raise
     return receipt
 
 

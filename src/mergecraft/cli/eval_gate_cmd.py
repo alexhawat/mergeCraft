@@ -16,12 +16,12 @@ from mergecraft.evals import permanent_test_path
 from mergecraft.evals.adversarial_corpora import eval_adversarial_gate
 from mergecraft.evals.gate import (
     DEFAULT_GATE_TOLERANCE,
-    check_published_detection,
     eval_gate,
     format_delta_value,
     format_pr_gate_summary,
     load_result_set,
 )
+from mergecraft.evals.release import check_published_detection
 from mergecraft.evals.store import (
     CASE_FILE_SUFFIX,
     DEFAULT_BANK_DIR,
@@ -84,9 +84,18 @@ def register_gate_command(app: typer.Typer) -> None:
             None,
             "--require-published-detection",
             help=(
-                "Fail unless this campaign directory holds a publishable live "
-                "detection result (summary, manifest, two-rater receipt, three "
-                "complete runs per provider, release-bar counts, not synthetic)."
+                "Fail unless this campaign results directory holds a publishable "
+                "live detection result (summary, three complete runs per provider, "
+                "release-bar counts, not synthetic)."
+            ),
+        ),
+        published_manifest_root: Path | None = typer.Option(
+            None,
+            "--published-manifest-root",
+            help=(
+                "Directory holding the sealed campaign inputs (manifest, cases, "
+                "label sets, resolution) for --require-published-detection; "
+                "defaults to the results directory itself."
             ),
         ),
         json_output: bool = typer.Option(
@@ -137,8 +146,12 @@ def register_gate_command(app: typer.Typer) -> None:
         if (baseline is None) != (candidate is None):
             cli_bail("--baseline and --candidate must be given together")
 
+        if published_manifest_root is not None and require_published_detection is None:
+            cli_bail("--published-manifest-root requires --require-published-detection")
         if require_published_detection is not None:
-            published = check_published_detection(require_published_detection)
+            published = check_published_detection(
+                require_published_detection, manifest_root=published_manifest_root
+            )
             if not published.passed:
                 cli_bail(published.reason)
             if not wants_json_output(ctx, json_flag=json_output):

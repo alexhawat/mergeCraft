@@ -25,26 +25,12 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+from mergecraft.evals.release import CampaignSummary
+
 SYNTHETIC_BANNER = "SYNTHETIC — not a result"
 LOCATION_NOTE = "location-matched; no model judge"
-PROTOCOL_LINK = "../docs/eval-methodology.md#reproducible-live-campaign"
-
-_LANGUAGE_BY_SUFFIX = {
-    ".py": "Python",
-    ".js": "JavaScript",
-    ".ts": "TypeScript",
-    ".tsx": "TypeScript",
-    ".jsx": "JavaScript",
-    ".go": "Go",
-    ".rs": "Rust",
-    ".rb": "Ruby",
-    ".java": "Java",
-    ".kt": "Kotlin",
-    ".c": "C",
-    ".cc": "C++",
-    ".h": "C/C++ header",
-    ".md": "Markdown",
-}
+# The page lives at evals/results/campaigns/<id>/report.md.
+PROTOCOL_LINK = "../../../../docs/eval-methodology.md#reproducible-live-campaign"
 
 
 def _is_synthetic(summary: Mapping[str, Any], cases: Mapping[str, Any]) -> bool:
@@ -67,13 +53,16 @@ def _rate(value: Any) -> str:
 def _case_summary(cases: Mapping[str, Any]) -> str:
     """Count the frozen cases by class and licence."""
     all_cases = list(cases.get("cases", []))
-    included = [entry for entry in all_cases if entry["provenance"]["excluded_reason"] is None]
+    included = [entry for entry in all_cases if entry["provenance"].get("excluded_reason") is None]
     classes = Counter(entry["provenance"]["class"] for entry in included)
     licences = Counter(entry["provenance"]["licence_spdx"] for entry in included)
+    languages = Counter(entry["provenance"].get("language") or "not recorded" for entry in included)
     return "\n".join(
         [
             f"- Cases: {classes['defective']} defect-bearing, {classes['clean']} clean "
             f"({len(included)} included, {len(all_cases) - len(included)} excluded).",
+            "- Languages: "
+            + ", ".join(f"{name} ({count})" for name, count in sorted(languages.items())),
             "- Licences: "
             + ", ".join(f"{name} ({count})" for name, count in sorted(licences.items())),
         ]
@@ -119,18 +108,19 @@ def render_quality_report(summary: Mapping[str, Any], cases: Mapping[str, Any]) 
             "",
             "## Results per provider",
             "",
-            "| Provider / model | Cases | Failed attempts | Precision (95% CI) | "
+            "| Provider / model | Cases | Completed reviews | Failed attempts | Precision (95% CI) | "
             "Recall (95% CI) | F1 | Unsafe-approval rate (95% CI) | "
             "False-block rate (95% CI) | Clean-case false-positive rate | "
             "Between-run SD (precision / recall / unsafe / false-block) | "
             "Median latency | Cost |",
-            "|---|---:|---:|---|---|---:|---|---|---:|---|---:|",
+            "|---|---:|---:|---:|---|---|---:|---|---|---:|---|---:|",
         ]
     )
     for provider in summary.get("providers", []):
         counts = provider.get("counts") or {}
         lines.append(
-            f"| `{provider.get('model')}` | {provider.get('completed_reviews')} | "
+            f"| `{provider.get('model')}` | {summary.get('case_count')} | "
+            f"{provider.get('completed_reviews')} | "
             f"{counts.get('attempts', 0) - provider.get('completed_reviews', 0)} | "
             f"{_rate(provider.get('precision'))} {_interval(provider.get('precision_interval_95'))} | "
             f"{_rate(provider.get('recall'))} {_interval(provider.get('recall_interval_95'))} | "
@@ -194,7 +184,8 @@ def _main(argv: list[str] | None = None) -> int:
     try:
         summary = json.loads(args.summary.read_text(encoding="utf-8"))
         cases = json.loads(args.cases.read_text(encoding="utf-8"))
-    except OSError as exc:
+        CampaignSummary.model_validate(summary)
+    except (OSError, ValueError) as exc:
         sys.stderr.write(f"quality report refused: {exc}\n")
         return 1
     rendered = render_quality_report(summary, cases)

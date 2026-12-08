@@ -256,7 +256,7 @@ class DetectionExecutionReceipt(BaseModel):
     elapsed_seconds: float = Field(ge=0.0, allow_inf_nan=False)
     cost_known: bool
     cost_usd: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
-    # The terminal verdict the review submitted (result-set 1.6.0). ``none``
+    # The terminal verdict the review submitted. ``none``
     # when the run recorded no verdict; older receipts load as ``none``.
     verdict: Literal["approve", "request_changes", "comment", "none"] = "none"
 

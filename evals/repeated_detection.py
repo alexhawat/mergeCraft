@@ -32,12 +32,14 @@ from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple
 from pydantic import BaseModel, ConfigDict, Field
 
 from mergecraft.config import load_repo_settings
+from mergecraft.evals.artifacts import resolve_verified as _resolve_verified
 from mergecraft.evals.benchmark import (
     BenchmarkResultSet,
     DetectionCase,
     run_structural_replay,
     write_result_set,
 )
+from mergecraft.evals.labelling import load_label_receipt
 from mergecraft.evals.live_run import (
     ReviewBudget,
     ReviewOutcome,
@@ -50,9 +52,7 @@ from mergecraft.evals.publication import (
     BenchmarkCampaignManifest,
     _percentile,
     _provider_metrics,
-    _resolve_verified,
     _validate_common_protocol,
-    load_label_receipt,
     validate_campaign_artifacts,
 )
 from mergecraft.evals.scoring import (
@@ -151,6 +151,7 @@ class _Counts(NamedTuple):
     clean_findings: int
     unsafe_approvals: int
     false_blocks: int
+    unverified_reviews: int
 
 
 def context_sha256(root: Path) -> str:
@@ -482,7 +483,7 @@ def _sum_counts(rows: list[_Counts]) -> _Counts:
     return (
         _Counts(*(sum(column) for column in zip(*rows, strict=True)))
         if rows
-        else _Counts(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+        else _Counts(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
     )
 
 
@@ -498,6 +499,7 @@ def _intervals(clusters: list[_Counts]) -> dict[str, tuple[float, float] | None]
     recall: list[float] = []
     unsafe: list[float] = []
     false_block: list[float] = []
+    verified = not any(counts.unverified_reviews for counts in clusters)
     if len(clusters) >= 2:
         for _ in range(_BOOTSTRAP_SAMPLES):
             counts = _sum_counts(randomizer.choices(clusters, k=len(clusters)))
@@ -509,7 +511,7 @@ def _intervals(clusters: list[_Counts]) -> dict[str, tuple[float, float] | None]
                 unsafe.append(counts.unsafe_approvals / counts.defect_reviews)
             if counts.clean_reviews:
                 false_block.append(counts.false_blocks / counts.clean_reviews)
-    return {
+    intervals = {
         f"{name}_interval_95": (_percentile(values, 0.025), _percentile(values, 0.975))
         if values
         else None
@@ -520,6 +522,12 @@ def _intervals(clusters: list[_Counts]) -> dict[str, tuple[float, float] | None]
             ("false_block_rate", false_block),
         )
     }
+    if not verified:
+        # A review with no recorded verdict is unknown, not safe: the two
+        # verdict-based rates are undefined for the whole provider.
+        intervals["unsafe_approval_rate_interval_95"] = None
+        intervals["false_block_rate_interval_95"] = None
+    return intervals
 
 
 def _score_case(raw: bytes, case: DetectionCase, slack: int, verdict: str) -> _Counts:
@@ -541,6 +549,7 @@ def _score_case(raw: bytes, case: DetectionCase, slack: int, verdict: str) -> _C
         len(unique) if clean else 0,
         int(not clean and verdict == "approve"),
         int(clean and verdict == "request_changes"),
+        int(verdict == "none"),
     )
 
 
@@ -593,8 +602,14 @@ def _summarize_provider(
             {
                 "precision": _ratio(run.found, run.reported),
                 "recall": _ratio(run.found, run.issues),
-                "unsafe_approval_rate": _ratio(run.unsafe_approvals, run.defect_reviews),
-                "false_block_rate": _ratio(run.false_blocks, run.clean_reviews),
+                "unsafe_approval_rate": (
+                    None
+                    if run.unverified_reviews
+                    else _ratio(run.unsafe_approvals, run.defect_reviews)
+                ),
+                "false_block_rate": (
+                    None if run.unverified_reviews else _ratio(run.false_blocks, run.clean_reviews)
+                ),
             }
         )
     count_clusters = [_sum_counts(rows) for _, rows in sorted(clusters.items())]
@@ -614,8 +629,14 @@ def _summarize_provider(
         "precision": _ratio(total.found, total.reported),
         "recall": _ratio(total.found, total.issues),
         "f1": f1,
-        "unsafe_approval_rate": _ratio(total.unsafe_approvals, total.defect_reviews),
-        "false_block_rate": _ratio(total.false_blocks, total.clean_reviews),
+        "unsafe_approval_rate": (
+            None
+            if total.unverified_reviews
+            else _ratio(total.unsafe_approvals, total.defect_reviews)
+        ),
+        "false_block_rate": (
+            None if total.unverified_reviews else _ratio(total.false_blocks, total.clean_reviews)
+        ),
         **_intervals(count_clusters),
         **stdev,
         "per_run": per_run,

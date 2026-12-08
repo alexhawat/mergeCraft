@@ -55,15 +55,12 @@ structural-replay scope (not live detection) and names each
 
 from __future__ import annotations
 
-import hashlib
 import json
-from collections import Counter
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
 from mergecraft.evals.benchmark import BenchmarkResultSet
-from mergecraft.evals.publication import BenchmarkCampaignManifest, load_label_receipt
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -431,136 +428,11 @@ def format_pr_gate_summary(report: GateReport) -> str:
     return "\n".join(lines)
 
 
-class PublishedCampaignSummary(BaseModel):
-    """The subset of a campaign summary the release check reads."""
-
-    model_config = ConfigDict(extra="allow")
-
-    campaign_id: str
-    synthetic: bool = False
-    repetitions: int
-    input_result_sha256: dict[str, str]
-    providers: list[dict[str, Any]]
-    case_count: int
-
-
-class PublishedDetectionCheck(BaseModel):
-    """Why a published detection result may or may not gate a release."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    passed: bool
-    reason: str
-
-
-def _refused(reason: str) -> PublishedDetectionCheck:
-    return PublishedDetectionCheck(passed=False, reason=reason)
-
-
-def check_published_detection(
-    directory: Path,
-    *,
-    minimum_clean_cases: int = 30,
-    minimum_defective_cases: int = 30,
-) -> PublishedDetectionCheck:
-    """Verify that ``directory`` holds a publishable live detection result.
-
-    The check is additive to the structural gate: it reads the committed
-    summary, manifest, label receipt and run result sets, and refuses a
-    release when any input is missing, has drifted, is synthetic, has fewer
-    than three complete runs per provider, or falls below the release bar.
-
-    Args:
-        directory: Campaign directory holding ``summary.json``, ``manifest.json``
-            and ``runs/``.
-        minimum_clean_cases: Distinct clean cases the release bar requires.
-        minimum_defective_cases: Distinct defect-bearing cases it requires.
-
-    Returns:
-        PublishedDetectionCheck: ``passed`` with a short reason.
-    """
-    if not directory.is_dir():
-        return _refused(f"published detection directory does not exist: {directory}")
-    summary_path = directory / "summary.json"
-    if not summary_path.is_file():
-        return _refused("published detection summary is missing")
-    try:
-        summary = PublishedCampaignSummary.model_validate_json(summary_path.read_bytes())
-    except ValueError as exc:
-        return _refused(f"published detection summary is invalid: {exc}")
-    manifest_path = directory / "manifest.json"
-    if not manifest_path.is_file():
-        return _refused("published detection manifest is missing")
-    try:
-        manifest = BenchmarkCampaignManifest.model_validate_json(manifest_path.read_bytes())
-        load_label_receipt(manifest, manifest_root=directory)
-    except ValueError as exc:
-        return _refused(str(exc))
-    if summary.campaign_id != manifest.campaign_id:
-        return _refused("published detection summary and manifest name different campaigns")
-    if summary.case_count != manifest.expected_case_count:
-        return _refused("published detection summary case count does not match the manifest")
-    summary_models = {str(provider.get("model")) for provider in summary.providers}
-    if summary_models != set(manifest.models):
-        return _refused("published detection summary providers do not match the manifest")
-
-    runs: list[BenchmarkResultSet] = []
-    for name, expected in sorted(summary.input_result_sha256.items()):
-        path = directory / "runs" / name
-        if not path.is_file():
-            return _refused(f"published detection input is missing: {name}")
-        if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
-            return _refused(f"published detection input hash mismatch: {name}")
-        if name.endswith(".receipt.json"):
-            # A run receipt is hash-covered, not a result set.
-            continue
-        try:
-            result = BenchmarkResultSet.model_validate_json(path.read_bytes())
-        except ValueError as exc:
-            return _refused(f"published detection input is invalid: {name}: {exc}")
-        if result.detection is None:
-            return _refused(f"published detection run has no detection result: {name}")
-        if result.detection.cases_failed:
-            return _refused(f"published detection run is partial: {name}")
-        runs.append(result)
-
-    required_runs = max(3, summary.repetitions)
-    for model in manifest.models:
-        count = sum(1 for run in runs if run.detection is not None and run.detection.model == model)
-        if count < required_runs:
-            return _refused(
-                f"published detection needs three complete runs for {model}: {count} of "
-                f"{required_runs}"
-            )
-
-    classes = Counter(case.provenance.case_class for case in manifest.cases)
-    if classes["clean"] < minimum_clean_cases or classes["defective"] < minimum_defective_cases:
-        return _refused(
-            "below_release_bar: "
-            f"{classes['clean']} clean and {classes['defective']} defective cases; "
-            f"the release bar is {minimum_clean_cases} and {minimum_defective_cases}"
-        )
-
-    synthetic = (
-        summary.synthetic
-        or manifest.synthetic
-        or manifest.campaign_id.startswith("synthetic-")
-        or any(case.case_id.startswith("synthetic-") for case in manifest.cases)
-        or any(run.synthetic for run in runs)
-    )
-    if synthetic:
-        return _refused("synthetic campaign input cannot be published")
-    return PublishedDetectionCheck(passed=True, reason="published detection result validated")
-
-
 __all__ = [
     "DEFAULT_GATE_TOLERANCE",
     "Direction",
     "GateReport",
     "MetricDelta",
-    "PublishedCampaignSummary",
-    "PublishedDetectionCheck",
-    "check_published_detection",
     "eval_gate",
     "format_delta_value",
     "format_pr_gate_summary",
