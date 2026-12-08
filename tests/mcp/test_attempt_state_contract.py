@@ -19,7 +19,10 @@ suite still collects while it does not exist.
 from __future__ import annotations
 
 from dataclasses import fields
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 from mergecraft.mcp.tool_state import (
     AnalyzerRunState,
@@ -133,6 +136,8 @@ RETAINED_ATTEMPT_FIELDS = {
     "setup_script_skip_reason",
     "sha_pinned",
     "skip_unbound",
+    "static_checks",
+    "static_checks_ran",
     "summary_file_path",
     "summary_persist_attempted",
     "summary_seed",
@@ -219,7 +224,8 @@ def test_reset_restores_fresh_values() -> None:
     state.review_phase = "submit"
     state.judge_verdicts = [{"fingerprint": "fp-agent", "outcome": "keep"}]
     state.pending_review_publication = {"pull_number": 7, "body": "attempt one"}
-    state.static_checks = [{"name": "mypy", "status": "failed"}]
+    static_checks = [{"name": "mypy", "status": "failed"}]
+    state.static_checks = static_checks
     state.static_checks_ran = True
 
     analyzer_run = AnalyzerRunState(ran=True, findings=[{"fingerprint": "fp-analyzer"}])
@@ -245,6 +251,8 @@ def test_reset_restores_fresh_values() -> None:
     }
     assert mismatched == {}, "these fields kept the failed attempt's value"
 
+    assert state.static_checks is static_checks, "mechanical gate rows outlive the attempt"
+    assert state.static_checks_ran is True, "a completed gate run is run-level evidence"
     assert state.coverage is coverage, "checkout-established coverage is run-level"
     assert state.coverage.authoritative_diff == "diff --git a/x b/x"
     assert state.coverage.diff_truncated is True, (
@@ -261,3 +269,54 @@ def test_reset_restores_fresh_values() -> None:
     assert state.tool_calls == [call]
     assert state.review is receipt
     assert state.review_scope_tool_call_start == len(state.tool_calls)
+
+
+def test_a_failed_required_gate_survives_a_fallback_attempt(tmp_path: Path) -> None:
+    """A failed mechanical gate from a failed attempt still blocks the next approve.
+
+    The approve gate reads ``static_checks`` only, and an empty list passes.
+    Resetting the rows at the attempt boundary would let a fallback attempt
+    approve a review whose required check already failed, which is the direction
+    this project never relaxes.
+    """
+    from mergecraft.mcp.attempt_state import reset_attempt_review_state
+    from mergecraft.mcp.tool_state import init_tool_state
+    from mergecraft.mcp.verdict import (
+        REJECTION_APPROVE_FAILED_GATE,
+        build_validation_state,
+        validate_submission,
+    )
+
+    state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
+    state.static_checks = [{"name": "lint", "status": "failed"}]
+    state.static_checks_ran = True
+
+    reset_attempt_review_state(state)
+
+    result = validate_submission(
+        {"verdict": "approve", "summary": "no findings", "findings": []},
+        state=build_validation_state(static_checks=list(state.static_checks)),
+    )
+
+    assert not result.accepted
+    assert result.rejection_reason == REJECTION_APPROVE_FAILED_GATE
+
+
+def test_a_rerun_clears_the_retained_failure(tmp_path: Path) -> None:
+    """Guard: keeping the rows does not permanently block a later passing run."""
+    from mergecraft.mcp.attempt_state import reset_attempt_review_state
+    from mergecraft.mcp.tool_state import init_tool_state
+    from mergecraft.mcp.verdict import build_validation_state, validate_submission
+
+    state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
+    state.static_checks = [{"name": "lint", "status": "failed"}]
+    reset_attempt_review_state(state)
+    # ``_persist_static_checks`` replaces a same-name row with the rerun's outcome.
+    state.static_checks = [{"name": "lint", "status": "passed"}]
+
+    result = validate_submission(
+        {"verdict": "approve", "summary": "no findings", "findings": []},
+        state=build_validation_state(static_checks=list(state.static_checks)),
+    )
+
+    assert result.accepted, result.rejection_reason
