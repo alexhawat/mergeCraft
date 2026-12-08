@@ -10,6 +10,8 @@ value the overlay puts in a child is the active target variable.
 from __future__ import annotations
 
 import asyncio
+import shlex
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -211,6 +213,57 @@ def test_a_child_outside_the_dispatch_window_does_not_inherit_a_bound_name(
     assert child["PATH"] == "/usr/bin"
     assert raw_child["PATH"] == "/usr/bin"
     assert all(name in after for name in SOURCES), "the last scope to exit must re-admit the names"
+
+
+@pytest.mark.asyncio
+async def test_the_setup_script_phase_child_does_not_inherit_a_bound_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real trusted setup spawn drops a bound name inside the run-level scope.
+
+    The run enters ``bound_credential_env_scope`` once and the trusted setup
+    script is spawned by ``_run_setup_script_phase`` with
+    ``env=env_without_bound_credential_names()``. Driving the product spawn (not
+    the helper) pins that wiring: with the ``env=`` removed the child inherits
+    ``os.environ``, reads the value below, and this test fails.
+    """
+    from mergecraft.action.review_dispatch import _run_setup_script_phase
+    from mergecraft.main import RunContext
+    from mergecraft.mcp.tool_state import init_tool_state
+    from mergecraft.utils.secrets import bound_credential_env_scope
+
+    source = SOURCE_0
+    seen = tmp_path / "setup-child-env.txt"
+    monkeypatch.setenv(source, VALUE_0)
+    script = f"printf '%s' \"${{{source}:-<absent>}}\" > {shlex.quote(str(seen))}"
+    settings = RepoSettings.model_validate(
+        {
+            "models": [A],
+            "setup_script": script,
+            "agents": {
+                "reviewer": {
+                    "role": "reviewer",
+                    "modelChain": [A],
+                    "credentialEnv": [source],
+                }
+            },
+        }
+    )
+    tool_state = init_tool_state(owner="local", name="demo", dir=str(tmp_path))
+    ctx = RunContext(
+        settings=settings,
+        tool_state=tool_state,
+        trust_tier="trusted",
+        timeout_ms=None,
+    )
+
+    with bound_credential_env_scope((source,)):
+        await _run_setup_script_phase(ctx)
+
+    assert seen.is_file(), "the trusted setup script did not run"
+    assert seen.read_text(encoding="utf-8") == "<absent>", (
+        "the setup child inherited a bound credential name"
+    )
 
 
 def test_the_target_variable_carries_the_slot_value_and_nothing_else(

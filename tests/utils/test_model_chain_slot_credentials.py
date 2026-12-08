@@ -308,6 +308,42 @@ async def test_allow_fallback_false_still_refuses_to_advance(
 
 
 @pytest.mark.asyncio
+async def test_allow_fallback_false_refuses_to_skip_an_unset_position(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unavailable position does not license a fallback the operator forbade.
+
+    ``allowFallback: false`` pins the chain to its first position: the skip path
+    for an unset bound variable raises ``ModelFallbackPolicyError`` before the
+    later, keyed position can run, exactly like the unbound retryable path.
+    """
+    from mergecraft.agents.resolution.chain import run_with_model_chain
+    from mergecraft.agents.resolution.credentials import SlotBinding
+
+    unset_source = "REVIEW_KEY_UNSET"
+    set_source = "REVIEW_KEY_SET"
+    monkeypatch.delenv(unset_source, raising=False)
+    monkeypatch.setenv(set_source, "slot-key-1-DO-NOT-LEAK")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "ambient-anthropic-key")
+    settings = _settings(allowFallback=False)
+    slots = [
+        SlotBinding(slug=A, source=unset_source),
+        SlotBinding(slug=A, source=set_source),
+    ]
+    attempts: list[str] = []
+
+    async def run_once(slug: str) -> AgentResult:
+        attempts.append(slug)
+        return AgentResult(success=True, terminal_submission_received=True)
+
+    with pytest.raises(ModelFallbackPolicyError) as excinfo:
+        await run_with_model_chain(settings=settings, run_once=run_once, slots=slots)
+
+    assert attempts == [], "the later position must not run when fallback is forbidden"
+    assert "allow_fallback is false" in str(excinfo.value)
+
+
+@pytest.mark.asyncio
 async def test_a_model_head_does_not_reorder_a_bound_chain(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
