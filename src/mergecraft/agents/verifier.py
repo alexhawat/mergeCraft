@@ -38,13 +38,15 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import TYPE_CHECKING, Final, Literal, cast
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Final, Literal, cast
 
 from loguru import logger
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from mergecraft.analyzers.scope import withdrawn_fingerprints
 from mergecraft.mcp.shared import VERIFIER_ALLOWED_TOOL_CLASSES
+from mergecraft.models import MODEL_ALIASES, resolve_display_alias
 from mergecraft.policy.schema import SeverityLiteral
 from mergecraft.review_taxonomy import (
     FINDING_SEVERITIES,
@@ -54,7 +56,6 @@ from mergecraft.types import VERIFIER_AGENT_NAME
 from mergecraft.utils.path_confinement import resolve_confined_path
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
     from pathlib import Path
 
     from mergecraft.analyzers.finding import Finding
@@ -62,6 +63,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "HIGH_STAKES_LANES",
+    "JUDGE_MODEL_ENV_VAR",
     "VERIFIER_AGENT_NAME",
     "VERIFIER_JUDGE_POLICY_ID",
     "VERIFIER_JUDGE_VERSION",
@@ -75,12 +77,15 @@ __all__ = [
     "VerdictOutcome",
     "VerificationDispatch",
     "VerificationPlan",
+    "configured_judge_model",
     "judge_pin",
     "log_judge_verdict",
+    "model_reference_valid",
     "pinned_judge_model",
     "plan_agent_verifications",
     "record_verifier_verdict",
     "record_withdrawn_finding",
+    "render_judge_verdicts_section",
     "should_verify",
     "verifier_denied_tool_names",
     "verifier_policy_parameters",
@@ -134,10 +139,20 @@ def claude_catalog_subagent_model() -> str:
     return resolved.split("/", 1)[-1]
 
 
+#
+# The map is keyed by *harness* id (``claude`` / ``codex`` / ``opencode`` / …),
+# so a rung whose harness has no entry records ``model_pinned=False``. An
+# operator pin — ``review.judgeModel`` in config or ``MERGECRAFT_JUDGE_MODEL``
+# in the environment — wins over this map (see ``judge_pin``), which is how a
+# multi-rung self-review workflow records the true judge per rung instead of a
+# static table that cannot name every provider's model.
 PINNED_JUDGE_MODELS: Final[dict[str, str]] = {
     "claude": claude_catalog_subagent_model(),
     "jev": "jev-1.13.0",
 }
+
+#: Environment variable that pins the judge model for one run (per-rung in CI).
+JUDGE_MODEL_ENV_VAR: Final[str] = "MERGECRAFT_JUDGE_MODEL"
 
 # Lanes where one LLM judge is not enough to retire a finding (D14). A ``drop``
 # here is recorded and escalated, never written to the withdrawn section — the
@@ -524,14 +539,50 @@ def pinned_judge_model(provider: str, *, resolved_model: str | None = None) -> s
     return PINNED_JUDGE_MODELS.get(provider)
 
 
-def judge_pin(*, provider: str, resolved_model: str | None = None) -> JudgePin:
+def model_reference_valid(ref: str) -> bool:
+    """Return whether an agent binding may reference this model."""
+    if resolve_display_alias(ref) is not None:
+        return True
+    pinned = pinned_judge_model("claude")
+    if pinned is not None and ref == pinned:
+        return True
+    return any(alias.resolve == ref for alias in MODEL_ALIASES)
+
+
+def configured_judge_model(*, config_model: str | None = None) -> str | None:
+    """Resolve the operator-pinned judge model, environment over config.
+
+    ``MERGECRAFT_JUDGE_MODEL`` wins so a multi-rung CI workflow can pin the
+    judge per rung without editing the committed config; ``review.judgeModel``
+    is the durable per-repo form. Blank values are absent. An unknown model
+    leaves dispatch and verdict recording to use their normal defaults.
+    """
+    import os
+
+    model = os.environ.get(JUDGE_MODEL_ENV_VAR, "").strip() or (config_model or "").strip()
+    if not model:
+        return None
+    if model_reference_valid(model):
+        return model
+    logger.warning("Ignoring unknown judge model override {!r}", model)
+    return None
+
+
+def judge_pin(
+    *,
+    provider: str,
+    resolved_model: str | None = None,
+    configured_model: str | None = None,
+) -> JudgePin:
     """Resolve the judge identity to record with a verdict (#45).
 
-    A provider without a pin still yields a complete pin record — with
+    Precedence: operator pin (``configured_model`` — env/config, already
+    resolved) over the harness map over the run's own model. A provider
+    without a pin still yields a complete pin record — with
     ``model_pinned=False`` and the run's own model — because an unpinned judge
     is a fact worth logging, not a reason to log nothing.
     """
-    pinned = pinned_judge_model(provider, resolved_model=resolved_model)
+    pinned = configured_model or pinned_judge_model(provider, resolved_model=resolved_model)
     return JudgePin(
         provider=provider,
         model=pinned or (resolved_model or "unknown"),
@@ -651,3 +702,75 @@ def record_verifier_verdict(
         escalated_to_human=False,
         reason=verdict.reason,
     )
+
+
+# ── verdict rendering (advisory) ─────────────────────────────────────────────
+
+_JUDGE_ADVISORY_NOTE = (
+    "Advisory only. The LLM judge is a *secondary* signal (D14): it ran after "
+    "the deterministic checks listed in each row, and on a high-stakes lane a "
+    "single judge cannot retire a finding — such `drop` verdicts are escalated "
+    "to a human instead. A verdict here never changes the merge gate by itself."
+)
+
+_MAX_REASON_DISPLAY: Final[int] = 240
+
+
+def _judge_verdict_cell(value: object) -> str:
+    text = str(value if value is not None else "")
+    return text.replace("|", "\\|").replace("\n", " ").strip()
+
+
+def _judge_verdict_row(row: Mapping[str, Any]) -> str:
+    fingerprint = _judge_verdict_cell(row.get("fingerprint"))[:12] or "—"
+    verdict = _judge_verdict_cell(row.get("verdict")) or "—"
+    new_severity = _judge_verdict_cell(row.get("new_severity"))
+    if verdict == "downgrade" and new_severity:
+        verdict = f"downgrade → {new_severity}"
+    pin = row.get("pin")
+    pin_map: Mapping[str, Any] = pin if isinstance(pin, Mapping) else {}
+    model = _judge_verdict_cell(pin_map.get("model")) or "unknown"
+    provider = _judge_verdict_cell(pin_map.get("provider")) or "unknown"
+    pinned = "yes" if pin_map.get("model_pinned") else "no"
+    judge = f"{provider}/{model}" if provider != model else model
+    checks = row.get("deterministic_checks")
+    check_count = len(checks) if isinstance(checks, Sequence) and not isinstance(checks, str) else 0
+    publishable = "yes" if row.get("publishable", True) else "no"
+    if row.get("escalated_to_human"):
+        publishable = "escalated"
+    reason = _judge_verdict_cell(row.get("reason"))[:_MAX_REASON_DISPLAY] or "—"
+    return (
+        f"| `{fingerprint}` | {verdict} | {judge} | {pinned} | {check_count} "
+        f"| {publishable} | {reason} |"
+    )
+
+
+def render_judge_verdicts_section(verdicts: Sequence[Mapping[str, Any]]) -> str | None:
+    """Render the recorded LLM-judge verdicts as an advisory Markdown section.
+
+    Pure leaf: no I/O, no settings resolution. Returns ``None`` when the run
+    recorded no verdicts, so the review body stays byte-identical to a run
+    where the judge never fired. Every rendered section states that the judge
+    is a secondary signal — a confident ``confirm`` must never read as a gate.
+    """
+    rows = [row for row in verdicts if isinstance(row, Mapping)]
+    if not rows:
+        return None
+    counts: dict[str, int] = {}
+    for row in rows:
+        name = _judge_verdict_cell(row.get("verdict")) or "unknown"
+        counts[name] = counts.get(name, 0) + 1
+    tally = ", ".join(f"{name} x{count}" for name, count in sorted(counts.items()))
+    lines = [
+        "<details>",
+        f"<summary>LLM judge verdicts — {len(rows)} recorded ({tally}) (advisory)</summary>",
+        "",
+        "| Finding | Verdict | Judge | Pinned | Deterministic checks | Publishable | Reason |",
+        "|---------|---------|-------|--------|---------------------:|-------------|--------|",
+        *(_judge_verdict_row(row) for row in rows),
+        "",
+        _JUDGE_ADVISORY_NOTE,
+        "",
+        "</details>",
+    ]
+    return "\n".join(lines)

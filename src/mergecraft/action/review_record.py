@@ -76,6 +76,32 @@ def _record_attempt_marker(ctx: ToolContext) -> str:
     return f"<!-- mergecraft-record-attempt: {ctx.run_id or 'local'}:{attempt} -->"
 
 
+async def _jev_advisory_section(resolved_ctx: ToolContext) -> str | None:
+    """Render the shadow-Jev advisory for the record, or ``None`` (#786 follow-up).
+
+    Advisory and fail-safe: no settings snapshot, Jev disabled, or any
+    Jev-side failure means no section — the advisory must never break
+    publication (D6).
+    """
+    snapshot = resolved_ctx.repo_settings_snapshot
+    if snapshot is None:
+        return None
+    tool_state = resolved_ctx.tool_state
+    submission = tool_state.terminal_submission
+    review_body = tool_state.output or (submission.summary if submission is not None else "") or ""
+    try:
+        from mergecraft.jev.gha_advisory import build_jev_advisory_section
+
+        return await build_jev_advisory_section(
+            settings=snapshot.settings,
+            tool_context=resolved_ctx,
+            review_body=review_body,
+        )
+    except Exception as exc:
+        logger.warning("jev advisory skipped type={} — {}", type(exc).__name__, exc)
+        return None
+
+
 async def publish_deterministic_record(
     *,
     pull_number: int,
@@ -148,6 +174,7 @@ async def publish_deterministic_record(
         run_outcome=run_outcome,
         verdict_diagnostic=verdict_diagnostic,
         approval_withheld_reason=approval_withheld_reason,
+        jev_advisory=await _jev_advisory_section(resolved_ctx),
     )
     if tool_state.review_publication_sticky_only or should_publish_sticky_only(packet):
         # #1078 — this rung is non-terminal (a fallback rung will replace a
@@ -272,6 +299,7 @@ async def _render_run_record(
     run_outcome: RunOutcome | None,
     verdict_diagnostic: Any | None,
     approval_withheld_reason: str | None,
+    jev_advisory: str | None = None,
 ) -> str:
     from mergecraft.findings.ledger import (
         hydrate_finding_ledger_from_progress_comment,
@@ -313,6 +341,8 @@ async def _render_run_record(
         inline_comments_demoted=tool_state.review_inline_comments_demoted,
         comment_fallback_applied=tool_state.review_comment_fallback_applied,
         review_body_truncated=tool_state.review_body_truncated,
+        judge_verdicts=list(tool_state.judge_verdicts),
+        jev_advisory=jev_advisory,
     )
     publication_lines = _publication_record_lines(tool_state)
     if approval_withheld_reason:

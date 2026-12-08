@@ -50,7 +50,7 @@ jobs:
       - name: Prepare release (Craft)
         id: craft
         # Pin: getsentry/craft@v2 → 2.30.1; dependabot owns bumps.
-        uses: getsentry/craft@b2a6fa4904f37b46f34b82330e0f3bf02a40f681 # v3.13.0
+        uses: getsentry/craft@e5409592f80c355d192d13124cf2f4359d8fe27f # v3.15.0
         with:
           version: ${{ inputs.version }}
           force: ${{ inputs.force && 'true' || 'false' }}
@@ -308,7 +308,7 @@ jobs:
           uv run python scripts/release_publish.py verify-dist --dist dist --version "$RELEASE_VERSION"
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Prepare the release Action tag
         env:
           GH_TOKEN: ${{ github.token }}
