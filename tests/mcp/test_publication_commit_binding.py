@@ -79,7 +79,6 @@ def _review_outcome(ctx: ToolContext) -> RunOutcome:
     return review_outcome(ctx)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.asyncio
 async def test_review_is_not_published_without_a_bound_commit(tmp_path: Path) -> None:
     """No reviewed commit bound: no POST, the refusal is recorded, run inconclusive."""
@@ -96,7 +95,6 @@ async def test_review_is_not_published_without_a_bound_commit(tmp_path: Path) ->
     assert _review_outcome(ctx) is RunOutcome.inconclusive
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.asyncio
 async def test_establish_review_scope_binds_the_validated_head(tmp_path: Path) -> None:
     """The scope tool binds the lower-case API head; publishing posts it as commit_id."""
@@ -115,7 +113,6 @@ async def test_establish_review_scope_binds_the_validated_head(tmp_path: Path) -
     assert [payload["commit_id"] for payload in _client(ctx).review_payloads] == [HEAD_SHA]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.asyncio
 async def test_second_publish_on_same_commit_posts_nothing(tmp_path: Path) -> None:
     """Two publications after the scope tool: one POST, the second says ``skipped``."""

@@ -74,7 +74,6 @@ def _dismissal_payload(github: RecordingReviewGitHub) -> dict[str, Any]:
     return payload
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.asyncio
 async def test_timeout_after_approve_dismisses_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -91,7 +90,6 @@ async def test_timeout_after_approve_dismisses_it(
     assert _dismissal_payload(github)["event"] == "DISMISS"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.asyncio
 async def test_exception_after_approve_dismisses_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -134,7 +132,6 @@ async def test_failure_without_approve_dismisses_nothing(
     assert github.dismissals == []
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.asyncio
 async def test_dismissal_error_is_logged_not_raised(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
