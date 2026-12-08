@@ -79,9 +79,11 @@ def test_a_duplicate_pull_request_is_refused(tmp_path: Path) -> None:
     from evals.campaign_cases import validate_case_list
 
     document = _document(tmp_path)
-    _entry(document, "synthetic-case-005")["provenance"]["pull_url"] = _entry(
-        document, "synthetic-case-006"
-    )["provenance"]["pull_url"]
+    donor = _entry(document, "synthetic-case-006")["provenance"]
+    duplicate = _entry(document, "synthetic-case-005")["provenance"]
+    duplicate["source_repo"] = donor["source_repo"]
+    duplicate["pull_url"] = donor["pull_url"]
+    duplicate["licence_url"] = donor["licence_url"]
     with pytest.raises(ValueError, match="duplicate"):
         validate_case_list(document)
 
@@ -94,7 +96,7 @@ def test_an_excluded_case_present_in_the_manifest_is_refused(tmp_path: Path) -> 
     with pytest.raises(ValueError, match="excluded"):
         validate_case_list(
             document,
-            manifest_case_ids=_included_ids(document) | {"synthetic-case-009"},
+            manifest_case_ids=_included_ids(document) | {"synthetic-case-900"},
         )
 
 
@@ -119,5 +121,9 @@ def test_one_repository_may_not_supply_more_than_a_quarter_of_a_class(
     second = _entry(document, "synthetic-case-002")["provenance"]
     second["source_repo"] = first["source_repo"]
     second["pull_url"] = first["pull_url"].replace("/pull/1", "/pull/2")
+    second["licence_url"] = first["licence_url"]
+    second["fix_commit_url"] = first["fix_commit_url"].replace(
+        first["head_sha"], second["head_sha"]
+    )
     with pytest.raises(ValueError, match="repository"):
         validate_case_list(document)

@@ -77,7 +77,7 @@ def case_specs(clean: int, defective: int) -> tuple[CaseSpec, ...]:
             CaseSpec(
                 case_id=f"synthetic-case-{index:03d}",
                 case_class="defective",
-                repo=f"example-{index:03d}",
+                repo=f"example-org/example-{index:03d}",
                 path=_module(index),
                 line=10 + index,
             )
@@ -88,7 +88,7 @@ def case_specs(clean: int, defective: int) -> tuple[CaseSpec, ...]:
             CaseSpec(
                 case_id=f"synthetic-case-{index:03d}",
                 case_class="clean",
-                repo=f"voorbeeld-{index:03d}",
+                repo=f"voorbeeld-org/voorbeeld-{index:03d}",
                 path=_module(index),
                 line=1 + index,
             )
@@ -135,7 +135,7 @@ def _sha256(path: Path) -> str:
 
 
 def _commit(seed: str) -> str:
-    return hashlib.sha256(seed.encode("utf-8")).hexdigest()
+    return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:40]
 
 
 def case_locations(spec: CaseSpec) -> list[str]:
@@ -274,7 +274,7 @@ def build(root: Path, *, clean: int = 4, defective: int = 4) -> SyntheticCampaig
             }
         )
 
-    excluded = CaseSpec(EXCLUDED_CASE_ID, "clean", "voorbeeld-docs", "docs/readme.md", 1)
+    excluded = CaseSpec(EXCLUDED_CASE_ID, "clean", "voorbeeld-org/docs", "docs/readme.md", 1)
     case_list = {
         "schema_version": "1.0.0",
         "synthetic": True,
