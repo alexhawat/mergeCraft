@@ -33,8 +33,8 @@ DIFF = (
 _ADDED_START = 2
 _ADDED_END = 3
 
-# One deletion-only hunk (no added line) and one added hunk, so a read can cover
-# the deletion only through its own file.
+# One deletion-only hunk (no added line) and one added hunk. A deletion's removed
+# lines are visible only in the diff, so only a diff read can cover it.
 DELETION_DIFF = (
     "diff --git a/src/dead.py b/src/dead.py\n"
     "--- a/src/dead.py\n"
@@ -56,12 +56,13 @@ def _call(
     *,
     command: str | None = None,
     paths: list[str] | None = None,
+    tool: str | None = None,
     diff_read_path: str | None = None,
     diff_read: tuple[int, int] | None = None,
 ) -> ToolCallRecord:
     return ToolCallRecord(
         sequence=sequence,
-        tool="shell" if command is not None else "read_file",
+        tool=tool or ("shell" if command is not None else "read_file"),
         signature=f"s{sequence}",
         intent="read",
         ok=True,
@@ -181,6 +182,48 @@ def test_a_numbered_whole_file_read_is_recorded_and_covers(tmp_path: Path) -> No
     assert section.complete is True
 
 
+def test_a_git_show_of_the_file_covers_it(tmp_path: Path) -> None:
+    """``git show HEAD:<path>`` prints the whole file, the reviewer's real read tool."""
+    from mergecraft.evidence.trajectory import record_tool_call
+
+    diff_path = tmp_path / "pr-1.diff"
+    diff_path.write_text(DIFF, encoding="utf-8")
+    state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
+    primary_repo_state(state).diff_path = str(diff_path)
+    state.coverage.authoritative_diff = DIFF
+    record_tool_call(
+        state,
+        tool="git",
+        arguments={"command": "show", "args": ["HEAD:src/auth.py"]},
+        ok=True,
+    )
+
+    section = coverage_section_for_state(state)
+    assert section is not None
+    assert section.complete is True
+
+
+def test_a_git_diff_of_the_file_does_not_cover_it(tmp_path: Path) -> None:
+    """``git diff`` prints a subset, so it never credits the whole file."""
+    from mergecraft.evidence.trajectory import record_tool_call
+
+    diff_path = tmp_path / "pr-1.diff"
+    diff_path.write_text(DIFF, encoding="utf-8")
+    state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
+    primary_repo_state(state).diff_path = str(diff_path)
+    state.coverage.authoritative_diff = DIFF
+    record_tool_call(
+        state,
+        tool="git",
+        arguments={"command": "diff", "args": ["HEAD~1", "--", "src/auth.py"]},
+        ok=True,
+    )
+
+    section = coverage_section_for_state(state)
+    assert section is not None
+    assert section.complete is False
+
+
 def test_a_whole_diff_read_still_covers(tmp_path: Path) -> None:
     diff_path = tmp_path / "pr-1.diff"
     diff_path.write_text(DIFF, encoding="utf-8")
@@ -246,3 +289,20 @@ def test_a_deletion_hunk_is_not_covered_by_reading_something_else(tmp_path: Path
 
     assert section.complete is False
     assert [(row.path, row.cause) for row in section.uncovered] == [("src/dead.py", "not_observed")]
+
+
+def test_an_uncovered_deletion_hunk_is_nudged(tmp_path: Path) -> None:
+    """The nudge and the gate must agree, or a refused run cannot be cleared."""
+    from mergecraft.evidence.diff_coverage import compute_diff_coverage, coverage_nudge
+
+    diff_path = _diff_file(tmp_path, DELETION_DIFF)
+    breakdown = compute_diff_coverage(
+        DELETION_DIFF,
+        [_call(1, tool="shell", command="cat src/dead.py", paths=["src/dead.py"])],
+        diff_path=str(diff_path),
+    )
+
+    assert breakdown.observed is True
+    nudge = coverage_nudge(breakdown, diff_path=str(diff_path))
+    assert nudge is not None
+    assert "src/dead.py" in nudge
