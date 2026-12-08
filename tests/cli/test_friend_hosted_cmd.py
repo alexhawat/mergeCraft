@@ -21,8 +21,6 @@ from mergecraft.cli.app import app
 ENV = {"COLUMNS": "200", "NO_COLOR": "1", "TERM": "dumb"}
 FRAME = "http://localhost:8787"
 
-pytestmark = pytest.mark.xfail(reason="green after W2", strict=True)
-
 
 @pytest.fixture
 def socket_dir() -> Any:

@@ -87,9 +87,12 @@ def test_a_non_editable_or_unknown_stage_is_404(
 def test_there_is_no_get_form_of_the_schema_route(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
+    posted = hosted_client.post(
+        "/api/hosted/stages/schema", json={"id": "trust"}, headers=hosted_auth
+    )
+    assert posted.status_code == 200
     response = hosted_client.get("/api/hosted/stages/trust/schema", headers=hosted_auth)
     assert response.status_code in {404, 405}
-    assert response.status_code != 200
 
 
 def test_render_matches_the_loopback_render(

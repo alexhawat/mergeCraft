@@ -7,11 +7,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import pytest
-
 from mergecraft.friend.guard import MAX_BODY_BYTES
-
-pytestmark = pytest.mark.xfail(reason="green after W2", strict=True)
 
 
 def test_head_on_a_static_path_needs_no_token(hosted_client: Any) -> None:

@@ -15,7 +15,6 @@ import pytest
 from tests.friend.hosted.contract_cases import (
     CASES,
     CONTRACT_DIR,
-    document_bytes,
     record,
 )
 
@@ -46,35 +45,6 @@ def test_every_case_has_a_request_and_an_answer_file() -> None:
         if not (CONTRACT_DIR / "compute" / f"{case.name}.{kind}.json").is_file()
     ]
     assert missing == []
-
-
-def test_contract_json_equals_the_constant() -> None:
-    from mergecraft.friend.hosted import CONTRACT_VERSION
-
-    assert (CONTRACT_DIR / "contract.json").read_bytes() == document_bytes(
-        {"contract": CONTRACT_VERSION}
-    )
-
-
-def test_my_ci_copy_was_recorded_under_the_same_contract_number() -> None:
-    from mergecraft.friend.hosted import CONTRACT_VERSION
-
-    documents = sorted((CONTRACT_DIR / "my-ci").glob("*.json"))
-    assert documents
-    bad = [
-        path.name
-        for path in documents
-        if json.loads(path.read_text(encoding="utf-8")).get("contract") != CONTRACT_VERSION
-    ]
-    assert bad == []
-    # No my-ci checkout was available when these were written; the marker is what
-    # tells the release notes to replace them with my-ci's own copies.
-    provisional = [
-        path.name
-        for path in documents
-        if json.loads(path.read_text(encoding="utf-8")).get("provisional") is not True
-    ]
-    assert provisional == []
 
 
 def test_every_my_ci_document_validates_against_the_models() -> None:

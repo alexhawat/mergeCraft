@@ -19,10 +19,7 @@ import pytest
 
 from tests.friend.hosted.conftest import FRAME_ANCESTOR
 
-pytestmark = [
-    pytest.mark.xfail(reason="green after W2", strict=True),
-    pytest.mark.timeout(30),
-]
+pytestmark = pytest.mark.timeout(30)
 
 TOKEN_NAME = "token"
 SOCKET_NAME = "friend.sock"

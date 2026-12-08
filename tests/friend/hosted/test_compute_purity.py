@@ -115,11 +115,14 @@ def test_every_compute_case_leaves_no_file_and_starts_nothing(
 def test_two_identical_requests_in_either_order_give_identical_bytes(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
-    cases = [case for case in CASES if case.name in {"check-valid", "edit-agent-set"}]
+    # ``stage-schema-my-ci`` only exists once the stage routes do, so this case
+    # list keeps the test red until the whole compute surface is present.
+    cases = [case for case in CASES if case.name in {"check-valid", "stage-schema-my-ci"}]
     first = [
         (response.status_code, response.content)
         for response in (_send(hosted_client, case) for case in cases)
     ]
+    assert [status for status, _body in first] == [200, 200]
     second = [
         (response.status_code, response.content)
         for response in (_send(hosted_client, case) for case in reversed(cases))
