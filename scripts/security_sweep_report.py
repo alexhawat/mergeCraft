@@ -2,11 +2,12 @@
 """Turn the scheduled security sweep's raw reports into one tracking-issue body.
 
 ``.github/workflows/security-sweep.yml`` runs ``make lockcheck``, ``make security``
-(bandit + pip-audit against OSV) and a Trivy scan of the promoted images, then
-calls this script with each tool's output. The script:
+(bandit + pip-audit against OSV), ``npm audit`` over the agent-CLI lockfile and a
+Trivy scan of the promoted images, then calls this script with each tool's output.
+The script:
 
-- parses pip-audit JSON, Trivy JSON and bandit JSON into findings, each with the
-  package, installed version, fixed version and advisory ID;
+- parses pip-audit JSON, npm audit JSON, Trivy JSON and bandit JSON into findings,
+  each with the package, installed version and fixed version, and the advisory ID;
 - fingerprints the run by the sorted set of advisory IDs (``sha256``), so a later
   run with the same findings is recognisable as the same issue;
 - renders the issue body, which starts with ``<!-- security-sweep:<fingerprint> -->``;
@@ -110,6 +111,56 @@ def parse_pip_audit(document: Any) -> list[Advisory]:
     return found
 
 
+_NPM_BLOCKING = frozenset({"high", "critical"})
+_NPM_NO_FIX = "upgrade the parent package"
+
+
+def _npm_advisory_ids(vulnerability: dict[str, Any]) -> list[str]:
+    ids: list[str] = []
+    for via in vulnerability.get("via") or []:
+        if not isinstance(via, dict):
+            continue
+        url = str(via.get("url", ""))
+        if "/advisories/" in url:
+            ids.append(url.rsplit("/", 1)[-1])
+        elif via.get("source"):
+            ids.append(f"npm:{via['source']}")
+    return ids
+
+
+def parse_npm_audit(document: Any) -> list[Advisory]:
+    """Return one advisory per high/critical package in ``npm audit --json``.
+
+    The gate policy is the same as ``ci_npm_audit_gate.py`` (high and critical
+    block); low and moderate entries are noise on a tracking issue.
+    """
+    if not isinstance(document, dict) or not isinstance(document.get("vulnerabilities"), dict):
+        raise ReportError("npm audit: expected an object with a 'vulnerabilities' mapping")
+    found: list[Advisory] = []
+    for name, vulnerability in sorted(document["vulnerabilities"].items()):
+        if not isinstance(vulnerability, dict):
+            continue
+        severity = str(vulnerability.get("severity", ""))
+        if severity not in _NPM_BLOCKING:
+            continue
+        fix = vulnerability.get("fixAvailable")
+        if isinstance(fix, dict):
+            fixed = str(fix.get("version") or _NPM_NO_FIX)
+        else:
+            fixed = _NPM_NO_FIX if not fix else "next release"
+        ids = _npm_advisory_ids(vulnerability)
+        found.append(
+            Advisory(
+                source="npm",
+                package=str(name),
+                installed=str(vulnerability.get("range", "?")),
+                fixed=fixed,
+                advisory_id=", ".join(ids) or f"npm:{name}",
+            )
+        )
+    return found
+
+
 def parse_trivy(document: Any, image: str) -> list[Advisory]:
     """Return one advisory per vulnerability in a Trivy ``--format json`` image report."""
     if not isinstance(document, dict):
@@ -182,6 +233,7 @@ def collect(
     *,
     pip_audit: Path,
     bandit: Path,
+    npm_audit: Path | None,
     lockcheck: str,
     images: list[tuple[str, Path]],
 ) -> tuple[SweepResult, dict[str, str]]:
@@ -207,6 +259,12 @@ def collect(
         problems.append(str(exc))
     try:
         failures.extend(parse_bandit(_load_json(bandit, "bandit")))
+    except ReportError as exc:
+        problems.append(str(exc))
+    try:
+        if npm_audit is None:
+            raise ReportError("npm audit: no report path was given")
+        advisories.extend(parse_npm_audit(_load_json(npm_audit, "npm audit")))
     except ReportError as exc:
         problems.append(str(exc))
     for image, path in images:
@@ -235,7 +293,8 @@ def render_body(result: SweepResult, *, run_url: str, digests: dict[str, str]) -
         "",
     ]
     python_rows = [item for item in result.advisories if item.source == "python"]
-    image_rows = [item for item in result.advisories if item.source != "python"]
+    npm_rows = [item for item in result.advisories if item.source == "npm"]
+    image_rows = [item for item in result.advisories if item.source not in ("python", "npm")]
     if python_rows:
         lines += [
             "### Python dependencies (`pip-audit`, OSV)",
@@ -246,6 +305,18 @@ def render_body(result: SweepResult, *, run_url: str, digests: dict[str, str]) -
         lines += [
             f"| `{row.package}` | {row.installed} | {row.fixed} | {row.advisory_id} |"
             for row in python_rows
+        ]
+        lines.append("")
+    if npm_rows:
+        lines += [
+            "### Agent CLI dependencies (`npm audit`)",
+            "",
+            "| Package | Affected range | Fixed in | Advisory |",
+            "| --- | --- | --- | --- |",
+        ]
+        lines += [
+            f"| `{row.package}` | {row.installed} | {row.fixed} | {row.advisory_id} |"
+            for row in npm_rows
         ]
         lines.append("")
     if image_rows:
@@ -305,6 +376,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--pip-audit", type=Path, required=True)
     parser.add_argument("--bandit", type=Path, required=True)
+    parser.add_argument(
+        "--npm-audit",
+        type=Path,
+        default=None,
+        help="npm audit --json report for the agent-CLI lockfile",
+    )
     parser.add_argument("--lockcheck", required=True, help="pass | fail")
     parser.add_argument("--image", type=_image_arg, action="append", default=[])
     parser.add_argument("--run-url", default="")
@@ -314,6 +391,7 @@ def main(argv: list[str] | None = None) -> int:
     result, digests = collect(
         pip_audit=args.pip_audit,
         bandit=args.bandit,
+        npm_audit=args.npm_audit,
         lockcheck=args.lockcheck,
         images=list(args.image),
     )

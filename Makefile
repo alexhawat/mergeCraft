@@ -19,7 +19,7 @@ PRE_COMMIT ?= $(UV) run pre-commit
 # test-integration uses pipefail and PIPESTATUS (bash-only); GNU make defaults to /bin/sh (dash on Ubuntu CI).
 SHELL := /bin/bash
 
-.PHONY: help setup install lockcheck npm-lockcheck lint format typecheck pyright test security \
+.PHONY: help setup install lockcheck npm-lockcheck lint format typecheck pyright test security security-bandit security-deps \
 	precommit build ci ci-static ci-steps ci-resume ci-reset catalog-check docker-build clean \
 	lint-test-honesty \
 	mutation-test-decisions \
@@ -277,9 +277,11 @@ workflow-lint: ## actionlint + zizmor over .github/workflows (W12.3 / #27)
 	@chmod +x scripts/workflow_lint.sh
 	@./scripts/workflow_lint.sh
 
-security: ## Bandit (medium+) + dependency audit
+security: security-bandit security-deps ## Bandit (medium+) + dependency audit
+security-bandit: ## Bandit (medium+) over src/mergecraft
 	$(if $(BANDIT_JSON),mkdir -p $(dir $(BANDIT_JSON)))
 	$(BANDIT) -c pyproject.toml -ll -r src/mergecraft $(if $(BANDIT_JSON),-f json -o $(BANDIT_JSON))
+security-deps: ## pip-audit against OSV, with retries
 	@for attempt in 1 2 3; do \
 	  if $(PIP_AUDIT) --vulnerability-service=osv --timeout 60 --cache-dir $(PIP_AUDIT_CACHE); then \
 	    exit 0; \

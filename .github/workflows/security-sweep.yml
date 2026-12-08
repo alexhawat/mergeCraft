@@ -3,13 +3,16 @@
 #
 # Dependency advisories used to be discovered by the required PR gate
 # (`Verify (security audit …)`, `Image scan`) — so each one blocked every open
-# pull request at once and tended to land in the middle of a release. This
-# workflow changes *when the team learns*, not what gates a merge: those PR
-# checks stay required and unchanged, and nothing here runs on a pull request.
+# pull request at once and tended to land in the middle of a release. The PR
+# dependency audit now blocks only for a pull request that changes a dependency
+# input; this workflow owns advisory freshness for everything already merged.
+# Nothing here runs on a pull request, and the PR security checks stay required.
 #
 # What it checks, daily and on demand:
 # - `make lockcheck` and `make security` (bandit + pip-audit against OSV) on the
 #   default branch;
+# - `npm audit --json` over the agent-CLI lockfile, the same high/critical
+#   policy the PR gate applies;
 # - a Trivy scan of the published `:latest` and `:analyzers` tags of
 #   ghcr.io/alexhawat/mergecraft, with the same Trivy pin, severity, unfixed
 #   policy and `.trivyignore` (plus its expiry check) as image-security.yml.
@@ -65,6 +68,10 @@ jobs:
         with:
           python-version: "3.14"
 
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+
       - name: Lockfile freshness (make lockcheck)
         run: |
           set -uo pipefail
@@ -90,6 +97,18 @@ jobs:
             echo "make security passed"
           else
             echo "make security reported findings or failed; the reporting job reads its reports"
+          fi
+
+      - name: npm audit (agent-clis lockfile)
+        run: |
+          set -uo pipefail
+          mkdir -p sweep
+          # `npm audit` exits non-zero when it finds an advisory; the report is
+          # what matters here, and the reporting job decides the issue state.
+          if (cd docker/agent-clis && npm audit --json > ../../sweep/npm-audit.json); then
+            echo "npm audit found nothing"
+          else
+            echo "npm audit reported advisories; the reporting job reads its report"
           fi
 
       - name: Upload the Python reports
@@ -177,6 +196,7 @@ jobs:
           python3 scripts/security_sweep_report.py \
             --pip-audit sweep-in/security-sweep-python/pip-audit.json \
             --bandit sweep-in/security-sweep-python/bandit.json \
+            --npm-audit sweep-in/security-sweep-python/npm-audit.json \
             --lockcheck "${lockcheck}" \
             --image ":latest=sweep-in/security-sweep-image-latest/trivy-latest.json" \
             --image ":analyzers=sweep-in/security-sweep-image-analyzers/trivy-analyzers.json" \

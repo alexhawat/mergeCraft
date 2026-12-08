@@ -44,6 +44,14 @@ column says where it runs today.
   full gate there. `Action-image E2E (release gate)` runs on tags and dispatches
   only: on a branch push the required `action-e2e` in `ci.yml` is part of the
   result `verify` waits for, so `build-images` accepts `e2e-gate` as skipped.
+- **A PR's dependency audit follows the change.** `pip-audit` and `npm audit` read
+  a live advisory database, so on `pull_request` they run only when the diff
+  touches a dependency input (a lockfile, `pyproject.toml`, a package file, the
+  scanner waivers, or `ci.yml`). The classifier is read from the base blob, so a
+  pull request cannot classify itself out. Bandit, semgrep, trufflehog and the
+  waiver checks still run on every one, and `push`/`merge_group`/dispatch keep the
+  full audit. Advisories on unchanged dependencies arrive through the daily
+  `security-sweep.yml`, which now covers `npm audit` as well.
 - **The platform matrix follows a push's range.** `ci-matrix.yml` derives `full`
   on a push from the pushed commit range with the same path list a PR uses. A
   schedule, a dispatch, a zero `before`, an unreachable commit (force push) or a
@@ -70,7 +78,7 @@ column says where it runs today.
 | `Verify (tests …)` | 2 | PR, merge group, push | Full unit lane on py3.11 |
 | `Changed tests (py3.11, fast feedback)` | 2 | PR | Early signal from the tests mapped to the changed paths; not required |
 | `Verify (coverage gate py3.14)` | 2 | PR, merge group, push | Full unit suite, coverage floors, and the one patch/delta check per PR |
-| `Verify (security audit …)` | 2 | PR, merge group, push | Secret and dependency scans |
+| `Verify (security audit …)` | 2 | PR, merge group, push | Secret scans always; the dependency audit only when the change touches dependencies |
 | `Static checks (py*)` | 2 | PR, merge group, push | Build, docs and workflow lint |
 | `Verify changed deployment candidates` | 2 | PR, merge group, push | Checks an `action.yml` image pin when one changes |
 | `Privileged boundary proofs` | 2 | PR, merge group, push | Security-sensitive; must stay required on PRs |
@@ -121,7 +129,7 @@ in the workflow so that changes can be checked against this inventory.
 | `changelog-preview.yml` | `changelog-preview` | 2 | Render release notes for a PR |
 | `findings-carryover.yml` | `carryover` | 2 | Carry review findings to the next revision |
 | `ruleset-drift.yml` | `drift` | 3 | Verify protections on the main branch |
-| `security-sweep.yml` | `python-audit`, `image-scan`, `report` | 3 | Check dependencies and images on a schedule |
+| `security-sweep.yml` | `python-audit`, `image-scan`, `report` | 3 | Check dependencies (pip and npm) and images on a schedule |
 | `test-durations.yml` | `durations` | 3 | Measure the full suite for shard balancing |
 | `action-pin-staleness.yml` | `staleness` | 3 | Check the deployed reviewer's age |
 | `bump-action-pin.yml` | `prepare` | 4 | Prepare deployment of a signed image |
