@@ -8,6 +8,7 @@ from pathlib import Path
 
 from loguru import logger
 
+from mergecraft.diff import diff_lines
 from mergecraft.utils.credential_files import is_credential_file
 from mergecraft.utils.git_hardening import git_argv
 from mergecraft.utils.runtime_artifacts import is_untracked_runtime_artifact
@@ -312,6 +313,42 @@ def git_range_diff(*, cwd: Path, range_spec: str) -> str:
     return result.stdout
 
 
+def refuse_non_diff_text(text: str, *, source: str) -> None:
+    """Raise ``ValueError`` when *text* is not a unified diff (D6).
+
+    ``--diff`` takes an operator-supplied file. A file full of ANSI escapes
+    (``git -c color.ui=always diff``) or an ordinary text file used to
+    materialize as an empty review and pass. An empty or whitespace-only file
+    keeps today's empty-diff behaviour, and plain ``diff -u`` output is accepted.
+
+    Args:
+        text (str): The file's text, already decoded.
+        source (str): How to name the file in the error message (e.g. the
+            ``--diff`` path).
+
+    Raises:
+        ValueError: When the text is coloured or has no diff header.
+    """
+    if "\x1b" in text:
+        msg = f"{source} contains ANSI escape sequences; pass an uncoloured diff"
+        raise ValueError(msg)
+    if not text.strip():
+        return
+    lines = diff_lines(text, strip_cr=True)
+    if any(line.startswith("diff --git ") for line in lines):
+        return
+    for index, line in enumerate(lines):
+        if line.startswith("--- ") and any(
+            later.startswith("+++ ") for later in lines[index + 1 :]
+        ):
+            return
+    msg = (
+        f"{source} is not a unified diff: no 'diff --git' header and no "
+        "'--- ' line followed by a '+++ ' line"
+    )
+    raise ValueError(msg)
+
+
 def materialize_diff(
     *,
     cwd: Path,
@@ -328,6 +365,7 @@ def materialize_diff(
 
     if diff_file is not None:
         text = diff_file.read_text(encoding="utf-8")
+        refuse_non_diff_text(text, source=f"--diff file {diff_file}")
         base_ref = None
     else:
         base_ref = base or detect_default_base(cwd, git_dir=git_dir)

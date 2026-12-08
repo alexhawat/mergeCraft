@@ -130,7 +130,19 @@ _LOG_PATCH_FLAGS: Final[frozenset[str]] = frozenset(
 # context), ``-L`` (line-log, always a patch) and ``-c`` (combined diff). A
 # false positive (``-Sfoo`` containing one of these) only adds the safe flags.
 _LOG_PATCH_SHORT_LETTERS: Final[frozenset[str]] = frozenset("puUWLc")
-_DIFF_HARDENING_FLAGS: Final[tuple[str, ...]] = ("--no-ext-diff", "--no-textconv")
+# Every flag is a diff-output pin: no external driver or textconv, no colour
+# escapes, standard ``a/``/``b/`` prefixes (which beat ``diff.noprefix``,
+# ``diff.mnemonicPrefix`` and ``diff.srcPrefix``/``dstPrefix``) and no
+# cwd-relative paths (``diff.relative``). User configuration must never change
+# the bytes of the diff mergeCraft reviews.
+_DIFF_HARDENING_FLAGS: Final[tuple[str, ...]] = (
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--no-relative",
+)
 # ``log`` pickaxe searches (``-S`` / ``-G``) compare text-converted blobs.
 _LOG_PICKAXE_PREFIXES: Final[tuple[str, ...]] = ("-S", "-G", "--pickaxe")
 # Verbs that run textconv by default and accept only ``--no-textconv``.
