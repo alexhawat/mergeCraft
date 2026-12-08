@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 
 from mergecraft.friend.api.session import workspace_payload
 from mergecraft.friend.github import check_owner_name, contents_entry
+from mergecraft.friend.safe_files import PipelineWriteFailed
 from mergecraft.friend.workspaces import (
     CONFIG_RELATIVE_PATH,
     WORKFLOW_RELATIVE_PATH,
@@ -186,6 +187,8 @@ def open_repo(request: Request, owner: str, name: str, refresh: bool = False) ->
         return _error(413, "file-too-large", str(exc))
     except GitHubRequestFailed as exc:
         return _error(502, "github-error", exc.message)
+    except PipelineWriteFailed:
+        return _error(500, "write-failed", "the workspace copy could not be written")
     return workspace_payload(workspace)
 
 

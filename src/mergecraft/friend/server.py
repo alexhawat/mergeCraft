@@ -60,4 +60,4 @@ def create_friend_app(state: FriendState) -> FastAPI:
     return app
 
 
-__all__ = ["create_friend_app", "static_directory", "unsafe_path_response"]
+__all__ = ["create_friend_app", "static_directory"]

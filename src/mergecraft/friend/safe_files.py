@@ -5,7 +5,7 @@ inside a workspace. Both paths are user-controlled: a repository can carry a
 symbolic link where either file belongs, and following it would read or write
 somewhere the operator never opened.
 
-Every read and every write of those two files on the editor's pipeline routes
+Every content read and every write of those two files on the editor's pipeline routes
 (``GET /pipeline``, ``POST /pipeline/check``, ``POST /pipeline/edit``,
 ``POST /pipeline/preview``, ``PUT /pipeline``) and every save target goes through
 this module. The catalog and starter-template helpers read the document through
@@ -18,10 +18,10 @@ the repository's own loader for derived data only; they are not on these paths.
   aliases.
 * :func:`read_confined_bytes` opens the leaf with ``O_NOFOLLOW`` after that walk.
 * :func:`write_pipeline_files` writes every named file or none of them: it backs
-  the current bytes up, writes each new text to a sibling temporary opened
-  ``O_CREAT | O_EXCL | O_NOFOLLOW``, replaces the targets in order, and on any
-  failure puts back every file it already replaced, removes the files and
-  directories it created, and raises :class:`PipelineWriteFailed`.
+  the current bytes up, writes each new text to a sibling temporary with a fresh
+  name opened ``O_EXCL`` (:func:`tempfile.mkstemp`), replaces the targets in
+  order, and on any failure puts back every file it already replaced, removes the
+  files and directories it created, and raises :class:`PipelineWriteFailed`.
 
 A refusal names the workspace-relative path only. It never carries the link
 target or an absolute path.
@@ -32,7 +32,7 @@ from __future__ import annotations
 import os
 import stat
 import tempfile
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -174,8 +174,7 @@ def write_pipeline_files(root: Path, files: Mapping[str, str | None]) -> None:
         _roll_back(pending, replaced, created)
         raise
     except OSError as exc:
-        _roll_back(pending, replaced, created)
-        raise PipelineWriteFailed from exc
+        raise PipelineWriteFailed(restored=_roll_back(pending, replaced, created)) from exc
 
 
 def _create_parents(base: Path, path: Path, relative: str, created: list[Path]) -> None:
@@ -212,16 +211,18 @@ def _write_temporary(path: Path, data: bytes) -> Path:
 
     ``mkstemp`` gives every attempt its own name and refuses an existing one, so a
     temporary left behind by a killed save (or committed in the repository) cannot
-    wedge the next save. The target's mode is kept when it already exists.
+    wedge the next save. An existing target keeps its mode; a new file takes the
+    temporary's own (``0600``), as ``config.io``'s atomic writer does.
     """
     try:
         mode = stat.S_IMODE(os.stat(path).st_mode)
     except OSError:
-        mode = 0o644
+        mode = None
     descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     temporary = Path(name)
     try:
-        os.chmod(temporary, mode)
+        if mode is not None:
+            os.chmod(temporary, mode)
         with os.fdopen(descriptor, "wb") as handle:
             handle.write(data)
             handle.flush()
@@ -250,13 +251,18 @@ def _roll_back(
             continue
     restored = True
     for path, backup in reversed(replaced):
+        restore_temporary: Path | None = None
         try:
             if backup is None:
                 path.unlink(missing_ok=True)
             else:
-                os.replace(_write_temporary(path, backup), path)
+                restore_temporary = _write_temporary(path, backup)
+                os.replace(restore_temporary, path)
         except (OSError, UnsafePath):
             restored = False
+            if restore_temporary is not None:
+                with suppress(OSError):
+                    restore_temporary.unlink(missing_ok=True)
     for directory in reversed(created):
         try:
             directory.rmdir()
