@@ -424,9 +424,13 @@ class _Budget:
 
 
 def _listed_as_evidence(untrusted_paths: UntrustedPaths, rel_path: str) -> bool:
-    """Whether ``rel_path`` is listed as evidence for this run."""
-    if untrusted_paths == _UNTRUSTED_ALL:
-        return True
+    """Whether ``rel_path`` is listed as evidence for this run.
+
+    A bare string is read as exactly one path (or ``"*"``), never as a substring:
+    ``"AGENTS.md"`` must not fence ``src/AGENTS.md``.
+    """
+    if isinstance(untrusted_paths, str):
+        return untrusted_paths == _UNTRUSTED_ALL or rel_path == untrusted_paths
     return rel_path in untrusted_paths
 
 

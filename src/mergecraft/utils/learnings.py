@@ -108,7 +108,7 @@ def _warn_truncated_learnings(path: Path, *, original: int, kept: int) -> None:
 
     message = (
         f"{path} has {original} characters, more than the {MAX_LEARNINGS_LENGTH}-character "
-        f"review limit; using the first {kept} (truncated at a line boundary)"
+        f"review limit; using the first {kept} characters (truncated)"
     )
     logger.warning(message)
     gha_log.warning(message)

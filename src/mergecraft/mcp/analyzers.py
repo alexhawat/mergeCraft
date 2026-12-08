@@ -215,7 +215,7 @@ def _pinned_learnings_text(ctx: ToolContext) -> str:
         logger.warning("analyzers: no seeded learnings file for this run — reviewing none")
         return ""
     try:
-        return Path(path).read_text(encoding="utf-8")
+        return Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError as err:
         logger.warning("analyzers: seeded learnings file {} unreadable: {}", path, err)
         return ""
