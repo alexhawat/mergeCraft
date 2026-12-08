@@ -103,7 +103,6 @@ def _classifier(repo: Path, tmp_path: Path, *, base: str = "main") -> bool:
     return printed == "deps=true"
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize("changed", DEPENDENCY_PATHS)
 def test_a_dependency_file_change_requests_the_audit(tmp_path: Path, changed: str) -> None:
     repo = _init_repo(tmp_path, {changed: "base\n"})
@@ -112,7 +111,6 @@ def test_a_dependency_file_change_requests_the_audit(tmp_path: Path, changed: st
     assert _classifier(repo, tmp_path) is True
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize("changed", ["src/mergecraft/x.py", "docs/a.md"])
 def test_code_and_docs_changes_do_not_request_the_audit(tmp_path: Path, changed: str) -> None:
     repo = _init_repo(tmp_path, {changed: "base\n"})
@@ -121,7 +119,6 @@ def test_code_and_docs_changes_do_not_request_the_audit(tmp_path: Path, changed:
     assert _classifier(repo, tmp_path) is False
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_an_unknown_base_fails_open(tmp_path: Path) -> None:
     repo = _init_repo(tmp_path, {"src/mergecraft/x.py": "base\n"})
     _git(repo, "checkout", "-q", "-b", "feature")
@@ -129,7 +126,6 @@ def test_an_unknown_base_fails_open(tmp_path: Path) -> None:
     assert _classifier(repo, tmp_path, base="no-such-base") is True
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_rename_into_a_dependency_file_requests_the_audit(tmp_path: Path) -> None:
     repo = _init_repo(tmp_path, {"old-deps.txt": "same bytes\n"})
     _git(repo, "checkout", "-q", "-b", "feature")
@@ -143,7 +139,6 @@ def test_a_rename_into_a_dependency_file_requests_the_audit(tmp_path: Path) -> N
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_required_security_job_scopes_only_the_dependency_audit() -> None:
     security = job(load_workflow("ci.yml"), "security")
     assert security["name"] == "Verify (security audit py${{ matrix.python }})"
@@ -185,7 +180,6 @@ def test_the_required_security_job_scopes_only_the_dependency_audit() -> None:
     ), "a pull request must classify itself with the base blob's copy"
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_make_security_expands_to_bandit_and_the_dependency_audit() -> None:
     makefile = read_text("Makefile")
     assert "security: security-bandit security-deps" in makefile
@@ -207,7 +201,6 @@ def test_make_security_expands_to_bandit_and_the_dependency_audit() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_sweep_audits_npm_and_feeds_the_report() -> None:
     doc = load_workflow("security-sweep.yml")
     scripts = "\n".join(workflow_run_scripts(doc))
@@ -290,7 +283,6 @@ def _run_report(tmp_path: Path, *, npm_audit: Path) -> dict[str, str]:
     return values
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_an_npm_advisory_reaches_the_tracking_issue_body(tmp_path: Path) -> None:
     values = _run_report(tmp_path, npm_audit=_npm_report(tmp_path))
     assert values["status"] == "findings"
@@ -299,7 +291,6 @@ def test_an_npm_advisory_reaches_the_tracking_issue_body(tmp_path: Path) -> None
     assert "npm audit" in values["body"]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_missing_npm_report_makes_the_sweep_incomplete(tmp_path: Path) -> None:
     values = _run_report(tmp_path, npm_audit=tmp_path / "absent.json")
     assert values["status"] == "incomplete"
