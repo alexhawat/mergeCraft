@@ -779,13 +779,12 @@ async def main() -> MainResult:
                         timeouts={"materialize": materialize_remaining},
                         on_timeout=lambda _name: kill_all_active_process_groups(),
                     )
-                    result = staged.published_or(
-                        MainResult(
-                            success=False,
-                            error="review engine returned no result",
-                            outcome=RunOutcome.infra_error,
-                        )
-                    )
+                    if staged.output is None:
+                        # The publish stage produced no result. A failure end
+                        # still withdraws any approval this run posted (D4).
+                        result = await _no_result_result(ctx)
+                    else:
+                        result = staged.output
                 except Exception as error:
                     result = await _action_failure_result(ctx, error)
                 else:
@@ -868,6 +867,47 @@ async def _emit_packet_after_publish_failure(
     return str(written), None
 
 
+async def _dismiss_approval_best_effort(ctx: RunContext, *, reason: str) -> None:
+    """Withdraw this run's approval under the failure bound; never raises (D4)."""
+    if ctx.tool_context is None:
+        return
+    try:
+        from mergecraft.action.review_verdict import _dismiss_unpassed_approval
+
+        await asyncio.wait_for(
+            _dismiss_unpassed_approval(
+                ctx,
+                reason=reason,
+                review_before_publication=None,
+            ),
+            timeout=_FAILURE_PUBLISH_TIMEOUT_S,
+        )
+    except TimeoutError:
+        logger.warning(
+            "post-failure approval dismissal timed out after {:g}s",
+            _FAILURE_PUBLISH_TIMEOUT_S,
+        )
+    except Exception as dismiss_exc:
+        logger.warning("post-failure approval dismissal failed: {}", dismiss_exc)
+
+
+async def _no_result_result(ctx: RunContext) -> MainResult:
+    """Report a review engine that produced no published result.
+
+    The run cannot prove what it published, so it fails as an infrastructure
+    error. If this run already posted an APPROVE, the failure end still
+    withdraws it (D4); the dismissal is bounded and never raises.
+    """
+    error_message = "review engine returned no result"
+    logger.error("{}", error_message)
+    await _dismiss_approval_best_effort(ctx, reason=error_message)
+    return MainResult(
+        success=False,
+        error=error_message,
+        outcome=RunOutcome.infra_error,
+    )
+
+
 async def _action_failure_result(ctx: RunContext, error: Exception) -> MainResult:
     """Map one Action failure and run best-effort failure publication.
 
@@ -909,28 +949,10 @@ async def _action_failure_result(ctx: RunContext, error: Exception) -> MainResul
             )
         except Exception as cleanup_exc:
             logger.warning("post-failure learnings/status cleanup failed: {}", cleanup_exc)
-        try:
-            # A failure after the publish stage began may leave this run's APPROVE
-            # on the pull request with no accepted verdict behind it. Withdraw it
-            # under the same bound as the failure publication; the helper is best
-            # effort and never raises.
-            from mergecraft.action.review_verdict import _dismiss_unpassed_approval
-
-            await asyncio.wait_for(
-                _dismiss_unpassed_approval(
-                    ctx,
-                    reason=error_message,
-                    review_before_publication=None,
-                ),
-                timeout=_FAILURE_PUBLISH_TIMEOUT_S,
-            )
-        except TimeoutError:
-            logger.warning(
-                "post-failure approval dismissal timed out after {:g}s",
-                _FAILURE_PUBLISH_TIMEOUT_S,
-            )
-        except Exception as dismiss_exc:
-            logger.warning("post-failure approval dismissal failed: {}", dismiss_exc)
+        # A failure after the publish stage began may leave this run's APPROVE on
+        # the pull request with no accepted verdict behind it. Withdraw it under
+        # the same bound as the failure publication.
+        await _dismiss_approval_best_effort(ctx, reason=error_message)
     return MainResult(
         success=False,
         error=error_message,
