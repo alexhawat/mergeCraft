@@ -76,6 +76,17 @@ def _action_reference_input_table() -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
+def _is_internal_root(name: str) -> bool:
+    """True for a root command the reference never lists (internal tier)."""
+    from mergecraft.cli import command_catalog
+
+    tiers = getattr(command_catalog, "COMMAND_TIERS", {})
+    if name in tiers:
+        return tiers[name] == "internal"
+    entry = command_catalog.COMMANDS.get(name)
+    return bool(entry and entry.hidden)
+
+
 def _walk_typer_commands(app: typer.Typer, prefix: tuple[str, ...] = ()) -> set[tuple[str, ...]]:
     """Collect every leaf command through Click's lazy resolution API."""
     from typer import _click
@@ -87,7 +98,11 @@ def _walk_typer_commands(app: typer.Typer, prefix: tuple[str, ...] = ()) -> set[
         context = _click.Context(group)
         for name in group.list_commands(context):
             command = group.get_command(context, name)
-            if command is None or command.hidden:
+            if command is None:
+                continue
+            if not path and _is_internal_root(name):
+                continue
+            if path and command.hidden:
                 continue
             if isinstance(command, TyperGroup):
                 paths |= walk(command, (*path, name))

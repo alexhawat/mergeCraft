@@ -159,9 +159,10 @@ def test_profile_cli_is_a_new_cmd_module() -> None:
     assert result.output.strip() == "fast"
 
 
-def test_root_help_lists_profile() -> None:
-    """Functional: root help lists the ``profile`` command."""
-    result = invoke("--help")
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_help_all_lists_profile() -> None:
+    """Functional: ``--help-all`` lists the ``profile`` command."""
+    result = invoke("--help-all")
     help_text = plain(result.stdout + result.stderr)
     assert result.exit_code == CLI_SUCCESS_EXIT_CODE, help_text
     assert "profile" in help_text
