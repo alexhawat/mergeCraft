@@ -52,7 +52,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
-from mergecraft.mcp.git_guards import _GREP_LONG_OPTIONS, _REFUSED_LONG_OPTIONS
+from mergecraft.mcp.git_guards import (
+    _GREP_LONG_OPTIONS,
+    _OUTPUT_FLAG_SPELLINGS,
+    _REFUSED_LONG_OPTIONS,
+)
 from mergecraft.mcp.shared import ToolRefusedError
 
 if TYPE_CHECKING:
@@ -171,7 +175,6 @@ _DIFF_REQUIRED: dict[str, ValueClass] = {
     "--output-indicator-context": "opaque",
     "--diff-filter": "opaque",
     "--find-object": "rev",
-    "--unified": "count",
     "--inter-hunk-context": "count",
     "--stat-width": "count",
     "--stat-name-width": "count",
@@ -200,6 +203,9 @@ _DIFF_OPTIONAL: dict[str, ValueClass] = {
     "--abbrev": "count",
     "--find-renames": "count",
     "--find-copies": "count",
+    "--unified": "count",
+    "--break-rewrites": "opaque",
+    "--dirstat-by-file": "opaque",
 }
 
 _DIFF_FLAGS: tuple[str, ...] = (
@@ -246,6 +252,13 @@ _DIFF_FLAGS: tuple[str, ...] = (
     "--default-prefix",
     "--ita-invisible-in-index",
     "--no-ita-invisible-in-index",
+    "--cached",
+    "--staged",
+    "--ignore-all-space",
+    "--ignore-space-change",
+    "--ignore-blank-lines",
+    "--ignore-space-at-eol",
+    "--ignore-cr-at-eol",
     "--pickaxe-all",
     "--pickaxe-regex",
     "--full-diff",
@@ -255,7 +268,7 @@ _DIFF_FLAGS: tuple[str, ...] = (
 )
 
 _DIFF_SHORTS: dict[str, OptionSpec] = {
-    **_short_flags("mpsuabwWz"),
+    **_short_flags("mDprsuabwWzR"),
     **_short_values(
         required={
             "S": "pattern",
@@ -358,14 +371,13 @@ _LOG_FLAGS: tuple[str, ...] = (
     "--count",
     "--no-walk",
     "--do-walk",
-    "--cached",
     "--column",
     "--cc",
     "--namespaces",
 )
 
 _LOG_SHORTS: dict[str, OptionSpec] = {
-    **_short_flags("psucmziEFPWabw"),
+    **_short_flags("psuRcmziEFPWabw"),
     **_short_values(
         required={
             "S": "pattern",
@@ -391,9 +403,28 @@ def _patch_table(*, family: str) -> dict[str, OptionSpec]:
         table.update(_value_specs(_LOG_REQUIRED, _LOG_OPTIONAL))
     if family == "diff":
         table.update(_value_specs(optional={"--merge-base": "rev"}))
-    table["--output"] = OptionSpec(
-        "--output", "required", "refused", "writes a file; the reviewer surface is read-only"
-    )
+    if family == "rev-list":
+        table.update(
+            _flag_specs(
+                (
+                    "--objects",
+                    "--objects-edge",
+                    "--objects-edge-aggressive",
+                    "--unpacked",
+                    "--header",
+                    "--timestamp",
+                    "--bisect",
+                    "--bisect-vars",
+                    "--bisect-all",
+                )
+            )
+        )
+    output_reason = "writes a file; the reviewer surface is read-only"
+    table["--output"] = OptionSpec("--output", "required", "refused", output_reason)
+    # The other spellings ``_reject_file_writing_flags`` names: shorter prefixes are
+    # ambiguous with ``--output-indicator-*``, and git refuses them itself.
+    for spelling in _OUTPUT_FLAG_SPELLINGS - {"--output"}:
+        table[spelling] = OptionSpec(spelling, "flag", "refused", output_reason)
     table["--textconv"] = OptionSpec(
         "--textconv", "flag", "refused", "runs a config content filter"
     )
@@ -632,6 +663,7 @@ _FOR_EACH_REF_LONGS: dict[str, OptionSpec] = {
         (
             "--include-root-refs",
             "--omit-empty",
+            "--ignore-case",
             "--shell",
             "--python",
             "--perl",
@@ -667,7 +699,16 @@ _SHOW_REF_SHORTS: dict[str, OptionSpec] = _short_flags("dhnsqt")
 
 _DESCRIBE_LONGS: dict[str, OptionSpec] = {
     **_flag_specs(
-        ("--contains", "--debug", "--all", "--tags", "--long", "--always", "--first-parent")
+        (
+            "--contains",
+            "--debug",
+            "--all",
+            "--tags",
+            "--long",
+            "--always",
+            "--first-parent",
+            "--exact-match",
+        )
     ),
     **_value_specs(
         required={
@@ -744,6 +785,7 @@ _BRANCH_LONGS: dict[str, OptionSpec] = {
             "--no-column",
             "--omit-empty",
             "--no-abbrev",
+            "--ignore-case",
         )
     ),
     **_value_specs(
@@ -797,7 +839,7 @@ VERB_SPECS: Mapping[str, VerbSpec] = {
         abbreviates=False,
         numeric_short=False,
     ),
-    "rev-parse": VerbSpec(longs=_REV_PARSE_LONGS, shorts={}, abbreviates=True),
+    "rev-parse": VerbSpec(longs=_REV_PARSE_LONGS, shorts=_short_flags("q"), abbreviates=False),
     "grep": VerbSpec(
         longs=_GREP_LONGS,
         shorts=_GREP_SHORTS,
@@ -852,7 +894,7 @@ VERB_SPECS: Mapping[str, VerbSpec] = {
     ),
     "status": VerbSpec(longs=_STATUS_LONGS, shorts=_STATUS_SHORTS, abbreviates=True),
     "branch": VerbSpec(longs=_BRANCH_LONGS, shorts=_BRANCH_SHORTS, abbreviates=True),
-    "config": VerbSpec(longs=_CONFIG_LONGS, shorts={}, abbreviates=False),
+    "config": VerbSpec(longs=_CONFIG_LONGS, shorts={}, abbreviates=True),
 }
 
 
