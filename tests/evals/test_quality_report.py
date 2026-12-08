@@ -1,0 +1,121 @@
+"""The results page is generated from the committed summary and case list.
+
+The page states every metric with its interval beside it, says how the labels
+were matched, and regenerating it is byte-identical — the page cannot drift
+from the data it claims to report. A synthetic input renders a page that says
+so on its first line and can never be mistaken for a result.
+
+Synthetic fixtures only: ``tests/evals/fixtures/synthetic_campaign/``.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from tests.evals.fixtures.synthetic_campaign import build, write_runs
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _inputs(tmp_path: Path) -> tuple[dict[str, Any], dict[str, Any], Path]:
+    campaign = build(tmp_path)
+    summary = write_runs(campaign)
+    case_list = json.loads(campaign.case_list_path.read_text(encoding="utf-8"))
+    return summary, case_list, campaign.summary_path
+
+
+@pytest.mark.xfail(reason="green after W5", strict=True)
+def test_the_page_reports_every_metric_with_its_interval(tmp_path: Path) -> None:
+    from evals.quality_report import render_quality_report
+
+    summary, case_list, _ = _inputs(tmp_path)
+    page = render_quality_report(summary, case_list)
+    for phrase in (
+        "precision",
+        "recall",
+        "F1",
+        "unsafe-approval",
+        "false-block",
+        "clean-case false-positive",
+        "between-run",
+        "failed attempts",
+        "cost",
+        "model pin",
+        "mergeCraft commit",
+        "location-matched; no model judge",
+    ):
+        assert phrase in page, phrase
+    for name in ("precision", "recall", "unsafe-approval", "false-block"):
+        line = next(row for row in page.splitlines() if name in row)
+        assert "[" in line, line
+        assert "]" in line, line
+
+
+@pytest.mark.xfail(reason="green after W5", strict=True)
+def test_regenerating_the_page_is_byte_identical(tmp_path: Path) -> None:
+    from evals.quality_report import render_quality_report
+
+    summary, case_list, _ = _inputs(tmp_path)
+    assert render_quality_report(summary, case_list) == render_quality_report(summary, case_list)
+
+
+@pytest.mark.xfail(reason="green after W5", strict=True)
+def test_a_synthetic_input_says_so_on_the_first_line(tmp_path: Path) -> None:
+    from evals.quality_report import render_quality_report
+
+    summary, case_list, _ = _inputs(tmp_path)
+    page = render_quality_report(summary, case_list)
+    assert page.splitlines()[0] == "SYNTHETIC — not a result"
+
+
+@pytest.mark.xfail(reason="green after W5", strict=True)
+def test_the_check_target_detects_drift(tmp_path: Path) -> None:
+    summary, case_list, _ = _inputs(tmp_path)
+    summary_path = tmp_path / "summary.json"
+    cases_path = tmp_path / "cases.json"
+    report_path = tmp_path / "report.md"
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+    cases_path.write_text(json.dumps(case_list), encoding="utf-8")
+
+    def run_check() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "evals.quality_report",
+                "check",
+                str(summary_path),
+                str(cases_path),
+                str(report_path),
+            ],
+            cwd=_REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    assert run_check().returncode == 1  # no page yet
+    generated = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "evals.quality_report",
+            "render",
+            str(summary_path),
+            str(cases_path),
+            str(report_path),
+        ],
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert generated.returncode == 0, generated.stderr
+    assert run_check().returncode == 0
+    report_path.write_text(report_path.read_text(encoding="utf-8") + "\ndrift\n", encoding="utf-8")
+    assert run_check().returncode == 1

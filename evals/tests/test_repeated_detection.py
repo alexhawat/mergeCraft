@@ -408,3 +408,19 @@ def test_ineligible_protocol_is_refused_before_review(
     with pytest.raises(ValueError, match=message):
         run_campaign(protocol_path, tmp_path / "results")
     assert not (tmp_path / "results").exists()
+
+
+@pytest.mark.xfail(reason="green after W4", strict=True)
+def test_summary_reports_unsafe_approval_and_false_block_rates(tmp_path: Path) -> None:
+    """The summary carries the two verdict-based rates with intervals and per-run values."""
+    from tests.evals.fixtures.synthetic_campaign import build, write_runs
+
+    campaign = build(tmp_path)
+    summary = write_runs(campaign)
+    provider = summary["providers"][0]
+    assert provider["unsafe_approval_rate"] == pytest.approx(0.75)
+    assert provider["false_block_rate"] == pytest.approx(0.25)
+    assert provider["unsafe_approval_rate_interval_95"] is not None
+    assert provider["false_block_rate_interval_95"] is not None
+    assert provider["per_run"][0]["unsafe_approval_rate"] == pytest.approx(0.75)
+    assert provider["per_run"][0]["false_block_rate"] == pytest.approx(0.25)
