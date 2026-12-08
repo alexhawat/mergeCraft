@@ -117,7 +117,7 @@ def _ctx(repo: Path, base_sha: str) -> ToolContext:
         agent_id="claude",
         repo=RepoIdentity(owner="acme", name="demo"),
         payload=ResolvedPayload(
-            event=PayloadEvent(trigger="pull_request", issue_number=7, is_pr=True),  # type: ignore[arg-type]
+            event=PayloadEvent(trigger="pull_request", issue_number=7, is_pr=True),
             shell="restricted",
         ),
         github=GitHubClient(token=""),

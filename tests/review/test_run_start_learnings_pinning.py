@@ -8,6 +8,7 @@ reach either surface.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
@@ -39,7 +40,7 @@ def _settings() -> RepoSettings:
 async def _dispatch(
     tmp_path: Path,
     *,
-    trust_tier: str = "trusted",
+    trust_tier: Literal["trusted", "untrusted"] = "trusted",
     base_files: dict[str, str] | None = None,
     settings: RepoSettings | None = None,
 ) -> main_mod.RunContext:
@@ -76,7 +77,9 @@ async def test_seed_is_the_base_copy(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
 @pytest.mark.parametrize("trust_tier", ["trusted", "untrusted"])
 async def test_prompt_has_no_head_learnings_or_brief(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, trust_tier: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    trust_tier: Literal["trusted", "untrusted"],
 ) -> None:
     with run_start_env(tmp_path, monkeypatch):
         run = await _dispatch(tmp_path, trust_tier=trust_tier)

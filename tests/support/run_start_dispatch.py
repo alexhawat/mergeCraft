@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import base64
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import httpx
 from loguru import logger
@@ -115,14 +115,14 @@ def dispatch_run(
     tmp_path: Path,
     *,
     github: RecordingReviewGitHub,
-    trust_tier: str,
+    trust_tier: Literal["trusted", "untrusted"],
     settings: RepoSettings | None = None,
     event: dict[str, Any] | None = None,
     xrepo: bool = False,
     operator_owned: bool = False,
 ) -> Any:
     """Return the ``RunContext`` ``_prepare_agent_dispatch`` consumes."""
-    tool_context = publication_ctx(tmp_path, github=github, trust_tier=trust_tier)  # type: ignore[arg-type]
+    tool_context = publication_ctx(tmp_path, github=github, trust_tier=trust_tier)
     resolved = settings or RepoSettings()
     payload: dict[str, Any] = {"event": {"trigger": "pull_request", "headSha": HEAD_SHA}}
     if xrepo:
