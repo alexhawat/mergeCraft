@@ -1,5 +1,5 @@
 name: "mergeCraft Action (Python)"
-description: "AI pull-request review with your own provider credentials; publishes findings and the mergecraft-approval check"
+description: "AI pull-request review with your own provider credentials; posts findings and the opt-in mergecraft-approval check"
 author: "Alex Hawat"
 
 inputs:
