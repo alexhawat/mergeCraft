@@ -17,6 +17,7 @@ from mergecraft.mcp.tool_state import init_tool_state, primary_repo_state
 from mergecraft.modes import compute_modes
 from mergecraft.utils.github import GitHubClient
 from mergecraft.utils.status_checks import APPROVAL_CHECK, report_status_checks
+from tests.support.approval import packet_approval
 from tests.support.policy_fixtures import row_text, rule, write_diff, write_policy
 
 if TYPE_CHECKING:
@@ -125,7 +126,6 @@ async def test_backfill_does_not_duplicate_the_policy_row_into_agent_findings(
 @pytest.mark.asyncio
 async def test_the_packet_decision_and_the_approval_check_both_fail(tmp_path: Path) -> None:
     """``decide_approval`` reads the policy row, and the check follows it."""
-    from mergecraft.agents.gates import decide_approval
     from mergecraft.evidence.run_packet import prepare_run_packet
 
     github = _RecordingGitHub()
@@ -137,7 +137,7 @@ async def test_the_packet_decision_and_the_approval_check_both_fail(tmp_path: Pa
     policy_row = next(row for row in packet.findings if row.rule_id == "billing.no-secret")
     assert "sha256:" in row_text(policy_row)
 
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "failure"
     assert packet.decision is not None
     assert packet.decision.verdict == "failure"

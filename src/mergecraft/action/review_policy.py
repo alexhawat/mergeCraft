@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -30,14 +31,16 @@ if TYPE_CHECKING:
     )
 
 
+_FULL_SHA_RE = re.compile(r"[0-9a-fA-F]{40}")
+"""A full commit id. One spelling for every SHA predicate in this module."""
+
+
 def _is_completed_review(review: dict[str, Any]) -> bool:
     """Recognize already-authenticated history for frequency, never approval."""
-    import re
-
     from mergecraft.findings.ledger import DETERMINISTIC_RECORD_MARKER, REVIEW_BODY_MARKER
 
     commit = review.get("commit_id")
-    if not isinstance(commit, str) or re.fullmatch(r"[0-9a-fA-F]{40}", commit) is None:
+    if not isinstance(commit, str) or _FULL_SHA_RE.fullmatch(commit) is None:
         return False
     state = str(review.get("state")).upper()
     if state in {"APPROVED", "CHANGES_REQUESTED"}:
@@ -142,6 +145,29 @@ def _lite_finding_rows(outcome: LiteOutcome) -> list[dict[str, Any]]:
     ]
 
 
+def _is_full_sha(value: str | None) -> bool:
+    """True when ``value`` is a full commit id."""
+    return isinstance(value, str) and _FULL_SHA_RE.fullmatch(value) is not None
+
+
+def bind_skip_head(tool_context: Any, gh_event: dict[str, Any] | None) -> str | None:
+    """Bind the event's head SHA as this run's reviewed commit.
+
+    The skip gates return before any checkout binds ``checkout_sha``. Binding the
+    event head here is what keeps their published conclusion on the commit they
+    judged. Returns the bound SHA, or ``None`` when the event names none (the
+    caller decides whether that is a refusal or a silent no-publish).
+    """
+    from mergecraft.config.trust_policy import bound_head_sha
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    head_sha = bound_head_sha(gh_event or {}, event_name=os.environ.get("GITHUB_EVENT_NAME", ""))
+    if not _is_full_sha(head_sha):
+        return None
+    primary_repo_state(tool_context.tool_state).checkout_sha = head_sha
+    return head_sha
+
+
 def _skip_without_review_diff(
     ctx: RunContext, skip: SkipAgentReview | LiteAgentReview
 ) -> SkipAgentReview | LiteAgentReview:
@@ -150,6 +176,12 @@ def _skip_without_review_diff(
     Both a ``skip`` tier and a ``lite`` tier leave the pull request unchecked out:
     neither writes the review diff the untouched-workflow check needs, so the
     fail-then-pass receipt cannot be verified on either path.
+
+    The gate also binds the commit it judged. These gates return before any
+    checkout binds ``checkout_sha``, so without this the published checks would
+    land on whatever head the pull request has at publish time — a conclusion
+    decided for commit A on a newer commit B. When no event head can be bound,
+    ``skip_unbound`` records that and the checks are not posted at all.
     """
     if ctx.tool_context is not None:
         reason = (
@@ -158,6 +190,14 @@ def _skip_without_review_diff(
             else f"lite tier: {skip.decision.reason}"
         )
         record_unverified_red_green(ctx.tool_context, reason=f"the agent did not run ({reason})")
+        from mergecraft.mcp.tool_state import primary_repo_state
+
+        state = ctx.tool_context.tool_state
+        if (
+            not primary_repo_state(state).checkout_sha
+            and bind_skip_head(ctx.tool_context, ctx.gh_event) is None
+        ):
+            state.skip_unbound = True
     return skip
 
 

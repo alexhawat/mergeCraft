@@ -22,8 +22,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from tests.support.approval import packet_approval
 
-from mergecraft.agents.gates import decide_approval
 from mergecraft.analyzers.finding import Finding, make_finding
 from mergecraft.evidence.run_packet import build_run_packet
 from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
@@ -93,7 +93,7 @@ def test_request_changes_with_no_blocker_is_not_success(tmp_path: Path) -> None:
     packet = build_run_packet(ctx, change_id="acme/demo#42", run_succeeded=True)
     assert packet.agent_terminal_verdict == "request_changes"
 
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict != "success"
     assert decision.verdict == "neutral"
     assert "request_changes" in decision.reason
@@ -108,7 +108,7 @@ def test_request_changes_with_a_blocker_is_still_failure(tmp_path: Path) -> None
     )
     packet = build_run_packet(ctx, change_id="acme/demo#42", run_succeeded=True)
 
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "failure"
 
 
@@ -121,7 +121,7 @@ def test_approve_with_a_blocker_is_still_failure(tmp_path: Path) -> None:
     )
     packet = build_run_packet(ctx, change_id="acme/demo#42", run_succeeded=True)
 
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "failure"
 
 
@@ -135,7 +135,7 @@ def test_approve_with_clean_evidence_still_succeeds(tmp_path: Path) -> None:
     )
     packet = build_run_packet(ctx, change_id="acme/demo#42", run_succeeded=True)
 
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "success"
 
 
@@ -145,7 +145,7 @@ def test_no_terminal_submission_is_unaffected(tmp_path: Path) -> None:
     packet = build_run_packet(ctx, change_id="acme/demo#42", run_succeeded=True)
     assert packet.agent_terminal_verdict is None
 
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "success"
 
 
@@ -156,7 +156,7 @@ def test_approve_never_raises_and_request_changes_never_leaves_success(
     """Green guard pinning both halves of the one-way contract in one place."""
     ctx = _ctx(tmp_path, verdict=verdict, agent_findings=[])
     packet = build_run_packet(ctx, change_id="acme/demo#42", run_succeeded=True)
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     if verdict == "request_changes":
         assert decision.verdict != "success"
     # approve with no findings and no observed read coverage stays neutral —
