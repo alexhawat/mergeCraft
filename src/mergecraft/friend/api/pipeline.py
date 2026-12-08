@@ -191,8 +191,8 @@ def save_pipeline(request: Request, workspace_id: str, body: SaveRequest) -> Any
         return _error(409, "no-workflow", "this workspace has no workflow file")
     except UnsafePath as exc:
         return _error(409, "unsafe-path", str(exc))
-    except DocumentWriteFailed:
-        return _error(500, "write-failed", "the pipeline files could not be written")
+    except DocumentWriteFailed as exc:
+        return _error(500, "write-failed", str(exc))
     except DocumentHasErrors as exc:
         return JSONResponse(
             {

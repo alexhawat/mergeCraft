@@ -275,7 +275,7 @@ def save(
     try:
         write_pipeline_files(workspace.root, files)
     except PipelineWriteFailed as exc:
-        raise DocumentWriteFailed("the pipeline files could not be written") from exc
+        raise DocumentWriteFailed(str(exc)) from exc
     return file_hashes(workspace)
 
 
