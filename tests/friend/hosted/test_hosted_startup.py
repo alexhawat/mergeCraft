@@ -1,7 +1,8 @@
 """One real hosted start-up over a Unix socket, stopped with ``SIGTERM``.
 
-Marked RED for the wave that adds the hosted branch. This is the plan's one
-start-up test that binds a real socket.
+The serve-and-stop test runs on every platform; the "no TCP listener" proof
+needs a per-process socket table and runs where ``/proc`` exists, as a skip
+elsewhere rather than a silent pass.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import signal
 import stat
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -27,18 +29,27 @@ TOKEN_NAME = "token"
 SOCKET_NAME = "friend.sock"
 
 
-def _proc_listen_rows(pids: set[int] | None = None) -> set[str]:
-    """Return the Linux LISTEN rows, optionally only for the given pids."""
+@dataclass
+class _Hosted:
+    """A running hosted child and the paths it serves."""
+
+    child: subprocess.Popen[str]
+    socket_path: Path
+    token_path: Path
+    token: str
+
+
+def _proc_listen_rows(pids: set[int]) -> set[str]:
+    """Return the Linux LISTEN rows that belong to *pids*."""
     inodes: set[str] = set()
-    if pids is not None:
-        for pid in pids:
-            for fd in Path(f"/proc/{pid}/fd").iterdir():
-                try:
-                    target = os.readlink(fd)
-                except OSError:
-                    continue
-                if target.startswith("socket:[") and target.endswith("]"):
-                    inodes.add(target[len("socket:[") : -1])
+    for pid in pids:
+        for fd in Path(f"/proc/{pid}/fd").iterdir():
+            try:
+                target = os.readlink(fd)
+            except OSError:
+                continue
+            if target.startswith("socket:[") and target.endswith("]"):
+                inodes.add(target[len("socket:[") : -1])
     rows: set[str] = set()
     for name in ("tcp", "tcp6"):
         table = Path(f"/proc/net/{name}")
@@ -46,7 +57,7 @@ def _proc_listen_rows(pids: set[int] | None = None) -> set[str]:
             continue
         for line in table.read_text(encoding="utf-8").splitlines()[1:]:
             fields = line.split()
-            if len(fields) > 9 and fields[3] == "0A" and (pids is None or fields[9] in inodes):
+            if len(fields) > 9 and fields[3] == "0A" and fields[9] in inodes:
                 rows.add(f"{name} {fields[1]}")
     return rows
 
@@ -54,18 +65,13 @@ def _proc_listen_rows(pids: set[int] | None = None) -> set[str]:
 def _listeners(pid: int) -> list[str]:
     """Return the TCP sockets *pid* holds in LISTEN state.
 
-    Linux answers from ``/proc`` for the child alone. macOS has no per-process
-    socket table that can be read here (``lsof`` blocks in this environment), so
-    the pid-specific form runs on Linux; the "``uds=`` and neither ``host`` nor
-    ``port``" property is asserted directly in
-    ``tests/cli/test_friend_hosted_cmd.py::test_hosted_gives_uvicorn_uds_and_neither_host_nor_port``
-    and would fail there if the child were ever given a TCP address.
+    Linux answers from ``/proc`` for the child alone. A platform without a
+    per-process socket table cannot answer, so it raises rather than reporting
+    an empty list; the caller skips instead.
     """
-    if Path(f"/proc/{pid}").is_dir():
-        return sorted(_proc_listen_rows({pid}))
-    if sys.platform == "darwin":
-        return []
-    raise AssertionError("this platform offers no way to list a process's TCP listeners")
+    if not Path(f"/proc/{pid}").is_dir():
+        raise AssertionError(f"no per-process socket table for pid {pid} on this platform")
+    return sorted(_proc_listen_rows({pid}))
 
 
 def _await_meta(client: Any, timeout: float = 10.0) -> Any:
@@ -97,12 +103,10 @@ def _wait_for(path: Path, timeout: float = 10.0) -> None:
     assert asyncio.run(support_child.wait_until(path.is_file, timeout)), f"{path} never appeared"
 
 
-def test_hosted_process_serves_the_socket_and_stops_cleanly(socket_dir: Path) -> None:
-    import httpx
-
+def _start(directory: Path) -> _Hosted:
+    """Start the real hosted command in *directory* and return it once it has a token."""
     import mergecraft
 
-    directory = socket_dir
     socket_path = directory / SOCKET_NAME
     token_path = directory / TOKEN_NAME
     source_root = str(Path(mergecraft.__file__).resolve().parents[1])
@@ -135,22 +139,49 @@ def test_hosted_process_serves_the_socket_and_stops_cleanly(socket_dir: Path) ->
         stderr=subprocess.PIPE,
         text=True,
     )
-    try:
-        _wait_for(token_path)
-        token = token_path.read_text(encoding="utf-8").strip()
-        assert token
-        assert stat.S_IMODE(socket_path.stat().st_mode) == 0o660
-        assert stat.S_IMODE(token_path.stat().st_mode) == 0o640
-        assert _listeners(child.pid) == []
+    _wait_for(token_path)
+    return _Hosted(
+        child=child,
+        socket_path=socket_path,
+        token_path=token_path,
+        token=token_path.read_text(encoding="utf-8").strip(),
+    )
 
-        transport = httpx.HTTPTransport(uds=str(socket_path))
+
+def _stop(hosted: _Hosted) -> int:
+    """Stop the child with ``SIGTERM`` and return its exit code."""
+    child = hosted.child
+    if child.poll() is None:
+        child.send_signal(signal.SIGTERM)
+    try:
+        code = child.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        out, err = child.communicate()
+        pytest.fail(f"hosted child did not stop on SIGTERM: {out!r} {err!r}")
+    _stdout, stderr = child.communicate(timeout=5)
+    if code != 0:
+        pytest.fail(f"hosted child exited {code}: {stderr}")
+    return code
+
+
+def test_hosted_process_serves_the_socket_and_stops_cleanly(socket_dir: Path) -> None:
+    import httpx
+
+    hosted = _start(socket_dir)
+    try:
+        assert hosted.token
+        assert stat.S_IMODE(hosted.socket_path.stat().st_mode) == 0o660
+        assert stat.S_IMODE(hosted.token_path.stat().st_mode) == 0o640
+
+        transport = httpx.HTTPTransport(uds=str(hosted.socket_path))
         with httpx.Client(transport=transport, base_url="http://editor", timeout=5) as client:
             # The token file appears before uvicorn has rebound the socket, so
             # wait for the first answer instead of assuming the socket is live.
             anonymous = _await_meta(client)
             assert anonymous.status_code == 401
             authorised = client.get(
-                "/api/hosted/meta", headers={"Authorization": f"Bearer {token}"}
+                "/api/hosted/meta", headers={"Authorization": f"Bearer {hosted.token}"}
             )
             assert authorised.status_code == 200
             assert authorised.json()["contract"] == 1
@@ -160,20 +191,28 @@ def test_hosted_process_serves_the_socket_and_stops_cleanly(socket_dir: Path) ->
             checked = client.post(
                 "/api/hosted/check",
                 json={"configText": None},
-                headers={"Authorization": f"Bearer {token}"},
+                headers={"Authorization": f"Bearer {hosted.token}"},
             )
             assert checked.status_code == 200, checked.text
             assert checked.json() == {"issues": [], "document": {}}
     finally:
-        if child.poll() is None:
-            child.send_signal(signal.SIGTERM)
-        try:
-            code = child.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            child.kill()
-            out, err = child.communicate()
-            pytest.fail(f"hosted child did not stop on SIGTERM: {out!r} {err!r}")
-        _stdout, stderr = child.communicate(timeout=5)
-    assert code == 0, stderr
-    assert not socket_path.exists()
-    assert not token_path.exists()
+        _stop(hosted)
+    assert not hosted.socket_path.exists()
+    assert not hosted.token_path.exists()
+
+
+@pytest.mark.skipif(
+    not Path("/proc/self").is_dir(),
+    reason="a per-process listener table needs /proc; enforced on Linux CI",
+)
+def test_hosted_child_holds_no_tcp_listener(socket_dir: Path) -> None:
+    import httpx
+
+    hosted = _start(socket_dir)
+    try:
+        transport = httpx.HTTPTransport(uds=str(hosted.socket_path))
+        with httpx.Client(transport=transport, base_url="http://editor", timeout=5) as client:
+            _await_meta(client)
+        assert _listeners(hosted.child.pid) == []
+    finally:
+        _stop(hosted)
