@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from mergecraft.friend.github import branch_head, contents_entry, repo_path
+from mergecraft.friend.safe_files import write_pipeline_files
 from mergecraft.utils.workspace import git_repo_root
 
 if TYPE_CHECKING:
@@ -214,15 +215,16 @@ def _write_remote(
     workspace_id: str,
     root: Path,
 ) -> Workspace:
+    # The root is this server's own cache directory, created once here; the files
+    # inside it go through the one confined writer, which removes a missing one.
     root.mkdir(parents=True, exist_ok=True)
-    config_path = root / CONFIG_RELATIVE_PATH
-    workflow_path = root / WORKFLOW_RELATIVE_PATH
-    for path, text in ((config_path, config_text), (workflow_path, workflow_text)):
-        if text is None:
-            path.unlink(missing_ok=True)
-            continue
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+    write_pipeline_files(
+        root,
+        {
+            CONFIG_RELATIVE_PATH.as_posix(): config_text,
+            WORKFLOW_RELATIVE_PATH.as_posix(): workflow_text,
+        },
+    )
     return Workspace(
         id=workspace_id,
         kind="remote",

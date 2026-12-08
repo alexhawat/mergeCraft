@@ -105,6 +105,12 @@ def save_workspace(request: Request, workspace_id: str, body: SaveTargetRequest)
         return _run_save(request, workspace, body, target)
     except UnsafePath as exc:
         return _error(409, "unsafe-path", str(exc))
+    except OSError:
+        return _error(
+            500,
+            "write-failed",
+            "the pipeline files could not be written; both files are unchanged",
+        )
 
 
 def _run_save(

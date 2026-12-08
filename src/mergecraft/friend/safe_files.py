@@ -13,6 +13,11 @@ Every read and every write of those two files goes through this module:
   inside the workspace is refused too: one rule, no resolution of in-repo
   aliases.
 * :func:`read_confined_bytes` opens the leaf with ``O_NOFOLLOW`` after that walk.
+* :func:`write_pipeline_files` writes every named file or none of them: it backs
+  the current bytes up, writes each new text to a sibling temporary opened
+  ``O_CREAT | O_EXCL | O_NOFOLLOW``, replaces the targets in order, and on any
+  failure puts back every file it already replaced, removes the files and
+  directories it created, and raises :class:`PipelineWriteFailed`.
 
 A refusal names the workspace-relative path only. It never carries the link
 target or an absolute path.
@@ -28,7 +33,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
+
+#: The suffix of the sibling temporary a write uses before the rename.
+_TEMPORARY_SUFFIX = ".friend.tmp"
 
 
 class UnsafePath(Exception):
@@ -39,6 +47,13 @@ class UnsafePath(Exception):
             f"{relative} is a symbolic link or leaves the workspace; nothing was written"
         )
         self.relative = relative
+
+
+class PipelineWriteFailed(OSError):
+    """Raised when the two pipeline files could not both be written."""
+
+    def __init__(self) -> None:
+        super().__init__("the pipeline files could not be written; both files are unchanged")
 
 
 def confined_path(root: Path, relative: str) -> Path:
@@ -118,10 +133,117 @@ def spool_confined_file(root: Path, relative: str) -> Iterator[Path]:
         yield path
 
 
+def write_pipeline_files(root: Path, files: Mapping[str, str | None]) -> None:
+    """Write every named file or none of them; a ``None`` text removes a file.
+
+    Missing ``.mergecraft``, ``.github`` and ``.github/workflows`` are created one
+    level at a time, and a directory this call created is removed again when a
+    later step fails. A file whose text is unchanged is not rewritten. On failure
+    every file already replaced is restored from its backup, every temporary is
+    removed, and :class:`PipelineWriteFailed` is raised.
+    """
+    targets = [(relative, confined_path(root, relative), text) for relative, text in files.items()]
+    base = root.resolve()
+    created: list[Path] = []
+    backups: dict[Path, bytes | None] = {}
+    pending: list[tuple[Path, Path]] = []
+    replaced: list[tuple[Path, bytes | None]] = []
+    try:
+        for relative, path, _text in targets:
+            _create_parents(base, path, relative, created)
+        for _relative, path, _text in targets:
+            backups[path] = path.read_bytes() if path.is_file() else None
+        for _relative, path, text in targets:
+            if text is None:
+                continue
+            backup = backups[path]
+            if backup is not None and backup == text.encode("utf-8"):
+                continue
+            pending.append((_write_temporary(path, text), path))
+        for temporary, path in pending:
+            os.replace(temporary, path)
+            replaced.append((path, backups[path]))
+        for _relative, path, text in targets:
+            backup = backups[path]
+            if text is not None or backup is None:
+                continue
+            path.unlink()
+            replaced.append((path, backup))
+    except UnsafePath:
+        _roll_back(pending, replaced, created)
+        raise
+    except OSError as exc:
+        _roll_back(pending, replaced, created)
+        raise PipelineWriteFailed from exc
+
+
+def _create_parents(base: Path, path: Path, relative: str, created: list[Path]) -> None:
+    """Create *path*'s missing parent directories one level at a time."""
+    current = base
+    for part in path.relative_to(base).parts[:-1]:
+        current = current / part
+        try:
+            info = os.lstat(current)
+        except FileNotFoundError:
+            try:
+                os.mkdir(current)
+            except FileExistsError:
+                info = os.lstat(current)
+            else:
+                created.append(current)
+                info = os.lstat(current)
+        if stat.S_ISLNK(info.st_mode) or not stat.S_ISDIR(info.st_mode):
+            raise UnsafePath(relative)
+
+
+def _write_temporary(path: Path, text: str) -> Path:
+    """Write *text* beside *path* in a fresh temporary file and flush it to disk."""
+    temporary = path.with_name(f".{path.name}{_TEMPORARY_SUFFIX}")
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(temporary, flags, 0o666)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(text.encode("utf-8"))
+            handle.flush()
+            os.fsync(handle.fileno())
+    except OSError:
+        temporary.unlink(missing_ok=True)
+        raise
+    return temporary
+
+
+def _roll_back(
+    pending: list[tuple[Path, Path]],
+    replaced: list[tuple[Path, bytes | None]],
+    created: list[Path],
+) -> None:
+    """Undo a failed write: temporaries, then replaced files, then created directories."""
+    for temporary, _path in pending:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            continue
+    for path, backup in reversed(replaced):
+        try:
+            if backup is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(backup)
+        except OSError:
+            continue
+    for directory in reversed(created):
+        try:
+            directory.rmdir()
+        except OSError:
+            continue
+
+
 __all__ = [
+    "PipelineWriteFailed",
     "UnsafePath",
     "confined_path",
     "read_confined_bytes",
     "read_confined_text",
     "spool_confined_file",
+    "write_pipeline_files",
 ]

@@ -142,6 +142,19 @@ version open** leaves the document untouched so it can be compared or copied.
 Neither choice writes anything. A clone whose two files differ from the ones
 fetched from GitHub is refused with `409`, naming the file.
 
+The editor writes both files through one confined writer and reads them the same
+way. A symbolic link anywhere on either file's path is refused — a linked
+`.mergecraft` or `.github` directory, a linked `config.yaml` or `mergecraft.yml`,
+and a link that points back inside the repository — with `409` and the
+workspace-relative path; no byte of the link target is read and nothing is
+written, inside or outside the workspace. Missing `.mergecraft`, `.github` and
+`.github/workflows` directories are created for a save and removed again when it
+fails. Both files are written together or not at all: when the second write
+fails, the first is put back as it was, every temporary file and every directory
+the attempt created is removed, the overlay the page holds is left as it was so
+the save can be retried, and the answer is a structured `500` that says both
+files are unchanged.
+
 ## Credentials
 
 Every model the roster names carries a credential state on the graph card and in

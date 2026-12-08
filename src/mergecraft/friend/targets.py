@@ -15,13 +15,19 @@ import yaml
 
 from mergecraft.friend.document import (
     DocumentHasErrors,
+    DocumentWriteFailed,
     StaleDocument,
     WorkspaceNotWritable,
     file_hashes,
     save,
 )
 from mergecraft.friend.github import branch_head, contents_entry, repo_path
-from mergecraft.friend.safe_files import UnsafePath, read_confined_bytes
+from mergecraft.friend.safe_files import (
+    PipelineWriteFailed,
+    UnsafePath,
+    read_confined_bytes,
+    write_pipeline_files,
+)
 from mergecraft.friend.workspaces import (
     CONFIG_RELATIVE_PATH,
     WORKFLOW_RELATIVE_PATH,
@@ -34,6 +40,14 @@ if TYPE_CHECKING:
     from mergecraft.friend.state import FriendState
     from mergecraft.friend.workspaces import Workspace
 
+#: A clone save whose workspace copy could not follow: the clone itself is written.
+CACHE_FAILED_AFTER_CLONE = (
+    "the clone was written, but the workspace copy could not be updated; reload the page"
+)
+#: A GitHub save whose local cache could not be refreshed: the GitHub change is made.
+CACHE_FAILED_AFTER_GITHUB = (
+    "the GitHub change was made, but the workspace copy could not be updated; reload the page"
+)
 #: The title every pull request this plan opens carries (spec §8).
 PULL_REQUEST_TITLE = "chore(mergecraft): update review pipeline"
 COMMIT_MESSAGE = PULL_REQUEST_TITLE
@@ -418,23 +432,28 @@ def save_clone(
     hashes = (
         dict(options.hashes) if workspace.kind == "local" and options.hashes else file_hashes(clone)
     )
-    try:
-        save(clone, document, hashes)
-    except UnsafePath as exc:
-        raise TargetError(409, "unsafe-path", str(exc)) from None
-    except StaleDocument as exc:
-        raise TargetError(409, "stale", str(exc)) from None
-    except (DocumentHasErrors, WorkspaceNotWritable, ValueError, OSError) as exc:
-        raise TargetError(409, "clone-refused", str(exc)) from None
     workflow = next(
         (entry for entry in files if str(entry.get("path")) == WORKFLOW_RELATIVE_PATH.as_posix()),
         None,
     )
+    workflow_text: str | None = None
     if workflow is not None and workflow.get("before") != workflow.get("after"):
-        clone.workflow_path.parent.mkdir(parents=True, exist_ok=True)
-        clone.workflow_path.write_text(str(workflow.get("after") or ""), encoding="utf-8")
+        workflow_text = str(workflow.get("after") or "")
+    try:
+        save(clone, document, hashes, workflow_text=workflow_text)
+    except UnsafePath as exc:
+        raise TargetError(409, "unsafe-path", str(exc)) from None
+    except (PipelineWriteFailed, DocumentWriteFailed) as exc:
+        raise TargetError(500, "write-failed", str(exc)) from None
+    except StaleDocument as exc:
+        raise TargetError(409, "stale", str(exc)) from None
+    except (DocumentHasErrors, WorkspaceNotWritable, ValueError, OSError) as exc:
+        raise TargetError(409, "clone-refused", str(exc)) from None
     if workspace.kind != "local":
-        _write_workspace_files(workspace, files)
+        try:
+            _write_workspace_files(workspace, files)
+        except PipelineWriteFailed as exc:
+            raise TargetError(500, "write-failed", CACHE_FAILED_AFTER_CLONE) from exc
     workspace.overlay.clear()
     return SaveOutcome(
         target="clone",
@@ -490,20 +509,23 @@ def _paths() -> tuple[str, str]:
 
 
 def _write_workspace_files(workspace: Workspace, files: list[dict[str, Any]]) -> None:
-    """Make a remote workspace's copy match what the clone just received."""
-    for entry in files:
-        relative = str(entry.get("path") or "")
-        if relative not in _paths():
-            continue
-        path = workspace.root / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(str(entry.get("after") or ""), encoding="utf-8")
+    """Make a workspace's copy match what the save just wrote, through the confined writer."""
+    wanted = {
+        str(entry.get("path")): str(entry.get("after") or "")
+        for entry in files
+        if str(entry.get("path")) in _paths()
+    }
+    if wanted:
+        write_pipeline_files(workspace.root, wanted)
 
 
 def _refresh_remote(workspace: Workspace, state: FriendState, files: list[dict[str, Any]]) -> None:
     """Make the workspace match the saved document and re-read the SHAs."""
+    try:
+        _write_workspace_files(workspace, files)
+    except PipelineWriteFailed as exc:
+        raise TargetError(500, "write-failed", CACHE_FAILED_AFTER_GITHUB) from exc
     workspace.overlay.clear()
-    _write_workspace_files(workspace, files)
     if workspace.repo is None or workspace.default_branch is None:
         return
     owner, name = _split(workspace)
@@ -534,6 +556,8 @@ def target_named(name: str) -> Target | None:
 
 
 __all__ = [
+    "CACHE_FAILED_AFTER_CLONE",
+    "CACHE_FAILED_AFTER_GITHUB",
     "COMMIT_MESSAGE",
     "PR_BODY_ENDING",
     "PULL_REQUEST_TITLE",
