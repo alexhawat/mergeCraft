@@ -64,11 +64,15 @@ jobs:
           full=true
           case "$EVENT" in
             pull_request)
-              git fetch --no-tags origin "$BASE_REF"
-              if git diff --name-only "origin/${BASE_REF}...HEAD" | grep -Eq "$pattern"; then
-                full=true
-              else
-                full=false
+              # A failed fetch or an unreadable diff fails open to the full
+              # matrix; only a complete diff may narrow it.
+              if git fetch --no-tags origin "$BASE_REF" \
+                && git diff --name-only "origin/${BASE_REF}...HEAD" > "$range_file" 2>/dev/null; then
+                if grep -Eq "$pattern" "$range_file"; then
+                  full=true
+                else
+                  full=false
+                fi
               fi
               ;;
             push)

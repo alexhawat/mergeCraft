@@ -31,6 +31,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from scanner_waivers import DEFAULT_PATH, Waiver, is_waived, load_waivers
+
 MARKER_PREFIX = "<!-- security-sweep:"
 MARKER_SUFFIX = " -->"
 _NO_FIX = "none published"
@@ -112,7 +116,6 @@ def parse_pip_audit(document: Any) -> list[Advisory]:
 
 
 _NPM_BLOCKING = frozenset({"high", "critical"})
-_NPM_NO_FIX = "upgrade the parent package"
 
 
 def _npm_advisory_ids(vulnerability: dict[str, Any]) -> list[str]:
@@ -124,7 +127,9 @@ def _npm_advisory_ids(vulnerability: dict[str, Any]) -> list[str]:
         if "/advisories/" in url:
             ids.append(url.rsplit("/", 1)[-1])
         elif via.get("source"):
-            ids.append(f"npm:{via['source']}")
+            # Same spelling as ci_npm_audit_gate: a waiver written from one path
+            # must match the other.
+            ids.append(str(via["source"]))
     return ids
 
 
@@ -132,7 +137,8 @@ def parse_npm_audit(document: Any) -> list[Advisory]:
     """Return one advisory per high/critical package in ``npm audit --json``.
 
     The gate policy is the same as ``ci_npm_audit_gate.py`` (high and critical
-    block); low and moderate entries are noise on a tracking issue.
+    block); low and moderate entries are noise on a tracking issue. ``collect``
+    applies the same ``npm-audit`` waivers the gate does.
     """
     if not isinstance(document, dict) or not isinstance(document.get("vulnerabilities"), dict):
         raise ReportError("npm audit: expected an object with a 'vulnerabilities' mapping")
@@ -145,9 +151,12 @@ def parse_npm_audit(document: Any) -> list[Advisory]:
             continue
         fix = vulnerability.get("fixAvailable")
         if isinstance(fix, dict):
-            fixed = str(fix.get("version") or _NPM_NO_FIX)
+            fixed = str(fix.get("version") or fix.get("name") or _NO_FIX)
+        elif fix is True:
+            fixed = "next release"
         else:
-            fixed = _NPM_NO_FIX if not fix else "next release"
+            # ``fixAvailable: false`` means no published fix exists.
+            fixed = _NO_FIX
         ids = _npm_advisory_ids(vulnerability)
         found.append(
             Advisory(
@@ -236,6 +245,7 @@ def collect(
     npm_audit: Path | None,
     lockcheck: str,
     images: list[tuple[str, Path]],
+    waivers: list[Waiver] | None = None,
 ) -> tuple[SweepResult, dict[str, str]]:
     """Parse every report; return the result and the scanned image digests."""
     advisories: list[Advisory] = []
@@ -264,7 +274,16 @@ def collect(
     try:
         if npm_audit is None:
             raise ReportError("npm audit: no report path was given")
-        advisories.extend(parse_npm_audit(_load_json(npm_audit, "npm audit")))
+        npm_findings = parse_npm_audit(_load_json(npm_audit, "npm audit"))
+        for advisory in npm_findings:
+            ids = [item.strip() for item in advisory.advisory_id.split(",") if item.strip()]
+            if is_waived(waivers or [], scanner="npm-audit", rule=advisory.package):
+                continue
+            if ids and all(
+                is_waived(waivers or [], scanner="npm-audit", rule=item) for item in ids
+            ):
+                continue
+            advisories.append(advisory)
     except ReportError as exc:
         problems.append(str(exc))
     for image, path in images:
@@ -379,8 +398,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--npm-audit",
         type=Path,
-        default=None,
+        required=True,
         help="npm audit --json report for the agent-CLI lockfile",
+    )
+    parser.add_argument(
+        "--waivers",
+        type=Path,
+        default=None,
+        help="scanner waiver file (default: .github/scanner-waivers.toml)",
     )
     parser.add_argument("--lockcheck", required=True, help="pass | fail")
     parser.add_argument("--image", type=_image_arg, action="append", default=[])
@@ -394,6 +419,7 @@ def main(argv: list[str] | None = None) -> int:
         npm_audit=args.npm_audit,
         lockcheck=args.lockcheck,
         images=list(args.image),
+        waivers=load_waivers(args.waivers or Path(__file__).resolve().parents[1] / DEFAULT_PATH),
     )
     ids = result.finding_ids
     digest = fingerprint(ids) if ids else ""

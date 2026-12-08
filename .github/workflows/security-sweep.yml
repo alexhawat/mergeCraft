@@ -53,7 +53,7 @@ env:
 
 jobs:
   python-audit:
-    name: Python audit (lockcheck, bandit, pip-audit)
+    name: Dependency audit (lockcheck, bandit, pip-audit, npm)
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -87,9 +87,9 @@ jobs:
           set -uo pipefail
           rm -f sweep/bandit.json sweep/pip-audit.json
           uv_bin="$(command -v uv)"
-          # Both tools write JSON reports the reporting job reads. bandit runs
-          # with --exit-zero so a code finding cannot stop the recipe before
-          # pip-audit runs; its findings are still read from the report.
+          # All three tools write JSON reports the reporting job reads. bandit
+          # runs with --exit-zero so a code finding cannot stop the recipe
+          # before pip-audit runs; its findings are still read from the report.
           if make security \
             BANDIT="${uv_bin} run bandit --exit-zero" \
             BANDIT_JSON=sweep/bandit.json \
@@ -111,7 +111,7 @@ jobs:
             echo "npm audit reported advisories; the reporting job reads its report"
           fi
 
-      - name: Upload the Python reports
+      - name: Upload the sweep reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:

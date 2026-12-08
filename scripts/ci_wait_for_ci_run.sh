@@ -10,14 +10,15 @@
 # prints the URL of the run it accepted.
 #
 # Inputs come from the environment GitHub sets: GITHUB_SHA, GITHUB_REF_NAME,
-# GITHUB_REPOSITORY and GH_TOKEN. WAIT_TIMEOUT_SECONDS (default 3600) and
+# GITHUB_REPOSITORY and GH_TOKEN. WAIT_TIMEOUT_SECONDS (default 2400, under the
+# consuming job's 45-minute budget) and
 # WAIT_INTERVAL_SECONDS (default 30) are test seams.
 set -euo pipefail
 
 sha="${GITHUB_SHA:?GITHUB_SHA is required}"
 branch="${GITHUB_REF_NAME:?GITHUB_REF_NAME is required}"
 repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
-timeout_seconds="${WAIT_TIMEOUT_SECONDS:-3600}"
+timeout_seconds="${WAIT_TIMEOUT_SECONDS:-2400}"
 interval_seconds="${WAIT_INTERVAL_SECONDS:-30}"
 deadline=$((SECONDS + timeout_seconds))
 
@@ -37,6 +38,7 @@ matching = [
     run
     for run in runs
     if run.get("path") == ".github/workflows/ci.yml"
+    and run.get("event") == "push"
     and run.get("head_sha") == sha
     and run.get("head_branch") == branch
 ]

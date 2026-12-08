@@ -80,9 +80,9 @@ coverage-delta check:
 | Patch coverage | Run **fails** on an unexercised changed line |
 | Coverage delta | A missing base artifact is a **warning** (floors, ratchet and patch coverage still gate); a regression fails |
 
-``scripts/ci_coverage_delta_gate.sh`` remains the wrapper for the non-PR path
-(``make coverage-gate`` with sharding); the PR merge-base worktree measurement
-it used to orchestrate is gone.
+No workflow calls ``scripts/ci_coverage_delta_gate.sh`` any more; it is kept only
+because its wrapper tests pin the non-PR ``make coverage-gate`` path, and the PR
+merge-base worktree measurement it used to orchestrate is gone.
 
 ### Coverage shards
 

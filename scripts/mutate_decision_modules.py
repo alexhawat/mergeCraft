@@ -182,7 +182,7 @@ def _ensure_sandbox_venv(repo_root: Path) -> Path:
     return repo_root / ".venv" / "bin" / "python"
 
 
-def _build_inputs() -> tuple[str, ...]:
+def _build_inputs(repo_root: Path = REPO) -> tuple[str, ...]:
     """Return the repo-relative paths the sandbox mirror must contain.
 
     The mirror fallback is used when ``git worktree add`` fails, so it has to be
@@ -190,7 +190,7 @@ def _build_inputs() -> tuple[str, ...]:
     every path ``pyproject.toml`` names for the sdist/wheel. Paths are read at
     run time so a packaging change does not silently break the mirror.
     """
-    data = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))
+    data = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
     targets = data.get("tool", {}).get("hatch", {}).get("build", {}).get("targets", {})
     names = ["src", "scripts", "tests", "uv.lock", "pyproject.toml", "README.md", "LICENSE"]
     names.extend(str(item) for item in targets.get("sdist", {}).get("include", []))
@@ -199,19 +199,24 @@ def _build_inputs() -> tuple[str, ...]:
     return tuple(dict.fromkeys(normalized))
 
 
-def _mirror_repository(mirror: Path) -> None:
+_IGNORED_MIRROR_NAMES = shutil.ignore_patterns(
+    "__pycache__", "*.pyc", "node_modules", ".venv", ".venv-*", ".git"
+)
+
+
+def _mirror_repository(mirror: Path, *, repo_root: Path = REPO) -> None:
     """Copy every build input into ``mirror``, skipping paths already covered."""
     copied_dirs: list[str] = []
-    for name in _build_inputs():
+    for name in _build_inputs(repo_root):
         if any(name == copied or name.startswith(f"{copied}/") for copied in copied_dirs):
             continue
-        source = REPO / name
+        source = repo_root / name
         if not source.exists():
             print(f"mirror: skipping missing build input {name}", file=sys.stderr)
             continue
         destination = mirror / name
         if source.is_dir():
-            shutil.copytree(source, destination, symlinks=True)
+            shutil.copytree(source, destination, symlinks=True, ignore=_IGNORED_MIRROR_NAMES)
             copied_dirs.append(name)
         else:
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -226,7 +231,7 @@ def _prepare_mutation_sandbox() -> tuple[Path, Path, Path, Callable[[], None]]:
         _add_git_worktree(work_dir)
     except RuntimeError:
         mirror = tmp / "mirror"
-        _mirror_repository(mirror)
+        _mirror_repository(mirror, repo_root=REPO)
         work_dir = mirror
 
     python = _ensure_sandbox_venv(work_dir)
@@ -660,6 +665,17 @@ def main(argv: list[str] | None = None) -> int:
         results, _load_module_thresholds() if args.module_thresholds else {}
     )
     _write_step_summary(results, module_failures)
+
+    if args.modules:
+        # A blocking run names its module; a module that yields no eligible
+        # mutant would otherwise report success without scoring anything.
+        empty = [result.module for result in results if result.mutants == 0]
+        if empty:
+            print(
+                "ERROR: selected module(s) produced no eligible mutants: " + ", ".join(empty),
+                file=sys.stderr,
+            )
+            return 2
 
     if any(result.errors for result in results):
         print("ERROR: invalid mutation runs; escape score is incomplete.", file=sys.stderr)
