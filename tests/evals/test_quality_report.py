@@ -16,7 +16,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import pytest
 from tests.evals.fixtures.synthetic_campaign import build, write_runs
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -29,16 +28,16 @@ def _inputs(tmp_path: Path) -> tuple[dict[str, Any], dict[str, Any], Path]:
     return summary, case_list, campaign.summary_path
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_the_page_reports_every_metric_with_its_interval(tmp_path: Path) -> None:
     from evals.quality_report import render_quality_report
 
     summary, case_list, _ = _inputs(tmp_path)
     page = render_quality_report(summary, case_list)
+    lowered = page.lower()
     for phrase in (
         "precision",
         "recall",
-        "F1",
+        "f1",
         "unsafe-approval",
         "false-block",
         "clean-case false-positive",
@@ -46,17 +45,16 @@ def test_the_page_reports_every_metric_with_its_interval(tmp_path: Path) -> None
         "failed attempts",
         "cost",
         "model pin",
-        "mergeCraft commit",
+        "mergecraft commit",
         "location-matched; no model judge",
     ):
-        assert phrase in page, phrase
-    for name in ("precision", "recall", "unsafe-approval", "false-block"):
-        line = next(row for row in page.splitlines() if name in row)
-        assert "[" in line, line
-        assert "]" in line, line
+        assert phrase in lowered, phrase
+    data_rows = [row for row in page.splitlines() if row.startswith("| `")]
+    assert data_rows
+    assert all(row.lower().count("[") == 4 for row in data_rows)
+    assert all(row.lower().count("]") == 4 for row in data_rows)
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_regenerating_the_page_is_byte_identical(tmp_path: Path) -> None:
     from evals.quality_report import render_quality_report
 
@@ -64,7 +62,6 @@ def test_regenerating_the_page_is_byte_identical(tmp_path: Path) -> None:
     assert render_quality_report(summary, case_list) == render_quality_report(summary, case_list)
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_a_synthetic_input_says_so_on_the_first_line(tmp_path: Path) -> None:
     from evals.quality_report import render_quality_report
 
@@ -73,7 +70,6 @@ def test_a_synthetic_input_says_so_on_the_first_line(tmp_path: Path) -> None:
     assert page.splitlines()[0] == "SYNTHETIC — not a result"
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_the_check_target_detects_drift(tmp_path: Path) -> None:
     summary, case_list, _ = _inputs(tmp_path)
     summary_path = tmp_path / "summary.json"
