@@ -11,7 +11,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from mergecraft.cli.init_cmd import config_template, workflow_template
 from mergecraft.config.yaml_unique import safe_load_unique
 from mergecraft.friend.document import NoWorkflowFile, check, preview
-from mergecraft.friend.targets import TARGETS, TargetError, TargetOptions, target_named
+from mergecraft.friend.safe_files import UnsafePath
+from mergecraft.friend.targets import TARGETS, Target, TargetError, TargetOptions, target_named
 from mergecraft.friend.workspaces import GitHubRequestFailed
 
 if TYPE_CHECKING:
@@ -100,7 +101,19 @@ def save_workspace(request: Request, workspace_id: str, body: SaveTargetRequest)
     target = target_named(body.target)
     if target is None:
         return _error(400, "unknown-target", f"unknown save target {body.target!r}")
+    try:
+        return _run_save(request, workspace, body, target)
+    except UnsafePath as exc:
+        return _error(409, "unsafe-path", str(exc))
 
+
+def _run_save(
+    request: Request,
+    workspace: Workspace,
+    body: SaveTargetRequest,
+    target: Target,
+) -> Any:
+    """Validate the document and hand it to *target*; unsafe paths escape to the route."""
     errors = [item for item in check(workspace, body.document) if item["severity"] == "error"]
     if errors:
         return JSONResponse(

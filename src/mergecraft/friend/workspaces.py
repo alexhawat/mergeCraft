@@ -61,19 +61,32 @@ class Workspace:
     library_name: str | None = None
 
     @property
+    def config_relative_path(self) -> Path:
+        """The document's path relative to :attr:`root`.
+
+        A library workspace's document is the named file in the library directory.
+        """
+        if self.kind == "library" and self.library_name is not None:
+            return Path(f"{self.library_name}.yaml")
+        return CONFIG_RELATIVE_PATH
+
+    @property
+    def workflow_relative_path(self) -> Path:
+        """The consumer workflow's path relative to :attr:`root`."""
+        return WORKFLOW_RELATIVE_PATH
+
+    @property
     def config_path(self) -> Path:
         """The committed pipeline document inside this workspace.
 
         A library workspace's document is the named file in the library directory.
         """
-        if self.kind == "library" and self.library_name is not None:
-            return self.root / f"{self.library_name}.yaml"
-        return self.root / CONFIG_RELATIVE_PATH
+        return self.root / self.config_relative_path
 
     @property
     def workflow_path(self) -> Path:
         """The consumer workflow inside this workspace."""
-        return self.root / WORKFLOW_RELATIVE_PATH
+        return self.root / self.workflow_relative_path
 
 
 def local_workspace(root: Path) -> Workspace | None:

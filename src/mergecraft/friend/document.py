@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import difflib
 import hashlib
-import shutil
 import tempfile
 from collections import Counter
 from collections.abc import Mapping
@@ -44,6 +43,11 @@ from mergecraft.config.roster_graph import (
 from mergecraft.config.settings import RepoSettings
 from mergecraft.friend.credentials import effective_model_slots, status_for_document
 from mergecraft.friend.layout import layout as build_layout
+from mergecraft.friend.safe_files import (
+    read_confined_bytes,
+    read_confined_text,
+    spool_confined_file,
+)
 from mergecraft.friend.stages import STAGES, summaries
 from mergecraft.models import parse_model
 from mergecraft.workflow.auth_manifest import (
@@ -110,8 +114,8 @@ def issue(
 def file_hashes(workspace: Workspace) -> dict[str, str]:
     """Return the SHA-256 hex of both workspace files; a missing file is ``""``."""
     return {
-        "config": _digest(workspace.config_path),
-        "workflow": _digest(workspace.workflow_path),
+        "config": _digest(workspace, workspace.config_relative_path.as_posix()),
+        "workflow": _digest(workspace, workspace.workflow_relative_path.as_posix()),
     }
 
 
@@ -150,7 +154,8 @@ def load_document(workspace: Workspace) -> dict[str, Any]:
         from mergecraft.friend.library import load as load_library
 
         return load_library(str(workspace.library_name), directory=workspace.root)
-    return load_config_dict(workspace.config_path)
+    with spool_confined_file(workspace.root, workspace.config_relative_path.as_posix()) as path:
+        return load_config_dict(path)
 
 
 def view(
@@ -197,19 +202,21 @@ def preview(
 ) -> dict[str, Any]:
     """Return the two files' before/after text and a unified diff; write nothing."""
     issues = check(workspace, document)
-    before_config = _read_text(workspace.config_path)
+    relative = workspace.config_relative_path.as_posix()
+    before_config = read_confined_text(workspace.root, relative)
     after_config = before_config
     with tempfile.TemporaryDirectory() as tmp:
         temporary = Path(tmp) / "config.yaml"
-        if workspace.config_path.is_file():
-            shutil.copyfile(workspace.config_path, temporary)
+        temporary.write_bytes(before_config.encode("utf-8"))
         try:
             save_config_dict(temporary, dict(document))
         except (ValueError, yaml.YAMLError):
             after_config = before_config
         else:
-            after_config = _read_text(temporary)
-    before_workflow = _read_text(workspace.workflow_path)
+            after_config = temporary.read_text(encoding="utf-8")
+    before_workflow = read_confined_text(
+        workspace.root, workspace.workflow_relative_path.as_posix()
+    )
     after_workflow = workspace.overlay.get("workflow_text", before_workflow)
     if wire_workflow:
         try:
@@ -250,10 +257,12 @@ def save(
             after_workflow = _wired_workflow_text(workspace, document)
         except WiringFailure as exc:
             raise DocumentHasErrors([issue("error", "workflow-wiring", "", exc.message)]) from None
-    before_config = workspace.config_path.read_bytes() if workspace.config_path.is_file() else None
+    before_config = read_confined_bytes(workspace.root, workspace.config_relative_path.as_posix())
     save_config_dict(workspace.config_path, dict(document))
     if after_workflow is not None:
-        current_workflow = _read_text(workspace.workflow_path)
+        current_workflow = read_confined_text(
+            workspace.root, workspace.workflow_relative_path.as_posix()
+        )
         if after_workflow != current_workflow:
             try:
                 _write_text_atomic(workspace.workflow_path, after_workflow)
@@ -263,19 +272,44 @@ def save(
     return file_hashes(workspace)
 
 
+def _write_text_atomic(path: Path, text: str) -> None:
+    """Replace *path* with *text* without leaving a half-written workflow behind."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.friend.tmp")
+    temporary.write_text(text, encoding="utf-8")
+    try:
+        temporary.replace(path)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def _restore_file(path: Path, data: bytes | None) -> None:
+    """Put *path* back the way it was before a two-file save started."""
+    if data is None:
+        path.unlink(missing_ok=True)
+        return
+    path.write_bytes(data)
+
+
 def _wired_workflow_text(workspace: Workspace, document: Mapping[str, Any]) -> str:
     """Return the workflow text after ``apply_workflow_sync`` runs on a temporary copy."""
     overlay = workspace.overlay.get("workflow_text")
     if overlay is None and not workspace.workflow_path.is_file():
         msg = "this workspace has no workflow file"
         raise NoWorkflowFile(msg)
-    start = overlay if overlay is not None else _read_text(workspace.workflow_path)
+    start = (
+        overlay
+        if overlay is not None
+        else read_confined_text(workspace.root, workspace.workflow_relative_path.as_posix())
+    )
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         config_target = root / ".mergecraft" / "config.yaml"
         config_target.parent.mkdir(parents=True, exist_ok=True)
-        if workspace.config_path.is_file():
-            shutil.copyfile(workspace.config_path, config_target)
+        config_target.write_bytes(
+            read_confined_bytes(workspace.root, workspace.config_relative_path.as_posix()) or b""
+        )
         save_config_dict(config_target, dict(document))
         workflow_target = root / ".github" / "workflows" / "mergecraft.yml"
         workflow_target.parent.mkdir(parents=True, exist_ok=True)
@@ -315,34 +349,9 @@ def _apply_credentials(
                 entry["credential"] = "wired"
 
 
-def _write_text_atomic(path: Path, text: str) -> None:
-    """Replace *path* with *text* without leaving a half-written workflow behind."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(f".{path.name}.friend.tmp")
-    temporary.write_text(text, encoding="utf-8")
-    try:
-        temporary.replace(path)
-    except OSError:
-        temporary.unlink(missing_ok=True)
-        raise
-
-
-def _restore_file(path: Path, data: bytes | None) -> None:
-    """Put *path* back the way it was before a two-file save started."""
-    if data is None:
-        path.unlink(missing_ok=True)
-        return
-    path.write_bytes(data)
-
-
-def _digest(path: Path) -> str:
-    if not path.is_file():
-        return ""
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _read_text(path: Path) -> str:
-    return path.read_text(encoding="utf-8") if path.is_file() else ""
+def _digest(workspace: Workspace, relative: str) -> str:
+    data = read_confined_bytes(workspace.root, relative)
+    return "" if data is None else hashlib.sha256(data).hexdigest()
 
 
 def _file_entry(path: str, before: str, after: str) -> dict[str, str]:
@@ -417,7 +426,10 @@ def _wiring_issues(workspace: Workspace, document: Mapping[str, Any]) -> list[di
     if not workspace.workflow_path.is_file():
         return []
     try:
-        wired = parse_auth_manifest(workspace.workflow_path)
+        with spool_confined_file(
+            workspace.root, workspace.workflow_relative_path.as_posix()
+        ) as manifest:
+            wired = parse_auth_manifest(manifest)
     except (WorkflowAuthManifestError, ValueError) as exc:
         return [issue("warning", "workflow", "", str(exc))]
     # Implicit agents run too, so their default chains need a wired provider as
@@ -444,20 +456,21 @@ def _wiring_issues(workspace: Workspace, document: Mapping[str, Any]) -> list[di
 
 
 def _writer_issues(workspace: Workspace, document: Mapping[str, Any]) -> list[dict[str, Any]]:
-    path = workspace.config_path
-    if not path.is_file():
+    relative = workspace.config_relative_path.as_posix()
+    data = read_confined_bytes(workspace.root, relative)
+    if data is None:
         return []
     with tempfile.TemporaryDirectory() as tmp:
         temporary = Path(tmp) / "config.yaml"
-        shutil.copyfile(path, temporary)
-        before = _read_text(temporary)
+        temporary.write_bytes(data)
+        before = temporary.read_text(encoding="utf-8")
         try:
             save_config_dict(temporary, dict(document))
         except yaml.YAMLError as exc:
             return [issue("error", "document", "", str(exc))]
         except ValueError as exc:
             return [issue("error", "writer", "", str(exc))]
-        after = _read_text(temporary)
+        after = temporary.read_text(encoding="utf-8")
     return _comment_warnings(before, after, document)
 
 

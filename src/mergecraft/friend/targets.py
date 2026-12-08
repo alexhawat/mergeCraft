@@ -21,6 +21,7 @@ from mergecraft.friend.document import (
     save,
 )
 from mergecraft.friend.github import branch_head, contents_entry, repo_path
+from mergecraft.friend.safe_files import UnsafePath, read_confined_bytes
 from mergecraft.friend.workspaces import (
     CONFIG_RELATIVE_PATH,
     WORKFLOW_RELATIVE_PATH,
@@ -29,7 +30,6 @@ from mergecraft.friend.workspaces import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from mergecraft.friend.state import FriendState
     from mergecraft.friend.workspaces import Workspace
@@ -400,9 +400,13 @@ def save_clone(
     if clone is None:
         raise TargetError(409, "no-clone", "no local clone of this repository was found")
     if workspace.kind != "local":
-        for key, path in (("config", clone.config_path), ("workflow", clone.workflow_path)):
-            source = workspace.config_path if key == "config" else workspace.workflow_path
-            if _bytes_or_none(path) != _bytes_or_none(source):
+        for key, relative in (
+            ("config", workspace.config_relative_path),
+            ("workflow", workspace.workflow_relative_path),
+        ):
+            local = read_confined_bytes(clone.root, relative.as_posix())
+            fetched = read_confined_bytes(workspace.root, relative.as_posix())
+            if local != fetched:
                 raise TargetError(
                     409,
                     "clone-differs",
@@ -416,6 +420,8 @@ def save_clone(
     )
     try:
         save(clone, document, hashes)
+    except UnsafePath as exc:
+        raise TargetError(409, "unsafe-path", str(exc)) from None
     except StaleDocument as exc:
         raise TargetError(409, "stale", str(exc)) from None
     except (DocumentHasErrors, WorkspaceNotWritable, ValueError, OSError) as exc:
@@ -477,10 +483,6 @@ def _document_from(files: list[dict[str, Any]]) -> dict[str, Any]:
             if isinstance(loaded, dict):
                 return loaded
     return {}
-
-
-def _bytes_or_none(path: Path) -> bytes | None:
-    return path.read_bytes() if path.is_file() else None
 
 
 def _paths() -> tuple[str, str]:
