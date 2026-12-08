@@ -140,6 +140,52 @@ async def test_an_unset_bound_position_reports_the_missing_credential_line_and_n
 
 
 @pytest.mark.asyncio
+async def test_an_unset_position_is_skipped_and_the_next_position_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A bound chain skips an unavailable position and runs the next one.
+
+    ``[A keyed by REVIEW_KEY_UNSET, A keyed by REVIEW_KEY_SET]``: the first
+    position's own variable is unset, so the chain walks past it exactly like the
+    roster path and the unbound retryable path, and runs the second position on
+    its own key. The skip never falls through to the ambient provider key, and
+    the single executed attempt restores the environment afterwards.
+    """
+    from mergecraft.agents.resolution.chain import run_with_model_chain
+    from mergecraft.agents.resolution.credentials import SlotBinding
+
+    unset_source = "REVIEW_KEY_UNSET"
+    set_source = "REVIEW_KEY_SET"
+    set_value = "slot-key-1-DO-NOT-LEAK"
+    monkeypatch.delenv(unset_source, raising=False)
+    monkeypatch.setenv(set_source, set_value)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "ambient-anthropic-key")
+    settings = _settings()
+    slots = [
+        SlotBinding(slug=A, source=unset_source),
+        SlotBinding(slug=A, source=set_source),
+    ]
+    target = _target(A, settings)
+    attempts: list[tuple[str, str | None]] = []
+
+    async def run_once(slug: str) -> AgentResult:
+        attempts.append((slug, os.environ.get(target)))
+        return AgentResult(success=True, terminal_submission_received=True)
+
+    before = dict(os.environ)
+    _winning_slug, result = await run_with_model_chain(
+        settings=settings, run_once=run_once, slots=slots
+    )
+
+    assert result.success is True, result.error
+    assert attempts == [(A, set_value)], (
+        "the available position must run once with its own key; "
+        f"the unset position must never run on the ambient key: {attempts}"
+    )
+    assert dict(os.environ) == before, "the skipped position must leave the environment unchanged"
+
+
+@pytest.mark.asyncio
 async def test_pin_runs_the_first_position_only(monkeypatch: pytest.MonkeyPatch) -> None:
     """``pin=True`` cuts the bound chain to its first position."""
     from mergecraft.agents.resolution.chain import run_with_model_chain

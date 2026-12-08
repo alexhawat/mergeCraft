@@ -163,6 +163,56 @@ def test_bound_variable_name_is_absent_from_child_environments_even_when_allowli
     assert SOURCE_1 not in child
 
 
+def test_a_child_outside_the_dispatch_window_does_not_inherit_a_bound_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The run-level scope hides bound names from every child, not just a dispatched agent.
+
+    ``bound_credential_env_scope`` now wraps the whole run, so a child built
+    outside the reviewer-dispatch window still drops the names: ``filter_env``
+    and ``build_agent_env`` do it for allowlisted names, and a child that is not
+    built by ``filter_env`` — the trusted setup script — uses
+    ``env_without_bound_credential_names`` and drops them too, while ordinary
+    variables such as ``PATH`` survive. Outside the scope the names are admitted
+    again.
+    """
+    from mergecraft.utils.secrets import (
+        bound_credential_env_scope,
+        build_agent_env,
+        clear_env_allowlist,
+        filter_env,
+        set_env_allowlist,
+    )
+
+    _set_sources(monkeypatch)
+    monkeypatch.setenv("PATH", "/usr/bin")
+    set_env_allowlist("\n".join(SOURCES))
+    try:
+        outside = filter_env()
+        assert all(name in outside for name in SOURCES), (
+            "the allowlist admits the names outside any scope"
+        )
+
+        with bound_credential_env_scope(SOURCES):
+            from mergecraft.utils.secrets import env_without_bound_credential_names
+
+            filtered = filter_env()
+            child = build_agent_env("claude")
+            raw_child = env_without_bound_credential_names()
+
+        after = filter_env()
+    finally:
+        clear_env_allowlist()
+
+    assert all(name not in filtered for name in SOURCES), filtered
+    assert all(name not in child for name in SOURCES), child
+    assert all(name not in raw_child for name in SOURCES), raw_child
+    assert filtered["PATH"] == "/usr/bin"
+    assert child["PATH"] == "/usr/bin"
+    assert raw_child["PATH"] == "/usr/bin"
+    assert all(name in after for name in SOURCES), "the last scope to exit must re-admit the names"
+
+
 def test_the_target_variable_carries_the_slot_value_and_nothing_else(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
