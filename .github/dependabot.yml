@@ -27,7 +27,8 @@ version: 2
 # - `target-branch` only applies to version updates. Security updates always
 #   open against the default branch (`main`), and with a non-default target the
 #   options below (the `*-security` groups included) no longer apply to them.
-#   They are moved to `dep_test` by the lane's router or handled by hand.# - Dependabot reads the manifests on the target branch, so `dep_test` must be
+#   They are moved to `dep_test` by the lane's router or handled by hand.
+# - Dependabot reads the manifests on the target branch, so `dep_test` must be
 #   kept level with `main`: after each promotion, `main` is merged back into it.
 #
 # `dependabot[bot]` is exempted from the `mergecraft review` gate on `main`,
@@ -95,6 +96,7 @@ updates:
         update-types:
           - patch
           - minor
+      # Ignored while the target is not the default branch (see the header).
       github-actions-security:
         applies-to: security-updates
         patterns: ["*"]
@@ -116,6 +118,7 @@ updates:
         update-types:
           - patch
           - minor
+      # Ignored while the target is not the default branch (see the header).
       docker-security:
         applies-to: security-updates
         patterns: ["*"]
@@ -140,6 +143,7 @@ updates:
         update-types:
           - patch
           - minor
+      # Ignored while the target is not the default branch (see the header).
       agent-clis-security:
         applies-to: security-updates
         patterns: ["*"]
