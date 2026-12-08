@@ -191,7 +191,13 @@ async def test_no_advance_after_a_finding_was_stored(
     def result_for(agent_id: str | None, _slug: str, ctx: Any) -> AgentResult:
         if agent_id == SECONDARY_ID:
             ctx.tool_state.agent_findings.append(
-                {"path": "a.py", "body": "stored before failing", "severity": "Minor", "line": 1}
+                {
+                    "path": "a.py",
+                    "body": "stored before failing",
+                    "severity": "Minor",
+                    "line": 1,
+                    "fingerprint": "scripted-finding",
+                }
             )
             return AgentResult(
                 success=False,
@@ -221,19 +227,22 @@ async def test_no_advance_once_the_budget_is_exhausted(
     settings = load_repo_settings(root=tmp_path, load_learnings_files=False)
     tool_context = make_slot_tool_context(tmp_path)
 
-    def result_for(_agent_id: str | None, _slug: str, _ctx: Any) -> AgentResult:
+    def result_for(_agent_id: str | None, _slug: str, ctx: Any) -> AgentResult:
+        # Native final-usage charging is advisory, so a large aggregate usage never
+        # raises; the tracker records the exhaustion a streamed step or tool call
+        # trips, and the roster stops before opening the next position.
+        if ctx.budget_tracker is not None:
+            ctx.budget_tracker.last_exhausted = BudgetExhausted("token", "scripted exhaustion")
         return AgentResult(
             success=False,
             error="scripted retryable provider failure",
             metadata={"retryable": True},
-            usage=AgentUsage(agent="opencode", input_tokens=10_000_000, output_tokens=0),
         )
 
     agent = RecordingSlotAgent(settings, result_for=result_for)
     install_slot_fakes(monkeypatch, agent)
+    await _run_roster(tmp_path, tool_context, settings)
 
-    with pytest.raises(BudgetExhausted):
-        await _run_roster(tmp_path, tool_context, settings)
     assert [slug for slug, _value in agent.attempts] == [A]
 
 
