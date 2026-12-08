@@ -104,12 +104,12 @@ def test_credential_spellings_are_excluded(tmp_path: Path, rel: str) -> None:
 
 @pytest.mark.xfail(reason="green after W2", strict=True)
 def test_mergecraft_env_named_file_is_excluded(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
-    """The file ``MERGERCRAFT_ENV`` names is a credential file, whatever its name."""
+    """The file ``MERGECRAFT_ENV`` names is a credential file, whatever its name."""
     repo = _init_repo(tmp_path)
     target = repo / "secrets" / "dev.vars"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(f"{PLACEHOLDER}\n", encoding="utf-8")
-    monkeypatch.setenv("MERGERCRAFT_ENV", str(target))
+    monkeypatch.setenv("MERGECRAFT_ENV", str(target))
 
     result = materialize_diff(cwd=repo, out_dir=tmp_path / "out", base="main")
     text = result.path.read_text(encoding="utf-8")
