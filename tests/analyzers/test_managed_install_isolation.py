@@ -192,11 +192,11 @@ def test_managed_argv_entry_uses_isolated_install(
     assert resolved is not None
     assert (
         Path(resolved.argv[0]).resolve()
-        == (cache_dir / "pip" / "semgrep" / "9.9.9").resolve() / "bin" / "semgrep"
+        == (cache_dir / "pip" / "semgrep" / manifest.version).resolve() / "bin" / "semgrep"
     )
     call = recorder.calls[0]
     assert "--no-config" in call["argv"]
-    assert "semgrep==9.9.9" in call["argv"]
+    assert f"semgrep=={manifest.version}" in call["argv"]
     cwd = call["cwd"]
     assert cwd is not None
     assert cache_dir in Path(cwd).resolve().parents
