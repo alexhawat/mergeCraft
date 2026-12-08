@@ -351,8 +351,9 @@ refactors. It is `main` plus the changes of that kind not yet promoted.
   `main` as before.
 - **Who merges.** Nobody pushes to `dep_test` directly; its ruleset blocks it.
   Pull requests into it run the same CI as `main` but get no mergeCraft review
-  and need no approval. The lane automation (my-ci) merges them once the
-  required `Verify (…)` checks pass.
+  and need no approval. The maintainer's lane automation (my-ci, which runs
+  outside this repository) merges them once the required `Verify (…)` checks
+  pass.
 - **How it reaches `main`.** A few times a day the automation opens a
   promotion pull request from `dep_test` into `main`. It is an ordinary pull
   request: it runs every check, gets the mergeCraft review, and needs the
@@ -361,7 +362,8 @@ refactors. It is `main` plus the changes of that kind not yet promoted.
   level.
 
 Dependabot **security** updates ignore its target branch and still open against
-`main`; they are moved to `dep_test` by the automation or handled by hand.
+`main`. They are reviewed and merged there unless the lane automation moves
+them to `dep_test`.
 [The `dep_test` staging branch](../docs/workflows.md#the-dep_test-staging-branch)
 lists which workflows run for it.
 

@@ -27,12 +27,12 @@ version: 2
 # - `target-branch` only applies to version updates. Security updates always
 #   open against the default branch (`main`), and with a non-default target the
 #   options below (the `*-security` groups included) no longer apply to them.
-#   They are moved to `dep_test` by the lane's router or handled by hand.
+#   They are merged on `main` unless the lane's router moves them to `dep_test`.
 # - Dependabot reads the manifests on the target branch, so `dep_test` must be
 #   kept level with `main`: after each promotion, `main` is merged back into it.
 #
 # `dependabot[bot]` is exempted from the `mergecraft review` gate on `main`,
-# where its security updates still land — see the
+# where its security updates still open — see the
 # comment in .github/workflows/mergecraft.yml. `changelog-preview` is
 # deliberately NOT exempted: it already passes on bot PRs, and skipping a
 # reusable-workflow caller changes the reported check name.
