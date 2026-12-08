@@ -8,7 +8,7 @@ assertion; pass ``verdict=None`` to exercise the no-accepted-verdict branch.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from mergecraft.evidence.packet import MergeEvidencePacket
@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 def accepted_verdict(
     commit_sha: str | None,
-    verdict: str = "approve",
+    verdict: Literal["approve", "request_changes"] = "approve",
 ) -> Any:
     """Build an ``AcceptedVerdict`` bound to ``commit_sha``."""
     from mergecraft.agents.gates import AcceptedVerdict
@@ -29,7 +29,7 @@ def packet_approval(
     *,
     run_succeeded: bool,
     tier: Any,
-    verdict: str | None = "approve",
+    verdict: Literal["approve", "request_changes"] | None = "approve",
     commit_sha: str | None = None,
 ) -> Any:
     """Return the packet overload's decision with an accepted verdict supplied.

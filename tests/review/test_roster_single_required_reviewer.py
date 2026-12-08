@@ -127,7 +127,7 @@ async def _run_roster(
         github_installation_token="",
         git_token="",
         api_token="",
-        modes=(),
+        modes=[],
         tool_state=tool_state,
         mcp_server_url="http://127.0.0.1:9/mcp/reviewer",
         tmpdir=str(tmp_path / "scratch"),
