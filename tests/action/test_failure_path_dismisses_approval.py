@@ -224,7 +224,6 @@ async def _run_main_with_no_result(
     )
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 @pytest.mark.asyncio
 async def test_no_result_path_dismisses_an_approval(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
