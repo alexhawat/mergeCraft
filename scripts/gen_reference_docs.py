@@ -131,11 +131,11 @@ def _render_action_outputs(outputs: dict[str, dict[str, Any]]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _root_tier(name: str) -> str | None:
-    """Return the catalog tier of a root command, or ``None`` when unknown."""
+def _root_tier(name: str) -> str:
+    """Return the catalog tier of a root command; a missing entry is an error."""
     from mergecraft.cli.command_catalog import COMMAND_TIERS
 
-    return COMMAND_TIERS.get(name)
+    return COMMAND_TIERS[name]
 
 
 def _walk_typer_commands(

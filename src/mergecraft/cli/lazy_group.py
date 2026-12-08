@@ -48,7 +48,8 @@ class LazyRootGroup(MergecraftTyperGroup):
             )
 
     def _experimental_names(self) -> list[str]:
-        return [name for name, tier in COMMAND_TIERS.items() if tier == "experimental"]
+        # Only catalog entries get a placeholder; ``version`` is registered by Typer.
+        return [name for name in COMMANDS if COMMAND_TIERS[name] == "experimental"]
 
     def _show_experimental(self) -> list[str]:
         """Unhide experimental placeholders for one render; return what changed."""

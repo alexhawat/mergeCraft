@@ -63,8 +63,7 @@ pin first, then write the key ([upgrade](upgrade.md)).
 
 ## Still stuck
 
-`mergecraft support-bundle` is a CLI-only, experimental command. The audit log stays under your
-local data directory on the machine that ran the CLI, and the Action does not keep it.
+`mergecraft support-bundle` is a CLI-only, experimental command. The Action writes audit events inside its run container but does not keep them, so the audit log stays under your local data directory on the machine that ran the CLI.
 
 ```bash
 mergecraft support-bundle write -o mergecraft-support.tgz   # gzipped, secrets redacted

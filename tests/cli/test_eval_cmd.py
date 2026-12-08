@@ -575,7 +575,7 @@ def test_eval_help_documents_subcommand() -> None:
     """The internal eval command keeps its own help (it is no longer advertised)."""
     result = runner.invoke(app, ["eval", "--help"])
     assert result.exit_code == 0, result.stdout + result.stderr
-    assert "eval" in result.stdout
+    assert "Manage the file-backed Failure Memory and Eval Bank." in result.stdout
 
 
 # ── helpers ────────────────────────────────────────────────────────────

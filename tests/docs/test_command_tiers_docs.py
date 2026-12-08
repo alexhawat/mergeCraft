@@ -30,12 +30,10 @@ _MENTION = re.compile(r"mergecraft ([a-z][a-z0-9-]*)")
 
 
 def _tiers() -> dict[str, str]:
-    """Return the catalog's tier map, imported in the test body (W2 adds it)."""
-    from mergecraft.cli import command_catalog
+    """Return the catalog's tier map."""
+    from mergecraft.cli.command_catalog import COMMAND_TIERS
 
-    tiers = getattr(command_catalog, "COMMAND_TIERS", None)
-    assert isinstance(tiers, dict), "command_catalog.COMMAND_TIERS is missing"
-    return tiers
+    return COMMAND_TIERS
 
 
 def _read(path: Path) -> str:

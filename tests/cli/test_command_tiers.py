@@ -65,18 +65,14 @@ EXPERIMENTAL = (
     "xrepo",
 )
 
-ALL_COMMANDS = CORE + INTERNAL + EXPERIMENTAL
-
 ENV = {"NO_COLOR": "1", "TERM": "dumb", "COLUMNS": "200"}
 
 
 def _tiers() -> dict[str, str]:
-    """Return the catalog's tier map, imported in the test body (W2 adds it)."""
-    from mergecraft.cli import command_catalog
+    """Return the catalog's tier map."""
+    from mergecraft.cli.command_catalog import COMMAND_TIERS
 
-    tiers = getattr(command_catalog, "COMMAND_TIERS", None)
-    assert isinstance(tiers, dict), "command_catalog.COMMAND_TIERS is missing"
-    return tiers
+    return COMMAND_TIERS
 
 
 def _invoke(args: list[str]) -> Result:
@@ -119,7 +115,7 @@ def _description(output: str) -> str:
 
 
 def test_every_root_command_has_one_tier() -> None:
-    """Every root command has exactly one class, and the core six are W0.4's."""
+    """Every root command has exactly one class, and the core six are fixed."""
     from mergecraft.cli.command_catalog import COMMANDS
 
     tiers = _tiers()
@@ -158,9 +154,15 @@ def test_hidden_experimental_command_still_runs(name: str) -> None:
 @pytest.mark.parametrize("name", INTERNAL, ids=INTERNAL)
 def test_internal_command_still_runs(name: str) -> None:
     """An internal command keeps its own help."""
+    expected = {
+        "diff-review": "Review a local git diff offline (no GitHub Action / PR posting).",
+        "eval": "Manage the file-backed Failure Memory and Eval Bank. Cases live under evals/cases/ by default.",
+        "gha": "Run the GitHub Action runtime flow.",
+        "version": "Show the mergeCraft package version.",
+    }
     result = _invoke([name, "--help"])
     assert result.exit_code == 0, result.output
-    assert _description(result.output)
+    assert _description(result.output) == expected[name]
 
 
 def test_completion_offers_experimental_but_not_internal() -> None:

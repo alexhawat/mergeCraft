@@ -9,9 +9,9 @@ Full `mergecraft` command reference derived from the live Typer application.
 Pass `--help` to any invocation below for its full flag set.
 
 `mergecraft --help` lists the core commands: `init`, `auth`, `provider`, `doctor`,
-`review`, and `workflow`. Every other command keeps its name, flags, exit codes,
-and shell completion; `mergecraft --help-all` lists them under one Experimental
-panel, and the experimental table below mirrors that list.
+`review`, and `workflow`. Experimental commands keep their name, flags, exit
+codes, and shell completion; `mergecraft --help-all` lists them under one
+Experimental panel, and the experimental table below mirrors that list.
 
 Use long options in scripts. For local repository directory options, `--cwd`
 is the common spelling. Existing `--repo-root`, directory-valued `--repo`, and

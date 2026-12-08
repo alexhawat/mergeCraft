@@ -155,9 +155,9 @@ mergecraft review --agent --diff changes.patch   # orchestrator mode: JSONL on s
 
 Runnable trees: [`examples/cli/`](examples/cli/), tour in [`docs/cli-examples.md`](docs/cli-examples.md).
 
-Every other command keeps working and is listed by `mergecraft --help-all`; the
-[CLI reference](docs/cli.md#experimental-commands) groups those commands as
-experimental.
+Every experimental command keeps its name, flags, exit codes, and shell
+completion; `mergecraft --help-all` lists them, and the
+[CLI reference](docs/cli.md#experimental-commands) groups them separately.
 
 ## Features
 

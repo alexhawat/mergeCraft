@@ -45,7 +45,7 @@ event  ->  setup  ->  trust tier  ->  analyzers  ->  triage / skip gates
 | `policy/`, `review_policy/` | Policy-as-code rules, scoping and enforcement ([policy evidence](policy-evidence.md)). |
 | `memory/`, `evals/` | [Learnings](glossary.md#learnings), review memory, and the file-backed eval bank ([eval bank](eval-bank.md)). |
 | `tracing/` | Optional span export to JSONL, Logfire or OTLP ([tracing](TRACING.md)). |
-| `security/`, `reliability/`, `enterprise/` | Network-boundary and publication surfaces, redacted diagnostic bundles, self-hosted controls. The audit log is written under the local user's data directory on the machine that ran the CLI, and the Action does not keep it; the support bundle and health inspection are CLI-only and experimental. |
+| `security/`, `reliability/`, `enterprise/` | Network-boundary and publication surfaces, redacted diagnostic bundles, self-hosted controls. The Action writes audit events inside its run container but does not keep them; the audit log stays under the local user's data directory on the machine that ran the CLI, and the support bundle and health inspection are CLI-only and experimental. |
 | `mcp/`, `capabilities/` | The review-only tool surface shared by the public stdio MCP server and the reviewer's in-run MCP tools ([MCP](mcp.md)). The legacy publication tool is defined in `mcp/review.py`. |
 | `verify/`, `browser/` | Behaviour verification ([verify-behavior](verify-behavior.md)); CLI only, and screenshots are disabled. |
 | `cli/` | The Typer command tree; the generated reference is [cli](cli.md), and exit codes are in [EXIT-CODES](EXIT-CODES.md). |

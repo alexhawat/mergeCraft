@@ -86,6 +86,7 @@ class CommandEntry:
     attribute: str
     group: bool
     help: str
+    # Set from COMMAND_TIERS when COMMANDS is built; never pass it in a literal.
     hidden: bool = False
 
 
@@ -115,20 +116,18 @@ _ENTRIES: dict[str, CommandEntry] = {
         "Author local-only agent roster overrides (gitignored, not read in CI).",
     ),
     "agents": CommandEntry(
-        "agents_cmd", "app", True, "Inspect and override the mergeCraft agent registry.", False
+        "agents_cmd", "app", True, "Inspect and override the mergeCraft agent registry."
     ),
     "lens": CommandEntry("lens_cmd", "app", True, "Inspect and test bundled review lenses."),
-    "mcp": CommandEntry(
-        "mcp_cmd", "app", True, "Serve mergeCraft MCP tools to external clients.", False
-    ),
+    "mcp": CommandEntry("mcp_cmd", "app", True, "Serve mergeCraft MCP tools to external clients."),
     "cache": CommandEntry(
-        "cache_cmd", "app", True, "Inspect and maintain the mergeCraft run cache.", False
+        "cache_cmd", "app", True, "Inspect and maintain the mergeCraft run cache."
     ),
     "context": CommandEntry(
-        "context_cmd", "app", True, "Inspect repository context retrieval for a scope.", False
+        "context_cmd", "app", True, "Inspect repository context retrieval for a scope."
     ),
     "auth": CommandEntry(
-        "auth_cmd", "app", True, "Manage provider credentials for the current repository.", False
+        "auth_cmd", "app", True, "Manage provider credentials for the current repository."
     ),
     "provider": CommandEntry(
         "provider_cmd",
@@ -143,10 +142,10 @@ _ENTRIES: dict[str, CommandEntry] = {
         "Inspect and configure mergeCraft trust policy for this repository.",
     ),
     "jev": CommandEntry(
-        "jev_cmd", "app", True, "Enable and configure the Jev advisory screening gate.", False
+        "jev_cmd", "app", True, "Enable and configure the Jev advisory screening gate."
     ),
     "model": CommandEntry(
-        "model_cmd", "app", True, "Add, list, and delete models on registered LLM providers.", False
+        "model_cmd", "app", True, "Add, list, and delete models on registered LLM providers."
     ),
     "workflow": CommandEntry(
         "workflow_cmd",
@@ -155,7 +154,7 @@ _ENTRIES: dict[str, CommandEntry] = {
         "Author provider and model wiring in the consumer GitHub Actions workflow.",
     ),
     "models": CommandEntry(
-        "models_cmd", "app", True, "Inspect and configure ordered model preferences.", False
+        "models_cmd", "app", True, "Inspect and configure ordered model preferences."
     ),
     "opencode": CommandEntry(
         "opencode_cmd",
@@ -164,7 +163,7 @@ _ENTRIES: dict[str, CommandEntry] = {
         "Install and diagnose the mergeCraft OpenCode integration.",
     ),
     "analyzers": CommandEntry(
-        "analyzers_cmd", "app", True, "Inspect and run the mergeCraft analyzer catalog.", False
+        "analyzers_cmd", "app", True, "Inspect and run the mergeCraft analyzer catalog."
     ),
     "init": CommandEntry(
         "init_cmd",
@@ -206,7 +205,7 @@ _ENTRIES: dict[str, CommandEntry] = {
         "Reproduce a bug or verify acceptance criteria in a running app.",
     ),
     "capabilities": CommandEntry(
-        "capabilities_cmd", "run", False, "Print the review-only capability manifest.", False
+        "capabilities_cmd", "run", False, "Print the review-only capability manifest."
     ),
     "describe": CommandEntry(
         "describe_cmd",
@@ -270,7 +269,7 @@ _ENTRIES: dict[str, CommandEntry] = {
         "Lint, test, explain, and simulate versioned policy-as-code rules.",
     ),
     "profile": CommandEntry(
-        "profile_cmd", "app", True, "Recommend a review profile from change risk.", False
+        "profile_cmd", "app", True, "Recommend a review profile from change risk."
     ),
     "requirements": CommandEntry(
         "requirements_cmd",
@@ -285,7 +284,7 @@ _ENTRIES: dict[str, CommandEntry] = {
         "Explain cross-repo contract findings from SHA-pinned linked repositories.",
     ),
     "evidence": CommandEntry(
-        "evidence_cmd", "app", True, "Show and verify evidence packets for a finding.", False
+        "evidence_cmd", "app", True, "Show and verify evidence packets for a finding."
     ),
     "findings": CommandEntry(
         "findings_cmd",
@@ -306,7 +305,7 @@ _ENTRIES: dict[str, CommandEntry] = {
         "Inspect and compare stored review runs (not analyzer execution).",
     ),
     "config": CommandEntry(
-        "tracing_cmd", "config_app", True, "Inspect resolved mergeCraft settings.", False
+        "tracing_cmd", "config_app", True, "Inspect resolved mergeCraft settings."
     ),
     "traces": CommandEntry(
         "tracing_cmd",

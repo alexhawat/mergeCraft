@@ -78,13 +78,9 @@ def _action_reference_input_table() -> dict[str, str]:
 
 def _is_internal_root(name: str) -> bool:
     """True for a root command the reference never lists (internal tier)."""
-    from mergecraft.cli import command_catalog
+    from mergecraft.cli.command_catalog import COMMAND_TIERS
 
-    tiers = getattr(command_catalog, "COMMAND_TIERS", {})
-    if name in tiers:
-        return tiers[name] == "internal"
-    entry = command_catalog.COMMANDS.get(name)
-    return bool(entry and entry.hidden)
+    return COMMAND_TIERS[name] == "internal"
 
 
 def _walk_typer_commands(app: typer.Typer, prefix: tuple[str, ...] = ()) -> set[tuple[str, ...]]:
