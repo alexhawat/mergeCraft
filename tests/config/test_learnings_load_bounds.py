@@ -95,6 +95,9 @@ def test_oversized_learnings_capped_at_load(
     assert settings.learnings == loaded
     warnings = " ".join(messages)
     assert str(path) in warnings
-    assert str(MAX_LEARNINGS_LENGTH) in warnings or "100000" in warnings
     assert "::warning::" in out
     assert path.name in out
+    # The workflow annotation is written raw: the loguru sink may be redacted by a
+    # global filter, so the sizes are asserted on the annotation, not the log line.
+    assert str(MAX_LEARNINGS_LENGTH) in out
+    assert "600024" in out
