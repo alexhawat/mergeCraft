@@ -9,6 +9,7 @@ name, flags and exit codes; only its advertisement changes.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -68,7 +69,7 @@ EXPERIMENTAL = (
 ENV = {"NO_COLOR": "1", "TERM": "dumb", "COLUMNS": "200"}
 
 
-def _tiers() -> dict[str, str]:
+def _tiers() -> Mapping[str, str]:
     """Return the catalog's tier map."""
     from mergecraft.cli.command_catalog import COMMAND_TIERS
 

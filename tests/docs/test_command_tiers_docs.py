@@ -10,6 +10,7 @@ surface is pinned here too.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +30,7 @@ _ROW = re.compile(r"^\|\s*`(mergecraft [^`]+)`\s*\|\s*(.*?)\s*\|\s*$", re.MULTIL
 _MENTION = re.compile(r"mergecraft ([a-z][a-z0-9-]*)")
 
 
-def _tiers() -> dict[str, str]:
+def _tiers() -> Mapping[str, str]:
     """Return the catalog's tier map."""
     from mergecraft.cli.command_catalog import COMMAND_TIERS
 
