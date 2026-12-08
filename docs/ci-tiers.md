@@ -23,11 +23,31 @@ column says where it runs today.
   `scripts/ci_select_tests.py` maps from the changed paths, as an early signal.
   It is not a required check, and it does no work when the change cannot be
   narrowed (a dependency change, or nothing that maps to an existing test).
+- **One coverage-delta measurement per PR.** `Verify (coverage gate py3.14)` owns
+  both the changed-line check ("Patch coverage") and the check against the base
+  branch ("Coverage delta vs main"). `integration.yml` no longer measures the
+  delta a second time on the merge ref; it keeps the advisory Ruff families and
+  the OTLP collector check.
+- **`ci.yml` still runs on a push to `main`.** That push publishes the coverage
+  baseline every later PR reads. Binding the merged tree to a PR run's tested
+  tree would mean trusting an artifact a PR writes; that cannot be established
+  safely, so the main push keeps its own run.
 - **Tier 3 still runs on every code PR.** `ci.yml` listens for `merge_group`,
   but the repository has no merge queue yet, so nothing would run or require
   these jobs there. They stay on PRs, and stay required through
   `Verify (static + build …)`, until a merge queue requires them. Moving them
   off PRs is a follow-up that has to land together with the ruleset change.
+- **A push to `main` reuses that push's CI result.** `ci-cd.yml` `verify` waits
+  for the `ci.yml` run of the same commit and requires success, instead of
+  running `make ci` a second time. Only a tag or a `workflow_dispatch` (the
+  release path, which dispatches this workflow on the prepared branch) runs the
+  full gate there. `Action-image E2E (release gate)` runs on tags and dispatches
+  only: on a branch push the required `action-e2e` in `ci.yml` is part of the
+  result `verify` waits for, so `build-images` accepts `e2e-gate` as skipped.
+- **The platform matrix follows a push's range.** `ci-matrix.yml` derives `full`
+  on a push from the pushed commit range with the same path list a PR uses. A
+  schedule, a dispatch, a zero `before`, an unreachable commit (force push) or a
+  diff it cannot read runs the full matrix.
 - **The `dep_test` staging branch runs the same tiers as `main`.** `ci.yml`,
   `integration.yml`, `codeql.yml` and `ci-matrix.yml` list it in both their
   `pull_request` and `push` branch filters, so their tier 1–3 jobs run on a
@@ -49,7 +69,7 @@ column says where it runs today.
 | `Verify (toolchain py*)` | 2 | PR, merge group, push | Lockfile and toolchain match on both Pythons |
 | `Verify (tests …)` | 2 | PR, merge group, push | Full unit lane on py3.11 |
 | `Changed tests (py3.11, fast feedback)` | 2 | PR | Early signal from the tests mapped to the changed paths; not required |
-| `Verify (coverage gate py3.14)` | 2 | PR, merge group, push | Full unit suite plus coverage floors and patch coverage |
+| `Verify (coverage gate py3.14)` | 2 | PR, merge group, push | Full unit suite, coverage floors, and the one patch/delta check per PR |
 | `Verify (security audit …)` | 2 | PR, merge group, push | Secret and dependency scans |
 | `Static checks (py*)` | 2 | PR, merge group, push | Build, docs and workflow lint |
 | `Verify changed deployment candidates` | 2 | PR, merge group, push | Checks an `action.yml` image pin when one changes |
@@ -79,9 +99,9 @@ in the workflow so that changes can be checked against this inventory.
 | `classify-pr.yml` | `changes` | 1 | Identify the paths that need checks |
 | `ci-matrix.yml` | `changes`, `scope` | 1 | Select compatibility checks |
 | `ci-matrix.yml` | `compat-smoke`, `extras` | 2 | Check installation and optional dependencies |
-| `ci-matrix.yml` | `compat-unit`, `macos-unit` | 3 | Exercise the supported runtime matrix |
+| `ci-matrix.yml` | `compat-unit`, `macos-unit` | 3 | Exercise the supported runtime matrix when platform files change, and nightly |
 | `integration.yml` | `changes` | 1 | Select integration jobs |
-| `integration.yml` | `integration-pr`, `security-scope`, `otlp-collector-e2e` | 2 | Check changed coverage, Ruff rules, and telemetry |
+| `integration.yml` | `security-scope`, `otlp-collector-e2e` | 2 | Check Ruff rules and telemetry |
 | `integration.yml` | `random-order` | 3 | Find suite order dependencies |
 | `integration.yml` | `integration-live` | 4 | Exercise live providers |
 | `e2e.yml` | `e2e-pr` | 3 | Exercise the built Action image and security boundary |
@@ -92,7 +112,7 @@ in the workflow so that changes can be checked against this inventory.
 | `codeql.yml` | `analyze` | 2 | Analyze code for security defects |
 | `mergecraft.yml` | `changes` | 1 | Identify changes for review |
 | `mergecraft.yml` | `image-review`, `wait-for-ci`, `review`, `review-codex`, `review-backstop`, `review-sonnet`, `approval-gate` | 2 | Review each PR and enforce its verdict |
-| `ci-cd.yml` | `verify`, `e2e-gate`, `build-images`, `sbom-scan` | 3 | Verify source, image behavior, and scan results |
+| `ci-cd.yml` | `verify`, `e2e-gate`, `build-images`, `sbom-scan` | 3 | Wait for `ci.yml` on a branch push; verify and scan images |
 | `ci-cd.yml` | `build-dist`, `sign-attest`, `verify-images`, `publish-canonical`, `promote` | 4 | Package and promote verified artifacts |
 | `release.yml` | `prepare`, `dispatch-build`, `tier-three`, `eval-gate`, `publish` | 4 | Bind the release to the prepared, tested revision |
 | `agents-sdk-smoke.yml` | `smoke` | 2 | Run the SDK and MCP integration tests on changes |
@@ -140,6 +160,20 @@ Repeat the same sample selection after 20 PRs merge with the queue active.
 | [#1575](https://github.com/alexhawat/mergeCraft/pull/1575) | 8.7 | 175.7 |
 | [#1578](https://github.com/alexhawat/mergeCraft/pull/1578) | 10.2 | 140.7 |
 | [#1576](https://github.com/alexhawat/mergeCraft/pull/1576) | 9.0 | 166.3 |
+
+### Runner minutes after removing the duplicate runs
+
+Sum of job durations, before billing multipliers or rounding. The "after"
+column is an estimate from the job changes above, not a new measurement:
+
+| Event | Before | After (estimate) | What changes |
+|---|---:|---:|---|
+| One code-PR push (CI, Integration, CI matrix, CodeQL; review excluded) | 53.4 | ≈ 47.5 | the removed `integration-pr` delta run; audits only when a dependency changes; a small classifier step |
+| One push to `main` | ≈ 99 | ≈ 73 | the platform matrix runs only for a platform-file change (still nightly); `ci-cd.yml` waits for `ci.yml` instead of re-running `make ci` and the Action E2E |
+
+A push to `main` now runs the unit suite on 3.11 (two shards) and with coverage on
+3.14, in `ci.yml`; the other interpreters run only when platform files change, and
+nightly. `ci-cd.yml` adds no second suite run for a branch push.
 
 ## Agents and contributors
 

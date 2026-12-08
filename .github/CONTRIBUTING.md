@@ -66,20 +66,23 @@ when Actions still has the PR checkout as the outer workspace.
 
 ### Coverage gate contract (#432 / #536)
 
-On ``pull_request``, ``scripts/ci_coverage_delta_gate.sh``:
+On ``pull_request``, ``ci.yml`` ``Verify (coverage gate py3.14)`` is the one
+coverage-delta check:
 
-1. measures coverage on the merge-base worktree (signal only)
-2. runs ``make coverage-gate`` on the **PR checkout** (hard gate — always)
-3. compares head vs base when ``coverage-base.json`` exists
+1. ``make coverage-gate`` runs on the **PR checkout** (hard gate — always)
+2. ``Patch coverage`` bounds the changed ``src`` lines
+3. ``Coverage delta vs main`` compares against the base branch's published
+   artifact when the base run produced one
 
 | Step | On failure |
 |------|------------|
-| Base measurement | **No** ``coverage-base.json``; delta **skipped** with an Actions ``::warning::`` and a job-summary line naming ``GITHUB_BASE_REF`` and the reason |
-| Head ``make coverage-gate`` | Run **fails** — the ratchet stays on |
-| Delta comparison | Runs only when base measurement succeeded |
+| ``make coverage-gate`` | Run **fails** — the floors and the ratchet stay on |
+| Patch coverage | Run **fails** on an unexercised changed line |
+| Coverage delta | A missing base artifact is a **warning** (floors, ratchet and patch coverage still gate); a regression fails |
 
-On ``push`` / ``workflow_dispatch`` the script runs the head gate only (no
-merge-base worktree).
+``scripts/ci_coverage_delta_gate.sh`` remains the wrapper for the non-PR path
+(``make coverage-gate`` with sharding); the PR merge-base worktree measurement
+it used to orchestrate is gone.
 
 ### Coverage shards
 

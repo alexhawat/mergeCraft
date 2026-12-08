@@ -237,7 +237,10 @@ def test_ci_matrix_push_scope_uses_the_pushed_range() -> None:
         for candidate in job(load_workflow("ci-matrix.yml"), "scope")["steps"]
         if candidate.get("id") == "scope"
     )
-    script = str(step["run"])
+    # The pushed range arrives as step env; inspect the whole step, not just run.
+    script = "\n".join(
+        [str(step["run"])] + [str(value) for value in (step.get("env") or {}).values()]
+    )
     assert "github.event.before" in script
     assert "git diff --name-only" in script
     assert "full=true" in script
