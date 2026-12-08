@@ -809,6 +809,12 @@ async def run_with_model_chain(
                         reason,
                     )
                     if chain_index < len(chain) - 1:
+                        if not settings.allow_fallback:
+                            msg = (
+                                "configuration error: allow_fallback is false — refusing "
+                                f"model fallback from unavailable primary {slug!r}: {reason}"
+                            )
+                            raise ModelFallbackPolicyError(msg)
                         chain_index += 1
                         continue
                     _root.set_status("error", reason)
