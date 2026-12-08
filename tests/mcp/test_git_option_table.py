@@ -20,8 +20,6 @@ from mergecraft.mcp.tool_state import init_tool_state
 from mergecraft.modes import compute_modes
 from mergecraft.utils.github import GitHubClient
 
-GREEN_AFTER_W3 = pytest.mark.xfail(reason="green after W3", strict=True)
-
 
 def _verb_specs() -> dict[str, Any]:
     """The table under test, or an empty mapping when the module does not exist yet."""
@@ -101,7 +99,6 @@ def test_abbreviating_tables_list_negations_they_allow() -> None:
     assert specs["ls-remote"].longs["--no-upload-pack"].value_class != "refused"
 
 
-@GREEN_AFTER_W3
 @pytest.mark.parametrize(
     ("command", "args", "expected"),
     [
