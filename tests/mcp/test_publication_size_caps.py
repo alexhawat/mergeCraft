@@ -157,7 +157,16 @@ async def test_inline_body_is_capped_with_a_truncation_line(tmp_path: Path) -> N
     body = str(comments[0]["body"])
     assert len(body) <= INLINE_COMMENT_MAX_CHARS
     assert "… truncated (" in body
-    assert body.rstrip().endswith("the full finding is in the evidence packet")
+    assert "the full finding is in the evidence packet" in body
+    # Truncation must not cut the finding marker: receipt binding and thread
+    # resolution both read it from the published inline body.
+    from mergecraft.review_resolution import finding_fingerprints_in
+
+    fingerprints = finding_fingerprints_in(body)
+    assert fingerprints, "the truncated inline body lost its finding marker"
+    receipt = ctx.tool_state.review
+    assert receipt is not None
+    assert set(receipt.inline_fingerprints or ()) == fingerprints
 
 
 @pytest.mark.asyncio
