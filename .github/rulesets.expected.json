@@ -1,5 +1,69 @@
 {
   "rulesets": {
+    "protect-dep-test": {
+      "enforcement": "active",
+      "ref_name": {
+        "exclude": [],
+        "include": [
+          "refs/heads/dep_test"
+        ]
+      },
+      "rules": {
+        "deletion": {},
+        "non_fast_forward": {},
+        "pull_request": {
+          "allowed_merge_methods": [
+            "merge",
+            "squash"
+          ],
+          "dismiss_stale_reviews_on_push": false,
+          "require_code_owner_review": false,
+          "require_extra_approval_for_unattributed_changes": true,
+          "require_last_push_approval": false,
+          "required_approving_review_count": 0,
+          "required_review_thread_resolution": false,
+          "required_reviewers": []
+        },
+        "required_status_checks": {
+          "do_not_enforce_on_create": false,
+          "required_status_checks": [
+            {
+              "context": "Verify (coverage gate py3.14)"
+            },
+            {
+              "context": "Verify (rules py3.14)",
+              "integration_id": 15368
+            },
+            {
+              "context": "Verify (security audit py3.11)"
+            },
+            {
+              "context": "Verify (security audit py3.14)"
+            },
+            {
+              "context": "Verify (static + build py3.11)"
+            },
+            {
+              "context": "Verify (static + build py3.14)"
+            },
+            {
+              "context": "Verify (tests py3.11 1/2)"
+            },
+            {
+              "context": "Verify (tests py3.11 2/2)"
+            },
+            {
+              "context": "Verify (tests py3.14 1/2)"
+            },
+            {
+              "context": "Verify (tests py3.14 2/2)"
+            }
+          ],
+          "strict_required_status_checks_policy": true
+        }
+      },
+      "target": "branch"
+    },
     "protect-main": {
       "enforcement": "active",
       "ref_name": {
