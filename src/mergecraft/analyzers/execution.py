@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import os
 import platform
-import re
 import sys
 import time
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
-from urllib.parse import urlparse
 
 from loguru import logger
 
@@ -20,7 +18,7 @@ from mergecraft.analyzers.provision import (
     resolve_baked_binary,
     resolve_with_lock,
 )
-from mergecraft.analyzers.redact import redact_secrets
+from mergecraft.analyzers.redact import redacted_diagnostic_text
 from mergecraft.analyzers.registry import filter_lint_targets_for_manifest
 from mergecraft.analyzers.resolve import (
     FILES_TOKEN,
@@ -42,26 +40,11 @@ _NO_LINT_TARGETS_REASON = "no source files to lint after dropping enablement mar
 _PROVISION_MAX_ATTEMPTS = 3
 _PROVISION_RETRY_DELAY_S = 1.0
 _PROVISION_FAILURE_MAX_CHARS = 512
-_URL_RE = re.compile(r"https?://[^\s'\"]+")
-
-
-def _safe_url_marker(match: re.Match[str]) -> str:
-    """Retain only a safe origin class needed for transient-outage handling."""
-    try:
-        parsed = urlparse(match.group(0).rstrip(".,);]"))
-    except ValueError:
-        return "<redacted-url>"
-    if parsed.hostname == "github.com" and "/releases/" in parsed.path:
-        return "<github-release-url>"
-    return "<redacted-url>"
 
 
 def _provisioning_error_detail(error: BaseException) -> str:
     """Return bounded, redacted diagnostic text safe for logs and results."""
-    raw = str(error).strip() or "unspecified error"
-    without_urls = _URL_RE.sub(_safe_url_marker, raw)
-    redacted = " ".join(redact_secrets(without_urls).split()) or "unspecified error"
-    return redacted[:_PROVISION_FAILURE_MAX_CHARS]
+    return redacted_diagnostic_text(str(error), limit=_PROVISION_FAILURE_MAX_CHARS)
 
 
 def provisioning_failure_reason(tool_id: str, error: BaseException) -> str:
@@ -398,6 +381,9 @@ def scanner_config_change_findings(
 #: ``provision_pip_script``; every other managed manifest uses a pinned download.
 PIP_PROVISIONED_IDS: frozenset[str] = frozenset({"semgrep"})
 
+#: TruffleHog ships a self-updater that rewrites its own binary in place, which
+#: would silently replace the sha-pinned binary mergeCraft provisioned. ``--no-update``
+#: ("Don't check for updates") disables it; confirmed on the pinned 3.96.0 binary.
 TRUFFLEHOG_NO_UPDATE_FLAG = "--no-update"
 
 

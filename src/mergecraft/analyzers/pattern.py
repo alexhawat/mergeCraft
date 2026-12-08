@@ -65,6 +65,10 @@ def _isolated_install_env(cache_dir: Path) -> dict[str, str]:
     the install. ``HOME``, ``XDG_CONFIG_HOME`` and ``UV_CACHE_DIR`` are pointed at
     mergeCraft's own cache so no user- or system-level uv/pip configuration is
     read, and interpreter downloads are disabled.
+
+    ``PATH``, the proxy variables and the CA bundle stay because an install behind
+    an operator's proxy needs them. They select the transport, not the index or
+    the package: ``--no-config`` plus the dropped index variables pin both.
     """
     env = {name: os.environ[name] for name in _ISOLATED_INSTALL_ENV_ALLOWLIST if name in os.environ}
     home = cache_dir / "pip" / ".home"

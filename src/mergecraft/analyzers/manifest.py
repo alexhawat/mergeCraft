@@ -155,13 +155,14 @@ def managed_provisioning(manifest: AnalyzerManifest) -> ManagedProvisioning:
 
     ``pinned-download`` — a sha-pinned build in ``provenance`` is downloaded and
     verified; ``pinned-pypi`` — installed from PyPI at the pinned version with no
-    lock hash; ``none`` — a ``managed`` manifest mergeCraft cannot provision, so it
-    runs only when the repository installs it or CI supplies its SARIF;
-    ``not-managed`` — a runtime mergeCraft does not provision at all.
+    lock hash; ``none`` — a ``managed`` manifest with no pin, so it runs only when
+    the repository installs it or CI supplies its SARIF; ``not-managed`` — a runtime
+    mergeCraft does not provision at all.
 
     This is a computed status, not the ``declared_unavailable`` field: that field
     short-circuits the resolution ladder before the repo-native and CI-artifact
-    routes, which still work for these manifests.
+    routes, so a declared-unavailable manifest is reported by the caller from the
+    field itself, never from this helper.
     """
     if manifest.runtime != "managed":
         return "not-managed"
@@ -288,6 +289,7 @@ __all__ = [
     "BenignExit",
     "DefaultEnabled",
     "DetectRules",
+    "ManagedProvisioning",
     "ManifestValidationError",
     "ProvenanceEntry",
     "RuntimeMode",

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from mergecraft.analyzers.manifest import (
     AnalyzerManifest,
+    ManagedProvisioning,
     ManifestValidationError,
     load_manifest_file,
     managed_provisioning,
@@ -577,7 +578,7 @@ def _sarif_upload_lines() -> list[str]:
     ]
 
 
-_PROVISIONING_LABELS: dict[str, str] = {
+_PROVISIONING_LABELS: dict[ManagedProvisioning, str] = {
     "pinned-download": "pinned download",
     "pinned-pypi": "pinned PyPI version, no hash",
     "none": "not provisioned — repo install (trusted tier) or CI SARIF only",

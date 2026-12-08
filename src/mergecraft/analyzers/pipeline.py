@@ -28,7 +28,7 @@ from mergecraft.analyzers.cluster import cluster_findings
 from mergecraft.analyzers.dispositions import DispositionLedger
 from mergecraft.analyzers.finding import Finding
 from mergecraft.analyzers.lockfile import lock_digest
-from mergecraft.analyzers.redact import redact_secrets
+from mergecraft.analyzers.redact import redacted_diagnostic_text
 from mergecraft.analyzers.registry import detect_enabled
 from mergecraft.analyzers.review_gate import filter_for_review
 from mergecraft.analyzers.scope import (
@@ -150,11 +150,12 @@ _CRASH_REASON_LIMIT = 200
 
 def _crash_reason(crash: _AdapterCrash) -> str:
     """Redacted, first-line, bounded reason for one crashed adapter."""
-    redacted = redact_secrets(crash.message)
-    first_line = redacted.split("\n", 1)[0].strip()
-    if len(first_line) > _CRASH_REASON_LIMIT:
-        first_line = first_line[:_CRASH_REASON_LIMIT]
-    return f"analyzer crashed: {crash.type_name}: {first_line}"
+    detail = redacted_diagnostic_text(
+        crash.message,
+        limit=_CRASH_REASON_LIMIT,
+        first_line_only=True,
+    )
+    return f"analyzer crashed: {crash.type_name}: {detail}"
 
 
 def _serialize_finding(finding: Finding) -> dict[str, Any]:
