@@ -25,6 +25,7 @@ from mergecraft.findings.agent_adapter import (
     coerce_agent_finding,
     normalize_agent_findings_via_pipeline,
 )
+from mergecraft.mcp.inline_anchors import valid_finding_line
 from mergecraft.mcp.shared import ToolClass, ToolRefusedError, execute, tool
 from mergecraft.mcp.tool_state import TerminalSubmission, ToolState, primary_repo_state
 from mergecraft.modes._api_only_scope import API_ONLY_SCOPE
@@ -1073,21 +1074,6 @@ def _line_field_error(index: int, key: str, value: object) -> str:
     )
 
 
-def _valid_line_value(value: object) -> int | None:
-    """Return the integer a line field carries, or ``None`` when it is not one.
-
-    A ``bool`` is not an integer even though Python says so; a float with an
-    integral value is that integer; a string is not.
-    """
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value if value >= 1 else None
-    if isinstance(value, float) and value.is_integer():
-        return int(value) if value >= 1 else None
-    return None
-
-
 def _validate_finding_line_fields(item: object, index: int) -> None:
     """Refuse a present line field that is not an integer >= 1 (D9)."""
     if not isinstance(item, dict):
@@ -1095,7 +1081,7 @@ def _validate_finding_line_fields(item: object, index: int) -> None:
     for key in _LINE_FIELD_KEYS:
         if key not in item:
             continue
-        if _valid_line_value(item[key]) is None:
+        if valid_finding_line(item[key]) is None:
             msg = _line_field_error(index, key, item[key])
             raise ValueError(msg)
 

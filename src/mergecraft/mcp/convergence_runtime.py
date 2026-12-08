@@ -29,12 +29,12 @@ def _recall_row_to_finding(row: Mapping[str, object]) -> Finding:
     item.setdefault("severity", "Major")
     # A line that is not an integer >= 1 can never anchor. Drop it here so the
     # row publishes file-level instead of raising out of publication.
-    from mergecraft.mcp.verdict import _valid_line_value
+    from mergecraft.mcp.inline_anchors import valid_finding_line
 
     for key in ("line", "start_line", "end_line"):
         if key not in item:
             continue
-        if _valid_line_value(item[key]) is None:
+        if valid_finding_line(item[key]) is None:
             logger.warning(
                 "recall row for {} carries an invalid {} {!r}; publishing it file-level",
                 item.get("path", ""),

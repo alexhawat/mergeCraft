@@ -153,6 +153,23 @@ def _anchor_points(
     return ((path, int(line), resolved_side),)
 
 
+def valid_finding_line(value: object) -> int | None:
+    """Return the integer a finding's line field carries, or ``None`` when it is not one.
+
+    Submission validation and publication both use this one rule: a ``bool`` is
+    not an integer even though Python says so; a float with an integral value is
+    that integer; a string, a non-integral float, or anything below 1 is not a
+    line this publisher can anchor.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 1 else None
+    if isinstance(value, float) and value.is_integer():
+        return int(value) if value >= 1 else None
+    return None
+
+
 def format_demoted_inline_comment(comment: Mapping[str, Any]) -> str:
     path = str(comment.get("path") or "")
     line = comment.get("line")
@@ -346,4 +363,5 @@ __all__ = [
     "format_demoted_inline_comment",
     "is_comments_anchor_422_response",
     "parse_comment_422_index",
+    "valid_finding_line",
 ]
