@@ -1,8 +1,9 @@
 """A failed Action run dismisses the APPROVE it already posted.
 
-A failure after the publication stage (a timeout, an exception) leaves the run
-without an accepted verdict; GitHub must not keep an approval from it. The
-failure path reuses the finalize path's dismissal helper.
+A failure after the publication stage (a timeout, an exception, or a publish
+stage that produced no result) leaves the run without an accepted verdict;
+GitHub must not keep an approval from it. The failure path reuses the finalize
+path's dismissal helper.
 """
 
 from __future__ import annotations
@@ -13,10 +14,12 @@ import pytest
 from loguru import logger
 from tests.support.publication import (
     RecordingReviewGitHub,
+    finding,
     publication_ctx,
     run_ctx_for,
     submit_verdict,
 )
+from tests.support.run_main_harness import run_main_for_test
 
 import mergecraft.main as main_mod
 from mergecraft.action import review_publish as action_review_publish
@@ -186,3 +189,70 @@ async def test_dismissal_error_is_logged_not_raised(
     assert result.success is False
     assert len(github.dismissals) == 1, "the PUT was attempted"
     assert any("could not dismiss" in message for message in messages), messages
+
+
+class _NoPublishedResult:
+    """Engine result whose publish stage produced no value."""
+
+    output = None
+
+    def published_or(self, missing: Any) -> Any:
+        return missing
+
+
+async def _run_main_with_no_result(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ctx: ToolContext,
+) -> Any:
+    """Drive ``main()`` with the run's publish stage producing no result."""
+
+    async def _fake_engine_run(_engine: Any, driver: Any, **_kwargs: Any) -> Any:
+        driver.tool_context = ctx
+        return _NoPublishedResult()
+
+    monkeypatch.setattr(main_mod.ReviewEngine, "run", _fake_engine_run)
+    return await run_main_for_test(
+        monkeypatch=monkeypatch,
+        tmp_path=tmp_path,
+        event_name="workflow_dispatch",
+        event_payload={"action": "workflow_dispatch"},
+        env={
+            "INPUT_MODEL": "anthropic/claude-sonnet",
+            "CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat-test-token",
+        },
+    )
+
+
+@pytest.mark.xfail(reason="green after W6", strict=True)
+@pytest.mark.asyncio
+async def test_no_result_path_dismisses_an_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The no-result end withdraws the APPROVE this run posted."""
+    github = RecordingReviewGitHub()
+    ctx = await _approved_ctx(tmp_path, github)
+
+    record = await _run_main_with_no_result(tmp_path, monkeypatch, ctx)
+
+    assert record.result is not None
+    assert record.result.error == "review engine returned no result"
+    assert record.result.outcome is main_mod.RunOutcome.infra_error
+    assert _dismissal_payload(github)["event"] == "DISMISS"
+
+
+@pytest.mark.asyncio
+async def test_no_result_without_approve_dismisses_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Characterisation: a no-result run holding no approval withdraws nothing."""
+    github = RecordingReviewGitHub()
+    ctx = publication_ctx(tmp_path, github=github, trust_tier="trusted")
+    await submit_verdict(ctx, "request_changes", [finding("Unchecked index.")])
+    await publish_pull_request_review(ctx)
+
+    record = await _run_main_with_no_result(tmp_path, monkeypatch, ctx)
+
+    assert record.result is not None
+    assert record.result.error == "review engine returned no result"
+    assert github.dismissals == []
