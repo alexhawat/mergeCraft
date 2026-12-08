@@ -151,7 +151,7 @@ def _error_result(harness: str, tmp_path: Path, code: int) -> AgentResult:
 @pytest.mark.parametrize("harness", ["claude", "gemini", "opencode"])
 @pytest.mark.parametrize("code", [0, 1])
 def test_error_result_is_a_failed_attempt(harness: str, code: int, tmp_path: Path) -> None:
-    """A recorded stream error fails the attempt whatever the exit code."""
+    """A stream error fails the attempt whatever the exit code."""
     result = _error_result(harness, tmp_path, code)
 
     assert result.success is False, f"{harness} exit {code} reported success on an error stream"
