@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `mergecraft friend --hosted`: a separate mode for a host such as my-ci. It serves a Unix
+  socket only (`--socket`, `--token-file`, `--frame-ancestor`), holds no repository and no
+  credential, and answers stateless routes that check a config text, apply edits through the
+  config writer, and draw the pipeline the host computed. This release speaks editor contract
+  1 (`mergecraft friend --hosted --print-contract`). `mergecraft friend` without `--hosted` is
+  unchanged.
+
 - `mergecraft friend`: shows for each model whether CI can authenticate it, can add the
   missing workflow wiring to a save, and accepts an API key once, passing it to
   `gh secret set` or the local `.env` without storing, showing or logging it.
