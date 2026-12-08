@@ -8,6 +8,7 @@ from pathlib import Path
 
 from loguru import logger
 
+from mergecraft.utils.credential_files import is_credential_file
 from mergecraft.utils.git_hardening import git_argv
 from mergecraft.utils.runtime_artifacts import is_untracked_runtime_artifact
 
@@ -167,8 +168,8 @@ def _discover_untracked_additions(
 
     This is the discovery half of :func:`git_unstaged_diff`, reused by the
     default ``--merge-base`` materialization (D11). A file that is skipped —
-    symlink, oversized, binary, non-UTF-8 — is returned as a coverage
-    limitation as well as logged. Gitignored untracked paths are outside the
+    credential file, symlink, oversized, binary, non-UTF-8 — is returned as a
+    coverage limitation as well as logged. Gitignored untracked paths are outside the
     source scope, not omitted changes: their existence must not make an
     otherwise clean checkout incomplete. Tracked paths still enter via Git's
     diff even when an ignore pattern matches them. Paths in ``skip`` are
@@ -182,6 +183,11 @@ def _discover_untracked_additions(
             # Runtime output must not become input to the next review. Tracked
             # paths at these locations still arrive through the ordinary diff.
             if is_untracked_runtime_artifact(rel) or rel in skip:
+                continue
+            # Credential files are named as a coverage limitation and never
+            # opened: their bytes must not reach the review input (D1/D2).
+            if is_credential_file(rel, root=cwd):
+                limitations.append(f"credential file not reviewed: {rel}")
                 continue
             path = cwd / rel
             if path.is_symlink():

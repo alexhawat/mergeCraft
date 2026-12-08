@@ -63,6 +63,11 @@ local revision review, enter its diff, or invalidate its result cache. Tracked
 files at those locations still count as source. Other nonignored untracked
 files, including repository configuration, continue to count.
 
+Untracked credential files — `.env*` at any depth, `.mergecraft/config.local.yaml`
+and the file `MERGECRAFT_ENV` names — are never review input. A review reports
+each one as `credential file not reviewed: <path>`; a review whose only change is
+one of them is inconclusive, not a pass.
+
 The CLI's local file/environment rules are separate from Action checkout and
 operator-setting snapshots. Bound Action reviews retain their immutable reviewed
 commit for approval and completion. An unbound run can publish a diagnostic
