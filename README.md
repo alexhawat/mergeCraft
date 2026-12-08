@@ -31,8 +31,9 @@ No SaaS account. No dashboard. Your repo, your keys, your reviewers.
 > [review-quality tracking issue](https://github.com/alexhawat/mergeCraft/issues/1379) records the
 > work to produce one.
 >
-> **Fork pull requests get no secrets.** A fork PR is reviewed as untrusted, without provider
-> credentials, so the review degrades; see the [trust policy](docs/trust-policy.md).
+> **Fork pull requests get no secrets.** GitHub withholds repository secrets from a fork PR, so
+> mergeCraft has no provider credential to review with: no review runs, and the workflow must not
+> report a passing check. See the [trust policy](docs/trust-policy.md).
 >
 > **Some features are CLI-only.** The repository map and call graph (`mergecraft context`),
 > behaviour verification (`mergecraft verify-behavior`), and the `friend` editor

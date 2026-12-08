@@ -189,8 +189,8 @@ It must not appear as the happy-path recommendation in consumer docs.
 
 ## Approval and the merge gate
 
-mergeCraft publishes a COMMENT review plus the `mergecraft-approval` check,
-and that check is the merge gate. There is no separate App approval workflow: a
+mergeCraft publishes a COMMENT review plus the `mergecraft-approval` check when
+`status_checks` is enabled, and that check is the merge gate. There is no separate App approval workflow: a
 formal APPROVE is posted only at `selfReview: full` (authority trust) with
 `prApproveEnabled` true, and only when the run's own terminal verdict allows it. Normal COMMENT-only publication is behavior, not a
 token permission boundary; a compromised reviewer can forge its own checks.

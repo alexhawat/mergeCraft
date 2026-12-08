@@ -606,8 +606,8 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   reads the file. Later reviews read that section first and treat it as binding, so a false
   positive is argued once instead of on every PR. In the Action the file is written in the job's
   checkout and is lost when the job ends; the learning takes effect in a later run only when a
-  maintainer commits `.mergecraft/learnings.md`. The CLI writes the same file in the local
-  checkout.
+  maintainer commits `.mergecraft/learnings.md`. `mergecraft memory` edits the same file in your
+  local checkout; `mergecraft review` does not read or write it.
 - **Finding fingerprints** — each inline comment is stamped server-side with a content hash of its path and body (`<!-- mergecraft-finding:v1:… -->`). Whitespace and case are normalized, so a re-raised finding is recognizable across runs even when reworded.
 - **Open-PR finding ledger** — mergeCraft's formal reviews carry `<!-- mergecraft-ledger:v2:<fingerprint>:<state>:<metadata> -->` markers (metadata is URL-encoded JSON: `round_index`, `recorded_at`, `source`, `reason`) for every finding this pull request's reviews considered, including published inline findings (`open`), deferred overflow, verifier drops (`withdrawn`), and over-budget verifications (`unpublished`). A legacy sticky progress comment is read only for migration. Persistence is GitHub-only; inspect with `mergecraft findings ledger --pr N`. The ledger never files GitHub issues — post-merge carryover owns issue filing, and it skips ledger fingerprints only while the pull request is still open ([findings carryover](findings-carryover.md#open-pr-finding-ledger)).
 - **Repo learnings** — test commands, conventions, gotchas, and architecture notes are written to the same file and read from the checkout at the start of a run. They have the same lifetime as the section above: in the Action the copy is workspace-local and a maintainer must commit `.mergecraft/learnings.md` for a later run to see it; the CLI writes it in the local checkout.
