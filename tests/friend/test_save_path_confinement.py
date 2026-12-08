@@ -131,7 +131,6 @@ def test_get_pipeline_refuses_a_linked_path(
 
 
 @pytest.mark.parametrize("case", CASES)
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_clone_save_refuses_and_writes_nothing(
     client: Any, auth: dict[str, str], friend_repo: Path, tmp_path: Path, case: str
 ) -> None:
@@ -157,7 +156,6 @@ def test_clone_save_refuses_and_writes_nothing(
 
 
 @pytest.mark.parametrize("case", CASES)
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_put_pipeline_refuses_and_writes_nothing(
     client: Any, auth: dict[str, str], friend_repo: Path, tmp_path: Path, case: str
 ) -> None:
@@ -178,7 +176,6 @@ def test_put_pipeline_refuses_and_writes_nothing(
     assert _snapshot(friend_repo) == before_repo
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_remote_clone_save_refuses_a_linked_clone_file(
     client_with_github: Any,
     state_with_github: Any,

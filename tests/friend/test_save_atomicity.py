@@ -91,11 +91,18 @@ def _temporaries(root: Path) -> list[Path]:
     return [path for path in root.rglob("*") if path.is_file() and path.name.endswith(".tmp")]
 
 
-def _fail_replace_on(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+def _fail_replace_on(
+    monkeypatch: pytest.MonkeyPatch, name: str, *, under: Path | None = None
+) -> None:
+    """Fail ``os.replace`` for one destination name, optionally only below *under*."""
     real_replace = os.replace
 
     def failing_replace(source: object, destination: object) -> None:
-        if Path(str(destination)).name == name:
+        target = Path(str(destination))
+        matches = target.name == name
+        if under is not None:
+            matches = matches and under.resolve() in target.resolve().parents
+        if matches:
             raise OSError(28, "No space left on device", str(destination))
         real_replace(source, destination)
 
@@ -110,7 +117,6 @@ def _save(client: Any, auth: dict[str, str], body: dict[str, Any]) -> Any:
     )
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_clone_save_with_unwritable_workflow_changes_nothing(
     auth: dict[str, str], friend_repo: Path, friend_state: Any
 ) -> None:
@@ -148,7 +154,6 @@ def test_clone_save_with_unwritable_workflow_changes_nothing(
     assert dict(workspace.overlay) == overlay_before
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_clone_save_second_write_failure_rolls_back(
     client: Any, auth: dict[str, str], friend_repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -158,7 +163,7 @@ def test_clone_save_second_write_failure_rolls_back(
     before_config = config.read_bytes()
     before_workflow = workflow.read_bytes()
     pipeline = client.get("/api/workspaces/local/pipeline", headers=auth).json()
-    _fail_replace_on(monkeypatch, "mergecraft.yml")
+    _fail_replace_on(monkeypatch, "mergecraft.yml", under=friend_repo)
 
     response = _save(
         client,
@@ -185,7 +190,6 @@ def test_clone_save_second_write_failure_rolls_back(
     ("wire", "failing_name"),
     [(True, "mergecraft.yml"), (False, "config.yaml")],
 )
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_put_pipeline_failure_uses_the_same_rollback(
     client: Any,
     auth: dict[str, str],
@@ -200,7 +204,7 @@ def test_put_pipeline_failure_uses_the_same_rollback(
     before_config = config.read_bytes()
     before_workflow = workflow.read_bytes()
     pipeline = client.get("/api/workspaces/local/pipeline", headers=auth).json()
-    _fail_replace_on(monkeypatch, failing_name)
+    _fail_replace_on(monkeypatch, failing_name, under=friend_repo)
 
     response = client.put(
         "/api/workspaces/local/pipeline",
@@ -219,7 +223,6 @@ def test_put_pipeline_failure_uses_the_same_rollback(
     assert _temporaries(friend_repo) == []
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_commit_target_cache_write_failure_is_structured(
     friend_repo: Path, github: Any, auth: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -244,7 +247,7 @@ def test_commit_target_cache_write_failure_is_structured(
     before_config = (remote.root / CONFIG).read_bytes()
     pipeline = client.get(f"/api/workspaces/{remote.id}/pipeline", headers=auth).json()
     commits_before = github.repo("alex/sample").commits_on()
-    _fail_replace_on(monkeypatch, "mergecraft.yml")
+    _fail_replace_on(monkeypatch, "mergecraft.yml", under=remote.root)
 
     response = client.post(
         f"/api/workspaces/{remote.id}/save",

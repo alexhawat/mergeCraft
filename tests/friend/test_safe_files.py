@@ -178,7 +178,6 @@ def _temporaries(root: Path) -> list[Path]:
     return [path for path in root.rglob("*") if path.is_file() and path.name.endswith(".tmp")]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_write_pipeline_files_creates_missing_directories_safely(tmp_path: Path) -> None:
     from mergecraft.friend.safe_files import write_pipeline_files
 
@@ -192,7 +191,6 @@ def test_write_pipeline_files_creates_missing_directories_safely(tmp_path: Path)
     assert _temporaries(root) == []
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_write_pipeline_files_leaves_an_unchanged_file_alone(tmp_path: Path) -> None:
     from mergecraft.friend.safe_files import write_pipeline_files
 
@@ -209,7 +207,6 @@ def test_write_pipeline_files_leaves_an_unchanged_file_alone(tmp_path: Path) -> 
     assert after.st_mtime_ns == before.st_mtime_ns
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_second_replace_failure_restores_the_first(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -242,7 +239,6 @@ def test_second_replace_failure_restores_the_first(
     assert _temporaries(root) == []
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_failed_write_removes_the_files_it_created(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -265,7 +261,6 @@ def test_a_failed_write_removes_the_files_it_created(
     assert _temporaries(root) == []
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_write_pipeline_files_refuses_a_link_before_writing_anything(tmp_path: Path) -> None:
     from mergecraft.friend.safe_files import UnsafePath, write_pipeline_files
 
