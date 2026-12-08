@@ -265,7 +265,10 @@ def test_edit_pipeline_refuses_a_linked_path(
     response = _quiet_client(friend_state).post(
         "/api/workspaces/local/pipeline/edit",
         headers=auth,
-        json={"document": _document(), "op": {"kind": "noop"}},
+        json={
+            "document": _document(),
+            "op": {"kind": "agent.set", "name": "reviewer2", "field": "required", "value": False},
+        },
     )
 
     _assert_unsafe(response, relative, tmp_path)
