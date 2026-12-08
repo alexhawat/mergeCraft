@@ -13,8 +13,6 @@ import yaml
 from tests.friend.hosted.conftest import route_table
 from tests.friend.hosted.contract_cases import SETTINGS
 
-pytestmark = pytest.mark.xfail(reason="green after W4", strict=True)
-
 MY_CI_KEYS = [
     "review",
     "failureThreshold",

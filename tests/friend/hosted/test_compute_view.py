@@ -19,8 +19,6 @@ from tests.friend.hosted.contract_cases import (
     SETTINGS,
 )
 
-pytestmark = pytest.mark.xfail(reason="green after W4", strict=True)
-
 SLOT_MISSING = {
     "label": "Backup 2",
     "model": "anthropic/claude-haiku",

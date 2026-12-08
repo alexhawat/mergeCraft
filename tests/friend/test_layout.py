@@ -5,8 +5,6 @@ from __future__ import annotations
 import itertools
 from typing import Any
 
-import pytest
-
 MODEL = "anthropic/claude-sonnet"
 MODEL2 = "anthropic/claude-haiku"
 MODEL3 = "anthropic/claude-opus"
@@ -333,7 +331,6 @@ RECORDED_LAYOUT: dict[str, Any] = {
 }
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_layout_without_the_keyword_is_the_recorded_laptop_layout() -> None:
     from mergecraft.friend.layout import layout
 
@@ -343,7 +340,6 @@ def test_layout_without_the_keyword_is_the_recorded_laptop_layout() -> None:
     ) == (RECORDED_LAYOUT)
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_the_top_stages_keyword_places_a_new_stage_in_the_top_row() -> None:
     from mergecraft.friend.layout import STAGE_TOP, layout
 

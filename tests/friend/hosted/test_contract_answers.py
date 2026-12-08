@@ -9,15 +9,11 @@ from __future__ import annotations
 import re
 from typing import Any
 
-import pytest
-
 from tests.friend.hosted.contract_cases import (
     CASES,
     CONTRACT_DIR,
     record,
 )
-
-pytestmark = pytest.mark.xfail(reason="green after W4", strict=True)
 
 CREDENTIAL_SHAPES = re.compile(
     r"(?:sk-[A-Za-z0-9]{10,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"

@@ -11,11 +11,14 @@ import subprocess
 import tempfile
 import traceback
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from tests.friend.hosted.contract_cases import CASES, TOKEN
+
+if TYPE_CHECKING:
+    import pytest
 
 
 class _Recorder:
@@ -99,7 +102,6 @@ def _send(client: Any, case: Any) -> Any:
     return client.post(case.path, json=case.body, headers=headers)
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_every_compute_case_leaves_no_file_and_starts_nothing(
     hosted_client: Any, hosted_auth: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -124,7 +126,6 @@ def test_every_compute_case_leaves_no_file_and_starts_nothing(
     assert _files_under(watched) == before
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_two_identical_requests_in_either_order_give_identical_bytes(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -165,7 +166,6 @@ def test_the_real_deadline_answers_the_same_request(
     assert response.status_code == 200
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_the_my_ci_settings_are_read_without_the_environment(
     hosted_client: Any, hosted_auth: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
