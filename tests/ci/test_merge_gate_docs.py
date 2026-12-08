@@ -37,7 +37,6 @@ def _approval_requirement() -> int:
 
 
 def test_every_required_context_is_named_in_the_merge_gate_section() -> None:
-    assert _section(read_text("docs/ci-tiers.md"), "## What gates a merge")
     section = _section(read_text("docs/ci-tiers.md"), "## What gates a merge")
     missing = [context for context in _required_contexts() if context not in section]
     assert missing == [], f"missing from the merge-gate section: {missing}"

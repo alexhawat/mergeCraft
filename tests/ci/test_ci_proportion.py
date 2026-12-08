@@ -167,6 +167,7 @@ def _ci_run(**overrides: Any) -> dict[str, Any]:
     run = {
         "id": 1,
         "path": ".github/workflows/ci.yml",
+        "event": "push",
         "head_sha": _SHA,
         "head_branch": "main",
         "status": "completed",
@@ -199,6 +200,12 @@ def test_wait_script_fails_closed(tmp_path: Path) -> None:
         [_ci_run(path=".github/workflows/codeql.yml")],
     )
     assert other_workflow.returncode == 1, "another workflow's green run is not this commit's"
+
+    pull_request_run = _run_wait(
+        tmp_path / "pr",
+        [_ci_run(event="pull_request")],
+    )
+    assert pull_request_run.returncode == 1, "a pull-request run is not the push run"
 
     missing = _run_wait(tmp_path / "missing", [])
     assert missing.returncode == 1
@@ -279,3 +286,78 @@ def test_three_eleven_shards_and_coverage_gate_still_run_the_suite() -> None:
         if isinstance(step, dict) and step.get("run") == "make coverage-gate"
     ]
     assert len(gate_steps) == 1
+
+
+def _git(repo: Path, *args: str) -> str:
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.invalid",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.invalid",
+    }
+    result = subprocess.run(
+        ["git", *args], cwd=repo, env=env, capture_output=True, text=True, check=True
+    )
+    return result.stdout.strip()
+
+
+def _commit_file(repo: Path, name: str, content: str) -> str:
+    path = repo / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", f"change {name}")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _run_matrix_scope(tmp_path: Path, repo: Path, event: str, before: str, head: str) -> str:
+    step = next(
+        candidate
+        for candidate in job(load_workflow("ci-matrix.yml"), "scope")["steps"]
+        if candidate.get("id") == "scope"
+    )
+    script = tmp_path / "scope.sh"
+    script.write_text(step["run"], encoding="utf-8")
+    output = tmp_path / "github-output"
+    output.write_text("", encoding="utf-8")
+    result = subprocess.run(
+        ["/bin/bash", str(script)],
+        cwd=repo,
+        env={
+            **os.environ,
+            "EVENT": event,
+            "BASE_REF": "main",
+            "BEFORE": before,
+            "HEAD_SHA": head,
+            "GITHUB_OUTPUT": str(output),
+            "RUNNER_TEMP": str(tmp_path),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    return output.read_text(encoding="utf-8")
+
+
+def test_ci_matrix_push_scope_runs_full_only_for_a_platform_change(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "commit.gpgsign", "false")
+    _git(repo, "config", "user.name", "Test")
+    _git(repo, "config", "user.email", "test@example.invalid")
+    base = _commit_file(repo, "README.md", "base\n")
+    docs_head = _commit_file(repo, "src/a.py", "x = 1\n")
+    platform_head = _commit_file(repo, "pyproject.toml", "[project]\nname = 'x'\n")
+
+    assert _run_matrix_scope(tmp_path, repo, "push", base, docs_head) == "full=false\n"
+    assert _run_matrix_scope(tmp_path, repo, "push", docs_head, platform_head) == "full=true\n"
+    assert _run_matrix_scope(tmp_path, repo, "push", "0" * 40, platform_head) == "full=true\n"
+    assert _run_matrix_scope(tmp_path, repo, "push", "not-a-commit", platform_head) == "full=true\n"
+    assert _run_matrix_scope(tmp_path, repo, "schedule", "", platform_head) == "full=true\n"
+    assert (
+        _run_matrix_scope(tmp_path, repo, "workflow_dispatch", "", platform_head) == "full=true\n"
+    )

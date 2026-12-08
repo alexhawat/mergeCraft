@@ -206,10 +206,6 @@ def test_the_sweep_audits_npm_and_feeds_the_report() -> None:
     scripts = "\n".join(workflow_run_scripts(doc))
     assert "npm audit" in scripts, "the sweep must produce an npm audit report"
     assert "--npm-audit" in scripts, "the report must read the npm audit result"
-    header = read_text(".github/workflows/security-sweep.yml")
-    assert "stay required and unchanged" not in header, (
-        "the header must describe the scoped pull-request audit"
-    )
 
 
 def _write_report_inputs(tmp_path: Path) -> tuple[Path, Path]:

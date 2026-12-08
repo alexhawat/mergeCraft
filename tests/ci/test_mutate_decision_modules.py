@@ -365,6 +365,24 @@ def test_ci_has_a_blocking_gate_mutation_job() -> None:
     assert threshold == "30"
 
 
+def test_a_selected_module_with_no_eligible_mutants_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A blocking run that names a module must not pass without scoring it."""
+    module = _load_mutate_module()
+    source = tmp_path / "empty.py"
+    source.write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.setattr(module, "_enumerate_line_mutants", lambda text: [])
+    monkeypatch.setattr(module, "_module_test_dirs", lambda: {"empty.py": ("tests",)})
+    monkeypatch.setattr(module, "resolve_module_path", lambda *args, **kwargs: source)
+    monkeypatch.setattr(
+        module,
+        "_prepare_mutation_sandbox",
+        lambda: (tmp_path, tmp_path, tmp_path / "python", lambda: None),
+    )
+    assert module.main(["--module", "empty.py", "--max-mutants", "1"]) == 2
+
+
 _GIT_ENV = {
     "GIT_AUTHOR_NAME": "Test",
     "GIT_AUTHOR_EMAIL": "test@example.invalid",
