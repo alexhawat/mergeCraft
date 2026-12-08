@@ -9,13 +9,15 @@ check:
 	cd .. && $(UV) run --no-sync ruff check evals/repeated_detection.py evals/campaign_cases.py evals/adjudication_pair.py evals/quality_report.py evals/tests
 	cd .. && $(UV) run --no-sync ruff format --check evals/repeated_detection.py evals/campaign_cases.py evals/adjudication_pair.py evals/quality_report.py evals/tests
 	cd .. && $(UV) run --no-sync mypy --explicit-package-bases evals/repeated_detection.py evals/campaign_cases.py evals/adjudication_pair.py evals/quality_report.py
-	@for summary in $(abspath ../evals/results/campaigns)/*/summary.json; do \
+	@found=0; for summary in $(abspath ../evals/results/campaigns)/*/summary.json; do \
 		[ -f "$$summary" ] || continue; \
+		found=1; \
 		campaign=$$(basename "$$(dirname "$$summary")"); \
 		( cd .. && $(UV) run --no-sync python -m evals.quality_report check \
 			"$$summary" "evals/campaigns/$$campaign/cases.json" \
 			"$$(dirname "$$summary")/report.md" ) || exit 1; \
-	done
+	done; \
+	[ "$$found" = 1 ] || echo "quality-report-check: no published campaign yet"
 	$(MAKE) test
 
 test:

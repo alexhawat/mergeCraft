@@ -263,8 +263,8 @@ def check_published_detection(
     for model in manifest.models:
         if repetitions[model] != set(range(1, required_runs + 1)):
             return _refused(
-                "published detection needs three complete runs for "
-                f"{model}: recorded repetitions {sorted(repetitions[model])}"
+                f"published detection needs at least {required_runs} complete runs "
+                f"for {model}: recorded repetitions {sorted(repetitions[model])}"
             )
         model_runs = [
             result
@@ -272,7 +272,9 @@ def check_published_detection(
             if result.detection is not None and result.detection.model == model
         ]
         if len(model_runs) < required_runs:
-            return _refused(f"published detection needs three complete runs for {model}")
+            return _refused(
+                f"published detection needs at least {required_runs} complete runs for {model}"
+            )
         for result in model_runs:
             reason = _run_identity_error(result, manifest, model)
             if reason is not None:

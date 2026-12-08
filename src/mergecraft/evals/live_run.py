@@ -33,7 +33,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, Literal, TypeVar
+from typing import TYPE_CHECKING, Any, Final, TypeVar
 
 from loguru import logger
 
@@ -51,6 +51,7 @@ from mergecraft.evals.benchmark import (
     DetectionExecutionReceipt,
     DetectionMetrics,
     DetectionRunIdentity,
+    ReviewVerdict,
     git_tree_id,
     run_structural_replay,
     summarize_latencies,
@@ -105,9 +106,6 @@ class ReviewBudget:
     per_review_token_limit: int | None = None
     per_review_cost_budget_usd: float | None = None
     campaign_cost_ceiling_usd: float | None = None
-
-
-ReviewVerdict = Literal["approve", "request_changes", "comment", "none"]
 
 
 @dataclass(frozen=True)

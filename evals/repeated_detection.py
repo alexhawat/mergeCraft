@@ -141,17 +141,17 @@ class _Spend:
 class _Counts(NamedTuple):
     """One case attempt's counts for the clustered statistics."""
 
-    found: int
-    issues: int
-    reported: int
-    attempts: int
-    defect_reviews: int
-    clean_reviews: int
-    clean_reviews_with_findings: int
-    clean_findings: int
-    unsafe_approvals: int
-    false_blocks: int
-    unverified_reviews: int
+    found: int = 0
+    issues: int = 0
+    reported: int = 0
+    attempts: int = 0
+    defect_reviews: int = 0
+    clean_reviews: int = 0
+    clean_reviews_with_findings: int = 0
+    clean_findings: int = 0
+    unsafe_approvals: int = 0
+    false_blocks: int = 0
+    unverified_reviews: int = 0
 
 
 def context_sha256(root: Path) -> str:
@@ -480,11 +480,7 @@ def run_campaign(protocol_path: Path, results_dir: Path) -> None:
 
 def _sum_counts(rows: list[_Counts]) -> _Counts:
     """Pool counts before taking a ratio."""
-    return (
-        _Counts(*(sum(column) for column in zip(*rows, strict=True)))
-        if rows
-        else _Counts(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
-    )
+    return _Counts(*(sum(column) for column in zip(*rows, strict=True))) if rows else _Counts()
 
 
 def _ratio(numerator: int, denominator: int) -> float | None:

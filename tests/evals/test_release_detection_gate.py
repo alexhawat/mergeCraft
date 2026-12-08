@@ -116,7 +116,7 @@ def test_two_runs_instead_of_three_are_refused(tmp_path: Path) -> None:
     _write_summary(campaign, summary)
     result = _gate(campaign.root)
     assert result.exit_code != 0
-    assert "three complete runs" in (result.stdout + result.stderr)
+    assert "complete runs" in (result.stdout + result.stderr)
 
 
 def test_a_run_without_detection_is_refused(tmp_path: Path) -> None:

@@ -36,8 +36,8 @@ if TYPE_CHECKING:
 
 # D2's comparative claim needs at least this many distinct cases of each class;
 # the release gate reports a smaller campaign as below the bar, and a list may
-# still describe one.
-RELEASE_BAR_CASES_PER_CLASS = 30
+# still describe one. The bar itself has one owner: the release check.
+
 _MAX_REPOSITORY_SHARE = 0.25
 
 

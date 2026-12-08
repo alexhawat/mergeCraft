@@ -232,6 +232,9 @@ class BenchmarkMetrics(BaseModel):
     by_corpus_class: dict[str, CorpusClassRollup]
 
 
+ReviewVerdict = Literal["approve", "request_changes", "comment", "none"]
+
+
 class DetectionCase(BaseModel):
     """One patch-bearing detection-corpus case discovered on disk (B3, N5)."""
 
@@ -258,7 +261,7 @@ class DetectionExecutionReceipt(BaseModel):
     cost_usd: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
     # The terminal verdict the review submitted. ``none``
     # when the run recorded no verdict; older receipts load as ``none``.
-    verdict: Literal["approve", "request_changes", "comment", "none"] = "none"
+    verdict: ReviewVerdict = "none"
 
     @model_validator(mode="after")
     def _cost_fields_agree(self) -> DetectionExecutionReceipt:
