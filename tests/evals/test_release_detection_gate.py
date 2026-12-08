@@ -80,6 +80,11 @@ def _rewrite_receipt(campaign: SyntheticCampaign, payload: dict[str, Any]) -> No
         campaign.receipt_path.read_bytes()
     ).hexdigest()
     campaign.manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    # Re-pin the rewritten manifest in the summary, as a real run would.
+    if campaign.summary_path.is_file():
+        summary = _summary(campaign)
+        summary["campaign_sha256"] = hashlib.sha256(campaign.manifest_path.read_bytes()).hexdigest()
+        _write_summary(campaign, summary)
 
 
 def test_a_missing_directory_is_refused(tmp_path: Path) -> None:

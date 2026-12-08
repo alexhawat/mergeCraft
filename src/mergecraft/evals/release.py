@@ -228,6 +228,14 @@ def check_published_detection(
     summary_models = {provider.model for provider in summary.providers}
     if summary_models != set(manifest.models):
         return _refused("published detection summary providers do not match the manifest")
+    if summary.campaign_sha256 != sha256_file(manifest_path):
+        return _refused(
+            "published detection summary does not match the sealed manifest: campaign hash"
+        )
+    if summary.corpus_commit != manifest.corpus_commit:
+        return _refused(
+            "published detection summary does not match the sealed manifest: corpus commit"
+        )
 
     runs_dir = directory / "runs"
     runs: dict[str, BenchmarkResultSet] = {}

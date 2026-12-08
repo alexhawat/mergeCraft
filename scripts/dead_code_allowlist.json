@@ -349,7 +349,6 @@
       "src/mergecraft/evals/quality_metrics.py:variable:unsupported_finding_rate",
       "src/mergecraft/evals/release.py:variable:bootstrap_samples",
       "src/mergecraft/evals/release.py:variable:bootstrap_seed",
-      "src/mergecraft/evals/release.py:variable:campaign_sha256",
       "src/mergecraft/evals/release.py:variable:campaign_spend_ceiling_usd",
       "src/mergecraft/evals/release.py:variable:completed_reviews",
       "src/mergecraft/evals/release.py:variable:cost_known_reviews",
