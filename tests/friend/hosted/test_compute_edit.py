@@ -213,7 +213,20 @@ def test_skip_paths_over_the_bounds_is_400(
 def test_an_edit_elsewhere_leaves_the_skip_paths_lines_byte_identical(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
-    text = EDIT_TEXT + "review:\n  skipWhenOnly:\n    - docs/**\n"
+    # Only a commented file is patched block by block; a comment-free file is
+    # re-dumped whole, so this text keeps a comment to exercise the preserved
+    # path the comment-free writer does not have.
+    text = (
+        "# committed by hand\n"
+        "agents:\n"
+        "  reviewer:\n"
+        "    role: reviewer\n"
+        "    modelChain:\n"
+        "      - openai/gpt-5\n"
+        "review:\n"
+        "  skipWhenOnly:\n"
+        "    - docs/**\n"
+    )
     response = _edit(
         hosted_client,
         hosted_auth,

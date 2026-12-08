@@ -97,20 +97,20 @@ def test_a_stage_path_deeper_than_the_my_ci_key_goes_to_base(
     assert owner == "base"
 
 
-def test_a_stage_path_under_the_my_ci_key_goes_to_my_ci(
+def test_a_stage_path_under_a_my_ci_key_is_refused(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
     operation = {"kind": "stage.set", "path": "review.maxReviewRounds", "value": 2}
-    owner, _body = _split(hosted_client, hosted_auth, operation)
-    assert owner == "myCi"
+    owner, body = _split(hosted_client, hosted_auth, operation)
+    assert owner == "refused"
+    assert "my-ci" in body["refused"][0]["reason"]
 
 
 def test_the_longest_key_prefix_decides(hosted_client: Any, hosted_auth: dict[str, str]) -> None:
-    operation = {"kind": "stage.set", "path": "review.rosterRequired", "value": "all"}
+    # "review" is my-ci but "review.fastPath" is base: the longer prefix wins.
+    operation = {"kind": "stage.set", "path": "review.fastPath", "value": {}}
     owner, _body = _split(hosted_client, hosted_auth, operation)
-    # "review" is my-ci; "review.rosterRequired" is not in the origins, so the
-    # longest *matching* prefix, "review", decides.
-    assert owner == "myCi"
+    assert owner == "base"
 
 
 def test_an_agent_origins_does_not_name_is_base(

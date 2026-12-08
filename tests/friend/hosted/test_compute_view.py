@@ -293,3 +293,23 @@ def test_the_layout_has_a_my_ci_box_and_no_overlap(
         and right["y"] < left["y"] + left["h"]
     ]
     assert overlaps == []
+
+
+def test_an_unknown_view_body_key_is_bad_request_without_echoing_the_value(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    response = hosted_client.post(
+        "/api/hosted/view",
+        json={
+            "effective": EFFECTIVE_BASE_ONLY,
+            "settings": SETTINGS,
+            "pipeline": [],
+            "baseIssues": [],
+            "bogus": "hunter2-value",
+        },
+        headers=hosted_auth,
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "bad-request"
+    assert "hunter2-value" not in response.text
+    assert "bogus" in response.text

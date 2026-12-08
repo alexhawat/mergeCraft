@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, RootModel, ValidationError
 
 from tests.friend.hosted.contract_cases import (
     BASE_REVISION,
@@ -34,8 +34,17 @@ def test_every_model_forbids_unknown_keys() -> None:
         and candidate.__module__ == models.__name__
     ]
     assert len(walked) >= 10, f"expected the contract models to be walked, found {len(walked)}"
-    permissive = [item.__name__ for item in walked if item.model_config.get("extra") != "forbid"]
+    # A RootModel's root is a list or a string: there are no keys to misread, and
+    # pydantic refuses to set ``extra`` on one. Every object model forbids extras.
+    object_models = [item for item in walked if not issubclass(item, RootModel)]
+    roots = [item for item in walked if issubclass(item, RootModel)]
+    assert roots
+    permissive = [
+        item.__name__ for item in object_models if item.model_config.get("extra") != "forbid"
+    ]
     assert permissive == []
+    root_extras = [item.__name__ for item in roots if item.model_config.get("extra") is not None]
+    assert root_extras == []
 
 
 @pytest.mark.parametrize("value", [59, 3001, 0, -1])
@@ -211,16 +220,6 @@ def test_effective_refuses_a_document_outside_its_bounds(mutate: Any) -> None:
         (
             "/api/hosted/route",
             {"operations": [], "origins": {"agents": {}, "keys": {}}, "bogus": "hunter2-value"},
-        ),
-        (
-            "/api/hosted/view",
-            {
-                "effective": EFFECTIVE_TWO_REVIEWERS,
-                "settings": SETTINGS,
-                "pipeline": [],
-                "baseIssues": [],
-                "bogus": "hunter2-value",
-            },
         ),
     ],
 )

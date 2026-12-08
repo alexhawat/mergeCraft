@@ -114,17 +114,17 @@ def test_valid_skip_paths_are_kept_and_raise_no_issue(
 @pytest.mark.parametrize(
     "skip",
     [
-        "skipWhenOnly: docs/**\n",
-        "skipWhenOnly:\n" + "".join(f"  - path{i}\n" for i in range(65)),
-        "skipWhenOnly:\n  - " + "x" * 201 + "\n",
-        "skipWhenOnly:\n  - 1\n",
+        "review:\n  skipWhenOnly: docs/**\n",
+        "review:\n  skipWhenOnly:\n" + "".join(f"    - path{i}\n" for i in range(65)),
+        "review:\n  skipWhenOnly:\n    - " + "x" * 201 + "\n",
+        "review:\n  skipWhenOnly:\n    - 1\n",
     ],
     ids=["not-a-list", "too-many", "too-long", "not-strings"],
 )
 def test_invalid_skip_paths_are_one_skip_paths_issue(
     hosted_client: Any, hosted_auth: dict[str, str], skip: str
 ) -> None:
-    text = CONFIG_TEXT + "review:\n" + skip
+    text = CONFIG_TEXT + skip
     response = _check(hosted_client, hosted_auth, text)
     assert response.status_code == 200
     issues = response.json()["issues"]
