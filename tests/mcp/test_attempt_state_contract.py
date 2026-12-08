@@ -132,6 +132,7 @@ RETAINED_ATTEMPT_FIELDS = {
     "setup_hook_failure",
     "setup_script_skip_reason",
     "sha_pinned",
+    "skip_unbound",
     "summary_file_path",
     "summary_persist_attempted",
     "summary_seed",

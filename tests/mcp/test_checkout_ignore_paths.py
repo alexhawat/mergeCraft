@@ -20,6 +20,7 @@ from tests.mcp.test_checkout_degraded_diff import (
     _git,
     _StubGitHub,
 )
+from tests.support.publication import record_accepted
 
 from mergecraft.config.settings import ReviewSettings
 from mergecraft.review_policy.ignore_paths import build_review_ignore
@@ -224,6 +225,7 @@ async def test_all_ignored_pr_on_a_comment_driven_review_cannot_be_approved(
     packet_dir.mkdir()
     packet_ctx = _make_ctx(packet_dir, diff_text=unfiltered, findings=[])
     packet_ctx.authority_trust = "trusted"
+    record_accepted(packet_ctx)
     premise = build_run_packet(packet_ctx, run_succeeded=True)
     assert premise.decision is not None
     assert premise.decision.verdict == "success", "fixture premise: this evidence approves"
