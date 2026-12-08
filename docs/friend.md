@@ -26,7 +26,7 @@ directory.
 |--------|---------|
 | `--port N` | Loopback port. `0` (the default) asks the operating system for a free one. |
 | `--no-open` | Print the address and do not open a browser. |
-| `--cwd DIR` | Checkout to open as the local workspace. Defaults to the git root of the current directory. |
+| `--cwd DIR` | Checkout to open as the local workspace. Defaults to the current directory; it must be inside a git checkout. |
 | `--repos-dir DIR` | A directory whose direct children are local clones. Repeatable. A value that is not a directory exits `30`. |
 | `--library-dir DIR` | Where saved pipelines are kept. Defaults to `~/.config/mergecraft/pipelines`; it does not follow `XDG_CONFIG_HOME`. A value that exists and is not a directory exits `30`. |
 

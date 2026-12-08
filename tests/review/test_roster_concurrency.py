@@ -149,6 +149,9 @@ async def test_parallel_reviewers_cannot_claim_each_others_unattributed_findings
         async def run(self, ctx: Any) -> AgentResult:
             nonlocal count
             if ctx.resolved_model == "mock/fourth":
+                record_reviewer_dispatch_run(
+                    ctx.tool_state, agent_id="reviewer4", findings=[], model_slug="mock/fourth"
+                )
                 return AgentResult(success=True)
             count += 1
             if count == 2:

@@ -454,6 +454,19 @@ async def report_status_checks(
     elif not bound_sha:
         identity_error = "No immutable reviewed commit was recorded for this run."
     head_sha = bound_sha
+    triage_tier = getattr(ctx.tool_state.triage, "tier", None)
+    skip_unbound = ctx.tool_state.skip_unbound
+    if not head_sha and (skip_unbound or triage_tier in {"skip", "lite"}):
+        # A skip decided something about a commit it cannot name. Publishing
+        # there would attach that conclusion to whatever head the pull request
+        # has by now, so the checks are not posted at all.
+        logger.warning(
+            "status checks: a {} run bound no reviewed commit; posting nothing", triage_tier
+        )
+        gha_log.warning(
+            f"status checks: the {triage_tier} run bound no reviewed commit; no checks posted"
+        )
+        return
     if not head_sha:
         try:
             pr = await ctx.scm.get_pull(ctx.repo.owner, ctx.repo.name, pull_number)

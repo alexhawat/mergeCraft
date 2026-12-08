@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from tests.support.approval import packet_approval
 
 from mergecraft.analyzers.finding import make_finding
 from mergecraft.evidence.gate_policy import (
@@ -305,13 +306,13 @@ def test_each_rule_predicate_has_a_behavioural_case(rule_id: str) -> None:
 
 def test_self_assessment_only_neutral_verdict_and_no_auto_merge_action() -> None:
     """Self-assessment-only packets: ``neutral`` verdict and gate action ≠ ``auto_merge`` (#41)."""
-    from mergecraft.agents.gates import decide_action, decide_approval
+    from mergecraft.agents.gates import decide_action
 
     packet = _packet(
         self_assessment={"approved": True, "sha": "0123456789abcdef0123456789abcdef01234567"},
         findings=[],
     )
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "neutral"
     attached = packet.model_copy(update={"decision": decision})
     action = decide_action(attached, policy=DEFAULT_GATE_POLICIES)
