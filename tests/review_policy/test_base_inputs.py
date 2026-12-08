@@ -29,8 +29,6 @@ INPUT_FILES = (
 BASE_SHA = "b" * 40
 HEAD_TEXT = "HEAD_ONLY_NOTE"
 
-_RED = pytest.mark.xfail(reason="green after W2", strict=True)
-
 
 class _Scm:
     """A contents endpoint that answers per repository-relative path."""
@@ -100,7 +98,6 @@ def _read_dest(dest: Path, name: str) -> str:
     return (dest / ".mergecraft" / name).read_text(encoding="utf-8")
 
 
-@_RED
 async def test_pull_request_reads_learnings_from_base(tmp_path: Path) -> None:
     from mergecraft.review_policy.base_inputs import resolve_operator_inputs
 
@@ -125,7 +122,6 @@ async def test_pull_request_reads_learnings_from_base(tmp_path: Path) -> None:
     assert HEAD_TEXT not in _read_dest(dest, "learnings.md")
 
 
-@_RED
 async def test_base_without_file_yields_empty_not_head(tmp_path: Path) -> None:
     from mergecraft.review_policy.base_inputs import resolve_operator_inputs
 
@@ -151,7 +147,6 @@ async def test_base_without_file_yields_empty_not_head(tmp_path: Path) -> None:
     assert all(HEAD_TEXT not in text for text in written)
 
 
-@_RED
 @pytest.mark.parametrize(
     "payload",
     [
@@ -194,7 +189,6 @@ async def test_unreadable_or_oversized_base_yields_empty(tmp_path: Path, payload
     assert _read_dest(dest, "learnings.md") == ""
 
 
-@_RED
 async def test_pr_without_base_sha_yields_empty(tmp_path: Path) -> None:
     from mergecraft.review_policy.base_inputs import resolve_operator_inputs
 
@@ -219,7 +213,6 @@ async def test_pr_without_base_sha_yields_empty(tmp_path: Path) -> None:
     assert scm.calls == []
 
 
-@_RED
 async def test_operator_owned_reads_run_start_tree(tmp_path: Path) -> None:
     from mergecraft.review_policy.base_inputs import resolve_operator_inputs
 
@@ -243,7 +236,6 @@ async def test_operator_owned_reads_run_start_tree(tmp_path: Path) -> None:
     assert scm.calls == []
 
 
-@_RED
 async def test_non_pr_event_reads_run_start_tree(tmp_path: Path) -> None:
     from mergecraft.review_policy.base_inputs import resolve_operator_inputs
 
@@ -266,7 +258,6 @@ async def test_non_pr_event_reads_run_start_tree(tmp_path: Path) -> None:
     assert scm.calls == []
 
 
-@_RED
 @pytest.mark.parametrize("name", INPUT_FILES)
 async def test_all_five_files_follow_the_rule(tmp_path: Path, name: str) -> None:
     from mergecraft.review_policy.base_inputs import resolve_operator_inputs
