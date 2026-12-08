@@ -27,6 +27,7 @@ Exports:
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -594,6 +595,9 @@ REVIEW_BODY_MAX_CHARS = 65536
 _INLINE_COMMENT_TRUNCATION_MARKER_TEMPLATE = (
     "\n\n… truncated ({removed} characters) — the full finding is in the evidence packet"
 )
+# The durable finding marker `stamp_finding_fingerprint` appends, kept whole when
+# a body is shortened.
+_INLINE_FINDING_MARKER_RE = re.compile(r"\n\n<!-- mergecraft-finding:v1:[^>]*-->\s*$")
 # GitHub caps a review comment body at 65536 characters. A finding whose body is
 # longer is posted truncated with a visible pointer to the evidence packet
 # instead of being refused outright.
@@ -601,19 +605,28 @@ INLINE_COMMENT_MAX_CHARS = 65_000
 
 
 def truncate_inline_comment_body(body: str) -> str:
-    """Cap one inline comment body at ``INLINE_COMMENT_MAX_CHARS`` with a marker."""
+    """Cap one inline comment body at ``INLINE_COMMENT_MAX_CHARS`` with a marker.
+
+    The finding's ``mergecraft-finding:v1`` marker is durable state: receipt
+    binding, the publication gap and thread resolution all read it back from the
+    published body. When the body is over the cap the marker is kept whole and
+    only the prose in front of it is shortened.
+    """
     if len(body) <= INLINE_COMMENT_MAX_CHARS:
         return body
+    match = _INLINE_FINDING_MARKER_RE.search(body)
+    tail = match.group(0) if match else ""
+    head = body[: match.start()] if match else body
     # Binary search the longest prefix whose prefix plus marker still fits; the
     # marker's digit count depends on how much is dropped, so recompute it per
     # candidate rather than assuming a fixed suffix length.
-    low, high = 0, len(body)
+    low, high = 0, len(head)
     best = ""
     while low <= high:
         middle = (low + high) // 2
-        removed = len(body) - middle
+        removed = len(head) - middle
         marker = _INLINE_COMMENT_TRUNCATION_MARKER_TEMPLATE.format(removed=removed)
-        candidate = body[:middle].rstrip() + marker
+        candidate = head[:middle].rstrip() + marker + tail
         if len(candidate) <= INLINE_COMMENT_MAX_CHARS:
             best = candidate
             low = middle + 1
