@@ -185,3 +185,16 @@ def test_a_comment_inside_a_skipped_review_block_is_not_reported_removed(
     body = response.json()
     assert [item for item in body["issues"] if item["code"] == "comments-removed"] == []
     assert body["document"]["review"]["skipWhenOnly"] == ["docs/**"]
+
+
+def test_a_shared_long_scalar_cannot_be_multiplied_into_a_huge_answer(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    text = 'a: &a "' + "x" * 60_000 + '"\nb: [' + ", ".join(["*a"] * 200) + "]\n"
+    response = _check(hosted_client, hosted_auth, text)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["document"] is None
+    assert len(body["issues"]) == 1
+    assert "large" in body["issues"][0]["message"]
+    assert len(response.content) < 10_000

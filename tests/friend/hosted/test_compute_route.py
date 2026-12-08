@@ -200,3 +200,12 @@ def test_an_unhashable_kind_is_refused_not_a_500(
     assert body["myCi"] == []
     assert body["refused"][0]["operation"] == operation
     assert "unknown" in body["refused"][0]["reason"]
+
+
+def test_a_numeric_kind_is_named_in_the_refusal(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    response = _route(hosted_client, hosted_auth, [{"kind": 123}])
+    assert response.status_code == 200
+    refused = response.json()["refused"][0]
+    assert "123" in refused["reason"]

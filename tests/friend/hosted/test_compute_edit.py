@@ -380,3 +380,35 @@ def test_a_comment_inside_an_unchanged_skipped_review_block_is_not_a_warning(
     body = response.json()
     assert [item["code"] for item in body["commentWarnings"]] == []
     assert "  # my-ci keeps this note" in body["configText"]
+
+
+def test_a_comment_lost_in_another_block_is_still_reported_when_review_comes_first(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    # ``review`` is the first changed top-level block, so the check's aggregated
+    # warning names it; the agents comment is really removed by the rewrite and
+    # must still be reported.
+    text = (
+        "# keep this line\n"
+        "review:\n"
+        "  # my-ci keeps this note\n"
+        "  skipWhenOnly:\n"
+        "    - docs/**\n"
+        "agents:\n"
+        "  # the reviewer note\n"
+        "  reviewer:\n"
+        "    role: reviewer\n"
+        "    modelChain:\n"
+        "      - openai/gpt-5\n"
+    )
+    response = _edit(
+        hosted_client,
+        hosted_auth,
+        text,
+        [{"kind": "agent.set", "name": "reviewer", "field": "required", "value": True}],
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert [item["code"] for item in body["commentWarnings"]] == ["comments-removed"]
+    assert "agents" in body["commentWarnings"][0]["message"]
+    assert "  # my-ci keeps this note" in body["configText"]
