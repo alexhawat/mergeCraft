@@ -400,8 +400,8 @@ Full rationale in the collapsible sections of
 
 ### Approval
 
-mergeCraft posts a COMMENT review plus the `mergecraft review` status check; the
-check is the merge gate. A formal APPROVE needs both authority trust (`trust.selfReview: full`) and
+mergeCraft posts a COMMENT review plus the `mergecraft-approval` check when
+`status_checks` is enabled; the check is the merge gate. A formal APPROVE needs both authority trust (`trust.selfReview: full`) and
 `prApproveEnabled: true`. See [trust policy](trust-policy.md#approval-and-the-merge-gate)
 and [App setup](authentication.md#reviewer-app-identity). How this
 repository runs its own self-review is in
