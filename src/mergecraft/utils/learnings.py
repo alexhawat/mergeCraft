@@ -842,8 +842,14 @@ def apply_repo_memory_to_findings(
     repo_root: Path,
     trust_tier: Literal["trusted", "untrusted"] = "trusted",
     ledger: DispositionLedger | None = None,
+    memory_root: Path | None = None,
 ) -> list[Finding]:
-    """Apply dismissed feedback and negative-memory rules before publication."""
+    """Apply dismissed feedback and negative-memory rules before publication.
+
+    ``memory_root`` names the run's pinned review memory (the base commit's copy on
+    a pull-request run). Without it the workspace's ``.mergecraft/`` store is read,
+    which is the CLI and offline path.
+    """
     from mergecraft.utils.memory import (
         FeedbackOutcome,
         NegativeMemoryStore,
@@ -859,7 +865,9 @@ def apply_repo_memory_to_findings(
             "PR-authored feedback.json/memory.json must not suppress findings (D5/D9)"
         )
         return list(findings)
-    feedback_path, memory_path = repo_memory_paths(repo_root)
+    feedback_path, memory_path = repo_memory_paths(
+        memory_root if memory_root is not None else repo_root
+    )
     try:
         feedback = load_feedback_store(feedback_path)
     except Exception as exc:

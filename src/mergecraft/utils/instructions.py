@@ -110,17 +110,13 @@ def build_learnings_section(
     if active_entries and fence is not None:
         block_chunks: list[str] = []
         entry_authors: list[str] = []
-        entry_tiers: list[str] = []
         for entry in active_entries:
             heading = str(entry.get("heading") or "").strip()
             entry_body = str(entry.get("body") or "").strip()
             provenance = entry.get("provenance")
             author = "unknown"
-            trust = "untrusted"
             if provenance is not None and hasattr(provenance, "author_login"):
                 author = str(provenance.author_login)
-            if provenance is not None and hasattr(provenance, "trust_tier"):
-                trust = str(provenance.trust_tier)
             # Skip the H1 `# Learnings` heading line — it's a file
             # marker, not an entry. The body parser can pick it up
             # when the file has no ``## Active`` heading yet.
@@ -133,14 +129,14 @@ def build_learnings_section(
             elif entry_body:
                 block_chunks.append(entry_body)
             entry_authors.append(author)
-            entry_tiers.append(trust)
         if block_chunks:
             chunk_text = "\n\n".join(block_chunks)
             label = "learning_active_entries"
-            # D7 — the fence carries the author + tier of the most
-            # sensitive entry in the bundle (a single ``untrusted`` entry
-            # poisons the whole block from the model's perspective).
-            tier = "untrusted" if "untrusted" in entry_tiers else "trusted"
+            # D7/D9 — learnings entries were seeded from pull-request prose,
+            # contributor comments or agent output, so the block is always
+            # untrusted evidence. The in-file provenance stays visible as text
+            # for weighting; it never raises the fence's tier.
+            tier = "untrusted"
             author = entry_authors[0] if entry_authors else "unknown"
             fenced = render_untrusted(
                 chunk_text,
