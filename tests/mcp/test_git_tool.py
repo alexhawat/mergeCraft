@@ -1512,7 +1512,7 @@ async def test_namespace_lookalike_flags_still_forwarded(
 @pytest.mark.parametrize(
     "token",
     [
-        pytest.param("--compact-summary", id="cached"),
+        pytest.param("--cached", id="cached"),
         pytest.param("--column", id="column"),
         pytest.param("--color=never", id="color-equals"),
         pytest.param("--count", id="count"),
@@ -1525,8 +1525,11 @@ async def test_non_config_flags_beginning_with_c_still_forwarded(
 ) -> None:
     """A `startswith("-c")`-style fix must not over-block legitimate flags.
 
-    These are real read-only git flags whose names begin with `c`; none of them
-    is a config flag, and blocking them would buy safety by breaking the tool.
+    These are git flags whose names begin with `c`; none of them is a config
+    flag, and blocking them would buy safety by breaking the tool. ``--cached``
+    is the diff-family spelling (git accepts it for ``diff`` and reports its own
+    error for ``log``); the guard's job is only to leave it to git, never to
+    read it as ``-c``.
     """
     recorder = _RunGitRecorder()
     monkeypatch.setattr("mergecraft.mcp.git._run_git", recorder)
