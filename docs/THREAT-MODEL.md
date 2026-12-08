@@ -165,9 +165,6 @@ credential material or operated outside the checkout:
 Ergonomics (W3) added `show-ref`, `for-each-ref`, `ls-remote`, and read-only
 `config` lookups so agents do not reach for `--no-index` on `.git/config`.
 
-An option value glued to its option (`--opt=value`) is not yet checked by this
-surface; see [Known gaps](#known-gaps).
-
 ## Known gaps
 
 These are not controls. They are the holes the controls above leave open,
@@ -180,10 +177,6 @@ recorded so the enforced set is not mistaken for a complete boundary.
 - **The broker's loopback exception.** `security/broker.py`'s `_upstream_client`
   permits loopback upstreams for test fixtures; those connections bypass the
   SSRF guard.
-- **Glued option values in the reviewer `git` tool.** A value written as
-  `--opt=value` is not examined the way the same value is when it is a separate
-  argument, so the confinement and credential deny-list rows above do not cover
-  it until the reviewer surface checks both spellings.
 
 NAT64-mapped loopback (`64:ff9b::7f00:1`) and IPv4-mapped loopback
 (`::ffff:127.0.0.1`) are refused by the same address check; neither is a gap.
