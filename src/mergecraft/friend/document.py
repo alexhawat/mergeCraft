@@ -41,9 +41,8 @@ from mergecraft.config.roster_graph import (
     dispatch_levels,
     validate_after_graph,
 )
-from mergecraft.config.roster_unwired import collect_unwired_roster_models
 from mergecraft.config.settings import RepoSettings
-from mergecraft.friend.credentials import status_for_document
+from mergecraft.friend.credentials import effective_model_slots, status_for_document
 from mergecraft.friend.layout import layout as build_layout
 from mergecraft.friend.stages import STAGES, summaries
 from mergecraft.models import parse_model
@@ -140,7 +139,7 @@ def check(workspace: Workspace, document: Mapping[str, Any]) -> list[dict[str, A
         # must not drag either step in.
         return issues
     if roster is not None:
-        issues.extend(_wiring_issues(workspace, roster))
+        issues.extend(_wiring_issues(workspace, document))
     issues.extend(_writer_issues(workspace, document))
     return issues
 
@@ -414,14 +413,24 @@ def _roster_issues(document: Mapping[str, Any]) -> list[dict[str, Any]]:
     return issues
 
 
-def _wiring_issues(workspace: Workspace, roster: Any) -> list[dict[str, Any]]:
+def _wiring_issues(workspace: Workspace, document: Mapping[str, Any]) -> list[dict[str, Any]]:
     if not workspace.workflow_path.is_file():
         return []
     try:
         wired = parse_auth_manifest(workspace.workflow_path)
-        unwired = collect_unwired_roster_models(roster=roster, wired_providers=wired)
     except (WorkflowAuthManifestError, ValueError) as exc:
         return [issue("warning", "workflow", "", str(exc))]
+    # Implicit agents run too, so their default chains need a wired provider as
+    # much as the chains ``agents:`` spells out. A slug with no provider prefix
+    # resolves through the registry at run time and names no provider to wire.
+    unwired: list[tuple[str, str, str, str]] = []
+    for agent, slot, slug in effective_model_slots(document):
+        try:
+            provider, _model = parse_model(slug)
+        except ValueError:
+            continue
+        if provider.lower() not in wired:
+            unwired.append((agent, slot, slug, provider.lower()))
     return [
         issue(
             "warning",

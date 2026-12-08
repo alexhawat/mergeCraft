@@ -188,9 +188,15 @@ button:hover {
   cursor: not-allowed;
 }
 
+/* The editor needs the window's width: the graph is about 1100px wide before
+   the inspector, and the reading-width cap on other pages would clip it. */
+main:has(.editor) {
+  max-width: none;
+}
+
 .editor {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 440px;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
   gap: 1rem;
   align-items: start;
 }
@@ -224,12 +230,21 @@ button:hover {
 
 .edge {
   fill: none;
-  stroke: var(--border);
-  stroke-width: 2;
+  stroke: var(--muted);
+  stroke-width: 1.5;
 }
 
 .edge-after {
   stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.edge-head-flow path {
+  fill: var(--muted);
+}
+
+.edge-head-after path {
+  fill: var(--accent);
 }
 
 .graph-node {
@@ -264,6 +279,28 @@ button:hover {
 
 .node-title {
   font-weight: 600;
+}
+
+.node-title,
+.node-line {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A link in the toolbar is an action like its neighbours, so it looks like one. */
+a.toolbar-item {
+  display: inline-block;
+  color: var(--surface);
+  background: var(--accent);
+  border-radius: 0.375rem;
+  padding: 0.35rem 0.8rem;
+  text-decoration: none;
+}
+
+a.toolbar-item:hover {
+  filter: brightness(1.08);
 }
 
 .node-line {
@@ -312,6 +349,17 @@ button:hover {
 .field-label {
   font-size: 0.85rem;
   color: var(--muted);
+}
+
+/* A checkbox sits beside its label, not above it. */
+.field-inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.field[hidden] {
+  display: none;
 }
 
 .inspector input,

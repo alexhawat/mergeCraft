@@ -75,7 +75,7 @@ test("the save page sends the library name and overwrite flag", async () => {
 
   const save = find(
     created,
-    (element) => element.tagName === "BUTTON" && element.textContent === "Save",
+    (element) => element.tagName === "BUTTON" && element.textContent === "Save to library",
   );
   assert.ok(save, "the library target draws the save button");
   await save.listeners.click();

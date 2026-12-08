@@ -47,16 +47,6 @@ export const toolbar = [
     },
   },
   {
-    id: "dry-run",
-    label: "Dry-run",
-    href: (context) => `#/dryrun/${context.workspaceId}`,
-  },
-  {
-    id: "review-and-save",
-    label: "Review and save",
-    href: (context) => `#/save/${context.workspaceId}`,
-  },
-  {
     id: "redo",
     label: "Redo",
     disabled: (context) =>
@@ -66,6 +56,16 @@ export const toolbar = [
     onClick: (context) => {
       context.redo();
     },
+  },
+  {
+    id: "dry-run",
+    label: "Dry-run",
+    href: (context) => `#/dryrun/${context.workspaceId}`,
+  },
+  {
+    id: "review-and-save",
+    label: "Review and save",
+    href: (context) => `#/save/${context.workspaceId}`,
   },
 ];
 

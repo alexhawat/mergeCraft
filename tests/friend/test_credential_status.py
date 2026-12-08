@@ -90,6 +90,38 @@ def test_one_row_per_provider_named_by_the_roster(tmp_path: Path) -> None:
     assert "openai" not in rows
 
 
+IMPLICIT_CONFIG = """\
+models:
+  - deepseek/deepseek-chat
+providers:
+  - label: deepseek
+    harness: opencode
+    envIndex: 2
+    authKind: api_key
+"""
+
+
+def test_implicit_agents_are_reported_with_their_default_chain(tmp_path: Path) -> None:
+    """A reviewer the config leaves implicit still runs, so its provider needs a credential."""
+    repo = _repo(tmp_path)
+    write_config(repo, IMPLICIT_CONFIG)
+    workspace = _remote_workspace(repo)
+
+    rows = _rows(workspace, build_state(repo))
+    assert "deepseek" in rows
+    assert rows["deepseek"].workflow == "missing"
+
+    from mergecraft.config.io import load_config_dict
+    from mergecraft.friend.credentials import effective_model_slots
+    from mergecraft.friend.document import check
+
+    document = load_config_dict(workspace.config_path)
+    slots = effective_model_slots(document)
+    assert ("reviewer", "p0", "deepseek/deepseek-chat") in slots
+    unwired = [issue for issue in check(workspace, document) if issue["code"] == "unwired-model"]
+    assert "agents.reviewer.modelChain.p0" in [issue["path"] for issue in unwired]
+
+
 def test_workflow_is_wired_or_missing(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     rows = _rows(_remote_workspace(repo), build_state(repo))

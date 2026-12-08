@@ -269,3 +269,41 @@ def test_card_height_grows_with_chain_length(workspace: Any) -> None:
     assert short_height == 56 + 20 * 1 + 20
     assert long_height == 56 + 20 * 3 + 20
     assert long_height > short_height
+
+
+def _flow_pairs(layout: dict[str, Any]) -> set[tuple[str, str]]:
+    return {
+        (str(path["from"]), str(path["to"])) for path in layout["paths"] if path["kind"] == "flow"
+    }
+
+
+def test_only_the_last_agents_hand_over_to_the_verifier(workspace: Any) -> None:
+    _view, layout = _view_and_layout(workspace, _three_level_document())
+    to_verifier = {source for source, target in _flow_pairs(layout) if target == "verifier"}
+    assert to_verifier == {"reviewer3"}
+
+    _view, layout = _view_and_layout(workspace, _lens_document())
+    to_verifier = {source for source, target in _flow_pairs(layout) if target == "verifier"}
+    assert to_verifier == {"reviewer2", "security"}
+
+
+def test_the_context_feeds_first_reviewers_and_never_the_verifier(workspace: Any) -> None:
+    _view, layout = _view_and_layout(workspace, _three_level_document())
+    from_context = {target for source, target in _flow_pairs(layout) if source == "context"}
+    assert from_context == {"reviewer"}
+
+    _view, layout = _view_and_layout(workspace, _six_parallel_document())
+    from_context = {target for source, target in _flow_pairs(layout) if source == "context"}
+    assert "verifier" not in from_context
+    assert len(from_context) == 6
+
+
+def test_the_run_enters_the_top_card_of_a_column_from_above(workspace: Any) -> None:
+    _view, layout = _view_and_layout(workspace, _three_level_document())
+    reviewer = layout["nodes"]["reviewer"]
+    path = next(
+        item for item in layout["paths"] if item["from"] == "context" and item["to"] == "reviewer"
+    )
+    end_x, end_y = path["points"][-1]
+    assert end_y == reviewer["y"]
+    assert reviewer["x"] < end_x < reviewer["x"] + reviewer["w"]

@@ -64,6 +64,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A review run that is still going after a newer push no longer reviews the newer head. The
+  run compares the head it was started for with the pull request's current head and skips
+  when they differ, so the newer head is reviewed by its own run. Before, the older run
+  could publish its review on the newer head, and that head's run then found a review
+  already there.
+
+- `mergecraft friend`: the pipeline graph fits its pane. The editor uses the window's width,
+  stage cards are wide enough for their titles, edges have arrowheads, the run enters a
+  column's first agent from above, only the last agents hand over to the verifier, and the
+  toolbar's links look like its buttons.
+
+- `mergecraft friend`: credential status and the unwired-model warning now cover a reviewer
+  or verifier the config leaves implicit. They run with the default chain, and the editor
+  reported nothing for them even when the workflow passed no credential.
+
+- `mergecraft friend`: the save page says what a finished save did ("Pull request opened."),
+  names the library target "Save to library", hides the key fields with their labels when no
+  key is needed, and no longer lists the `auto` model tier as a provider that needs a key.
+
+- `mergecraft friend`: stage form labels read as words ("Max review rounds") instead of the
+  schema's flattened key ("Maxreviewrounds").
+
 - `mergecraft friend`: adding a second reviewer no longer empties the first one's model chain.
   With a custom reviewer declared and no explicit `reviewer`, the page drew the implicit
   reviewer with the custom agent's chain and run order, and "runs after reviewer" then saved

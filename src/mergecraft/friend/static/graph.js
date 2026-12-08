@@ -38,10 +38,9 @@ export function nodeModels(view, selectedId = null) {
     if (!box) {
       continue;
     }
+    // The document keys a stage owns are listed in the inspector; on the card
+    // they would be a third line the box has no room for.
     const lines = [stage.summary];
-    if (stage.keys && stage.keys.length) {
-      lines.push(stage.keys.join(", "));
-    }
     models.push({
       id: stage.id,
       kind: "stage",
@@ -207,9 +206,26 @@ export function renderGraph(container, view, selectedId, handlers = {}) {
   svg.setAttribute("width", String(layout.width));
   svg.setAttribute("height", String(layout.height));
   svg.setAttribute("viewBox", `0 0 ${layout.width} ${layout.height}`);
+  const defs = svgElement("defs");
+  for (const kind of ["flow", "after"]) {
+    const marker = svgElement("marker", `edge-head edge-head-${kind}`);
+    marker.setAttribute("id", `edge-head-${kind}`);
+    marker.setAttribute("viewBox", "0 0 8 8");
+    marker.setAttribute("refX", "7");
+    marker.setAttribute("refY", "4");
+    marker.setAttribute("markerWidth", "7");
+    marker.setAttribute("markerHeight", "7");
+    marker.setAttribute("orient", "auto");
+    const head = svgElement("path");
+    head.setAttribute("d", "M0 0 L8 4 L0 8 Z");
+    marker.appendChild(head);
+    defs.appendChild(marker);
+  }
+  svg.appendChild(defs);
   for (const edge of edgeModels(view)) {
     const path = svgElement("path", `edge edge-${edge.kind}`);
     path.setAttribute("d", edge.d);
+    path.setAttribute("marker-end", `url(#edge-head-${edge.kind === "after" ? "after" : "flow"})`);
     path.setAttribute("data-kind", edge.kind);
     svg.appendChild(path);
   }

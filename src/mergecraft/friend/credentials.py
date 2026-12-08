@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from mergecraft.agents.registry import AgentBinding, AgentRole, load_registry
 from mergecraft.cli.local_env import local_env_path_for_cwd
 from mergecraft.cli.provider_cmd import indexed_credential_keys
 from mergecraft.cli.provider_status import list_repo_secrets
@@ -28,7 +29,7 @@ from mergecraft.config.provider_registry import default_auth_kind_for_label
 from mergecraft.config.roster_unwired import iter_roster_model_slots
 from mergecraft.config.runtime_provider_registry import lookup_registry_entry
 from mergecraft.config.settings import RepoSettings
-from mergecraft.models import parse_model
+from mergecraft.models import is_auto_tier, parse_model
 from mergecraft.utils.git_hardening import read_remote_origin_url
 from mergecraft.workflow.auth_manifest import (
     WorkflowAuthManifestError,
@@ -140,13 +141,48 @@ def _settings(document: Mapping[str, Any]) -> RepoSettings | None:
         return None
 
 
-def _providers(document: Mapping[str, Any]) -> list[str]:
+def effective_model_slots(document: Mapping[str, Any]) -> list[tuple[str, str, str]]:
+    """Return ``(agent, slot, slug)`` for every model the pipeline would use.
+
+    The roster in ``agents:`` only lists what the file spells out. A reviewer or
+    verifier the file leaves implicit still runs with the registry's default
+    chain, and CI must authenticate those models too, so they are included.
+    When the registry cannot load the document, the explicit roster is used.
+    """
+    explicit = document.get("agents")
+    names = [str(name) for name in explicit] if isinstance(explicit, dict) else []
+    settings = _settings(document)
+    if settings is not None:
+        try:
+            registry = load_registry(settings=settings)
+        except ValueError:
+            registry = None
+        if registry is not None:
+            by_key: dict[str, AgentBinding] = {}
+            for role in AgentRole:
+                by_key.update(registry.ordered_role_entries(role))
+            for role_name in (AgentRole.reviewer.value, AgentRole.verifier.value):
+                if role_name not in names:
+                    names.append(role_name)
+            # An auto tier ("auto/efficient") is not a provider: it picks a model
+            # at run time, so it names no credential to check or wire.
+            return [
+                (name, f"p{index}", str(slug))
+                for name in names
+                if name in by_key
+                for index, slug in enumerate(by_key[name].model_chain)
+                if not is_auto_tier(str(slug))
+            ]
     try:
         roster = load_roster(document)
     except (AgentRosterError, ValueError):
         return []
+    return list(iter_roster_model_slots(roster))
+
+
+def _providers(document: Mapping[str, Any]) -> list[str]:
     providers: list[str] = []
-    for _agent, _slot, slug in iter_roster_model_slots(roster):
+    for _agent, _slot, slug in effective_model_slots(document):
         try:
             provider, _model = parse_model(slug)
         except ValueError:
@@ -263,6 +299,7 @@ __all__ = [
     "GITHUB_TTL_SECONDS",
     "ProviderStatus",
     "clear_github_cache",
+    "effective_model_slots",
     "repo_slug",
     "status",
     "status_for_document",
