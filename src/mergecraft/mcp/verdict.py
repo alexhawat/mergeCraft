@@ -1556,6 +1556,7 @@ def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
             dedupe=True,
             repo_root=repo_root,
             trust_tier=trust,
+            memory_root=ctx.tool_state.operator_inputs_root,
         )
         # Policy enters as findings, through the same predicate, after the
         # pipeline: its rubric and causality steps judge agent claims, and a
