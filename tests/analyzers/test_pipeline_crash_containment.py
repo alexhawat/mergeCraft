@@ -94,7 +94,6 @@ def _run_or_fail(**kwargs: Any) -> Any:
         pytest.fail(f"one crashing analyzer aborted the pipeline: {exc!r}")
 
 
-@pytest.mark.xfail(reason="green after W3: a crash is contained", strict=True)
 @pytest.mark.parametrize("crash_type", _CRASH_TYPES, ids=lambda t: t.__name__)
 def test_one_crash_does_not_abort_pipeline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, crash_type: type[BaseException]
@@ -105,7 +104,6 @@ def test_one_crash_does_not_abort_pipeline(
     assert state.ran is True
 
 
-@pytest.mark.xfail(reason="green after W3: a crash is contained", strict=True)
 @pytest.mark.parametrize("crash_type", _CRASH_TYPES, ids=lambda t: t.__name__)
 def test_crash_row_is_tool_error_naming_the_type(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, crash_type: type[BaseException]
@@ -118,7 +116,6 @@ def test_crash_row_is_tool_error_naming_the_type(
     assert "tool errors" in (state.pre_merge_summary or "")
 
 
-@pytest.mark.xfail(reason="green after W3: a crash is contained", strict=True)
 def test_other_analyzers_findings_survive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     state = _run_or_fail(
         tmp_path=tmp_path,
@@ -130,7 +127,6 @@ def test_other_analyzers_findings_survive(tmp_path: Path, monkeypatch: pytest.Mo
     assert state.findings[0]["tool"] == "bandit"
 
 
-@pytest.mark.xfail(reason="green after W3: never clean", strict=True)
 def test_crash_with_no_findings_is_not_clean(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -143,7 +139,6 @@ def test_crash_with_no_findings_is_not_clean(
     assert status == "incomplete"
 
 
-@pytest.mark.xfail(reason="green after W3: never clean", strict=True)
 @pytest.mark.asyncio
 async def test_tool_payload_reports_incomplete(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -201,7 +196,6 @@ async def test_tool_payload_reports_incomplete(
     assert rows["ruff"] == "tool-error"
 
 
-@pytest.mark.xfail(reason="green after W3: a crash is contained", strict=True)
 def test_crash_reason_is_redacted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A secret-shaped value in the exception text never reaches the run evidence."""
     planted = "AKIAIOSFODNN7EXAMPLE"
