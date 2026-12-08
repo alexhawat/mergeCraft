@@ -122,7 +122,6 @@ def _posts(github: RecordingReviewGitHub) -> list[tuple[str, list[int | None]]]:
     ]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_string_errors_are_recognised_as_anchor_422() -> None:
     """A string-form 422 is anchor-related, and it names no comment index."""
     error = github_http_error("review_422_unanchorable_strings", method="POST", url=_REVIEW_URL)
@@ -131,7 +130,6 @@ def test_string_errors_are_recognised_as_anchor_422() -> None:
     assert parse_comment_422_index(error.response) is None
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.asyncio
 async def test_string_422_keeps_anchorable_comments_and_event(tmp_path: Path) -> None:
     """A string 422 re-anchors against the PR files: line 12 inline, line 20 in the body."""
@@ -152,7 +150,6 @@ async def test_string_422_keeps_anchorable_comments_and_event(tmp_path: Path) ->
     assert review_outcome(ctx) is RunOutcome.passed
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.asyncio
 async def test_unresolvable_string_422_demotes_all_but_keeps_event(tmp_path: Path) -> None:
     """Nothing re-anchors: every comment is demoted, the event stays REQUEST_CHANGES."""
@@ -176,7 +173,6 @@ async def test_unresolvable_string_422_demotes_all_but_keeps_event(tmp_path: Pat
     assert getattr(receipt, "published_event", None) == "REQUEST_CHANGES"
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.asyncio
 async def test_event_downgrade_is_recorded_and_inconclusive(tmp_path: Path) -> None:
     """An APPROVE GitHub refuses is published as COMMENT, recorded, and inconclusive."""
