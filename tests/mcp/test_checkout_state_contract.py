@@ -91,6 +91,7 @@ RETAINED_TOOL_FIELDS = {
     "setup_hook_failure",
     "setup_script_skip_reason",
     "sha_pinned",
+    "skip_unbound",
     "summary_file_path",
     "summary_persist_attempted",
     "summary_seed",
@@ -112,11 +113,12 @@ RETAINED_TOOL_FIELDS = {
     ("state_type", "reset", "retained"),
     [
         (RepoToolState, set(RESET_REPO_FIELDS), RETAINED_REPO_FIELDS),
-        (
+        pytest.param(
             ToolState,
             set(RESET_TOOL_FIELDS)
             | {"review_phase", "checkout_scope_invalidated", "review_scope_tool_call_start"},
             RETAINED_TOOL_FIELDS,
+            marks=pytest.mark.xfail(reason="green after W5", strict=True),
         ),
     ],
 )

@@ -42,6 +42,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from tests.support.approval import packet_approval
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -274,11 +276,10 @@ def test_recording_never_calls_enforce_action(
 
 def test_shadow_recording_does_not_flip_decide_approval(tmp_path: Path) -> None:
     """A recorded disagreement leaves ``decide_approval()`` and the packet untouched."""
-    from mergecraft.agents.gates import decide_approval
     from mergecraft.evidence.shadow import record_shadow_prediction
 
     packet = _packet()
-    before = decide_approval(packet, run_succeeded=True, tier="trusted")
+    before = packet_approval(packet, run_succeeded=True, tier="trusted")
 
     record_shadow_prediction(
         packet,
@@ -290,7 +291,7 @@ def test_shadow_recording_does_not_flip_decide_approval(tmp_path: Path) -> None:
         actual_outcome="merged",
     )
 
-    after = decide_approval(packet, run_succeeded=True, tier="trusted")
+    after = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert after.model_dump() == before.model_dump()
     assert packet.decision is None, "the shadow recorder mutated the packet"
 

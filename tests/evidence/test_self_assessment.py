@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from tests.evidence.support import sample_finding_dict
+from tests.support.approval import packet_approval
 
 
 def test_self_assessment_is_recorded_separately_from_evidence() -> None:
@@ -96,7 +97,7 @@ def test_self_assessment_alone_blocks_auto_merge() -> None:
     payload.pop("decision", None)
     packet = packet_mod.MergeEvidencePacket(**payload)
 
-    decision = gates_mod.decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "neutral", (
         "self-assessment-only run must reach neutral verdict per #41 (D3)"
     )
@@ -113,7 +114,6 @@ def test_decide_approval_does_not_treat_self_assessment_as_evidence() -> None:
     carries a preset ``decision`` row, the gate recomputes the verdict from the
     typed findings: with none, a self-assessment alone never reaches success.
     """
-    import mergecraft.agents.gates as gates_mod
     import mergecraft.evidence.packet as packet_mod
 
     payload = _packet_with_self_assessment(approved=True, no_findings=True)
@@ -124,7 +124,7 @@ def test_decide_approval_does_not_treat_self_assessment_as_evidence() -> None:
     }
     packet = packet_mod.MergeEvidencePacket(**payload)
 
-    decision = gates_mod.decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     verdict = getattr(decision, "verdict", None) or getattr(decision, "value", None)
     assert verdict == "neutral", "a self-assessment alone must not reach success"
 
