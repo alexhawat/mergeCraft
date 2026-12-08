@@ -399,7 +399,7 @@ async def report_status_checks(
         identity_error = "No immutable reviewed commit was recorded for this run."
     head_sha = bound_sha
     triage_tier = getattr(ctx.tool_state.triage, "tier", None)
-    skip_unbound = bool(getattr(ctx.tool_state, "skip_unbound", False))
+    skip_unbound = ctx.tool_state.skip_unbound
     if not head_sha and (skip_unbound or triage_tier in {"skip", "lite"}):
         # A skip decided something about a commit it cannot name. Publishing
         # there would attach that conclusion to whatever head the pull request

@@ -60,6 +60,7 @@ if TYPE_CHECKING:
     from mergecraft.agents.gates import AcceptedVerdict
     from mergecraft.classify import BlastRadiusClassification
     from mergecraft.classify.blast_radius import FixProofSignal, ScopeSignal
+    from mergecraft.config.settings import RepoSettings
     from mergecraft.evidence.gate_policy import GateActionPolicy
     from mergecraft.mcp.context import ToolContext
     from mergecraft.mcp.tool_state import RepoToolState, ToolState
@@ -67,6 +68,12 @@ if TYPE_CHECKING:
 
 TRIAGE_SKIP_REASON = "no LLM review ran (triage tier skip)"
 TRIAGE_LITE_REASON = "a lite review is one capped LLM call, not a full review (triage tier lite)"
+
+DIFF_PARSER_TOOL = "diff-parser"
+"""The run-health row's tool for the review diff the parser could not read."""
+
+UNPARSEABLE_DIFF_RULE_ID = "unparseable-diff-paths"
+"""The run-health row's rule id for an unparseable review diff."""
 
 PACKET_FILENAME = "merge-evidence-packet.json"
 """Stable basename for the emitted packet, under whichever directory wins."""
@@ -957,8 +964,8 @@ def build_run_packet(
     if invalid_diff:
         run_health_findings.append(
             make_finding(
-                tool="diff-parser",
-                rule_id="unparseable-diff-paths",
+                tool=DIFF_PARSER_TOOL,
+                rule_id=UNPARSEABLE_DIFF_RULE_ID,
                 category="Data Integrity & Atomicity",
                 severity="Major",
                 confidence="certain",
@@ -1101,28 +1108,37 @@ def _accepted_verdict(ctx: ToolContext, *, pinned: bool = False) -> AcceptedVerd
     ``neutral`` rather than inferring consent.
     """
     from mergecraft.agents.gates import AcceptedVerdict
-    from mergecraft.config import default_settings
-    from mergecraft.config.settings_snapshot import (
-        pinned_repo_settings_from_context,
-        repo_settings_from_context,
-    )
+    from mergecraft.mcp.verdict import verdict_satisfies_attempt
     from mergecraft.run_outcome import is_review_mode
 
     state = ctx.tool_state
     submission = state.terminal_submission
     if submission is None or state.terminal_submission_conflict:
         return None
-    if submission.attempt_id != state.attempt_id:
+    if not verdict_satisfies_attempt(submission, current_attempt_id=state.attempt_id):
         return None
     if not is_review_mode(state.selected_mode):
         return None
-    if pinned:
-        settings = pinned_repo_settings_from_context(ctx) or default_settings()
-    else:
-        settings = repo_settings_from_context(ctx)
-    if settings.gates.terminal_verdict != "enforce":
+    if _gate_settings(ctx, pinned=pinned).gates.terminal_verdict != "enforce":
         return None
     return AcceptedVerdict(verdict=submission.verdict, commit_sha=submission.reviewed_sha)
+
+
+def _gate_settings(ctx: ToolContext, *, pinned: bool = False) -> RepoSettings:
+    """Return the repo settings every gate input reads.
+
+    ``pinned`` uses the snapshotted value without re-checking disk (fail-closed
+    assembly paths); otherwise the live run-scope snapshot is read.
+    """
+    from mergecraft.config import default_settings
+    from mergecraft.config.settings_snapshot import (
+        pinned_repo_settings_from_context,
+        repo_settings_from_context,
+    )
+
+    if pinned:
+        return pinned_repo_settings_from_context(ctx) or default_settings()
+    return repo_settings_from_context(ctx)
 
 
 def _resolve_gate_mode(ctx: ToolContext, *, pinned: bool = False) -> str:
@@ -1136,36 +1152,14 @@ def _resolve_gate_mode(ctx: ToolContext, *, pinned: bool = False) -> str:
     When ``pinned`` is true, use the snapshotted value without re-checking
     disk — for fail-closed assembly paths that must not throw on config drift.
     """
-    from mergecraft.config import default_settings
-    from mergecraft.config.settings_snapshot import (
-        pinned_repo_settings_from_context,
-        repo_settings_from_context,
-    )
-
-    if pinned:
-        settings = pinned_repo_settings_from_context(ctx)
-        if settings is not None:
-            return settings.gates.gate_action
-        return default_settings().gates.gate_action
-    return repo_settings_from_context(ctx).gates.gate_action
+    return _gate_settings(ctx, pinned=pinned).gates.gate_action
 
 
 def _resolve_gate_policy(ctx: ToolContext, *, pinned: bool = False) -> GateActionPolicy:
     """Merge repo ``gates.override`` onto the default gate-action policy."""
-    from mergecraft.config import default_settings
-    from mergecraft.config.settings_snapshot import (
-        pinned_repo_settings_from_context,
-        repo_settings_from_context,
-    )
     from mergecraft.evidence.gate_policy import resolve_effective_gate_policies
 
-    if pinned:
-        settings = pinned_repo_settings_from_context(ctx)
-        if settings is None:
-            settings = default_settings()
-    else:
-        settings = repo_settings_from_context(ctx)
-    return resolve_effective_gate_policies(settings.gates.override)
+    return resolve_effective_gate_policies(_gate_settings(ctx, pinned=pinned).gates.override)
 
 
 def _shadow_run_id(ctx: ToolContext) -> str:
@@ -1256,7 +1250,7 @@ def _has_unparseable_diff_row(packet: MergeEvidencePacket) -> bool:
     if health is None:
         return False
     return any(
-        finding.tool == "diff-parser" and finding.rule_id == "unparseable-diff-paths"
+        finding.tool == DIFF_PARSER_TOOL and finding.rule_id == UNPARSEABLE_DIFF_RULE_ID
         for finding in health.findings
     )
 
