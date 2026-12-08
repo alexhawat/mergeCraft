@@ -203,6 +203,55 @@ def test_a_git_show_of_the_file_covers_it(tmp_path: Path) -> None:
     assert section.complete is True
 
 
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"command": "cat-file", "args": ["-e", "HEAD:src/auth.py"]},
+        {"command": "cat-file", "args": ["-t", "HEAD:src/auth.py"]},
+    ],
+    ids=["cat-file-exists", "cat-file-type"],
+)
+def test_a_git_cat_file_probe_does_not_cover_the_file(
+    tmp_path: Path, arguments: dict[str, str]
+) -> None:
+    """``cat-file -e``/``-t`` report a type or existence, never the file's lines."""
+    from mergecraft.evidence.trajectory import record_tool_call
+
+    diff_path = tmp_path / "pr-1.diff"
+    diff_path.write_text(DIFF, encoding="utf-8")
+    state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
+    primary_repo_state(state).diff_path = str(diff_path)
+    state.coverage.authoritative_diff = DIFF
+    record_tool_call(state, tool="git", arguments=arguments, ok=True)
+
+    section = coverage_section_for_state(state)
+    assert section is not None
+    assert section.complete is False
+
+
+@pytest.mark.parametrize(
+    "command", ["git show", "git -C . show"], ids=["git-prefix", "git-prefix-with-C"]
+)
+def test_a_git_show_spelling_tolerated_by_the_tool_covers(tmp_path: Path, command: str) -> None:
+    from mergecraft.evidence.trajectory import record_tool_call
+
+    diff_path = tmp_path / "pr-1.diff"
+    diff_path.write_text(DIFF, encoding="utf-8")
+    state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
+    primary_repo_state(state).diff_path = str(diff_path)
+    state.coverage.authoritative_diff = DIFF
+    record_tool_call(
+        state,
+        tool="git",
+        arguments={"command": command, "args": ["HEAD:src/auth.py"]},
+        ok=True,
+    )
+
+    section = coverage_section_for_state(state)
+    assert section is not None
+    assert section.complete is True
+
+
 def test_a_git_diff_of_the_file_does_not_cover_it(tmp_path: Path) -> None:
     """``git diff`` prints a subset, so it never credits the whole file."""
     from mergecraft.evidence.trajectory import record_tool_call
