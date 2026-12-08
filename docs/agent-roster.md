@@ -67,13 +67,18 @@ Because the key belongs to the position, one chain may name the same model twice
 with two different keys:
 
 ```yaml
+providers:
+  - label: acme
+    harness: opencode
+    envIndex: 7
+    authKind: api_key
 agents:
   reviewer:
     role: reviewer
     modelChain:
-      - anthropic/claude-sonnet
-      - anthropic/claude-sonnet
-      - openai/gpt-5.3-codex
+      - acme/fast
+      - acme/fast
+      - acme/small
     credentialEnv:
       - REVIEW_KEY_A
       - REVIEW_KEY_B
@@ -87,6 +92,11 @@ reviewer with `credentialEnv` walks its own chain after an eligible provider
 failure, under the reviewer's one deadline, and is dispatched with the key of the
 position it is running. Positions that share a provider variable run one after
 another, because a provider variable can only hold one key at a time.
+
+A provider bound this way must authenticate with an API key: a `providers:` row
+whose `authKind` is not `api_key` (or a built-in provider with no API-key
+variable, such as Bedrock or Vertex) is refused when the roster is validated,
+naming the agent, position and provider.
 
 A missing variable is reported exactly like any other missing credential: the
 slot is named with the variable that was looked for. Names are refused when they

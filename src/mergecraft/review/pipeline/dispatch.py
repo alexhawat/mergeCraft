@@ -96,6 +96,9 @@ def _primary_slots(settings: RepoSettings) -> list[SlotBinding] | None:
     primary = registry.resolve_roles(AgentRole.reviewer)[0]
     if not primary.credential_env:
         return None
+    # Fail closed when a bound position has no API-key target, before a
+    # provider is started with a key the run cannot place.
+    registry.validate()
     return [
         SlotBinding(slug=slug, source=source)
         for slug, source in zip(primary.model_chain, primary.credential_env, strict=True)

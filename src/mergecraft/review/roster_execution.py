@@ -387,6 +387,12 @@ async def _dispatch_reviewer(
     after an eligible failure under the reviewer's one deadline.
     """
     with bound_credential_env_scope(bound_credential_env_names(settings)):
+        registry = load_registry(settings=settings, repo_root=repo_root)
+        if binding.credential_env:
+            # Fail closed before dispatch when a bound position has no API-key
+            # target; the run path never starts a provider it cannot key.
+            registry.validate()
+        locks = _slot_locks(tool_context, registry)
         if not binding.credential_env:
             attempt = await _dispatch_attempt(
                 binding=binding,
@@ -403,6 +409,7 @@ async def _dispatch_reviewer(
                 stamp_reviewer_evidence=stamp_reviewer_evidence,
                 require_recorded_run=require_recorded_run,
                 instructions_for=instructions_for,
+                locks=locks,
             )
             return attempt.outcome
         return await _dispatch_bound_reviewer(
@@ -420,6 +427,8 @@ async def _dispatch_reviewer(
             stamp_reviewer_evidence=stamp_reviewer_evidence,
             require_recorded_run=require_recorded_run,
             instructions_for=instructions_for,
+            registry=registry,
+            locks=locks,
         )
 
 
@@ -439,12 +448,12 @@ async def _dispatch_bound_reviewer(
     stamp_reviewer_evidence: bool,
     require_recorded_run: bool,
     instructions_for: Callable[[str], ResolvedInstructions | None] | None,
+    registry: Registry,
+    locks: dict[str, asyncio.Lock],
 ) -> _SecondaryOutcome:
     """Run a bound reviewer's positions under one deadline, keyed by position index."""
     from mergecraft.agents.resolution.chain import may_advance_chain
 
-    registry = load_registry(settings=settings, repo_root=repo_root)
-    locks = _slot_locks(tool_context, registry)
     clock = asyncio.get_running_loop().time
     deadline = clock() + timeout_s if timeout_s is not None and timeout_s > 0 else None
     skipped: list[tuple[int, str, str]] = []

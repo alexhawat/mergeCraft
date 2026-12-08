@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections import Counter
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
@@ -210,8 +211,9 @@ def is_safe_env_var(key: str) -> bool:
 #: Variables a bound model-chain position reads its key from. They are
 #: removed from every child environment for the length of the run, whatever
 #: ``envAllowlist`` says; only the active position's target variable carries a
-#: key, for that attempt.
-_BOUND_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset()
+#: key, for that attempt. Concurrent peers hold overlapping scopes, so each
+#: name is counted and only a zero count admits it again.
+_BOUND_CREDENTIAL_ENV_NAME_COUNTS: Counter[str] = Counter()
 
 
 @contextmanager
@@ -220,16 +222,22 @@ def bound_credential_env_scope(names: Iterable[str]) -> Iterator[None]:
 
     The names are runtime configuration, not fixed reads: the scope is the one
     place that knows them, so ``filter_env`` and ``build_agent_env`` strip them
-    without the process environment ever exposing them to a child.
+    without the process environment ever exposing them to a child. Overlapping
+    scopes are counted, so one peer leaving never re-admits a name another
+    peer still needs hidden.
     """
-    global _BOUND_CREDENTIAL_ENV_NAMES
-
-    previous = _BOUND_CREDENTIAL_ENV_NAMES
-    _BOUND_CREDENTIAL_ENV_NAMES = previous | frozenset(names)
+    counted = [name for name in names if isinstance(name, str)]
+    for name in counted:
+        _BOUND_CREDENTIAL_ENV_NAME_COUNTS[name] += 1
     try:
         yield
     finally:
-        _BOUND_CREDENTIAL_ENV_NAMES = previous
+        for name in counted:
+            remaining = _BOUND_CREDENTIAL_ENV_NAME_COUNTS[name] - 1
+            if remaining > 0:
+                _BOUND_CREDENTIAL_ENV_NAME_COUNTS[name] = remaining
+            else:
+                del _BOUND_CREDENTIAL_ENV_NAME_COUNTS[name]
 
 
 def filter_env(environ: dict[str, str] | None = None) -> dict[str, str]:
@@ -246,7 +254,7 @@ def filter_env(environ: dict[str, str] | None = None) -> dict[str, str]:
     source: dict[str, str] = dict(os.environ) if environ is None else environ
     filtered: dict[str, str] = {}
     for key, value in source.items():
-        if key in _BOUND_CREDENTIAL_ENV_NAMES:
+        if _BOUND_CREDENTIAL_ENV_NAME_COUNTS.get(key, 0) > 0:
             continue
         if key in ALWAYS_STRIP_FROM_AGENT_ENV or is_sensitive_env_name(key):
             continue

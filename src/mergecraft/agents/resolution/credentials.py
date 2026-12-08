@@ -97,6 +97,16 @@ def slot_status(slot: SlotBinding, settings: RepoSettings | None = None) -> Cred
     )
 
 
+#: Competing credential names hidden by the active attempts, with the value
+#: saved the first time and a holder count. Peers on different targets can
+#: share a name (a gateway alias), so only the last holder restores it.
+_HIDDEN_CREDENTIAL_NAMES: dict[str, tuple[int, str | None]] = {}
+#: Target variables currently written by an active attempt. A name another
+#: attempt owns as its target is a slot key, never an ambient credential, so
+#: this attempt must not hide it.
+_ACTIVE_CREDENTIAL_TARGETS: dict[str, int] = {}
+
+
 @contextmanager
 def slot_credential(slot: SlotBinding, settings: RepoSettings) -> Iterator[None]:
     """Write one position's key for the length of one attempt, then restore.
@@ -105,6 +115,9 @@ def slot_credential(slot: SlotBinding, settings: RepoSettings) -> Iterator[None]
     carries its value; every other credential name the provider consults is
     removed so an ambient credential cannot outrank the slot. Every touched
     name is restored to its earlier value or absence on every exit path.
+    Overlapping attempts on different targets share the hidden names by
+    reference count, so one attempt leaving never re-admits a name another
+    still needs hidden.
     """
     provider = get_model_provider(slot.slug)
     target = slot_target(slot.slug, settings)
@@ -115,18 +128,40 @@ def slot_credential(slot: SlotBinding, settings: RepoSettings) -> Iterator[None]
     competing = [
         name for name in _credential_looked_for_envs(provider, settings=settings) if name != target
     ]
-    saved = {name: os.environ.get(name) for name in (target, *competing)}
-    os.environ[target] = raw
+    target_previous = os.environ.get(target)
+    _ACTIVE_CREDENTIAL_TARGETS[target] = _ACTIVE_CREDENTIAL_TARGETS.get(target, 0) + 1
+    hidden: list[str] = []
     for name in competing:
-        os.environ.pop(name, None)
+        if _ACTIVE_CREDENTIAL_TARGETS.get(name, 0) > 0:
+            continue
+        count, previous = _HIDDEN_CREDENTIAL_NAMES.get(name, (0, os.environ.get(name)))
+        if count == 0:
+            os.environ.pop(name, None)
+        _HIDDEN_CREDENTIAL_NAMES[name] = (count + 1, previous)
+        hidden.append(name)
+    os.environ[target] = raw
     try:
         yield
     finally:
-        for name, previous in saved.items():
-            if previous is None:
-                os.environ.pop(name, None)
+        if target_previous is None:
+            os.environ.pop(target, None)
+        else:
+            os.environ[target] = target_previous
+        for name in hidden:
+            count, previous = _HIDDEN_CREDENTIAL_NAMES[name]
+            if count <= 1:
+                del _HIDDEN_CREDENTIAL_NAMES[name]
+                if previous is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = previous
             else:
-                os.environ[name] = previous
+                _HIDDEN_CREDENTIAL_NAMES[name] = (count - 1, previous)
+        remaining_targets = _ACTIVE_CREDENTIAL_TARGETS.get(target, 1) - 1
+        if remaining_targets > 0:
+            _ACTIVE_CREDENTIAL_TARGETS[target] = remaining_targets
+        else:
+            _ACTIVE_CREDENTIAL_TARGETS.pop(target, None)
 
 
 def bound_credential_env_names(settings: RepoSettings) -> frozenset[str]:

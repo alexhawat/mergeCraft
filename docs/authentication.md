@@ -192,7 +192,7 @@ four detection routes are consulted in order (first match wins):
 
 | `source` | When it applies |
 |----------|-----------------|
-| `bound-slot` | A reviewer binding's `credentialEnv` names a variable for this position; its own variable is the only credential consulted |
+| the bound variable's name (for example `REVIEW_KEY_0`) | A reviewer binding's `credentialEnv` names a variable for this position; its own variable is the only credential consulted |
 | `registry-indexed` | `providers:` registry entry with a populated indexed credential env pair |
 | `gateway-singleton` | Singleton or indexed `MERGECRAFT_CUSTOM_PROVIDER_*` gateway env vars |
 | `cli-auth` | Subscription auth state for built-in providers (`claude`, `codex`, `gemini`, …) |
@@ -200,9 +200,9 @@ four detection routes are consulted in order (first match wins):
 
 A reviewer binding with `credentialEnv` answers before these four routes: the
 position's own named variable is the only credential consulted for it, so a
-provider's default key never satisfies a bound slot. That answer is `bound-slot`
-in the probe's provenance, and the looked-for name in a skip message is the
-bound variable.
+provider's default key never satisfies a bound slot. The probe's `source` is
+that variable's name, and the looked-for name in a skip message is the same
+variable.
 
 When a roster slot is skipped for missing credentials, the run record and PR
 summary name the agent, slot, provider, and the env vars from `looked_for`.
