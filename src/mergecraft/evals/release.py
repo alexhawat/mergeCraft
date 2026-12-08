@@ -170,10 +170,14 @@ def _manifest_case_classes(
     clean = defective = 0
     for case in manifest.cases:
         baseline = manifest_root / case.baseline_path
-        if sha256_file(baseline) != case.baseline_sha256:
+        try:
+            digest = sha256_file(baseline)
+            payload = json.loads(baseline.read_text(encoding="utf-8"))
+        except OSError as exc:
+            raise ValueError(f"campaign case baseline is unreadable: {case.case_id}") from exc
+        if digest != case.baseline_sha256:
             raise ValueError(f"campaign case baseline hash drift: {case.case_id}")
-        issues = load_baseline_issues(json.loads(baseline.read_text(encoding="utf-8")))
-        if issues:
+        if load_baseline_issues(payload):
             defective += 1
         else:
             clean += 1
