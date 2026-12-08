@@ -44,7 +44,7 @@ class ParseRequest(BaseModel):
 MAX_YAML_DEPTH = 64
 
 
-def _nests_too_deep(text: str) -> bool:
+def nests_too_deep(text: str) -> bool:
     """Return True when *text* nests more than ``MAX_YAML_DEPTH`` collections.
 
     Depth is read from parser events, which the parser produces iteratively, so
@@ -115,7 +115,7 @@ def parse_yaml(body: ParseRequest) -> Any:
     deeper than ``MAX_YAML_DEPTH`` is refused before the loader runs, so the
     answer does not depend on how much stack the caller has left.
     """
-    if _nests_too_deep(body.text):
+    if nests_too_deep(body.text):
         return _error(422, "yaml-parse", "the document nests too deeply")
     try:
         value = safe_load_unique(body.text)
@@ -132,4 +132,4 @@ def parse_yaml(body: ParseRequest) -> Any:
     return {"value": value}
 
 
-__all__ = ["get_stage_schema", "parse_yaml", "render_yaml", "router"]
+__all__ = ["get_stage_schema", "nests_too_deep", "parse_yaml", "render_yaml", "router"]

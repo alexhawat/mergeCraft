@@ -13,10 +13,11 @@ import json
 import re
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from fastapi import FastAPI
-from fastapi.responses import Response
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from mergecraft.friend.hosted import CONTRACT_VERSION
@@ -80,6 +81,7 @@ def create_hosted_app(settings: HostedSettings) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.hosted = settings
+    app.add_exception_handler(RequestValidationError, validation_error)
     app.include_router(compute_router, prefix="/api/hosted")
     app.add_api_route(
         "/host-origin.js",
@@ -89,6 +91,18 @@ def create_hosted_app(settings: HostedSettings) -> FastAPI:
     app.mount("/", StaticFiles(directory=str(static_directory()), html=False), name="static")
     app.add_middleware(HostedGuard, token=settings.token, frame_ancestor=settings.frame_ancestor)
     return app
+
+
+async def validation_error(_request: Request, exc: Exception) -> JSONResponse:
+    """Answer a bad body with its first error's location and message, never a value."""
+    error_rows: list[dict[str, Any]] = list(getattr(exc, "errors", list)())
+    if error_rows:
+        first = error_rows[0]
+        location = ".".join(str(part) for part in first.get("loc", ()))
+        message = f"{location}: {first.get('msg', 'invalid request')}"
+    else:
+        message = "invalid request"
+    return JSONResponse({"error": {"code": "bad-request", "message": message}}, status_code=422)
 
 
 def host_origin_module(frame_ancestor: str) -> Response:
@@ -113,4 +127,5 @@ __all__ = [
     "create_hosted_app",
     "host_origin_module",
     "parse_frame_ancestor",
+    "validation_error",
 ]
