@@ -150,7 +150,6 @@ def _error_result(harness: str, tmp_path: Path, code: int) -> AgentResult:
 
 @pytest.mark.parametrize("harness", ["claude", "gemini", "opencode"])
 @pytest.mark.parametrize("code", [0, 1])
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_error_result_is_a_failed_attempt(harness: str, code: int, tmp_path: Path) -> None:
     """A recorded stream error fails the attempt whatever the exit code."""
     result = _error_result(harness, tmp_path, code)
@@ -160,7 +159,6 @@ def test_error_result_is_a_failed_attempt(harness: str, code: int, tmp_path: Pat
     assert result.error.startswith(f"{harness} reported an error:"), result.error
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_claude_error_result_keeps_the_provider_message_and_usage(tmp_path: Path) -> None:
     """The provider's own message is the error, and the attempt's tokens are kept."""
     result = _run_claude(tmp_path, CLAUDE_AUTH_ERROR, 1)
@@ -181,7 +179,6 @@ def test_claude_error_result_keeps_the_provider_message_and_usage(tmp_path: Path
     ],
 )
 @pytest.mark.parametrize("code", [0, 1])
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_rate_limit_error_is_retryable(body: str, harness: str, code: int, tmp_path: Path) -> None:
     """A 429 or 529 in the provider's message advances the model chain."""
     if harness == "claude":
@@ -201,7 +198,7 @@ def test_rate_limit_error_is_retryable(body: str, harness: str, code: int, tmp_p
 @pytest.mark.parametrize(
     "code",
     [
-        pytest.param(0, marks=pytest.mark.xfail(reason="green after W4", strict=True)),
+        pytest.param(0),
         pytest.param(1),
     ],
 )
@@ -215,7 +212,6 @@ def test_opencode_rate_limit_is_retryable(code: int, tmp_path: Path) -> None:
     assert may_advance_chain(result) is True
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_opencode_503_with_is_retryable_is_retryable(tmp_path: Path) -> None:
     """A 503 the CLI marks retryable is retried even when the prose lacks a needle."""
     result = _run_opencode(
@@ -247,9 +243,9 @@ def test_opencode_503_with_is_retryable_is_retryable(tmp_path: Path) -> None:
     [
         # At exit 0 the error result is read as success today; at exit 1 the
         # refusal already reaches the chain, so that half is characterisation.
-        pytest.param("claude", 0, marks=pytest.mark.xfail(reason="green after W4", strict=True)),
-        pytest.param("gemini", 0, marks=pytest.mark.xfail(reason="green after W4", strict=True)),
-        pytest.param("opencode", 0, marks=pytest.mark.xfail(reason="green after W4", strict=True)),
+        pytest.param("claude", 0),
+        pytest.param("gemini", 0),
+        pytest.param("opencode", 0),
         pytest.param("claude", 1),
         pytest.param("gemini", 1),
         pytest.param("opencode", 1),
