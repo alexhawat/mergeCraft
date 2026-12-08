@@ -1,10 +1,12 @@
 """A bound value has one way in and no way out (Global convention 12, D10, D12).
 
-Every test here is RED on the base and green after W4. The value is never
-formatted into a log line, a trace attribute, an ``AgentResult`` or an
-exception; a bound variable name never reaches a child environment, even when
-``envAllowlist`` names it; and the only value the overlay puts in a child is the
-active target variable.
+Every test here is RED on the base. The value-hygiene tests are greened by W3
+(the overlay and the bound chain); the child-environment tests by W4 (the
+``filter_env``/``build_agent_env`` scope). The value is never formatted into a
+log line, a trace attribute, an ``AgentResult`` or an exception; a bound
+variable name never reaches a child environment, even when ``envAllowlist``
+names it; and the only value the overlay puts in a child is the active target
+variable.
 """
 
 from __future__ import annotations
@@ -65,7 +67,6 @@ async def _run_chain(settings: RepoSettings, *, failure: bool) -> AgentResult:
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W3: no bound value reaches a log record", strict=True)
 async def test_value_is_absent_from_loguru_across_success_and_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -85,7 +86,6 @@ async def test_value_is_absent_from_loguru_across_success_and_failure(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W3: no bound value reaches a trace attribute", strict=True)
 async def test_value_is_absent_from_trace_attributes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -116,9 +116,6 @@ async def test_value_is_absent_from_trace_attributes(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    reason="green after W3: no bound value reaches a result or exception", strict=True
-)
 async def test_value_is_absent_from_results_and_exception_text(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

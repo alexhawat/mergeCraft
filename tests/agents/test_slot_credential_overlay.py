@@ -1,10 +1,10 @@
 """The attempt overlay: one writer, restored on every exit path (D4).
 
-Every test here is RED on the base and green after W3. The overlay is the only
-code that writes a provider's target variable; it hides a provider's competing
-credentials for the length of one attempt and restores all of them afterwards,
-on success, on an exception and on task cancellation. The per-target lock is
-shared by attempts that target the same variable and not by different ones.
+The overlay is the only code that writes a provider's target variable; it hides
+a provider's competing credentials for the length of one attempt and restores
+all of them afterwards, on success, on an exception and on task cancellation.
+The per-target lock is shared by attempts that target the same variable and not
+by different ones.
 """
 
 from __future__ import annotations
@@ -56,7 +56,6 @@ def _bound_config(second_slug: str) -> dict[str, object]:
     }
 
 
-@pytest.mark.xfail(reason="green after W3: the overlay writes and restores the target", strict=True)
 def test_target_is_set_inside_and_the_previous_value_restored(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -79,7 +78,6 @@ def test_target_is_set_inside_and_the_previous_value_restored(
     assert os.environ[target] == "ambient-provider-key"
 
 
-@pytest.mark.xfail(reason="green after W3: the overlay restores a previous absence", strict=True)
 def test_previous_absence_is_restored_after_the_attempt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -99,7 +97,6 @@ def test_previous_absence_is_restored_after_the_attempt(
     assert target not in os.environ
 
 
-@pytest.mark.xfail(reason="green after W3: competing provider credentials are hidden", strict=True)
 def test_alternative_credential_names_are_hidden_inside_and_restored(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -118,7 +115,6 @@ def test_alternative_credential_names_are_hidden_inside_and_restored(
     assert os.environ["CLAUDE_CODE_OAUTH_TOKEN"] == "ambient-oauth-token"
 
 
-@pytest.mark.xfail(reason="green after W3: the overlay restores on an exception", strict=True)
 def test_restore_on_an_exception(monkeypatch: pytest.MonkeyPatch) -> None:
     """An exception inside the attempt must not leave the target behind."""
     import os
@@ -141,7 +137,6 @@ def test_restore_on_an_exception(monkeypatch: pytest.MonkeyPatch) -> None:
     assert os.environ[target] == "ambient-provider-key"
 
 
-@pytest.mark.xfail(reason="green after W3: the overlay restores on cancellation", strict=True)
 def test_restore_on_task_cancellation(monkeypatch: pytest.MonkeyPatch) -> None:
     """Cancelling the task inside the attempt must restore the target."""
     import os
@@ -172,7 +167,6 @@ def test_restore_on_task_cancellation(monkeypatch: pytest.MonkeyPatch) -> None:
     assert os.environ[target] == "ambient-provider-key"
 
 
-@pytest.mark.xfail(reason="green after W3: attempts on one target serialize", strict=True)
 def test_two_attempts_on_one_target_never_overlap(tmp_path: Path) -> None:
     """One shared lock per target serializes two attempts that share it."""
     from mergecraft.agents.resolution.credentials import slot_locks_for_registry
@@ -196,9 +190,6 @@ def test_two_attempts_on_one_target_never_overlap(tmp_path: Path) -> None:
     assert order == ["start", "end", "start", "end"], "attempts on one target overlapped"
 
 
-@pytest.mark.xfail(
-    reason="green after W3: attempts on different targets run concurrently", strict=True
-)
 def test_two_attempts_on_different_targets_do_not_serialize(tmp_path: Path) -> None:
     """Two different targets get two locks, so their attempts may overlap."""
     from mergecraft.agents.resolution.credentials import slot_locks_for_registry
@@ -227,7 +218,6 @@ def test_two_attempts_on_different_targets_do_not_serialize(tmp_path: Path) -> N
     assert entered == 2, "different targets were serialized"
 
 
-@pytest.mark.xfail(reason="green after W3: an unbound registry creates no lock", strict=True)
 def test_no_lock_exists_for_a_registry_with_no_bound_reviewer(tmp_path: Path) -> None:
     """A run with no bound reviewer creates no lock at all."""
     from mergecraft.agents.resolution.credentials import slot_locks_for_registry

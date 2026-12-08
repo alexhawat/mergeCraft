@@ -1,10 +1,9 @@
 """A bound primary chain: one key per position, allowance and evidence (D5, D6).
 
-Every test here is RED on the base and green after W3. ``run_with_model_chain``
-gains a ``slots=`` keyword; with slots the run chain is the positions' slugs in
-order, repeats kept, residency-filtered, cut to the first when pinned. Each
-attempt runs inside the overlay, and a model head neither reorders nor extends
-the bound chain.
+``run_with_model_chain`` takes a ``slots=`` keyword; with slots the run chain is
+the positions' slugs in order, repeats kept, residency-filtered, cut to the
+first when pinned. Each attempt runs inside the overlay, and a model head
+neither reorders nor extends the bound chain.
 """
 
 from __future__ import annotations
@@ -71,7 +70,6 @@ def _bind_allowed_regions(monkeypatch: pytest.MonkeyPatch, *, permitted: set[str
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W3: a repeated model runs with two keys", strict=True)
 async def test_same_model_runs_twice_with_different_keys(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -105,7 +103,6 @@ async def test_same_model_runs_twice_with_different_keys(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W3: pin runs the first position", strict=True)
 async def test_pin_runs_the_first_position_only(monkeypatch: pytest.MonkeyPatch) -> None:
     """``pin=True`` cuts the bound chain to its first position."""
     from mergecraft.agents.resolution.chain import run_with_model_chain
@@ -126,10 +123,6 @@ async def test_pin_runs_the_first_position_only(monkeypatch: pytest.MonkeyPatch)
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    reason="green after W3: residency drops a position but keeps its neighbours' keys",
-    strict=True,
-)
 async def test_residency_drops_a_position_and_keeps_its_neighbours_keys(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -158,10 +151,6 @@ async def test_residency_drops_a_position_and_keeps_its_neighbours_keys(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    reason="green after W3: the OpenCode allowance covers every bound position",
-    strict=True,
-)
 async def test_opencode_allowance_covers_every_bound_position(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -192,7 +181,6 @@ async def test_opencode_allowance_covers_every_bound_position(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W3: the unbound allowance stays two", strict=True)
 async def test_unbound_opencode_allowance_is_two(monkeypatch: pytest.MonkeyPatch) -> None:
     """An unbound OpenCode chain keeps the two-attempt allowance."""
     from mergecraft.agents.resolution.chain import run_with_model_chain
@@ -219,9 +207,6 @@ async def test_unbound_opencode_allowance_is_two(monkeypatch: pytest.MonkeyPatch
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    reason="green after W3: allow_fallback false still refuses to advance", strict=True
-)
 async def test_allow_fallback_false_still_refuses_to_advance(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -240,9 +225,6 @@ async def test_allow_fallback_false_still_refuses_to_advance(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    reason="green after W3: a model head does not reorder a bound chain", strict=True
-)
 async def test_a_model_head_does_not_reorder_a_bound_chain(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -278,9 +260,6 @@ async def test_a_model_head_does_not_reorder_a_bound_chain(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    reason="green after W3: each attempt is stamped with its position index", strict=True
-)
 async def test_each_attempt_is_stamped_with_its_position_as_fallback_index(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
