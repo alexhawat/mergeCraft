@@ -15,6 +15,7 @@ works before and after the change, and subscription auth keeps its posture.
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -36,6 +37,22 @@ SUBSCRIPTION_AUTH_JSON = (
 
 class _BrokerStarted(Exception):
     """Sentinel: the spy reached the point where the broker would have started."""
+
+
+def _fake_codex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Put a harmless ``codex`` on ``PATH`` so the driver reaches the broker.
+
+    ``codex._run`` installs the CLI before it starts the broker. Without one on
+    ``PATH`` the run returns "codex CLI not found" and never reaches the spy, so
+    the test would depend on a developer's installed binary instead of the key.
+    """
+    path = tmp_path / "codex"
+    path.write_text(
+        '#!/bin/sh\necho \'{"type": "thread.started", "thread_id": "t1"}\'\nexit 0\n',
+        encoding="utf-8",
+    )
+    path.chmod(0o700)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ.get('PATH', '')}")
 
 
 def _codex() -> Any:
@@ -89,6 +106,7 @@ async def test_indexed_registry_key_reaches_the_broker(
 ) -> None:
     """With only ``LLM_PROVIDER_1_API_KEY`` set, the broker starts on that key."""
     _indexed_registry(tmp_path, monkeypatch)
+    _fake_codex(tmp_path, monkeypatch)
     seen = _spy_on_broker_start(monkeypatch)
 
     with pytest.raises(_BrokerStarted):
@@ -104,6 +122,7 @@ async def test_registry_key_outranks_an_ambient_flat_key(
     """An ambient ``OPENAI_API_KEY`` must not displace the registry's key."""
     _indexed_registry(tmp_path, monkeypatch)
     monkeypatch.setenv("OPENAI_API_KEY", FLAT_KEY)
+    _fake_codex(tmp_path, monkeypatch)
     seen = _spy_on_broker_start(monkeypatch)
 
     with pytest.raises(_BrokerStarted):
