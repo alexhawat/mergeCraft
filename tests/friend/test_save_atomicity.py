@@ -176,7 +176,9 @@ def test_clone_save_second_write_failure_rolls_back(
     )
 
     assert response.status_code == 500, response.text
-    assert response.json()["error"]["code"] == "write-failed"
+    body = response.json()["error"]
+    assert body["code"] == "write-failed"
+    assert "both files are unchanged" in body["message"]
     assert config.read_bytes() == before_config
     assert workflow.read_bytes() == before_workflow
     assert _temporaries(friend_repo) == []
@@ -217,7 +219,9 @@ def test_put_pipeline_failure_uses_the_same_rollback(
     )
 
     assert response.status_code == 500, response.text
-    assert response.json()["error"]["code"] == "write-failed"
+    body = response.json()["error"]
+    assert body["code"] == "write-failed"
+    assert "both files are unchanged" in body["message"]
     assert config.read_bytes() == before_config
     assert workflow.read_bytes() == before_workflow
     assert _temporaries(friend_repo) == []
