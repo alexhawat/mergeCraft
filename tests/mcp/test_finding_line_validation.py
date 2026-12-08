@@ -59,7 +59,6 @@ def _submission_payload(line: Any) -> dict[str, Any]:
     }
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 @pytest.mark.parametrize("line", [0, -3, 12.7, "12", True], ids=repr)
 @pytest.mark.asyncio
 async def test_invalid_line_is_refused_at_submission(tmp_path: Path, line: Any) -> None:
@@ -93,7 +92,6 @@ async def test_integral_float_line_is_accepted_as_int(tmp_path: Path) -> None:
     assert ctx.tool_state.agent_findings[0]["start_line"] == 12
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 @pytest.mark.asyncio
 async def test_invalid_line_in_draft_state_publishes_file_level(tmp_path: Path) -> None:
     """A draft row with line 0 never crashes: one POST, finding in the body, no anchor."""
@@ -129,7 +127,6 @@ async def test_valid_line_publishes_inline(tmp_path: Path) -> None:
     assert primary_repo_state(ctx.tool_state).checkout_sha is not None
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 @pytest.mark.asyncio
 async def test_omitted_line_is_file_level(tmp_path: Path) -> None:
     """Characterisation: a finding without a line is published in the body only."""
