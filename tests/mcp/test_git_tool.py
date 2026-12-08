@@ -746,7 +746,6 @@ async def test_grep_normalization_never_runs_a_refused_option(
     assert recorder.calls == []
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 async def test_grep_ambiguous_long_prefix_is_refused_before_git_sees_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

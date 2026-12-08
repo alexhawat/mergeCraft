@@ -28,8 +28,6 @@ from mergecraft.modes import compute_modes
 from mergecraft.utils.github import GitHubClient
 
 MARKER = "MC_T8_MARKER"
-GREEN_AFTER_W2 = pytest.mark.xfail(reason="green after W2", strict=True)
-
 OUTSIDE = "../outside.txt"
 CREDENTIAL = ".git/config"
 
@@ -140,7 +138,7 @@ def _path_case(verb: str, prefix: str, glued: bool, value: str) -> list[str]:
 @pytest.mark.parametrize(
     ("verb", "prefix", "glued"),
     [
-        pytest.param(verb, prefix, glued, marks=GREEN_AFTER_W2, id=case_id)
+        pytest.param(verb, prefix, glued, id=case_id)
         for verb, prefix, glued, case_id in _PATH_REQUIRED_SPELLINGS
     ],
 )
@@ -157,7 +155,7 @@ def test_path_valued_option_outside_the_workspace_is_refused_in_every_spelling(
 @pytest.mark.parametrize(
     ("verb", "prefix"),
     [
-        pytest.param(verb, prefix, marks=GREEN_AFTER_W2, id=case_id)
+        pytest.param(verb, prefix, id=case_id)
         for verb, prefix, glued, case_id in _PATH_REQUIRED_SPELLINGS
         if glued
     ],
@@ -203,12 +201,10 @@ def test_in_workspace_pattern_file_value_stays_allowed(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "args",
     [
-        pytest.param(["--sor", "origin", "X"], marks=GREEN_AFTER_W2, id="abbreviated-sort"),
-        pytest.param(["--so", "origin", "X"], marks=GREEN_AFTER_W2, id="abbreviated-sort-short"),
-        pytest.param(["-to", "origin", "X"], marks=GREEN_AFTER_W2, id="bundled-server-option"),
-        pytest.param(
-            ["--server-o", "origin", "X"], marks=GREEN_AFTER_W2, id="abbreviated-server-option"
-        ),
+        pytest.param(["--sor", "origin", "X"], id="abbreviated-sort"),
+        pytest.param(["--so", "origin", "X"], id="abbreviated-sort-short"),
+        pytest.param(["-to", "origin", "X"], id="bundled-server-option"),
+        pytest.param(["--server-o", "origin", "X"], id="abbreviated-server-option"),
     ],
 )
 @pytest.mark.parametrize(
@@ -261,14 +257,12 @@ def test_ls_remote_ht_before_origin_keeps_origin_as_the_repository(tmp_path: Pat
 @pytest.mark.parametrize(
     ("verb", "args"),
     [
-        pytest.param("grep", ["--frobnicate", "x"], marks=GREEN_AFTER_W2, id="grep-unknown"),
-        pytest.param(
-            "grep", ["-e", "x", "--frobnicate"], marks=GREEN_AFTER_W2, id="grep-unknown-after-e"
-        ),
-        pytest.param("log", ["--frobnicate"], marks=GREEN_AFTER_W2, id="log-unknown"),
-        pytest.param("status", ["-Q"], marks=GREEN_AFTER_W2, id="status-unknown-short"),
-        pytest.param("ls-files", ["--frob"], marks=GREEN_AFTER_W2, id="ls-files-unknown"),
-        pytest.param("diff", ["--sor=x"], marks=GREEN_AFTER_W2, id="diff-does-not-abbreviate"),
+        pytest.param("grep", ["--frobnicate", "x"], id="grep-unknown"),
+        pytest.param("grep", ["-e", "x", "--frobnicate"], id="grep-unknown-after-e"),
+        pytest.param("log", ["--frobnicate"], id="log-unknown"),
+        pytest.param("status", ["-Q"], id="status-unknown-short"),
+        pytest.param("ls-files", ["--frob"], id="ls-files-unknown"),
+        pytest.param("diff", ["--sor=x"], id="diff-does-not-abbreviate"),
     ],
 )
 def test_unknown_option_is_refused(verb: str, args: list[str], tmp_path: Path) -> None:
@@ -281,8 +275,8 @@ def test_unknown_option_is_refused(verb: str, args: list[str], tmp_path: Path) -
 @pytest.mark.parametrize(
     ("verb", "args"),
     [
-        pytest.param("grep", ["--co", "x"], marks=GREEN_AFTER_W2, id="grep-co"),
-        pytest.param("ls-remote", ["--s", "origin"], marks=GREEN_AFTER_W2, id="ls-remote-s"),
+        pytest.param("grep", ["--co", "x"], id="grep-co"),
+        pytest.param("ls-remote", ["--s", "origin"], id="ls-remote-s"),
     ],
 )
 def test_ambiguous_abbreviation_is_refused(verb: str, args: list[str], tmp_path: Path) -> None:
@@ -295,9 +289,9 @@ def test_ambiguous_abbreviation_is_refused(verb: str, args: list[str], tmp_path:
 @pytest.mark.parametrize(
     ("verb", "args"),
     [
-        pytest.param("grep", ["-f"], marks=GREEN_AFTER_W2, id="grep-f"),
-        pytest.param("ls-files", ["-X"], marks=GREEN_AFTER_W2, id="ls-files-X"),
-        pytest.param("blame", ["-S"], marks=GREEN_AFTER_W2, id="blame-S"),
+        pytest.param("grep", ["-f"], id="grep-f"),
+        pytest.param("ls-files", ["-X"], id="ls-files-X"),
+        pytest.param("blame", ["-S"], id="blame-S"),
     ],
 )
 def test_missing_required_value_is_refused(verb: str, args: list[str], tmp_path: Path) -> None:
@@ -321,10 +315,7 @@ _LEAK_CASES: list[tuple[str, list[str]]] = [
 @pytest.mark.parametrize("shell", ["restricted", "enabled"])
 @pytest.mark.parametrize(
     ("command", "args"),
-    [
-        pytest.param(command, args, marks=GREEN_AFTER_W2, id=args[0])
-        for command, args in _LEAK_CASES
-    ],
+    [pytest.param(command, args, id=args[0]) for command, args in _LEAK_CASES],
 )
 async def test_git_tool_never_prints_outside_file_contents(
     tmp_path: Path, command: str, args: list[str], shell: Literal["restricted", "enabled"]

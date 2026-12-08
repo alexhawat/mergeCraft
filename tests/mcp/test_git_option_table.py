@@ -20,7 +20,6 @@ from mergecraft.mcp.tool_state import init_tool_state
 from mergecraft.modes import compute_modes
 from mergecraft.utils.github import GitHubClient
 
-GREEN_AFTER_W2 = pytest.mark.xfail(reason="green after W2", strict=True)
 GREEN_AFTER_W3 = pytest.mark.xfail(reason="green after W3", strict=True)
 
 
@@ -50,14 +49,12 @@ def _ctx(root: Path) -> ToolContext:
     )
 
 
-@GREEN_AFTER_W2
 def test_every_allowlisted_verb_has_a_spec() -> None:
     specs = _verb_specs()
 
     assert set(specs) == set(_READONLY_SUBCOMMANDS)
 
 
-@GREEN_AFTER_W2
 @pytest.mark.parametrize(
     ("verb", "option"),
     [
@@ -74,7 +71,6 @@ def test_every_refused_long_option_is_in_the_table_as_refused(verb: str, option:
     assert specs[verb].longs[option].value_class == "refused"
 
 
-@GREEN_AFTER_W2
 @pytest.mark.parametrize(
     ("verb", "option"),
     [
@@ -96,7 +92,6 @@ def test_named_refused_options_are_refused_in_the_table(verb: str, option: str) 
     assert specs[verb].longs[option].value_class == "refused"
 
 
-@GREEN_AFTER_W2
 def test_abbreviating_tables_list_negations_they_allow() -> None:
     specs = _verb_specs()
 
