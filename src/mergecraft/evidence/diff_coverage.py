@@ -70,6 +70,11 @@ _HEAD_N_RE: Final[re.Pattern[str]] = re.compile(r"^(?P<count>\d+)$")
 # are a subset the command line cannot name.
 _WHOLE_FILE_READERS: Final[frozenset[str]] = frozenset({"cat", "bat", "less", "more", "nl"})
 _COMPOUND_SHELL_SYNTAX: Final[tuple[str, ...]] = ("|", ">", "<", ";", "&&", "||", "&")
+# The git subcommands that print a file the call named. The dedicated ``git``
+# tool has no shell command line, so its ``command`` is the subcommand: ``show``
+# and ``cat-file`` return whole files, while ``diff``/``log``/``grep``/``blame``
+# return a subset the tracker cannot name.
+_WHOLE_FILE_GIT_SUBCOMMANDS: Final[frozenset[str]] = frozenset({"cat-file", "show"})
 # ``nl`` options that take a value, so the operand parser does not read it as a path.
 _NL_VALUE_OPTIONS: Final[frozenset[str]] = frozenset(
     {
@@ -242,9 +247,16 @@ class DiffCoverageBreakdown:
         return round(self.covered_lines / total * 100, 2)
 
     def unread_files(self) -> tuple[FileDiffCoverage, ...]:
-        """Return files with unread added lines or an unread deletion."""
+        """Return files with unread added lines or a deletion the diff did not show.
+
+        The deletion branch reads ``section_read`` so this answer matches the
+        coverage gate's: a source read shows the current file, never the removed
+        lines, so it cannot clear a deletion.
+        """
         return tuple(
-            item for item in self.files if item.unread or (item.deletion_only and not item.read)
+            item
+            for item in self.files
+            if item.unread or (item.deletion_only and not item.section_read)
         )
 
 
@@ -540,9 +552,19 @@ def _diff_read_range(
 
 
 def _source_read_span(call: ToolCallRecord) -> tuple[int, int] | None:
-    """Return the span a call read of its ``paths``: a native read's own, else its command's."""
+    """Return the span a call read of its ``paths``: a native read's own, else its command's.
+
+    The dedicated ``git`` tool passes its subcommand as ``command``: only the
+    subcommands that print a whole file earn whole-file credit, so ``git show
+    HEAD:src/app.py`` covers it while ``git diff``/``git log`` do not.
+    """
     if call.diff_read_path is None and call.diff_read is not None:
         return call.diff_read
+    if call.tool == "git":
+        subcommand = (call.command or "").strip().split(maxsplit=1)
+        if subcommand and subcommand[0].rsplit("/", maxsplit=1)[-1] in _WHOLE_FILE_GIT_SUBCOMMANDS:
+            return None
+        return (0, 0)
     return command_line_span(call.command)
 
 
