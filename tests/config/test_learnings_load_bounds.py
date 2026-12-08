@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import pytest
 from loguru import logger
 
 from mergecraft.config.settings import load_learnings, load_repo_settings
@@ -18,7 +17,7 @@ from mergecraft.utils.learnings import MAX_LEARNINGS_LENGTH
 if TYPE_CHECKING:
     from pathlib import Path
 
-_RED = pytest.mark.xfail(reason="green after W4", strict=True)
+    import pytest
 
 
 def _learnings_path(tmp_path: Path) -> Path:
@@ -35,7 +34,6 @@ def _capture_warnings() -> tuple[list[str], int]:
     return messages, sink_id
 
 
-@_RED
 async def test_non_utf8_learnings_degrades(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from mergecraft.analyzers import adapters, pipeline
 
@@ -71,7 +69,6 @@ async def test_non_utf8_learnings_degrades(tmp_path: Path, monkeypatch: pytest.M
     assert state.findings == []
 
 
-@_RED
 def test_oversized_learnings_capped_at_load(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -9,8 +9,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import pytest
-
 from mergecraft.agents.verifier import record_withdrawn_finding
 from mergecraft.analyzers.scope import withdrawn_fingerprints
 from mergecraft.review_taxonomy import WITHDRAWN_FINDINGS_HEADING
@@ -18,7 +16,6 @@ from mergecraft.review_taxonomy import WITHDRAWN_FINDINGS_HEADING
 if TYPE_CHECKING:
     from pathlib import Path
 
-_RED = pytest.mark.xfail(reason="green after W4", strict=True)
 A = "a" * 24
 B = "b" * 24
 
@@ -30,7 +27,6 @@ def _write(tmp_path: Path, text: str) -> Path:
     return path
 
 
-@_RED
 def test_marker_lands_inside_section_before_next_heading(tmp_path: Path) -> None:
     path = _write(
         tmp_path,
@@ -47,7 +43,6 @@ def test_marker_lands_inside_section_before_next_heading(tmp_path: Path) -> None
     assert f"mergecraft-finding:v1:{B}" in before_conventions
 
 
-@_RED
 def test_duplicate_marker_written_once(tmp_path: Path) -> None:
     path = _write(
         tmp_path,
