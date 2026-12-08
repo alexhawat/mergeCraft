@@ -458,7 +458,7 @@ def write_runs(
                     "rubric_version": "1.0.0",
                     "mode_prompt_versions": {"review": "synthetic-1"},
                     "judge_pins": {},
-                    "recorded_at": datetime(2026, 12, 8, tzinfo=UTC)
+                    "recorded_at": datetime(2026, 12, 9, tzinfo=UTC)
                     + timedelta(minutes=repetition),
                 }
             )

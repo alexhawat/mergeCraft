@@ -76,29 +76,91 @@ def _provenance(number: int, case_class: str = "defective") -> dict[str, Any]:
     }
 
 
-def _write_prerequisites(root: Path, patch_hash: str, baseline_hash: str) -> tuple[str, str]:
-    label_receipt = root / "receipts" / "labels.json"
-    judge_receipt = root / "receipts" / "judge.json"
-    label_receipt.parent.mkdir()
-    label_receipt.write_text(
+def _two_rater_receipt(
+    root: Path,
+    case_hashes: dict[str, dict[str, Any]],
+    labels: dict[str, tuple[str, list[str]]],
+) -> str:
+    """Write two identical synthetic label sets, a resolution and a 1.1.0 receipt."""
+    receipt_dir = root / "receipts"
+    receipt_dir.mkdir(parents=True, exist_ok=True)
+    raters = ("rater-a", "rater-b")
+    pins: dict[str, dict[str, str]] = {}
+    for rater in raters:
+        path = receipt_dir / f"{rater}.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "rater": rater,
+                    "labeled_at": "2026-09-22T09:00:00Z",
+                    "cases": {
+                        case_id: {"class": case_class, "locations": locations}
+                        for case_id, (case_class, locations) in labels.items()
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        pins[rater] = {"path": path.relative_to(root).as_posix(), "sha256": _digest(path)}
+    resolution = root / "receipts" / "resolution.json"
+    resolution.write_text(
         json.dumps(
             {
-                "schema_version": "1.0.0",
-                "corpus_commit": CORPUS_COMMIT,
-                "case_hashes": {
-                    "case-1": {
-                        "patch_sha256": patch_hash,
-                        "baseline_sha256": baseline_hash,
-                        "closed_world": False,
+                "resolved_by": raters[0],
+                "resolved_at": "2026-09-22T10:00:00Z",
+                "cases": {
+                    case_id: {
+                        "raters": {
+                            rater: {"class": case_class, "locations": locations} for rater in raters
+                        },
+                        "final": {"class": case_class, "locations": locations},
+                        "discussion": None,
+                        "agreed_by": list(raters),
+                        "date": "2026-09-22T10:00:00Z",
                     }
+                    for case_id, (case_class, locations) in labels.items()
                 },
+            }
+        ),
+        encoding="utf-8",
+    )
+    receipt = root / "receipts" / "labels.json"
+    receipt.write_text(
+        json.dumps(
+            {
+                "schema_version": "1.1.0",
+                "corpus_commit": CORPUS_COMMIT,
+                "case_hashes": case_hashes,
                 "label_status": "independently_adjudicated",
-                "adjudicator_login": "reviewer",
+                "raters": list(raters),
+                "label_sets": pins,
+                "agreement": {"case_kappa": 1.0, "location_agreement": 1.0},
+                "resolution": {
+                    "path": resolution.relative_to(root).as_posix(),
+                    "sha256": _digest(resolution),
+                },
                 "adjudicated_at": WHEN.isoformat(),
             }
         ),
         encoding="utf-8",
     )
+    return _digest(receipt)
+
+
+def _write_prerequisites(root: Path, patch_hash: str, baseline_hash: str) -> tuple[str, str]:
+    _two_rater_receipt(
+        root,
+        {
+            "case-1": {
+                "patch_sha256": patch_hash,
+                "baseline_sha256": baseline_hash,
+                "closed_world": False,
+            }
+        },
+        {"case-1": ("defective", ["a.py:1"])},
+    )
+    judge_receipt = root / "receipts" / "judge.json"
+    label_receipt = root / "receipts" / "labels.json"
     class_metrics = {
         label: {
             "support": 1,
@@ -318,6 +380,7 @@ def _campaign(tmp_path: Path) -> tuple[Path, list[Path]]:
         ],
         "detection_label_receipt_path": "receipts/labels.json",
         "detection_label_receipt_sha256": label_hash,
+        "scoring": "judge",
         "judge_calibration_receipt_path": "receipts/judge.json",
         "judge_calibration_receipt_sha256": judge_hash,
         "models": list(MODELS),
@@ -436,6 +499,7 @@ def test_manifest_rejects_same_provider_agent_seeded_and_nonfinite_budget() -> N
         ],
         "detection_label_receipt_path": "labels.json",
         "detection_label_receipt_sha256": "3" * 64,
+        "scoring": "judge",
         "judge_calibration_receipt_path": "judge.json",
         "judge_calibration_receipt_sha256": "4" * 64,
         "models": ["openai/a", "openai/b"],

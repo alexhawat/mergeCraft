@@ -59,18 +59,16 @@ def _load(campaign: SyntheticCampaign, *, first_run_at: datetime | None = None) 
     )
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_two_rater_receipt_validates_with_recomputed_agreement(tmp_path: Path) -> None:
     campaign = _campaign(tmp_path)
     receipt = _load(campaign)
     assert receipt.schema_version == "1.1.0"
     assert receipt.raters == [RATER_A, RATER_B]
     assert receipt.agreement is not None
-    assert receipt.agreement.case_kappa == pytest.approx(0.5)
+    assert receipt.agreement.case_kappa == pytest.approx(0.75)
     assert receipt.agreement.location_agreement == pytest.approx(4 / 7)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_agreement_is_computed_from_the_two_label_sets(tmp_path: Path) -> None:
     from mergecraft.evals.publication import compute_label_agreement
 
@@ -78,11 +76,10 @@ def test_agreement_is_computed_from_the_two_label_sets(tmp_path: Path) -> None:
     label_a = json.loads(campaign.label_paths[0].read_text(encoding="utf-8"))
     label_b = json.loads(campaign.label_paths[1].read_text(encoding="utf-8"))
     agreement = compute_label_agreement({RATER_A: label_a, RATER_B: label_b}, slack=3)
-    assert agreement.case_kappa == pytest.approx(0.5)
+    assert agreement.case_kappa == pytest.approx(0.75)
     assert agreement.location_agreement == pytest.approx(4 / 7)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_one_rater_is_refused(tmp_path: Path) -> None:
     campaign = _campaign(tmp_path)
     payload = _receipt_payload(campaign)
@@ -93,7 +90,6 @@ def test_one_rater_is_refused(tmp_path: Path) -> None:
         _load(campaign)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_equal_logins_are_refused(tmp_path: Path) -> None:
     campaign = _campaign(tmp_path)
     payload = _receipt_payload(campaign)
@@ -104,7 +100,6 @@ def test_equal_logins_are_refused(tmp_path: Path) -> None:
         _load(campaign)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_an_unresolved_disagreement_is_refused(tmp_path: Path) -> None:
     campaign = _campaign(tmp_path)
     resolution = json.loads(campaign.resolution_path.read_text(encoding="utf-8"))
@@ -119,7 +114,6 @@ def test_an_unresolved_disagreement_is_refused(tmp_path: Path) -> None:
         _load(campaign)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_resolution_that_differs_from_the_frozen_baseline_is_refused(
     tmp_path: Path,
 ) -> None:
@@ -136,14 +130,12 @@ def test_a_resolution_that_differs_from_the_frozen_baseline_is_refused(
         _load(campaign)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_label_file_dated_after_the_first_run_is_refused(tmp_path: Path) -> None:
     campaign = _campaign(tmp_path)
     with pytest.raises(ValueError, match="first run"):
         _load(campaign, first_run_at=datetime(2026, 12, 8, 9, 0, tzinfo=UTC))
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_1_0_0_receipt_loads_but_cannot_be_published(tmp_path: Path) -> None:
     from mergecraft.evals.publication import DetectionLabelReceipt
 

@@ -12,7 +12,11 @@ from typing import Any
 
 import pytest
 from evals.repeated_detection import context_sha256, run_campaign, summarize_campaign
-from tests.evals.test_benchmark_publication_contract import _campaign, _provenance
+from tests.evals.test_benchmark_publication_contract import (
+    _campaign,
+    _provenance,
+    _two_rater_receipt,
+)
 
 from mergecraft.evals.benchmark import run_structural_replay
 from mergecraft.evidence.packet import PACKET_SCHEMA_VERSION
@@ -35,9 +39,9 @@ def _protocol(tmp_path: Path) -> tuple[Path, list[str]]:
     manifest_path, _ = _campaign(tmp_path)
     manifest = json.loads(manifest_path.read_bytes())
     cases = manifest["cases"]
-    label_path = tmp_path / manifest["detection_label_receipt_path"]
-    labels = json.loads(label_path.read_bytes())
     pins: dict[str, str] = {}
+    case_hashes: dict[str, dict[str, Any]] = {}
+    label_map: dict[str, tuple[str, list[str]]] = {}
     for number in (1, 2, 3):
         case_id = f"case-{number}"
         folder = tmp_path / "corpus" / case_id
@@ -71,13 +75,15 @@ def _protocol(tmp_path: Path) -> tuple[Path, list[str]]:
             "provenance": _provenance(number, "clean" if number == 3 else "defective"),
         }
         cases[number - 1 : number] = [case]
-        labels["case_hashes"][case_id] = {
+        case_hashes[case_id] = {
             key: case[key] for key in ("patch_sha256", "baseline_sha256", "closed_world")
         }
+        label_map[case_id] = ("clean", []) if number == 3 else ("defective", ["a.py:1"])
         pins[case_id] = context_sha256(repo)
 
-    _write(label_path, labels)
-    manifest["detection_label_receipt_sha256"] = _sha(label_path)
+    manifest["detection_label_receipt_sha256"] = _two_rater_receipt(
+        tmp_path, case_hashes, label_map
+    )
     manifest["expected_case_count"] = 3
     manifest["total_campaign_spend_ceiling_usd"] = 18
     replay = run_structural_replay()
