@@ -751,10 +751,10 @@ async def test_grep_ambiguous_long_prefix_is_refused_before_git_sees_it(
 ) -> None:
     """``--co`` could be ``--color``, ``--column``, ``--count`` or ``--context``.
 
-    Amended by ``test-creator``: the tool now resolves every long option against
-    its per-subcommand table before running git and refuses an abbreviation with
-    more than one candidate. Forwarding it for git to reject would leave the
-    value class unknown to the guards, so the refusal is the contract.
+    The tool resolves every long option against its per-subcommand table before
+    running git and refuses an abbreviation with more than one candidate.
+    Forwarding it for git to reject would leave the value class unknown to the
+    guards, so the refusal is the contract.
     """
     recorder = _RunGitRecorder()
     monkeypatch.setattr("mergecraft.mcp.git._run_git", recorder)

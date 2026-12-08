@@ -75,6 +75,7 @@ DOCUMENTED_INVOCATIONS: list[tuple[str, list[str], str]] = [
     ("diff", ["--merge-base", "origin/main"], "merge-base-option"),
     ("diff", ["origin/main...HEAD"], "three-dot"),
     ("diff", ["--stat", "HEAD~1..HEAD"], "stat"),
+    ("diff", ["-m"], "merge-diff-short-form"),
     ("log", ["--oneline", "-n", "5"], "oneline"),
     ("log", ["-1", "--format=%H"], "format"),
     ("log", ["-p", "-1", "--", "README.md"], "patch-path"),

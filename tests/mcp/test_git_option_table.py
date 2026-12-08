@@ -15,18 +15,19 @@ import pytest
 
 from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
 from mergecraft.mcp.git import git_tool
-from mergecraft.mcp.git_guards import _READONLY_SUBCOMMANDS, _REFUSED_LONG_OPTIONS
+from mergecraft.mcp.git_guards import (
+    _READONLY_SUBCOMMANDS,
+    _REFUSED_LONG_OPTIONS,
+    _SUBCOMMAND_SHORT_FLAGS,
+)
 from mergecraft.mcp.tool_state import init_tool_state
 from mergecraft.modes import compute_modes
 from mergecraft.utils.github import GitHubClient
 
 
 def _verb_specs() -> dict[str, Any]:
-    """The table under test, or an empty mapping when the module does not exist yet."""
-    try:
-        from mergecraft.mcp.git_options import VERB_SPECS
-    except ModuleNotFoundError:
-        return {}
+    from mergecraft.mcp.git_options import VERB_SPECS
+
     return dict(VERB_SPECS)
 
 
@@ -67,6 +68,22 @@ def test_every_refused_long_option_is_in_the_table_as_refused(verb: str, option:
     assert verb in specs, f"no spec for {verb}"
     assert option in specs[verb].longs, f"{verb} does not list {option}"
     assert specs[verb].longs[option].value_class == "refused"
+
+
+@pytest.mark.parametrize("verb", sorted(_SUBCOMMAND_SHORT_FLAGS))
+def test_every_guard_declared_short_letter_is_in_the_option_table(verb: str) -> None:
+    """The config-flag guard's table and the option table must not drift apart.
+
+    ``_SUBCOMMAND_SHORT_FLAGS`` answers "does this verb define this short letter";
+    the option table answers "what does the letter mean". A letter declared by the
+    guard but missing from the table makes a real read-only invocation refused
+    (``git diff -m``), so the two statements are pinned here.
+    """
+    specs = _verb_specs()
+
+    assert verb in specs, f"no spec for {verb}"
+    missing = set(_SUBCOMMAND_SHORT_FLAGS[verb]) - set(specs[verb].shorts)
+    assert missing == set(), f"{verb} declares shorts the table does not know: {sorted(missing)}"
 
 
 @pytest.mark.parametrize(
