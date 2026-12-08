@@ -15,7 +15,6 @@ Exports:
 
 from __future__ import annotations
 
-import os
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -141,11 +140,18 @@ def begin_broker_session(
     openai_api_key: str = "",
     posture: CodexBrokerPosture | None = None,
 ) -> CodexBrokerSession:
-    """Resolve Codex broker posture and start the loopback broker when active."""
+    """Resolve Codex broker posture and start the loopback broker when active.
+
+    The key is the caller's: ``codex._run`` passes what the resolver chose and
+    :func:`prepare_codex_brokered_run` falls back to the resolver itself. This
+    function never reads the process environment, so an ambient
+    ``OPENAI_API_KEY`` cannot stand in for a key the resolver did not select.
+    An active posture with no key stays inactive.
+    """
     resolved = posture or _broker_mod.resolve_codex_broker_posture(openai_api_key=openai_api_key)
     if not resolved.active:
         return CodexBrokerSession(posture=resolved)
-    api_key = openai_api_key.strip() or os.environ.get(OPENAI_API_KEY_ENV, "").strip()
+    api_key = openai_api_key.strip()
     if not api_key:
         inactive = CodexBrokerPosture(
             active=False,
@@ -179,11 +185,23 @@ def prepare_codex_brokered_run(
     *,
     openai_api_key: str = "",
 ) -> CodexBrokeredRun:
-    """Start broker, build env, auth stub, and MCP config (plan 18 W3)."""
+    """Start broker, build env, auth stub, and MCP config (plan 18 W3).
+
+    An empty *openai_api_key* means "use what the resolver chose": the parent
+    credentials ``codex._run`` reads, indexed provider registry first. The
+    posture is resolved from that same value, and the process environment is
+    never consulted, so this path cannot pick up an ambient key the resolver
+    did not select.
+    """
     from mergecraft.agents import codex as codex_module
 
-    expected_posture = _broker_mod.resolve_codex_broker_posture(openai_api_key=openai_api_key)
-    session = begin_broker_session(openai_api_key=openai_api_key, posture=expected_posture)
+    resolved_key = openai_api_key.strip()
+    if not resolved_key:
+        resolved_key = (
+            codex_module._resolved_parent_credentials(ctx).get(OPENAI_API_KEY_ENV, "").strip()
+        )
+    expected_posture = _broker_mod.resolve_codex_broker_posture(openai_api_key=resolved_key)
+    session = begin_broker_session(openai_api_key=resolved_key, posture=expected_posture)
     if expected_posture.active and not session.active:
         reason = session.posture.reason
         msg = f"Codex credential broker inactive: {reason}"
