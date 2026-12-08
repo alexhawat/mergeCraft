@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import re
 
-import pytest
 from typer.testing import CliRunner
 
 from mergecraft.cli.app import app
@@ -269,7 +268,6 @@ def _status_box() -> str:
     return text[start:end]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_status_box_precedes_quickstart_and_secrets() -> None:
     """The status box must land before a reader meets the quickstart or a secret."""
     text = _readme_text()
@@ -285,7 +283,6 @@ def test_status_box_precedes_quickstart_and_secrets() -> None:
     assert text.index(_STATUS_CLOSE) < quickstart
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_status_box_links_quality_issue_and_trust_policy() -> None:
     """The box's quality claim links the tracking issue and the fork posture links policy."""
     box = _status_box()
@@ -299,7 +296,6 @@ def test_status_box_links_quality_issue_and_trust_policy() -> None:
     assert "cli" in lowered, "the status box must name the CLI-only surfaces"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_status_box_cli_only_commands_exist() -> None:
     """Every `mergecraft <command>` the box calls CLI-only is a registered command."""
     box = _status_box()

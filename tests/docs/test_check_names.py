@@ -16,7 +16,6 @@ import itertools
 import re
 from pathlib import Path
 
-import pytest
 import yaml
 
 from mergecraft.utils.status_checks import APPROVAL_CHECK, COMPLETION_CHECK
@@ -137,7 +136,6 @@ def test_check_name_scan_sees_known_hits() -> None:
     assert APPROVAL_CHECK in names, "scan found none of the approval-check mentions"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_every_consumer_check_name_is_real() -> None:
     """A consumer doc must not name a check that no workflow or the Action produces."""
     allowed = _allowed_consumer()
