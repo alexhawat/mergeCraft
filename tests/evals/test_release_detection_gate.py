@@ -146,3 +146,23 @@ def test_the_gate_without_the_flag_is_unchanged() -> None:
     )
     assert result.exit_code == 0, result.stdout + result.stderr
     assert "bank is healthy" in result.stdout + result.stderr
+
+
+def test_a_summary_from_another_campaign_is_refused(tmp_path: Path) -> None:
+    campaign = _published(tmp_path)
+    summary = _summary(campaign)
+    summary["campaign_id"] = "campaign-from-elsewhere"
+    _write_summary(campaign, summary)
+    result = _gate(campaign.root)
+    assert result.exit_code != 0
+    assert "different campaigns" in (result.stdout + result.stderr)
+
+
+def test_a_summary_missing_a_provider_is_refused(tmp_path: Path) -> None:
+    campaign = _published(tmp_path)
+    summary = _summary(campaign)
+    summary["providers"] = summary["providers"][:1]
+    _write_summary(campaign, summary)
+    result = _gate(campaign.root)
+    assert result.exit_code != 0
+    assert "providers do not match" in (result.stdout + result.stderr)
