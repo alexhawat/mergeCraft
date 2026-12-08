@@ -544,16 +544,34 @@ def _inline_anchor_index_for_diff(diff_text: str) -> InlineAnchorIndex | None:
 ANCHOR_RECOVERY_RETRY_CEILING = 8
 
 
-def _payload_signature(payload: dict[str, Any]) -> tuple[str, int, int, int]:
-    """Cheap structural signature for anchor-recovery progress checks (D1)."""
+def _payload_signature(
+    payload: dict[str, Any],
+) -> tuple[str, int, int, int, tuple[tuple[str, str, str, str, str], ...]]:
+    """Cheap structural signature for anchor-recovery progress checks (D1).
+
+    Anchor fields are part of the signature. A re-anchor that only moves a
+    comment's line, or drops an out-of-range start line, is progress: treating
+    it as a no-op would strip the comments instead of retrying them.
+    """
     comments = payload.get("comments") or []
     body = str(payload.get("body") or "")
     comment_body_len = sum(len(str(comment.get("body") or "")) for comment in comments)
+    anchors: tuple[tuple[str, str, str, str, str], ...] = tuple(
+        (
+            str(comment.get("path") or ""),
+            str(comment.get("line")),
+            str(comment.get("side") or ""),
+            str(comment.get("start_line")),
+            str(comment.get("start_side") or ""),
+        )
+        for comment in comments
+    )
     return (
         str(payload.get("event") or ""),
         len(body),
         len(comments),
         comment_body_len,
+        anchors,
     )
 
 
