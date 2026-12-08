@@ -342,7 +342,7 @@ def route_operations(
     for operation in operations_list:
         kind = operation.get("kind") if isinstance(operation, Mapping) else None
         if not isinstance(kind, str):
-            refused.append({"operation": operation, "reason": "unknown operation None"})
+            refused.append({"operation": operation, "reason": f"unknown operation {kind!r}"})
             continue
         if kind in MY_CI_OPERATION_KINDS:
             owner = _my_ci_operation_owner(operation, kind, agents)

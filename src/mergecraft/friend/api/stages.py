@@ -38,11 +38,12 @@ class ParseRequest(BaseModel):
     text: str
 
 
-#: A decoded document may hold at most this many nodes once aliases are expanded.
-#: The limit keeps an anchored document from turning a small text into a huge
-#: answer: ``safe_load_unique`` shares anchored nodes, so the node count is what
-#: decides the size of every later serialisation.
-MAX_EXPANDED_NODES = 100_000
+#: A decoded document may expand to at most this many units once aliases are
+#: expanded, where a scalar costs one plus its length. The limit keeps an
+#: anchored document from turning a small text into a huge answer:
+#: ``safe_load_unique`` shares anchored nodes, so the expanded size -- not the
+#: text's -- decides the cost of every later serialisation.
+MAX_EXPANDED_UNITS = 4 * MAX_BODY_BYTES
 
 #: Collections may nest this deep in YAML typed into a text area. Settings
 #: values are a few levels deep; the bound keeps the recursive loader and the
@@ -88,12 +89,14 @@ def nests_too_deep(text: str) -> bool:
     return False
 
 
-def _expanded_nodes(value: Any, limit: int = MAX_EXPANDED_NODES) -> int | None:
-    """Return the node count of *value* with aliases expanded, or ``None`` on a cycle."""
+def _expanded_units(value: Any, limit: int = MAX_EXPANDED_UNITS) -> int | None:
+    """Return the expanded size of *value*, or ``None`` when it contains a cycle."""
     memo: dict[int, int] = {}
     visiting: set[int] = set()
 
     def count(node: Any) -> int:
+        if isinstance(node, str):
+            return 1 + len(node)
         if not isinstance(node, (dict, list)):
             return 1
         identity = id(node)
@@ -103,7 +106,10 @@ def _expanded_nodes(value: Any, limit: int = MAX_EXPANDED_NODES) -> int | None:
             return memo[identity]
         visiting.add(identity)
         total = 1
-        children = node.values() if isinstance(node, dict) else node
+        if isinstance(node, dict):
+            children = [item for pair in node.items() for item in pair]
+        else:
+            children = list(node)
         for child in children:
             child_total = count(child)
             if child_total < 0:
@@ -160,10 +166,10 @@ def parse_yaml(body: ParseRequest) -> Any:
         return _error(422, "yaml-parse", "a mapping repeats a key")
     except (yaml.YAMLError, RecursionError):
         return _error(422, "yaml-parse", "the document is not valid YAML")
-    expanded = _expanded_nodes(value)
+    expanded = _expanded_units(value)
     if expanded is None:
         return _error(422, "yaml-parse", "the value is not a JSON document")
-    if expanded > MAX_EXPANDED_NODES:
+    if expanded > MAX_EXPANDED_UNITS:
         return _error(422, "yaml-parse", "the value is too large")
     try:
         encoded = json.dumps(value, allow_nan=False)
@@ -175,7 +181,7 @@ def parse_yaml(body: ParseRequest) -> Any:
 
 
 __all__ = [
-    "MAX_EXPANDED_NODES",
+    "MAX_EXPANDED_UNITS",
     "get_stage_schema",
     "nests_too_deep",
     "parse_yaml",

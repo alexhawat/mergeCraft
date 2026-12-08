@@ -9,6 +9,7 @@ requests. Handlers run in a worker thread under :data:`COMPUTE_DEADLINE_SECONDS`
 from __future__ import annotations
 
 import difflib
+import functools
 import json
 import tempfile
 from collections.abc import Mapping
@@ -180,8 +181,8 @@ def _check(config_text: str | None) -> Any:
     if skip_error is not None:
         issues.append(_skip_paths_issue(skip_error))
     with hosted_workspace(config_text) as workspace:
-        checked = document_check(workspace, cleaned)
-    issues.extend(_without_skip_only_warning(checked, document=document, current=document))
+        checked = _checked_issues(workspace, cleaned=cleaned, current=document)
+    issues.extend(checked)
     return {"issues": issues, "document": document}
 
 
@@ -206,18 +207,14 @@ def _edit(config_text: str | None, operations_list: Sequence[Mapping[str, Any]])
         cleaned, _skip, skip_error = split_skip_paths(current)
         if skip_error is not None:
             issues.append(_skip_paths_issue(skip_error))
-        checked = document_check(workspace, cleaned)
+        checked = _checked_issues(workspace, cleaned=cleaned, current=current)
         writer_errors = [item for item in checked if item["code"] == "writer"]
         if writer_errors:
             # The writer names the temporary path it refused; the host is told the
             # document's own label, so the answer carries no path of this process.
             message = _without_temporary_paths(str(writer_errors[0]["message"]))
             raise ComputeError(409, "writer-refused", message)
-        warnings = _without_skip_only_warning(
-            [item for item in checked if item["code"] == "comments-removed"],
-            document=document,
-            current=current,
-        )
+        warnings = [item for item in checked if item["code"] == "comments-removed"]
         issues.extend(item for item in checked if item["code"] not in _EDIT_ONLY_CODES)
         save_config_dict(workspace.config_path, dict(current))
         after = workspace.config_path.read_text(encoding="utf-8")
@@ -255,15 +252,10 @@ def _stage_schema(stage_id: str) -> Any:
     return stage_schema(stage_id)
 
 
-_MY_CI_SCHEMA: dict[str, Any] | None = None
-
-
+@functools.cache
 def _my_ci_schema() -> dict[str, Any]:
     """Return the ``my-ci`` stage schema, inlined the way every stage schema is."""
-    global _MY_CI_SCHEMA
-    if _MY_CI_SCHEMA is None:
-        _MY_CI_SCHEMA = inline_schema(MyCiSettings.model_json_schema())
-    return _MY_CI_SCHEMA
+    return inline_schema(MyCiSettings.model_json_schema())
 
 
 def _stage_render(value: Any, stage: str | None) -> Any:
@@ -318,33 +310,27 @@ def _error_message(response: JSONResponse) -> str:
     return str(message) if message else "the configuration could not be read"
 
 
-def _without_skip_only_warning(
-    issues: list[dict[str, Any]],
+def _checked_issues(
+    workspace: Workspace,
     *,
-    document: Mapping[str, Any],
+    cleaned: Mapping[str, Any],
     current: Mapping[str, Any],
 ) -> list[dict[str, Any]]:
-    """Drop the ``review`` comment warning the split key alone would cause.
+    """Return the check issues for the document *current*, with skip handled.
 
-    my-ci's ``review.skipWhenOnly`` is set aside for the settings check and is
-    written back unchanged, so when the ``review`` block itself did not change
-    the writer keeps its comments. Reporting ``comments-removed`` for ``review``
-    then would tell the person a pull request removes a comment it does not.
+    Settings, representative and wiring issues are read from *cleaned* (the
+    document without my-ci's ``review.skipWhenOnly``, which mergeCraft does not
+    know). The writer refusal and the comment warnings are read from *current*:
+    that is the document actually written, so a comment the write keeps is not
+    reported removed and one it drops is.
     """
-    if not _has_skip_key(document) or not _has_skip_key(current):
-        return issues
-    if document.get("review") != current.get("review"):
-        return issues
-    return [
-        item
-        for item in issues
-        if not (item["code"] == "comments-removed" and item["path"] == "review")
-    ]
-
-
-def _has_skip_key(document: Mapping[str, Any]) -> bool:
-    review = document.get("review")
-    return isinstance(review, Mapping) and "skipWhenOnly" in review
+    cleaned_issues = document_check(workspace, cleaned)
+    if current == cleaned:
+        return cleaned_issues
+    current_issues = document_check(workspace, current)
+    writer_issues = [item for item in current_issues if item["code"] in _EDIT_ONLY_CODES]
+    rest = [item for item in cleaned_issues if item["code"] not in _EDIT_ONLY_CODES]
+    return [*writer_issues, *rest]
 
 
 def _document_issue(message: str) -> dict[str, Any]:
