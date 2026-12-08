@@ -95,13 +95,14 @@ def _write_env(name: str, secret: str, env_path: Path, workspace: Workspace) -> 
     (``cli/local_env.py`` documents that); the workspace ``.env`` does not, so a
     link where it belongs is refused like any other pipeline path.
     """
+    target = env_path
     if env_path == workspace.root / ".env":
         try:
-            confined_path(workspace.root, ".env")
+            target = confined_path(workspace.root, ".env")
         except UnsafePath:
             raise WriteFailure(name) from None
     try:
-        written = write_env_value(env_path, name, secret)
+        written = write_env_value(target, name, secret)
     except Exception:
         raise WriteFailure(name) from None
     if not written:

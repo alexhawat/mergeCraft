@@ -206,16 +206,10 @@ def preview(
     issues = check(workspace, document)
     relative = workspace.config_relative_path.as_posix()
     before_config = read_confined_text(workspace.root, relative)
-    after_config = before_config
-    with tempfile.TemporaryDirectory() as tmp:
-        temporary = Path(tmp) / "config.yaml"
-        temporary.write_bytes(before_config.encode("utf-8"))
-        try:
-            save_config_dict(temporary, dict(document))
-        except (ValueError, yaml.YAMLError):
-            after_config = before_config
-        else:
-            after_config = temporary.read_text(encoding="utf-8")
+    try:
+        after_config = _render_config(before_config, document)
+    except (ValueError, yaml.YAMLError):
+        after_config = before_config
     before_workflow = read_confined_text(
         workspace.root, workspace.workflow_relative_path.as_posix()
     )
@@ -267,7 +261,12 @@ def save(
         except WiringFailure as exc:
             raise DocumentHasErrors([issue("error", "workflow-wiring", "", exc.message)]) from None
     workflow_relative = workspace.workflow_relative_path.as_posix()
-    files = {workspace.config_relative_path.as_posix(): _rendered_config(workspace, document)}
+    config_relative = workspace.config_relative_path.as_posix()
+    files = {
+        config_relative: _render_config(
+            read_confined_text(workspace.root, config_relative), document
+        )
+    }
     if after_workflow is not None:
         current_workflow = read_confined_text(workspace.root, workflow_relative)
         if after_workflow != current_workflow:
@@ -279,9 +278,12 @@ def save(
     return file_hashes(workspace)
 
 
-def _rendered_config(workspace: Workspace, document: Mapping[str, Any]) -> str:
-    """Render *document* over a copy of the current file and return the new text."""
-    before = read_confined_text(workspace.root, workspace.config_relative_path.as_posix())
+def _render_config(before: str, document: Mapping[str, Any]) -> str:
+    """Render *document* over *before* and return the new text.
+
+    The render happens on a temporary copy so the comment-preserving writer applies
+    exactly what ``preview`` shows, and the caller decides what a refusal means.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         temporary = Path(tmp) / "config.yaml"
         temporary.write_bytes(before.encode("utf-8"))
@@ -457,17 +459,13 @@ def _writer_issues(workspace: Workspace, document: Mapping[str, Any]) -> list[di
     data = read_confined_bytes(workspace.root, relative)
     if data is None:
         return []
-    with tempfile.TemporaryDirectory() as tmp:
-        temporary = Path(tmp) / "config.yaml"
-        temporary.write_bytes(data)
-        before = temporary.read_text(encoding="utf-8")
-        try:
-            save_config_dict(temporary, dict(document))
-        except yaml.YAMLError as exc:
-            return [issue("error", "document", "", str(exc))]
-        except ValueError as exc:
-            return [issue("error", "writer", "", str(exc))]
-        after = temporary.read_text(encoding="utf-8")
+    before = data.decode("utf-8")
+    try:
+        after = _render_config(before, document)
+    except yaml.YAMLError as exc:
+        return [issue("error", "document", "", str(exc))]
+    except ValueError as exc:
+        return [issue("error", "writer", "", str(exc))]
     return _comment_warnings(before, after, document)
 
 

@@ -10,8 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from mergecraft.cli.init_cmd import config_template, workflow_template
 from mergecraft.config.yaml_unique import safe_load_unique
-from mergecraft.friend.document import NoWorkflowFile, check, preview
-from mergecraft.friend.safe_files import UnsafePath
+from mergecraft.friend.document import DocumentWriteFailed, NoWorkflowFile, check, preview
+from mergecraft.friend.safe_files import PipelineWriteFailed
 from mergecraft.friend.targets import TARGETS, Target, TargetError, TargetOptions, target_named
 from mergecraft.friend.workspaces import GitHubRequestFailed
 
@@ -103,14 +103,12 @@ def save_workspace(request: Request, workspace_id: str, body: SaveTargetRequest)
         return _error(400, "unknown-target", f"unknown save target {body.target!r}")
     try:
         return _run_save(request, workspace, body, target)
-    except UnsafePath as exc:
-        return _error(409, "unsafe-path", str(exc))
+    except (DocumentWriteFailed, PipelineWriteFailed) as exc:
+        return _error(500, "write-failed", str(exc))
     except OSError:
-        return _error(
-            500,
-            "write-failed",
-            "the pipeline files could not be written; both files are unchanged",
-        )
+        # A read or a GitHub call failed for a reason of its own; do not claim the
+        # pipeline files are unchanged when the failure was not a write.
+        return _error(500, "save-failed", "the save could not be completed; reload the page")
 
 
 def _run_save(

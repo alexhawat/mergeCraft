@@ -25,7 +25,7 @@ from mergecraft.friend.document import (
 )
 from mergecraft.friend.library import LibraryError
 from mergecraft.friend.operations import BadOperation, OperationRefused, apply
-from mergecraft.friend.safe_files import UnsafePath, spool_confined_file
+from mergecraft.friend.safe_files import spool_confined_file
 
 if TYPE_CHECKING:
     from mergecraft.friend.state import FriendState
@@ -97,21 +97,16 @@ def get_pipeline(request: Request, workspace_id: str) -> Any:
         document = load_document(workspace)
     except LibraryError as exc:
         return _error(exc.status, exc.code, exc.message)
-    except UnsafePath as exc:
-        return _error(409, "unsafe-path", str(exc))
     except (ValueError, yaml.YAMLError):
         return _error(422, "document", "the configuration could not be read as a mapping")
     state: FriendState = request.app.state.friend
-    try:
-        return {
-            "document": document,
-            "hashes": file_hashes(workspace),
-            "commented": _config_has_comments(workspace),
-            "view": view(workspace, document, state=state),
-            "issues": check(workspace, document),
-        }
-    except UnsafePath as exc:
-        return _error(409, "unsafe-path", str(exc))
+    return {
+        "document": document,
+        "hashes": file_hashes(workspace),
+        "commented": _config_has_comments(workspace),
+        "view": view(workspace, document, state=state),
+        "issues": check(workspace, document),
+    }
 
 
 def _config_has_comments(workspace: Workspace) -> bool:
@@ -143,8 +138,6 @@ def preview_pipeline(request: Request, workspace_id: str, body: PreviewRequest) 
         return preview(workspace, body.document, wire_workflow=body.wire_workflow)
     except NoWorkflowFile:
         return _error(409, "no-workflow", "this workspace has no workflow file")
-    except UnsafePath as exc:
-        return _error(409, "unsafe-path", str(exc))
 
 
 @router.post("/workspaces/{workspace_id}/pipeline/edit")
@@ -189,8 +182,6 @@ def save_pipeline(request: Request, workspace_id: str, body: SaveRequest) -> Any
         return _error(409, "stale", "a file changed since the page was opened")
     except NoWorkflowFile:
         return _error(409, "no-workflow", "this workspace has no workflow file")
-    except UnsafePath as exc:
-        return _error(409, "unsafe-path", str(exc))
     except DocumentWriteFailed as exc:
         return _error(500, "write-failed", str(exc))
     except DocumentHasErrors as exc:

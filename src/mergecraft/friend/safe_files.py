@@ -5,7 +5,11 @@ inside a workspace. Both paths are user-controlled: a repository can carry a
 symbolic link where either file belongs, and following it would read or write
 somewhere the operator never opened.
 
-Every read and every write of those two files goes through this module:
+Every read and every write of those two files on the editor's pipeline routes
+(``GET /pipeline``, ``POST /pipeline/check``, ``POST /pipeline/edit``,
+``POST /pipeline/preview``, ``PUT /pipeline``) and every save target goes through
+this module. The catalog and starter-template helpers read the document through
+the repository's own loader for derived data only; they are not on these paths.
 
 * :func:`confined_path` walks each component below the resolved workspace root
   with :func:`os.lstat` and refuses a symlink, a non-directory where a directory
@@ -32,11 +36,10 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from mergecraft.utils.path_confinement import resolve_confined_path
+
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
-
-#: The suffix of the sibling temporary a write uses before the rename.
-_TEMPORARY_SUFFIX = ".friend.tmp"
 
 
 class UnsafePath(Exception):
@@ -46,50 +49,48 @@ class UnsafePath(Exception):
         super().__init__(
             f"{relative} is a symbolic link or leaves the workspace; nothing was written"
         )
-        self.relative = relative
 
 
 class PipelineWriteFailed(OSError):
-    """Raised when the two pipeline files could not both be written."""
+    """Raised when the two pipeline files could not both be written.
 
-    def __init__(self) -> None:
-        super().__init__("the pipeline files could not be written; both files are unchanged")
+    ``restored`` is false when putting an already replaced file back failed as
+    well, so the message stops claiming the workspace is unchanged.
+    """
+
+    def __init__(self, *, restored: bool = True) -> None:
+        super().__init__(
+            "the pipeline files could not be written; both files are unchanged"
+            if restored
+            else "the pipeline files could not be written and the earlier file could not be "
+            "restored; inspect both files before retrying"
+        )
+        self.restored = restored
 
 
 def confined_path(root: Path, relative: str) -> Path:
-    """Return ``root/relative`` after refusing any link on the way to it.
+    """Return the path of *relative* under *root*, refusing any link on the way.
 
-    Missing components are allowed: a save creates them one level at a time with
-    :func:`os.mkdir`. An existing component must be a real directory (or, for the
-    leaf, a regular file), and the final path must still resolve inside *root*.
+    The rule is the repository's own: :func:`resolve_confined_path` with
+    ``allow_internal_symlinks=False`` refuses a link at every component, absolute
+    paths, traversal and an escape from the root. A missing component is allowed
+    (a save creates it one level at a time), and an existing leaf must be a
+    regular file.
     """
-    base = root.resolve()
-    candidate = Path(relative)
-    if candidate.is_absolute() or ".." in candidate.parts or not candidate.parts:
-        raise UnsafePath(relative)
-    parts = candidate.parts
-    current = base
-    missing = False
-    for index, part in enumerate(parts):
-        current = current / part
-        if missing:
-            continue
-        try:
-            info = os.lstat(current)
-        except FileNotFoundError:
-            missing = True
-            continue
-        except OSError:
-            raise UnsafePath(relative) from None
-        if stat.S_ISLNK(info.st_mode):
-            raise UnsafePath(relative)
-        if index == len(parts) - 1:
-            if not stat.S_ISREG(info.st_mode):
-                raise UnsafePath(relative)
-        elif not stat.S_ISDIR(info.st_mode):
-            raise UnsafePath(relative)
-    path = base / candidate
-    if not path.resolve().is_relative_to(base):
+    try:
+        resolved = resolve_confined_path(
+            root, relative, allow_internal_symlinks=False, require_file=False
+        )
+    except ValueError:
+        raise UnsafePath(relative) from None
+    path = Path(resolved)
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return path
+    except OSError:
+        raise UnsafePath(relative) from None
+    if not stat.S_ISREG(info.st_mode):
         raise UnsafePath(relative)
     return path
 
@@ -152,14 +153,14 @@ def write_pipeline_files(root: Path, files: Mapping[str, str | None]) -> None:
         for relative, path, _text in targets:
             _create_parents(base, path, relative, created)
         for _relative, path, _text in targets:
-            backups[path] = path.read_bytes() if path.is_file() else None
+            backups[path] = _read_leaf(path)
         for _relative, path, text in targets:
             if text is None:
                 continue
             backup = backups[path]
             if backup is not None and backup == text.encode("utf-8"):
                 continue
-            pending.append((_write_temporary(path, text), path))
+            pending.append((_write_temporary(path, text.encode("utf-8")), path))
         for temporary, path in pending:
             os.replace(temporary, path)
             replaced.append((path, backups[path]))
@@ -196,14 +197,33 @@ def _create_parents(base: Path, path: Path, relative: str, created: list[Path]) 
             raise UnsafePath(relative)
 
 
-def _write_temporary(path: Path, text: str) -> Path:
-    """Write *text* beside *path* in a fresh temporary file and flush it to disk."""
-    temporary = path.with_name(f".{path.name}{_TEMPORARY_SUFFIX}")
-    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
-    descriptor = os.open(temporary, flags, 0o666)
+def _read_leaf(path: Path) -> bytes | None:
+    """Return the leaf's bytes without following a link, or ``None`` when absent."""
     try:
+        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except FileNotFoundError:
+        return None
+    with os.fdopen(descriptor, "rb") as handle:
+        return handle.read()
+
+
+def _write_temporary(path: Path, data: bytes) -> Path:
+    """Write *data* beside *path* in a fresh temporary file and flush it to disk.
+
+    ``mkstemp`` gives every attempt its own name and refuses an existing one, so a
+    temporary left behind by a killed save (or committed in the repository) cannot
+    wedge the next save. The target's mode is kept when it already exists.
+    """
+    try:
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+    except OSError:
+        mode = 0o644
+    descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    temporary = Path(name)
+    try:
+        os.chmod(temporary, mode)
         with os.fdopen(descriptor, "wb") as handle:
-            handle.write(text.encode("utf-8"))
+            handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
     except OSError:
@@ -216,26 +236,33 @@ def _roll_back(
     pending: list[tuple[Path, Path]],
     replaced: list[tuple[Path, bytes | None]],
     created: list[Path],
-) -> None:
-    """Undo a failed write: temporaries, then replaced files, then created directories."""
+) -> bool:
+    """Undo a failed write; return whether every replaced file came back.
+
+    A restore renames a fresh temporary over the leaf, so it never writes through a
+    link that appeared between the two renames. The temporaries, then the replaced
+    files in reverse order, then the directories this call created are undone.
+    """
     for temporary, _path in pending:
         try:
             temporary.unlink(missing_ok=True)
         except OSError:
             continue
+    restored = True
     for path, backup in reversed(replaced):
         try:
             if backup is None:
                 path.unlink(missing_ok=True)
             else:
-                path.write_bytes(backup)
-        except OSError:
-            continue
+                os.replace(_write_temporary(path, backup), path)
+        except (OSError, UnsafePath):
+            restored = False
     for directory in reversed(created):
         try:
             directory.rmdir()
         except OSError:
             continue
+    return restored
 
 
 __all__ = [

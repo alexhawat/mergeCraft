@@ -218,19 +218,15 @@ def _secret_names(provider: str, entry: Any) -> tuple[str, ...]:
 
 
 def _wired_providers(workspace: Workspace) -> frozenset[str]:
-    overlay = workspace.overlay.get("workflow_text")
-    if overlay is not None:
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / "mergecraft.yml"
-            path.write_text(overlay, encoding="utf-8")
-            return _manifest(path)
-    text = read_confined_text(workspace.root, workspace.workflow_relative_path.as_posix())
-    if text:
-        with tempfile.TemporaryDirectory() as tmp:
-            manifest = Path(tmp) / "mergecraft.yml"
-            manifest.write_text(text, encoding="utf-8")
-            return _manifest(manifest)
-    return frozenset()
+    text = workspace.overlay.get("workflow_text")
+    if text is None:
+        text = read_confined_text(workspace.root, workspace.workflow_relative_path.as_posix())
+    if not text:
+        return frozenset()
+    with tempfile.TemporaryDirectory() as tmp:
+        manifest = Path(tmp) / "mergecraft.yml"
+        manifest.write_text(text, encoding="utf-8")
+        return _manifest(manifest)
 
 
 def _manifest(path: Path) -> frozenset[str]:

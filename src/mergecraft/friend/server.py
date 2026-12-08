@@ -7,11 +7,13 @@ from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from mergecraft.friend.api import ROUTERS
 from mergecraft.friend.guard import FriendGuard
+from mergecraft.friend.safe_files import UnsafePath
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -19,6 +21,11 @@ if TYPE_CHECKING:
     from mergecraft.friend.state import FriendState
 
 _STATIC_PACKAGE = "mergecraft.friend"
+
+
+def unsafe_path_response(_request: Request, exc: Exception) -> JSONResponse:
+    """Answer every route with the same refusal for a linked pipeline path."""
+    return JSONResponse({"error": {"code": "unsafe-path", "message": str(exc)}}, status_code=409)
 
 
 def static_directory() -> Path:
@@ -44,6 +51,8 @@ def create_friend_app(state: FriendState) -> FastAPI:
     )
     app.state.friend = state
     app.state.features = [name for name, _router in ROUTERS]
+    app.add_exception_handler(UnsafePath, unsafe_path_response)
+
     for _name, router in ROUTERS:
         app.include_router(router, prefix="/api")
     app.mount("/", StaticFiles(directory=str(static_directory()), html=True), name="static")
@@ -51,4 +60,4 @@ def create_friend_app(state: FriendState) -> FastAPI:
     return app
 
 
-__all__ = ["create_friend_app", "static_directory"]
+__all__ = ["create_friend_app", "static_directory", "unsafe_path_response"]

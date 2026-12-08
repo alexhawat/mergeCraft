@@ -437,7 +437,7 @@ def save_clone(
         None,
     )
     workflow_text: str | None = None
-    if workflow is not None and workflow.get("before") != workflow.get("after"):
+    if workflow is not None and _changed([workflow]):
         workflow_text = str(workflow.get("after") or "")
     try:
         save(clone, document, hashes, workflow_text=workflow_text)
@@ -452,7 +452,7 @@ def save_clone(
     if workspace.kind != "local":
         try:
             _write_workspace_files(workspace, files)
-        except PipelineWriteFailed as exc:
+        except (PipelineWriteFailed, UnsafePath) as exc:
             raise TargetError(500, "write-failed", CACHE_FAILED_AFTER_CLONE) from exc
     workspace.overlay.clear()
     return SaveOutcome(
@@ -523,7 +523,7 @@ def _refresh_remote(workspace: Workspace, state: FriendState, files: list[dict[s
     """Make the workspace match the saved document and re-read the SHAs."""
     try:
         _write_workspace_files(workspace, files)
-    except PipelineWriteFailed as exc:
+    except (PipelineWriteFailed, UnsafePath) as exc:
         raise TargetError(500, "write-failed", CACHE_FAILED_AFTER_GITHUB) from exc
     workspace.overlay.clear()
     if workspace.repo is None or workspace.default_branch is None:
