@@ -359,6 +359,7 @@ def write(files: Mapping[str, bytes], root: Path = CONTRACT_DIR) -> None:
 def build_client() -> Any:
     """Build a ``TestClient`` over the hosted app for the recorded cases."""
     from fastapi.testclient import TestClient
+
     from mergecraft.friend.hosted.server import HostedSettings, create_hosted_app
 
     directory = Path(tempfile.mkdtemp(prefix="hosted-contract-"))
