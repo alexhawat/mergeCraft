@@ -411,11 +411,11 @@ Reference: [`docs/ANALYZERS.md`](ANALYZERS.md) (generated from manifests; CI-enf
 Contributor path: [`docs/CONTRIBUTING-ANALYZERS.md`](CONTRIBUTING-ANALYZERS.md).
 Offline inspection: `mergecraft analyzers list|detect|run|explain|export --sarif|lock`.
 
-**Execution preference:** `repo-native` → existing CI result → managed pinned binary → container → **skip with a named reason**. Skipped is skipped — never a finding, never a failed pre-merge row.
+**Execution preference:** `repo-native` → existing CI result → managed pinned binary → container → **skip with a named reason**. A `managed` analyzer runs only when its manifest pins a download for the platform; container analyzers are not run by the Action or the CLI, so a `container` row is always skipped; a skipped analyzer is skipped — never a finding, never a failed pre-merge row. The provisioning state of each analyzer is on the generated [catalogue page](ANALYZERS.md).
 
 **Trust tiers:** `trusted` (same-repo PR, `workflow_dispatch`, offline `diff-review`) vs `untrusted` (fork PR / `pull_request_target` — no secrets, network deny-by-default, no PR-authored command construction; trusted-only manifests skip with reasons). Offline `diff-review` runs analyzers at trusted tier without shell.
 
-**`shell: disabled` (#35):** hardening the workflow no longer costs you the catalog. Repo-declared gates stay withheld — they run command strings the PR author controls — but mergeCraft's own **`managed` / `container` analyzers still run**, because their argv comes verbatim from a manifest mergeCraft ships and a repo-provided binary may not stand in for the pinned one. `repo-native` manifests are withheld, each with a named reason, since they exist to run the repo's own tool against the repo's own config. What a consumer sees on a `pull_request_target` + `shell: disabled` run: analyzer rows for the managed tools that matched the diff, `unavailable` rows naming why each other manifest was withheld, and the `staticChecks` gates reported as `declared-but-cannot-run`. The full runtime × shell × trust matrix is generated into [`docs/ANALYZERS.md`](ANALYZERS.md).
+**`shell: disabled` (#35):** hardening the workflow no longer costs you the catalog. Repo-declared gates stay withheld — they run command strings the PR author controls — but mergeCraft's own **`managed` analyzers still run when their manifest pins a download for the platform**; a managed analyzer without pinned provenance is reported `unavailable` for that reason. Container analyzers are not run by the Action or the CLI, so Presidio's `container` row is always skipped. `repo-native` manifests are withheld, each with a named reason, since they exist to run the repo's own tool against the repo's own config. What a consumer sees on a `pull_request_target` + `shell: disabled` run: analyzer rows for the managed tools that matched the diff, `unavailable` rows naming why each other manifest was withheld, and the `staticChecks` gates reported as `declared-but-cannot-run`. The full runtime × shell × trust matrix and each analyzer's provisioning state are generated into [`docs/ANALYZERS.md`](ANALYZERS.md).
 
 **Scoping:** analyzers run on **head** by default; findings outside the diff hunks are dropped unless the path is an explicit exception (new file, dependency manifest, lockfile, workflow, migration). `introduced_by_pr: unknown` when no base run happened — never implied `true`. Every drop is recorded against the hit with the stage and a reason (see **Disposition ledger** below).
 
@@ -602,12 +602,15 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
 - **Withdrawn findings** — a **`drop` verdict** from the verifier writes the verifier's *reason* in
   `.mergecraft/learnings.md` under `## Withdrawn review findings (known non-issues)`, keyed by the
   finding's own fingerprint. That is the path production runs: a finding refuted *before
-  publishing* is refuted permanently, and the same claim is skipped before verification on every
-  later run. Later reviews read that section first and treat it as binding, so a false positive is
-  argued once instead of on every PR.
+  publishing* is recorded there, and the same claim is skipped before verification when a review
+  reads the file. Later reviews read that section first and treat it as binding, so a false
+  positive is argued once instead of on every PR. In the Action the file is written in the job's
+  checkout and is lost when the job ends; the learning takes effect in a later run only when a
+  maintainer commits `.mergecraft/learnings.md`. The CLI writes the same file in the local
+  checkout.
 - **Finding fingerprints** — each inline comment is stamped server-side with a content hash of its path and body (`<!-- mergecraft-finding:v1:… -->`). Whitespace and case are normalized, so a re-raised finding is recognizable across runs even when reworded.
 - **Open-PR finding ledger** — mergeCraft's formal reviews carry `<!-- mergecraft-ledger:v2:<fingerprint>:<state>:<metadata> -->` markers (metadata is URL-encoded JSON: `round_index`, `recorded_at`, `source`, `reason`) for every finding this pull request's reviews considered, including published inline findings (`open`), deferred overflow, verifier drops (`withdrawn`), and over-budget verifications (`unpublished`). A legacy sticky progress comment is read only for migration. Persistence is GitHub-only; inspect with `mergecraft findings ledger --pr N`. The ledger never files GitHub issues — post-merge carryover owns issue filing, and it skips ledger fingerprints only while the pull request is still open ([findings carryover](findings-carryover.md#open-pr-finding-ledger)).
-- **Repo learnings** — test commands, conventions, gotchas, and architecture notes persist in the same file and are loaded into every run.
+- **Repo learnings** — test commands, conventions, gotchas, and architecture notes are written to the same file and read from the checkout at the start of a run. They have the same lifetime as the section above: in the Action the copy is workspace-local and a maintainer must commit `.mergecraft/learnings.md` for a later run to see it; the CLI writes it in the local checkout.
 
 ## 8. Output shape
 

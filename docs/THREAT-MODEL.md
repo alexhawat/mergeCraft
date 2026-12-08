@@ -24,7 +24,7 @@ product is not a control.
 
 | Control | Enforced by | Test |
 |---------|-------------|------|
-| SSRF guard on external retrieval (loopback, link-local, metadata, `file:`, odd IP forms; unresolvable names fail closed) | `mergecraft.security.egress:guard_external_url`, `mergecraft.security.egress:inspect_external_url` | `tests/security/test_cd_egress.py::test_ssrf_protections_block_link_local_and_metadata_urls` |
+| SSRF guard on external retrieval (loopback, IPv6 loopback, link-local / cloud metadata, private, reserved and multicast ranges, `file:`, odd IP forms; unresolvable names fail closed) | `mergecraft.security.egress:guard_external_url`, `mergecraft.security.egress:inspect_external_url` | `tests/security/test_cd_egress.py::test_ssrf_protections_block_link_local_and_metadata_urls` |
 | Analyzer downloads connect only to the addresses the SSRF check validated | `mergecraft.security.egress:pinned_http_transport` (used by `analyzers/provision.py`) | `tests/security/test_egress_pinned_failover.py::test_first_address_unreachable_falls_over_to_the_second` |
 | Analyzer network isolation: an untrusted-tier analyzer that declares a network allowlist runs only when a filtered-egress backend can be set up; otherwise it does not run (a named skip, or an `unavailable` row) | `mergecraft.analyzers.sandbox:analyzer_egress_skip_reason`, `mergecraft.analyzers.sandbox:build_analyzer_sandbox_argv_for_run` | `tests/analyzers/test_analyzer_egress_policy.py` |
 | Untrusted-tier analyzers run only inside a pid/net/mount namespace with the source read-only and capabilities dropped; on a root orchestrator the userspace egress bridge is refused, so allowlisted network analyzers (`osv-scanner`, `trivy`) do not run on untrusted PRs in the root Action container | `mergecraft.analyzers.sandbox:build_analyzer_sandbox_argv_for_run` | `tests/analyzers/test_sandbox.py::test_root_orchestrator_refuses_the_userspace_egress_bridge` |
@@ -116,12 +116,14 @@ with an allowed host are also reachable. See
 ## SSRF on external retrieval
 
 `guard_external_url` refuses loopback, IPv6 localhost, link-local / cloud
-metadata (`169.254.169.254`), and `file:` URLs before any fetch. It is called by
+metadata (`169.254.169.254`), private, reserved and multicast addresses, and
+`file:` URLs before any fetch. It is called by
 `utils/source_resolve.py` and `mcp/upload.py`. `analyzers/provision.py` and
 `security/broker.py` use `inspect_external_url` and `pinned_http_transport` to
 validate destinations and pin connections to the validated addresses. The
 broker's `_upstream_client` explicitly permits loopback upstreams for test
-fixtures; those connections bypass the SSRF guard. Tests live in
+fixtures; those connections bypass the SSRF guard (listed under
+[Known gaps](#known-gaps)). Tests live in
 `tests/security/test_cd_egress.py` (`test_ssrf_protections_block_link_local_and_metadata_urls`).
 
 ## Vulnerability scanning
@@ -153,7 +155,7 @@ credential material or operated outside the checkout:
 
 | Control | What it blocks | Test surface |
 |---------|----------------|--------------|
-| `--no-index` | Diffs outside any repository — positional confinement cannot apply | `tests/security/` + `tests/mcp/test_reviewer_resilience_git_containment.py` |
+| `--no-index` | Diffs outside any repository — positional confinement cannot apply | `tests/security/` + `tests/mcp/test_reviewer_resilience_containment.py` |
 | Positional path confinement | Operands resolving outside workspace roots | Same |
 | Credential deny-list | `.git/config`, `.git/credentials`, askpass tree — regardless of confinement | Same |
 | `config` write flags | Any mutating `git config` on the reviewer surface | `tests/mcp/test_reviewer_resilience_ergonomics.py` |
@@ -162,6 +164,29 @@ credential material or operated outside the checkout:
 
 Ergonomics (W3) added `show-ref`, `for-each-ref`, `ls-remote`, and read-only
 `config` lookups so agents do not reach for `--no-index` on `.git/config`.
+
+An option value glued to its option (`--opt=value`) is not yet checked by this
+surface; see [Known gaps](#known-gaps).
+
+## Known gaps
+
+These are not controls. They are the holes the controls above leave open,
+recorded so the enforced set is not mistaken for a complete boundary.
+
+| Gap | Impact | Probe address |
+|---|---|---|
+| Shared address space `100.64.0.0/10` is not refused | A service reachable only at a carrier-grade NAT address can be fetched | `100.64.0.1`, `100.127.255.254` |
+
+- **The broker's loopback exception.** `security/broker.py`'s `_upstream_client`
+  permits loopback upstreams for test fixtures; those connections bypass the
+  SSRF guard.
+- **Glued option values in the reviewer `git` tool.** A value written as
+  `--opt=value` is not examined the way the same value is when it is a separate
+  argument, so the confinement and credential deny-list rows above do not cover
+  it until the reviewer surface checks both spellings.
+
+NAT64-mapped loopback (`64:ff9b::7f00:1`) and IPv4-mapped loopback
+(`::ffff:127.0.0.1`) are refused by the same address check; neither is a gap.
 
 ## Operator trust knob (plan 13 W9)
 
