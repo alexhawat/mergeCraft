@@ -56,6 +56,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- CI now runs each suite once per change. A pull request measures the coverage delta once, in
+  the required coverage gate. A push to `main` reuses that commit's CI result for its image build
+  instead of running the suite and the Action end-to-end again. The platform matrix runs on a
+  push only when platform files change, and stays nightly.
+
+- A pull request's dependency audit runs only when it changes a dependency input; the daily
+  security sweep now covers `npm audit` too and files what it finds in the same tracking issue.
+
+- Mutation testing maps the outcome and publication modules, blocks a pull request that changes
+  the approval gate through the required static check, and lowers the advisory escape threshold
+  to 30%.
+
+- The CI documentation states what gates a merge to `main`, and that the repository's admin role
+  bypasses the approving-review rule.
+
 - Pull requests into the `dep_test` staging branch, and pushes to it, now run the same CI,
   integration, CodeQL and CI-matrix checks as `main`, so pushes to `dep_test` also publish the
   coverage baseline its pull requests compare against. The mergeCraft review workflow still
