@@ -6,7 +6,6 @@ the reconciliation wave).
 
 from __future__ import annotations
 
-import json
 import re
 from typing import Any
 
@@ -45,28 +44,6 @@ def test_every_case_has_a_request_and_an_answer_file() -> None:
         if not (CONTRACT_DIR / "compute" / f"{case.name}.{kind}.json").is_file()
     ]
     assert missing == []
-
-
-def test_every_my_ci_document_validates_against_the_models() -> None:
-    from mergecraft.friend.hosted.models import (
-        Effective,
-        MyCiPipeline,
-        MyCiSettings,
-    )
-
-    settings = json.loads((CONTRACT_DIR / "my-ci" / "settings.json").read_text())
-    MyCiSettings.model_validate(settings["settings"])
-
-    pipeline = json.loads((CONTRACT_DIR / "my-ci" / "pipeline.json").read_text())
-    MyCiPipeline.model_validate(pipeline["pipeline"])
-
-    effective = json.loads((CONTRACT_DIR / "my-ci" / "effective.json").read_text())
-    Effective.model_validate(effective["effective"])
-
-    loaded = json.loads((CONTRACT_DIR / "my-ci" / "load.json").read_text())["load"]
-    MyCiSettings.model_validate(loaded["settings"])
-    MyCiPipeline.model_validate(loaded["pipeline"])
-    assert isinstance(loaded["baseText"], str)
 
 
 def test_no_recorded_file_holds_a_credential_shaped_value() -> None:

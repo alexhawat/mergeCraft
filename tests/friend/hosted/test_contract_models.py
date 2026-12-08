@@ -5,6 +5,7 @@ Marked RED for the wave that adds ``friend/hosted/models.py``.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -12,11 +13,10 @@ from pydantic import BaseModel, RootModel, ValidationError
 
 from tests.friend.hosted.contract_cases import (
     BASE_REVISION,
+    CONTRACT_DIR,
     EFFECTIVE_TWO_REVIEWERS,
     SETTINGS,
 )
-
-pytestmark = pytest.mark.xfail(reason="green after W3", strict=True)
 
 SLOT = {"label": "Primary", "model": "openai/gpt-5", "credential": "OPENAI_API_KEY"}
 
@@ -232,3 +232,25 @@ def test_unknown_route_body_key_is_bad_request_without_echoing_the_value(
     assert payload["error"]["code"] == "bad-request"
     assert "hunter2-value" not in response.text
     assert "bogus" in response.text
+
+
+def test_every_my_ci_document_validates_against_the_models() -> None:
+    from mergecraft.friend.hosted.models import (
+        Effective,
+        MyCiPipeline,
+        MyCiSettings,
+    )
+
+    settings = json.loads((CONTRACT_DIR / "my-ci" / "settings.json").read_text())
+    MyCiSettings.model_validate(settings["settings"])
+
+    pipeline = json.loads((CONTRACT_DIR / "my-ci" / "pipeline.json").read_text())
+    MyCiPipeline.model_validate(pipeline["pipeline"])
+
+    effective = json.loads((CONTRACT_DIR / "my-ci" / "effective.json").read_text())
+    Effective.model_validate(effective["effective"])
+
+    loaded = json.loads((CONTRACT_DIR / "my-ci" / "load.json").read_text())["load"]
+    MyCiSettings.model_validate(loaded["settings"])
+    MyCiPipeline.model_validate(loaded["pipeline"])
+    assert isinstance(loaded["baseText"], str)

@@ -9,8 +9,6 @@ from typing import Any
 
 import pytest
 
-pytestmark = pytest.mark.xfail(reason="green after W3", strict=True)
-
 SLOT = {"label": "Primary", "model": "openai/gpt-5", "credential": "OPENAI_API_KEY"}
 
 ORIGINS: dict[str, Any] = {

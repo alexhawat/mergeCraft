@@ -12,8 +12,6 @@ import pytest
 
 from tests.friend.hosted.contract_cases import CONFIG_TEXT, SKIP_PATHS_TEXT
 
-pytestmark = pytest.mark.xfail(reason="green after W3", strict=True)
-
 COMMENTED_TEXT = """\
 # pipeline kept in the repository
 trust:

@@ -92,6 +92,27 @@ def _listeners(pid: int, baseline: set[str]) -> list[str]:
     raise AssertionError("this platform offers no way to list a process's TCP listeners")
 
 
+def _await_meta(client: Any, timeout: float = 10.0) -> Any:
+    """Return the first ``meta`` answer, retrying until the socket serves."""
+    import asyncio
+
+    import httpx
+
+    from tests.friend import support_child
+
+    seen: dict[str, Any] = {}
+
+    def ready() -> bool:
+        try:
+            seen["response"] = client.get("/api/hosted/meta")
+        except httpx.ConnectError:
+            return False
+        return True
+
+    assert asyncio.run(support_child.wait_until(ready, timeout)), "socket never served"
+    return seen["response"]
+
+
 def _wait_for(path: Path, timeout: float = 10.0) -> None:
     import asyncio
 
@@ -149,7 +170,9 @@ def test_hosted_process_serves_the_socket_and_stops_cleanly(socket_dir: Path) ->
 
         transport = httpx.HTTPTransport(uds=str(socket_path))
         with httpx.Client(transport=transport, base_url="http://editor", timeout=5) as client:
-            anonymous = client.get("/api/hosted/meta")
+            # The token file appears before uvicorn has rebound the socket, so
+            # wait for the first answer instead of assuming the socket is live.
+            anonymous = _await_meta(client)
             assert anonymous.status_code == 401
             authorised = client.get(
                 "/api/hosted/meta", headers={"Authorization": f"Bearer {token}"}

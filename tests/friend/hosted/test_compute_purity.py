@@ -17,8 +17,6 @@ import pytest
 
 from tests.friend.hosted.contract_cases import CASES, TOKEN
 
-pytestmark = pytest.mark.xfail(reason="green after W4", strict=True)
-
 
 class _Recorder:
     """Record every patched call with the first product frame that reached it."""
@@ -97,6 +95,7 @@ def _send(client: Any, case: Any) -> Any:
     return client.post(case.path, json=case.body, headers=headers)
 
 
+@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_every_compute_case_leaves_no_file_and_starts_nothing(
     hosted_client: Any, hosted_auth: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -112,6 +111,7 @@ def test_every_compute_case_leaves_no_file_and_starts_nothing(
     assert _files_under(watched) == before
 
 
+@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_two_identical_requests_in_either_order_give_identical_bytes(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -152,6 +152,7 @@ def test_the_real_deadline_answers_the_same_request(
     assert response.status_code == 200
 
 
+@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_the_my_ci_settings_are_read_without_the_environment(
     hosted_client: Any, hosted_auth: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

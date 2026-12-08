@@ -12,8 +12,6 @@ from typing import Any
 import pytest
 import yaml
 
-pytestmark = pytest.mark.xfail(reason="green after W3", strict=True)
-
 EDIT_TEXT = """\
 providers:
   - label: openai
