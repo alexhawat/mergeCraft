@@ -16,6 +16,10 @@ import pytest
 from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
 from mergecraft.mcp.git import git_tool
 from mergecraft.mcp.git_guards import (
+    _BRANCH_READONLY_FLAGS,
+    _CONFIG_READONLY_FLAGS,
+    _GREP_LONG_OPTIONS,
+    _OUTPUT_FLAG_SPELLINGS,
     _READONLY_SUBCOMMANDS,
     _REFUSED_LONG_OPTIONS,
     _SUBCOMMAND_SHORT_FLAGS,
@@ -84,6 +88,40 @@ def test_every_guard_declared_short_letter_is_in_the_option_table(verb: str) -> 
     assert verb in specs, f"no spec for {verb}"
     missing = set(_SUBCOMMAND_SHORT_FLAGS[verb]) - set(specs[verb].shorts)
     assert missing == set(), f"{verb} declares shorts the table does not know: {sorted(missing)}"
+
+
+@pytest.mark.parametrize("option", sorted(_BRANCH_READONLY_FLAGS))
+def test_every_blessed_branch_flag_is_in_the_table(option: str) -> None:
+    """``_reject_branch_writes`` allows these; the parse must not refuse them."""
+    specs = _verb_specs()
+
+    shorts = specs["branch"].shorts
+    parsed = option in specs["branch"].longs or (
+        option.startswith("-") and all(letter in shorts for letter in option[1:])
+    )
+    assert parsed, f"branch allows {option} but the table does not know it"
+
+
+@pytest.mark.parametrize("option", sorted(_CONFIG_READONLY_FLAGS))
+def test_every_blessed_config_flag_is_in_the_table(option: str) -> None:
+    specs = _verb_specs()
+
+    assert option in specs["config"].longs
+
+
+@pytest.mark.parametrize("option", sorted(_OUTPUT_FLAG_SPELLINGS))
+@pytest.mark.parametrize("verb", ["diff", "log", "show"])
+def test_every_output_flag_spelling_is_refused_in_the_table(verb: str, option: str) -> None:
+    specs = _verb_specs()
+
+    assert specs[verb].longs[option].value_class == "refused"
+
+
+@pytest.mark.parametrize("option", sorted(_GREP_LONG_OPTIONS))
+def test_every_grep_long_option_is_in_the_table(option: str) -> None:
+    specs = _verb_specs()
+
+    assert option in specs["grep"].longs
 
 
 @pytest.mark.parametrize(

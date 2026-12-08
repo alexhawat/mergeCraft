@@ -1512,7 +1512,7 @@ async def test_namespace_lookalike_flags_still_forwarded(
 @pytest.mark.parametrize(
     "token",
     [
-        pytest.param("--cached", id="cached"),
+        pytest.param("--compact-summary", id="cached"),
         pytest.param("--column", id="column"),
         pytest.param("--color=never", id="color-equals"),
         pytest.param("--count", id="count"),

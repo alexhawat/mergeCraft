@@ -40,6 +40,7 @@ def checkout(tmp_path: Path) -> Path:
         "first line\nMC tracked line\nsecond commit\n", encoding="utf-8"
     )
     _git(repo, "commit", "-qam", "second")
+    _git(repo, "tag", "v1")
     bare = tmp_path / "origin.git"
     subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True, capture_output=True)
     _git(repo, "remote", "add", "origin", str(bare))
@@ -76,6 +77,17 @@ DOCUMENTED_INVOCATIONS: list[tuple[str, list[str], str]] = [
     ("diff", ["origin/main...HEAD"], "three-dot"),
     ("diff", ["--stat", "HEAD~1..HEAD"], "stat"),
     ("diff", ["-m"], "merge-diff-short-form"),
+    ("diff", ["--cached"], "staged"),
+    ("diff", ["--staged"], "staged-alias"),
+    ("diff", ["-R", "HEAD~1"], "reverse"),
+    ("log", ["-R", "--oneline"], "log-reverse"),
+    ("diff", ["--ignore-all-space"], "ignore-all-space"),
+    ("diff", ["--break-rewrites=50%"], "break-rewrites-value"),
+    ("rev-list", ["--objects", "--all"], "rev-list-objects"),
+    ("rev-parse", ["-q", "--verify", "HEAD"], "rev-parse-quiet"),
+    ("branch", ["--ignore-case", "--list"], "branch-ignore-case"),
+    ("describe", ["--exact-match", "--tags"], "describe-exact-match"),
+    ("for-each-ref", ["--ignore-case", "--sort=refname"], "for-each-ref-ignore-case"),
     ("log", ["--oneline", "-n", "5"], "oneline"),
     ("log", ["-1", "--format=%H"], "format"),
     ("log", ["-p", "-1", "--", "README.md"], "patch-path"),

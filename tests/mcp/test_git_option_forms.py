@@ -110,10 +110,8 @@ _PATH_REQUIRED_SPELLINGS: list[tuple[str, str, bool, str]] = [
     # rev-parse path-valued options
     ("rev-parse", "--git-path=", True, "rev-parse-git-path-equals"),
     ("rev-parse", "--git-path", False, "rev-parse-git-path-separate"),
-    ("rev-parse", "--git-p=", True, "rev-parse-git-path-abbreviated-equals"),
     ("rev-parse", "--resolve-git-dir=", True, "rev-parse-resolve-git-dir-equals"),
     ("rev-parse", "--resolve-git-dir", False, "rev-parse-resolve-git-dir-separate"),
-    ("rev-parse", "--resolve-g=", True, "rev-parse-resolve-git-dir-abbreviated-equals"),
     ("rev-parse", "--prefix=", True, "rev-parse-prefix-equals"),
     ("rev-parse", "--prefix", False, "rev-parse-prefix-separate"),
 ]
@@ -272,6 +270,15 @@ def test_unknown_option_is_refused(verb: str, args: list[str], tmp_path: Path) -
         _validate(verb, args, tmp_path)
 
 
+def test_rev_parse_does_not_resolve_long_option_prefixes(tmp_path: Path) -> None:
+    """git rev-parse echoes an unknown option instead of abbreviating it, so it is refused."""
+    _checkout(tmp_path)
+
+    for args in (["--git-p=/tmp/x"], ["--resolve-g=/tmp/x"]):
+        with pytest.raises(ToolRefusedError, match="not available through this tool"):
+            _validate("rev-parse", args, tmp_path)
+
+
 @pytest.mark.parametrize(
     ("verb", "args"),
     [
@@ -298,6 +305,27 @@ def test_missing_required_value_is_refused(verb: str, args: list[str], tmp_path:
     _checkout(tmp_path)
 
     with pytest.raises(ToolRefusedError, match="requires a value"):
+        _validate(verb, args, tmp_path)
+
+
+# --- an optional value never swallows the next option -----------------------
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param(["--unified", "-O../outside.txt"], id="unified-before-order-file"),
+        pytest.param(["--unified", "-L1,2:../outside.txt"], id="unified-before-range"),
+    ],
+)
+@pytest.mark.parametrize("verb", ["diff", "log", "show"])
+def test_optional_value_does_not_hide_a_path_option(
+    verb: str, args: list[str], tmp_path: Path
+) -> None:
+    """``--unified``/``-U`` take an attached value only; the next token is still an option."""
+    _checkout(tmp_path)
+
+    with pytest.raises(ToolRefusedError, match="must be within"):
         _validate(verb, args, tmp_path)
 
 
