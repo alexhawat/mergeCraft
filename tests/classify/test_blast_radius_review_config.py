@@ -47,7 +47,6 @@ def test_review_governing_config_is_never_auto_merge_eligible(path: str) -> None
     assert "review_config" in result.categories
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize(
     "path",
     [

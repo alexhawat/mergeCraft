@@ -26,7 +26,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 _GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
-_RED = pytest.mark.xfail(reason="green after W3", strict=True)
 DIFF = """\
 diff --git a/src/app.py b/src/app.py
 index 1111111..2222222 100644
@@ -185,7 +184,6 @@ def _prepare(ctx: ToolContext, repo: Path) -> None:
     capture_run_scope_snapshot(ctx, root=repo, operator_owned=False)
 
 
-@_RED
 async def test_head_marker_does_not_drop_finding_on_pr_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -205,7 +203,6 @@ async def test_head_marker_does_not_drop_finding_on_pr_run(
     assert _withdrawn_entries(ctx) == []
 
 
-@_RED
 async def test_trusted_tier_head_memory_does_not_suppress(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -235,7 +232,6 @@ async def test_trusted_tier_head_memory_does_not_suppress(
     assert payload["findingCount"] == 1
 
 
-@_RED
 def test_learnings_fence_is_untrusted_despite_provenance() -> None:
     from datetime import UTC, datetime
 
@@ -289,7 +285,6 @@ async def test_withdrawal_marker_in_the_checkout_still_drops_without_a_pinned_ro
     assert [entry.stage for entry in _withdrawn_entries(ctx)] == ["withdrawn"]
 
 
-@_RED
 async def test_base_marker_still_drops_finding(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -309,7 +304,6 @@ async def test_base_marker_still_drops_finding(
     assert [entry.stage for entry in _withdrawn_entries(ctx)] == ["withdrawn"]
 
 
-@_RED
 async def test_this_runs_verifier_withdrawal_is_honoured(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
