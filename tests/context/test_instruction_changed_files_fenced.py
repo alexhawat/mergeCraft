@@ -24,7 +24,6 @@ from tests.support.run_start_dispatch import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-_RED = pytest.mark.xfail(reason="green after W5", strict=True)
 UNTRUSTED_EVIDENCE_HEADER = "************* UNTRUSTED REPO EVIDENCE *************"
 FENCE_OPEN = "<<<UNTRUSTED-MERGERCRAFT-CONTENT"
 
@@ -85,7 +84,6 @@ def _assert_evidence(rendered: str, marker: str) -> None:
     assert any(marker in block for block in fenced_blocks(rendered))
 
 
-@_RED
 @pytest.mark.parametrize(("rel_path", "marker"), CANDIDATES)
 def test_pr_added_instruction_file_is_fenced_on_trusted_tier(
     tmp_path: Path, rel_path: str, marker: str
@@ -95,7 +93,6 @@ def test_pr_added_instruction_file_is_fenced_on_trusted_tier(
     _assert_evidence(rendered, marker)
 
 
-@_RED
 def test_listed_skill_reference_fences_the_skill(tmp_path: Path) -> None:
     rendered = _bundle(_repo(tmp_path), untrusted_paths=[SKILL_REFERENCE])
 
@@ -103,7 +100,6 @@ def test_listed_skill_reference_fences_the_skill(tmp_path: Path) -> None:
     _assert_evidence(rendered, "REVIEW_SKILL_MARKER")
 
 
-@_RED
 def test_unknown_listing_fences_everything(tmp_path: Path) -> None:
     rendered = _bundle(_repo(tmp_path), untrusted_paths="*")
 
@@ -148,7 +144,6 @@ async def _dispatch_prompt(
     return run.run_start_instructions["claude"].full
 
 
-@_RED
 async def test_run_start_passes_listing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with run_start_env(tmp_path, monkeypatch):
         prompt = await _dispatch_prompt(tmp_path, listing=[{"filename": "src/AGENTS.md"}])
@@ -157,7 +152,6 @@ async def test_run_start_passes_listing(tmp_path: Path, monkeypatch: pytest.Monk
     assert "CLAUDE_MARKER" in section_text(prompt, REPO_INSTRUCTIONS_HEADER)
 
 
-@_RED
 async def test_failed_listing_fences_all(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with run_start_env(tmp_path, monkeypatch):
         prompt = await _dispatch_prompt(
