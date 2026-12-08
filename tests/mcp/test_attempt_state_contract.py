@@ -19,6 +19,7 @@ suite still collects while it does not exist.
 from __future__ import annotations
 
 from dataclasses import fields
+from typing import Any
 
 from mergecraft.mcp.tool_state import (
     AnalyzerRunState,
@@ -149,7 +150,7 @@ RETAINED_ATTEMPT_FIELDS = {
 }
 
 
-def _attempt_state_module() -> object:
+def _attempt_state_module() -> Any:
     """Import the per-attempt reset unit; fail on an assertion while it is absent."""
     from importlib.util import find_spec
 
