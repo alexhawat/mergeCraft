@@ -13,6 +13,8 @@ import importlib
 import ipaddress
 import re
 
+import pytest
+
 from mergecraft.security.egress import _blocked_address
 from tests.ci.workflow_support import REPO_ROOT
 
@@ -131,6 +133,22 @@ def test_known_gaps_are_still_gaps() -> None:
         "the SSRF guard now refuses a documented gap — remove that row from "
         f"docs/THREAT-MODEL.md Known gaps: {sorted(set(now_refused))}"
     )
+
+
+@pytest.mark.parametrize("address", ["64:ff9b::7f00:1", "::ffff:127.0.0.1"])
+def test_embedded_loopback_addresses_are_refused(address: str) -> None:
+    """The Known-gaps NAT64 and IPv4-mapped note is true: both forms are refused."""
+    assert _blocked_address(ipaddress.ip_address(address)) is not None
+
+
+def test_known_gaps_embedded_loopback_note_is_backed() -> None:
+    """Every address the Known-gaps prose calls refused is refused by the guard."""
+    section = _section("## Known gaps")
+    prose = "\n".join(line for line in section.split("\n") if not line.startswith("|"))
+    addresses = dict(_addresses(prose))
+    assert {"64:ff9b::7f00:1", "::ffff:127.0.0.1"} <= set(addresses)
+    passing = [token for token, address in addresses.items() if _blocked_address(address) is None]
+    assert not passing, f"Known gaps calls these refused but they pass: {passing}"
 
 
 def test_documented_refusals_are_refused() -> None:
