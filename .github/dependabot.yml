@@ -14,22 +14,41 @@ version: 2
 # major is the case that actually needs a human to read a changelog. Grouping
 # one into a batch would let it ride along behind a green check.
 #
-# Every ecosystem targets `main`, the branch releases are cut from. Until
-# 2026-10-14 they targeted `pre-0.0.1`, which stopped moving on 2026-09-24, so
-# its update PRs ran against a tree hundreds of commits behind `main` and failed
-# checks `main` already passes.
+# From 2026-10-14 every ecosystem targeted `main`, the branch releases are cut
+# from. Until then they targeted `pre-0.0.1`, which stopped moving on 2026-09-24,
+# so its update PRs ran against a tree hundreds of commits behind `main` and
+# failed checks `main` already passes.
 #
-# `dependabot[bot]` is exempted from the `mergecraft review` gate — see the
+# Since 2026-12-07 every ecosystem targets `dep_test`, the staging branch for
+# dependency and refactor changes. Version-update PRs there get CI but no
+# `mergecraft review`, and reach `main` together through one promotion PR that
+# gets the full checks, the review and a code-owner approval. Two limits:
+#
+# - `target-branch` only applies to version updates. Security updates always
+#   open against the default branch (`main`), and with a non-default target the
+#   options below (the `*-security` groups included) no longer apply to them.
+#   They are merged on `main` unless the lane's router moves them to `dep_test`.
+# - Dependabot reads the manifests on the target branch, so `dep_test` must be
+#   kept level with `main`: after each promotion, `main` is merged back into it.
+#
+# `dependabot[bot]` is exempted from the `mergecraft review` gate on `main`,
+# where its security updates still open — see the
 # comment in .github/workflows/mergecraft.yml. `changelog-preview` is
 # deliberately NOT exempted: it already passes on bot PRs, and skipping a
 # reusable-workflow caller changes the reported check name.
+#
+# Dependabot PRs also do not wait for a human code-owner review:
+# .github/workflows/dependabot-approve.yml approves them as a code owner when a
+# PR carries nothing but Dependabot's own signed commit. Required checks still
+# gate them, and a person still merges them. Request changes to hold one back,
+# for example a major whose changelog needs reading.
 updates:
   # `uv`, not `pip`: the `pip` updater rewrites `pyproject.toml` and never
   # touches `uv.lock`, so every Python bump failed `make lockcheck` (#966).
   # The `uv` updater re-resolves the lockfile in the same PR.
   - package-ecosystem: uv
     directory: /
-    target-branch: main
+    target-branch: dep_test
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
@@ -60,7 +79,9 @@ updates:
           - minor
       # Security fixes never wait for the weekly batch, and never share a PR
       # with a routine bump — they get their own group so the review reads as
-      # "this is a CVE" rather than "this is Tuesday".
+      # "this is a CVE" rather than "this is Tuesday". While this entry targets
+      # a branch other than the default one, GitHub ignores the `*-security`
+      # groups (see the header); they are kept for when it targets `main` again.
       python-security:
         applies-to: security-updates
         patterns: ["*"]
@@ -70,7 +91,7 @@ updates:
       - /
       - /.github/actions/bootstrap
       - /get-installation-token
-    target-branch: main
+    target-branch: dep_test
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
@@ -81,13 +102,14 @@ updates:
         update-types:
           - patch
           - minor
+      # Ignored while the target is not the default branch (see the header).
       github-actions-security:
         applies-to: security-updates
         patterns: ["*"]
 
   - package-ecosystem: docker
     directory: /docker
-    target-branch: main
+    target-branch: dep_test
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
@@ -102,6 +124,7 @@ updates:
         update-types:
           - patch
           - minor
+      # Ignored while the target is not the default branch (see the header).
       docker-security:
         applies-to: security-updates
         patterns: ["*"]
@@ -115,7 +138,7 @@ updates:
   # matters. Batch them hard.
   - package-ecosystem: npm
     directory: /docker/agent-clis
-    target-branch: main
+    target-branch: dep_test
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
@@ -126,6 +149,7 @@ updates:
         update-types:
           - patch
           - minor
+      # Ignored while the target is not the default branch (see the header).
       agent-clis-security:
         applies-to: security-updates
         patterns: ["*"]

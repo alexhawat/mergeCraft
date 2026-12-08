@@ -11,6 +11,11 @@ Config schema versioning and migrations are **out of scope** here (separate
 issue). Behavioural migration notes for a cut still belong in that release's
 changelog section.
 
+Releases are cut from `main` only. The `dep_test` staging branch
+([Staging branch](../.github/CONTRIBUTING.md#staging-branch)) is never a release
+source, and a release never waits for a `dep_test` promotion: changes still on
+`dep_test` ship in the next release after they are promoted.
+
 ## Release candidate (RC)
 
 1. `craft prepare` (or the Release workflow) cuts `release/<version>`. It
