@@ -1,0 +1,307 @@
+"""A bound primary chain: one key per position, allowance and evidence (D5, D6).
+
+Every test here is RED on the base and green after W3. ``run_with_model_chain``
+gains a ``slots=`` keyword; with slots the run chain is the positions' slugs in
+order, repeats kept, residency-filtered, cut to the first when pinned. Each
+attempt runs inside the overlay, and a model head neither reorders nor extends
+the bound chain.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from mergecraft.agents.shared import AgentResult
+from mergecraft.config.settings import RepoSettings
+from mergecraft.errors import ModelFallbackPolicyError
+from mergecraft.mcp.tool_state import init_tool_state
+
+A = "anthropic/claude-sonnet"
+B = "openai/gpt-5.3-codex"
+C = "google/gemini-3.1-pro-preview"
+SOURCE_0 = "REVIEW_KEY_0"
+SOURCE_1 = "REVIEW_KEY_1"
+SOURCE_2 = "REVIEW_KEY_2"
+VALUES = {
+    SOURCE_0: "slot-key-0-DO-NOT-LEAK",
+    SOURCE_1: "slot-key-1-DO-NOT-LEAK",
+    SOURCE_2: "slot-key-2-DO-NOT-LEAK",
+}
+
+
+def _slots(pairs: list[tuple[str, str]]) -> list[Any]:
+    from mergecraft.agents.resolution.credentials import SlotBinding
+
+    return [SlotBinding(slug=slug, source=source) for slug, source in pairs]
+
+
+def _settings(models: list[str] | None = None, **extra: Any) -> RepoSettings:
+    return RepoSettings.model_validate({"models": models or [A], **extra})
+
+
+def _set_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    for source, value in VALUES.items():
+        monkeypatch.setenv(source, value)
+
+
+def _target(slug: str, settings: RepoSettings) -> str:
+    from mergecraft.agents.resolution.credentials import slot_target
+
+    return slot_target(slug, settings)
+
+
+def _bind_allowed_regions(monkeypatch: pytest.MonkeyPatch, *, permitted: set[str]) -> None:
+    """Pretend an ``enterprise.allowedRegions`` block is bound, permitting ``permitted``."""
+    from mergecraft.enterprise import runtime as ent
+
+    class _Settings:
+        allowed_regions = ("eu",)
+
+    def _enforce(slug: str, **_kwargs: Any) -> None:
+        if slug not in permitted:
+            msg = f"{slug} outside allowedRegions"
+            raise PermissionError(msg)
+
+    monkeypatch.setattr(ent, "current_enterprise_settings", lambda: _Settings())
+    monkeypatch.setattr(ent, "enforce_routed_model_residency", _enforce)
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(reason="green after W3: a repeated model runs with two keys", strict=True)
+async def test_same_model_runs_twice_with_different_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``[A, A, B]`` runs A with key0, A with key1, then B with key2."""
+    from mergecraft.agents.resolution.chain import run_with_model_chain
+
+    _set_sources(monkeypatch)
+    settings = _settings([A, B])
+    slots = _slots([(A, SOURCE_0), (A, SOURCE_1), (B, SOURCE_2)])
+    targets = {slug: _target(slug, settings) for slug in (A, B)}
+    attempts: list[tuple[str, str | None]] = []
+
+    async def run_once(slug: str) -> AgentResult:
+        attempts.append((slug, os.environ.get(targets[slug])))
+        if slug == B:
+            return AgentResult(success=True, terminal_submission_received=True)
+        return AgentResult(
+            success=False,
+            error="scripted provider failure",
+            metadata={"retryable": True},
+        )
+
+    before = dict(os.environ)
+    _winning_slug, result = await run_with_model_chain(
+        settings=settings, run_once=run_once, slots=slots
+    )
+
+    assert result.success is True
+    assert attempts == [(A, VALUES[SOURCE_0]), (A, VALUES[SOURCE_1]), (B, VALUES[SOURCE_2])]
+    assert dict(os.environ) == before, "the bound chain must restore the environment"
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(reason="green after W3: pin runs the first position", strict=True)
+async def test_pin_runs_the_first_position_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``pin=True`` cuts the bound chain to its first position."""
+    from mergecraft.agents.resolution.chain import run_with_model_chain
+
+    _set_sources(monkeypatch)
+    settings = _settings([A, B])
+    slots = _slots([(A, SOURCE_0), (B, SOURCE_1)])
+    attempts: list[str] = []
+
+    async def run_once(slug: str) -> AgentResult:
+        attempts.append(slug)
+        return AgentResult(success=True, terminal_submission_received=True)
+
+    _winning_slug, _result = await run_with_model_chain(
+        settings=settings, run_once=run_once, slots=slots, pin=True
+    )
+    assert attempts == [A]
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(
+    reason="green after W3: residency drops a position but keeps its neighbours' keys",
+    strict=True,
+)
+async def test_residency_drops_a_position_and_keeps_its_neighbours_keys(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The residency filter drops a position; the surviving positions keep their keys."""
+    from mergecraft.agents.resolution.chain import run_with_model_chain
+
+    _bind_allowed_regions(monkeypatch, permitted={A, C})
+    _set_sources(monkeypatch)
+    settings = _settings([A, B, C])
+    slots = _slots([(A, SOURCE_0), (B, SOURCE_1), (C, SOURCE_2)])
+    targets = {slug: _target(slug, settings) for slug in (A, C)}
+    attempts: list[tuple[str, str | None]] = []
+
+    async def run_once(slug: str) -> AgentResult:
+        attempts.append((slug, os.environ.get(targets[slug])))
+        if slug == C:
+            return AgentResult(success=True, terminal_submission_received=True)
+        return AgentResult(success=False, error="scripted", metadata={"retryable": True})
+
+    _winning_slug, result = await run_with_model_chain(
+        settings=settings, run_once=run_once, slots=slots
+    )
+
+    assert result.success is True
+    assert attempts == [(A, VALUES[SOURCE_0]), (C, VALUES[SOURCE_2])]
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(
+    reason="green after W3: the OpenCode allowance covers every bound position",
+    strict=True,
+)
+async def test_opencode_allowance_covers_every_bound_position(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Three bound OpenCode positions with three keys may all be tried."""
+    from mergecraft.agents.resolution.chain import run_with_model_chain
+
+    opencode_slugs = ("opencode/zen-a", "opencode/zen-b", "opencode/zen-c")
+    monkeypatch.setattr(
+        "mergecraft.agents.resolution.runtime.agent_mode_for_slug",
+        lambda _slug, **_kwargs: "opencode",
+    )
+    monkeypatch.setattr(
+        "mergecraft.agents.resolution.runtime.resolve_harness",
+        lambda _settings, _slug: "opencode",
+    )
+    _set_sources(monkeypatch)
+    settings = _settings(list(opencode_slugs))
+    slots = _slots(list(zip(opencode_slugs, (SOURCE_0, SOURCE_1, SOURCE_2), strict=True)))
+    attempts: list[str] = []
+
+    async def run_once(slug: str) -> AgentResult:
+        attempts.append(slug)
+        return AgentResult(success=False, error="scripted", metadata={"retryable": True})
+
+    await run_with_model_chain(settings=settings, run_once=run_once, slots=slots)
+
+    assert len(attempts) == 3, "the allowance must cover every bound position"
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(reason="green after W3: the unbound allowance stays two", strict=True)
+async def test_unbound_opencode_allowance_is_two(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An unbound OpenCode chain keeps the two-attempt allowance."""
+    from mergecraft.agents.resolution.chain import run_with_model_chain
+
+    opencode_slugs = ("opencode/zen-a", "opencode/zen-b", "opencode/zen-c")
+    monkeypatch.setattr(
+        "mergecraft.agents.resolution.runtime.agent_mode_for_slug",
+        lambda _slug, **_kwargs: "opencode",
+    )
+    monkeypatch.setattr(
+        "mergecraft.agents.resolution.runtime.resolve_harness",
+        lambda _settings, _slug: "opencode",
+    )
+    settings = _settings(list(opencode_slugs))
+    attempts: list[str] = []
+
+    async def run_once(slug: str) -> AgentResult:
+        attempts.append(slug)
+        return AgentResult(success=False, error="scripted", metadata={"retryable": True})
+
+    await run_with_model_chain(settings=settings, run_once=run_once, slots=None)
+
+    assert len(attempts) == 2, "unbound OpenCode must still stop after two attempts"
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(
+    reason="green after W3: allow_fallback false still refuses to advance", strict=True
+)
+async def test_allow_fallback_false_still_refuses_to_advance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A bound chain obeys ``allowFallback: false`` exactly like an unbound one."""
+    from mergecraft.agents.resolution.chain import run_with_model_chain
+
+    _set_sources(monkeypatch)
+    settings = _settings([A, B], allowFallback=False)
+    slots = _slots([(A, SOURCE_0), (B, SOURCE_1)])
+
+    async def run_once(_slug: str) -> AgentResult:
+        return AgentResult(success=False, error="scripted", metadata={"retryable": True})
+
+    with pytest.raises(ModelFallbackPolicyError):
+        await run_with_model_chain(settings=settings, run_once=run_once, slots=slots)
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(
+    reason="green after W3: a model head does not reorder a bound chain", strict=True
+)
+async def test_a_model_head_does_not_reorder_a_bound_chain(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A ``head`` neither reorders nor extends the bound chain; one warning names it."""
+    from loguru import logger
+
+    from mergecraft.agents.resolution.chain import run_with_model_chain
+
+    _set_sources(monkeypatch)
+    settings = _settings([A, B])
+    slots = _slots([(A, SOURCE_0), (B, SOURCE_1)])
+    attempts: list[str] = []
+    warnings: list[str] = []
+    sink_id = logger.add(
+        lambda message: warnings.append(str(message.record["message"])), level="WARNING"
+    )
+
+    async def run_once(slug: str) -> AgentResult:
+        attempts.append(slug)
+        if slug == B:
+            return AgentResult(success=True, terminal_submission_received=True)
+        return AgentResult(success=False, error="scripted", metadata={"retryable": True})
+
+    try:
+        await run_with_model_chain(settings=settings, run_once=run_once, slots=slots, head=C)
+    finally:
+        logger.remove(sink_id)
+
+    assert attempts == [A, B], "the head must not reorder or extend the bound chain"
+    assert any(C in line for line in warnings), (
+        f"the head that was not used must be named in one warning: {warnings}"
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(
+    reason="green after W3: each attempt is stamped with its position index", strict=True
+)
+async def test_each_attempt_is_stamped_with_its_position_as_fallback_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Positions are tracked by index, so a repeated slug cannot select the wrong key."""
+    from mergecraft.agents.resolution.chain import run_with_model_chain
+
+    _set_sources(monkeypatch)
+    settings = _settings([A, A, B])
+    slots = _slots([(A, SOURCE_0), (A, SOURCE_1), (B, SOURCE_2)])
+    tool_state = init_tool_state(owner="local", name="demo", dir=str(tmp_path))
+    positions: list[int] = []
+
+    async def run_once(slug: str) -> AgentResult:
+        positions.append(tool_state.fallback_index)
+        if slug == B:
+            return AgentResult(success=True, terminal_submission_received=True)
+        return AgentResult(success=False, error="scripted", metadata={"retryable": True})
+
+    _winning_slug, result = await run_with_model_chain(
+        settings=settings, run_once=run_once, slots=slots, tool_state=tool_state
+    )
+
+    assert positions == [0, 1, 2]
+    assert result.metadata.get("fallback_index") == 2

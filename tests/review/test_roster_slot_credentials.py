@@ -1,0 +1,477 @@
+"""Bound secondary reviewers walk their chain under one deadline (D7, D8, D9).
+
+Every test here is RED on the base and green after W4; the roster executor gains
+the bound-position picker, the per-target lock and the running-position record.
+The fixture is my-ci's image test translated to the native mechanism: three
+reviewers in an ``after:`` chain, one scripted agent, and a per-position key.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from mergecraft.agents.shared import AgentResult, AgentUsage
+from mergecraft.config.settings import load_repo_settings
+from mergecraft.mcp.context import ToolContext
+from mergecraft.utils.run_bounds import BudgetExhausted
+from tests.cli.support_agent_roster import write_config
+from tests.support.slot_roster import (
+    SECONDARY_ID,
+    SLOT_SOURCES,
+    SLOT_VALUES,
+    A,
+    B,
+    C,
+    RecordingSlotAgent,
+    install_slot_fakes,
+    make_slot_base_context,
+    make_slot_tool_context,
+    recording_agent_id,
+    slot_config,
+    slot_target,
+)
+
+_POSITION_DELAY_S = 0.35
+_SHARED_DEADLINE_S = 0.5
+_PER_ATTEMPT_TOKENS = 15
+_PER_ATTEMPT_COST_USD = 0.01
+
+
+def _usage() -> AgentUsage:
+    return AgentUsage(
+        agent="opencode",
+        input_tokens=10,
+        output_tokens=5,
+        cost_usd=_PER_ATTEMPT_COST_USD,
+    )
+
+
+def _set_sources(monkeypatch: pytest.MonkeyPatch, *, omit: tuple[str, ...] = ()) -> None:
+    for source, value in SLOT_VALUES.items():
+        if source in omit:
+            monkeypatch.delenv(source, raising=False)
+        else:
+            monkeypatch.setenv(source, value)
+
+
+async def _run_roster(
+    tmp_path: Path,
+    tool_context: ToolContext,
+    settings: Any,
+    *,
+    per_reviewer_timeout_s: float = 30.0,
+) -> Any:
+    from mergecraft.review.roster_execution import run_pending_roster_reviewers
+
+    base_ctx = make_slot_base_context(
+        tmp_path, tool_context.tool_state, tracker=tool_context.budget_tracker
+    )
+    return await run_pending_roster_reviewers(
+        tool_context=tool_context,
+        base_run_ctx=base_ctx,
+        settings=settings,
+        payload={"event": {"trigger": "unknown"}},
+        repo_root=tmp_path,
+        per_reviewer_timeout_s=per_reviewer_timeout_s,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(reason="green after W4: retryable failures walk the bound chain", strict=True)
+async def test_retryable_failures_walk_the_bound_chain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """reviewer-2 walks A, B, C; reviewer-3 then runs C with its own key."""
+    write_config(tmp_path, slot_config())
+    monkeypatch.chdir(tmp_path)
+    _set_sources(monkeypatch)
+    settings = load_repo_settings(root=tmp_path, load_learnings_files=False)
+    tool_context = make_slot_tool_context(tmp_path)
+
+    def result_for(_agent_id: str | None, slug: str, _ctx: Any) -> AgentResult:
+        return AgentResult(
+            success=slug == C,
+            error=None if slug == C else "scripted retryable provider failure",
+            metadata={"retryable": True},
+            usage=_usage(),
+        )
+
+    agent = RecordingSlotAgent(settings, result_for=result_for)
+    install_slot_fakes(monkeypatch, agent)
+    summary = await _run_roster(tmp_path, tool_context, settings)
+
+    assert summary.hard_error is None
+    assert agent.attempts == [
+        (A, SLOT_VALUES[SLOT_SOURCES[0]]),
+        (B, SLOT_VALUES[SLOT_SOURCES[1]]),
+        (C, SLOT_VALUES[SLOT_SOURCES[2]]),
+        (C, SLOT_VALUES[SLOT_SOURCES[0]]),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(reason="green after W4: a non-retryable failure does not advance", strict=True)
+async def test_a_non_retryable_failure_does_not_advance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A non-retryable failure at the first position is the required reviewer's error."""
+    write_config(tmp_path, slot_config())
+    monkeypatch.chdir(tmp_path)
+    _set_sources(monkeypatch)
+    settings = load_repo_settings(root=tmp_path, load_learnings_files=False)
+    tool_context = make_slot_tool_context(tmp_path)
+
+    def result_for(agent_id: str | None, _slug: str, _ctx: Any) -> AgentResult:
+        if agent_id == SECONDARY_ID:
+            return AgentResult(
+                success=False,
+                error="scripted non-retryable provider failure",
+                metadata={"retryable": False},
+            )
+        return AgentResult(success=True, terminal_submission_received=True)
+
+    agent = RecordingSlotAgent(settings, result_for=result_for)
+    install_slot_fakes(monkeypatch, agent)
+    summary = await _run_roster(tmp_path, tool_context, settings)
+
+    assert [slug for slug, _value in agent.attempts] == [A, C]
+    assert summary.hard_error is not None
+    assert SECONDARY_ID in summary.hard_error
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(reason="green after W4: every attempt is charged once", strict=True)
+async def test_every_attempt_is_charged_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tokens, cost and usage rows equal the per-attempt usage times the attempts."""
+    write_config(tmp_path, slot_config())
+    monkeypatch.chdir(tmp_path)
+    _set_sources(monkeypatch)
+    settings = load_repo_settings(root=tmp_path, load_learnings_files=False)
+    tool_context = make_slot_tool_context(tmp_path)
+
+    def result_for(_agent_id: str | None, slug: str, _ctx: Any) -> AgentResult:
+        return AgentResult(
+            success=slug == C,
+            error=None if slug == C else "scripted retryable provider failure",
+            metadata={"retryable": True},
+            usage=_usage(),
+        )
+
+    agent = RecordingSlotAgent(settings, result_for=result_for)
+    install_slot_fakes(monkeypatch, agent)
+    await _run_roster(tmp_path, tool_context, settings)
+
+    tracker = tool_context.budget_tracker
+    assert tracker is not None
+    assert len(agent.attempts) == 4
+    assert tracker.tokens_used == _PER_ATTEMPT_TOKENS * len(agent.attempts)
+    assert tracker.cost_used == pytest.approx(_PER_ATTEMPT_COST_USD * len(agent.attempts))
+    assert len(tool_context.tool_state.usage_entries) == len(agent.attempts)
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(reason="green after W4: a stored finding stops the walk", strict=True)
+async def test_no_advance_after_a_finding_was_stored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A finding stored during a failed attempt is the reviewer's answer, not a backup."""
+    write_config(tmp_path, slot_config())
+    monkeypatch.chdir(tmp_path)
+    _set_sources(monkeypatch)
+    settings = load_repo_settings(root=tmp_path, load_learnings_files=False)
+    tool_context = make_slot_tool_context(tmp_path)
+
+    def result_for(agent_id: str | None, _slug: str, ctx: Any) -> AgentResult:
+        if agent_id == SECONDARY_ID:
+            ctx.tool_state.agent_findings.append(
+                {"path": "a.py", "body": "stored before failing", "severity": "Minor", "line": 1}
+            )
+            return AgentResult(
+                success=False,
+                error="scripted retryable provider failure",
+                metadata={"retryable": True},
+            )
+        return AgentResult(success=True, terminal_submission_received=True)
+
+    agent = RecordingSlotAgent(settings, result_for=result_for)
+    install_slot_fakes(monkeypatch, agent)
+    await _run_roster(tmp_path, tool_context, settings)
+
+    slugs = [slug for slug, _value in agent.attempts]
+    assert A in slugs
+    assert B not in slugs, "a stored finding must stop the chain walk"
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(reason="green after W4: budget exhaustion stops the walk", strict=True)
+async def test_no_advance_once_the_budget_is_exhausted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An attempt whose charge exhausts the run budget is not followed by a backup."""
+    write_config(tmp_path, slot_config())
+    monkeypatch.chdir(tmp_path)
+    _set_sources(monkeypatch)
+    settings = load_repo_settings(root=tmp_path, load_learnings_files=False)
+    tool_context = make_slot_tool_context(tmp_path)
+
+    def result_for(_agent_id: str | None, _slug: str, _ctx: Any) -> AgentResult:
+        return AgentResult(
+            success=False,
+            error="scripted retryable provider failure",
+            metadata={"retryable": True},
+            usage=AgentUsage(agent="opencode", input_tokens=10_000_000, output_tokens=0),
+        )
+
+    agent = RecordingSlotAgent(settings, result_for=result_for)
+    install_slot_fakes(monkeypatch, agent)
+
+    with pytest.raises(BudgetExhausted):
+        await _run_roster(tmp_path, tool_context, settings)
+    assert [slug for slug, _value in agent.attempts] == [A]
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(reason="green after W4: positions share one reviewer deadline", strict=True)
+async def test_positions_share_one_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two positions each under their own cap still time out under one shared deadline."""
+    write_config(
+        tmp_path,
+        slot_config(second_chain=(A, B), second_sources=(SLOT_SOURCES[0], SLOT_SOURCES[1])),
+    )
+    monkeypatch.chdir(tmp_path)
+    _set_sources(monkeypatch)
+    settings = load_repo_settings(root=tmp_path, load_learnings_files=False)
+    tool_context = make_slot_tool_context(tmp_path)
+
+    async def slow_result(_agent_id: str | None, _slug: str, _ctx: Any) -> AgentResult:
+        await asyncio.sleep(_POSITION_DELAY_S)
+        return AgentResult(
+            success=False,
+            error="scripted retryable provider failure",
+            metadata={"retryable": True},
+        )
+
+    class _SlowAgent(RecordingSlotAgent):
+        async def run(self, ctx: Any) -> AgentResult:
+            agent_id = recording_agent_id(ctx.instructions)
+            slug = ctx.resolved_model or ""
+            self.attempts.append((slug, None))
+            return await slow_result(agent_id, slug, ctx)
+
+    agent = _SlowAgent(settings)
+    install_slot_fakes(monkeypatch, agent)
+    await _run_roster(tmp_path, tool_context, settings, per_reviewer_timeout_s=_SHARED_DEADLINE_S)
+
+    assert "timed out" in tool_context.tool_state.reviewer_dispatch_errors.get(SECONDARY_ID, "")
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(reason="green after W4: peers sharing one target serialize", strict=True)
+async def test_peers_with_the_same_target_do_not_overlap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two peers on one provider target take the same lock; their attempts serialize."""
+    from mergecraft.mcp.tool_state import record_reviewer_dispatch_run
+
+    write_config(
+        tmp_path,
+        slot_config(
+            second_chain=(A,),
+            second_sources=(SLOT_SOURCES[0],),
+            third_chain=(A,),
+            third_sources=(SLOT_SOURCES[1],),
+            second_after="reviewer",
+            third_after="reviewer",
+        ),
+    )
+    monkeypatch.chdir(tmp_path)
+    _set_sources(monkeypatch)
+    settings = load_repo_settings(root=tmp_path, load_learnings_files=False)
+    tool_context = make_slot_tool_context(tmp_path)
+
+    class _OverlapAgent(RecordingSlotAgent):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self.order: list[str] = []
+
+        async def run(self, ctx: Any) -> AgentResult:
+            agent_id = recording_agent_id(ctx.instructions) or ""
+            slug = ctx.resolved_model or ""
+            target = slot_target(slug, self._settings)
+            self.order.append(f"start:{os.environ.get(target)}")
+            await asyncio.sleep(0)
+            self.order.append(f"end:{os.environ.get(target)}")
+            record_reviewer_dispatch_run(
+                ctx.tool_state,
+                agent_id=agent_id,
+                findings=[],
+                model_slug=ctx.resolved_model,
+            )
+            return AgentResult(success=True, terminal_submission_received=True)
+
+    agent = _OverlapAgent(settings)
+    install_slot_fakes(monkeypatch, agent)
+    summary = await _run_roster(tmp_path, tool_context, settings)
+
+    assert summary.hard_error is None
+    kinds = [entry.split(":", 1)[0] for entry in agent.order]
+    assert kinds == ["start", "end", "start", "end"], "peers on one target overlapped"
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(reason="green after W4: an unset position is skipped and named", strict=True)
+async def test_an_unset_position_is_skipped_and_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bound position whose variable is unset never runs, and the run names it."""
+    missing = "REVIEW_KEY_MISSING"
+    write_config(
+        tmp_path,
+        slot_config(
+            second_chain=(A,),
+            second_sources=(missing,),
+        ),
+    )
+    monkeypatch.chdir(tmp_path)
+    _set_sources(monkeypatch, omit=(missing,))
+    settings = load_repo_settings(root=tmp_path, load_learnings_files=False)
+    tool_context = make_slot_tool_context(tmp_path)
+
+    def result_for(_agent_id: str | None, slug: str, _ctx: Any) -> AgentResult:
+        if slug == C:
+            return AgentResult(success=True, terminal_submission_received=True)
+        return AgentResult(success=False, error="scripted", metadata={"retryable": True})
+
+    agent = RecordingSlotAgent(settings, result_for=result_for)
+    install_slot_fakes(monkeypatch, agent)
+    summary = await _run_roster(tmp_path, tool_context, settings)
+
+    slugs = [slug for slug, _value in agent.attempts]
+    assert A not in slugs, "an unset position must not be attempted"
+    assert C in slugs, "a later reviewer with a set variable must still run"
+    reported = " ".join(
+        [
+            summary.hard_error or "",
+            *tool_context.tool_state.reviewer_dispatch_errors.values(),
+        ]
+    )
+    assert missing.lower() in reported.lower()
+
+
+@pytest.mark.xfail(
+    reason="green after W4: bound reviewers are left out of dispatch instructions",
+    strict=True,
+)
+def test_bound_reviewers_are_left_out_of_harness_dispatch_instructions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bound secondary is omitted; an unbound one is still named in the instructions."""
+    from mergecraft.agents.harness_render import render_for_run
+    from tests.agents.conftest import make_agent_run_context
+
+    write_config(
+        tmp_path,
+        f"""\
+models:
+  - {A}
+agents:
+  reviewer:
+    role: reviewer
+    modelChain:
+      - {A}
+  reviewer-2:
+    role: reviewer
+    after: reviewer
+    modelChain:
+      - {A}
+    credentialEnv:
+      - {SLOT_SOURCES[0]}
+  reviewer-3:
+    role: reviewer
+    after: reviewer-2
+    modelChain:
+      - {A}
+""",
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        "mergecraft.agents.resolution.credentials.has_credentials_for_slug",
+        lambda _slug: True,
+    )
+    monkeypatch.setattr(
+        "mergecraft.agents.resolution.runtime.agent_binary_available",
+        lambda _slug: True,
+    )
+    ctx = make_agent_run_context(tmp_path, resolved_model=None)
+    result = render_for_run(ctx, harness="claude")
+
+    instructions = result.metadata.get("reviewer_dispatch_instructions", "")
+    assert "reviewer-2" not in instructions
+    assert "reviewer-3" in instructions
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(reason="green after W4: the record tool uses the running position", strict=True)
+async def test_record_run_uses_the_running_position_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``record_reviewer_dispatch_run`` records the position that is running."""
+    from mergecraft.mcp.reviewer_dispatch import record_reviewer_dispatch_run_tool
+
+    write_config(tmp_path, slot_config())
+    monkeypatch.chdir(tmp_path)
+    tool_context = make_slot_tool_context(tmp_path)
+    tool_context.tool_state.reviewer_running_models[SECONDARY_ID] = B
+
+    result = await record_reviewer_dispatch_run_tool(tool_context).execute(
+        {"agent_id": SECONDARY_ID, "findings": []}
+    )
+
+    assert result.is_error is False, result.content
+    recorded = [
+        run
+        for run in tool_context.tool_state.reviewer_dispatch_runs
+        if run.agent_id == SECONDARY_ID
+    ]
+    assert recorded
+    assert recorded[-1].model_slug == B
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(
+    reason="green after W4: record tools refuse a bound reviewer that is not running",
+    strict=True,
+)
+async def test_record_tools_refuse_a_bound_reviewer_that_is_not_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both record tools refuse a bound reviewer with no running attempt."""
+    from mergecraft.mcp.reviewer_dispatch import (
+        record_reviewer_dispatch_error_tool,
+        record_reviewer_dispatch_run_tool,
+    )
+
+    write_config(tmp_path, slot_config())
+    monkeypatch.chdir(tmp_path)
+    tool_context = make_slot_tool_context(tmp_path)
+
+    run_result = await record_reviewer_dispatch_run_tool(tool_context).execute(
+        {"agent_id": SECONDARY_ID, "findings": []}
+    )
+    error_result = await record_reviewer_dispatch_error_tool(tool_context).execute(
+        {"agent_id": SECONDARY_ID, "reason": "quota"}
+    )
+
+    for outcome in (run_result, error_result):
+        assert outcome.is_error is True
+        text = outcome.content[0]["text"]
+        assert SECONDARY_ID in text or "running" in text.lower()

@@ -242,6 +242,22 @@ def test_add_duplicate_is_a_no_op(workspace: Any) -> None:
     assert result == document
 
 
+@pytest.mark.xfail(
+    reason="green after W2: credentialEnv length is validated on an edit",
+    strict=True,
+)
+def test_chain_add_on_a_bound_entry_is_refused_with_the_length_message(
+    workspace: Any,
+) -> None:
+    """Adding a model to a chain without a name would split the two lists (D13)."""
+    document = _document()
+    _agents(document)["reviewer2"]["credentialEnv"] = ["REVIEW_KEY_0", "REVIEW_KEY_1"]
+    message = _refusal(workspace, document, KIND_ADD, name="reviewer2", slug=SLUG3)
+    assert "credentialEnv" in message
+    assert "2" in message
+    assert "3" in message
+
+
 def test_remove_compacts_the_chain(workspace: Any) -> None:
     result = _apply(workspace, _document(), KIND_REMOVE, name="reviewer2", slot="p0")
     assert _agents(result)["reviewer2"]["modelChain"] == [SLUG2]
