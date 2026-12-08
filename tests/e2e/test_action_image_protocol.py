@@ -568,7 +568,6 @@ def test_failure_mode_cli_accepts_a_neutral_run(tmp_path: Path) -> None:
     assert completed.returncode == 0, completed.stderr
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_run_action_e2e_accepts_a_provider_mode() -> None:
     script = (E2E / "run_action_e2e.sh").read_text(encoding="utf-8")
     assert "E2E_PROVIDER_MODE:-approve" in script
@@ -578,7 +577,6 @@ def test_run_action_e2e_accepts_a_provider_mode() -> None:
     assert '--provider-mode "${PROVIDER_MODE}"' in script
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_e2e_pr_job_runs_every_failure_mode() -> None:
     import yaml
 
