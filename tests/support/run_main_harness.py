@@ -121,6 +121,9 @@ class FakeAgent:
     )
     delay_s: float = 0.0
     calls: list[str] = field(default_factory=list)
+    # The mode a real reviewer selects with ``select_mode``. A scripted agent
+    # that leaves the run modeless is, by definition, not a usable review.
+    selected_mode: str | None = None
 
     async def install(self, token: str | None = None) -> str:
         return self.name
@@ -129,6 +132,9 @@ class FakeAgent:
         self.calls.append(self.name)
         if self.delay_s:
             await asyncio.sleep(self.delay_s)
+        state = getattr(ctx, "tool_state", None)
+        if state is not None and self.selected_mode is not None:
+            state.selected_mode = self.selected_mode
         if isinstance(self.result, BaseException):
             raise self.result
         return self.result

@@ -77,6 +77,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `mergecraft-approval` is `success` only when a review verdict was accepted for the reviewed
+  commit. A run that wrote a summary, selected Plan, selected no mode, or ran under the shadow
+  protocol ends `neutral`, so a maintainer can require the check as the merge gate it claims
+  to be.
+
+- A required secondary reviewer that records no run now fails the roster, however many
+  reviewers are required. With exactly one required reviewer, a silent one used to count as
+  clean.
+
+- Re-finalising a prepared evidence packet reaches the same conclusion as its first assembly.
+  A packet whose diff could not be parsed no longer turns `neutral` into `success` when it is
+  finalised a second time.
+
+- A skipped run publishes its checks on the commit it evaluated, or not at all. The same-head,
+  superseded-head, ignore-paths, triage-skip and lite skip gates used to publish on whatever
+  head the pull request had at publish time.
+
+- A run whose model chain ends without a usable review — for example, the model selected no
+  mode — is `inconclusive` (exit `20`, previously `0`).
+
+- Documentation now tells the truth about the product's state: the landing page states the alpha
+  status, the unmeasured review quality, the fork-secret posture and the CLI-only features before
+  the quickstart; consumer docs name the `mergecraft-approval` check as the gate and the
+  `mergecraft review` job where they mean a job; learnings are described as workspace-local in the
+  Action; the threat model lists its known gaps; every configuration example validates; and the
+  tracing sink, `friend --cwd`, Action description and Claude plugin version match the code.
+
 - A review run that is still going after a newer push no longer reviews the newer head. The
   run compares the head it was started for with the pull request's current head and skips
   when they differ, so the newer head is reviewed by its own run. Before, the older run

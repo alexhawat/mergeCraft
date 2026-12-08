@@ -612,6 +612,7 @@ def record_validated_terminal_submission(
         payload_hash=payload_hash,
         submitted_at=datetime.now(UTC).isoformat(),
         attempt_id=ctx.tool_state.attempt_id,
+        reviewed_sha=primary_repo_state(ctx.tool_state).checkout_sha,
     )
     ctx.tool_state.terminal_submission = recorded
     ctx.tool_state.terminal_submission_conflict = False
@@ -1388,6 +1389,9 @@ def fold_reviewer_dispatch_findings_into_submission(ctx: ToolContext) -> list[st
         payload_hash=payload_hash,
         submitted_at=submission.submitted_at,
         attempt_id=submission.attempt_id,
+        # The fold only rewrites the verdict and findings; the binding stays the
+        # commit the verdict was originally recorded for.
+        reviewed_sha=submission.reviewed_sha,
     )
     _backfill_agent_findings_from_terminal_submission(tool_state, added)
     fingerprints = [str(item.fingerprint) for item in added]
@@ -1660,6 +1664,13 @@ def establish_review_scope_tool(ctx: ToolContext) -> ToolSpec:
         diff_path = str(params["diff_path"])
         head_sha = str(params["head_sha"])
         await validate_review_scope_evidence(ctx, diff_path=diff_path, head_sha=head_sha)
+        # Bind the head this route proved. The validator refuses a head that does
+        # not match the pull request's head from the API, so a verdict accepted
+        # after this call is recorded against a real reviewed commit instead of
+        # an unbound ``None`` that only the publisher's clamp would contain.
+        primary = primary_repo_state(ctx.tool_state)
+        if not primary.checkout_sha:
+            primary.checkout_sha = head_sha.strip().lower()
         # Only this route takes the diff from the caller. ``get_commit_info``
         # builds its own from the commit API, so there is nothing to authenticate
         # there — re-checking it would demand a single commit cover every file in
