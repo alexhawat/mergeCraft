@@ -12,8 +12,6 @@ from __future__ import annotations
 import json
 import re
 
-import pytest
-
 from tests.ci.workflow_support import REPO_ROOT, read_text
 
 _EXPECTATION = REPO_ROOT / ".github" / "rulesets.expected.json"
@@ -38,7 +36,6 @@ def _approval_requirement() -> int:
     return int(review["required_approving_review_count"])
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_every_required_context_is_named_in_the_merge_gate_section() -> None:
     assert _section(read_text("docs/ci-tiers.md"), "## What gates a merge")
     section = _section(read_text("docs/ci-tiers.md"), "## What gates a merge")
@@ -46,7 +43,6 @@ def test_every_required_context_is_named_in_the_merge_gate_section() -> None:
     assert missing == [], f"missing from the merge-gate section: {missing}"
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_the_merge_gate_section_names_the_admin_bypass() -> None:
     section = _section(read_text("docs/ci-tiers.md"), "## What gates a merge")
     assert _approval_requirement() >= 1, (
@@ -57,7 +53,6 @@ def test_the_merge_gate_section_names_the_admin_bypass() -> None:
     assert "admin" in lowered
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_self_review_does_not_claim_an_approval_that_is_bypassed() -> None:
     text = read_text("docs/dev/self-review.md")
     assert "code-owner review stays a human decision" not in text
