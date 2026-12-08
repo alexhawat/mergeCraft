@@ -33,7 +33,7 @@ def _read(path: str) -> str:
 
 def _settings() -> RepoSettings:
     """The run-start settings carry the pull request's own copies, as in production."""
-    return RepoSettings(learnings=HEAD_LEARNINGS, xrepo_brief=HEAD_BRIEF)
+    return RepoSettings.model_validate({"learnings": HEAD_LEARNINGS, "xrepoBrief": HEAD_BRIEF})
 
 
 async def _dispatch(
