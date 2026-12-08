@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from tests.support.github_error_bodies import github_http_error
 from tests.support.publication import (
+    HEAD_SHA,
     PR_NUMBER,
     RecordingReviewGitHub,
     finding,
@@ -72,6 +73,14 @@ class _ScriptedReviewGitHub(RecordingReviewGitHub):
         if path.endswith("/files"):
             return [{"filename": "src/app.py", "patch": self._patch}]
         return {}
+
+    async def get_pull(self, owner: str, repo: str, pull_number: int) -> dict[str, Any]:
+        del pull_number
+        repo_ref = {"full_name": f"{owner}/{repo}"}
+        return {
+            "head": {"ref": "feature", "sha": HEAD_SHA, "repo": repo_ref},
+            "base": {"ref": "main", "sha": "0" * 40, "repo": repo_ref},
+        }
 
 
 def _line_of(comment: dict[str, Any]) -> int | None:
