@@ -51,6 +51,7 @@ RETAINED_TOOL_FIELDS = {
     "red_green_declaration",
     "git_show_cache",
     "had_progress_comment",
+    "judge_verdicts",
     "last_progress_body",
     "learnings_file_path",
     "learnings_persist_attempted",
