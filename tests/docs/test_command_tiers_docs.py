@@ -97,8 +97,9 @@ def _live_leaves(root_name: str) -> set[tuple[str, ...]]:
 
     with _click.Context(root) as ctx:
         command = root.get_command(ctx, root_name)
-    if isinstance(command, TyperGroup):
-        walk(command, (root_name,))
+    if not isinstance(command, TyperGroup):
+        return {(root_name,)}
+    walk(command, (root_name,))
     return leaves
 
 
