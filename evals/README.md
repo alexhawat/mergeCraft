@@ -452,7 +452,7 @@ make --no-print-directory -C evals detection-summarize \
   PROTOCOL=/path/to/repeat.json RESULTS=/path/to/results > /path/to/summary.json
 ```
 
-The rescore runs without credentials. It checks both prerequisite receipts,
+The rescore runs without credentials. It checks the two-rater label receipt (and the judge-calibration receipt when the manifest scores with a judge),
 the approved protocol and context digests, common evaluation pins, the model
 and case sets, and the recomputed scores against each run's hashed raw findings.
 Each run receipt binds the protocol, context hashes, run number, and model to
@@ -516,11 +516,12 @@ operator keeps for publication.
    `detection-summarize`; keep the raw outputs.
 8. An incomplete run makes the comparison ineligible: re-run that provider's
    set as a new run and never edit recorded results.
-9. Copy the sealed inputs and run outputs unchanged into
-   `evals/campaigns/<id>/` and `evals/results/campaigns/<id>/`, render
-   `report.md` with `make -C evals quality-report`, and confirm
-   `mergecraft eval gate --require-published-detection evals/results/campaigns/<id>`
-   passes. A campaign smaller than 30 clean and 30 defect-bearing cases is
-   published with its intervals and reported as `below_release_bar`.
+9. Keep the sealed inputs under `evals/campaigns/<id>/` and copy the run
+   outputs unchanged into `evals/results/campaigns/<id>/`; render `report.md`
+   with `make -C evals quality-report`, and confirm
+   `mergecraft eval gate --require-published-detection evals/results/campaigns/<id>
+   --published-manifest-root evals/campaigns/<id>` passes. A campaign smaller
+   than 30 clean and 30 defect-bearing cases is published with its intervals
+   and reported as `below_release_bar`.
 
 See the [1.0 exit criteria](release-criteria.md) for the publication bar.
