@@ -142,6 +142,13 @@ def _lite_finding_rows(outcome: LiteOutcome) -> list[dict[str, Any]]:
     ]
 
 
+def _is_full_sha(value: str | None) -> bool:
+    """True when ``value`` is a 40-hex commit id."""
+    if value is None or len(value) != 40:
+        return False
+    return all(char in "0123456789abcdefABCDEF" for char in value)
+
+
 def _skip_without_review_diff(
     ctx: RunContext, skip: SkipAgentReview | LiteAgentReview
 ) -> SkipAgentReview | LiteAgentReview:
@@ -150,6 +157,12 @@ def _skip_without_review_diff(
     Both a ``skip`` tier and a ``lite`` tier leave the pull request unchecked out:
     neither writes the review diff the untouched-workflow check needs, so the
     fail-then-pass receipt cannot be verified on either path.
+
+    The gate also binds the commit it judged. These gates return before any
+    checkout binds ``checkout_sha``, so without this the published checks would
+    land on whatever head the pull request has at publish time — a conclusion
+    decided for commit A on a newer commit B. When no event head can be bound,
+    ``skip_unbound`` records that and the checks are not posted at all.
     """
     if ctx.tool_context is not None:
         reason = (
@@ -158,6 +171,18 @@ def _skip_without_review_diff(
             else f"lite tier: {skip.decision.reason}"
         )
         record_unverified_red_green(ctx.tool_context, reason=f"the agent did not run ({reason})")
+        from mergecraft.config.trust_policy import bound_head_sha
+        from mergecraft.mcp.tool_state import primary_repo_state
+
+        state = ctx.tool_context.tool_state
+        primary = primary_repo_state(state)
+        if not primary.checkout_sha:
+            event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+            head_sha = bound_head_sha(ctx.gh_event or {}, event_name=event_name)
+            if _is_full_sha(head_sha):
+                primary.checkout_sha = head_sha
+            else:
+                state.skip_unbound = True
     return skip
 
 

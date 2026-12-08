@@ -582,6 +582,9 @@ class ToolState:
     unselected_proxy_default: bool | None = None
     model_clamped: dict[str, str] | None = None
     sha_pinned: bool | None = None
+    # A skip gate could not bind the commit it judged. The checks are not posted
+    # at all rather than attached to whatever head the pull request has now.
+    skip_unbound: bool = False
     oss: bool | None = None
     todo_tracker: Any = None
     agent_diagnostic: Any = None
