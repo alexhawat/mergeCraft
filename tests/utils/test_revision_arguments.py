@@ -132,7 +132,7 @@ def test_diff_argv_has_end_of_options(tmp_path: Path, monkeypatch: MonkeyPatch) 
     git_ref_diff(cwd=tmp_path, base="main", head="HEAD")
     git_range_diff(cwd=tmp_path, range_spec="main..HEAD")
 
-    diffs = [args for args in recorded if args and args[0] == "git" and "diff" in args]
+    diffs = [args for args in recorded if args and args[0] == "diff"]
     assert len(diffs) == 3
     revisions = ("main", "main...HEAD", "main..HEAD")
     assert all("--end-of-options" in args for args in diffs)
