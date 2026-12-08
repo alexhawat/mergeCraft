@@ -339,3 +339,20 @@ def test_a_missing_npm_report_is_incomplete(
     assert outputs["status"] == "incomplete"
     assert not body.exists()
     assert "npm-audit" in capsys.readouterr().out
+
+
+def test_an_expired_waiver_makes_the_sweep_incomplete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A waiver that expires after merge must not crash the report job."""
+    waivers = (
+        "[[waiver]]\n"
+        'scanner = "npm-audit"\n'
+        'rule = "left-pad"\n'
+        'justification = "fixture only"\n'
+        "expires = 2020-01-01\n"
+    )
+    outputs, body = _run(tmp_path, npm_audit=_NPM_HIGH, waivers=waivers, monkeypatch=monkeypatch)
+    assert outputs["status"] == "incomplete"
+    assert not body.exists()
+    assert "scanner waivers" in capsys.readouterr().out
