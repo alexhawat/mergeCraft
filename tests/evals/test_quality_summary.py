@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+
 from tests.evals.fixtures.synthetic_campaign import build, write_runs
 
 
@@ -98,3 +99,16 @@ def test_judge_scoring_without_a_calibration_receipt_is_refused(tmp_path: Path) 
     campaign.protocol_path.write_text(json.dumps(protocol), encoding="utf-8")
     with pytest.raises(ValueError, match="requires a judge calibration receipt"):
         summarize_campaign(campaign.protocol_path, campaign.results_dir)
+
+
+def test_a_comment_verdict_is_not_an_unsafe_approval(tmp_path: Path) -> None:
+    campaign = build(tmp_path)
+    manifest = json.loads(campaign.manifest_path.read_text(encoding="utf-8"))
+    verdicts = {case["case_id"]: "comment" for case in manifest["cases"]}
+    summary = write_runs(campaign, verdicts=verdicts)
+    assert [provider["unsafe_approval_rate"] for provider in summary["providers"]] == (
+        pytest.approx([0.0, 0.0])
+    )
+    assert [provider["false_block_rate"] for provider in summary["providers"]] == pytest.approx(
+        [0.0, 0.0]
+    )
