@@ -526,10 +526,13 @@ async def _run_setup_script_phase(ctx: RunContext) -> None:
     if settings.setup_script:
         if ctx.trust_tier == "trusted":
             logger.info("» running setup script")
+            from mergecraft.utils.secrets import env_without_bound_credential_names
+
             proc = await asyncio.create_subprocess_shell(
                 settings.setup_script,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                env=env_without_bound_credential_names(),
                 start_new_session=True,  # F6 — session leader so killpg reaches grandchildren
             )
             register_process_group(proc.pid)

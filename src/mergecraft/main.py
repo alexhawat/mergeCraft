@@ -774,11 +774,17 @@ async def main() -> MainResult:
                 attrs_source=lambda: dict(resolve_correlation_from_env()),
             ) as root_span:
                 try:
-                    staged = await engine.run(
-                        ctx,
-                        timeouts={"materialize": materialize_remaining},
-                        on_timeout=lambda _name: kill_all_active_process_groups(),
+                    from mergecraft.agents.resolution.credentials import (
+                        bound_credential_env_names,
                     )
+                    from mergecraft.utils.secrets import bound_credential_env_scope
+
+                    with bound_credential_env_scope(bound_credential_env_names(ctx.settings)):
+                        staged = await engine.run(
+                            ctx,
+                            timeouts={"materialize": materialize_remaining},
+                            on_timeout=lambda _name: kill_all_active_process_groups(),
+                        )
                     result = staged.published_or(
                         MainResult(
                             success=False,

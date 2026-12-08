@@ -105,7 +105,7 @@ _HIDDEN_CREDENTIAL_NAMES: dict[str, tuple[int, str | None]] = {}
 #: Target variables currently written by an active attempt. A name another
 #: attempt owns as its target is a slot key, never an ambient credential, so
 #: this attempt must not hide it.
-_ACTIVE_CREDENTIAL_TARGETS: dict[str, int] = {}
+_ACTIVE_CREDENTIAL_TARGETS: set[str] = set()
 
 
 @contextmanager
@@ -129,17 +129,17 @@ def slot_credential(slot: SlotBinding, settings: RepoSettings) -> Iterator[None]
     competing = [
         name for name in _credential_looked_for_envs(provider, settings=settings) if name != target
     ]
-    if _ACTIVE_CREDENTIAL_TARGETS.get(target, 0) > 0:
+    if target in _ACTIVE_CREDENTIAL_TARGETS:
         msg = (
             f"target variable {target!r} is already written by another attempt; "
             "same-target attempts must serialize on its lock"
         )
         raise SlotCredentialError(msg)
     target_previous = os.environ.get(target)
-    _ACTIVE_CREDENTIAL_TARGETS[target] = 1
+    _ACTIVE_CREDENTIAL_TARGETS.add(target)
     hidden: list[str] = []
     for name in competing:
-        if _ACTIVE_CREDENTIAL_TARGETS.get(name, 0) > 0:
+        if name in _ACTIVE_CREDENTIAL_TARGETS:
             continue
         count, previous = _HIDDEN_CREDENTIAL_NAMES.get(name, (0, os.environ.get(name)))
         if count == 0:
@@ -164,11 +164,7 @@ def slot_credential(slot: SlotBinding, settings: RepoSettings) -> Iterator[None]
                     os.environ[name] = previous
             else:
                 _HIDDEN_CREDENTIAL_NAMES[name] = (count - 1, previous)
-        remaining_targets = _ACTIVE_CREDENTIAL_TARGETS.get(target, 1) - 1
-        if remaining_targets > 0:
-            _ACTIVE_CREDENTIAL_TARGETS[target] = remaining_targets
-        else:
-            _ACTIVE_CREDENTIAL_TARGETS.pop(target, None)
+        _ACTIVE_CREDENTIAL_TARGETS.discard(target)
 
 
 def bound_credential_env_names(settings: RepoSettings) -> frozenset[str]:

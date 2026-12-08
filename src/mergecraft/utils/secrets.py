@@ -240,6 +240,23 @@ def bound_credential_env_scope(names: Iterable[str]) -> Iterator[None]:
                 del _BOUND_CREDENTIAL_ENV_NAME_COUNTS[name]
 
 
+def env_without_bound_credential_names(
+    environ: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Return *environ* (default: the process environment) without bound names.
+
+    A child that is not built by :func:`filter_env` — the trusted setup script,
+    for example — must still never receive a variable a bound position reads its
+    key from. This copies the environment and removes exactly those names.
+    """
+    source = dict(os.environ) if environ is None else dict(environ)
+    return {
+        key: value
+        for key, value in source.items()
+        if _BOUND_CREDENTIAL_ENV_NAME_COUNTS.get(key, 0) <= 0
+    }
+
+
 def filter_env(environ: dict[str, str] | None = None) -> dict[str, str]:
     """Filter env vars using default-deny allowlist: safe set + user allowlist.
 

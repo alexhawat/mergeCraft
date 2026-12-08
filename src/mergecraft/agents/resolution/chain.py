@@ -765,7 +765,14 @@ async def run_with_model_chain(
         if bound_slots is not None:
             from mergecraft.agents.registry import load_registry
 
-            bound_locks = credentials.slot_locks_for_registry(load_registry(settings=settings))
+            if tool_state is not None:
+                if not tool_state.slot_credential_locks:
+                    tool_state.slot_credential_locks.update(
+                        credentials.slot_locks_for_registry(load_registry(settings=settings))
+                    )
+                bound_locks = tool_state.slot_credential_locks
+            else:
+                bound_locks = credentials.slot_locks_for_registry(load_registry(settings=settings))
         opencode_attempts = 0
         tail_retries = 0
         last_result: AgentResult | None = None
@@ -780,6 +787,36 @@ async def run_with_model_chain(
 
         while attempts < max_attempts:
             slug = chain[chain_index]
+            if bound_slots is not None:
+                slot = bound_slots[chain_index]
+                status = credentials.slot_status(slot, settings)
+                if not status.available:
+                    # A bound position with no variable is skipped like any
+                    # other missing credential, so the next position can still
+                    # run. It never falls through to an ambient provider key.
+                    reason = credentials.build_missing_credential_degradation(
+                        agent_id=slot.agent_id,
+                        slot=f"p{chain_index}",
+                        slug=slug,
+                        wired=True,
+                        settings=settings,
+                        status=status,
+                    )
+                    logger.warning(
+                        "» bound position p{} slug={} skipped: {}",
+                        chain_index,
+                        slug,
+                        reason,
+                    )
+                    if chain_index < len(chain) - 1:
+                        chain_index += 1
+                        continue
+                    _root.set_status("error", reason)
+                    return slug, AgentResult(
+                        success=False,
+                        error=reason,
+                        metadata={"retryable": False},
+                    )
             if runtime.agent_mode_for_slug(slug, settings=settings) == "opencode":
                 if opencode_attempts >= opencode_limit:
                     logger.warning(
@@ -854,34 +891,15 @@ async def run_with_model_chain(
                 ) as call_span:
                     if bound_slots is not None:
                         slot = bound_slots[chain_index]
-                        status = credentials.slot_status(slot, settings)
-                        if not status.available:
-                            # A bound position with no variable must not fall
-                            # through to an ambient provider key: report the
-                            # existing missing-credential line instead.
-                            reason = credentials.build_missing_credential_degradation(
-                                agent_id=slot.agent_id,
-                                slot=f"p{chain_index}",
-                                slug=slug,
-                                wired=True,
-                                settings=settings,
-                                status=status,
-                            )
-                            result = AgentResult(
-                                success=False,
-                                error=reason,
-                                metadata={"retryable": False},
-                            )
+                        target = credentials.slot_target(slot.slug, settings)
+                        lock = bound_locks.get(target)
+                        if lock is None:
+                            with credentials.slot_credential(slot, settings):
+                                result = await run_once(slug)
                         else:
-                            target = credentials.slot_target(slot.slug, settings)
-                            lock = bound_locks.get(target)
-                            if lock is None:
+                            async with lock:
                                 with credentials.slot_credential(slot, settings):
                                     result = await run_once(slug)
-                            else:
-                                async with lock:
-                                    with credentials.slot_credential(slot, settings):
-                                        result = await run_once(slug)
                     else:
                         result = await run_once(slug)
                     last_result = result
