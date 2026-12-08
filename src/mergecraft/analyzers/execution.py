@@ -393,6 +393,11 @@ def scanner_config_change_findings(
 #: TruffleHog ships a self-updater that rewrites its own binary in place, which
 #: would silently replace the sha-pinned binary mergeCraft provisioned. ``--no-update``
 #: ("Don't check for updates") disables it; confirmed on the pinned 3.96.0 binary.
+#: Manifest ids mergeCraft installs from PyPI at the pinned version, with no
+#: lock hash recorded. ``provision_managed_argv`` routes these through
+#: ``provision_pip_script``; every other managed manifest uses a pinned download.
+PIP_PROVISIONED_IDS: frozenset[str] = frozenset({"semgrep"})
+
 TRUFFLEHOG_NO_UPDATE_FLAG = "--no-update"
 
 
@@ -424,15 +429,15 @@ def provision_managed_argv(
     manifest: AnalyzerManifest,
     repo_root: Path,
 ) -> AnalyzerPlan | None:
-    if manifest.id == "semgrep":
+    if manifest.id in PIP_PROVISIONED_IDS:
         from mergecraft.analyzers.pattern import provision_pip_script
 
         cache_dir = trusted_analyzer_cache_dir(repo_root)
         try:
             script = provision_pip_script(
-                package="semgrep",
+                package=manifest.id,
                 version=manifest.version,
-                script="semgrep",
+                script=manifest.id,
                 cache_dir=cache_dir,
             )
         except OSError as exc:

@@ -147,6 +147,33 @@ class AnalyzerManifest(BaseModel):
         return value
 
 
+ManagedProvisioning = Literal["pinned-download", "pinned-pypi", "none", "not-managed"]
+
+
+def managed_provisioning(manifest: AnalyzerManifest) -> ManagedProvisioning:
+    """Return how mergeCraft provides this analyzer's binary, if at all.
+
+    ``pinned-download`` — a sha-pinned build in ``provenance`` is downloaded and
+    verified; ``pinned-pypi`` — installed from PyPI at the pinned version with no
+    lock hash; ``none`` — a ``managed`` manifest mergeCraft cannot provision, so it
+    runs only when the repository installs it or CI supplies its SARIF;
+    ``not-managed`` — a runtime mergeCraft does not provision at all.
+
+    This is a computed status, not the ``declared_unavailable`` field: that field
+    short-circuits the resolution ladder before the repo-native and CI-artifact
+    routes, which still work for these manifests.
+    """
+    if manifest.runtime != "managed":
+        return "not-managed"
+    from mergecraft.analyzers.execution import PIP_PROVISIONED_IDS
+
+    if manifest.id in PIP_PROVISIONED_IDS:
+        return "pinned-pypi"
+    if manifest.provenance:
+        return "pinned-download"
+    return "none"
+
+
 def _expand_braces(pattern: str) -> list[str]:
     match = _BRACE_RE.search(pattern)
     if match is None:
@@ -269,5 +296,6 @@ __all__ = [
     "expand_detect_patterns",
     "load_manifest_file",
     "load_manifest_yaml",
+    "managed_provisioning",
     "validate_manifest",
 ]

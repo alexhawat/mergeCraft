@@ -10,6 +10,7 @@ from mergecraft.analyzers.manifest import (
     AnalyzerManifest,
     ManifestValidationError,
     load_manifest_file,
+    managed_provisioning,
     validate_manifest,
 )
 from mergecraft.analyzers.registry import load_catalog
@@ -423,9 +424,11 @@ def _shell_trust_matrix_lines() -> list[str]:
             "",
             "Passing these axes is necessary, not sufficient: a `container` manifest",
             "is eligible but still reports `unavailable` wherever no container runtime is",
-            "present, and the seven `declared_unavailable` manifests keep their own skip",
-            "reason. In the shipped Action image that leaves the `managed` rows as the",
-            "analyzers a `shell: disabled` run actually executes.",
+            "present, and the "
+            f"{sum(1 for m in manifests if m.declared_unavailable)} `declared_unavailable` "
+            "manifests keep their own skip reason. In the shipped Action image that leaves "
+            "the `pinned download` and `pinned PyPI version` rows as the analyzers a "
+            "`shell: disabled` run actually executes.",
             "",
             "Repo-declared `staticChecks` are a third thing and are **always** withheld",
             "under `shell: disabled`, on every event: they run command strings the PR",
@@ -574,6 +577,25 @@ def _sarif_upload_lines() -> list[str]:
     ]
 
 
+_PROVISIONING_LABELS: dict[str, str] = {
+    "pinned-download": "pinned download",
+    "pinned-pypi": "pinned PyPI version, no hash",
+    "none": "not provisioned — repo install (trusted tier) or CI SARIF only",
+}
+
+
+def _provisioning_label(manifest: AnalyzerManifest) -> str:
+    """Render who provides this analyzer's binary for the catalog table."""
+    if manifest.declared_unavailable:
+        return "declared unavailable"
+    status = managed_provisioning(manifest)
+    if status == "not-managed":
+        # repo-native runs the repository's own tool; a container manifest has no
+        # image shipped by mergeCraft, so it is provisioned by nobody here.
+        return "repo-native" if manifest.runtime == "repo-native" else _PROVISIONING_LABELS["none"]
+    return _PROVISIONING_LABELS[status]
+
+
 def generate_analyzers_doc(manifests: Iterable[AnalyzerManifest] | None = None) -> str:
     """Render ``docs/ANALYZERS.md`` from catalog manifests."""
     rows = sorted(manifests or load_catalog(), key=lambda m: m.id)
@@ -588,8 +610,10 @@ def generate_analyzers_doc(manifests: Iterable[AnalyzerManifest] | None = None) 
     lines.extend(
         [
             "",
-            "| id | category | languages | default | runtime | trust | exclusive group | notes |",
-            "|----|----------|-----------|---------|---------|-------|-----------------|-------|",
+            "| id | category | languages | default | runtime | provisioning | trust "
+            "| exclusive group | notes |",
+            "|----|----------|-----------|---------|---------|--------------|-------"
+            "|-----------------|-------|",
         ]
     )
     for manifest in rows:
@@ -640,7 +664,7 @@ def generate_analyzers_doc(manifests: Iterable[AnalyzerManifest] | None = None) 
         lines.append(
             f"| `{manifest.id}` | {manifest.category} | {languages} | "
             f"{_default_enabled_label(manifest.default_enabled)} | {manifest.runtime} | "
-            f"{manifest.trust} | {group} | {note_text} |"
+            f"{_provisioning_label(manifest)} | {manifest.trust} | {group} | {note_text} |"
         )
     lines.extend(_shell_trust_matrix_lines())
     lines.extend(
