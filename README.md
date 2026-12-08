@@ -24,6 +24,23 @@ No SaaS account. No dashboard. Your repo, your keys, your reviewers.
 
 ---
 
+<!-- mergecraft-status -->
+> **Alpha.** mergeCraft is pre-1.0; its interfaces and configuration may change between releases.
+>
+> **Review quality is not yet measured.** No published precision or recall figure exists yet; the
+> [review-quality tracking issue](https://github.com/alexhawat/mergeCraft/issues/1379) records the
+> work to produce one.
+>
+> **Fork pull requests get no secrets.** mergeCraft withholds repository secrets from a fork PR —
+> the default `pull_request` scaffold receives none from GitHub, and the hardened
+> `pull_request_target` template's same-repo guard withholds them — so no review runs and the
+> workflow must not report a passing check. See the [trust policy](docs/trust-policy.md).
+>
+> **Some features are CLI-only.** The repository map and call graph (`mergecraft context`),
+> behaviour verification (`mergecraft verify-behavior`), and the `friend` editor
+> (`mergecraft friend`) run from the CLI, not in the Action.
+<!-- /mergecraft-status -->
+
 ## Quickstart
 
 Five minutes, one repository, one provider credential.
@@ -146,7 +163,8 @@ Runnable trees: [`examples/cli/`](examples/cli/), tour in [`docs/cli-examples.md
 | ✅ **[Structural approval gate](docs/glossary.md#structural-approval-gate)** | `mergecraft-approval` is a pure function of typed findings |
 | 🛡️ **Trust tiers** | Fork PRs degrade to untrusted: no secrets, read-only analyzers; `mergecraft review` also works offline |
 | 🤖 **Agent-native** | `--agent` JSONL protocol, contractual exit codes, MCP server, shipped skill + plugin |
-| 🌐 **Opt-in extras** | SARIF upload, tracing ([`docs/TRACING.md`](docs/TRACING.md)), behaviour verification ([`docs/verify-behavior.md`](docs/verify-behavior.md)) |
+| 🌐 **Opt-in extras** | SARIF upload, tracing ([`docs/TRACING.md`](docs/TRACING.md)) |
+| 💻 **CLI only** | The repository map and call graph (`mergecraft context`), behaviour verification ([`docs/verify-behavior.md`](docs/verify-behavior.md)), and the `friend` editor ([`docs/friend.md`](docs/friend.md)) — not available in the Action |
 
 ## Authentication
 

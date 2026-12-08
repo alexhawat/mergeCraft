@@ -47,7 +47,8 @@ _POST_RELEASE_COMMAND = "bash scripts/post-release.sh"
 _PYPROJECT = "pyproject.toml"
 _SERVER_JSON = "server.json"
 _UV_LOCK = "uv.lock"
-_VERSIONED_FILES = (_PYPROJECT, _SERVER_JSON, _UV_LOCK)
+_PLUGIN_JSON = ".claude-plugin/plugin.json"
+_VERSIONED_FILES = (_PYPROJECT, _SERVER_JSON, _UV_LOCK, _PLUGIN_JSON)
 
 
 def _craft_config() -> dict[str, Any]:
@@ -134,7 +135,7 @@ def _uv_lock_version(root: Path) -> str:
 
 
 def _assert_bumped(root: Path, version: str) -> None:
-    """Assert every place the version lives carries *version*."""
+    """Assert every place the version lives, including the plugin manifest, carries *version*."""
     assert _pyproject_version(root) == version
     data = _server_json(root)
     assert data.get("version") == version, data.get("version")
@@ -143,6 +144,8 @@ def _assert_bumped(root: Path, version: str) -> None:
     assert packages, data.get("packages")
     assert packages[0].get("version") == version, packages[0]
     assert _uv_lock_version(root) == version
+    plugin = json.loads((root / _PLUGIN_JSON).read_text(encoding="utf-8"))
+    assert plugin.get("version") == version, plugin.get("version")
 
 
 def test_craft_yml_keeps_the_post_release_command() -> None:
@@ -170,8 +173,8 @@ def test_post_release_uses_canonical_pep440_dev_versions(
     _assert_bumped(root, dev)
 
 
-def test_post_release_updates_all_three_versioned_files(tmp_path: Path) -> None:
-    """Happy: one post-release run moves pyproject, both manifest fields and the lock."""
+def test_post_release_updates_all_versioned_files(tmp_path: Path) -> None:
+    """Happy: one post-release run moves pyproject, both manifest fields, the lock and the plugin."""
     root = _prepare_tree(tmp_path)
     completed = _run_post_release(root, env=_env_with("0.1.0a3"))
     assert completed.returncode == 0, completed.stdout + completed.stderr

@@ -62,7 +62,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   does not run for `dep_test`; promotion pull requests into `main` are reviewed as before
   ([workflows docs](docs/workflows.md#the-dep_test-staging-branch)).
 
+- Dependabot version updates for all four ecosystems (uv, GitHub Actions, Docker and the agent
+  CLI lockfile) now open against the `dep_test` staging branch instead of `main`. Security
+  updates still open against `main`, as GitHub always targets the default branch for them.
+  Contributors can read what the branch is for, who merges into it and how it reaches `main` in
+  [Staging branch](.github/CONTRIBUTING.md#staging-branch).
+
 ### Fixed
+
+- Documentation now tells the truth about the product's state: the landing page states the alpha
+  status, the unmeasured review quality, the fork-secret posture and the CLI-only features before
+  the quickstart; consumer docs name the `mergecraft-approval` check as the gate and the
+  `mergecraft review` job where they mean a job; learnings are described as workspace-local in the
+  Action; the threat model lists its known gaps; every configuration example validates; and the
+  tracing sink, `friend --cwd`, Action description and Claude plugin version match the code.
 
 - A review run that is still going after a newer push no longer reviews the newer head. The
   run compares the head it was started for with the pull request's current head and skips
