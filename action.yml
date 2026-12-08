@@ -1,5 +1,5 @@
 name: "mergeCraft Action (Python)"
-description: "Execute coding agents with a prompt (standalone BYOK Python runtime)"
+description: "AI pull-request review with your own provider credentials; publishes findings and the mergecraft-approval check"
 author: "Alex Hawat"
 
 inputs:

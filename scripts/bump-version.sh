@@ -6,7 +6,9 @@
 # positionally, with CRAFT_OLD_VERSION / CRAFT_NEW_VERSION also exported. The
 # new version is the second argument. Rewriting server.json here is what keeps
 # a prepared release branch from failing its own mcp-server-json-check drift
-# gate: Craft's own auto-bump would edit pyproject.toml alone. Rewriting the
+# gate: Craft's own auto-bump would edit pyproject.toml alone. Rewriting
+# .claude-plugin/plugin.json keeps the Claude Code plugin version tracking the
+# package. Rewriting the
 # lockfile's root package version is what keeps `make lockcheck` (a required
 # context) green: `uv lock --check` fails when pyproject.toml and uv.lock
 # disagree.
@@ -66,6 +68,18 @@ lock_pattern = re.compile(r'(\[\[package\]\]\nname = "mergecraft-action"\nversio
 if len(lock_pattern.findall(lock_text)) != 1:
     raise SystemExit("uv.lock must carry exactly one mergecraft-action package block")
 
+# Plugin manifest: same validate-before-write rule as server.json. The Claude Code
+# plugin loader reads this file, and the version must track the package so a plugin
+# install reports the release it ships with.
+plugin_path = Path(".claude-plugin/plugin.json")
+plugin_text = plugin_path.read_text(encoding="utf-8")
+plugin = json.loads(plugin_text)
+if not isinstance(plugin.get("version"), str):
+    raise SystemExit(".claude-plugin/plugin.json is missing its top-level version field")
+plugin_pattern = re.compile(r'(?m)^  "version": "[^"]*",$')
+if len(plugin_pattern.findall(plugin_text)) != 1:
+    raise SystemExit(".claude-plugin/plugin.json must carry exactly one top-level version line")
+
 # A release advances every install pin, release-doc link, generated skill hash
 # and bundled copy. A development bump keeps the last documented release.
 # Plan before writing so missing/drifted consumer inputs cannot half-bump a tree.
@@ -81,6 +95,11 @@ server["version"] = new_version
 packages[0]["version"] = new_version
 server_path.write_text(
     json.dumps(server, indent=2, ensure_ascii=False) + "\n",
+    encoding="utf-8",
+)
+
+plugin_path.write_text(
+    plugin_pattern.sub(f'  "version": "{new_version}",', plugin_text),
     encoding="utf-8",
 )
 

@@ -2638,7 +2638,9 @@ through to `None`, i.e. only (1) or (2) can lift the cap.
 ```yaml
 tracing:
   enabled: true
-  to: logfire
+  sinks:
+    - type: logfire
+      tokenRef: LOGFIRE_TOKEN
   content: full
   exportUntrustedContent: true
 ```
