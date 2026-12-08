@@ -85,7 +85,7 @@ def _status_ctx(tmp_path: Path, github: _CheckRunGitHub) -> ToolContext:
         tool_state=tool_state,
         mcp_server_url="",
         tmpdir=str(tmp_path),
-        run_id=str(_RUN_ID),
+        run_id=_RUN_ID,
         trust_tier="trusted",
     )
 
