@@ -7,6 +7,7 @@ trusted rendering. An unknown listing fences everything.
 
 from __future__ import annotations
 
+import shutil
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -139,6 +140,7 @@ async def _dispatch_prompt(
             target = tmp_path / path.relative_to(root)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(path.read_bytes())
+    shutil.rmtree(root)
     github = OperatorInputsGitHub(listing=listing or [], listing_error=listing_error)
     run = dispatch_run(tmp_path, github=github, trust_tier="trusted")
     await main_mod._prepare_agent_dispatch(run)
