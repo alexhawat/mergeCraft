@@ -29,6 +29,7 @@ _ROSTER_ROLES = frozenset({"orchestrator", "reviewer", "verifier", "recall", "ju
 
 _AGENTS_KEY = "agents"
 _MODEL_CHAIN_KEY = "modelChain"
+_CREDENTIAL_ENV_KEY = "credentialEnv"
 _AFTER_KEY = "after"
 _ROLE_KEY = "role"
 
@@ -324,6 +325,26 @@ def _validate_after_same_role(entries: tuple[RosterEntry, ...]) -> None:
             raise AgentRosterError(msg)
 
 
+def _validate_credential_env_entry(
+    agent_name: str,
+    raw_entry: Mapping[str, Any],
+    chain: tuple[str, ...],
+) -> None:
+    """Validate a present ``credentialEnv`` through the settings authority (D1)."""
+    if _CREDENTIAL_ENV_KEY not in raw_entry:
+        return
+    from mergecraft.config.settings import CredentialEnvError, validate_credential_env
+
+    try:
+        validate_credential_env(
+            raw_entry[_CREDENTIAL_ENV_KEY],
+            list(chain) if _MODEL_CHAIN_KEY in raw_entry else None,
+            raw_entry.get("model"),
+        )
+    except CredentialEnvError as exc:
+        raise AgentRosterError(f"agents.{agent_name}: {exc}") from exc
+
+
 def load_roster(config: Mapping[str, Any]) -> Roster:
     """Load and validate the ``agents:`` roster from a config mapping."""
     agents = config.get(_AGENTS_KEY)
@@ -341,10 +362,12 @@ def load_roster(config: Mapping[str, Any]) -> Roster:
             raise AgentRosterError(msg)
         role_value = raw_entry.get(_ROLE_KEY)
         role = str(role_value).lower() if role_value is not None else None
+        chain = _model_chain_from_entry(raw_entry)
+        _validate_credential_env_entry(agent_name, raw_entry, chain)
         entries.append(
             RosterEntry(
                 name=agent_name,
-                model_chain=_model_chain_from_entry(raw_entry),
+                model_chain=chain,
                 role=role,
                 after=_after_from_entry(raw_entry),
             )

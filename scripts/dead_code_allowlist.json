@@ -85,6 +85,7 @@
       "src/mergecraft/analyzers/finding.py:method:_severity_must_be_taxonomy_member",
       "src/mergecraft/analyzers/manifest.py:method:_non_zero",
       "src/mergecraft/analyzers/manifest.py:method:_severity_values_are_taxonomy_members",
+      "src/mergecraft/config/settings.py:method:_check_credential_env",
       "src/mergecraft/config/settings.py:method:_coerce_agent_sandbox",
       "src/mergecraft/config/settings.py:method:_discard_retired_preview_settings",
       "src/mergecraft/config/settings.py:method:_discard_unwired_alignment_floors",
