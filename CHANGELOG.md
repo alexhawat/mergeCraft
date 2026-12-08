@@ -56,6 +56,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The analyzer catalog and the generated analyzer page show how every analyzer is provisioned: a
+  pinned download, a pinned PyPI version, a repository install or CI SARIF. The ten analyzers
+  mergeCraft cannot install and the container-only presidio are marked as not provisioned.
+
 - Pull requests into the `dep_test` staging branch, and pushes to it, now run the same CI,
   integration, CodeQL and CI-matrix checks as `main`, so pushes to `dep_test` also publish the
   coverage baseline its pull requests compare against. The mergeCraft review workflow still
@@ -69,6 +73,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [Staging branch](.github/CONTRIBUTING.md#staging-branch).
 
 ### Fixed
+
+- An analyzer whose parser raises an unexpected exception is reported as a tool error naming the
+  exception type, and the other analyzers still run and report. A run with a tool error is shown
+  as `incomplete`, never as a clean scan.
 
 - A review run that is still going after a newer push no longer reviews the newer head. The
   run compares the head it was started for with the pull request's current head and skips
@@ -166,6 +174,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   credential branch could not report anything) (#1564).
 
 ### Security
+
+- Managed analyzer installs ignore repository and workflow package-manager configuration: the
+  pinned semgrep install runs from mergeCraft's analyzer cache with `--no-config` and an
+  allowlisted environment, so a pull request's `uv.toml`, its `pyproject.toml [tool.uv]`, or a
+  `UV_*`/`PIP_*` variable cannot choose where the package comes from.
 
 - OpenTelemetry is pinned past CVE-2026-126360, a denial of service in trace
   context parsing (#1469).
