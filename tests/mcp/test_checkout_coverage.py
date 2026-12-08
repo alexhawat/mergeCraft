@@ -68,7 +68,9 @@ async def test_a_files_api_diff_over_the_page_cap_is_recorded_as_truncated(
     section = coverage_section_for_state(ctx.tool_state)
     assert section is not None
     assert section.complete is False
-    assert [row.cause for row in section.uncovered] == ["diff_truncated"]
+    causes = [row.cause for row in section.uncovered]
+    assert causes[-1] == "diff_truncated"
+    assert set(causes) <= {"diff_truncated", "not_observed"}
 
 
 @pytest.mark.asyncio
@@ -116,7 +118,7 @@ async def test_a_binary_header_with_no_line_changes_is_not_an_uncovered_hunk(
 
     await _checkout(ctx)
 
-    _mark_read(ctx, "feature.py")
+    _mark_read(ctx, "small.py")
     section = coverage_section_for_state(ctx.tool_state)
     assert section is not None
     assert section.complete is True

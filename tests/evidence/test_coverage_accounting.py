@@ -1,12 +1,13 @@
 """Changed-line coverage: the universe, the accounting, and what an incomplete one means.
 
-A review can reach a verdict without every changed hunk ever reaching the reviewer, and
-nothing recorded that. The invariant: every changed hunk of the authoritative PR diff
-(``parse_diff_scope``) is **covered** only through mediated evidence — it was in the
-delivered diff (net of truncation and files with no inline patch), or an observed read of
-its file returned the lines. A hunk with neither is *uncovered*, not *unknown*, and so is
-every hunk of a run with no observed read at all. Policy exclusions (generated files) are
-listed but do not count against completeness.
+A review can reach a verdict without every changed hunk ever being read, and nothing
+recorded that. The invariant: every changed hunk of the authoritative PR diff
+(``parse_diff_scope``) is **covered** only when an observed read returned at least one of
+its added lines. Delivery on its own is not evidence. A hunk that adds no line (a
+deletion) has no added line a read could return, so delivery stays its evidence there. A
+hunk nothing covers is *uncovered*, not *unknown*, and so is every hunk of a run with no
+observed read at all. Policy exclusions (generated files) are listed but do not count
+against completeness.
 """
 
 from __future__ import annotations
@@ -34,6 +35,13 @@ _TWO_FILES = (
     "+three\n"
     "+four\n"
 )
+
+
+# Added-line ranges a read returned, one entry per hunk of ``_TWO_FILES``.
+_COVERED = {
+    "src/a.py": [(2, 2), (11, 11)],
+    "src/b.py": [(6, 9)],
+}
 
 
 def _only(diff: str, path: str) -> str:
@@ -113,10 +121,10 @@ def test_universe_of_an_empty_diff_is_empty() -> None:
 # ── accounting ────────────────────────────────────────────────────────────────
 
 
-def test_a_fully_delivered_diff_is_complete() -> None:
+def test_a_fully_read_diff_is_complete() -> None:
     from mergecraft.evidence.coverage import account_coverage
 
-    section = account_coverage(authoritative_diff=_TWO_FILES)
+    section = account_coverage(authoritative_diff=_TWO_FILES, covered_lines=_COVERED)
 
     assert section.complete is True
     assert section.hunks_total == 3
@@ -129,7 +137,9 @@ def test_a_hunk_missing_from_the_delivered_diff_is_uncovered_not_unknown() -> No
     from mergecraft.evidence.coverage import account_coverage
 
     section = account_coverage(
-        authoritative_diff=_TWO_FILES, delivered_diff=_only(_TWO_FILES, "src/a.py")
+        authoritative_diff=_TWO_FILES,
+        delivered_diff=_only(_TWO_FILES, "src/a.py"),
+        covered_lines={"src/a.py": [(2, 2), (11, 11)]},
     )
 
     assert section.complete is False
@@ -174,13 +184,14 @@ def test_not_observed_does_not_hide_a_hunk_that_was_never_delivered() -> None:
     }
 
 
-def test_an_observed_run_is_complete_when_every_hunk_was_delivered() -> None:
+def test_an_observed_run_is_complete_when_every_hunk_was_read() -> None:
     from mergecraft.evidence.coverage import account_coverage
 
     section = account_coverage(
         authoritative_diff=_TWO_FILES,
         delivered_diff=_TWO_FILES,
         reads_observed=True,
+        covered_lines=_COVERED,
     )
 
     assert section.complete is True
@@ -193,6 +204,7 @@ def test_a_file_with_no_inline_patch_is_listed_and_never_cleared() -> None:
     section = account_coverage(
         authoritative_diff=_TWO_FILES,
         unreviewable_paths=["big/huge.py"],
+        covered_lines=_COVERED,
     )
 
     assert section.complete is False
@@ -205,7 +217,9 @@ def test_a_file_with_no_inline_patch_is_listed_and_never_cleared() -> None:
 def test_a_truncated_file_listing_is_uncovered_with_its_own_cause() -> None:
     from mergecraft.evidence.coverage import account_coverage
 
-    section = account_coverage(authoritative_diff=_TWO_FILES, diff_truncated=True)
+    section = account_coverage(
+        authoritative_diff=_TWO_FILES, diff_truncated=True, covered_lines=_COVERED
+    )
 
     assert section.complete is False
     assert [r.cause for r in section.uncovered] == ["diff_truncated"]
@@ -222,7 +236,11 @@ def test_a_generated_hunk_removed_by_policy_is_listed_but_does_not_make_the_run_
         "@@ -1,2 +1,2 @@\n-a\n+b\n keep\n"
     )
 
-    section = account_coverage(authoritative_diff=_TWO_FILES + generated, delivered_diff=_TWO_FILES)
+    section = account_coverage(
+        authoritative_diff=_TWO_FILES + generated,
+        delivered_diff=_TWO_FILES,
+        covered_lines=_COVERED,
+    )
 
     assert section.complete is True
     [row] = section.uncovered
@@ -240,7 +258,10 @@ def test_a_delivered_generated_hunk_is_simply_covered() -> None:
         "@@ -1,2 +1,2 @@\n-a\n+b\n keep\n"
     )
 
-    section = account_coverage(authoritative_diff=_TWO_FILES + generated)
+    section = account_coverage(
+        authoritative_diff=_TWO_FILES + generated,
+        covered_lines={**_COVERED, "pkg/generated/api.py": [(1, 2)]},
+    )
 
     assert section.complete is True
     assert section.uncovered == []
@@ -262,7 +283,9 @@ def test_summary_line_states_hunks_and_the_outcome_it_causes() -> None:
     from mergecraft.evidence.coverage import account_coverage, coverage_summary_line
 
     section = account_coverage(
-        authoritative_diff=_TWO_FILES, delivered_diff=_only(_TWO_FILES, "src/a.py")
+        authoritative_diff=_TWO_FILES,
+        delivered_diff=_only(_TWO_FILES, "src/a.py"),
+        covered_lines={"src/a.py": [(2, 2), (11, 11)]},
     )
 
     line = coverage_summary_line(section, on_incomplete="inconclusive")
@@ -302,7 +325,8 @@ def test_summary_line_for_a_complete_run_is_just_the_count() -> None:
     from mergecraft.evidence.coverage import account_coverage, coverage_summary_line
 
     line = coverage_summary_line(
-        account_coverage(authoritative_diff=_TWO_FILES), on_incomplete="inconclusive"
+        account_coverage(authoritative_diff=_TWO_FILES, covered_lines=_COVERED),
+        on_incomplete="inconclusive",
     )
 
     assert line == "Coverage: 3/3 hunks"
@@ -431,9 +455,11 @@ def test_the_gate_reason_follows_the_pinned_policy() -> None:
     from mergecraft.evidence.coverage import account_coverage, coverage_gate_reason
 
     incomplete = account_coverage(
-        authoritative_diff=_TWO_FILES, delivered_diff=_only(_TWO_FILES, "src/a.py")
+        authoritative_diff=_TWO_FILES,
+        delivered_diff=_only(_TWO_FILES, "src/a.py"),
+        covered_lines={"src/a.py": [(2, 2), (11, 11)]},
     )
-    complete = account_coverage(authoritative_diff=_TWO_FILES)
+    complete = account_coverage(authoritative_diff=_TWO_FILES, covered_lines=_COVERED)
 
     assert coverage_gate_reason(incomplete, on_incomplete="inconclusive") is not None
     assert coverage_gate_reason(incomplete, on_incomplete="warn") is None
@@ -445,7 +471,9 @@ def test_read_counts_sit_beside_delivery_and_qualify_a_complete_line() -> None:
     # #1517: every hunk delivered is "complete", which a reader took for "all read".
     from mergecraft.evidence.coverage import account_coverage, coverage_summary_line
 
-    section = account_coverage(authoritative_diff=_TWO_FILES, added_lines=(4, 9))
+    section = account_coverage(
+        authoritative_diff=_TWO_FILES, added_lines=(4, 9), covered_lines=_COVERED
+    )
 
     assert section.complete is True
     assert (section.added_lines_read, section.added_lines_total) == (4, 9)
@@ -468,6 +496,8 @@ def test_read_counts_are_unknown_when_no_read_was_observed() -> None:
 def test_a_fully_read_change_keeps_the_plain_summary_line() -> None:
     from mergecraft.evidence.coverage import account_coverage, coverage_summary_line
 
-    section = account_coverage(authoritative_diff=_TWO_FILES, added_lines=(9, 9))
+    section = account_coverage(
+        authoritative_diff=_TWO_FILES, added_lines=(9, 9), covered_lines=_COVERED
+    )
 
     assert coverage_summary_line(section, on_incomplete=None) == "Coverage: 3/3 hunks"
