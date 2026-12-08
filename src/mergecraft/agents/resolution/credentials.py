@@ -129,6 +129,13 @@ def slot_credential(slot: SlotBinding, settings: RepoSettings) -> Iterator[None]
                 os.environ[name] = previous
 
 
+def bound_credential_env_names(settings: RepoSettings) -> frozenset[str]:
+    """Return every variable a bound agent entry reads its key from."""
+    return frozenset(
+        name for entry in settings.agents.values() for name in (entry.credential_env or [])
+    )
+
+
 def slot_locks_for_registry(registry: Registry) -> dict[str, asyncio.Lock]:
     """Return one shared lock per target variable, or ``{}`` when nothing is bound.
 

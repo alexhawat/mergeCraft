@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import os
 import re
+from contextlib import contextmanager
+from typing import TYPE_CHECKING
 
 from loguru import logger
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
 
 from mergecraft.config.runtime_provider_registry import provider_credential_env_names
 from mergecraft.redaction_structured import is_credential_key_name
@@ -202,6 +207,31 @@ def is_safe_env_var(key: str) -> bool:
     return any(key.startswith(prefix) for prefix in SAFE_ENV_PREFIXES)
 
 
+#: Variables a bound model-chain position reads its key from. They are
+#: removed from every child environment for the length of the run, whatever
+#: ``envAllowlist`` says; only the active position's target variable carries a
+#: key, for that attempt.
+_BOUND_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset()
+
+
+@contextmanager
+def bound_credential_env_scope(names: Iterable[str]) -> Iterator[None]:
+    """Remove every bound variable *names* from child environments inside the block.
+
+    The names are runtime configuration, not fixed reads: the scope is the one
+    place that knows them, so ``filter_env`` and ``build_agent_env`` strip them
+    without the process environment ever exposing them to a child.
+    """
+    global _BOUND_CREDENTIAL_ENV_NAMES
+
+    previous = _BOUND_CREDENTIAL_ENV_NAMES
+    _BOUND_CREDENTIAL_ENV_NAMES = previous | frozenset(names)
+    try:
+        yield
+    finally:
+        _BOUND_CREDENTIAL_ENV_NAMES = previous
+
+
 def filter_env(environ: dict[str, str] | None = None) -> dict[str, str]:
     """Filter env vars using default-deny allowlist: safe set + user allowlist.
 
@@ -216,6 +246,8 @@ def filter_env(environ: dict[str, str] | None = None) -> dict[str, str]:
     source: dict[str, str] = dict(os.environ) if environ is None else environ
     filtered: dict[str, str] = {}
     for key, value in source.items():
+        if key in _BOUND_CREDENTIAL_ENV_NAMES:
+            continue
         if key in ALWAYS_STRIP_FROM_AGENT_ENV or is_sensitive_env_name(key):
             continue
         if is_safe_env_var(key) or (_user_allowlist is not None and key in _user_allowlist):

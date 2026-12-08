@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -22,10 +23,19 @@ from loguru import logger
 from mergecraft.agents.gates import subagent_denied_tool_names
 from mergecraft.agents.registry import AgentBinding, AgentRole, Registry, load_registry
 from mergecraft.agents.resolution.credentials import (
+    SlotBinding,
+    SlotCredentialError,
+    bound_credential_env_names,
+    build_missing_credential_degradation,
     credential_status_for_slug,
     format_credential_gap_message,
+    slot_credential,
+    slot_locks_for_registry,
+    slot_status,
+    slot_target,
 )
 from mergecraft.agents.resolution.runtime import (
+    agent_binary_available,
     resolve_model,
     resolve_runtime_agent,
 )
@@ -47,9 +57,10 @@ from mergecraft.review.file_group_fanout import (
 from mergecraft.review.roster_dispatch import reviewer_dispatch_batches
 from mergecraft.review.usage_charging import charge_reviewer_usage, observed_stream_usage
 from mergecraft.utils.run_bounds import BudgetExhausted, StreamCharges
+from mergecraft.utils.secrets import bound_credential_env_scope
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import AsyncIterator, Callable
 
     from mergecraft.agents.shared import AgentResult, AgentRunContext
     from mergecraft.config.settings import RepoSettings
@@ -320,6 +331,37 @@ def _charge_observed_partial_usage(
     return None
 
 
+class _AttemptOutcome(NamedTuple):
+    """One attempt's outcome, its raw result, and whether it timed out."""
+
+    outcome: _SecondaryOutcome
+    result: AgentResult | None
+    timed_out: bool = False
+
+
+@asynccontextmanager
+async def _attempt_lock(lock: asyncio.Lock | None) -> AsyncIterator[None]:
+    """Take one target's lock when the run created one; otherwise run directly."""
+    if lock is None:
+        yield
+        return
+    async with lock:
+        yield
+
+
+def _slot_locks(tool_context: ToolContext, registry: Registry) -> dict[str, asyncio.Lock]:
+    """Return this run's per-target locks, creating them only when something is bound.
+
+    The map lives on the run's tool state so peers of one run share it and a
+    run with no bound reviewer never creates a lock.
+    """
+    locks = tool_context.tool_state.slot_credential_locks
+    if locks:
+        return locks
+    locks.update(slot_locks_for_registry(registry))
+    return locks
+
+
 async def _dispatch_reviewer(
     *,
     binding: AgentBinding,
@@ -337,7 +379,201 @@ async def _dispatch_reviewer(
     require_recorded_run: bool = False,
     instructions_for: Callable[[str], ResolvedInstructions | None] | None = None,
 ) -> _SecondaryOutcome:
-    """Run one reviewer binding server-side and record its outcome under ``record_as``.
+    """Dispatch one reviewer, walking a bound binding's positions in order.
+
+    An unbound binding runs exactly one attempt, as before. A bound binding
+    picks the first position whose variable is set and whose agent binary is
+    available, runs it with its own key, and advances to the next position
+    after an eligible failure under the reviewer's one deadline.
+    """
+    with bound_credential_env_scope(bound_credential_env_names(settings)):
+        if not binding.credential_env:
+            attempt = await _dispatch_attempt(
+                binding=binding,
+                record_as=record_as,
+                label=label,
+                base_ctx=base_ctx,
+                tool_context=tool_context,
+                settings=settings,
+                payload=payload,
+                repo_root=repo_root,
+                timeout_s=timeout_s,
+                submit_instructions=submit_instructions,
+                owns_finding=owns_finding,
+                stamp_reviewer_evidence=stamp_reviewer_evidence,
+                require_recorded_run=require_recorded_run,
+                instructions_for=instructions_for,
+            )
+            return attempt.outcome
+        return await _dispatch_bound_reviewer(
+            binding=binding,
+            record_as=record_as,
+            label=label,
+            base_ctx=base_ctx,
+            tool_context=tool_context,
+            settings=settings,
+            payload=payload,
+            repo_root=repo_root,
+            timeout_s=timeout_s,
+            submit_instructions=submit_instructions,
+            owns_finding=owns_finding,
+            stamp_reviewer_evidence=stamp_reviewer_evidence,
+            require_recorded_run=require_recorded_run,
+            instructions_for=instructions_for,
+        )
+
+
+async def _dispatch_bound_reviewer(
+    *,
+    binding: AgentBinding,
+    record_as: str,
+    label: str,
+    base_ctx: AgentRunContext,
+    tool_context: ToolContext,
+    settings: RepoSettings,
+    payload: dict[str, Any],
+    repo_root: Path,
+    timeout_s: float | None,
+    submit_instructions: str,
+    owns_finding: Callable[[dict[str, Any]], bool] | None,
+    stamp_reviewer_evidence: bool,
+    require_recorded_run: bool,
+    instructions_for: Callable[[str], ResolvedInstructions | None] | None,
+) -> _SecondaryOutcome:
+    """Run a bound reviewer's positions under one deadline, keyed by position index."""
+    from mergecraft.agents.resolution.chain import may_advance_chain
+
+    registry = load_registry(settings=settings, repo_root=repo_root)
+    locks = _slot_locks(tool_context, registry)
+    clock = asyncio.get_running_loop().time
+    deadline = clock() + timeout_s if timeout_s is not None and timeout_s > 0 else None
+    skipped: list[tuple[int, str, str]] = []
+    last_outcome = _SecondaryOutcome(None)
+    attempted = False
+    chain = binding.model_chain
+    sources = binding.credential_env
+    for position, (slug, source) in enumerate(zip(chain, sources, strict=True)):
+        slot = SlotBinding(slug=slug, source=source)
+        if not slot_status(slot, settings).available:
+            skipped.append((position, source, "variable is unset"))
+            logger.warning(
+                "» bound reviewer {} slot p{} skipped: variable {} is unset",
+                record_as,
+                position,
+                source,
+            )
+            continue
+        if not agent_binary_available(slug):
+            skipped.append((position, source, "agent binary is unavailable"))
+            logger.warning(
+                "» bound reviewer {} slot p{} skipped: agent binary for {} is unavailable",
+                record_as,
+                position,
+                slug,
+            )
+            continue
+        remaining = None
+        if deadline is not None:
+            remaining = deadline - clock()
+            if remaining <= 0:
+                reason = f"{label} {record_as!r} timed out after {timeout_s:.1f}s"
+                return _abnormal_outcome(
+                    tool_context,
+                    record_as=record_as,
+                    reason=reason,
+                    agent_name=label,
+                    model=slug,
+                    streamed=None,
+                )
+        before_findings = _agent_findings_snapshot(tool_context.tool_state)
+        attempted = True
+        attempt = await _dispatch_attempt(
+            binding=binding,
+            record_as=record_as,
+            label=label,
+            base_ctx=base_ctx,
+            tool_context=tool_context,
+            settings=settings,
+            payload=payload,
+            repo_root=repo_root,
+            timeout_s=remaining,
+            submit_instructions=submit_instructions,
+            owns_finding=owns_finding,
+            stamp_reviewer_evidence=stamp_reviewer_evidence,
+            require_recorded_run=require_recorded_run,
+            instructions_for=instructions_for,
+            attempt_slug=slug,
+            record_failure=False,
+            locks=locks,
+            slot=slot,
+        )
+        last_outcome = attempt.outcome
+        if attempt.outcome.error is None:
+            return attempt.outcome
+        if attempt.timed_out:
+            break
+        if position >= len(chain) - 1:
+            break
+        if _binding_already_recorded(tool_context.tool_state, record_as):
+            break
+        if _findings_since(before_findings, tool_context.tool_state):
+            break
+        if run_budget_exhaustion(tool_context) is not None:
+            break
+        if attempt.result is None or not may_advance_chain(attempt.result):
+            break
+
+    if not attempted and skipped:
+        position, source, _why = skipped[0]
+        slot = SlotBinding(slug=chain[position], source=source)
+        reason = build_missing_credential_degradation(
+            agent_id=record_as,
+            slot=f"p{position}",
+            slug=chain[position],
+            wired=True,
+            settings=settings,
+            cwd=repo_root,
+            status=slot_status(slot, settings),
+        )
+        record_reviewer_dispatch_error(tool_context.tool_state, agent_id=record_as, reason=reason)
+        return _SecondaryOutcome(reason)
+
+    final_reason = last_outcome.error
+    if final_reason is not None and skipped:
+        detail = ", ".join(f"p{index} ({source}: {why})" for index, source, why in skipped)
+        final_reason = f"{final_reason}; skipped bound position(s): {detail}"
+    if final_reason is not None:
+        if record_as not in final_reason:
+            final_reason = f"{label} {record_as!r}: {final_reason}"
+        record_reviewer_dispatch_error(
+            tool_context.tool_state, agent_id=record_as, reason=final_reason
+        )
+        return _SecondaryOutcome(final_reason, last_outcome.infra_reason)
+    return last_outcome
+
+
+async def _dispatch_attempt(
+    *,
+    binding: AgentBinding,
+    record_as: str,
+    label: str,
+    base_ctx: AgentRunContext,
+    tool_context: ToolContext,
+    settings: RepoSettings,
+    payload: dict[str, Any],
+    repo_root: Path,
+    timeout_s: float | None,
+    submit_instructions: str = _ROSTER_SUBMIT_INSTRUCTIONS,
+    owns_finding: Callable[[dict[str, Any]], bool] | None = None,
+    stamp_reviewer_evidence: bool = False,
+    require_recorded_run: bool = False,
+    instructions_for: Callable[[str], ResolvedInstructions | None] | None = None,
+    attempt_slug: str | None = None,
+    record_failure: bool = True,
+    locks: dict[str, asyncio.Lock] | None = None,
+    slot: SlotBinding | None = None,
+) -> _AttemptOutcome:
+    """Run one reviewer attempt server-side and record its outcome under ``record_as``.
 
     The shared core of the secondary roster and the file-group fan-out: resolve
     the binding's model, check its credential, render the reviewer instructions
@@ -385,23 +621,32 @@ async def _dispatch_reviewer(
     from mergecraft.utils.instructions import resolve_instructions
 
     tool_state = tool_context.tool_state
-    try:
-        resolved = _resolve(binding, settings=settings)
-    except RuntimeError as exc:
-        record_reviewer_dispatch_error(tool_state, agent_id=record_as, reason=str(exc))
-        return _SecondaryOutcome(str(exc))
+    if attempt_slug is not None:
+        slug = attempt_slug
+    else:
+        try:
+            resolved = _resolve(binding, settings=settings)
+        except RuntimeError as exc:
+            if record_failure:
+                record_reviewer_dispatch_error(tool_state, agent_id=record_as, reason=str(exc))
+            return _AttemptOutcome(_SecondaryOutcome(str(exc)), None)
 
-    slug = resolved.dispatched_model
-    status = credential_status_for_slug(
-        slug,
-        settings=settings,
-        cwd=repo_root,
-        wired=True,
+        slug = resolved.dispatched_model
+    status = (
+        slot_status(slot, settings)
+        if slot is not None
+        else credential_status_for_slug(
+            slug,
+            settings=settings,
+            cwd=repo_root,
+            wired=True,
+        )
     )
     if not status.available:
         reason = format_credential_gap_message(slug=slug, status=status, wired=True)
-        record_reviewer_dispatch_error(tool_state, agent_id=record_as, reason=reason)
-        return _SecondaryOutcome(reason)
+        if record_failure:
+            record_reviewer_dispatch_error(tool_state, agent_id=record_as, reason=reason)
+        return _AttemptOutcome(_SecondaryOutcome(reason), None)
 
     attempt_model = resolve_model(slug=slug, respect_env_override=False)
     attempt_agent = resolve_runtime_agent(model=attempt_model, settings=settings)
@@ -418,8 +663,9 @@ async def _dispatch_reviewer(
                 f"{label} {record_as!r}: no instructions were resolved at run start for "
                 f"harness {attempt_agent.name!r}"
             )
-            record_reviewer_dispatch_error(tool_state, agent_id=record_as, reason=reason)
-            return _SecondaryOutcome(reason)
+            if record_failure:
+                record_reviewer_dispatch_error(tool_state, agent_id=record_as, reason=reason)
+            return _AttemptOutcome(_SecondaryOutcome(reason), None)
         instructions = run_start
     else:
         instructions = resolve_instructions(
@@ -479,34 +725,55 @@ async def _dispatch_reviewer(
         ):
             return await attempt_agent.run(run_ctx)
 
+    try:
+        target = slot_target(slug, settings)
+    except SlotCredentialError:
+        target = None
+    lock = (locks or {}).get(target) if target is not None else None
+
+    async def _invoke_under_slot() -> AgentResult:
+        if slot is None:
+            return await _invoke()
+        with slot_credential(slot, settings):
+            tool_state.reviewer_running_models[record_as] = slug
+            try:
+                return await _invoke()
+            finally:
+                tool_state.reviewer_running_models.pop(record_as, None)
+
     token = tool_context.reviewer_sessions.issue() if base_ctx.mcp_auth_token else ""
     run_ctx.mcp_auth_token = token
     try:
-        if timeout_s is not None and timeout_s > 0:
-            result = await asyncio.wait_for(_invoke(), timeout=timeout_s)
-        else:
-            result = await _invoke()
+        async with _attempt_lock(lock):
+            if timeout_s is not None and timeout_s > 0:
+                result = await asyncio.wait_for(_invoke_under_slot(), timeout=timeout_s)
+            else:
+                result = await _invoke_under_slot()
     except TimeoutError:
         reason = f"{label} {record_as!r} timed out after {timeout_s:.1f}s"
         tool_state.agent_diagnostic = {"diagnostic": reason, "wall_clock_timeout": True}
-        return _abnormal_outcome(
+        outcome = _abnormal_outcome(
             tool_context,
             record_as=record_as,
             reason=reason,
             agent_name=attempt_agent.name,
             model=attempt_model,
             streamed=run_ctx.stream_charges,
+            record=record_failure,
         )
+        return _AttemptOutcome(outcome, None, True)
     except Exception as exc:  # any runtime failure is this reviewer's outcome, not the run's
         reason = f"{label} {record_as!r} failed: {type(exc).__name__}: {exc}"
-        return _abnormal_outcome(
+        outcome = _abnormal_outcome(
             tool_context,
             record_as=record_as,
             reason=reason,
             agent_name=attempt_agent.name,
             model=attempt_model,
             streamed=run_ctx.stream_charges,
+            record=record_failure,
         )
+        return _AttemptOutcome(outcome, None)
     finally:
         if token:
             tool_context.reviewer_sessions.revoke(token)
@@ -536,19 +803,23 @@ async def _dispatch_reviewer(
 
         reason = result.error or f"{label} agent failed"
         infra_reason = (result.metadata or {}).get(INFRA_REASON_KEY)
-        record_reviewer_dispatch_error(tool_state, agent_id=record_as, reason=reason)
-        return _SecondaryOutcome(
-            reason,
-            infra_reason if isinstance(infra_reason, str) and infra_reason else None,
+        if record_failure:
+            record_reviewer_dispatch_error(tool_state, agent_id=record_as, reason=reason)
+        return _AttemptOutcome(
+            _SecondaryOutcome(
+                reason,
+                infra_reason if isinstance(infra_reason, str) and infra_reason else None,
+            ),
+            result,
         )
 
     if recorded_error := tool_state.reviewer_dispatch_errors.get(record_as):
-        return _SecondaryOutcome(recorded_error)
+        return _AttemptOutcome(_SecondaryOutcome(recorded_error), result)
     if not _binding_already_recorded(tool_state, record_as):
         if require_recorded_run:
             reason = f"{label} {record_as!r} finished without recording its outcome"
             record_reviewer_dispatch_error(tool_state, agent_id=record_as, reason=reason)
-            return _SecondaryOutcome(reason)
+            return _AttemptOutcome(_SecondaryOutcome(reason), result)
         findings = _findings_since(before_findings, tool_state)
         if owns_finding is not None:
             findings = [row for row in findings if owns_finding(row)]
@@ -562,7 +833,7 @@ async def _dispatch_reviewer(
             findings=findings,
             model_slug=slug,
         )
-    return _SecondaryOutcome(None)
+    return _AttemptOutcome(_SecondaryOutcome(None), result)
 
 
 def _abnormal_outcome(
@@ -573,6 +844,7 @@ def _abnormal_outcome(
     agent_name: str,
     model: str | None,
     streamed: StreamCharges | None,
+    record: bool = True,
 ) -> _SecondaryOutcome:
     """Record a timed-out or raising dispatch: its observed usage, then its reason.
 
@@ -587,7 +859,8 @@ def _abnormal_outcome(
         if streamed is not None
         else None
     )
-    record_reviewer_dispatch_error(tool_context.tool_state, agent_id=record_as, reason=reason)
+    if record:
+        record_reviewer_dispatch_error(tool_context.tool_state, agent_id=record_as, reason=reason)
     if exhausted is not None:
         raise exhausted
     return _SecondaryOutcome(reason)

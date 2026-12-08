@@ -33,6 +33,8 @@ product is not a control.
 | Secrets are redacted from analyzer output before it becomes a finding | `mergecraft.analyzers.redact:redact_analyzer_output` (called from `analyzers/run.py`) | `tests/analyzers/test_redact_entropy.py` |
 | Findings are redacted again before SARIF upload | `mergecraft.analyzers.sarif_upload:redact_findings_for_upload` | `tests/analyzers/test_sarif_upload.py` |
 | Log lines pass the redactor; it keeps directory-only paths, container image references and bounded version strings as benign shapes | `mergecraft.analyzers.redact:install_loguru_redaction_filter` (installs `redact_log_message`) | `tests/analyzers/test_redact_directory_paths.py`, `tests/analyzers/test_redact_image_refs_and_versions.py` |
+| A `credentialEnv` name cannot name a runner credential, a mergeCraft input or a non-secret passthrough | `mergecraft.config.settings:validate_credential_env` | `tests/config/test_credential_env_settings.py::test_runner_and_action_names_are_refused` |
+| A variable named by `credentialEnv` never reaches a model CLI or any other child process; only the active position's provider variable carries a key, for that attempt | `mergecraft.utils.secrets:filter_env` and `mergecraft.utils.secrets:bound_credential_env_scope` (with `mergecraft.agents.resolution.credentials:slot_credential`) | `tests/security/test_slot_credential_hygiene.py::test_bound_variable_name_is_absent_from_child_environments_even_when_allowlisted` |
 
 ### Log redaction exemptions
 
