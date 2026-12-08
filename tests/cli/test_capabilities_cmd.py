@@ -105,7 +105,6 @@ def test_capabilities_module_exports_run_and_manifest() -> None:
     assert "schema_version" not in payload
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_help_all_lists_capabilities_command() -> None:
     """Happy: ``mergecraft --help-all`` advertises ``capabilities``."""
     result = _invoke("--help-all")

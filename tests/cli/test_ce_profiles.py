@@ -159,7 +159,6 @@ def test_profile_cli_is_a_new_cmd_module() -> None:
     assert result.output.strip() == "fast"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_help_all_lists_profile() -> None:
     """Functional: ``--help-all`` lists the ``profile`` command."""
     result = invoke("--help-all")

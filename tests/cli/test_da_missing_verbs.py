@@ -83,7 +83,6 @@ def _root_group_names() -> set[str]:
 
 
 @pytest.mark.parametrize("verb", ["describe", "capabilities"])
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_inherited_20c_verbs_remain_registered(verb: str) -> None:
     """D8 — 20c shipped these; W3 must not drop or re-add them as missing."""
     result = _invoke(verb, "--help")
@@ -104,7 +103,6 @@ def test_unknown_root_verb_is_still_usage_exit() -> None:
 
 
 @pytest.mark.parametrize("verb", _REMAINING_ROOT_VERBS)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_remaining_root_verb_is_registered(verb: str) -> None:
     """Happy: ``explain`` / ``ask`` / ``replay`` are root commands."""
     assert verb in _root_command_names()
@@ -114,13 +112,11 @@ def test_remaining_root_verb_is_registered(verb: str) -> None:
 
 
 @pytest.mark.parametrize("verb", _REMAINING_ROOT_VERBS)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_root_help_lists_remaining_verb(verb: str) -> None:
     """Happy: root ``--help`` advertises each remaining root verb as a command name."""
     assert verb in _root_help_command_names(_root_help())
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_run_typer_exposes_inspect_and_diff() -> None:
     """Happy: ``mergecraft run inspect`` and ``run diff`` are registered (not ``analyzers run``)."""
     assert "run" in _root_group_names()
@@ -181,7 +177,6 @@ def test_remaining_verb_module_uses_d11_surface(module_name: str, relative: str)
     assert callable(getattr(module, "run", None)) or hasattr(module, "app")
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_remaining_verbs_are_not_the_config_or_analyzers_homonyms() -> None:
     """Edge: root ``explain`` / ``run`` are distinct from ``config explain`` and ``analyzers run``."""
     names = _root_help_command_names(_root_help())

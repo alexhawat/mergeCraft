@@ -118,7 +118,6 @@ def _description(output: str) -> str:
     return ""
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_every_root_command_has_one_tier() -> None:
     """Every root command has exactly one class, and the core six are W0.4's."""
     from mergecraft.cli.command_catalog import COMMANDS
@@ -129,7 +128,6 @@ def test_every_root_command_has_one_tier() -> None:
     assert {name for name, tier in tiers.items() if tier == "core"} == set(CORE)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_default_help_lists_only_core() -> None:
     """Default ``--help`` advertises the six core commands and points at more."""
     result = _invoke(["--help"])
@@ -138,7 +136,6 @@ def test_default_help_lists_only_core() -> None:
     assert "Experimental commands: mergecraft --help-all" in compact_cli_text(result.output)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_help_all_lists_experimental_panel() -> None:
     """``--help-all`` shows every experimental command and no internal one."""
     result = _invoke(["--help-all"])
@@ -150,7 +147,6 @@ def test_help_all_lists_experimental_panel() -> None:
     assert advertised.isdisjoint(INTERNAL)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize("name", EXPERIMENTAL, ids=EXPERIMENTAL)
 def test_hidden_experimental_command_still_runs(name: str) -> None:
     """A hidden experimental command keeps ``--help`` and says so first."""
@@ -167,7 +163,6 @@ def test_internal_command_still_runs(name: str) -> None:
     assert _description(result.output)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_completion_offers_experimental_but_not_internal() -> None:
     """Completion offers core and experimental names; internal names stay out."""
     from typer.main import get_command
@@ -207,7 +202,6 @@ def test_review_dry_run_unchanged(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("name", ["audit", "support-bundle"], ids=["audit", "support-bundle"])
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_audit_and_support_bundle_help_say_cli_only(name: str) -> None:
     """The audit log and support bundle are documented as CLI-only experiments."""
     result = _invoke([name, "--help"])

@@ -63,7 +63,6 @@ def test_pr_has_a_review_or_cli_production_call_site() -> None:
     )
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_help_all_lists_describe() -> None:
     """Happy: ``mergecraft --help-all`` advertises ``describe`` (#351)."""
     result = _invoke("--help-all")

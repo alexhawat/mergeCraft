@@ -67,7 +67,6 @@ def test_xrepo_cli_is_a_new_cmd_module() -> None:
     assert "explain" in source
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_help_all_lists_xrepo() -> None:
     """Happy: ``--help-all`` advertises ``xrepo`` (experimental)."""
     result = _invoke("--help-all")
