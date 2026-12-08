@@ -242,10 +242,6 @@ def test_add_duplicate_is_a_no_op(workspace: Any) -> None:
     assert result == document
 
 
-@pytest.mark.xfail(
-    reason="green after W2: credentialEnv length is validated on an edit",
-    strict=True,
-)
 def test_chain_add_on_a_bound_entry_is_refused_with_the_length_message(
     workspace: Any,
 ) -> None:

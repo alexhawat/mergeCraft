@@ -1,10 +1,8 @@
 """``credentialEnv`` on an agent binding: shape, length and refused names (D1, D2, D10).
 
-Every test here is RED on the base and green after W2. On the base the field is
-an unknown key (``extra_forbidden``), so the tests assert the *specific*
-message the feature's validator must produce — the offending name, both list
-lengths, or the ``modelChain``/``model`` conflict — and never the generic
-extra-key refusal.
+The tests assert the *specific* message the validator produces — the offending
+name, both list lengths, or the ``modelChain``/``model`` conflict — and never
+the generic extra-key refusal the unknown field once produced.
 """
 
 from __future__ import annotations
@@ -71,7 +69,6 @@ def _refused(tmp_path: Path, entry: dict[str, Any]) -> str:
     ["review_key", "0KEY", "A-B", "K" * 102, ""],
     ids=["lower-case", "leading-digit", "hyphen", "too-long", "empty"],
 )
-@pytest.mark.xfail(reason="green after W2: credentialEnv name pattern", strict=True)
 def test_names_must_match_the_pattern(tmp_path: Path, name: str) -> None:
     """A name outside ``^[A-Z][A-Z0-9_]{0,100}$`` is refused by the field."""
     message = _refused(
@@ -82,7 +79,6 @@ def test_names_must_match_the_pattern(tmp_path: Path, name: str) -> None:
     assert "Extra inputs are not permitted" not in message
 
 
-@pytest.mark.xfail(reason="green after W2: credentialEnv length", strict=True)
 def test_length_must_equal_model_chain_length(tmp_path: Path) -> None:
     """One name for a two-position chain is refused, naming both lengths."""
     message = _refused(
@@ -95,7 +91,6 @@ def test_length_must_equal_model_chain_length(tmp_path: Path) -> None:
     assert "Extra inputs are not permitted" not in message
 
 
-@pytest.mark.xfail(reason="green after W2: credentialEnv requires modelChain", strict=True)
 def test_requires_model_chain(tmp_path: Path) -> None:
     """``credentialEnv`` without ``modelChain`` is refused, naming the missing key."""
     message = _refused(
@@ -106,7 +101,6 @@ def test_requires_model_chain(tmp_path: Path) -> None:
     assert "Extra inputs are not permitted" not in message
 
 
-@pytest.mark.xfail(reason="green after W2: credentialEnv conflicts with model", strict=True)
 def test_model_with_credential_env_is_refused(tmp_path: Path) -> None:
     """``model:`` together with ``credentialEnv`` is refused."""
     message = _refused(
@@ -130,7 +124,6 @@ def test_model_with_credential_env_is_refused(tmp_path: Path) -> None:
         "PATH",
     ],
 )
-@pytest.mark.xfail(reason="green after W2: refused credentialEnv names", strict=True)
 def test_runner_and_action_names_are_refused(tmp_path: Path, name: str) -> None:
     """A runner/action variable or a safe passthrough is refused by name."""
     message = _refused(
@@ -142,7 +135,6 @@ def test_runner_and_action_names_are_refused(tmp_path: Path, name: str) -> None:
     assert "Extra inputs are not permitted" not in message
 
 
-@pytest.mark.xfail(reason="green after W2: repeated model accepted", strict=True)
 def test_the_same_model_twice_is_accepted_with_two_names(tmp_path: Path) -> None:
     """A three-position chain may name one model twice with two keys."""
     _write(
@@ -159,7 +151,6 @@ def test_the_same_model_twice_is_accepted_with_two_names(tmp_path: Path) -> None
     ]
 
 
-@pytest.mark.xfail(reason="green after W2: binding carries the names", strict=True)
 def test_binding_carries_the_names_in_order(tmp_path: Path) -> None:
     """The registry binding copies ``credentialEnv`` in the entry's order."""
     from mergecraft.agents.registry import AgentRole, load_registry
@@ -174,7 +165,6 @@ def test_binding_carries_the_names_in_order(tmp_path: Path) -> None:
     assert binding.credential_env == ("REVIEW_KEY_0", "REVIEW_KEY_1")
 
 
-@pytest.mark.xfail(reason="green after W2: default binding has no slot names", strict=True)
 def test_a_default_binding_has_none(tmp_path: Path) -> None:
     """A default and a bundled lens binding carry ``credential_env == ()``."""
     from mergecraft.agents.registry import AgentRole, load_registry
@@ -190,7 +180,6 @@ def test_a_default_binding_has_none(tmp_path: Path) -> None:
     assert all(binding.credential_env == () for binding in lens_bindings)
 
 
-@pytest.mark.xfail(reason="green after W2: load_roster validates credentialEnv", strict=True)
 def test_load_roster_refuses_a_bad_credential_env_with_the_agent_prefix() -> None:
     """The roster listing path validates the entry and names ``agents.<name>:``."""
     from mergecraft.config.agent_roster import AgentRosterError, load_roster

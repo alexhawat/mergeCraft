@@ -1,7 +1,5 @@
 """Slot target, availability and degradation for a bound position (D3, D11).
 
-Every test here is RED on the base and green after W2: the base has no
-``slot_target``/``slot_status`` and refuses ``credentialEnv`` as an unknown key.
 The tests assert the target variable a bound position writes, the refusal of a
 provider without an API-key target (naming agent, position and provider), that a
 bound position's availability consults only its own variable, and that a missing
@@ -46,7 +44,6 @@ def _bound_config(slug: str, *, providers: list[dict[str, Any]] | None = None) -
     return config
 
 
-@pytest.mark.xfail(reason="green after W2: slot target for a registry row", strict=True)
 def test_target_for_a_registered_provider(tmp_path: Path) -> None:
     """A ``providers:`` row with ``authKind: api_key`` targets its indexed key."""
     from mergecraft.agents.resolution.credentials import slot_target
@@ -79,7 +76,6 @@ def test_target_for_a_registered_provider(tmp_path: Path) -> None:
         ("opencode-go/deepseek-v4.1-flash", "OPENCODE_GO_API_KEY"),
     ],
 )
-@pytest.mark.xfail(reason="green after W2: built-in slot targets", strict=True)
 def test_target_for_each_builtin_provider(tmp_path: Path, slug: str, target: str) -> None:
     """Every built-in provider my-ci lists maps to its API-key variable."""
     from mergecraft.agents.resolution.credentials import slot_target
@@ -88,7 +84,6 @@ def test_target_for_each_builtin_provider(tmp_path: Path, slug: str, target: str
     assert slot_target(slug, settings) == target
 
 
-@pytest.mark.xfail(reason="green after W2: a non-API-key provider is refused", strict=True)
 def test_non_api_key_provider_fails_registry_validation(tmp_path: Path) -> None:
     """An ``oauth`` provider row cannot back a bound position."""
     settings = _settings(
@@ -119,9 +114,6 @@ def test_non_api_key_provider_fails_registry_validation(tmp_path: Path) -> None:
     ("slug", "provider"),
     [("bedrock/byok", "bedrock"), ("tokenhub/hy3", "tokenhub")],
 )
-@pytest.mark.xfail(
-    reason="green after W2: a provider without an API-key target is refused", strict=True
-)
 def test_provider_without_an_api_key_target_fails_registry_validation(
     tmp_path: Path, slug: str, provider: str
 ) -> None:
@@ -137,9 +129,6 @@ def test_provider_without_an_api_key_target_fails_registry_validation(
     assert provider in message
 
 
-@pytest.mark.xfail(
-    reason="green after W2: a bound position checks only its own variable", strict=True
-)
 def test_a_bound_position_is_available_only_when_its_own_variable_is_set(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -162,9 +151,6 @@ def test_a_bound_position_is_available_only_when_its_own_variable_is_set(
     assert available.looked_for == (SOURCE,)
 
 
-@pytest.mark.xfail(
-    reason="green after W2: a missing bound variable uses the existing line", strict=True
-)
 def test_missing_variable_yields_the_existing_degradation_line_naming_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -196,7 +182,6 @@ def test_missing_variable_yields_the_existing_degradation_line_naming_it(
     assert SOURCE.lower() in line.lower()
 
 
-@pytest.mark.xfail(reason="green after W2: unbound positions keep the provider probe", strict=True)
 def test_unbound_positions_keep_the_four_route_probe(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
