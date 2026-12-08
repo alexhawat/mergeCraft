@@ -345,6 +345,9 @@ calls the hidden alias).
 Use the operator harness to run the same independently adjudicated,
 closed-world corpus at least three times per provider. Start with the
 [bounded campaign inputs and receipts](../docs/eval-methodology.md#reproducible-live-campaign).
+The case selection protocol — pool, permissive-licence allow-list, date window,
+defect and clean definitions, recorded seed, and written exclusions — is in
+[the case selection protocol](../docs/eval-methodology.md#case-selection-protocol).
 Keep the actual held-out cases in an access-controlled snapshot until the
 campaign completes. The operator should freeze case selection, prompts and
 model pins before running and confirm that the held-out changes were never

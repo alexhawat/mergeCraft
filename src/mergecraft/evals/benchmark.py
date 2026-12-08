@@ -386,6 +386,10 @@ class BenchmarkResultSet(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     schema_version: str = RESULT_SET_SCHEMA_VERSION
+    # Fixture provenance: a result set produced from synthetic cases (never a
+    # provider run on real pull requests) says so, and publication refuses it.
+    # Defaulted so every committed result set keeps loading unchanged.
+    synthetic: bool = False
     pins: VersionPins
     metrics: BenchmarkMetrics
     case_results: list[CaseReplayRow]

@@ -27,6 +27,63 @@ from mergecraft.evals.scoring import (
 _SHA256_PATTERN = r"^[0-9a-f]{64}$"
 _COMMIT_PATTERN = r"^[0-9a-f]{40}$"
 _SAFE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+_SAFE_REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
+
+# D3's permissive-licence allow-list. Patches and pre-patch context are
+# redistributed with the campaign, so a copyleft case is excluded by policy.
+ALLOWED_CASE_LICENCES: frozenset[str] = frozenset(
+    {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MPL-2.0"}
+)
+
+
+class CampaignCaseProvenance(BaseModel):
+    """Where one campaign case came from and why it was selected.
+
+    The frozen before-running record: a case without a pinned pull request,
+    an allowed licence, a sampling slot and (for a defect) the fixing commit is
+    not a campaign case.
+    """
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    source_repo: str
+    pull_url: str
+    base_sha: str = Field(pattern=_COMMIT_PATTERN)
+    head_sha: str = Field(pattern=_COMMIT_PATTERN)
+    fix_commit_url: str | None = None
+    licence_spdx: str
+    licence_url: str
+    selected_by: str
+    case_class: Literal["clean", "defective"] = Field(alias="class")
+    excluded_reason: str | None = None
+
+    @model_validator(mode="after")
+    def _complete_provenance(self) -> Self:
+        if _SAFE_REPO_RE.fullmatch(self.source_repo) is None:
+            raise ValueError("provenance source_repo must be one owner/name pair")
+        expected_pull = f"https://github.com/{self.source_repo}/pull/"
+        number = self.pull_url.removeprefix(expected_pull)
+        if not self.pull_url.startswith(expected_pull) or not number.isdigit():
+            raise ValueError(
+                "provenance pull_url must be a pinned https://github.com/<owner>/<repo>/pull/<n> URL"
+            )
+        if self.licence_spdx not in ALLOWED_CASE_LICENCES:
+            raise ValueError(
+                f"provenance licence {self.licence_spdx!r} is outside the permissive allow-list"
+            )
+        if not self.licence_url.startswith(f"https://github.com/{self.source_repo}/"):
+            raise ValueError("provenance licence_url must live in the source repository")
+        if not self.selected_by.startswith("sample:"):
+            raise ValueError("provenance selected_by must name a recorded sample slot")
+        if self.case_class == "defective" and not self.fix_commit_url:
+            raise ValueError("provenance fix_commit_url is required for a defective case")
+        if self.case_class == "clean" and self.fix_commit_url:
+            raise ValueError("provenance fix_commit_url is only valid for a defective case")
+        if self.fix_commit_url is not None and not self.fix_commit_url.startswith(
+            f"https://github.com/{self.source_repo}/commit/"
+        ):
+            raise ValueError("provenance fix_commit_url must live in the source repository")
+        return self
 
 
 class CampaignCase(BaseModel):
@@ -41,6 +98,7 @@ class CampaignCase(BaseModel):
     baseline_sha256: str = Field(pattern=_SHA256_PATTERN)
     closed_world: bool
     label_status: Literal["independently_adjudicated"]
+    provenance: CampaignCaseProvenance
 
     @model_validator(mode="after")
     def _paths_are_relative(self) -> Self:
@@ -88,6 +146,7 @@ class BenchmarkCampaignManifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     schema_version: Literal["1.0.0"]
+    synthetic: bool = False
     campaign_id: str
     corpus_commit: str = Field(pattern=_COMMIT_PATTERN)
     cases: list[CampaignCase]
