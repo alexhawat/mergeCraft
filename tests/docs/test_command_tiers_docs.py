@@ -103,7 +103,6 @@ def _live_leaves(root_name: str) -> set[tuple[str, ...]]:
     return leaves
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_cli_reference_has_core_and_experimental_tables() -> None:
     """Core leaves and experimental leaves are in their own generated tables."""
     tiers = _tiers()
@@ -132,7 +131,6 @@ def test_cli_reference_has_core_and_experimental_tables() -> None:
     assert documented_roots.isdisjoint(internal)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_cli_reference_keeps_every_leaf_of_the_live_cli() -> None:
     """No documented leaf disappears when the tables split by tier."""
     tiers = _tiers()
@@ -156,7 +154,6 @@ def _sentences(text: str) -> list[str]:
     return [piece for piece in pieces if piece.strip()]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_readme_and_llms_name_only_core_commands() -> None:
     """A non-core root command is named only in an experimental sentence."""
     tiers = _tiers()
@@ -177,7 +174,6 @@ def test_readme_and_llms_name_only_core_commands() -> None:
     assert not problems, problems
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_readme_points_to_help_all() -> None:
     """The README tells a reader how to see the experimental commands."""
     text = _read(README)

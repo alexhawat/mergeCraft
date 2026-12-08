@@ -435,7 +435,6 @@ def test_every_cli_command_is_documented() -> None:
     assert not missing, f"CLI commands missing from {CLI_DOC.name}: {missing}"
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_documented_cli_commands_all_exist() -> None:
     real = _walk_typer_commands(root_app)
     documented = _cli_doc_documented_cli_paths()
