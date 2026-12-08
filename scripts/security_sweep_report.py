@@ -246,11 +246,20 @@ def collect(
     lockcheck: str,
     images: list[tuple[str, Path]],
     waivers: list[Waiver] | None = None,
+    waivers_path: Path | None = None,
 ) -> tuple[SweepResult, dict[str, str]]:
     """Parse every report; return the result and the scanned image digests."""
     advisories: list[Advisory] = []
     failures: list[GateFailure] = []
     problems: list[str] = []
+
+    if waivers is None and waivers_path is not None:
+        try:
+            waivers = load_waivers(waivers_path)
+        except ValueError as exc:
+            # An expired or malformed waiver must not crash the report job:
+            # without a status the tracking issue is never refreshed.
+            problems.append(f"scanner waivers: {exc}")
     digests: dict[str, str] = {}
 
     if lockcheck == "fail":
@@ -419,7 +428,7 @@ def main(argv: list[str] | None = None) -> int:
         npm_audit=args.npm_audit,
         lockcheck=args.lockcheck,
         images=list(args.image),
-        waivers=load_waivers(args.waivers or Path(__file__).resolve().parents[1] / DEFAULT_PATH),
+        waivers_path=args.waivers or Path(__file__).resolve().parents[1] / DEFAULT_PATH,
     )
     ids = result.finding_ids
     digest = fingerprint(ids) if ids else ""
