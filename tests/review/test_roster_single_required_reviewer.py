@@ -160,7 +160,6 @@ async def _run_roster(
     return summary, tool_state
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 @pytest.mark.asyncio
 async def test_one_silent_required_reviewer_fails_the_roster(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
