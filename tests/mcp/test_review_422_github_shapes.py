@@ -34,7 +34,11 @@ from tests.support.publication import (
 )
 
 from mergecraft.mcp.inline_anchors import is_comments_anchor_422_response, parse_comment_422_index
-from mergecraft.mcp.review_publish import publish_github_review, publish_pull_request_review
+from mergecraft.mcp.review_publish import (
+    create_github_review_with_anchor_recovery,
+    publish_github_review,
+    publish_pull_request_review,
+)
 from mergecraft.run_outcome import RunOutcome
 
 if TYPE_CHECKING:
@@ -252,3 +256,34 @@ async def test_non_anchor_422_without_comments_is_unchanged(tmp_path: Path) -> N
     assert response["success"] is True
     assert [payload["event"] for payload in github.review_payloads] == ["COMMENT", "COMMENT"]
     assert all("comments" not in payload for payload in github.review_payloads)
+
+
+@pytest.mark.asyncio
+async def test_reanchoring_that_only_moves_an_anchor_is_progress(tmp_path: Path) -> None:
+    """A re-anchor that only adjusts anchor fields is progress, not a no-op."""
+    calls = {"n": 0}
+
+    def _reject_first(payload: dict[str, Any]) -> str | None:
+        calls["n"] += 1
+        return "review_422_unanchorable_strings" if calls["n"] == 1 else None
+
+    github = _ScriptedReviewGitHub(_reject_first)
+    ctx = publication_ctx(tmp_path, github=github, trust_tier="trusted")
+    payload = {
+        "event": "REQUEST_CHANGES",
+        "commit_id": HEAD_SHA,
+        "body": "Body",
+        # start_line 99 is outside the PR's patch; re-anchoring drops it and
+        # leaves line 12, changing anchor fields only.
+        "comments": [{"path": "src/app.py", "line": 12, "start_line": 99, "body": "Inline."}],
+    }
+
+    result, _approve_fallback = await create_github_review_with_anchor_recovery(
+        ctx, pull_number=PR_NUMBER, payload=payload
+    )
+
+    assert result["id"] == 2
+    assert _posts(github) == [("REQUEST_CHANGES", [12]), ("REQUEST_CHANGES", [12])]
+    final = github.review_payloads[-1]
+    assert "comments" in final, "the re-anchored comment must survive, not be stripped"
+    assert "demoted inline finding" not in str(final.get("body") or "")
