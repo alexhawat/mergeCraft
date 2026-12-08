@@ -69,7 +69,6 @@ def _refuse() -> Any:
     return guard
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 @pytest.mark.parametrize("value", REFUSED)
 def test_option_like_revision_is_refused(value: str) -> None:
     """An empty, NUL/newline-bearing or option-like revision raises."""
@@ -77,7 +76,6 @@ def test_option_like_revision_is_refused(value: str) -> None:
         _refuse()(value, option="--base")
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 @pytest.mark.parametrize(
     "value",
     ["main", "origin/main", "feature/x", "deadbeef", "HEAD~2", "origin/feature/x"],
@@ -87,7 +85,6 @@ def test_ordinary_revisions_are_accepted(value: str) -> None:
     _refuse()(value, option="--base")
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_fetch_argv_has_end_of_options(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     """Every fetch puts ``--end-of-options`` before the remote positional."""
     import mergecraft.utils.offline_diff as offline_diff
@@ -115,7 +112,6 @@ def test_fetch_argv_has_end_of_options(tmp_path: Path, monkeypatch: MonkeyPatch)
     assert all(args.index("--end-of-options") < args.index("origin") for args in fetches)
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_diff_argv_has_end_of_options(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     """Every diff puts ``--end-of-options`` before its revision positional."""
     import mergecraft.utils.offline_diff as offline_diff

@@ -145,7 +145,6 @@ REVISION_CASES = [
 ]
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 @pytest.mark.parametrize(
     ("flag", "value"), REVISION_CASES, ids=[f"{f}{v}" for f, v in REVISION_CASES]
 )
@@ -187,7 +186,6 @@ def test_option_like_revision_is_refused_before_git(
     assert git_calls == []
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_remote_head_option_is_refused(tmp_path: Path) -> None:
     """A remote ``--head`` is refused before any fetch, and runs nothing."""
     bare = tmp_path / "origin.git"
