@@ -39,7 +39,6 @@ def test_learnings_sections_are_found() -> None:
     assert LEARNINGS_PATH in _glossary_learnings_entry()
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_learnings_docs_match_ephemeral_persistence() -> None:
     """While persistence is workspace-local, the docs must not promise more."""
     if not persist_is_ephemeral():

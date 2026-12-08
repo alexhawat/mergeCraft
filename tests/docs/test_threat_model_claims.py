@@ -13,8 +13,6 @@ import importlib
 import ipaddress
 import re
 
-import pytest
-
 from mergecraft.security.egress import _blocked_address
 from tests.ci.workflow_support import REPO_ROOT
 
@@ -108,7 +106,6 @@ def test_documented_non_controls_stay_uncalled_by_product_code() -> None:
         assert not callers, f"{func} is now called from {callers}; update THREAT-MODEL.md"
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_known_gaps_are_still_gaps() -> None:
     """Every address the Known gaps table names must still pass the SSRF guard."""
     section = _section("## Known gaps")
@@ -131,7 +128,6 @@ def test_known_gaps_are_still_gaps() -> None:
     )
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_documented_refusals_are_refused() -> None:
     """A representative of each class the SSRF section says is refused must be."""
     section = _section("## SSRF on external retrieval")
@@ -145,7 +141,6 @@ def test_documented_refusals_are_refused() -> None:
     assert not problems, "\n".join(problems)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_test_paths_in_every_section_exist() -> None:
     """Every test path anywhere in the document must exist, not only in the table."""
     refs = _TEST.findall(_document())
