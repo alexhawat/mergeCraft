@@ -453,9 +453,8 @@ def test_token_lives_in_the_main_only_environment() -> None:
     approve = job(doc, "approve")
     assert approve["environment"] == "dependabot-approval"
     assert "refs/heads/main" in approve["if"]
-    for name, spec in doc["jobs"].items():
-        uses_secret = TOKEN_ENV in json.dumps(spec)
-        assert uses_secret == (name == "approve"), name
+    token_jobs = {name for name, spec in doc["jobs"].items() if TOKEN_ENV in json.dumps(spec)}
+    assert token_jobs == {"approve"}
 
 
 def test_no_other_workflow_reads_the_token() -> None:
