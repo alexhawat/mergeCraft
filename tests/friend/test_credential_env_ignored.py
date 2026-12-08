@@ -10,11 +10,12 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from typing import Any
-
-import pytest
+from typing import TYPE_CHECKING, Any
 
 from tests.friend.conftest import build_client, build_state, write_config, write_workflow
+
+if TYPE_CHECKING:
+    import pytest
 
 ROUTE_CONFIG = """\
 providers:
@@ -63,7 +64,6 @@ def _put(client: Any, auth: dict[str, str], provider: str = "deepseek") -> Any:
     )
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_local_write_leaves_env_ignored(
     friend_repo: Path, auth: dict[str, str], client: Any
 ) -> None:
@@ -77,7 +77,6 @@ def test_local_write_leaves_env_ignored(
     assert _git(friend_repo, "check-ignore", "-q", "--no-index", "--", ".env").returncode == 0
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_rule_that_cannot_ignore_is_a_write_failure(
     friend_repo: Path,
     auth: dict[str, str],

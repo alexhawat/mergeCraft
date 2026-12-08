@@ -54,7 +54,6 @@ def _ignored(repo: Path, rel: str) -> bool:
     return _git(repo, "check-ignore", "-q", "--no-index", "--", rel).returncode == 0
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_unignored_env_gets_ignore_rule(tmp_path: Path) -> None:
     """A repository without ``.gitignore`` gets the ``.env`` rule ``init`` writes."""
     git_ignore = _git_ignore()
@@ -67,7 +66,6 @@ def test_unignored_env_gets_ignore_rule(tmp_path: Path) -> None:
     assert _ignored(repo, ".env")
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_nested_env_gets_anchored_rule(tmp_path: Path) -> None:
     """A nested credential file gets a root-anchored rule, not a bare basename."""
     git_ignore = _git_ignore()
@@ -81,7 +79,6 @@ def test_nested_env_gets_anchored_rule(tmp_path: Path) -> None:
     assert _ignored(repo, "cfg/local.env")
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_negated_rule_refuses(tmp_path: Path) -> None:
     """A deeper ``!.env`` keeps the file visible, so the write must refuse."""
     git_ignore = _git_ignore()
@@ -96,7 +93,6 @@ def test_negated_rule_refuses(tmp_path: Path) -> None:
     assert not (repo / "sub" / ".env").exists()
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_check_ignore_failure_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An unreadable ``check-ignore`` answer fails closed."""
     git_ignore = _git_ignore()
@@ -112,7 +108,6 @@ def test_check_ignore_failure_refuses(tmp_path: Path, monkeypatch: pytest.Monkey
         git_ignore.ensure_git_ignored(repo / ".env")
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_write_env_value_leaves_env_ignored(tmp_path: Path) -> None:
     """The production writer leaves the file it wrote ignored by git."""
     repo = _init_repo(tmp_path)

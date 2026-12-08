@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
-import pytest
 from tests.cli.support_provider_registry import (
     AUTH_KIND_API_KEY,
     CUSTOM_BASE_URL,
@@ -101,7 +100,6 @@ def _auth(repo: Path, monkeypatch: MonkeyPatch) -> Any:
     )
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_local_scope_leaves_env_ignored(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     """A successful write into a repository without ``.gitignore`` ignores ``.env``."""
     repo = _init_repo(tmp_path)
@@ -115,7 +113,6 @@ def test_local_scope_leaves_env_ignored(tmp_path: Path, monkeypatch: MonkeyPatch
     assert _git(repo, "check-ignore", "-q", "--no-index", "--", ".env").returncode == 0
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_rule_that_cannot_ignore_refuses(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     """A deeper negation keeps ``.env`` visible, so the command refuses and writes nothing."""
     repo = _init_repo(tmp_path)
