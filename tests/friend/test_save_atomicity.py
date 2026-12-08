@@ -148,8 +148,8 @@ def test_clone_save_with_unwritable_workflow_changes_nothing(
     )
 
     assert response.headers["content-type"].startswith("application/json"), response.text
-    assert response.status_code in {409, 500}, response.text
-    assert response.json()["error"]["code"] in {"unsafe-path", "write-failed"}
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "unsafe-path"
     assert not (friend_repo / CONFIG).exists()
     assert dict(workspace.overlay) == overlay_before
 

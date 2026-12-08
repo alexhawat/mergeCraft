@@ -324,3 +324,39 @@ def test_a_restore_never_writes_through_a_leaf_link(
     assert victim.read_text(encoding="utf-8") == "NOT-ME\n"
     assert not config.is_symlink()
     assert config.read_text(encoding="utf-8") == "config: 1\n"
+
+
+def test_a_restore_that_fails_is_reported_and_leaves_no_temporary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.friend.safe_files import PipelineWriteFailed, write_pipeline_files
+
+    root = _root(tmp_path)
+    (root / ".mergecraft").mkdir(parents=True)
+    (root / ".github" / "workflows").mkdir(parents=True)
+    config = root / CONFIG
+    workflow = root / WORKFLOW
+    config.write_text("config: 1\n", encoding="utf-8")
+    workflow.write_text("name: old\n", encoding="utf-8")
+    real_replace = os.replace
+    seen = {"workflow_failed": False}
+
+    def failing_replace(source: object, destination: object) -> None:
+        name = Path(str(destination)).name
+        if name == "mergecraft.yml":
+            seen["workflow_failed"] = True
+            raise OSError(28, "No space left on device", str(destination))
+        if name == "config.yaml" and seen["workflow_failed"]:
+            raise OSError(28, "No space left on device", str(destination))
+        real_replace(source, destination)
+
+    monkeypatch.setattr("mergecraft.friend.safe_files.os.replace", failing_replace)
+
+    with pytest.raises(PipelineWriteFailed) as caught:
+        write_pipeline_files(root, {CONFIG: "config: 2\n", WORKFLOW: "name: new\n"})
+
+    assert caught.value.restored is False
+    assert "could not be restored" in str(caught.value)
+    assert "both files are unchanged" not in str(caught.value)
+    assert config.read_text(encoding="utf-8") == "config: 2\n"
+    assert _temporaries(root) == []
