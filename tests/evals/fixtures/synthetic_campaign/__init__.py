@@ -364,7 +364,7 @@ def build(root: Path, *, clean: int = 4, defective: int = 4) -> SyntheticCampaig
         "per_review_cost_budget_usd": 0.5,
         "retry_limit": 0,
         "expected_case_count": len(cases),
-        "total_campaign_spend_ceiling_usd": 30.0,
+        "total_campaign_spend_ceiling_usd": 10.0 + 3.0 * len(cases),
     }
     manifest_path = root / "manifest.json"
     manifest_hash = _write_json(manifest_path, manifest)

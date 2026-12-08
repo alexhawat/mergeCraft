@@ -16,7 +16,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-import pytest
+from typer.testing import CliRunner
+
+from mergecraft.cli.app import app
 from tests.evals.fixtures.synthetic_campaign import (
     RATER_A,
     REPETITIONS,
@@ -24,9 +26,6 @@ from tests.evals.fixtures.synthetic_campaign import (
     build,
     write_runs,
 )
-from typer.testing import CliRunner
-
-from mergecraft.cli.app import app
 
 
 def _published(tmp_path: Path, *, clean: int = 4, defective: int = 4) -> SyntheticCampaign:
@@ -73,14 +72,12 @@ def _rewrite_receipt(campaign: SyntheticCampaign, payload: dict[str, Any]) -> No
     campaign.manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 def test_a_missing_directory_is_refused(tmp_path: Path) -> None:
     result = _gate(tmp_path / "absent")
     assert result.exit_code != 0
     assert "does not exist" in result.stdout + result.stderr
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 def test_a_synthetic_campaign_is_refused(tmp_path: Path) -> None:
     campaign = _published(tmp_path, clean=30, defective=30)
     result = _gate(campaign.root)
@@ -88,7 +85,6 @@ def test_a_synthetic_campaign_is_refused(tmp_path: Path) -> None:
     assert "synthetic" in (result.stdout + result.stderr)
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 def test_a_hash_mismatch_is_refused(tmp_path: Path) -> None:
     campaign = _published(tmp_path)
     run = _run_files(campaign)[0]
@@ -98,13 +94,13 @@ def test_a_hash_mismatch_is_refused(tmp_path: Path) -> None:
     assert "hash" in (result.stdout + result.stderr).lower()
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 def test_two_runs_instead_of_three_are_refused(tmp_path: Path) -> None:
     campaign = _published(tmp_path)
     summary = _summary(campaign)
     for run in _run_files(campaign):
         if f"repeat-{REPETITIONS:03d}-" in run.name:
-            summary["input_result_sha256"].pop(run.name)
+            for name in (run.name, run.with_suffix(".receipt.json").name):
+                summary["input_result_sha256"].pop(name, None)
             run.unlink()
             run.with_suffix(".receipt.json").unlink()
     _write_summary(campaign, summary)
@@ -113,7 +109,6 @@ def test_two_runs_instead_of_three_are_refused(tmp_path: Path) -> None:
     assert "three complete runs" in (result.stdout + result.stderr)
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 def test_a_run_without_detection_is_refused(tmp_path: Path) -> None:
     campaign = _published(tmp_path)
     run = _run_files(campaign)[0]
@@ -125,7 +120,6 @@ def test_a_run_without_detection_is_refused(tmp_path: Path) -> None:
     assert "detection" in (result.stdout + result.stderr).lower()
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 def test_a_single_rater_receipt_is_refused(tmp_path: Path) -> None:
     campaign = _published(tmp_path)
     receipt = json.loads(campaign.receipt_path.read_text(encoding="utf-8"))
@@ -137,7 +131,6 @@ def test_a_single_rater_receipt_is_refused(tmp_path: Path) -> None:
     assert "two" in (result.stdout + result.stderr).lower()
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 def test_a_campaign_below_the_release_bar_is_refused(tmp_path: Path) -> None:
     campaign = _published(tmp_path)
     result = _gate(campaign.root)
