@@ -1,0 +1,56 @@
+"""Call the packet approval gate with the accepted verdict it now requires.
+
+``decide_approval``'s packet overload requires an ``accepted_verdict`` keyword.
+:func:`packet_approval` supplies an ``approve`` bound to the packet's reviewed
+head by default, so a test whose point is elsewhere keeps its historical
+assertion; pass ``verdict=None`` to exercise the no-accepted-verdict branch.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    from mergecraft.evidence.packet import MergeEvidencePacket
+
+
+def accepted_verdict(
+    commit_sha: str | None,
+    verdict: Literal["approve", "request_changes"] = "approve",
+) -> Any:
+    """Build an ``AcceptedVerdict`` bound to ``commit_sha``."""
+    from mergecraft.agents.gates import AcceptedVerdict
+
+    return AcceptedVerdict(verdict=verdict, commit_sha=commit_sha)
+
+
+def packet_approval(
+    packet: MergeEvidencePacket,
+    *,
+    run_succeeded: bool,
+    tier: Any,
+    verdict: Literal["approve", "request_changes"] | None = "approve",
+    commit_sha: str | None = None,
+) -> Any:
+    """Return the packet overload's decision with an accepted verdict supplied.
+
+    Args:
+        packet: The evidence packet to judge.
+        run_succeeded: The run's completion input.
+        tier: The trust tier input.
+        verdict: ``"approve"``, ``"request_changes"`` or ``None`` (no accepted verdict).
+        commit_sha: The commit the verdict is bound to; defaults to the packet's
+            reviewed head, which is what a real accepted verdict on this run carries.
+
+    Returns:
+        The packet ``Decision`` row.
+    """
+    from mergecraft.agents import gates
+
+    bound = packet.reviewed_head_sha if commit_sha is None else commit_sha
+    return gates.decide_approval(
+        packet,
+        run_succeeded=run_succeeded,
+        tier=tier,
+        accepted_verdict=None if verdict is None else accepted_verdict(bound, verdict),
+    )

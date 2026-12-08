@@ -18,8 +18,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from tests.support.approval import packet_approval
 
-from mergecraft.agents.gates import decide_approval
 from mergecraft.analyzers.finding import Finding, make_finding
 from mergecraft.evidence.run_packet import build_run_packet
 from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
@@ -95,7 +95,7 @@ def test_packet_from_run_carries_agent_blocker_into_decide_approval(
         "D7: the packet must include agent findings, not only analyzer_run.findings "
         f"(got sources={sources!r} count={len(packet.findings)})"
     )
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "failure", (
         f"D7: agent {severity} on the packet path must yield verdict failure, "
         f"not {decision.verdict!r}"
@@ -131,7 +131,7 @@ def test_packet_unions_agent_and_analyzer_findings(tmp_path: Path) -> None:
     sources = {finding.source for finding in packet.findings}
     assert "agent" in sources, f"D7: packet missing agent findings (got {sources!r})"
     assert "analyzer" in sources, f"D7: packet missing analyzer findings (got {sources!r})"
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "failure"
 
 
@@ -139,7 +139,7 @@ def test_empty_findings_stay_neutral_not_success(tmp_path: Path) -> None:
     """D7: empty-list guard stays — trusted + succeeded + no findings is not success."""
     ctx = _ctx(tmp_path, agent_findings=[], analyzer_findings=[], analyzer_ran=True)
     packet = build_run_packet(ctx, change_id="acme/demo#42", run_succeeded=True)
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict != "success"
     assert decision.verdict == "neutral"
 
@@ -149,5 +149,5 @@ def test_untrusted_tier_never_succeeds_even_with_agent_minor(tmp_path: Path) -> 
     minor = _finding(severity="Minor", source="agent", rule_id="AGENT-NIT", path="src/n.py")
     ctx = _ctx(tmp_path, agent_findings=[minor], trust_tier="untrusted")
     packet = build_run_packet(ctx, change_id="acme/demo#42", run_succeeded=True)
-    decision = decide_approval(packet, run_succeeded=True, tier="untrusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="untrusted")
     assert decision.verdict != "success"

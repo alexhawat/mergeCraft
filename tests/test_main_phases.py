@@ -100,6 +100,7 @@ async def test_run_context_carries_every_phase_input(
         settings=settings,
         event_name="workflow_dispatch",
         event_payload={"action": "workflow_dispatch"},
+        agent=FakeAgent(selected_mode="Plan"),
         env={
             "INPUT_MODEL": explicit_model,
             "INPUT_ANALYZERS": "full",
