@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests.support.approval import packet_approval
+
 _TWO_FILES = (
     "diff --git a/src/a.py b/src/a.py\n"
     "--- a/src/a.py\n"
@@ -362,7 +364,6 @@ def test_coverage_does_not_mask_an_agent_failure() -> None:
 
 def test_a_blocker_still_wins_over_incomplete_coverage() -> None:
     """Blockers are never masked: an incomplete run with a Major finding is ``failure``."""
-    from mergecraft.agents.gates import decide_approval
     from mergecraft.analyzers.finding import make_finding
     from mergecraft.evidence.build import build_packet
     from mergecraft.evidence.coverage import account_coverage
@@ -396,9 +397,9 @@ def test_a_blocker_still_wins_over_incomplete_coverage() -> None:
         coverage=incomplete,
     )
 
-    assert decide_approval(packet, run_succeeded=False, tier="trusted").verdict == "failure"
+    assert packet_approval(packet, run_succeeded=False, tier="trusted").verdict == "failure"
     clean = packet.model_copy(update={"findings": []})
-    assert decide_approval(clean, run_succeeded=False, tier="trusted").verdict == "neutral"
+    assert packet_approval(clean, run_succeeded=False, tier="trusted").verdict == "neutral"
 
 
 # ── the setting ───────────────────────────────────────────────────────────────

@@ -27,6 +27,7 @@ import typing
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from tests.support.publication import record_accepted
 
 from mergecraft.analyzers.run import PASSING_CHECK_STATUSES, AnalyzerOutcome, CheckStatus
 
@@ -141,6 +142,7 @@ def test_low_risk_passing_is_reachable_from_build_run_packet(tmp_path: Path) -> 
     # auditor raises ``no-post-edit-verification`` at ``Major``, which is a
     # blocker and would mask the reachability this test is about.
     record_tool_call(ctx.tool_state, tool="run_static_checks", arguments={}, ok=True)
+    record_accepted(ctx)
     packet = build_run_packet(ctx, change_id="acme/demo#42", run_succeeded=True)
 
     assert packet.findings, "a success verdict requires attested findings"
