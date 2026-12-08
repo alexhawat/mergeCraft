@@ -136,16 +136,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- `mergecraft review` no longer includes untracked credential files (`.env*`,
-  `.mergecraft/config.local.yaml`, the file `MERGECRAFT_ENV` names) in the
-  review input and reports them as not reviewed.
-- Commands that write `.env` now make sure git ignores the file, and refuse when
-  it cannot be ignored.
-- The local diff is no longer affected by user git configuration (colour, path
-  prefixes, relative paths); a `--diff` file that is not a unified diff is
-  refused with exit `2`.
-- Revision arguments that start with `-` are refused with exit `2` before git
-  runs.
+- `mergecraft review` keeps credential files out of the review input and reports them as not
+  reviewed.
+- Commands that write an environment file now make sure git ignores it, and refuse when it cannot
+  be ignored.
+- The local diff is no longer affected by user git configuration (colour, path prefixes, relative
+  paths); a `--diff` file that is not a unified diff is refused with exit `2`.
+- Revision arguments that start with `-` are refused with exit `2` before git runs.
 
 ## 0.1.0a7
 ### Breaking — action required
