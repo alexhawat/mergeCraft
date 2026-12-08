@@ -70,6 +70,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Policy rules are evaluated against every path the pull request changes, including files the
+  review diff leaves out through the ignore globs or the diff-line budget, so a rule scoped to a
+  lockfile or a generated bundle fires. A truncated files-API listing is reported as unevaluated
+  policy instead of being reviewed silently. The review diff itself is unchanged.
+
+- Changed-line coverage counts only lines an observed read returned. Reading an unrelated file,
+  running `tail`, `grep`, `rg`, `awk` or a pipeline, and reading a file's current content no longer
+  covers a change; `cat`, `bat`, `less`, `more`, `nl`, `git show HEAD:<path>` and an explicit
+  `sed`/`head` span still do, and a deletion is covered when the diff section that shows it was
+  read. Runs may now end `inconclusive` until the reviewer reads the named ranges.
+
+- Rule scopes accept the directory spellings operators write: a leading `/` is dropped and a
+  trailing `/` means the whole directory (`infra/` behaves like `infra/**`). Waivers are not
+  normalised, and a waiver written that way is named in the run log.
+
 - Documentation now tells the truth about the product's state: the landing page states the alpha
   status, the unmeasured review quality, the fork-secret posture and the CLI-only features before
   the quickstart; consumer docs name the `mergecraft-approval` check as the gate and the
