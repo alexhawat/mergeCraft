@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 from mergecraft.classify.risk import format_risk_line
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
 
 DETERMINISTIC_RECORD_MARKER: str = "<!-- mergecraft-deterministic-record:v1 -->"
@@ -295,6 +295,8 @@ def render_deterministic_review_block(
     image_source_sha: str | None = None,
     review_skills: Sequence[str] | None = None,
     review_mcp_servers: Sequence[str] | None = None,
+    judge_verdicts: Sequence[Mapping[str, Any]] | None = None,
+    jev_advisory: str | None = None,
 ) -> str:
     """Render the authoritative deterministic review record (D6/D7).
 
@@ -624,9 +626,24 @@ def render_deterministic_review_block(
             f"**{label} — reason:** `{rejection_reason}`",
         ]
 
+    advisory_lines: list[str] = []
+    if judge_verdicts:
+        from mergecraft.agents.verifier import render_judge_verdicts_section
+
+        judge_section = render_judge_verdicts_section(judge_verdicts)
+        if judge_section:
+            advisory_lines.extend(["", judge_section])
+    if jev_advisory and jev_advisory.strip():
+        advisory_lines.extend(["", jev_advisory.strip()])
+
     return (
         "\n".join(
-            header_lines + pre_merge_lines + finding_lines + run_health_lines + verdict_lines
+            header_lines
+            + pre_merge_lines
+            + finding_lines
+            + run_health_lines
+            + verdict_lines
+            + advisory_lines
         ).rstrip()
         + "\n"
     )

@@ -62,6 +62,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   does not run for `dep_test`; promotion pull requests into `main` are reviewed as before
   ([workflows docs](docs/workflows.md#the-dep_test-staging-branch)).
 
+- Dependabot version updates for all four ecosystems (uv, GitHub Actions, Docker and the agent
+  CLI lockfile) now open against the `dep_test` staging branch instead of `main`. Security
+  updates still open against `main`, as GitHub always targets the default branch for them.
+  Contributors can read what the branch is for, who merges into it and how it reaches `main` in
+  [Staging branch](.github/CONTRIBUTING.md#staging-branch).
+
 ### Fixed
 
 - A review run that is still going after a newer push no longer reviews the newer head. The
@@ -108,6 +114,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose newest review passed is reviewed again, as in 0.1.0a6 (#1490).
 - The comments on this repository's advisory Sonnet review job no longer say
   the pinned Action ignores `review_event`.
+
+### Internal
+
+- Dependabot pull requests no longer wait for a human code-owner review.
+  `.github/workflows/dependabot-approve.yml` runs
+  `scripts/approve_dependabot_prs.py` hourly and approves them with a
+  code-owner user account's token, which an App review can never replace. It
+  approves only a pull request whose net diff is exactly Dependabot's own signed
+  commit: a maintainer's "Update branch" merge is fine, any other commit is not.
+  It skips a pull request a reviewer has requested changes on. Required checks
+  and the human merge are unchanged. The token is an environment secret limited
+  to `main`; operator setup is in `.github/CONTRIBUTING.md`.
 
 ## 0.1.0a7
 ### Breaking — action required
