@@ -65,8 +65,10 @@ def slot_target(slug: str, settings: RepoSettings) -> str:
     return _slot_target(slug, settings)
 
 
-def _positions(chain: tuple[str, ...], sources: tuple[str, ...]) -> str:
+def _positions(chain: tuple[str, ...], sources: tuple[str, ...] | None) -> str:
     models = "\n".join(f"      - {slug}" for slug in chain)
+    if sources is None:
+        return f"    modelChain:\n{models}"
     names = "\n".join(f"      - {source}" for source in sources)
     return f"    modelChain:\n{models}\n    credentialEnv:\n{names}\n"
 
@@ -76,13 +78,17 @@ def slot_config(
     second_chain: tuple[str, ...] = (A, B, C),
     second_sources: tuple[str, ...] = SLOT_SOURCES,
     third_chain: tuple[str, ...] = (C,),
-    third_sources: tuple[str, ...] = (SLOT_SOURCES[0],),
+    third_sources: tuple[str, ...] | None = (SLOT_SOURCES[0],),
     second_after: str | None = "reviewer",
     third_after: str | None = "reviewer-2",
     second_required: bool | None = None,
     third_required: bool | None = None,
 ) -> str:
-    """Return the three-reviewer YAML fixture with bound secondary positions."""
+    """Return the three-reviewer YAML fixture with bound secondary positions.
+
+    ``third_sources=None`` leaves ``reviewer-3`` unbound, for a peer that
+    shares a provider target with a bound reviewer in the same dispatch level.
+    """
     after_second = f"    after: {second_after}\n" if second_after else ""
     after_third = f"    after: {third_after}\n" if third_after else ""
     required_second = f"    required: {str(second_required).lower()}\n" if second_required else ""

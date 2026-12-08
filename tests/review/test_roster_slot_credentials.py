@@ -24,6 +24,7 @@ from tests.support.slot_roster import (
     SECONDARY_ID,
     SLOT_SOURCES,
     SLOT_VALUES,
+    THIRD_ID,
     A,
     B,
     C,
@@ -414,6 +415,92 @@ agents:
     instructions = result.metadata.get("reviewer_dispatch_instructions", "")
     assert "reviewer-2" not in instructions
     assert "reviewer-3" in instructions
+
+
+@pytest.mark.asyncio
+async def test_an_unbound_peer_never_sees_a_bound_slot_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unbound peer beside a bound reviewer runs with the ambient provider key.
+
+    The run has at least one bound reviewer, so every server-side dispatch at
+    this level takes the target's lock. The unbound peer waits for the bound
+    reviewer's attempt to finish, then builds its child environment from the
+    restored ambient value, never from the slot's value.
+    """
+    from mergecraft.utils.secrets import build_agent_env
+
+    ambient = "ambient-anthropic-key"
+    target = "ANTHROPIC_API_KEY"
+    write_config(
+        tmp_path,
+        slot_config(
+            second_chain=(A,),
+            second_sources=(SLOT_SOURCES[0],),
+            third_chain=(A,),
+            third_sources=None,
+            second_after="reviewer",
+            third_after="reviewer",
+        ),
+    )
+    monkeypatch.chdir(tmp_path)
+    _set_sources(monkeypatch)
+    monkeypatch.setenv(target, ambient)
+    settings = load_repo_settings(root=tmp_path, load_learnings_files=False)
+    tool_context = make_slot_tool_context(tmp_path)
+
+    bound_inside = asyncio.Event()
+    peer_recorded = asyncio.Event()
+    blocked_on_the_lock: list[bool] = []
+    seen: list[dict[str, Any]] = []
+
+    class _PeerAgent(RecordingSlotAgent):
+        async def run(self, ctx: Any) -> AgentResult:
+            from mergecraft.mcp.tool_state import record_reviewer_dispatch_run
+
+            agent_id = recording_agent_id(ctx.instructions) or ""
+            slug = ctx.resolved_model or ""
+            attempt_target = slot_target(slug, self._settings)
+            if agent_id == SECONDARY_ID:
+                bound_inside.set()
+                try:
+                    # The unbound peer sets this once it has recorded. With the
+                    # target lock in place it cannot start until this attempt
+                    # exits, so the wait times out and the lock is released.
+                    await asyncio.wait_for(peer_recorded.wait(), timeout=0.5)
+                except TimeoutError:
+                    blocked_on_the_lock.append(True)
+            else:
+                await asyncio.wait_for(bound_inside.wait(), timeout=5.0)
+                seen.append(
+                    {
+                        "agent_id": agent_id,
+                        "target": attempt_target,
+                        "env_value": os.environ.get(attempt_target),
+                        "child_value": build_agent_env("claude", model=slug).get(attempt_target),
+                    }
+                )
+                peer_recorded.set()
+            record_reviewer_dispatch_run(
+                ctx.tool_state,
+                agent_id=agent_id,
+                findings=[],
+                model_slug=ctx.resolved_model,
+            )
+            return AgentResult(success=True, terminal_submission_received=True)
+
+    agent = _PeerAgent(settings)
+    install_slot_fakes(monkeypatch, agent)
+    summary = await _run_roster(tmp_path, tool_context, settings)
+
+    assert summary.hard_error is None
+    assert [row["agent_id"] for row in seen] == [THIRD_ID]
+    row = seen[0]
+    assert row["target"] == target
+    assert row["env_value"] == ambient, "the unbound peer saw the bound slot's key"
+    assert row["child_value"] == ambient, "the unbound peer's child carried the bound slot's key"
+    assert os.environ.get(target) == ambient
+    assert blocked_on_the_lock == [True], "the unbound peer did not wait for the target lock"
 
 
 @pytest.mark.asyncio

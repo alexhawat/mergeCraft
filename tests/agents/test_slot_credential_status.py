@@ -129,6 +129,66 @@ def test_provider_without_an_api_key_target_fails_registry_validation(
     assert provider in message
 
 
+@pytest.mark.asyncio
+async def test_a_bound_position_without_a_target_refuses_before_dispatch(
+    tmp_path: Path,
+) -> None:
+    """A bound primary with an ``oauth`` provider is refused by the run path, not started.
+
+    The review dispatch validates a bound primary before it reaches the chain, so
+    the operator sees the registry error naming the agent, position and provider
+    instead of a provider attempt keyed with a variable the run cannot place.
+    """
+    from mergecraft.agents.shared import AgentResult
+    from mergecraft.mcp.tool_state import init_tool_state
+    from mergecraft.review.pipeline.dispatch import dispatch_reviewer
+
+    settings = _settings(
+        tmp_path,
+        {
+            "models": [A],
+            "providers": [
+                {
+                    "label": "anthropic",
+                    "harness": "opencode",
+                    "envIndex": 3,
+                    "authKind": "oauth",
+                }
+            ],
+            "agents": {
+                "reviewer": {
+                    "role": "reviewer",
+                    "modelChain": [A],
+                    "credentialEnv": [SOURCE],
+                }
+            },
+        },
+    )
+    tool_state = init_tool_state(owner="local", name="demo", dir=str(tmp_path))
+    started: list[str] = []
+
+    async def run_once(slug: str) -> AgentResult:
+        started.append(slug)
+        return AgentResult(success=True, terminal_submission_received=True)
+
+    with pytest.raises(RegistryValidationError) as raised:
+        await dispatch_reviewer(
+            settings,
+            model_head=None,
+            model_pin=False,
+            tool_state=tool_state,
+            run_once=run_once,
+        )
+
+    message = str(raised.value)
+    primary = load_registry(settings=settings, repo_root=tmp_path).resolve_roles("reviewer")[0]
+    assert f"agent {primary.agent_id!r}" in message
+    assert "p0" in message
+    assert A in message
+    assert "anthropic" in message
+    assert started == [], "a provider must not start for a position with no API-key target"
+
+
 def test_a_bound_position_is_available_only_when_its_own_variable_is_set(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

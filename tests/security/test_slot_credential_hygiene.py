@@ -9,6 +9,7 @@ value the overlay puts in a child is the active target variable.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import pytest
@@ -190,3 +191,130 @@ def test_the_target_variable_carries_the_slot_value_and_nothing_else(
     assert carrying == {target}, f"only the target may carry the slot value: {carrying}"
     assert SOURCE_0 not in child
     assert SOURCE_1 not in child
+
+
+@pytest.mark.asyncio
+async def test_overlapping_bound_scopes_keep_the_name_hidden_until_the_last_exits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two peers' scopes overlap; the first to exit never re-admits a bound name."""
+    from mergecraft.utils.secrets import (
+        bound_credential_env_scope,
+        build_agent_env,
+        clear_env_allowlist,
+        filter_env,
+        set_env_allowlist,
+    )
+
+    _set_sources(monkeypatch)
+    set_env_allowlist("\n".join(SOURCES))
+    try:
+        outside = filter_env()
+        assert all(name in outside for name in SOURCES), (
+            "the allowlist admits them outside any scope"
+        )
+
+        first_inside = asyncio.Event()
+        second_inside = asyncio.Event()
+        first_exited = asyncio.Event()
+        observed: dict[str, dict[str, bool]] = {}
+
+        async def first() -> None:
+            with bound_credential_env_scope(SOURCES):
+                first_inside.set()
+                await second_inside.wait()
+            first_exited.set()
+
+        async def second() -> None:
+            await first_inside.wait()
+            with bound_credential_env_scope(SOURCES):
+                second_inside.set()
+                # ``first`` has exited here; this peer still needs the names hidden.
+                await first_exited.wait()
+                observed["filtered"] = {name: name in filter_env() for name in SOURCES}
+                observed["child"] = {name: name in build_agent_env("claude") for name in SOURCES}
+
+        await asyncio.gather(first(), second())
+        after = filter_env()
+    finally:
+        clear_env_allowlist()
+
+    assert observed["filtered"] == dict.fromkeys(SOURCES, False), observed["filtered"]
+    assert observed["child"] == dict.fromkeys(SOURCES, False), observed["child"]
+    assert all(name in after for name in SOURCES), "the last scope to exit must re-admit the names"
+
+
+@pytest.mark.asyncio
+async def test_two_overlays_on_different_targets_restore_a_shared_competing_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A gateway name two overlays share is hidden until both exit, then restored once."""
+    import os
+
+    from mergecraft.agents.resolution.credentials import SlotBinding, slot_credential, slot_target
+    from mergecraft.utils.secrets import build_agent_env
+
+    gateway = "MERGECRAFT_CUSTOM_PROVIDER_API_KEY"
+    gateway_value = "ambient-gateway-key"
+    source_a = "DEMO_ALPHA_KEY"
+    source_b = "DEMO_BETA_KEY"
+    value_a = "slot-key-0-DO-NOT-LEAK"
+    value_b = "slot-key-1-DO-NOT-LEAK"
+    slug_a = "zeta/model-a"
+    slug_b = "omega/model-b"
+    settings = RepoSettings.model_validate(
+        {
+            "models": [slug_a, slug_b],
+            "providers": [
+                {"label": "zeta", "harness": "opencode", "envIndex": 30, "authKind": "api_key"},
+                {"label": "omega", "harness": "opencode", "envIndex": 31, "authKind": "api_key"},
+            ],
+        }
+    )
+    slot_a = SlotBinding(slug=slug_a, source=source_a)
+    slot_b = SlotBinding(slug=slug_b, source=source_b)
+    target_a = slot_target(slug_a, settings)
+    target_b = slot_target(slug_b, settings)
+    assert target_a != target_b
+    monkeypatch.setenv(source_a, value_a)
+    monkeypatch.setenv(source_b, value_b)
+    monkeypatch.setenv(gateway, gateway_value)
+    monkeypatch.delenv(target_a, raising=False)
+    monkeypatch.delenv(target_b, raising=False)
+
+    first_inside = asyncio.Event()
+    second_inside = asyncio.Event()
+    first_exited = asyncio.Event()
+    observed: dict[str, object] = {}
+
+    async def first() -> None:
+        with slot_credential(slot_a, settings):
+            first_inside.set()
+            await second_inside.wait()
+        first_exited.set()
+
+    async def second() -> None:
+        await first_inside.wait()
+        with slot_credential(slot_b, settings):
+            second_inside.set()
+            await first_exited.wait()
+            # ``first`` has exited but this overlay still needs the shared name hidden.
+            observed["gateway_while_second_runs"] = os.environ.get(gateway)
+            child = build_agent_env("opencode", model=slug_b)
+            observed["gateway_in_child"] = gateway in child
+            observed["gateway_value_in_child"] = gateway_value in child.values()
+
+    await asyncio.gather(first(), second())
+
+    assert observed["gateway_while_second_runs"] is None, (
+        "the ambient gateway credential reappeared while a peer still needed it hidden"
+    )
+    assert observed["gateway_in_child"] is False
+    assert observed["gateway_value_in_child"] is False
+    assert os.environ.get(gateway) == gateway_value, "the shared ambient value was not restored"
+    assert os.environ.get(target_a) is None
+    assert os.environ.get(target_b) is None
+    carrying = [name for name, value in os.environ.items() if value == gateway_value]
+    assert carrying == [gateway], (
+        f"the ambient value must be restored once, under its own name: {carrying}"
+    )
