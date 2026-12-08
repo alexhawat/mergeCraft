@@ -50,33 +50,28 @@ def _manifests() -> list[Any]:
     return list(load_catalog())
 
 
-@pytest.mark.xfail(reason="green after W4: provisioning column", strict=True)
 @pytest.mark.parametrize("tool_id", _UNPROVISIONED_MANAGED)
 def test_unprovisioned_managed_rows_say_so(tool_id: str) -> None:
     assert "not provisioned" in _row(_doc(), tool_id)
 
 
-@pytest.mark.xfail(reason="green after W4: provisioning column", strict=True)
 def test_semgrep_row_says_pypi_pin() -> None:
     row = _row(_doc(), "semgrep")
 
     assert "pinned PyPI version, no hash" in row
 
 
-@pytest.mark.xfail(reason="green after W4: provisioning column", strict=True)
 @pytest.mark.parametrize("tool_id", ["trivy", "actionlint"])
 def test_pinned_download_rows(tool_id: str) -> None:
     assert "pinned download" in _row(_doc(), tool_id)
 
 
-@pytest.mark.xfail(reason="green after W4: presidio provisioning status", strict=True)
 def test_presidio_row_is_not_provisioned() -> None:
     row = _row(_doc(), "presidio")
 
     assert "not provisioned" in row
 
 
-@pytest.mark.xfail(reason="green after W4: computed count", strict=True)
 def test_declared_unavailable_count_is_computed() -> None:
     from mergecraft.analyzers.registry import load_catalog
 
@@ -87,7 +82,6 @@ def test_declared_unavailable_count_is_computed() -> None:
     assert f"{declared} `declared_unavailable` manifests" in doc
 
 
-@pytest.mark.xfail(reason="green after W4: provisioning status for every managed row", strict=True)
 def test_every_managed_manifest_has_a_status() -> None:
     from mergecraft.analyzers import execution
 
