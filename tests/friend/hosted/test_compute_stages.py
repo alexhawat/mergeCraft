@@ -69,8 +69,12 @@ def test_the_my_ci_schema_has_seven_titled_keys_and_no_ref(
     assert timeout["minimum"] == 60
     assert timeout["maximum"] == 3000
     ceiling = schema["properties"]["tokenCeiling"]
-    assert ceiling["minimum"] == 1
-    assert ceiling["maximum"] == 100000000
+    integer_part = next(
+        option for option in ceiling.get("anyOf", [ceiling]) if option.get("type") == "integer"
+    )
+    assert integer_part["minimum"] == 1
+    assert integer_part["maximum"] == 100000000
+    assert any(option.get("type") == "null" for option in ceiling.get("anyOf", []))
 
 
 @pytest.mark.parametrize("stage_id", ["event", "context", "unknown-stage"])

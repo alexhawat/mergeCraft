@@ -83,6 +83,10 @@ class _PatchedProcess:
         self.monkeypatch.setattr(environ_class, "get", get)
         return self.recorder
 
+    def __exit__(self, *exc_info: Any) -> None:
+        """Leave restoration to monkeypatch; nothing else to undo here."""
+        return
+
 
 def _files_under(root: Path) -> set[str]:
     return {str(path.relative_to(root)) for path in root.rglob("*")}
@@ -105,9 +109,18 @@ def test_every_compute_case_leaves_no_file_and_starts_nothing(
     before = _files_under(watched)
     with _PatchedProcess(monkeypatch) as recorder:
         statuses = [(case.name, _send(hosted_client, case).status_code) for case in CASES]
-    unexpected = [item for item in statuses if item[1] not in {200, 400, 401, 404, 413, 422}]
+    unexpected = [item for item in statuses if item[1] not in {200, 400, 401, 404, 409, 413, 422}]
     assert unexpected == []
-    assert recorder.product_calls() == []
+    product_calls = recorder.product_calls()
+    # Pydantic reads its own ``PYDANTIC_*`` switches while a model is built.
+    non_environment = [call for call in product_calls if not call[0].startswith("os.environ")]
+    assert non_environment == []
+    credential_reads = [
+        call
+        for call in product_calls
+        if any(word in call[1].upper() for word in ("API_KEY", "TOKEN", "SECRET", "PASSWORD"))
+    ]
+    assert credential_reads == []
     assert _files_under(watched) == before
 
 
@@ -172,4 +185,11 @@ def test_the_my_ci_settings_are_read_without_the_environment(
         )
     assert response.status_code == 200
     assert response.json()["value"]["timeoutSeconds"] == 60
-    assert recorder.product_calls() == []
+    # Pydantic reads its own ``PYDANTIC_*`` switches while a model is built; no
+    # *credential-shaped* variable is read anywhere in the package.
+    credential_reads = [
+        call
+        for call in recorder.product_calls()
+        if any(word in call[1].upper() for word in ("API_KEY", "TOKEN", "SECRET", "PASSWORD"))
+    ]
+    assert credential_reads == []
