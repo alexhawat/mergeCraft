@@ -228,7 +228,7 @@ def test_survivors_are_listed_without_verbose_and_written_to_the_job_summary(
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     rc = _run_cli_with_exit_codes(module, tmp_path, monkeypatch, [0, 0])
-    assert rc == 1  # 100% escape against the default 45% threshold
+    assert rc == 1  # 100% escape against the default 30% threshold
     out = capsys.readouterr().out
     assert "Surviving mutants" in out
     assert "sample.py L1" in out
@@ -269,11 +269,11 @@ def test_no_module_thresholds_flag_restores_the_overall_gate_only(
     assert rc == 0
 
 
-def test_the_approval_gate_has_a_module_limit_and_a_dedicated_test_file() -> None:
+def test_the_approval_gate_has_a_module_limit_and_mapped_test_packages() -> None:
     module = _load_mutate_module()
     assert "agents/gates.py" in module._load_module_thresholds()
     targets = module._load_module_test_dirs()["agents/gates.py"]
-    assert "tests/agents/test_gates_decision_contract.py" in targets
+    assert targets == ("tests/agents", "tests/evidence")
     assert (REPO_ROOT / "tests/agents/test_gates_decision_contract.py").is_file()
 
 
@@ -282,7 +282,6 @@ def test_the_approval_gate_has_a_module_limit_and_a_dedicated_test_file() -> Non
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_outcome_and_publication_modules_are_mapped_to_test_packages() -> None:
     module = _load_mutate_module()
     mapped = module._load_module_test_dirs()
@@ -297,7 +296,6 @@ def test_outcome_and_publication_modules_are_mapped_to_test_packages() -> None:
     assert [target for target in targets if "/" in target.removeprefix("tests/")] == []
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_default_threshold_is_30() -> None:
     module = _load_mutate_module()
     assert module.DEFAULT_THRESHOLD_PCT == 30.0
@@ -313,7 +311,6 @@ def test_default_threshold_is_30() -> None:
     assert "--threshold 30" in result.stdout
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_mirror_fallback_contains_every_build_input(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -337,14 +334,14 @@ def test_mirror_fallback_contains_every_build_input(
         missing = [
             relative
             for relative in includes
-            if (REPO_ROOT / relative).exists() and not (work_dir / relative).exists()
+            if (REPO_ROOT / relative.lstrip("/")).exists()
+            and not (work_dir / relative.lstrip("/")).exists()
         ]
         assert missing == [], f"mirror is missing {missing}"
     finally:
         cleanup()
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_ci_has_a_blocking_gate_mutation_job() -> None:
     from tests.ci.workflow_support import as_list, job, load_workflow
 
@@ -411,7 +408,6 @@ def _gate_repo(tmp_path: Path, changed: str) -> Path:
     return repo
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 @pytest.mark.parametrize(
     ("changed", "expected"),
     [
