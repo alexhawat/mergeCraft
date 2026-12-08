@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 import typer
 
+import mergecraft.utils.git_ignore as git_ignore
 from mergecraft.cli.auth_cmd import write_env_value
+from mergecraft.utils.git_ignore import NotIgnoredError, ensure_git_ignored
 from tests.support.cli_text import compact_cli_text
 
 # A placeholder, never a credential (§13).
@@ -38,29 +41,15 @@ def _init_repo(tmp_path: Path, *, gitignore: str | None = None) -> Path:
     return repo
 
 
-def _git_ignore() -> object:
-    """Return the helper module, failing on an assertion when it is absent."""
-    import importlib
-
-    try:
-        module = importlib.import_module("mergecraft.utils.git_ignore")
-    except ModuleNotFoundError:
-        module = None
-    assert module is not None, "mergecraft.utils.git_ignore is not implemented"
-    return module
-
-
 def _ignored(repo: Path, rel: str) -> bool:
     return _git(repo, "check-ignore", "-q", "--no-index", "--", rel).returncode == 0
 
 
 def test_unignored_env_gets_ignore_rule(tmp_path: Path) -> None:
     """A repository without ``.gitignore`` gets the ``.env`` rule ``init`` writes."""
-    git_ignore = _git_ignore()
-
     repo = _init_repo(tmp_path)
 
-    git_ignore.ensure_git_ignored(repo / ".env")
+    ensure_git_ignored(repo / ".env")
 
     assert (repo / ".gitignore").read_text(encoding="utf-8").splitlines() == [".env"]
     assert _ignored(repo, ".env")
@@ -68,12 +57,10 @@ def test_unignored_env_gets_ignore_rule(tmp_path: Path) -> None:
 
 def test_nested_env_gets_anchored_rule(tmp_path: Path) -> None:
     """A nested credential file gets a root-anchored rule, not a bare basename."""
-    git_ignore = _git_ignore()
-
     repo = _init_repo(tmp_path)
     (repo / "cfg").mkdir()
 
-    git_ignore.ensure_git_ignored(repo / "cfg" / "local.env")
+    ensure_git_ignored(repo / "cfg" / "local.env")
 
     assert "/cfg/local.env" in (repo / ".gitignore").read_text(encoding="utf-8").splitlines()
     assert _ignored(repo, "cfg/local.env")
@@ -81,31 +68,27 @@ def test_nested_env_gets_anchored_rule(tmp_path: Path) -> None:
 
 def test_negated_rule_refuses(tmp_path: Path) -> None:
     """A deeper ``!.env`` keeps the file visible, so the write must refuse."""
-    git_ignore = _git_ignore()
-
     repo = _init_repo(tmp_path, gitignore="*.env\n!.env\n")
     (repo / "sub").mkdir()
     (repo / "sub" / ".gitignore").write_text("!.env\n", encoding="utf-8")
 
-    with pytest.raises(git_ignore.NotIgnoredError):
-        git_ignore.ensure_git_ignored(repo / "sub" / ".env")
+    with pytest.raises(NotIgnoredError):
+        ensure_git_ignored(repo / "sub" / ".env")
 
     assert not (repo / "sub" / ".env").exists()
 
 
 def test_check_ignore_failure_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An unreadable ``check-ignore`` answer fails closed."""
-    git_ignore = _git_ignore()
-
     repo = _init_repo(tmp_path)
 
-    def failing_git(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+    def failing_git(args: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(args, 128, "", "boom")
 
     monkeypatch.setattr(git_ignore, "_run_git", failing_git)
 
-    with pytest.raises(git_ignore.NotIgnoredError):
-        git_ignore.ensure_git_ignored(repo / ".env")
+    with pytest.raises(NotIgnoredError):
+        ensure_git_ignored(repo / ".env")
 
 
 def test_write_env_value_leaves_env_ignored(tmp_path: Path) -> None:
@@ -157,30 +140,28 @@ def test_env_outside_any_repository_is_written(tmp_path: Path) -> None:
 
 def test_git_root_probe_failure_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A git failure while locating the root is not "outside a repository"."""
-    git_ignore = _git_ignore()
     repo = _init_repo(tmp_path)
     real_run = git_ignore._run_git
 
-    def failing_root(args: list[str], **kwargs: object) -> object:
+    def failing_root(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         if args[:2] == ["rev-parse", "--show-toplevel"]:
             raise FileNotFoundError("git")
         return real_run(args, **kwargs)
 
     monkeypatch.setattr(git_ignore, "_run_git", failing_root)
 
-    with pytest.raises(git_ignore.NotIgnoredError):
-        git_ignore.ensure_git_ignored(repo / ".env")
+    with pytest.raises(NotIgnoredError):
+        ensure_git_ignored(repo / ".env")
 
     assert not (repo / ".env").exists()
 
 
 def test_unreadable_gitignore_refuses(tmp_path: Path) -> None:
     """A ``.gitignore`` that cannot be decoded fails closed, never tracebacks."""
-    git_ignore = _git_ignore()
     repo = _init_repo(tmp_path)
     (repo / ".gitignore").write_bytes(b"\xffnot-utf8\n")
 
-    with pytest.raises(git_ignore.NotIgnoredError):
-        git_ignore.ensure_git_ignored(repo / ".env")
+    with pytest.raises(NotIgnoredError):
+        ensure_git_ignored(repo / ".env")
 
     assert not (repo / ".env").exists()
