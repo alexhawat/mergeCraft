@@ -224,7 +224,9 @@ def test_second_replace_failure_restores_the_first(
 
     real_replace = os.replace
 
-    def failing_replace(source: object, destination: object) -> None:
+    def failing_replace(
+        source: str | os.PathLike[str], destination: str | os.PathLike[str]
+    ) -> None:
         if Path(str(destination)).name == "mergecraft.yml":
             raise OSError(28, "No space left on device", str(destination))
         real_replace(source, destination)
@@ -308,7 +310,9 @@ def test_a_restore_never_writes_through_a_leaf_link(
     victim.write_text("NOT-ME\n", encoding="utf-8")
     real_replace = os.replace
 
-    def failing_replace(source: object, destination: object) -> None:
+    def failing_replace(
+        source: str | os.PathLike[str], destination: str | os.PathLike[str]
+    ) -> None:
         if Path(str(destination)).name == "mergecraft.yml":
             # Between the two renames, the leaf becomes a link out of the workspace.
             config.unlink()
@@ -341,7 +345,9 @@ def test_a_restore_that_fails_is_reported_and_leaves_no_temporary(
     real_replace = os.replace
     seen = {"workflow_failed": False}
 
-    def failing_replace(source: object, destination: object) -> None:
+    def failing_replace(
+        source: str | os.PathLike[str], destination: str | os.PathLike[str]
+    ) -> None:
         name = Path(str(destination)).name
         if name == "mergecraft.yml":
             seen["workflow_failed"] = True

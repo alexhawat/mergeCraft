@@ -97,7 +97,9 @@ def _fail_replace_on(
     """Fail ``os.replace`` for one destination name, optionally only below *under*."""
     real_replace = os.replace
 
-    def failing_replace(source: object, destination: object) -> None:
+    def failing_replace(
+        source: str | os.PathLike[str], destination: str | os.PathLike[str]
+    ) -> None:
         target = Path(str(destination))
         matches = target.name == name
         if under is not None:
