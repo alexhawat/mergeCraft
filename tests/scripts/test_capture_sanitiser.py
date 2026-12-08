@@ -122,6 +122,16 @@ def test_a_private_hostname_is_replaced_and_public_api_hosts_are_kept() -> None:
     assert "https://api.github.com/" in content
 
 
+def test_a_private_hostname_in_free_text_is_replaced() -> None:
+    """A host named in prose, not only in a URL, is a leak (WV finding)."""
+    module = _sanitiser()
+
+    content = _content(module, f"the run reached {_PRIVATE_HOST} before failing")
+
+    assert _PRIVATE_HOST not in content
+    assert "example.invalid" in content
+
+
 def test_a_local_path_becomes_the_workdir_placeholder() -> None:
     module = _sanitiser()
 

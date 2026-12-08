@@ -221,6 +221,10 @@ def test_a_cli_version_that_differs_from_the_pin_is_refused(
 
     assert refused != 0
     assert not _capture(out, "claude-code", "ok").exists()
+    index = json.loads((out / "index.json").read_text(encoding="utf-8"))
+    refused_entry = next(entry for entry in index["captures"] if entry["scenario"] == "ok")
+    assert refused_entry["status"] == "not_captured"
+    assert "differs from the pin" in refused_entry["reason"]
 
     allowed = module.main(
         [
@@ -239,6 +243,44 @@ def test_a_cli_version_that_differs_from_the_pin_is_refused(
         (_capture(out, "claude-code", "ok") / "manifest.json").read_text(encoding="utf-8")
     )
     assert "9.9.9" in manifest["notes"]
+
+
+def test_a_second_provider_records_its_own_error_exit0_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One provider's derived capture must not decide another provider's index row (WV finding)."""
+    module = _script()
+    bin_dir = tmp_path / "bin"
+    error_stream = '{"type": "error", "message": "provider refused the request"}\n'
+    _fake_cli(bin_dir, "claude", stdout=error_stream, exit_code=0)
+    _fake_cli(
+        bin_dir,
+        "codex",
+        stdout='{"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}}\n',
+    )
+    _env(bin_dir, monkeypatch, tmp_path)
+    out = tmp_path / "recorded"
+
+    assert (
+        module.main(
+            [
+                "--providers",
+                "claude-code,codex",
+                "--scenarios",
+                "ok",
+                "--out",
+                str(out),
+            ]
+        )
+        == 0
+    )
+
+    index = json.loads((out / "index.json").read_text(encoding="utf-8"))
+    rows = {(entry["source"], entry["scenario"]): entry for entry in index["captures"]}
+    assert rows[("claude-code", "error_exit0")]["status"] == "captured"
+    assert rows[("codex", "error_exit0")]["status"] == "not_captured"
+    assert rows[("codex", "error_exit0")]["reason"] != "not selected for this run"
+    assert "error event" in rows[("codex", "error_exit0")]["reason"]
 
 
 def test_the_mergecraft_repository_is_refused(
