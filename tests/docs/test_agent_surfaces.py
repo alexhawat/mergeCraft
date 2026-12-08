@@ -24,6 +24,7 @@ from tests.docs.support import (
     git_ref_exists,
     readme_agent_section_region,
 )
+from tests.release.consumer_pin_support import copy_consumer_pin_inputs
 
 AGENTS_MD = REPO_ROOT / "AGENTS-mergecraft.md"
 SKILL_MD = REPO_ROOT / "skills" / "mergecraft" / "SKILL.md"
@@ -160,19 +161,7 @@ _RELEASE_TREE_FILES = (
     "pyproject.toml",
     "server.json",
     "uv.lock",
-    "README.md",
-    "AGENTS-mergecraft.md",
-    "SECURITY.md",
-    "skills-lock.json",
-    "llms-full.txt",
-    "docs/agents.md",
-    "docs/install.md",
-    "docs/mcp.md",
-    "docs/opencode.md",
-    "docs/consumer-release.json",
-    ".claude-plugin/plugin.json",
     "scripts/bump-version.sh",
-    "scripts/consumer_install_pins.py",
 )
 
 
@@ -181,11 +170,7 @@ def _copy_release_tree(destination: Path) -> None:
         target = destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(REPO_ROOT / relative, target)
-    shutil.copytree(
-        REPO_ROOT / "skills",
-        destination / "skills",
-        ignore=shutil.ignore_patterns("__pycache__"),
-    )
+    copy_consumer_pin_inputs(destination)
 
 
 def test_plugin_version_matches_pyproject() -> None:

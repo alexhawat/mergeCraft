@@ -3,9 +3,11 @@
 A copy-pasteable ``.mergecraft/config.yaml`` excerpt is a promise: the schema is
 ``extra="forbid"`` and typed, so a stale key or a string where the model wants an
 object is a configuration error for the reader. The selection below is narrow on
-purpose — a mapping whose top-level keys are all ``RepoSettings`` field names or
-aliases, and none of the workflow keys — so workflow snippets and payload
-examples are not mistaken for configuration.
+purpose — a mapping with at least one ``RepoSettings`` field name or alias at the
+top level, and none of the workflow keys — so workflow snippets and payload
+examples are not mistaken for configuration. A block whose every top-level key is
+unknown cannot be told apart from a non-configuration example and is not selected;
+a stale key added beside a real one is still caught.
 
 Generated pages are skipped: their content is the generator's contract and the
 generator's own tests hold it.
@@ -86,7 +88,7 @@ def _config_shaped() -> list[_Block]:
         keys = set(data)
         if keys & _WORKFLOW_KEYS:
             continue
-        if keys <= known:
+        if keys & known:
             shaped.append(block)
     return shaped
 

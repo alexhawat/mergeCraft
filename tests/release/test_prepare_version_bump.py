@@ -429,6 +429,25 @@ def test_prepare_bump_fails_loudly_when_server_json_drops_a_version_field(
     assert (root / _SERVER_JSON).read_bytes() == before
 
 
+def test_prepare_bump_fails_loudly_when_the_plugin_manifest_lacks_a_version(
+    tmp_path: Path,
+) -> None:
+    """Error: the plugin manifest is validated like server.json before anything is written."""
+    root = _prepare_tree(tmp_path)
+    path = root / _PLUGIN_JSON
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["version"]
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    before = (root / _PYPROJECT).read_text(encoding="utf-8")
+
+    completed = _run_bump(root, _OLD_VERSION, _NEW_VERSION)
+    assert completed.returncode != 0, (
+        "a plugin manifest without its version field must fail the prepare step: "
+        f"{completed.stdout}{completed.stderr}"
+    )
+    assert (root / _PYPROJECT).read_text(encoding="utf-8") == before
+
+
 def test_prepare_bump_fails_loudly_when_uv_lock_lacks_the_package_block(tmp_path: Path) -> None:
     """Error: a lockfile without the mergecraft-action block stops the run, never guesses.
 

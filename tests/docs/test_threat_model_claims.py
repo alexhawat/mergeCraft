@@ -47,6 +47,20 @@ def _section(heading: str) -> str:
     return text[start:] if end == -1 else text[start:end]
 
 
+def _addresses(text: str) -> list[tuple[str, ipaddress.IPv4Address | ipaddress.IPv6Address]]:
+    """Return each backticked IP literal or CIDR in *text* with its address."""
+    found: list[tuple[str, ipaddress.IPv4Address | ipaddress.IPv6Address]] = []
+    for token in _IP_LITERAL.findall(text):
+        try:
+            if "/" in token:
+                found.append((token, ipaddress.ip_network(token, strict=False).network_address))
+            else:
+                found.append((token, ipaddress.ip_address(token)))
+        except ValueError:
+            continue
+    return found
+
+
 def _controls_table() -> str:
     text = _DOC.read_text(encoding="utf-8")
     start = text.index("## What is enforced, and where")
@@ -110,16 +124,7 @@ def test_known_gaps_are_still_gaps() -> None:
     """Every address the Known gaps table names must still pass the SSRF guard."""
     section = _section("## Known gaps")
     table = "\n".join(line for line in section.split("\n") if line.startswith("|"))
-    addresses: list[tuple[str, ipaddress.IPv4Address | ipaddress.IPv6Address]] = []
-    for token in _IP_LITERAL.findall(table):
-        try:
-            if "/" in token:
-                network = ipaddress.ip_network(token, strict=False)
-                addresses.append((token, network.network_address))
-            else:
-                addresses.append((token, ipaddress.ip_address(token)))
-        except ValueError:
-            continue
+    addresses = _addresses(table)
     assert addresses, "the Known gaps table must name at least one probe address"
     now_refused = [token for token, address in addresses if _blocked_address(address) is not None]
     assert not now_refused, (
@@ -138,14 +143,7 @@ def test_documented_refusals_are_refused() -> None:
             problems.append(f"the SSRF section does not name the {label!r} class it refuses")
         if _blocked_address(ipaddress.ip_address(address)) is None:
             problems.append(f"the SSRF section says {label} is refused but {address} passes")
-    for token in _IP_LITERAL.findall(section):
-        try:
-            if "/" in token:
-                address = ipaddress.ip_network(token, strict=False).network_address
-            else:
-                address = ipaddress.ip_address(token)
-        except ValueError:
-            continue
+    for token, address in _addresses(section):
         if _blocked_address(address) is None:
             problems.append(f"the SSRF section names {token} as refused but it passes")
     assert not problems, "\n".join(problems)
