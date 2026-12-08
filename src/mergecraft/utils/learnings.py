@@ -90,6 +90,8 @@ def load_learnings_text(path: Path) -> str | None:
     Returns:
         The capped text, or ``None`` when the file does not exist or cannot be read.
     """
+    if not path.is_file():
+        return None
     try:
         raw = path.read_bytes()
     except OSError as exc:
