@@ -23,6 +23,7 @@ if TYPE_CHECKING:
         RepoInfo,
         ReviewSettings,
     )
+    from mergecraft.context.instruction_discovery import UntrustedPaths
     from mergecraft.memory.feedback import ApprovedFeedback
     from mergecraft.modes import Mode
     from mergecraft.types import AgentId
@@ -331,6 +332,7 @@ def _render_review_context_bundle(
     extra_filenames: tuple[str, ...],
     changed_paths: Sequence[str],
     path_instructions: Sequence[PathInstruction],
+    untrusted_paths: UntrustedPaths = (),
 ) -> tuple[str, list[str], list[str]]:
     from pathlib import Path as PathType
 
@@ -345,6 +347,7 @@ def _render_review_context_bundle(
         extra_filenames=extra_filenames,
         changed_paths=changed_paths,
         path_instructions=path_instructions,
+        untrusted_paths=untrusted_paths,
     )
     return rendered, list(record.injected), list(record.ledger_review_skills)
 
@@ -433,6 +436,7 @@ def resolve_instructions(
     changed_paths: Sequence[str] = (),
     review_instruction_settings: ReviewSettings | None = None,
     approved_feedback: Sequence[ApprovedFeedback] = (),
+    untrusted_paths: UntrustedPaths = (),
 ) -> ResolvedInstructions:
     """Assemble the full agent prompt from payload + modes + learnings."""
     headings = learnings_headings or []
@@ -768,6 +772,7 @@ Trust the tools — do not repeatedly verify after successful operations.
             extra_filenames=instruction_extra_filenames,
             changed_paths=changed_paths,
             path_instructions=path_instructions,
+            untrusted_paths=untrusted_paths,
         )
     mcp_note = ""
     if review_mcp_names:

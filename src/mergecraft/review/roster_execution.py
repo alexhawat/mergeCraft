@@ -437,6 +437,7 @@ async def _dispatch_reviewer(
             repo_root=repo_root,
             trust_tier=str(tool_state.trust_tier or "untrusted"),
             review_mcp_names=list(tool_state.review_mcp_names),
+            untrusted_paths=tool_state.pr_untrusted_instruction_paths,
         )
     tail = submit_instructions.strip()
     system = (instructions.system or "").strip()

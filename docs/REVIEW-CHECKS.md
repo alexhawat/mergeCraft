@@ -615,6 +615,12 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   apply only after merge. An operator-owned `pull_request_target` run reads the base
   checkout, and a run with no pull request reads its own workspace. When the base copy
   cannot be read the input is empty — never the pull request's copy.
+- **Instruction files a pull request changes are evidence** — on a pull-request event, an
+  instruction or review-skill file the pull request added or changed (`AGENTS.md`,
+  `CLAUDE.md`, Copilot instructions, Cursor rules, a `SKILL.md` or one of its references)
+  is shown in a nonce-fenced evidence block, never as an instruction, on every trust
+  tier. Unchanged files keep their normal rendering. When the run cannot prove which
+  files changed, every instruction file is shown as evidence.
 
 ## 8. Output shape
 

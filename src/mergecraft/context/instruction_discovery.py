@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Literal
@@ -31,7 +32,7 @@ from mergecraft.utils.fence import SAFETY_NOTE, Fence, render_untrusted
 from mergecraft.utils.path_confinement import resolved_within_root
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping, Sequence
+    from collections.abc import Mapping, Sequence
 
     from mergecraft.config.settings import PathInstruction
 
@@ -40,6 +41,10 @@ _REVIEW_SKILLS_HEADER = "************* REVIEW SKILLS *************"
 _UNTRUSTED_EVIDENCE_HEADER = "************* UNTRUSTED REPO EVIDENCE *************"
 _FENCE_OPEN = "<<<UNTRUSTED-MERGECRAFT-CONTENT"
 _FENCE_CLOSE = "<<<END-UNTRUSTED-MERGECRAFT-CONTENT"
+#: Paths whose content this run treats as evidence, whatever the trust tier. ``"*"``
+#: means the caller could not prove which instruction files the pull request changed.
+UntrustedPaths = Collection[str] | Literal["*"]
+_UNTRUSTED_ALL: Literal["*"] = "*"
 _INSTRUCTION_FILENAMES = frozenset({"CLAUDE.md", "AGENTS.md", "SKILL.md", "GEMINI.md"})
 _COPILOT_NAME = "copilot-instructions.md"
 # Directory names discovery never descends, at any depth.
@@ -302,6 +307,7 @@ def assemble_review_instruction_bundle(
     reference_byte_cap: int = _DEFAULT_REFERENCE_BYTE_CAP,
     changed_paths: Sequence[str] = (),
     path_instructions: Sequence[PathInstruction] = (),
+    untrusted_paths: UntrustedPaths = (),
 ) -> tuple[str, ReviewSkillRecord]:
     """Assemble the review instruction bundle once, returning rendered text and record."""
     bundle = _assemble_instruction_bundle(
@@ -314,6 +320,7 @@ def assemble_review_instruction_bundle(
         reference_byte_cap=reference_byte_cap,
         changed_paths=changed_paths,
         path_instructions=path_instructions,
+        untrusted_paths=untrusted_paths,
     )
     return bundle.rendered, bundle.record
 
@@ -329,6 +336,7 @@ def build_review_skill_record(
     reference_byte_cap: int = _DEFAULT_REFERENCE_BYTE_CAP,
     changed_paths: Sequence[str] = (),
     path_instructions: Sequence[PathInstruction] = (),
+    untrusted_paths: UntrustedPaths = (),
 ) -> ReviewSkillRecord:
     """Return the honest injection record for review-tier skills."""
     _, record = assemble_review_instruction_bundle(
@@ -341,6 +349,7 @@ def build_review_skill_record(
         reference_byte_cap=reference_byte_cap,
         changed_paths=changed_paths,
         path_instructions=path_instructions,
+        untrusted_paths=untrusted_paths,
     )
     return record
 
@@ -356,6 +365,7 @@ def render_review_context(
     reference_byte_cap: int = _DEFAULT_REFERENCE_BYTE_CAP,
     changed_paths: Sequence[str] = (),
     path_instructions: Sequence[PathInstruction] = (),
+    untrusted_paths: UntrustedPaths = (),
 ) -> str:
     """Render discovered repo instructions/skills for one review prompt."""
     rendered, _record = assemble_review_instruction_bundle(
@@ -368,6 +378,7 @@ def render_review_context(
         reference_byte_cap=reference_byte_cap,
         changed_paths=changed_paths,
         path_instructions=path_instructions,
+        untrusted_paths=untrusted_paths,
     )
     return rendered
 
@@ -412,11 +423,19 @@ class _Budget:
         return rendered, bool(truncated)
 
 
+def _listed_as_evidence(untrusted_paths: UntrustedPaths, rel_path: str) -> bool:
+    """Whether ``rel_path`` is listed as evidence for this run."""
+    if untrusted_paths == _UNTRUSTED_ALL:
+        return True
+    return rel_path in untrusted_paths
+
+
 def _estimated_section_header_bytes(
     *,
     review_rels: Sequence[str],
     has_repo_instructions: bool,
     trust_tier: str,
+    has_untrusted: bool = False,
 ) -> int:
     """Estimate framing bytes for sections that will wrap discovered items."""
     review_intro = (
@@ -438,7 +457,7 @@ def _estimated_section_header_bytes(
         total += len(f"{_REVIEW_SKILLS_HEADER}\n\n{review_intro}".encode())
     if trust_tier == "trusted" and has_repo_instructions:
         total += len(f"{_REPO_INSTRUCTIONS_HEADER}\n\n{repo_intro}\n\n".encode())
-    if trust_tier != "trusted" and (review_rels or has_repo_instructions):
+    if (trust_tier != "trusted" and (review_rels or has_repo_instructions)) or has_untrusted:
         total += len(f"{_UNTRUSTED_EVIDENCE_HEADER}\n\n{untrusted_intro}".encode())
     return total
 
@@ -483,6 +502,7 @@ def _assemble_instruction_bundle(
     reference_byte_cap: int,
     changed_paths: Sequence[str],
     path_instructions: Sequence[PathInstruction],
+    untrusted_paths: UntrustedPaths = (),
 ) -> _InstructionBundle:
     root = repo_root.resolve()
     accepted, scan_refusals = _scan_instruction_candidates(root, extra_filenames)
@@ -517,6 +537,7 @@ def _assemble_instruction_bundle(
         review_rels=review_rels,
         has_repo_instructions=bool(other_rels or matching_rules),
         trust_tier=trust_tier,
+        has_untrusted=bool(untrusted_paths),
     )
     header_reserve = min(estimated_headers, max(byte_cap - _MIN_CONTENT_BYTES, 0))
     budget = _Budget(remaining=max(byte_cap - header_reserve, 0), limitations=limitations)
@@ -549,7 +570,10 @@ def _assemble_instruction_bundle(
         skill_references[rel_path] = list(ref_paths)
         block = "\n\n".join([header, *refs]) if refs else header
         injected.append(rel_path)
-        if trust_tier == "trusted":
+        skill_is_evidence = _listed_as_evidence(untrusted_paths, rel_path) or any(
+            _listed_as_evidence(untrusted_paths, ref) for ref in ref_paths
+        )
+        if trust_tier == "trusted" and not skill_is_evidence:
             review_blocks.append(block)
         else:
             untrusted_blocks.append(
@@ -585,6 +609,7 @@ def _assemble_instruction_bundle(
                 untrusted_origins.append(None)
 
     for rel_path in other_rels:
+        is_evidence = _listed_as_evidence(untrusted_paths, rel_path)
         instruction_block = _block_for_instruction(
             repo_root=root,
             rel_path=rel_path,
@@ -592,17 +617,18 @@ def _assemble_instruction_bundle(
             trust_tier=trust_tier,
             repo=repo,
             fence=fence,
+            fence_as_evidence=is_evidence,
         )
         if instruction_block is None:
             continue
         block, kept = budget.take(instruction_block, label=f"repo instruction {rel_path}")
         if not kept:
             continue
-        if trust_tier == "trusted":
+        if trust_tier == "trusted" and not is_evidence:
             trusted_blocks.append(block)
         else:
             untrusted_blocks.append(block)
-            untrusted_origins.append(None)
+            untrusted_origins.append(rel_path if is_evidence else None)
 
     if not review_blocks and not trusted_blocks and not untrusted_blocks:
         return _InstructionBundle(
@@ -846,13 +872,14 @@ def _block_for_instruction(
     trust_tier: str,
     repo: str,
     fence: Fence,
+    fence_as_evidence: bool = False,
 ) -> str | None:
     path = repo_root / rel_path
     body = _instruction_body(path, rel_path, repo_root=repo_root)
     if body is None:
         return None
     block = f"### `{rel_path}` @ {commit_sha}\n\n{body.strip()}"
-    if trust_tier == "trusted":
+    if trust_tier == "trusted" and not fence_as_evidence:
         return block
     return render_untrusted(
         block,
@@ -1058,6 +1085,7 @@ __all__ = [
     "DEFAULT_INSTRUCTION_BUNDLE_BYTE_CAP",
     "InstructionConflictResult",
     "ReviewSkillRecord",
+    "UntrustedPaths",
     "assemble_review_instruction_bundle",
     "build_review_skill_record",
     "discover_instruction_paths",
