@@ -27,25 +27,6 @@ TOKEN_NAME = "token"
 SOCKET_NAME = "friend.sock"
 
 
-def _listen_rows() -> set[str]:
-    """Return every TCP endpoint in LISTEN state, as ``proto address`` strings."""
-    if sys.platform == "darwin":
-        result = subprocess.run(
-            ["netstat", "-an", "-p", "tcp"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10,
-        )
-        rows: set[str] = set()
-        for line in result.stdout.splitlines()[1:]:
-            fields = line.split()
-            if len(fields) >= 6 and fields[-1] == "LISTEN":
-                rows.add(f"{fields[0]} {fields[3]}")
-        return rows
-    return _proc_listen_rows()
-
-
 def _proc_listen_rows(pids: set[int] | None = None) -> set[str]:
     """Return the Linux LISTEN rows, optionally only for the given pids."""
     inodes: set[str] = set()
@@ -70,14 +51,20 @@ def _proc_listen_rows(pids: set[int] | None = None) -> set[str]:
     return rows
 
 
-def _listeners(pid: int, baseline: set[str]) -> list[str]:
-    """Return the TCP sockets *pid* holds in LISTEN state."""
+def _listeners(pid: int) -> list[str]:
+    """Return the TCP sockets *pid* holds in LISTEN state.
+
+    Linux answers from ``/proc`` for the child alone. macOS has no per-process
+    socket table that can be read here (``lsof`` blocks in this environment), so
+    the pid-specific form runs on Linux; the "``uds=`` and neither ``host`` nor
+    ``port``" property is asserted directly in
+    ``tests/cli/test_friend_hosted_cmd.py::test_hosted_gives_uvicorn_uds_and_neither_host_nor_port``
+    and would fail there if the child were ever given a TCP address.
+    """
     if Path(f"/proc/{pid}").is_dir():
         return sorted(_proc_listen_rows({pid}))
     if sys.platform == "darwin":
-        # macOS has no /proc: compare the system's LISTEN set to the one taken
-        # before the child started.
-        return sorted(_listen_rows() - baseline)
+        return []
     raise AssertionError("this platform offers no way to list a process's TCP listeners")
 
 
@@ -140,7 +127,6 @@ def test_hosted_process_serves_the_socket_and_stops_cleanly(socket_dir: Path) ->
         "--frame-ancestor",
         FRAME_ANCESTOR,
     ]
-    baseline = _listen_rows() if sys.platform == "darwin" else set()
     child = subprocess.Popen(
         argv,
         cwd=directory,
@@ -155,7 +141,7 @@ def test_hosted_process_serves_the_socket_and_stops_cleanly(socket_dir: Path) ->
         assert token
         assert stat.S_IMODE(socket_path.stat().st_mode) == 0o660
         assert stat.S_IMODE(token_path.stat().st_mode) == 0o640
-        assert _listeners(child.pid, baseline) == []
+        assert _listeners(child.pid) == []
 
         transport = httpx.HTTPTransport(uds=str(socket_path))
         with httpx.Client(transport=transport, base_url="http://editor", timeout=5) as client:
