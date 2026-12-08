@@ -290,10 +290,12 @@ def _write_token(path: Path, token: str) -> None:
 def _bind_placeholder(socket_path: Path) -> None:
     """Bind a ``0660`` socket at *socket_path* so uvicorn keeps that mode.
 
-    The umask applies only while the placeholder is bound. Holding it for the
-    whole process would strip the owner's execute bit from every directory a
-    compute request creates in its temporary workspace (``0o117`` removes
-    ``0o100``), and nothing could be written there.
+    A Unix socket is created as ``0777 & ~umask``, so ``0o117`` gives ``0660``;
+    uvicorn reads that mode from the existing path and re-applies it after its
+    own bind. The umask applies only while the placeholder is bound: holding it
+    for the whole process would strip the owner's execute bit from every
+    directory a compute request creates in its temporary workspace (``0o117``
+    removes ``0o100``), and nothing could be written there.
     """
     previous = os.umask(0o117)
     try:
@@ -304,7 +306,6 @@ def _bind_placeholder(socket_path: Path) -> None:
             placeholder.close()
     finally:
         os.umask(previous)
-    os.chmod(socket_path, 0o660)  # nosec B103 — spec §2: the host's group must connect
 
 
 def _open_browser(address: str) -> None:
