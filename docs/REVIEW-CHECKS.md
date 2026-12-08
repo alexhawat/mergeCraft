@@ -165,9 +165,13 @@ with its own reason. Each fresh run still posts its own review.
 
 **Changed-line coverage.** A verdict is only worth reading if the whole change
 reached the reviewer. At the end of the run mergeCraft accounts for every
-changed hunk of the PR diff: a hunk is *covered* when it was in the diff the
-reviewer was handed, or when an observed read covered part of it. Absence of
-read evidence counts as uncovered, not unknown. Files GitHub sent line counts for but no patch (`no_inline_patch`)
+changed hunk of the PR diff: a hunk is *covered* only when an observed read
+returned lines inside it. Receiving the diff is not evidence that it was read, so
+reading another file covers nothing, and neither does a command whose printed
+lines cannot be told from the command line — `tail`, `grep`, `rg`, `awk`, `git`
+reads and any pipeline. A whole-file read (`cat`, `bat`, `less`, `more`, `nl`) or
+an explicit span (`sed -n 'A,Bp'`, `head -n N`) covers the lines it returned.
+Absence of read evidence counts as uncovered, not unknown. Files GitHub sent line counts for but no patch (`no_inline_patch`)
 and files beyond the files-API page cap (`diff_truncated`) are listed and can
 never be cleared, because there are no lines to hand back; generated, minified
 and vendored hunks removed by policy are listed as `excluded_generated` and do
@@ -181,10 +185,9 @@ even though a verdict was submitted; a Critical or Major finding still makes
 `mergecraft-approval` conclude `failure`. The checks and the run record state
 it (`Coverage: 41/44 hunks, 3 uncovered → inconclusive`) and the packet's
 `coverage` section carries the detail. Set `review.coverage.onIncomplete: warn`
-to keep the verdict and only report the gap. This proves delivery, not
-comprehension: given one observed read, a delivered hunk is covered however closely it
-was read. Claude's, Gemini's and Cursor's native reads are not observed, so a reviewer
-that reads only that way ends `not_observed` and `inconclusive`.
+to keep the verdict and only report the gap. Claude's, Gemini's and Cursor's
+native reads are not observed, so a reviewer that reads only that way ends
+`not_observed` and `inconclusive`.
 
 **Deterministic triage before dispatch (`review.fastPath`).** Off by default.
 When enabled in the operator's base-side config (a `pull_request_target`

@@ -65,6 +65,11 @@ _HUNK_RE: Final[re.Pattern[str]] = re.compile(
 _SED_RANGE_RE: Final[re.Pattern[str]] = re.compile(r"^(?P<start>\d+),(?P<end>\d+)p$")
 _SED_SINGLE_RE: Final[re.Pattern[str]] = re.compile(r"^(?P<start>\d+)p$")
 _HEAD_N_RE: Final[re.Pattern[str]] = re.compile(r"^(?P<count>\d+)$")
+# Tools whose output is the whole file, so a read of one covers every line of it.
+# A command that chains, pipes or redirects is not one of these: its printed lines
+# are a subset the command line cannot name.
+_WHOLE_FILE_READERS: Final[frozenset[str]] = frozenset({"cat", "bat", "less", "more", "nl"})
+_COMPOUND_SHELL_SYNTAX: Final[tuple[str, ...]] = ("|", ">", "<", ";", "&&", "||", "&")
 # Generated artifacts are in the diff but not worth a human read. The nudge
 # names them, as pullfrog does, so the agent can decide to skip deliberately
 # rather than silently.
@@ -361,22 +366,25 @@ def parse_diff_toc(diff_text: str) -> tuple[DiffTocEntry, ...]:
 
 
 def command_line_span(command: str | None) -> tuple[int, int] | None:
-    """Read a line span from the simple read commands a reviewer uses.
+    """Read the line span a simple read command printed.
 
-    Supports ``sed -n 'A,Bp'``, ``sed -n 'Ap'``, ``head -n N`` and
-    ``head -N``. Returns ``None`` when no explicit span was named (whole-file
-    semantics), and ``(0, 0)`` when a span was named but is invalid (an
-    inverted ``sed`` range). The sentinel is distinct from ``None`` so callers
-    do not credit an invalid range as a whole-file read.
+    ``sed -n 'A,Bp'`` / ``sed -n 'Ap'`` and ``head`` return the span they named.
+    A whole-file reader used on its own — ``cat``, ``bat``, ``less``, ``more``,
+    ``nl`` — returns ``None``: its output is the whole file. Every other tool, and
+    any command that pipes, redirects or chains, returns ``(0, 0)``: the lines it
+    printed cannot be told from the command, so it covers nothing. ``None`` and
+    ``(0, 0)`` are distinct so callers never credit an unknown span as whole-file.
     """
     if not command:
         return None
     try:
         argv = shlex.split(command)
     except ValueError:
-        return None
+        return (0, 0)
     if not argv:
-        return None
+        return (0, 0)
+    if any(token in command for token in _COMPOUND_SHELL_SYNTAX):
+        return (0, 0)
     tool = argv[0].rsplit("/", maxsplit=1)[-1]
     if tool == "sed":
         for index, token in enumerate(argv):
@@ -393,26 +401,28 @@ def command_line_span(command: str | None) -> tuple[int, int] | None:
                 start = int(match.group("start"))
                 end = int(match.groupdict().get("end") or start)
                 return (start, end) if end >= start else (0, 0)
-        return None
+        return (0, 0)
     if tool == "head":
         for index, token in enumerate(argv[1:], start=1):
             if token in {"-n", "--lines"} and index + 1 < len(argv):
                 match = _HEAD_N_RE.match(argv[index + 1])
                 if match is None:
-                    return None
+                    return (0, 0)
                 count = int(match.group("count"))
                 return (1, count) if count > 0 else (0, 0)
             if token.startswith("-n") and len(token) > 2:
                 match = _HEAD_N_RE.match(token[2:])
                 if match is None:
-                    return None
+                    return (0, 0)
                 count = int(match.group("count"))
                 return (1, count) if count > 0 else (0, 0)
             if token.startswith("-") and token[1:].isdigit():
                 count = int(token[1:])
                 return (1, count) if count > 0 else (0, 0)
+        return (0, 0)
+    if tool in _WHOLE_FILE_READERS:
         return None
-    return None
+    return (0, 0)
 
 
 def _read_paths(command: str | None) -> list[str]:

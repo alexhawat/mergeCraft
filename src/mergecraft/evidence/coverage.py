@@ -50,7 +50,7 @@ from mergecraft.classify.generated_files import ChangeSet, finding_survives_gene
 from mergecraft.evidence.packet import CoverageSection, UncoveredCause, UncoveredRange
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable, Mapping, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
 
     from mergecraft.config.settings import RepoSettings
     from mergecraft.evidence.diff_coverage import DiffCoverageBreakdown
@@ -100,28 +100,38 @@ def _hunk_was_read(hunk: Hunk, covered: Mapping[str, Sequence[tuple[int, int]]])
     return False
 
 
+def _hunk_adds_lines(hunk: Hunk, diff_text: str) -> bool:
+    """True when ``hunk`` contains at least one added line.
+
+    Only added lines can be returned by a source read, so a hunk with none is
+    covered by delivery instead: there is no line a read could credit.
+    """
+    from mergecraft.evidence.diff_coverage import parse_diff_toc
+
+    for entry in parse_diff_toc(diff_text):
+        if entry.path != hunk.path:
+            continue
+        return any(hunk.start_line <= line <= hunk.end_line for _, line in entry.line_map)
+    return False
+
+
 def _uncovered_known(
     universe: Sequence[Hunk],
     *,
-    delivered: Collection[Hunk],
     covered_lines: Mapping[str, Sequence[tuple[int, int]]],
     reads_observed: bool,
 ) -> list[Hunk]:
-    """Return the hunks nothing vouches for.
+    """Return the hunks no observed read covered.
 
-    A hunk is covered when it reached the reviewer in the delivered diff, or when
-    an observed read covered lines inside it. ``reads_observed=False`` withdraws
-    delivery as evidence: nothing shows the reviewer opened what it was handed. The
+    Delivery is not comprehension: a hunk is covered only when an observed read
+    returned at least one of its lines. ``reads_observed=False`` means nothing
+    shows the reviewer opened anything at all, so every hunk is uncovered. The
     read evidence is :mod:`mergecraft.evidence.diff_coverage`'s line ranges — the
     same layer the auditor and the pre-submit nudge use.
     """
     if not reads_observed:
         return list(universe)
-    return [
-        hunk
-        for hunk in universe
-        if hunk not in delivered and not _hunk_was_read(hunk, covered_lines)
-    ]
+    return [hunk for hunk in universe if not _hunk_was_read(hunk, covered_lines)]
 
 
 def account_coverage(
@@ -134,7 +144,14 @@ def account_coverage(
     covered_lines: Mapping[str, Sequence[tuple[int, int]]] | None = None,
     added_lines: tuple[int, int] | None = None,
 ) -> CoverageSection:
-    """Account for which changed hunks reached the reviewer.
+    """Account for which changed hunks an observed read covered.
+
+    A hunk counts as covered only when a read returned at least one of its added
+    lines; receiving the diff is not evidence that it was read. A hunk that adds
+    no line — a deletion — is the exception: there is no added line for a read to
+    return, so delivery stays its evidence. ``delivered_diff`` is still recorded,
+    because it tells an unread delivered hunk (``not_observed``) apart from one
+    the reviewer never received (``not_delivered``).
 
     Args:
         authoritative_diff: The PR diff the universe is built from.
@@ -156,11 +173,19 @@ def account_coverage(
     uncovered_hunks = set(
         _uncovered_known(
             universe,
-            delivered=delivered,
             covered_lines=covered_lines or {},
             reads_observed=reads_observed,
         )
     )
+    if reads_observed:
+        # A hunk that adds no line — a deletion, or a hunk git renders with only
+        # context — has no added line an observed read could return. Delivery
+        # stays its evidence, so such a hunk is not permanently uncovered.
+        uncovered_hunks -= {
+            hunk
+            for hunk in universe
+            if hunk in delivered and not _hunk_adds_lines(hunk, authoritative_diff)
+        }
 
     rows: list[UncoveredRange] = []
     covered_hunks = 0
