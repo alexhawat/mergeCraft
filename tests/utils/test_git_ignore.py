@@ -153,3 +153,34 @@ def test_env_outside_any_repository_is_written(tmp_path: Path) -> None:
     assert write_env_value(target, "FOO_API_KEY", PLACEHOLDER) is True
 
     assert target.is_file()
+
+
+def test_git_root_probe_failure_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A git failure while locating the root is not "outside a repository"."""
+    git_ignore = _git_ignore()
+    repo = _init_repo(tmp_path)
+    real_run = git_ignore._run_git
+
+    def failing_root(args: list[str], **kwargs: object) -> object:
+        if args[:2] == ["rev-parse", "--show-toplevel"]:
+            raise FileNotFoundError("git")
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(git_ignore, "_run_git", failing_root)
+
+    with pytest.raises(git_ignore.NotIgnoredError):
+        git_ignore.ensure_git_ignored(repo / ".env")
+
+    assert not (repo / ".env").exists()
+
+
+def test_unreadable_gitignore_refuses(tmp_path: Path) -> None:
+    """A ``.gitignore`` that cannot be decoded fails closed, never tracebacks."""
+    git_ignore = _git_ignore()
+    repo = _init_repo(tmp_path)
+    (repo / ".gitignore").write_bytes(b"\xffnot-utf8\n")
+
+    with pytest.raises(git_ignore.NotIgnoredError):
+        git_ignore.ensure_git_ignored(repo / ".env")
+
+    assert not (repo / ".env").exists()
