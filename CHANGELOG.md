@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Action-image test now runs a provider that never submits a verdict, one that requests
+  changes, one that crashes mid-stream and one that prints malformed output, and checks that
+  none of them yields a successful approval check or an APPROVE review.
+
 - `mergecraft friend`: shows for each model whether CI can authenticate it, can add the
   missing workflow wiring to a save, and accepts an API key once, passing it to
   `gh secret set` or the local `.env` without storing, showing or logging it.
