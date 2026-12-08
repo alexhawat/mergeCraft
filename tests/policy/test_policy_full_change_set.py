@@ -329,6 +329,30 @@ async def test_review_diff_unchanged(tmp_path: Path) -> None:
     assert ctx.tool_state.ignored_review_paths == ["poetry.lock", "web/static/app.min.js"]
 
 
+def test_an_unreadable_policy_with_an_unreadable_diff_still_reports(tmp_path: Path) -> None:
+    """A policy tree that exists but cannot be loaded fails closed even with no readable diff."""
+    from mergecraft.policy.review import ensure_policy_evaluated
+    from tests.policy.test_review_run_path import _pad_rules_beyond_the_read_cap
+    from tests.support.tool_context import make_tool_context
+
+    repo = _pr_repo(
+        tmp_path,
+        base_files={"README.md": "base\n", "src/app.py": "VALUE = 1\n"},
+        head_files={"src/app.py": "VALUE = 2\n"},
+        rules=[rule("app-owner", scope={"path": "src/app.py"})],
+    )
+    _pad_rules_beyond_the_read_cap(repo)
+    state = init_tool_state(owner="acme", name="demo", dir=str(repo))
+    primary_repo_state(state).diff_path = str(tmp_path / "missing.diff")
+    ctx = make_tool_context(repo, trust_tier="trusted", tool_state=state)
+    ctx.tool_state.diff_coverage_nudge_sent = True
+
+    rows = ensure_policy_evaluated(ctx)
+
+    assert [str(row.rule_id) for row in rows] == ["policy.unevaluated"]
+    assert rows[0].severity == "Major"
+
+
 @pytest.mark.asyncio
 async def test_no_policy_tree_no_rows(tmp_path: Path) -> None:
     """A repository without a policy tree records no policy row, whatever it changes."""

@@ -72,11 +72,16 @@ def _call(
     )
 
 
+def _diff_file(tmp_path: Path, diff_text: str) -> Path:
+    diff_path = tmp_path / "pr-1.diff"
+    diff_path.write_text(diff_text, encoding="utf-8")
+    return diff_path
+
+
 def _section(
     tmp_path: Path, calls: list[ToolCallRecord], *, diff_text: str = DIFF
 ) -> CoverageSection:
-    diff_path = tmp_path / "pr-1.diff"
-    diff_path.write_text(diff_text, encoding="utf-8")
+    diff_path = _diff_file(tmp_path, diff_text)
     state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
     primary = primary_repo_state(state)
     primary.diff_path = str(diff_path)
@@ -206,18 +211,29 @@ def test_no_reads_at_all_is_incomplete(tmp_path: Path) -> None:
     _only_uncovered_auth_hunk(section)
 
 
-def test_a_deletion_hunk_is_covered_when_its_own_file_is_read(tmp_path: Path) -> None:
+def test_a_deletion_hunk_is_covered_when_the_diffs_section_is_read(tmp_path: Path) -> None:
+    """Removed lines are visible only in the diff, so reading the diff is the evidence."""
+    diff_path = _diff_file(tmp_path, DELETION_DIFF)
     section = _section(
         tmp_path,
-        [
-            _call(1, command="cat src/dead.py", paths=["src/dead.py"]),
-            _call(2, command="cat src/live.py", paths=["src/live.py"]),
-        ],
+        [_call(1, command=f"cat {diff_path}", paths=[str(diff_path)])],
         diff_text=DELETION_DIFF,
     )
 
     assert section.complete is True
     assert section.uncovered == []
+
+
+def test_a_deletion_hunk_is_not_covered_by_reading_its_source_file(tmp_path: Path) -> None:
+    """The current file shows no removed line, so a source read is not evidence."""
+    section = _section(
+        tmp_path,
+        [_call(1, command="cat src/dead.py", paths=["src/dead.py"])],
+        diff_text=DELETION_DIFF,
+    )
+
+    assert section.complete is False
+    assert ("src/dead.py", "not_observed") in [(row.path, row.cause) for row in section.uncovered]
 
 
 def test_a_deletion_hunk_is_not_covered_by_reading_something_else(tmp_path: Path) -> None:
