@@ -16,7 +16,6 @@ from __future__ import annotations
 
 from typing import Any, Final
 
-import pytest
 import yaml
 
 from tests.ci.workflow_support import REPO_ROOT, as_list, load_workflow, workflow_on
@@ -61,7 +60,6 @@ def _ci_pull_request_branches() -> list[str]:
     return [str(branch) for branch in as_list(pull_request.get("branches"))]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_every_update_entry_targets_the_staging_branch() -> None:
     """Each ecosystem's version updates open against ``dep_test``, not ``main``."""
     wrong = {
