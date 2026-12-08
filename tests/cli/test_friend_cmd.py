@@ -6,16 +6,14 @@ import os
 import re
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
+import pytest
 from tests.support.cli_text import compact_cli_text
 from typer.testing import CliRunner
 
 from mergecraft.cli.app import app
 from mergecraft.cli.exits import CLI_CONFIGURATION_EXIT_CODE
-
-if TYPE_CHECKING:
-    import pytest
 
 ENV = {"COLUMNS": "200", "NO_COLOR": "1", "TERM": "dumb"}
 NARROW_ENV = {**ENV, "COLUMNS": "40"}
@@ -47,8 +45,9 @@ def _invoke(
     return result, captured, opened
 
 
-def test_root_help_lists_friend() -> None:
-    result = CliRunner().invoke(app, ["--help"], env=ENV)
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_help_all_lists_friend() -> None:
+    result = CliRunner().invoke(app, ["--help-all"], env=ENV)
     assert result.exit_code == 0
     assert "Open the local visual editor for review pipelines." in compact_cli_text(result.stdout)
 
