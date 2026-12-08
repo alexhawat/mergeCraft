@@ -135,6 +135,7 @@ class TerminalSubmission:
     payload_hash: str
     submitted_at: str
     attempt_id: int
+    reviewed_sha: str | None = None
 
 
 @dataclass(slots=True)

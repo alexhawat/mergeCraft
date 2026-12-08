@@ -10,7 +10,8 @@ action decisions; callers must not re-derive parallel approval paths.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final, Union, overload
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Final, Literal, Union, overload
 
 from loguru import logger
 
@@ -238,6 +239,19 @@ def has_failed_required_static_check(static_checks: list[dict[str, str]]) -> boo
     return any(not _required_static_check_row_satisfied(row.get("status")) for row in static_checks)
 
 
+@dataclass(frozen=True, slots=True)
+class AcceptedVerdict:
+    """The terminal review verdict a run accepted, bound to the commit it reviewed.
+
+    ``commit_sha`` is ``None`` for a run that bound no revision (an offline CLI
+    run publishes no check); two ``None`` values compare equal, so a packet that
+    also names no reviewed head is satisfied by an unbound accepted approval.
+    """
+
+    verdict: Literal["approve", "request_changes"]
+    commit_sha: str | None
+
+
 @overload
 def decide_approval(
     findings: list[Finding],
@@ -253,6 +267,7 @@ def decide_approval(
     *,
     run_succeeded: bool,
     tier: TrustTier,
+    accepted_verdict: AcceptedVerdict | None,
 ) -> PacketDecision: ...
 
 
@@ -261,11 +276,13 @@ def decide_approval(
     *,
     run_succeeded: bool,
     tier: TrustTier,
+    accepted_verdict: AcceptedVerdict | None = None,
 ) -> Union[Conclusion, PacketDecision]:  # noqa: UP007
     """Pure structural approval verdict - finding list or merge-evidence packet (D5, D12-D14, #41).
 
     The approval gate's wire-shape is a pure function of typed findings, the run's
-    completion state, and the trust tier. Narrative (``ApprovalRecord.would_approve``,
+    completion state, the trust tier and — on the packet overload only — the
+    accepted terminal verdict. Narrative (``ApprovalRecord.would_approve``,
     ``result.output``, any model prose) is never an input — the agent's
     ``approved`` boolean is recorded separately as ``SelfAssessment`` on the
     packet (W2.1 / #41) and consulted by the trajectory / merge-evidence work,
@@ -305,13 +322,17 @@ def decide_approval(
       ``"neutral"``; with a blocker the prior rule wins and yields ``"failure"``.
     - Otherwise (``tier="trusted"`` + ``run_succeeded=True`` + no blockers):
       ``"success"`` when the finding list contains at least one finding
-      (attested structural evidence the review ran), ``"neutral"`` when the
-      list is empty (the run completed without findings to attest to).
+      (attested structural evidence the review ran) **and** an accepted
+      ``approve`` is bound to the packet's reviewed commit, ``"neutral"`` when
+      either is missing (the run completed without findings to attest to, or
+      with no verdict anybody accepted for this commit).
       The packet overload adds one more attestation (#1072): a validated
       terminal ``approve`` plus observed ``trajectory.read_coverage`` attest
-      a clean review even with zero typed findings, yielding ``"success"``.
-      The legacy list-only overload has no attestation metadata and keeps
-      the empty-list ``"neutral"`` behaviour.
+      a clean review even with zero typed findings, yielding ``"success"`` —
+      still subject to the accepted-verdict binding. The legacy list-only
+      overload has no attestation metadata and keeps the empty-list
+      ``"neutral"`` behaviour; it is the structural findings conclusion used
+      by eval replay and is never a run path.
 
     #41 hard rule, enforced here: when the recorded self-assessment is the only
     positive signal, the verdict is **not** ``auto_merge``. With no findings,
@@ -326,7 +347,12 @@ def decide_approval(
     signature is the contract.
     """
     if isinstance(findings, MergeEvidencePacket):
-        return _decide_approval_from_packet(findings, run_succeeded=run_succeeded, tier=tier)
+        return _decide_approval_from_packet(
+            findings,
+            run_succeeded=run_succeeded,
+            tier=tier,
+            accepted_verdict=accepted_verdict,
+        )
     return _decide_approval_from_findings(findings, run_succeeded=run_succeeded, tier=tier)
 
 
@@ -353,6 +379,7 @@ def _decide_approval_from_packet(
     *,
     run_succeeded: bool,
     tier: TrustTier,
+    accepted_verdict: AcceptedVerdict | None,
 ) -> PacketDecision:
     """Packet-aware structural approval decision (#41, W2.2, W2.3).
 
@@ -363,6 +390,11 @@ def _decide_approval_from_packet(
     and ``tier`` applied, and the ``Conclusion`` literal is wrapped in a
     ``Decision`` with a stable ``decided_by`` and a reason that names the
     signal the verdict came from.
+
+    ``success`` additionally requires an accepted ``approve`` bound to the
+    packet's reviewed commit: a hypothesis with no accepted verdict, or one
+    recorded for another commit or attempt, is capped at ``neutral``. A blocker
+    stays ``failure``.
 
     The function is pure: no I/O, no logging, no module state.
     """
@@ -388,6 +420,20 @@ def _decide_approval_from_packet(
         and _packet_terminal_attestation(packet)
     ):
         conclusion = "success"
+    # An approval is a verdict a reviewer accepted for *this* commit. A
+    # structural success without that verdict — Plan mode, no mode, an
+    # incremental review that only wrote a summary, a shadow-protocol run, or a
+    # verdict recorded for another commit or attempt — says the run produced
+    # evidence, not that anyone approved. It is capped at ``neutral``; a
+    # blocker above already returned ``failure`` and is never softened.
+    verdict_accepted = (
+        accepted_verdict is not None
+        and accepted_verdict.verdict == "approve"
+        and accepted_verdict.commit_sha == packet.reviewed_head_sha
+    )
+    verdict_missing = conclusion == "success" and not verdict_accepted
+    if verdict_missing:
+        conclusion = "neutral"
     # One-way ratchet (#619): the agent's own terminal ``submit_review_verdict``
     # call can bind the conclusion downward but never up. On PR #619 the
     # reviewing agent's verifier confirmed a blocking security finding and the
@@ -407,7 +453,9 @@ def _decide_approval_from_packet(
         conclusion = "neutral"
     return PacketDecision(
         verdict=conclusion,
-        reason=_packet_decision_reason(conclusion, packet, tier=tier),
+        reason=_packet_decision_reason(
+            conclusion, packet, tier=tier, verdict_missing=verdict_missing
+        ),
         decided_by="mergecraft.agents.gates.decide_approval",
     )
 
@@ -417,6 +465,7 @@ def _packet_decision_reason(
     packet: MergeEvidencePacket,
     *,
     tier: TrustTier | None = None,
+    verdict_missing: bool = False,
 ) -> str:
     """Render a short, evidence-attributed reason for a packet verdict (#41).
 
@@ -433,6 +482,10 @@ def _packet_decision_reason(
             "neutral: untrusted tier — attestation is inert and a fallback rung "
             "cannot change the verdict"
         )
+    if conclusion == "neutral" and verdict_missing:
+        # The structural evidence attested the run but no reviewer accepted a
+        # verdict for this commit, so the gate cannot say the change is approved.
+        return "neutral: no accepted review verdict for this commit"
     if (
         conclusion == "neutral"
         and packet.agent_terminal_verdict == "request_changes"

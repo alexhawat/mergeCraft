@@ -57,6 +57,7 @@ from mergecraft.utils.diff_paths import changed_paths_from_diff
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from mergecraft.agents.gates import AcceptedVerdict
     from mergecraft.classify import BlastRadiusClassification
     from mergecraft.classify.blast_radius import FixProofSignal, ScopeSignal
     from mergecraft.evidence.gate_policy import GateActionPolicy
@@ -612,7 +613,12 @@ def _finalize_packet_with_gate(
 
     gate_mode = _resolve_gate_mode(ctx, pinned=pinned)
     gate_policy = _resolve_gate_policy(ctx, pinned=pinned)
-    decision = decide_approval(packet, run_succeeded=run_succeeded, tier=ctx.authority_trust)
+    decision = decide_approval(
+        packet,
+        run_succeeded=run_succeeded,
+        tier=ctx.authority_trust,
+        accepted_verdict=_accepted_verdict(ctx, pinned=pinned),
+    )
     triage_tier = packet.triage.tier if packet.triage is not None else None
     reapproval = packet.triage.reapproval if packet.triage is not None else None
     if (
@@ -1084,6 +1090,40 @@ def _provider_for_model_evidence(
     if agent_id:
         return str(agent_id)
     return "unknown"
+
+
+def _accepted_verdict(ctx: ToolContext, *, pinned: bool = False) -> AcceptedVerdict | None:
+    """Return the verdict this run accepted for the reviewed commit, else ``None``.
+
+    An acceptance is a terminal submission that is unconflicted, belongs to the
+    live model-chain attempt, was recorded under a review mode, and was accepted
+    by a run whose terminal-verdict protocol is ``enforce``. Anything else is
+    not an approval this run may carry: the gate caps the conclusion at
+    ``neutral`` rather than inferring consent.
+    """
+    from mergecraft.agents.gates import AcceptedVerdict
+    from mergecraft.config import default_settings
+    from mergecraft.config.settings_snapshot import (
+        pinned_repo_settings_from_context,
+        repo_settings_from_context,
+    )
+    from mergecraft.run_outcome import is_review_mode
+
+    state = ctx.tool_state
+    submission = state.terminal_submission
+    if submission is None or state.terminal_submission_conflict:
+        return None
+    if submission.attempt_id != state.attempt_id:
+        return None
+    if not is_review_mode(state.selected_mode):
+        return None
+    if pinned:
+        settings = pinned_repo_settings_from_context(ctx) or default_settings()
+    else:
+        settings = repo_settings_from_context(ctx)
+    if settings.gates.terminal_verdict != "enforce":
+        return None
+    return AcceptedVerdict(verdict=submission.verdict, commit_sha=submission.reviewed_sha)
 
 
 def _resolve_gate_mode(ctx: ToolContext, *, pinned: bool = False) -> str:

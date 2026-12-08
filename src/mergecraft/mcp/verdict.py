@@ -612,6 +612,7 @@ def record_validated_terminal_submission(
         payload_hash=payload_hash,
         submitted_at=datetime.now(UTC).isoformat(),
         attempt_id=ctx.tool_state.attempt_id,
+        reviewed_sha=primary_repo_state(ctx.tool_state).checkout_sha,
     )
     ctx.tool_state.terminal_submission = recorded
     ctx.tool_state.terminal_submission_conflict = False
@@ -1388,6 +1389,9 @@ def fold_reviewer_dispatch_findings_into_submission(ctx: ToolContext) -> list[st
         payload_hash=payload_hash,
         submitted_at=submission.submitted_at,
         attempt_id=submission.attempt_id,
+        # The fold only rewrites the verdict and findings; the binding stays the
+        # commit the verdict was originally recorded for.
+        reviewed_sha=submission.reviewed_sha,
     )
     _backfill_agent_findings_from_terminal_submission(tool_state, added)
     fingerprints = [str(item.fingerprint) for item in added]
