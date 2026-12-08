@@ -518,7 +518,10 @@ def _capture_provider_with_argv(
                 forbid_literals=forbid_literals,
             )
             index.captured(source, "error_exit0")
-        elif "error_exit0" not in {entry["scenario"] for entry in index.entries}:
+        elif not any(
+            entry["source"] == source and entry["scenario"] == "error_exit0"
+            for entry in index.entries
+        ):
             index.skipped(
                 source,
                 "error_exit0",
@@ -707,11 +710,9 @@ def _capture_github(
                     index.captured(GITHUB_SOURCE, scenario)
                     continue
                 if scenario == "review_stale_commit":
-                    second = _commit_capture_file(
-                        client, repo, branch=branch, content="capture two\n"
-                    )
+                    # The PR moves on; the review below still names the first commit.
+                    _commit_capture_file(client, repo, branch=branch, content="capture two\n")
                     commit_id = pr_head
-                    del second
                 elif scenario == "review_422_commit_not_in_pr":
                     commit_id = "0" * 40
                 else:
@@ -865,14 +866,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             for scenario in PROVIDER_SCENARIOS:
                 if scenario not in scenarios and scenario not in captured:
                     index.skipped(source, scenario, "not selected for this run")
-    except (CaptureError, SanitisationError) as exc:
-        print(f"capture refused: {exc}", file=sys.stderr)
-        return 2
-
-    if args.github_repo:
-        selected = _parse_list(args.scenarios, everything=GITHUB_SCENARIOS)
-        scenarios = [scenario for scenario in selected if scenario in GITHUB_SCENARIOS]
-        try:
+        if args.github_repo:
+            selected = _parse_list(args.scenarios, everything=GITHUB_SCENARIOS)
+            scenarios = [scenario for scenario in selected if scenario in GITHUB_SCENARIOS]
             _capture_github(
                 args.github_repo,
                 scenarios,
@@ -882,17 +878,20 @@ def main(argv: Sequence[str] | None = None) -> int:
                 index=index,
                 notes="",
             )
-        except (CaptureError, SanitisationError, httpx.HTTPError) as exc:
-            print(f"capture refused: {exc}", file=sys.stderr)
-            return 2
-        for scenario in GITHUB_SCENARIOS:
-            if scenario not in {entry["scenario"] for entry in index.entries}:
-                index.skipped(GITHUB_SOURCE, scenario, "not selected for this run")
-
-    out.mkdir(parents=True, exist_ok=True)
-    _write(
-        out / "index.json", json.dumps({"schema": 1, "captures": index.entries}, indent=2) + "\n"
-    )
+            for scenario in GITHUB_SCENARIOS:
+                if scenario not in {entry["scenario"] for entry in index.entries}:
+                    index.skipped(GITHUB_SOURCE, scenario, "not selected for this run")
+    except (CaptureError, SanitisationError, httpx.HTTPError) as exc:
+        print(f"capture refused: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        # A run that refuses part-way still explains itself: the index names every
+        # (source, scenario) it attempted, captured or not (D2, W5.1).
+        out.mkdir(parents=True, exist_ok=True)
+        _write(
+            out / "index.json",
+            json.dumps({"schema": 1, "captures": index.entries}, indent=2) + "\n",
+        )
     return 0
 
 

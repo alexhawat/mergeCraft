@@ -100,6 +100,14 @@ _PRIVATE_IP_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"|192\.168\.\d{1,3}\.\d{1,3})\b"
 )
 
+#: Private suffixes a hostname carries even when it appears in prose, not a URL.
+_PRIVATE_HOST_SUFFIXES: Final[str] = "corp|internal|local|lan|home|intranet|localdomain|svc"
+
+_PRIVATE_BARE_HOST_PATTERN: Final[re.Pattern[str]] = re.compile(
+    rf"\b(?P<host>[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+    rf"(?:\.[A-Za-z0-9-]+)*\.(?:{_PRIVATE_HOST_SUFFIXES}))\b"
+)
+
 _URL_HOST_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"(?<=https://)(?P<host>[A-Za-z0-9.-]+)|(?<=http://)(?P<plain_host>[A-Za-z0-9.-]+)"
 )
@@ -223,6 +231,16 @@ def _replace_hosts(text: str, state: _State) -> str:
     return _URL_HOST_PATTERN.sub(_sub, text)
 
 
+def _replace_bare_hosts(text: str, state: _State) -> str:
+    def _sub(match: re.Match[str]) -> str:
+        host = match.group("host")
+        if host in PUBLIC_HOSTS or host.endswith("." + _PLACEHOLDER_HOST):
+            return host
+        return state.placeholder("hostname", host, "host-{n}." + _PLACEHOLDER_HOST)
+
+    return _PRIVATE_BARE_HOST_PATTERN.sub(_sub, text)
+
+
 def _apply_rules(text: str, state: _State) -> str:
     text = _replace_tokens(text, state)
     text = _replace_provider_ids(text, state)
@@ -230,7 +248,8 @@ def _apply_rules(text: str, state: _State) -> str:
     text = _replace_repositories(text, state)
     text = _replace_paths(text, state)
     text = _replace_ips(text, state)
-    return _replace_hosts(text, state)
+    text = _replace_hosts(text, state)
+    return _replace_bare_hosts(text, state)
 
 
 def _rewrite_value(value: Any, state: _State, key: str | None = None) -> Any:
@@ -315,6 +334,8 @@ def verify_clean(content: str, *, forbid_literals: Iterable[str] = ()) -> None:
             continue
         residue.append("hostname")
         break
+    if _PRIVATE_BARE_HOST_PATTERN.search(content):
+        residue.append("hostname")
     if residue:
         raise SanitisationError(
             "sanitised capture still matches: " + ", ".join(sorted(set(residue)))
