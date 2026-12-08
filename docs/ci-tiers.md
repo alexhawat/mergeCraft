@@ -44,6 +44,14 @@ column says where it runs today.
   full gate there. `Action-image E2E (release gate)` runs on tags and dispatches
   only: on a branch push the required `action-e2e` in `ci.yml` is part of the
   result `verify` waits for, so `build-images` accepts `e2e-gate` as skipped.
+- **Mutation testing is blocking where it matters.** `Mutation (approval gate
+  py3.14)` scores the approval gate on a pull request when the gate or its mapped
+  test packages change (and always on a `push`, `merge_group` or dispatch). It is
+  a prerequisite of `Verify (static + build …)`, so it blocks the merge without
+  adding a new required context. The nightly `Verify (mutation advisory py3.14)`
+  keeps scoring the other decision modules at a 30% escape threshold and stays
+  non-blocking. A change to the gate is responsible for killing the mutants it
+  leaves alive; raising the module's ceiling is not the remedy.
 - **A PR's dependency audit follows the change.** `pip-audit` and `npm audit` read
   a live advisory database, so on `pull_request` they run only when the diff
   touches a dependency input (a lockfile, `pyproject.toml`, a package file, the
@@ -91,7 +99,8 @@ column says where it runs today.
 | `Action-image E2E` | 3 | PR, merge group, push | End-to-end run of the built action image |
 | `Image scan (slim)` / `Image scan (analyzers)` | 3 | PR, merge group, push | Blocking Trivy scans |
 | `Verify (root container privilege py3.14)` | 3 | PR, merge group, push | Root-container proof against the built image |
-| `Verify (mutation advisory py3.14)` | 3 | schedule | Nightly, non-blocking |
+| `Verify (mutation advisory py3.14)` | 3 | schedule | Nightly escape score over the decision modules; threshold 30%, non-blocking |
+| `Mutation (approval gate py3.14)` | 2 | PR when the gate changes, merge group, push | Blocking mutation run for the approval gate |
 
 Docs-only PRs skip the work in the code-only jobs, and image-only PRs (a sole
 `action.yml` image pin) skip everything but the deployment-candidate check; the
