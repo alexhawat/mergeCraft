@@ -122,7 +122,6 @@ def _last_line(summary: str) -> str:
     return summary.rstrip().splitlines()[-1]
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 @pytest.mark.asyncio
 async def test_check_summary_is_capped_with_a_truncation_line(tmp_path: Path) -> None:
     """1,500 findings: every posted summary fits, and the long one says what was dropped."""
@@ -140,7 +139,6 @@ async def test_check_summary_is_capped_with_a_truncation_line(tmp_path: Path) ->
     assert "the full list is in the evidence packet" in _last_line(truncated[0])
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 @pytest.mark.asyncio
 async def test_inline_body_is_capped_with_a_truncation_line(tmp_path: Path) -> None:
     """A 70,000-character finding body is posted at <= 65,000 with a truncation line."""

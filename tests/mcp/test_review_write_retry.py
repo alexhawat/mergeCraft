@@ -130,7 +130,6 @@ async def _publish_after_retry(ctx: ToolContext) -> dict[str, Any]:
         )
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 @pytest.mark.asyncio
 async def test_secondary_rate_limit_is_retried_after_the_asked_wait(
     tmp_path: Path, sleeps: list[float]
@@ -148,7 +147,6 @@ async def test_secondary_rate_limit_is_retried_after_the_asked_wait(
     assert sleeps == [1.0]
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 @pytest.mark.asyncio
 async def test_429_is_retried_after_the_asked_wait(tmp_path: Path, sleeps: list[float]) -> None:
     """A 429 rate-limit refusal is retried like the 403 secondary limit."""
@@ -163,7 +161,6 @@ async def test_429_is_retried_after_the_asked_wait(tmp_path: Path, sleeps: list[
     assert sleeps == [1.0]
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 @pytest.mark.asyncio
 async def test_502_with_a_run_url_is_resent_when_nothing_was_found(tmp_path: Path) -> None:
     """A 5xx with a run URL and no recovered review is re-sent once."""
@@ -177,7 +174,6 @@ async def test_502_with_a_run_url_is_resent_when_nothing_was_found(tmp_path: Pat
     assert len(github.review_payloads) == 2
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 @pytest.mark.asyncio
 async def test_502_with_a_recovered_review_is_not_resent(tmp_path: Path) -> None:
     """When GitHub already holds this run's review, bind it instead of re-sending."""
@@ -195,7 +191,6 @@ async def test_502_with_a_recovered_review_is_not_resent(tmp_path: Path) -> None
     assert receipt.reviewed_sha == HEAD_SHA
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 @pytest.mark.asyncio
 async def test_three_rate_limit_responses_fail_after_the_retry_budget(
     tmp_path: Path, sleeps: list[float]
