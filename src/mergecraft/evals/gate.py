@@ -441,6 +441,7 @@ class PublishedCampaignSummary(BaseModel):
     repetitions: int
     input_result_sha256: dict[str, str]
     providers: list[dict[str, Any]]
+    case_count: int
 
 
 class PublishedDetectionCheck(BaseModel):
@@ -495,6 +496,13 @@ def check_published_detection(
         load_label_receipt(manifest, manifest_root=directory)
     except ValueError as exc:
         return _refused(str(exc))
+    if summary.campaign_id != manifest.campaign_id:
+        return _refused("published detection summary and manifest name different campaigns")
+    if summary.case_count != manifest.expected_case_count:
+        return _refused("published detection summary case count does not match the manifest")
+    summary_models = {str(provider.get("model")) for provider in summary.providers}
+    if summary_models != set(manifest.models):
+        return _refused("published detection summary providers do not match the manifest")
 
     runs: list[BenchmarkResultSet] = []
     for name, expected in sorted(summary.input_result_sha256.items()):
