@@ -651,3 +651,34 @@ def test_recording_emits_a_shadow_span_and_keeps_the_jsonl_audit_trail(tmp_path:
     assert attrs["mergecraft.shadow.change_id"] == "acme/demo#1"
     assert attrs["mergecraft.shadow.target_id"] == "live"
     assert attrs["mergecraft.shadow.disagreement"] is True
+
+
+def test_the_shadow_prediction_mirrors_a_modeless_unusable_winner() -> None:
+    """A modeless winner predicts ``inconclusive`` exactly as the enforce path now does."""
+    from mergecraft.agents.shared import AgentResult
+    from mergecraft.evidence.shadow import predict_verdict_protocol
+
+    result = AgentResult(
+        success=True, output="done", metadata={"unusable_winner": "no_terminal_verdict"}
+    )
+
+    prediction = predict_verdict_protocol(result, mode="Plan")
+
+    assert prediction.outcome == "inconclusive"
+
+
+def test_the_shadow_prediction_keeps_a_review_mode_winner_unchanged() -> None:
+    """Control: a review-mode verdict still predicts its own outcome."""
+    from mergecraft.agents.shared import AgentResult
+    from mergecraft.evidence.shadow import predict_verdict_protocol
+
+    result = AgentResult(
+        success=True,
+        output="done",
+        terminal_submission_received=True,
+        metadata={"unusable_winner": "no_terminal_verdict"},
+    )
+
+    prediction = predict_verdict_protocol(result, mode="Review")
+
+    assert prediction.outcome == "passed"

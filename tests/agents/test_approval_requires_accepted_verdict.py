@@ -344,6 +344,11 @@ async def test_request_changes_never_succeeds() -> None:
         assert packet is not None
         await report_status_checks(ctx, run_succeeded=True, packet=packet, conclusion="success")
         assert recorder.approval()["conclusion"] == "neutral"
+        assert packet.decision is not None
+        assert "request_changes" in packet.decision.reason, (
+            "a run that requested changes did accept a verdict; the reason must say so "
+            f"rather than claim none was accepted: {packet.decision.reason!r}"
+        )
 
 
 @pytest.mark.asyncio
