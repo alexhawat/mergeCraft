@@ -311,6 +311,20 @@ def truncate_check_summary(summary: str, *, run_url: str | None = None) -> str:
         if len(kept) == kept_count:
             break
         kept_count = len(kept)
+    if not kept:
+        # The first line alone is over the budget (a summary that lists hundreds
+        # of findings on one line). Keep its beginning so the check still says
+        # what it is about, and mark the character truncation explicitly.
+        template = (
+            "… truncated: {dropped} more characters — the full list is in the evidence packet"
+        )
+        marker = template.format(dropped=len(lines[0]))
+        if run_url:
+            marker = f"{marker} ({run_url})"
+        budget = CHECK_SUMMARY_MAX_CHARS - len(marker) - 2
+        if budget <= 0:
+            return marker[:CHECK_SUMMARY_MAX_CHARS]
+        return lines[0][:budget].rstrip() + "…\n" + marker
     marker = _CHECK_SUMMARY_TRUNCATION_TEMPLATE.format(dropped=len(lines) - len(kept))
     if run_url:
         marker = f"{marker} ({run_url})"
