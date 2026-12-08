@@ -10,8 +10,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from mergecraft.agents.resolution.chain import run_with_model_chain
 from mergecraft.agents.shared import AgentResult
 from mergecraft.config.settings import RepoSettings
@@ -50,7 +48,6 @@ def _drive(state: ToolState, *, mode: str | None) -> AgentResult:
     return asyncio.run(_walk())
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 def test_modeless_success_at_chain_tail_is_inconclusive(tmp_path: Path) -> None:
     """The tail returns the unusable winner with its reason, and the run is inconclusive."""
     result = _drive(_state(tmp_path), mode=None)
