@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -570,17 +570,75 @@ async def _run_setup_script_phase(ctx: RunContext) -> None:
     tool_state.phase_elapsed_s["setup"] = round(setup_elapsed_s, 3)
 
 
+async def _pin_operator_inputs(ctx: RunContext, settings: RepoSettings) -> RepoSettings:
+    """Resolve the operator-owned ``.mergecraft/`` inputs before anything seeds them.
+
+    On a pull-request event the base commit's learnings, cross-repo notes and review
+    memory are the run's inputs, on every tier; the pull request's own copies
+    never reach the prompt, the verifier brief or the analyzer pipeline. A resolver
+    failure leaves every input empty and still records the root, so downstream readers
+    have one place to read from.
+    """
+    from mergecraft.config.settings import parse_learnings_headings
+    from mergecraft.review_policy.base_inputs import (
+        OPERATOR_INPUT_FILES,
+        OperatorInputs,
+        resolve_operator_inputs,
+    )
+
+    assert ctx.tool_context is not None
+    assert ctx.tmpdir is not None
+    dest = Path(ctx.tmpdir) / "operator-inputs"
+    try:
+        inputs = await resolve_operator_inputs(
+            ctx.tool_context.scm,
+            ctx.tool_context.repo.owner,
+            ctx.tool_context.repo.name,
+            event=ctx.gh_event,
+            operator_owned=bool(ctx.settings_snapshot_operator_owned),
+            run_start_root=Path.cwd(),
+            dest=dest,
+        )
+    except Exception as exc:
+        logger.warning(
+            "» operator inputs could not be resolved: {} — continuing with empty inputs", exc
+        )
+        inputs = OperatorInputs(root=dest, source="unavailable", files={}, detail=str(exc))
+    if ctx.tool_state is not None:
+        ctx.tool_state.operator_inputs_root = inputs.root
+    texts = {name: inputs.text(name) for name in OPERATOR_INPUT_FILES}
+    learnings = texts["learnings.md"]
+    xrepo_learnings = texts["xrepo-learnings.md"]
+    return settings.model_copy(
+        update={
+            "learnings": learnings,
+            "learnings_headings": parse_learnings_headings(learnings) if learnings else [],
+            "xrepo_learnings": xrepo_learnings,
+            "xrepo_learnings_headings": (
+                parse_learnings_headings(xrepo_learnings) if xrepo_learnings else []
+            ),
+            "xrepo_brief": texts["xrepo-brief.md"],
+        }
+    )
+
+
 async def _run_start_instruction_scope(
     ctx: RunContext,
-) -> tuple[list[str], ReviewSettings | None]:
-    """Resolve ranking paths and config for the bound PR before any harness runs."""
+) -> tuple[list[str], ReviewSettings | None, Collection[str] | str]:
+    """Resolve ranking paths, review config and the changed-instruction listing for the PR.
+
+    The third element is the listing of paths whose instruction content this pull
+    request added or changed. It is ``"*"`` when the run cannot prove which files
+    changed (a failed or truncated listing, a missing base/head/number), so every
+    instruction file is evidence rather than instructions on that run.
+    """
     from mergecraft.config.trust_policy import bound_head_sha
     from mergecraft.review_policy.ignore_paths import _base_review_settings, _event_base_sha
 
     event = ctx.gh_event or {}
     pull = event.get("pull_request")
     if not isinstance(pull, dict):
-        return [], None
+        return [], None, ()
     assert ctx.tool_context is not None
     scm, repo = ctx.tool_context.scm, ctx.tool_context.repo
     base_sha = _event_base_sha(event)
@@ -592,11 +650,13 @@ async def _run_start_instruction_scope(
     head_sha = bound_head_sha(event, event_name=os.environ.get("GITHUB_EVENT_NAME", ""))
     number = pull.get("number")
     if not base_sha or not head_sha or not isinstance(number, int):
-        return [], review
+        return [], review, "*"
     paths = await list_pull_request_paths(
         scm, repo.owner, repo.name, number, head_sha=head_sha, base_sha=base_sha
     )
-    return paths or [], review
+    if paths is None:
+        return [], review, "*"
+    return paths, review, paths
 
 
 async def _prepare_agent_dispatch(ctx: RunContext) -> None:
@@ -641,6 +701,8 @@ async def _prepare_agent_dispatch(ctx: RunContext) -> None:
     ctx.subagent_denied = subagent_denied
     verifier_denied = verifier_denied_tool_names(tool_context, ctx.output_schema)
     ctx.verifier_denied = verifier_denied
+
+    settings = ctx.settings = await _pin_operator_inputs(ctx, settings)
 
     try:
         learnings_path = await seed_learnings_file(tmpdir=tmpdir, current=settings.learnings)
@@ -691,7 +753,16 @@ async def _prepare_agent_dispatch(ctx: RunContext) -> None:
     )
     tool_state.review_mcp_names = tuple(server.name for server in consumer_mcp)
     tool_state.review_mcp_servers = tuple(consumer_mcp)
-    changed_paths, review_instruction_settings = await _run_start_instruction_scope(ctx)
+    (
+        changed_paths,
+        review_instruction_settings,
+        untrusted_instruction_paths,
+    ) = await _run_start_instruction_scope(ctx)
+    tool_state.pr_untrusted_instruction_paths = (
+        untrusted_instruction_paths
+        if isinstance(untrusted_instruction_paths, str)
+        else frozenset(untrusted_instruction_paths)
+    )
     ctx.feedback_report, approved_feedback = await collect_review_feedback(ctx)
     instructions = resolve_instructions(
         payload=payload,
@@ -712,6 +783,7 @@ async def _prepare_agent_dispatch(ctx: RunContext) -> None:
         changed_paths=changed_paths,
         review_instruction_settings=review_instruction_settings,
         approved_feedback=approved_feedback,
+        untrusted_paths=tool_state.pr_untrusted_instruction_paths,
     )
     ctx.run_start_instructions = {str(ctx.agent_id): instructions}
     for other_agent_id in _run_start_harnesses(ctx):
@@ -725,6 +797,7 @@ async def _prepare_agent_dispatch(ctx: RunContext) -> None:
             changed_paths=changed_paths,
             review_instruction_settings=review_instruction_settings,
             approved_feedback=approved_feedback,
+            untrusted_paths=tool_state.pr_untrusted_instruction_paths,
         )
     tool_state.review_skill_paths = tuple(
         str(item) for item in instructions.extra.get("review_skills") or []
@@ -755,6 +828,7 @@ def _render_agent_instructions(
     changed_paths: Sequence[str],
     review_instruction_settings: ReviewSettings | None,
     approved_feedback: Sequence[ApprovedFeedback],
+    untrusted_paths: Collection[str] | str = (),
 ) -> ResolvedInstructions:
     """Render one harness's instructions with this run's run-start inputs."""
     assert ctx.settings is not None
@@ -781,6 +855,7 @@ def _render_agent_instructions(
         changed_paths=changed_paths,
         review_instruction_settings=review_instruction_settings,
         approved_feedback=approved_feedback,
+        untrusted_paths=untrusted_paths,
     )
 
 

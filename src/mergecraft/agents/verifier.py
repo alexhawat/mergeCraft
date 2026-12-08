@@ -613,12 +613,20 @@ def record_withdrawn_finding(
     reason: str,
     fingerprint: str,
 ) -> None:
-    """Append a withdrawn-finding reason under ``WITHDRAWN_FINDINGS_HEADING`` (D11)."""
+    """Record a withdrawn-finding reason inside the section the reader scans (D11).
+
+    ``withdrawn_fingerprints`` reads the section up to the next ``## `` heading, so a
+    marker appended at end-of-file would never be recognised once another section
+    follows. The marker is inserted as the section's last line instead, the heading
+    is created when missing, and an identical marker is never written twice.
+    """
     text = learnings_path.read_text(encoding="utf-8") if learnings_path.is_file() else ""
     marker = f"<!-- mergecraft-finding:v1:{fingerprint} -->"
     bullet = f"- {reason.strip()} {marker}".strip()
+    if marker in text:
+        return
     if WITHDRAWN_FINDINGS_HEADING in text:
-        updated = text.rstrip() + f"\n{bullet}\n"
+        updated = _insert_withdrawal(text, bullet)
     else:
         heading = f"{WITHDRAWN_FINDINGS_HEADING}\n\n"
         updated = (
@@ -626,6 +634,19 @@ def record_withdrawn_finding(
         )
     learnings_path.parent.mkdir(parents=True, exist_ok=True)
     learnings_path.write_text(updated, encoding="utf-8")
+
+
+def _insert_withdrawal(text: str, bullet: str) -> str:
+    """Insert ``bullet`` as the last line of the withdrawn section."""
+    heading_at = text.index(WITHDRAWN_FINDINGS_HEADING)
+    section_start = heading_at + len(WITHDRAWN_FINDINGS_HEADING)
+    boundary = re.search(r"\n## ", text[section_start:])
+    if boundary is None:
+        return f"{text.rstrip(chr(10))}\n{bullet}\n"
+    insert_at = section_start + boundary.start()
+    before = text[:insert_at].rstrip("\n")
+    after = text[insert_at:].lstrip("\n")
+    return f"{before}\n{bullet}\n\n{after}"
 
 
 def record_verifier_verdict(
