@@ -112,8 +112,9 @@ def test_documented_non_controls_stay_uncalled_by_product_code() -> None:
 def test_known_gaps_are_still_gaps() -> None:
     """Every address the Known gaps table names must still pass the SSRF guard."""
     section = _section("## Known gaps")
+    table = "\n".join(line for line in section.split("\n") if line.startswith("|"))
     addresses: list[tuple[str, ipaddress.IPv4Address | ipaddress.IPv6Address]] = []
-    for token in _IP_LITERAL.findall(section):
+    for token in _IP_LITERAL.findall(table):
         try:
             if "/" in token:
                 network = ipaddress.ip_network(token, strict=False)
