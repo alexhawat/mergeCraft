@@ -733,6 +733,13 @@ class ReviewSettings(BaseModel):
     # RC3 / D2 — how many Critical/Major findings earn a verifier dispatch per run.
     # ``0`` means verify every eligible finding (no cap).
     verification_budget: int = Field(default=24, alias="verificationBudget", ge=0)
+    # Operator pin for the LLM judge (``mergecraft-verifier``) model identity.
+    # ``None`` keeps the harness-keyed ``PINNED_JUDGE_MODELS`` default;
+    # ``MERGECRAFT_JUDGE_MODEL`` in the environment wins over this value, so a
+    # multi-rung CI workflow can pin the judge per rung. Recorded with every
+    # verdict (``model_pinned=True``) and used as the verifier's default chain
+    # head — it is advisory identity, never a gate.
+    judge_model: str | None = Field(default=None, alias="judgeModel")
     # RC10 / D7 — optional adversarial recall pass after aggregation (default off).
     recall_pass: bool = Field(default=False, alias="recallPass")
     # Changed-line coverage gate (default: an incomplete run is ``inconclusive``).
@@ -1754,14 +1761,18 @@ def _workspace_root(explicit: Path | None = None) -> Path:
 
 
 def _read_text(path: Path) -> str | None:
+    """Read one learnings-adjacent text file, replacing undecodable bytes.
+
+    The learnings files inform a review; a bad byte costs that byte, not the run.
+    ``config.yaml`` is not read here and still fails closed on undecodable input.
+    """
     if not path.is_file():
         return None
     try:
-        text = path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         logger.warning("failed to read {}: {}", path, exc)
         return None
-    return text
 
 
 def _known_analyzer_ids_from_catalog() -> frozenset[str]:
@@ -1838,9 +1849,11 @@ def load_learnings(
     learnings_path: Path | str | None = None,
 ) -> tuple[str | None, list[LearningsHeading]]:
     """Load ``.mergecraft/learnings.md`` (or ``learnings_path``) and parse TOC."""
+    from mergecraft.utils.learnings import load_learnings_text
+
     base = _workspace_root(root)
     path = Path(learnings_path) if learnings_path is not None else base / _LEARNINGS_REL
-    body = _read_text(path)
+    body = load_learnings_text(path)
     if body is None:
         return None, []
     return body, parse_learnings_headings(body)

@@ -400,6 +400,7 @@ def verify_agent_findings_tool(ctx: ToolContext) -> ToolSpec:
             dedupe=True,
             repo_root=repo_root,
             trust_tier=trust,
+            memory_root=ctx.tool_state.operator_inputs_root,
         )
         from mergecraft.review.file_group_fanout import carry_file_group_evidence
 
@@ -576,13 +577,26 @@ def _record_verifier_disposition(
 def record_finding_verdict_tool(ctx: ToolContext) -> ToolSpec:
     async def _run(params: dict[str, Any]) -> dict[str, Any]:
         from mergecraft.agents.gates import BLOCKING_SEVERITIES
-        from mergecraft.agents.verifier import JudgeVerdict, judge_pin, record_verifier_verdict
+        from mergecraft.agents.verifier import (
+            JudgeVerdict,
+            configured_judge_model,
+            judge_pin,
+            record_verifier_verdict,
+        )
 
         completed = _deterministic_checks_ran(ctx)
         if not completed:
             return {"recorded": False, "reason": _NOT_READY_REASON}
 
-        pin = judge_pin(provider=ctx.agent_id, resolved_model=ctx.resolved_model)
+        from mergecraft.config.settings_snapshot import repo_settings_from_context
+
+        pin = judge_pin(
+            provider=ctx.agent_id,
+            resolved_model=ctx.resolved_model,
+            configured_model=configured_judge_model(
+                config_model=repo_settings_from_context(ctx).review.judge_model
+            ),
+        )
         verdict = JudgeVerdict(
             fingerprint=str(params["fingerprint"]),
             verdict=params["verdict"],
@@ -596,6 +610,16 @@ def record_finding_verdict_tool(ctx: ToolContext) -> ToolSpec:
         outcome = record_verifier_verdict(verdict, learnings_path=Path(path))
         _capture_verdict_if_enabled(ctx, verdict)
         _record_verifier_disposition(ctx, verdict.fingerprint, outcome, params)
+        # Advisory record for the deterministic review record and step summary.
+        # The merge gate never reads this list; rendering is its only consumer.
+        ctx.tool_state.judge_verdicts.append(
+            {
+                **verdict.model_dump(mode="json"),
+                "publishable": outcome.publishable,
+                "escalated_to_human": outcome.escalated_to_human,
+                "recorded_withdrawn": outcome.recorded_withdrawn,
+            }
+        )
         stored_row = next(
             (
                 row

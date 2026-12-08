@@ -24,7 +24,7 @@ The result also names the detected categories, the coded lane reasons, a checkli
 | `source_without_tests` | medium |
 | `generated_files` | low; high only alongside another high-risk category |
 
-`review_config` covers `.mergecraft/**` (except the run-state files `learnings.md`, `feedback.json`, `memory.json` and `analyzers.lock`) and analyzer or linter config such as `ruff.toml`, ESLint config, `.golangci.yml`, `.rubocop.yml`, `.semgrepignore`, `.gitleaks.toml`, `.gitleaksignore`, `.bandit`, `setup.cfg`, `tsconfig.json` and `.pre-commit-config.yaml`. A PR that can reduce the scrutiny applied to itself never lands in the `eligible` lane.
+`review_config` covers `.mergecraft/**` (except the run-state file `analyzers.lock`; the review-memory files `learnings.md`, `feedback.json` and `memory.json` are configuration, because editing them changes what later reviews suppress) and analyzer or linter config such as `ruff.toml`, ESLint config, `.golangci.yml`, `.rubocop.yml`, `.semgrepignore`, `.gitleaks.toml`, `.gitleaksignore`, `.bandit`, `setup.cfg`, `tsconfig.json` and `.pre-commit-config.yaml`. A PR that can reduce the scrutiny applied to itself never lands in the `eligible` lane.
 
 Path matching is supplemented by small diff-text heuristics for destructive database or infrastructure operations and synthetic secret-assignment markers.
 

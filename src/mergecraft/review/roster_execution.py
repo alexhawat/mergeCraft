@@ -608,8 +608,9 @@ async def _dispatch_attempt(
         stamp_reviewer_evidence: Append ``reviewer: <record_as> (<model>)`` to
             the evidence of every row the run claims, in the run's findings and
             in the stored rows the evidence packet reads.
-        require_recorded_run: Require an explicit outcome for concurrent roster
-            reviewers, whose shared finding snapshots cannot establish ownership.
+        require_recorded_run: Require an explicit outcome for every secondary
+            reviewer: their shared finding snapshots cannot establish ownership,
+            so a silent reviewer is never assumed to have reviewed.
         instructions_for: When given, maps the reviewer's harness name to the
             instructions resolved at run start; they are used instead of
             rendering new ones from ``repo_root``. A harness it has no entry
@@ -692,6 +693,7 @@ async def _dispatch_attempt(
             repo_root=repo_root,
             trust_tier=str(tool_state.trust_tier or "untrusted"),
             review_mcp_names=list(tool_state.review_mcp_names),
+            untrusted_paths=tool_state.pr_untrusted_instruction_paths,
         )
     tail = submit_instructions.strip()
     system = (instructions.system or "").strip()
@@ -1067,7 +1069,7 @@ async def run_pending_roster_reviewers(
                     timeout_s=secondary_reviewer_timeout_s(
                         binding, per_reviewer_timeout_s=per_reviewer_timeout_s
                     ),
-                    require_recorded_run=len(pending) > 1,
+                    require_recorded_run=True,
                     instructions_for=instructions_for,
                 )
                 for binding in pending

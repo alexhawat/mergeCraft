@@ -135,6 +135,7 @@ class TerminalSubmission:
     payload_hash: str
     submitted_at: str
     attempt_id: int
+    reviewed_sha: str | None = None
 
 
 @dataclass(slots=True)
@@ -475,6 +476,15 @@ class ToolState:
     learnings_seed: str | None = None
     learnings_persist_attempted: bool = False
     learnings_review_delta: str | None = None
+    # The base-pinned operator inputs (``.mergecraft/learnings.md``,
+    # ``xrepo-*.md``, ``memory.json``, ``feedback.json``) resolved at run start.
+    # ``None`` means the run has no pinned copy (the CLI/offline path), which
+    # reads its own workspace instead.
+    operator_inputs_root: Path | None = None
+    # The instruction and review-skill paths this pull request added or changed,
+    # or ``"*"`` when the run cannot prove which files it changed. Listed files
+    # are rendered as fenced evidence on every tier.
+    pr_untrusted_instruction_paths: frozenset[str] | str = frozenset()
     # D10 / W6.2 — provenance + quarantine gate for new learning entries.
     # New entries land in a ``## Staging`` section by default; only entries
     # whose provenance chain contains an ``OWNER``/``MEMBER``/``COLLABORATOR``
@@ -588,6 +598,9 @@ class ToolState:
     unselected_proxy_default: bool | None = None
     model_clamped: dict[str, str] | None = None
     sha_pinned: bool | None = None
+    # A skip gate could not bind the commit it judged. The checks are not posted
+    # at all rather than attached to whatever head the pull request has now.
+    skip_unbound: bool = False
     oss: bool | None = None
     todo_tracker: Any = None
     agent_diagnostic: Any = None
@@ -653,6 +666,11 @@ class ToolState:
     # walking git again.
     linked_repo_base_manifest: BaseManifestLookup | None = None
     linked_repo_review: XrepoReview | None = None
+    # LLM-judge verdicts recorded this run (``record_finding_verdict``). Each
+    # row is the ``JudgeVerdict`` dump plus the ``VerdictOutcome`` routing
+    # fields. Rendered advisory-only into the deterministic review record and
+    # step summary — the merge gate never reads this list.
+    judge_verdicts: list[dict[str, Any]] = field(default_factory=list)
     # Evidence normalised from the consumer's finished CI (#36). ``None`` until
     # a CI source is actually read, so a run that consulted no CI records
     # nothing rather than an empty section.

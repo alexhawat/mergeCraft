@@ -56,6 +56,7 @@ from loguru import logger
 from pydantic import BaseModel, ConfigDict, Field
 
 from mergecraft.agents.gates import decide_action, select_rule_id
+from mergecraft.agents.shared import UNUSABLE_WINNER_KEY
 from mergecraft.evidence.gate_policy import (
     DEFAULT_GATE_POLICIES,
     GATE_ACTIONS,
@@ -303,6 +304,13 @@ def predict_verdict_protocol(
         and not result.terminal_submission_received
         and not (mode in _INCREMENTAL_REVIEW_NAMES and final_summary_written)
     ):
+        return VerdictProtocolPrediction(
+            outcome=RunOutcome.inconclusive,
+            diagnostic=VerdictDiagnostic.provider_success_without_submission.value,
+        )
+    unusable_winner = (result.metadata or {}).get(UNUSABLE_WINNER_KEY)
+    if isinstance(unusable_winner, str) and unusable_winner and mode not in _REVIEW_MODE_NAMES:
+        logger.warning("» the model chain ended without a usable review ({})", unusable_winner)
         return VerdictProtocolPrediction(
             outcome=RunOutcome.inconclusive,
             diagnostic=VerdictDiagnostic.provider_success_without_submission.value,
