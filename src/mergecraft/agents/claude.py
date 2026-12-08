@@ -878,6 +878,20 @@ def _claude_stream_event_handler(
             payload = event.get("result")
             if isinstance(payload, str):
                 accumulator.set_output(payload)
+            # ``is_error: true`` is the provider saying the turn failed, even
+            # when the CLI exits 0. Keep its message as the attempt's stream
+            # error so ``classify`` fails the attempt and the retry decision
+            # sees the real reason.
+            if event.get("is_error") is True:
+                subtype = event.get("subtype")
+                message = (
+                    payload
+                    if isinstance(payload, str) and payload.strip()
+                    else (
+                        subtype if isinstance(subtype, str) and subtype.strip() else "error result"
+                    )
+                )
+                accumulator.set_stream_error(message)
             # The ``result`` event's ``usage`` is the authoritative final
             # total — replacing (not absorbing) avoids double-counting the
             # token usage that ``message_start`` / ``message_delta`` events
@@ -1078,6 +1092,24 @@ def _run_claude_once(
         if returncode == 0 and stderr_text.strip():
             for line in stderr_text.strip().splitlines()[-_STDERR_TAIL_LINES:]:
                 logger.debug("[claude] {}", line)
+
+        # A stream-recorded error (``result`` with ``is_error: true``) fails the
+        # attempt whatever the exit code; its message is the provider's own and
+        # is what the retry classifier must read.
+        stream_error = accumulator.stream_error
+        if stream_error:
+            retryable = is_retryable_cli_failure(
+                returncode=returncode,
+                stderr=f"{stream_error}\n{stderr_text}",
+            )
+            logger.warning("claude reported an error (exit={}): {}", returncode, stream_error)
+            return AgentResult(
+                success=False,
+                output=accumulator.final_output,
+                error=f"claude reported an error: {stream_error}",
+                usage=accumulator.to_usage(),
+                metadata={"retryable": True} if retryable else {},
+            )
 
         # Parsed events supply canonical output and usage. An empty stream
         # follows the explicit failure path below.
