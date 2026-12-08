@@ -1048,6 +1048,26 @@ async def publish_github_review(
     primary = primary_repo_state(ctx.tool_state)
     pull_number = resolve_bound_pull_number(ctx, params)
     commit_id = resolve_bound_commit_id(ctx, params)
+    if commit_id is None:
+        # A review published without a commit id is attached by GitHub to
+        # whatever the pull request head is when the POST lands, which may not be
+        # the tree this run read. Publication fails closed instead: record the
+        # failure, post nothing, and let the run classify as inconclusive.
+        from mergecraft.review.terminal_publication import (
+            TerminalPublicationState,
+            apply_terminal_publication_flags,
+        )
+
+        apply_terminal_publication_flags(ctx.tool_state, TerminalPublicationState.publish_failed)
+        logger.error(
+            "no reviewed commit is bound to this run; refusing to publish the review on PR #{}",
+            pull_number,
+        )
+        return {
+            "success": False,
+            "published": False,
+            "reason": "no reviewed commit is bound to this run; the review was not published",
+        }
     assert_publication_scope(ctx, pull_number=pull_number, commit_id=commit_id)
 
     existing = existing_publication_response(

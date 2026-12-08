@@ -433,8 +433,13 @@ async def validate_review_scope_evidence(
     *,
     diff_path: str,
     head_sha: str,
-) -> None:
-    """Validate diff evidence and PR-head binding before scope is recorded (D4)."""
+) -> str:
+    """Validate diff evidence and PR-head binding before scope is recorded (D4).
+
+    Returns the lower-case API head SHA the evidence was validated against, so a
+    caller that records review scope can bind the run to the exact commit it
+    checked instead of leaving the checkout unbound.
+    """
     path = confine_diff_path(ctx, diff_path)
     if not path.is_file():
         msg = f"diff_path does not exist: {diff_path}"
@@ -454,6 +459,7 @@ async def validate_review_scope_evidence(
     if head_sha.strip().lower() != api_head:
         msg = f"head_sha {head_sha!r} does not match the PR head {api_head!r} from the API"
         raise ValueError(msg)
+    return api_head
 
 
 async def reject_diff_that_does_not_match_the_pr(
@@ -1659,7 +1665,7 @@ def establish_review_scope_tool(ctx: ToolContext) -> ToolSpec:
     async def _run(params: dict[str, Any]) -> dict[str, Any]:
         diff_path = str(params["diff_path"])
         head_sha = str(params["head_sha"])
-        await validate_review_scope_evidence(ctx, diff_path=diff_path, head_sha=head_sha)
+        api_head = await validate_review_scope_evidence(ctx, diff_path=diff_path, head_sha=head_sha)
         # Only this route takes the diff from the caller. ``get_commit_info``
         # builds its own from the commit API, so there is nothing to authenticate
         # there — re-checking it would demand a single commit cover every file in
@@ -1669,6 +1675,10 @@ def establish_review_scope_tool(ctx: ToolContext) -> ToolSpec:
             await reject_diff_that_does_not_match_the_pr(
                 ctx, diff_path=diff_path, pull_number=int(pull_number)
             )
+        # Binding the validated head is what makes publication fail closed and
+        # idempotent: the review is posted on the commit this run checked, and a
+        # second publish for the same commit becomes a no-op.
+        primary_repo_state(ctx.tool_state).checkout_sha = api_head
         register_review_scope(ctx.tool_state, diff_path=diff_path, provenance="local-diff")
         return {
             "diffPath": diff_path,

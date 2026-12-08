@@ -909,6 +909,28 @@ async def _action_failure_result(ctx: RunContext, error: Exception) -> MainResul
             )
         except Exception as cleanup_exc:
             logger.warning("post-failure learnings/status cleanup failed: {}", cleanup_exc)
+        try:
+            # A failure after the publish stage began may leave this run's APPROVE
+            # on the pull request with no accepted verdict behind it. Withdraw it
+            # under the same bound as the failure publication; the helper is best
+            # effort and never raises.
+            from mergecraft.action.review_verdict import _dismiss_unpassed_approval
+
+            await asyncio.wait_for(
+                _dismiss_unpassed_approval(
+                    ctx,
+                    reason=error_message,
+                    review_before_publication=None,
+                ),
+                timeout=_FAILURE_PUBLISH_TIMEOUT_S,
+            )
+        except TimeoutError:
+            logger.warning(
+                "post-failure approval dismissal timed out after {:g}s",
+                _FAILURE_PUBLISH_TIMEOUT_S,
+            )
+        except Exception as dismiss_exc:
+            logger.warning("post-failure approval dismissal failed: {}", dismiss_exc)
     return MainResult(
         success=False,
         error=error_message,
