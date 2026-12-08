@@ -764,8 +764,9 @@ review enforces them at the approval gate. This is **policy rules**
 (policy-as-code). It is not *gate policy* — what to do with a decision
 (`gates.gateAction`). The two share a word and nothing else.
 
-**What triggers a rule.** A rule applies when a changed file in the full pull
-request diff matches its `scope`. There is no content detector: the scope match
+**What triggers a rule.** A rule applies when any path the pull request changes
+matches its `scope` — including files left out of the review diff by the ignore
+globs or the diff-line budget. There is no content detector: the scope match
 *is* the trigger. A `blocking` rule scoped over `src/billing/**` therefore means
 "a pull request touching these paths needs a waiver or a policy change", not
 "the code contains a secret". Write scope tightly — a rule scoped `src/**` gates

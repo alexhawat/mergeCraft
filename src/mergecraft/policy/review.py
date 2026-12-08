@@ -493,7 +493,7 @@ def load_review_policy(
     Args:
         snapshot (PolicySnapshot): The policy read at run start.
         base_sha (str | None): The base commit id, or ``None`` when unknown.
-        changed_paths (list[str]): Every path the full-pull-request diff touches.
+        changed_paths (list[str]): Every path the pull request changes.
 
     Returns:
         PolicySnapshot: The snapshot that judges this change, with ``source``,
@@ -597,14 +597,32 @@ def _unreadable_row(error: PolicyLoadError, *, source: str) -> Finding:
     )
 
 
-def _unevaluated_row(diff_path: str, *, detail: str) -> Finding:
+def _unevaluated_row(
+    diff_path: str,
+    *,
+    detail: str | None = None,
+    message: str | None = None,
+) -> Finding:
+    """One ``policy.unevaluated`` row: the diff was unread, or the listing was cut.
+
+    ``detail`` names why the diff could not be read. ``message`` overrides the text
+    for the other shape — a truncated file listing, where the diff was readable and
+    the paths beyond the files-API page cap were never seen.
+    """
+    if message is None:
+        message = (
+            f"Policy rules could not be evaluated: the diff {diff_path} could not be "
+            f"read ({detail})"
+        )
+        evidence = [f"diff: {diff_path}", f"policy source: unavailable ({detail})"]
+    else:
+        evidence = [f"diff: {diff_path}", "file listing: truncated at the files-API page cap"]
     return _policy_row(
         rule_id=RULE_UNEVALUATED,
         severity="Major",
-        message=f"Policy rules could not be evaluated: the diff {diff_path} could not be "
-        f"read ({detail})",
+        message=message,
         path=diff_path,
-        evidence=[f"diff: {diff_path}", f"policy source: unavailable ({detail})"],
+        evidence=evidence,
     )
 
 
@@ -1032,7 +1050,7 @@ def triggered_evidence_keys(
 
     Args:
         snapshot (PolicySnapshot): The snapshot that judges this change.
-        changed_paths (list[str]): Every path the full-pull-request diff touches.
+        changed_paths (list[str]): Every path the pull request changes.
         org (str): Organization slug for scope resolution.
         repo (str): Repository name for scope resolution.
         base_ref (str | None): Base branch name, or ``None`` when unknown.
@@ -1079,7 +1097,7 @@ def evaluate_review_policy(
 
     Args:
         snapshot (PolicySnapshot): The snapshot that judges this change.
-        changed_paths (list[str]): Every path the full-pull-request diff touches.
+        changed_paths (list[str]): Every path the pull request changes.
         org (str): Organization slug for scope resolution.
         repo (str): Repository name for scope resolution.
         base_ref (str | None): Base branch name, or ``None`` when unknown.
@@ -1307,6 +1325,43 @@ def _collect_run_evidence(ctx: Any, keys: Collection[str]) -> PolicyEvidence:
         return PolicyEvidence(present={}, absent=dict.fromkeys(keys, reason))
 
 
+def _run_change_set(ctx: Any, diff_path: str) -> tuple[list[str], bool]:
+    """Return the paths this run's policy judges, and whether the listing was complete.
+
+    The checkout records every path the pull request changes before the review diff
+    loses files to the ignore globs or the diff-line budget, so policy judges the
+    same change set the merge commit will have. A caller that supplied its own
+    scope has no such record, and the review diff is all this run knows: it is
+    unioned with the paths recorded as ignored or unreviewable, which changed but
+    were never delivered.
+
+    Args:
+        ctx (Any): The run context; ``tool_state`` carries both records.
+        diff_path (str): The review diff this run wrote.
+
+    Returns:
+        tuple[list[str], bool]: The paths to evaluate, and ``False`` when the files
+            API page cap means later paths were never listed.
+    """
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    primary = primary_repo_state(ctx.tool_state)
+    truncated = bool(ctx.tool_state.coverage.diff_truncated)
+    recorded = primary.full_changed_paths
+    if recorded is not None:
+        return list(recorded), not truncated
+    changed = list(
+        dict.fromkeys(
+            [
+                *_changed_paths(diff_path),
+                *ctx.tool_state.ignored_review_paths,
+                *ctx.tool_state.coverage.unreviewable_paths,
+            ]
+        )
+    )
+    return changed, not truncated
+
+
 def _evaluate_run_policy(ctx: Any) -> tuple[list[Finding], PolicyEvidence | None]:
     from mergecraft.mcp.tool_state import primary_repo_state
 
@@ -1323,7 +1378,7 @@ def _evaluate_run_policy(ctx: Any) -> tuple[list[Finding], PolicyEvidence | None
     # is the only thing that tells a pull request which *deletes* the rules file
     # apart from a repository that never had one: both leave an empty head copy.
     try:
-        changed = _changed_paths(diff_path)
+        changed, listing_complete = _run_change_set(ctx, diff_path)
     except (OSError, ValueError) as exc:
         if nothing_loaded and not _policy_source_says_fail_closed(ctx, snapshot, repo_root):
             # The diff is not a policy input for a repository with no policy
@@ -1373,6 +1428,24 @@ def _evaluate_run_policy(ctx: Any) -> tuple[list[Finding], PolicyEvidence | None
         now=datetime.now(UTC),
         evidence=evidence,
     )
+    if not listing_complete and (
+        resolved.rules
+        or resolved.exceptions
+        or _policy_source_says_fail_closed(ctx, resolved, repo_root)
+    ):
+        # The files API page cap means later paths were never listed. The known
+        # paths are still judged; this row says the rest were not.
+        rows = [
+            *rows,
+            _unevaluated_row(
+                diff_path,
+                message=(
+                    "Policy rules were evaluated on a truncated file listing: the files "
+                    "API page cap was reached, so files this pull request changes beyond "
+                    "it were not evaluated"
+                ),
+            ),
+        ]
     if rows:
         logger.info(
             "policy: {} row(s) from {} for diff {}",

@@ -1380,6 +1380,17 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             fetch_files_diff = await _diff_from_pull_files(ctx, pull_number=pull_number)
             await _verify_files_api_head(ctx, pull_number=pull_number, head_sha=head_sha)
             fetch_truncated = fetch_files_diff.truncated
+            # Policy judges every path the pull request changes, so record the
+            # files-API listing before the ignore globs and the diff budget drop
+            # files from the diff the reviewer reads.
+            state.full_changed_paths = list(
+                dict.fromkeys(
+                    [
+                        *filter_diff(fetch_files_diff, None).changed_paths,
+                        *fetch_files_diff.unreviewable_paths,
+                    ]
+                )
+            )
             fetch_diff, fetch_unreviewable, fetch_ignored = _apply_review_ignore(
                 ctx,
                 fetch_files_diff,
@@ -1572,6 +1583,10 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         pr_changed_paths = list(
             dict.fromkeys([*filter_diff(diff, None).changed_paths, *unreviewable])
         )
+        # The complete change set, recorded before the ignore globs and the
+        # diff-line budget shorten ``diff``: policy rules judge this list while
+        # the reviewer's diff stays exactly as it was.
+        state.full_changed_paths = list(pr_changed_paths)
         diff, unreviewable, ignored_paths = _apply_review_ignore(
             ctx, diff, unreviewable=unreviewable, truncated=diff_truncated
         )
