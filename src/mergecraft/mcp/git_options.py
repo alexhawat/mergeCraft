@@ -917,9 +917,10 @@ def _parse_long(
             raise _refusal(verb, token, "option does not take a value")
         return ParsedOption(option.name, token, None, option), [token], idx + 1
     if separator:
+        canonical = token if option.name == written else f"{option.name}={attached}"
         return (
             ParsedOption(option.name, token, attached, option),
-            [token],
+            [canonical],
             idx + 1,
         )
     if option.arity == "required":

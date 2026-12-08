@@ -150,14 +150,20 @@ publication path.
 
 ## Git MCP containment (plan 13 W2)
 
-The reviewer `git` tool refuses bypass paths that previously exfiltrated
-credential material or operated outside the checkout:
+The reviewer `git` tool refuses invocations that would reach credential material,
+a path outside the checkout, or a program. Every option value is resolved to the
+subcommand's option — separate, `=`, attached to a short letter, bundled behind
+other flags, or written as an unambiguous abbreviation — before any check reads
+it; an option the subcommand's table does not know is refused; and the tool runs
+the spelling it checked.
 
 | Control | What it blocks | Test surface |
 |---------|----------------|--------------|
 | `--no-index` | Diffs outside any repository — positional confinement cannot apply | `tests/security/` + `tests/mcp/test_reviewer_resilience_containment.py` |
 | Positional path confinement | Operands resolving outside workspace roots | Same |
 | Credential deny-list | `.git/config`, `.git/credentials`, askpass tree — regardless of confinement | Same |
+| Option values in every form | A value given separately, with `=`, attached to a short letter, bundled behind other short flags or abbreviated, reaching a path outside the checkout or a credential store | `tests/mcp/test_git_option_forms.py` |
+| Unknown and ambiguous options | An option the subcommand's table does not know, forwarded unexamined | Same |
 | `config` write flags | Any mutating `git config` on the reviewer surface | `tests/mcp/test_reviewer_resilience_ergonomics.py` |
 | Credential `config --get` keys | `credential.*`, `url.*` lookups | Same |
 | Redacted failure text | Raw stderr/stdout in tool errors passes `redact_secrets` | `mcp/git.py` |

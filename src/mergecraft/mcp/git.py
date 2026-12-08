@@ -817,7 +817,7 @@ def _validate_git_invocation(
     tmpdir: str = "",
     checkout_roots: Sequence[str] = (),
     normalized: NormalizedArgs | None = None,
-) -> None:
+) -> NormalizedArgs:
     """Run every guard a normalized git invocation must pass, in order.
 
     The order is the contract, which is why it lives in one function rather than
@@ -891,6 +891,7 @@ def _validate_git_invocation(
     # Bind -C / --git-dir / --work-tree to a registered checkout, with relative
     # values resolved against the cwd git will run in (#257 / D7).
     _validate_path_confinement(global_opts, cwd, checkout_roots=checkout_roots)
+    return parsed
 
 
 def _repo_dir_for(ctx: ToolContext, repo: object) -> str:
@@ -947,7 +948,10 @@ def git_tool(ctx: ToolContext) -> ToolSpec:
         cwd = _repo_dir_for(ctx, params.get("repo"))
         tmpdir = os.environ.get("MERGECRAFT_TEMP_DIR") or ctx.tmpdir
         checkout_roots = [state.dir for state in ctx.tool_state.repos.values()]
-        await run_blocking(
+        # Run exactly what the guards resolved: the parsed argv names the option
+        # each guard checked, with its original value binding, so git cannot
+        # resolve a different option than the one the checks applied to.
+        normalized = await run_blocking(
             _validate_git_invocation,
             command,
             args,
@@ -956,6 +960,7 @@ def git_tool(ctx: ToolContext) -> ToolSpec:
             tmpdir=tmpdir,
             checkout_roots=checkout_roots,
         )
+        args = list(normalized.argv)
         show_target = _parse_show_rev_path(args) if command == "show" else None
         cache_key: str | None = None
         run_args = args
