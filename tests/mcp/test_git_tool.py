@@ -746,10 +746,17 @@ async def test_grep_normalization_never_runs_a_refused_option(
     assert recorder.calls == []
 
 
-async def test_grep_ambiguous_long_prefix_is_left_for_git_to_refuse(
+@pytest.mark.xfail(reason="green after W2", strict=True)
+async def test_grep_ambiguous_long_prefix_is_refused_before_git_sees_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``--co`` could be ``--color`` or ``--context``; git refuses it, so pass it through."""
+    """``--co`` could be ``--color``, ``--column``, ``--count`` or ``--context``.
+
+    Amended by ``test-creator``: the tool now resolves every long option against
+    its per-subcommand table before running git and refuses an abbreviation with
+    more than one candidate. Forwarding it for git to reject would leave the
+    value class unknown to the guards, so the refusal is the contract.
+    """
     recorder = _RunGitRecorder()
     monkeypatch.setattr("mergecraft.mcp.git._run_git", recorder)
 
@@ -757,9 +764,9 @@ async def test_grep_ambiguous_long_prefix_is_left_for_git_to_refuse(
         {"command": "grep", "args": ["--co=60", "def run"]}
     )
 
-    assert result.is_error is False, result.content[0]["text"]
-    assert recorder.calls == [["grep", "--co=60", "def run"]]
-    assert "note" not in json.loads(result.content[0]["text"])
+    assert result.is_error is True, result.content[0]["text"]
+    assert recorder.calls == []
+    assert "not available through this tool" in result.content[0]["text"]
 
 
 async def test_grep_boolean_expression_still_loses_large_context_in_place(
