@@ -475,7 +475,7 @@ class ToolState:
     operator_inputs_root: Path | None = None
     # The instruction and review-skill paths this pull request added or changed,
     # or ``"*"`` when the run cannot prove which files it changed. Listed files
-    # are rendered as fenced evidence on every tier (D14).
+    # are rendered as fenced evidence on every tier.
     pr_untrusted_instruction_paths: frozenset[str] | str = frozenset()
     # D10 / W6.2 — provenance + quarantine gate for new learning entries.
     # New entries land in a ``## Staging`` section by default; only entries

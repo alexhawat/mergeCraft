@@ -133,7 +133,7 @@ def build_learnings_section(
         if block_chunks:
             chunk_text = "\n\n".join(block_chunks)
             label = "learning_active_entries"
-            # D7/D9 — learnings entries were seeded from pull-request prose,
+            # Learnings entries were seeded from pull-request prose,
             # contributor comments or agent output, so the block is always
             # untrusted evidence. The in-file provenance stays visible as text
             # for weighting; it never raises the fence's tier.

@@ -574,7 +574,7 @@ async def _pin_operator_inputs(ctx: RunContext, settings: RepoSettings) -> RepoS
     """Resolve the operator-owned ``.mergecraft/`` inputs before anything seeds them.
 
     On a pull-request event the base commit's learnings, cross-repo notes and review
-    memory are the run's inputs, on every tier (D1, D6); the pull request's own copies
+    memory are the run's inputs, on every tier; the pull request's own copies
     never reach the prompt, the verifier brief or the analyzer pipeline. A resolver
     failure leaves every input empty and still records the root, so downstream readers
     have one place to read from.

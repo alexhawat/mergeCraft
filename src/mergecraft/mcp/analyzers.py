@@ -206,7 +206,7 @@ def _store_run_state(ctx: ToolContext, state: AnalyzerRunState) -> None:
 def _pinned_learnings_text(ctx: ToolContext) -> str:
     """Read this run's seeded learnings copy leniently.
 
-    The seed was written at run start from the pinned operator inputs (W2); a run
+    The seed was written at run start from the pinned operator inputs; a run
     whose seed is gone reviews with no learnings rather than falling back to the
     checkout the pull request controls.
     """
@@ -306,9 +306,9 @@ def run_analyzers_tool(ctx: ToolContext) -> ToolSpec:
                 settings_resolved_from=pinned.resolved_from,
                 settings_detail=pinned.detail,
                 adapter_diff_text=diff_text or _state_diff_text(ctx),
-                # #943 — the base-pinned review memory, when the run start resolved
-                # one: the seeded file (base plus this run's withdrawals) and the
-                # root the pinned inputs were written to.
+                # The base-pinned review memory, when the run start resolved one:
+                # the seeded file (base plus this run's withdrawals) and the root
+                # the pinned inputs were written to.
                 learnings_text=pinned_learnings,
                 memory_root=pinned_memory_root,
             )

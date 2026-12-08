@@ -43,7 +43,7 @@ BaseFileStatus = Literal["present", "absent", "unreadable"]
 OperatorInputSource = Literal["base_sha", "base_snapshot", "run_start_snapshot", "unavailable"]
 
 #: The five files an operator owns under ``.mergecraft/`` and a pull request must not
-#: steer its own review with (D3). Same class, same rule, one resolver.
+#: steer its own review with. Same class, same rule, one resolver.
 OPERATOR_INPUT_FILES: tuple[str, ...] = (
     "learnings.md",
     "xrepo-learnings.md",
@@ -51,7 +51,7 @@ OPERATOR_INPUT_FILES: tuple[str, ...] = (
     "memory.json",
     "feedback.json",
 )
-#: 1 MiB per file (D5): a review input larger than this is not an input.
+#: 1 MiB per file: a review input larger than this is not an input.
 MAX_OPERATOR_INPUT_BYTES: int = 1024 * 1024
 
 _OPERATOR_INPUT_DIR = ".mergecraft"
