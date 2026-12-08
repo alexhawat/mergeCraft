@@ -3470,3 +3470,10 @@ Full pre-release development history: see
 - A first-party analyzer (`agentsec`) scans `.mcp.json`, `CLAUDE.md`,
   `AGENTS.md`, and skill files for policy violations, and still runs under
   `shell: disabled`
+- `mergecraft friend` refuses to read or write `.mergecraft/config.yaml` or
+  `.github/workflows/mergecraft.yml` through a symbolic link and never writes
+  outside the workspace: a linked directory or file on either path answers `409`
+  with the workspace-relative path and changes nothing. A failed save leaves
+  both files as they were, removes the files and directories the attempt
+  created, and answers a structured error instead of a bare `500`; a workspace
+  `.env` that is a symbolic link is refused too.
