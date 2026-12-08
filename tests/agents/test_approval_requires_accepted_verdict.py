@@ -149,11 +149,13 @@ async def _publish(
         ctx = publication_ctx(tmp, github=recorder, trust_tier=tier)
         ctx.authority_trust = tier
         ctx.payload.status_checks = True
-        ctx.tool_state.selected_mode = mode
         ctx.tool_state.final_summary_written = final_summary_written
         if protocol == "shadow":
             capture_run_scope_snapshot(ctx, root=tmp, settings=_shadow_settings())
         _verdict_shape(ctx, verdict_shape)
+        # The drawn mode is applied after the verdict: the recording helper puts a
+        # modeless context into Review, and the matrix needs both independently.
+        ctx.tool_state.selected_mode = mode
         run_succeeded = run_succeeded_for_outcome(outcome)
         packet = resolve_prepared_run_packet(
             ctx,
