@@ -83,7 +83,6 @@ def _spy_on_broker_start(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return seen
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.asyncio
 async def test_indexed_registry_key_reaches_the_broker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -98,7 +97,6 @@ async def test_indexed_registry_key_reaches_the_broker(
     assert seen == [INDEXED_KEY], f"broker started with {seen!r}"
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.asyncio
 async def test_registry_key_outranks_an_ambient_flat_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -115,7 +113,6 @@ async def test_registry_key_outranks_an_ambient_flat_key(
     assert FLAT_KEY not in seen
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_begin_broker_session_does_not_read_the_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
