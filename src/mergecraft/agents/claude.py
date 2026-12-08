@@ -28,6 +28,7 @@ from mergecraft.agents.shared import (
     AgentRunContext,
     agent,
     mcp_http_server_entry,
+    provider_error_metadata,
 )
 from mergecraft.agents.verifier import (
     VERIFIER_AGENT_NAME,
@@ -1108,7 +1109,7 @@ def _run_claude_once(
                 output=accumulator.final_output,
                 error=f"claude reported an error: {stream_error}",
                 usage=accumulator.to_usage(),
-                metadata={"retryable": True} if retryable else {},
+                metadata=provider_error_metadata(returncode=returncode, retryable=retryable),
             )
 
         # Parsed events supply canonical output and usage. An empty stream

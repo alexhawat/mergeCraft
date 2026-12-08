@@ -50,6 +50,7 @@ from mergecraft.agents.shared import (
     agent,
     apply_integrity_gate,
     capture_integrity_baseline,
+    provider_error_metadata,
     spawn_agent_cli,
     stderr_tail_for_error,
 )
@@ -674,7 +675,7 @@ def _run_opencode_cli_streaming(
             return AgentResult(
                 success=False,
                 error=f"opencode reported an error: {stream_error}",
-                metadata={"retryable": True} if retryable else {},
+                metadata=provider_error_metadata(returncode=returncode, retryable=retryable),
                 usage=_priced_stream_usage(accumulator, ctx=ctx),
             )
         if returncode != 0:

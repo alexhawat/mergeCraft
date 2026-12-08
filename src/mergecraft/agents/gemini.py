@@ -22,6 +22,7 @@ from mergecraft.agents.shared import (
     agent,
     log_token_table,
     mcp_auth_headers,
+    provider_error_metadata,
     stderr_tail_for_error,
     with_prompt,
 )
@@ -348,7 +349,7 @@ def _run_gemini_streaming(
                     output=output or None,
                     error=f"gemini reported an error: {stream_error}",
                     usage=usage,
-                    metadata={"retryable": True} if retryable else {},
+                    metadata=provider_error_metadata(returncode=returncode, retryable=retryable),
                 ),
                 prompt,
             )
