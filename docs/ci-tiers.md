@@ -76,6 +76,32 @@ column says where it runs today.
   run ID belongs to the prepared SHA, and waits for success before publishing.
   GitHub retains the run URL and SHA in the release job summary.
 
+## What gates a merge
+
+`require-ci-on-main` is what lets a pull request into `main` merge. It requires
+these eleven checks on the head commit, all green, on an up-to-date branch
+(`strict_required_status_checks_policy`), and it has no bypass actor:
+
+- `Verify (rules py3.14)`
+- `Verify (coverage gate py3.14)`
+- `Verify (security audit py3.11)`
+- `Verify (security audit py3.14)`
+- `Verify (static + build py3.11)`
+- `Verify (static + build py3.14)`
+- `Verify (tests py3.11 1/2)`
+- `Verify (tests py3.11 2/2)`
+- `Verify (tests py3.14 1/2)`
+- `Verify (tests py3.14 2/2)`
+- `mergecraft review`
+
+`protect-main` also asks for one approving review, a code-owner review and
+resolved review threads. The repository's **admin role may bypass it**
+(`bypass_mode: always`), and none of the last 18 merged pull requests carried an
+approving review, so that rule is not what gates a merge today. The eleven
+checks above are. Read a ruleset's bypass actors with
+`gh api repos/<owner>/<repo>/rulesets/<id>`; the API only returns them to a
+caller with write access.
+
 ## Job inventory: `ci.yml`
 
 | Job | Tier | Runs on | Reason |

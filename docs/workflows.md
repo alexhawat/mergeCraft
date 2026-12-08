@@ -347,8 +347,11 @@ code:
 | `findings-carryover.yml` | on close | Files an issue for each mergeCraft review finding the pull request left unresolved. A `dep_test` pull request is not reviewed, so it has no findings and the sweep files nothing |
 
 **Promotion into `main` is an ordinary pull request.** It runs every workflow a
-pull request into `main` runs, including the mergeCraft review, and needs the
-approval and required checks the `main` rulesets ask for.
+pull request into `main` runs, including the mergeCraft review. What gates it is
+`require-ci-on-main`: ten `Verify (…)` checks and `mergecraft review`, strict and
+without a bypass. `protect-main`'s approving-review and code-owner rules are
+bypassed by the admin role today; see
+[What gates a merge](ci-tiers.md#what-gates-a-merge).
 
 ## Action pin and evidence artifacts
 

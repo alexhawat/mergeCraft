@@ -240,6 +240,12 @@ Live-provider and mutation advisory jobs remain outside this required graph.
 They provide different evidence and are not a substitute for deterministic
 acceptance. Keep the existing required static check names in branch protection.
 
+What gates a merge to ``main`` today is ``require-ci-on-main``: ten ``Verify (…)``
+checks and ``mergecraft review``, strict and without a bypass. ``protect-main``
+also asks for one approving review and a code-owner review; the repository's
+admin role may bypass it (``bypass_mode: always``) and no recent merge carried an
+approving review. See ``docs/ci-tiers.md`` § What gates a merge.
+
 A workflow that fails at startup (`startup_failure`) may produce no check
 runs, for example when reusable-workflow permissions are incompatible. Missing
 required contexts must block merges too. Workflow changes do not install or
@@ -254,7 +260,9 @@ target, ref include/exclude, and every rule with its parameters (required
 status-check contexts, the strict up-to-date policy, pull-request review
 settings, `deletion`, `non_fast_forward`). Lists are sorted, so ordering never
 counts as drift; ids, timestamps, links and bypass actors are left out
-(bypass actors are only returned to callers with write access).
+(bypass actors are only returned to callers with write access, and they are not a
+rule a pull request can fix). Read them with
+``gh api repos/<owner>/<repo>/rulesets/<id>``.
 
 `.github/workflows/ruleset-drift.yml` runs
 `scripts/check_ruleset_drift.py --check` on push to `main`, daily, and on
