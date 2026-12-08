@@ -62,7 +62,6 @@ def _limitations(result: Any) -> tuple[str, ...]:
     return tuple(getattr(result, "coverage_limitations", ()) or ())
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_untracked_dotenv_is_not_review_input(tmp_path: Path) -> None:
     """An untracked ``.env`` beside an edit is neither diffed nor read."""
     repo = _init_repo(tmp_path)
@@ -77,7 +76,6 @@ def test_untracked_dotenv_is_not_review_input(tmp_path: Path) -> None:
     assert "credential file not reviewed: .env" in _limitations(result)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize(
     "rel",
     [
@@ -102,7 +100,6 @@ def test_credential_spellings_are_excluded(tmp_path: Path, rel: str) -> None:
     assert f"credential file not reviewed: {rel}" in _limitations(result)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_mergecraft_env_named_file_is_excluded(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     """The file ``MERGECRAFT_ENV`` names is a credential file, whatever its name."""
     repo = _init_repo(tmp_path)
@@ -118,7 +115,6 @@ def test_mergecraft_env_named_file_is_excluded(tmp_path: Path, monkeypatch: Monk
     assert "credential file not reviewed: secrets/dev.vars" in _limitations(result)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_credential_file_is_never_read(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     """The exclusion happens before ``read_bytes``, so the secret never leaves disk."""
     repo = _init_repo(tmp_path)
@@ -139,7 +135,6 @@ def test_credential_file_is_never_read(tmp_path: Path, monkeypatch: MonkeyPatch)
     assert env_path not in reads
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_unstaged_and_uncommitted_modes_exclude_credentials(tmp_path: Path) -> None:
     """Both explicit uncommitted modes share the same credential exclusion."""
     repo = _init_repo(tmp_path)
@@ -155,7 +150,6 @@ def test_unstaged_and_uncommitted_modes_exclude_credentials(tmp_path: Path) -> N
     assert "credential file not reviewed: .env" in uncommitted_limits
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_review_dry_run_lists_only_source(tmp_path: Path) -> None:
     """The CLI summary names the source file and reports the credential file."""
     repo = _init_repo(tmp_path)
@@ -174,7 +168,6 @@ def test_review_dry_run_lists_only_source(tmp_path: Path) -> None:
     assert "- .env" not in output
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_only_change_is_a_credential_file_is_inconclusive(tmp_path: Path) -> None:
     """A review whose only change is a credential file cannot report a pass."""
     repo = _init_repo(tmp_path)
