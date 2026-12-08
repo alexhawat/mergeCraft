@@ -354,6 +354,8 @@ class AgentUsage:
 
 
 INFRA_REASON_KEY: Final[str] = "infra_reason"
+UNUSABLE_WINNER_KEY: Final[str] = "unusable_winner"
+"""Metadata key naming the fallback reason an attempt was unusable at the chain tail."""
 """``AgentResult.metadata`` key a driver sets when a failure is the reviewer's
 infrastructure rather than the review (an expired credential, say). The run
 classifies such a failure as ``RunOutcome.infra_error`` instead of ``failed``."""

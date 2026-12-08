@@ -12,12 +12,12 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from tests.agents.test_harness_render import _tool_ctx
+from tests.support.approval import packet_approval
 
 from mergecraft.agents import gates
 from mergecraft.agents.gates import (
     TERMINAL_PROTOCOL_DENIED_TOOL_NAMES,
     TRUSTED_PACKET_DECIDED_BY,
-    decide_approval,
     select_rule_id,
     subagent_denied_tool_names,
 )
@@ -127,17 +127,17 @@ def test_an_empty_derived_deny_list_refuses_to_start(
 
 def test_untrusted_tier_neutral_names_the_inert_attestation() -> None:
     packet = _packet(findings=[_finding("Minor")])
-    decision = decide_approval(packet, run_succeeded=True, tier="untrusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="untrusted")
     assert decision.verdict == "neutral"
     assert decision.reason.startswith("neutral: untrusted tier")
 
 
 def test_trusted_neutral_and_untrusted_failure_do_not_claim_inertness() -> None:
-    trusted_neutral = decide_approval(_packet(), run_succeeded=True, tier="trusted")
+    trusted_neutral = packet_approval(_packet(), run_succeeded=True, tier="trusted")
     assert trusted_neutral.verdict == "neutral"
     assert "untrusted" not in trusted_neutral.reason
 
-    untrusted_failure = decide_approval(
+    untrusted_failure = packet_approval(
         _packet(findings=[_finding("Major")]), run_succeeded=True, tier="untrusted"
     )
     assert untrusted_failure.verdict == "failure"
@@ -145,10 +145,10 @@ def test_trusted_neutral_and_untrusted_failure_do_not_claim_inertness() -> None:
 
 
 def test_reason_distinguishes_missing_findings_from_attested_findings() -> None:
-    empty = decide_approval(_packet(), run_succeeded=True, tier="trusted")
+    empty = packet_approval(_packet(), run_succeeded=True, tier="trusted")
     assert empty.reason == "neutral: no typed findings to attest to the review"
 
-    attested = decide_approval(
+    attested = packet_approval(
         _packet(findings=[_finding("Minor")]), run_succeeded=True, tier="trusted"
     )
     assert attested.verdict == "success"

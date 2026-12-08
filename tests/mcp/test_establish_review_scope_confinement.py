@@ -94,3 +94,15 @@ def test_confine_diff_path_honours_merge_craft_temp_dir_env(
         confine_diff_path(ctx, str(other / "x.diff"))
     monkeypatch.setenv("MERGECRAFT_TEMP_DIR", str(other))
     assert confine_diff_path(ctx, str(other / "x.diff")) == (other / "x.diff").resolve()
+
+
+async def test_the_validated_head_is_bound_as_the_reviewed_commit(tmp_path: Path) -> None:
+    """A verdict accepted after this route names a commit, not ``None``."""
+    ctx, _repo, run_tmp = _scoped_ctx(tmp_path)
+    diff = run_tmp / "pr.diff"
+    diff.write_text(_DIFF, encoding="utf-8")
+
+    result = await _establish(ctx, diff)
+
+    assert result.is_error is False, result.content[0]["text"]
+    assert primary_repo_state(ctx.tool_state).checkout_sha == _HEAD
