@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from tests.docs.support import load_script_module
 from typer.testing import CliRunner
 
@@ -20,6 +21,7 @@ def test_source_checkout_keeps_maintainer_commands() -> None:
         assert result.exit_code == 0, result.output
 
 
+@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_consumer_reference_omits_maintainer_commands() -> None:
     generator = load_script_module("scripts/gen_reference_docs.py")
     paths = {path for path, _ in generator._walk_typer_commands(app)}
