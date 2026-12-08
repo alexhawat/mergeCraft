@@ -13,15 +13,11 @@ credential into a checkable path.
 from __future__ import annotations
 
 import subprocess
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 from loguru import logger
 
 from mergecraft.utils.git_hardening import git_argv
-from mergecraft.utils.workspace import git_repo_root
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 _CHECK_IGNORE_TIMEOUT_S = 15.0
 
@@ -45,6 +41,36 @@ def _run_git(
         text=True,
         timeout=timeout_s,
     )
+
+
+def _git_root(path: Path) -> Path | None:
+    """Return the work-tree root above *path*, ``None`` only outside a repo.
+
+    ``git_repo_root`` folds "not a repository", "git is unavailable" and "the
+    probe failed" into ``None``. The credential writer must treat those
+    differently: only the first is a no-op; the others are an ignore rule it
+    cannot confirm and therefore a refusal.
+    """
+    try:
+        result = _run_git(["rev-parse", "--show-toplevel"], cwd=path)
+    except (OSError, subprocess.SubprocessError) as exc:
+        msg = f"could not ask git for the repository root above {path}: {exc}"
+        raise NotIgnoredError(msg) from exc
+    if result.returncode == 0:
+        top = result.stdout.strip()
+        if not top:
+            msg = f"git reported no work-tree root above {path}; cannot confirm the ignore rule"
+            raise NotIgnoredError(msg)
+        try:
+            return Path(top).resolve()
+        except OSError as exc:
+            msg = f"could not resolve the repository root {top!r}: {exc}"
+            raise NotIgnoredError(msg) from exc
+    detail = (result.stderr or result.stdout or "").strip()
+    if "not a git repository" in detail:
+        return None
+    msg = f"git could not resolve the repository root above {path} ({result.returncode}): {detail}"
+    raise NotIgnoredError(msg)
 
 
 def _is_ignored(root: Path, rel: str) -> bool:
@@ -78,8 +104,10 @@ def ensure_git_ignored(path: Path) -> None:
     """Make ``path`` ignored by the repository that contains it, or raise.
 
     Outside a git work tree there is nothing to ignore, so the call is a no-op.
-    Inside one, an existing rule is left untouched; otherwise one rule is
-    appended to the work-tree root's ``.gitignore`` and the answer re-checked.
+    A git that cannot answer (missing, timed out, unexpected failure) is not the
+    same fact and is refused. Inside a work tree, an existing rule is left
+    untouched; otherwise one rule is appended to the work-tree root's
+    ``.gitignore`` and the answer re-checked.
 
     Args:
         path (Path): The credential file that is about to be written. It need
@@ -89,7 +117,7 @@ def ensure_git_ignored(path: Path) -> None:
         NotIgnoredError: When git cannot ignore the file (a deeper negation, an
             unreadable or unwritable ``.gitignore``, a failing ``check-ignore``).
     """
-    root = git_repo_root(str(path.parent))
+    root = _git_root(path.parent)
     if root is None:
         return
     try:
@@ -105,7 +133,7 @@ def ensure_git_ignored(path: Path) -> None:
     rule = _ignore_rule(rel)
     try:
         existing = gitignore.read_text(encoding="utf-8") if gitignore.is_file() else ""
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         msg = f"cannot read {gitignore} to ignore {rel!r}: {exc}"
         raise NotIgnoredError(msg) from exc
     suffix = "\n" if existing and not existing.endswith("\n") else ""
