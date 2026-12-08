@@ -34,7 +34,6 @@ RESET_ATTEMPT_FIELDS: tuple[str, ...] = (
     "selected_mode",
     "review_phase",
     "final_summary_written",
-    "coverage",
     "diff_coverage_nudge_sent",
     "diff_coverage_nudge_count",
     "diff_coverage_unread_at_first_refusal",
@@ -57,6 +56,12 @@ def reset_attempt_review_state(state: ToolState) -> None:
     their findings are untouched. ``review_scope_tool_call_start`` moves to the
     end of the audit trail, so an earlier attempt's reads cannot prove that this
     one saw the diff.
+
+    ``coverage`` is deliberately kept: ``checkout_pr`` establishes it from the
+    delivered diff (including ``diff_truncated`` and the paths the files API
+    could not deliver), and it is what makes a truncated change set fail closed.
+    No checkout runs between attempts, so clearing it would let a fallback
+    attempt account coverage against a smaller universe than the run's.
     """
     fresh = ToolState(repos={}, primary_repo_key="")
     for name in RESET_ATTEMPT_FIELDS:
