@@ -52,10 +52,21 @@ import json, os, sys
 
 with open(os.environ["CAPTURE_ARGV_LOG"], "a", encoding="utf-8") as handle:
     handle.write(json.dumps(sys.argv[1:]) + "\n")
+if "--version" in sys.argv[1:]:
+    sys.stdout.write(VERSION + "\n")
+    sys.stdout.flush()
+    raise SystemExit(0)
 sys.stdout.write(STREAM)
 sys.stdout.flush()
 raise SystemExit(0)
 """
+
+_PINNED_VERSIONS = {
+    "claude": "2.1.330",
+    "codex": "0.171.0",
+    "gemini": "0.70.0",
+    "opencode": "2.3.2",
+}
 
 
 def _flags(argv: list[str]) -> tuple[str, ...]:
@@ -76,7 +87,14 @@ def _script() -> ModuleType:
 
 def _write_fake(bin_dir: Path, name: str, source: str) -> Path:
     bin_dir.mkdir(parents=True, exist_ok=True)
-    script = "#!" + sys.executable + "\n" + _FAKE.replace("STREAM", repr(_STREAMS[source]))
+    script = (
+        "#!"
+        + sys.executable
+        + "\n"
+        + _FAKE.replace("STREAM", repr(_STREAMS[source])).replace(
+            "VERSION", repr(_PINNED_VERSIONS[name])
+        )
+    )
     path = bin_dir / name
     path.write_text(script, encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
@@ -133,6 +151,9 @@ def test_the_capture_invocation_matches_the_product(
     real_spawn = shared.spawn_agent_cli
 
     def _spawn(cmd: list[str], **kwargs: Any) -> Any:
+        env = dict(kwargs.get("env") or os.environ)
+        env["CAPTURE_ARGV_LOG"] = str(log)
+        kwargs["env"] = env
         fake = [sys.executable, "-c", _FAKE.replace("STREAM", repr(stream)), *cmd[1:]]
         return real_spawn(fake, **kwargs)
 

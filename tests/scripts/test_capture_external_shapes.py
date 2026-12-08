@@ -268,10 +268,13 @@ def test_the_mergecraft_repository_is_refused(
 
 
 def _refusal(
-    status: int, body: dict[str, Any], headers: dict[str, str] | None = None
+    request: httpx.Request,
+    status: int,
+    body: dict[str, Any],
+    headers: dict[str, str] | None = None,
 ) -> httpx.Response:
     """Build a scripted GitHub refusal without an inline external-shape literal."""
-    return httpx.Response(status, json=body, headers=headers or {})
+    return httpx.Response(status, request=request, json=body, headers=headers or {})
 
 
 @pytest.mark.xfail(reason="green after W3: the capture script is not written yet", strict=True)
@@ -287,21 +290,27 @@ def test_the_github_flow_records_a_refused_review_and_cleans_up(
         path = request.url.path
         seen.append((request.method, path))
         if path.endswith("/git/refs") and request.method == "POST":
-            return httpx.Response(201, json={"ref": "refs/heads/mergecraft-capture"})
+            return httpx.Response(
+                201, request=request, json={"ref": "refs/heads/mergecraft-capture"}
+            )
         if "/contents/" in path:
-            return httpx.Response(201, json={"content": {"sha": "b" * 40}})
+            return httpx.Response(201, request=request, json={"content": {"sha": "b" * 40}})
         if path.endswith("/pulls") and request.method == "POST":
-            return httpx.Response(201, json={"number": 7, "head": {"sha": "c" * 40}})
+            return httpx.Response(
+                201, request=request, json={"number": 7, "head": {"sha": "c" * 40}}
+            )
         if path.endswith("/reviews"):
-            return _refusal(422, refusal, {"retry-after": "1"})
+            return _refusal(request, 422, refusal, {"retry-after": "1"})
         if request.method == "DELETE":
-            return httpx.Response(204)
-        return httpx.Response(200, json={"number": 7})
+            return httpx.Response(204, request=request)
+        return httpx.Response(200, request=request, json={"number": 7})
 
     monkeypatch.setattr(
         module,
         "_make_client",
-        lambda token: httpx.Client(transport=httpx.MockTransport(_handler)),
+        lambda token: httpx.Client(
+            base_url="https://api.github.com", transport=httpx.MockTransport(_handler)
+        ),
     )
     monkeypatch.setenv("GH_TOKEN", "public-parser-fixture")
     _env(tmp_path / "bin", monkeypatch, tmp_path)
