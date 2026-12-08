@@ -27,7 +27,7 @@ from mergecraft.agents.registry import ResolvedAgentModel
 from mergecraft.agents.shared import AgentResult, AgentRunContext
 from mergecraft.config.settings import load_repo_settings
 from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
-from mergecraft.mcp.tool_state import init_tool_state
+from mergecraft.mcp.tool_state import init_tool_state, record_reviewer_dispatch_run
 from mergecraft.utils.github import GitHubClient
 from mergecraft.utils.instructions import ResolvedInstructions
 from mergecraft.utils.run_bounds import BudgetTracker, resolve_run_bounds
@@ -239,7 +239,18 @@ class RecordingSlotAgent:
         slug = ctx.resolved_model or ""
         target = slot_target(slug, self._settings)
         self.attempts.append((slug, os.environ.get(target)))
-        return self._result_for(agent_id, slug, ctx)
+        result = self._result_for(agent_id, slug, ctx)
+        if result.success and agent_id is not None:
+            # A successful secondary reviewer records its run, as a real one does
+            # (and as the roster executor now requires). A failed attempt stays
+            # unrecorded: the product records its own error.
+            record_reviewer_dispatch_run(
+                ctx.tool_state,
+                agent_id=agent_id,
+                findings=[],
+                model_slug=ctx.resolved_model,
+            )
+        return result
 
     @staticmethod
     def _default_result(agent_id: str | None, slug: str, ctx: AgentRunContext) -> AgentResult:
