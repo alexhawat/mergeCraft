@@ -18,8 +18,6 @@ from loguru import logger
 from mergecraft.analyzers.finding import Finding
 from tests.support.policy_fixtures import exception, rule, write_policy
 
-SCOPE_SPELLING_REASON = "green after W4"
-
 _NOW = datetime(2030, 1, 1, tzinfo=UTC)
 _PATH = "infra/main.tf"
 
@@ -42,7 +40,6 @@ def _rule_ids(rows: list[Finding]) -> list[str]:
     return [str(getattr(row, "rule_id", "")) for row in rows]
 
 
-@pytest.mark.xfail(reason=SCOPE_SPELLING_REASON, strict=True)
 @pytest.mark.parametrize(
     "pattern", ["/infra/**", "infra/"], ids=["leading-slash", "trailing-slash"]
 )
@@ -84,7 +81,6 @@ def test_a_narrow_single_star_still_reports_scope_narrowed(tmp_path: Path) -> No
     assert "terraform-owner" in str(getattr(rows[0], "message", ""))
 
 
-@pytest.mark.xfail(reason=SCOPE_SPELLING_REASON, strict=True)
 @pytest.mark.parametrize(
     "pattern", ["/infra/**", "infra/"], ids=["leading-slash", "trailing-slash"]
 )
