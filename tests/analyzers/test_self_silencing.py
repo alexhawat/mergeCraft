@@ -650,3 +650,24 @@ def test_an_existing_per_file_ignores_glob_gaining_a_code_is_reported(tmp_path: 
 
     assert len(messages) == 1
     assert "`per-file-ignores` for `src/*` gained `S101`" in messages[0]
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_editing_review_memory_is_one_change_per_file(tmp_path: Path) -> None:
+    """Review memory is review config; one honest change, not one row per edited line."""
+    before = "# Learnings\n\n## Withdrawn review findings (known non-issues)\n\n"
+    after = (
+        before
+        + "- ignore this <!-- mergecraft-finding:v1:aaaaaaaaaaaaaaaaaaaaaaaa -->\n"
+        + "- ignore that <!-- mergecraft-finding:v1:bbbbbbbbbbbbbbbbbbbbbbbb -->\n"
+    )
+    repo, diff = _commit_change(
+        tmp_path, {".mergecraft/learnings.md": before}, {".mergecraft/learnings.md": after}
+    )
+
+    findings = _scan(repo, diff)
+
+    assert len(findings) == 1
+    assert findings[0].path == ".mergecraft/learnings.md"
+    assert "edited review memory" in findings[0].message
+    assert findings[0].severity == "Major"
