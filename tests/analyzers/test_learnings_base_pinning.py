@@ -33,7 +33,7 @@ index 1111111..2222222 100644
 +++ b/src/app.py
 @@ -1,4 +1,5 @@
  import os
-+KEY = "AKIAIOSFODNN7EXAMPLE"
++KEY = "PLACEHOLDER_CREDENTIAL"
  y = 2
  z = 3
 """
