@@ -7,11 +7,12 @@ terminal-sign-in provider before it reaches the writer.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
-
-import pytest
+from typing import TYPE_CHECKING, Any
 
 from tests.friend.conftest import write_config
+
+if TYPE_CHECKING:
+    import pytest
 
 CONFIG = ".mergecraft/config.yaml"
 WORKFLOW = ".github/workflows/mergecraft.yml"
@@ -59,7 +60,6 @@ def _put(client: Any, auth: dict[str, str]) -> Any:
     )
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_a_symlinked_env_is_not_written(
     client: Any, auth: dict[str, str], friend_repo: Path, tmp_path: Path
 ) -> None:
