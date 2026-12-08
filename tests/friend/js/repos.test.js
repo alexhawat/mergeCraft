@@ -133,3 +133,27 @@ test("savedMessage states what a finished save did", () => {
   assert.match(repos.savedMessage("clone"), /Nothing was committed/);
   assert.equal(repos.savedMessage("library"), "Saved to your library.");
 });
+
+test("saveFailure shows a path refusal or a write failure by its own message", () => {
+  const unsafe = repos.saveFailure(
+    {
+      status: 409,
+      code: "unsafe-path",
+      message: ".mergecraft/config.yaml is a symbolic link or leaves the workspace",
+    },
+    { kind: "local" },
+  );
+  assert.match(unsafe.message, /symbolic link/);
+  assert.deepEqual(unsafe.choices, []);
+
+  const failed = repos.saveFailure(
+    {
+      status: 500,
+      code: "write-failed",
+      message: "the pipeline files could not be written; both files are unchanged",
+    },
+    { kind: "local" },
+  );
+  assert.match(failed.message, /both files are unchanged/);
+  assert.deepEqual(failed.choices, []);
+});

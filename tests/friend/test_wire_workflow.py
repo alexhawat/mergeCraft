@@ -261,10 +261,16 @@ def test_a_failed_workflow_write_rolls_the_config_back(
     config_path = friend_repo / ".mergecraft" / "config.yaml"
     before = config_path.read_bytes()
 
-    def _fail(_path: Path, _text: str) -> None:
-        raise OSError("disk full")
+    import os
 
-    monkeypatch.setattr("mergecraft.friend.document._write_text_atomic", _fail)
+    real_replace = os.replace
+
+    def _fail(source: object, destination: object) -> None:
+        if Path(str(destination)).name == "mergecraft.yml":
+            raise OSError("disk full")
+        real_replace(source, destination)
+
+    monkeypatch.setattr("os.replace", _fail)
     response = client.put(
         "/api/workspaces/local/pipeline",
         headers=auth,
