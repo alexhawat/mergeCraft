@@ -53,6 +53,7 @@ from mergecraft.mcp.inline_anchors import (
     format_demoted_inline_comment,
     is_comments_anchor_422_response,
     parse_comment_422_index,
+    valid_finding_line,
 )
 from mergecraft.mcp.review_body import (
     comment_fingerprint,
@@ -65,7 +66,7 @@ from mergecraft.mcp.review_body import (
 )
 from mergecraft.mcp.review_threads import resolve_fixed_finding_threads
 from mergecraft.mcp.tool_state import ApprovalRecord, ReviewRecord, primary_repo_state
-from mergecraft.mcp.verdict import ReviewPhase, _valid_line_value
+from mergecraft.mcp.verdict import ReviewPhase
 from mergecraft.review_policy.ignore_paths import merge_ignored_paths_into_review_body
 from mergecraft.review_resolution import finding_fingerprints_in
 from mergecraft.review_taxonomy import finding_fingerprint, stamp_finding_fingerprint
@@ -855,6 +856,7 @@ async def _post_review_with_write_retry(
     pull_number: int,
     payload: dict[str, Any],
     posted: list[dict[str, Any]] | None = None,
+    recovered: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """POST one review, re-sending only refusals that provably did not land (D11).
 
@@ -897,15 +899,20 @@ async def _post_review_with_write_retry(
                 resends += 1
                 continue
             if exc.response.status_code >= 500:
-                recovered = (
+                found = (
                     await recover_review_after_lost_receipt(
                         ctx, pull_number=pull_number, commit_id=payload.get("commit_id")
                     )
                     if github_run_url(ctx) is not None
                     else None
                 )
-                if recovered is not None:
-                    return recovered
+                if found is not None:
+                    # GitHub already holds a review this run posted; the caller
+                    # must bind its receipt from what GitHub shows, not from the
+                    # payload that never got a response.
+                    if recovered is not None:
+                        recovered.append(found)
+                    return found
                 wait = min(2.0**resends, 8.0)
                 if (
                     github_run_url(ctx) is None
@@ -927,6 +934,7 @@ async def create_github_review_with_anchor_recovery(
     payload: dict[str, Any],
     packet: Any | None = None,
     posted: list[dict[str, Any]] | None = None,
+    recovered: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], bool]:
     """Post a review, recovering APPROVE and inline-anchor 422 rejections (D8, #530).
 
@@ -948,6 +956,7 @@ async def create_github_review_with_anchor_recovery(
                 pull_number=pull_number,
                 payload=current,
                 posted=posted,
+                recovered=recovered,
             )
             return result, approve_fallback
         except httpx.HTTPStatusError as exc:
@@ -1459,7 +1468,7 @@ async def publish_github_review(
     for c in comments:
         path = str(c["path"])
         raw_line = c.get("line") if "line" in c else None
-        line = _valid_line_value(raw_line) if "line" in c else None
+        line = valid_finding_line(raw_line) if "line" in c else None
         if "line" in c and line is None:
             logger.warning(
                 "inline comment on {} carries an invalid line {!r}; publishing it file-level",
@@ -1522,7 +1531,7 @@ async def publish_github_review(
         if "side" in c:
             item["side"] = c["side"]
         if "start_line" in c:
-            start_line = _valid_line_value(c["start_line"])
+            start_line = valid_finding_line(c["start_line"])
             if start_line is not None:
                 item["start_line"] = start_line
                 item["start_side"] = c.get("start_side") or c.get("side") or "RIGHT"
@@ -1581,6 +1590,7 @@ async def publish_github_review(
         payload.pop("comments", None)
 
     accepted_payloads: list[dict[str, Any]] = []
+    recovered_from_retry: list[dict[str, Any]] = []
     event_downgraded: dict[str, str] | None = None
     try:
         recovered = (
@@ -1599,7 +1609,10 @@ async def publish_github_review(
                 payload=payload,
                 packet=packet,
                 posted=accepted_payloads,
+                recovered=recovered_from_retry,
             )
+        if recovered is None and recovered_from_retry:
+            recovered = recovered_from_retry[0]
     except Exception:
         # #619 Task 3a — the terminal submission is already recorded on
         # ``ToolState`` (that happened before this function ran), but the
@@ -1756,7 +1769,7 @@ def _comments_from_submission_findings(submission: Any) -> list[dict[str, Any]]:
         fingerprint = _finding_identity(item)
         if fingerprint:
             comment["fingerprint"] = fingerprint
-        line = _valid_line_value(row.get("line"))
+        line = valid_finding_line(row.get("line"))
         if line is not None:
             comment["line"] = line
         comments.append(comment)
