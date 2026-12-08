@@ -29,6 +29,24 @@ class RuleScope(BaseModel):
     language: str | None = None
     symbol: str | None = None
 
+    @field_validator("path")
+    @classmethod
+    def _normalise_directory_spelling(cls, value: str | None) -> str | None:
+        """Accept the directory spellings operators write for a rule scope.
+
+        A leading ``/`` is dropped and a trailing ``/`` means the whole directory
+        (``infra/`` becomes ``infra/**``). Every other pattern is left exactly as
+        written, so a narrow ``*.tf`` keeps reporting its ``scope_narrowed`` row.
+        Waivers are deliberately not normalised here: widening a waiver would
+        relax the gate.
+        """
+        if value is None:
+            return None
+        pattern = value.removeprefix("/")
+        if pattern.endswith("/"):
+            pattern = f"{pattern.rstrip('/')}/**"
+        return pattern
+
 
 class RuleEvidence(BaseModel):
     """Evidence requirements attached to a policy rule (D8)."""

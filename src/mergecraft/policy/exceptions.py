@@ -5,7 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import yaml
-from pydantic import BaseModel, ConfigDict, ValidationError
+from loguru import logger
+from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
 from mergecraft.policy.schema import PolicyConfigError, RuleScope, _raise_config_error
 from mergecraft.policy.scoping import ScopeContext, _scope_matches
@@ -21,6 +22,22 @@ class ExceptionScope(BaseModel):
     branch: str | None = None
     path: str | None = None
     language: str | None = None
+
+    @field_validator("path")
+    @classmethod
+    def _warn_about_a_directory_spelling(cls, value: str | None) -> str | None:
+        """Name a waiver path written with a leading ``/`` or a trailing ``/``.
+
+        A waiver is never normalised: widening one would relax the gate. Such a
+        path matches nothing, so the run log names it while it is still ignored.
+        """
+        if value and (value.startswith("/") or value.endswith("/")):
+            logger.warning(
+                "policy: waiver scope.path {!r} starts or ends with '/', which matches "
+                "nothing; write the plain repo-relative form (for example 'infra/**')",
+                value,
+            )
+        return value
 
 
 class PolicyException(BaseModel):
@@ -93,7 +110,11 @@ def exception_applies(
     current = now if now.tzinfo is not None else now.replace(tzinfo=UTC)
     if current >= expires:
         return False
-    rule_scope = RuleScope(
+    # ``model_construct`` skips ``RuleScope``'s directory-spelling validator: a
+    # waiver is matched exactly as written, because normalising it would widen a
+    # gate relaxation. A waiver that uses either spelling is named in the run log
+    # instead (``ExceptionScope``).
+    rule_scope = RuleScope.model_construct(
         org=exc.scope.org,
         repo=exc.scope.repo,
         branch=exc.scope.branch,
