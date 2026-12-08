@@ -997,13 +997,12 @@ def build_run_packet(
         analyzers=analyzers_evidence,
         run_metrics=run_metrics,
     )
+    gate_succeeded, gate_suffix = _gate_run_inputs(packet, run_succeeded)
     finalized = _finalize_packet_with_gate(
         packet,
         ctx=ctx,
-        run_succeeded=run_succeeded and not orphaned_hits and not invalid_diff,
-        decision_reason_suffix=(
-            "diff paths could not be parsed" if invalid_diff else _open_ledger_reason(orphaned_hits)
-        ),
+        run_succeeded=gate_succeeded,
+        decision_reason_suffix=gate_suffix,
     )
     from mergecraft.merge_attention.compose import attach_merge_attention_to_packet
 
@@ -1251,6 +1250,32 @@ def _open_ledger_reason(orphans: list[str]) -> str | None:
     return f"analyzer disposition ledger open ({len(orphans)} orphaned hit(s)) — inconclusive"
 
 
+def _has_unparseable_diff_row(packet: MergeEvidencePacket) -> bool:
+    """True when the packet's run-health rows record an unparseable review diff."""
+    health = packet.run_health
+    if health is None:
+        return False
+    return any(
+        finding.tool == "diff-parser" and finding.rule_id == "unparseable-diff-paths"
+        for finding in health.findings
+    )
+
+
+def _gate_run_inputs(packet: MergeEvidencePacket, run_succeeded: bool) -> tuple[bool, str | None]:
+    """Return the gate's ``run_succeeded`` input and reason suffix from stored facts.
+
+    Both stored facts that make a run inconclusive are re-read from the packet:
+    the analyzer disposition ledger's orphaned hits (#941) and the run-health row
+    an unparseable diff records. Reading them here — rather than passing
+    assembly-time locals — is what makes a cached re-finalisation reach the same
+    verdict the first assembly would.
+    """
+    orphans = _orphaned_hit_ids(packet)
+    invalid_diff = _has_unparseable_diff_row(packet)
+    suffix = "diff paths could not be parsed" if invalid_diff else _open_ledger_reason(orphans)
+    return run_succeeded and not orphans and not invalid_diff, suffix
+
+
 def resolve_prepared_run_packet(
     ctx: ToolContext,
     *,
@@ -1277,14 +1302,14 @@ def resolve_prepared_run_packet(
         if shell is not cached:
             ctx.tool_state.prepared_run_packet = shell
         # A re-finalization must reach the same verdict the first assembly would:
-        # the cached shell already names an open ledger's orphans, so the
-        # correction below cannot live only on the assembly path (#941).
-        orphans = _orphaned_hit_ids(shell)
+        # both stored facts — the open ledger's orphans and the run-health row an
+        # unparseable diff records — are re-read from the cached shell here (#941).
+        gate_succeeded, gate_suffix = _gate_run_inputs(shell, run_succeeded)
         return _finalize_packet_with_gate(
             shell,
             ctx=ctx,
-            run_succeeded=run_succeeded and not orphans,
-            decision_reason_suffix=_open_ledger_reason(orphans),
+            run_succeeded=gate_succeeded,
+            decision_reason_suffix=gate_suffix,
         )
     packet = prepare_run_packet(
         ctx,
