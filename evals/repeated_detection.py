@@ -144,9 +144,13 @@ class _Counts(NamedTuple):
     found: int
     issues: int
     reported: int
+    attempts: int
+    defect_reviews: int
     clean_reviews: int
     clean_reviews_with_findings: int
     clean_findings: int
+    unsafe_approvals: int
+    false_blocks: int
 
 
 def context_sha256(root: Path) -> str:
@@ -389,7 +393,11 @@ def _review_fn(
             if any(not isinstance(row, dict) for row in findings):
                 raise ReviewRunFailed(f"{case.case_id}: invalid structured findings")
             load_reported_findings(payload)
-            return ReviewOutcome(findings=findings, cost_usd=cost)
+            return ReviewOutcome(
+                findings=findings,
+                cost_usd=cost,
+                verdict=packet.agent_terminal_verdict or "none",
+            )
 
     return review
 
@@ -474,7 +482,7 @@ def _sum_counts(rows: list[_Counts]) -> _Counts:
     return (
         _Counts(*(sum(column) for column in zip(*rows, strict=True)))
         if rows
-        else _Counts(0, 0, 0, 0, 0, 0)
+        else _Counts(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
     )
 
 
@@ -488,6 +496,8 @@ def _intervals(clusters: list[_Counts]) -> dict[str, tuple[float, float] | None]
     randomizer = random.Random(_BOOTSTRAP_SEED)
     precision: list[float] = []
     recall: list[float] = []
+    unsafe: list[float] = []
+    false_block: list[float] = []
     if len(clusters) >= 2:
         for _ in range(_BOOTSTRAP_SAMPLES):
             counts = _sum_counts(randomizer.choices(clusters, k=len(clusters)))
@@ -495,15 +505,24 @@ def _intervals(clusters: list[_Counts]) -> dict[str, tuple[float, float] | None]
                 precision.append(counts.found / counts.reported)
             if counts.issues:
                 recall.append(counts.found / counts.issues)
+            if counts.defect_reviews:
+                unsafe.append(counts.unsafe_approvals / counts.defect_reviews)
+            if counts.clean_reviews:
+                false_block.append(counts.false_blocks / counts.clean_reviews)
     return {
         f"{name}_interval_95": (_percentile(values, 0.025), _percentile(values, 0.975))
         if values
         else None
-        for name, values in (("precision", precision), ("recall", recall))
+        for name, values in (
+            ("precision", precision),
+            ("recall", recall),
+            ("unsafe_approval_rate", unsafe),
+            ("false_block_rate", false_block),
+        )
     }
 
 
-def _score_case(raw: bytes, case: DetectionCase, slack: int) -> _Counts:
+def _score_case(raw: bytes, case: DetectionCase, slack: int, verdict: str) -> _Counts:
     """Rescore verified raw findings after dropping same-location duplicates."""
     issues = load_baseline_issues(json.loads(case.baseline_path.read_bytes()))
     findings = load_reported_findings(json.loads(raw))
@@ -515,9 +534,13 @@ def _score_case(raw: bytes, case: DetectionCase, slack: int) -> _Counts:
         scored.found,
         len(issues),
         len(unique),
+        1,
+        int(not clean),
         int(clean),
         int(clean and bool(unique)),
         len(unique) if clean else 0,
+        int(not clean and verdict == "approve"),
+        int(clean and verdict == "request_changes"),
     )
 
 
@@ -552,7 +575,12 @@ def _summarize_provider(
             raw = Path(receipt.raw_findings_path).read_bytes()
             if hashlib.sha256(raw).hexdigest() != receipt.raw_findings_sha256:
                 raise ValueError(f"case {row.case_id} raw findings hash drift")
-            counts = _score_case(raw, cases[row.case_id], result.pins.line_slack)
+            counts = _score_case(
+                raw,
+                cases[row.case_id],
+                result.pins.line_slack,
+                receipt.verdict,
+            )
             run_rows.append(counts)
             clusters[row.case_id].append(counts)
             latencies.append(receipt.elapsed_seconds)
@@ -565,12 +593,14 @@ def _summarize_provider(
             {
                 "precision": _ratio(run.found, run.reported),
                 "recall": _ratio(run.found, run.issues),
+                "unsafe_approval_rate": _ratio(run.unsafe_approvals, run.defect_reviews),
+                "false_block_rate": _ratio(run.false_blocks, run.clean_reviews),
             }
         )
     count_clusters = [_sum_counts(rows) for _, rows in sorted(clusters.items())]
     total = _sum_counts(count_clusters)
     stdev = {}
-    for metric in ("precision", "recall"):
+    for metric in ("precision", "recall", "unsafe_approval_rate", "false_block_rate"):
         values = [value for row in per_run if (value := row[metric]) is not None]
         stdev[f"{metric}_run_stdev"] = statistics.stdev(values) if len(values) > 1 else None
     reviews = len(latencies)
@@ -584,6 +614,8 @@ def _summarize_provider(
         "precision": _ratio(total.found, total.reported),
         "recall": _ratio(total.found, total.issues),
         "f1": f1,
+        "unsafe_approval_rate": _ratio(total.unsafe_approvals, total.defect_reviews),
+        "false_block_rate": _ratio(total.false_blocks, total.clean_reviews),
         **_intervals(count_clusters),
         **stdev,
         "per_run": per_run,

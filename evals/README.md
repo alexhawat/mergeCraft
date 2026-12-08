@@ -427,6 +427,10 @@ with these fields.
 | `repetitions` | Integer, at least 3 |
 | `context_sha256` | Object mapping each exact case ID to its `repo/` digest |
 
+The manifest's `scoring` key is `"location"` (the default: the deterministic
+location scorer on closed-world, two-rater labels) or `"judge"` (a calibrated
+model judge, which requires the judge-calibration receipt).
+
 Compute each context digest with `make --no-print-directory -C evals detection-context-sha256
 CONTEXT=/path/to/case/repo`. The approved group spend ceiling in the campaign
 manifest must cover `models × cases × repetitions × per_review_cost_budget_usd`.
@@ -455,6 +459,12 @@ Each run receipt binds the protocol, context hashes, run number, and model to
 its result and records the cases with one observed dispatch. A missing, partial
 or failed run makes the comparison ineligible. Its recorded
 case failures remain available in the individual result sets and journals.
+
+The summary also reports two verdict-based rates. **Unsafe-approval rate** is
+defective reviews that approved over completed defective reviews;
+**false-block rate** is clean reviews that requested changes over completed
+clean reviews. Both carry the same case-clustered interval and a per-run value,
+and stay `null` when nothing was attempted in that class.
 
 Precision, recall and F1 pool the counts across the completed attempts for
 each provider. Findings on overlapping lines in the same file are collapsed
