@@ -10,6 +10,7 @@ from mergecraft.agents.resolution.chain import run_with_model_chain
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from mergecraft.agents.resolution.credentials import SlotBinding
     from mergecraft.agents.shared import AgentResult
     from mergecraft.config.settings import RepoSettings
     from mergecraft.jev.cost import TokenBudget
@@ -65,11 +66,33 @@ async def dispatch_reviewer(
     if single_attempt is not None:
         winning_slug, agent_result = await single_attempt()
         return ReviewerDispatchResult(winning_slug, agent_result)
+    slots = _primary_slots(settings)
     winning_slug, agent_result = await run_with_model_chain(
         settings=settings,
         run_once=run_once,
         head=model_head,
         pin=model_pin,
         tool_state=tool_state,
+        slots=slots,
     )
     return ReviewerDispatchResult(winning_slug, agent_result)
+
+
+def _primary_slots(settings: RepoSettings) -> list[SlotBinding] | None:
+    """Return the primary reviewer's bound positions, or ``None`` when unbound.
+
+    A bound primary runs the binding's own ``modelChain`` so the same model may
+    appear twice with two keys; an unbound primary keeps today's effective
+    chain exactly.
+    """
+    from mergecraft.agents.registry import AgentRole, load_registry
+    from mergecraft.agents.resolution.credentials import SlotBinding
+
+    registry = load_registry(settings=settings)
+    primary = registry.resolve_roles(AgentRole.reviewer)[0]
+    if not primary.credential_env:
+        return None
+    return [
+        SlotBinding(slug=slug, source=source)
+        for slug, source in zip(primary.model_chain, primary.credential_env, strict=True)
+    ]

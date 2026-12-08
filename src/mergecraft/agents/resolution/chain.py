@@ -39,7 +39,7 @@ from mergecraft.tracing.genai import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Sequence
 
     from mergecraft.config.settings import RepoSettings
     from mergecraft.mcp.tool_state import ToolState
@@ -251,6 +251,38 @@ def _filter_chain_for_residency(chain: list[str]) -> list[str]:
         except PermissionError:
             continue
         allowed.append(slug)
+    if not allowed:
+        msg = "no model in the chain is permitted by enterprise.allowedRegions"
+        raise PermissionError(msg)
+    return allowed
+
+
+def _bound_chain_slots(
+    slots: Sequence[credentials.SlotBinding],
+    *,
+    pin: bool,
+) -> list[credentials.SlotBinding]:
+    """Return the positions a bound chain may run, repeats and keys kept.
+
+    The residency allow-list still decides which slugs may run; a dropped
+    position takes its own key with it, so the neighbours keep theirs. ``pin``
+    cuts the chain to its first position.
+    """
+    from mergecraft.enterprise.runtime import (
+        current_enterprise_settings,
+        enforce_routed_model_residency,
+    )
+
+    candidates = list(slots[:1]) if pin else list(slots)
+    if not current_enterprise_settings().allowed_regions:
+        return candidates
+    allowed: list[credentials.SlotBinding] = []
+    for slot in candidates:
+        try:
+            enforce_routed_model_residency(slot.slug)
+        except PermissionError:
+            continue
+        allowed.append(slot)
     if not allowed:
         msg = "no model in the chain is permitted by enterprise.allowedRegions"
         raise PermissionError(msg)
@@ -642,6 +674,7 @@ async def run_with_model_chain(
     head: str | None = None,
     pin: bool = False,
     tool_state: ToolState | None = None,
+    slots: Sequence[credentials.SlotBinding] | None = None,
 ) -> tuple[str, AgentResult]:
     """Walk the model chain, advancing on retryable or failover-eligible failures.
 
@@ -695,7 +728,19 @@ async def run_with_model_chain(
         dict(correlation) if correlation is not None else resolve_correlation_from_env()
     )
 
-    chain = effective_model_chain(settings, head=head, pin=pin)
+    bound_slots: list[credentials.SlotBinding] | None = None
+    if slots:
+        bound_slots = _bound_chain_slots(slots, pin=pin)
+        chain = [slot.slug for slot in bound_slots]
+        if head:
+            # A bound chain is the operator's own route table; a model head
+            # cannot reorder or extend it. Say so once instead of silently
+            # ignoring the flag.
+            logger.warning(
+                "» model chain ignoring requested head={} for a bound reviewer chain", head
+            )
+    else:
+        chain = effective_model_chain(settings, head=head, pin=pin)
     requested_model = chain[0] if chain else (head or "")
 
     # Action and offline orchestration own the lifecycle root. Standalone
@@ -711,6 +756,16 @@ async def run_with_model_chain(
         attempts = 0
         last_skip_reason: FallbackReason | None = None
         deadline = chain_deadline()
+        opencode_limit = (
+            max(_OPENCODE_MAX_ATTEMPTS, len(bound_slots))
+            if bound_slots is not None
+            else _OPENCODE_MAX_ATTEMPTS
+        )
+        bound_locks: dict[str, Any] = {}
+        if bound_slots is not None:
+            from mergecraft.agents.registry import load_registry
+
+            bound_locks = credentials.slot_locks_for_registry(load_registry(settings=settings))
         opencode_attempts = 0
         tail_retries = 0
         last_result: AgentResult | None = None
@@ -726,13 +781,13 @@ async def run_with_model_chain(
         while attempts < max_attempts:
             slug = chain[chain_index]
             if runtime.agent_mode_for_slug(slug, settings=settings) == "opencode":
-                if opencode_attempts >= _OPENCODE_MAX_ATTEMPTS:
+                if opencode_attempts >= opencode_limit:
                     logger.warning(
                         "» model chain skipping slug={} (fallback_index={}): opencode "
                         "retry allowance of {} attempts already spent",
                         slug,
                         chain_index,
-                        _OPENCODE_MAX_ATTEMPTS,
+                        opencode_limit,
                     )
                     if chain_index < len(chain) - 1:
                         chain_index += 1
@@ -797,7 +852,19 @@ async def run_with_model_chain(
                     "llm.call",
                     parent_span_id=attempt_parent_id,
                 ) as call_span:
-                    result = await run_once(slug)
+                    if bound_slots is not None:
+                        slot = bound_slots[chain_index]
+                        target = credentials.slot_target(slot.slug, settings)
+                        lock = bound_locks.get(target)
+                        if lock is None:
+                            with credentials.slot_credential(slot, settings):
+                                result = await run_once(slug)
+                        else:
+                            async with lock:
+                                with credentials.slot_credential(slot, settings):
+                                    result = await run_once(slug)
+                    else:
+                        result = await run_once(slug)
                     last_result = result
                     last_executed_slug = slug
                     _stamp_chain_llm_call(
