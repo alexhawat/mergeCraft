@@ -54,6 +54,7 @@ RETAINED_ATTEMPT_FIELDS = {
     "checkout_scope_invalidated",
     "ci_evidence",
     "codex_login_source",
+    "coverage",
     "credential_degradations",
     "dependency_installation",
     "diff_budget_reason",
@@ -204,9 +205,10 @@ def test_reset_restores_fresh_values() -> None:
     state.approval = ApprovalRecord(would_approve=True, sha="deadbeef")
     state.selected_mode = "Review"
     state.final_summary_written = True
-    state.coverage = CoverageRecord(
+    coverage = CoverageRecord(
         authoritative_diff="diff --git a/x b/x", unreviewable_paths=["x"], diff_truncated=True
     )
+    state.coverage = coverage
     state.diff_coverage_nudge_sent = True
     state.diff_coverage_nudge_count = 2
     state.diff_coverage_unread_at_first_refusal = 17
@@ -242,6 +244,11 @@ def test_reset_restores_fresh_values() -> None:
     }
     assert mismatched == {}, "these fields kept the failed attempt's value"
 
+    assert state.coverage is coverage, "checkout-established coverage is run-level"
+    assert state.coverage.authoritative_diff == "diff --git a/x b/x"
+    assert state.coverage.diff_truncated is True, (
+        "a truncated change set must still fail closed for the next attempt"
+    )
     assert state.analyzer_run is analyzer_run, "the analyzer run itself is run-level"
     assert state.analyzer_run.verified_ids == set()
     assert state.analyzer_run.findings == [{"fingerprint": "fp-analyzer"}]
