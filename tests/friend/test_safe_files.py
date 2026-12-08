@@ -275,3 +275,52 @@ def test_write_pipeline_files_refuses_a_link_before_writing_anything(tmp_path: P
 
     assert hashlib.sha256(target.read_bytes()).hexdigest() == digest
     assert not (root / WORKFLOW).exists()
+
+
+def test_a_leftover_sibling_temporary_does_not_block_a_save(tmp_path: Path) -> None:
+    from mergecraft.friend.safe_files import write_pipeline_files
+
+    root = _root(tmp_path)
+    (root / ".mergecraft").mkdir()
+    (root / ".mergecraft" / "config.yaml").write_text("config: 1\n", encoding="utf-8")
+    stale = root / ".mergecraft" / ".config.yaml.friend.tmp"
+    stale.write_text("stale\n", encoding="utf-8")
+
+    write_pipeline_files(root, {CONFIG: "config: 2\n", WORKFLOW: "name: mergecraft\n"})
+
+    assert (root / CONFIG).read_text(encoding="utf-8") == "config: 2\n"
+    assert (root / WORKFLOW).is_file()
+
+
+def test_a_restore_never_writes_through_a_leaf_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.friend.safe_files import PipelineWriteFailed, write_pipeline_files
+
+    root = _root(tmp_path)
+    (root / ".mergecraft").mkdir(parents=True)
+    (root / ".github" / "workflows").mkdir(parents=True)
+    config = root / CONFIG
+    workflow = root / WORKFLOW
+    config.write_text("config: 1\n", encoding="utf-8")
+    workflow.write_text("name: old\n", encoding="utf-8")
+    victim = tmp_path / "victim.txt"
+    victim.write_text("NOT-ME\n", encoding="utf-8")
+    real_replace = os.replace
+
+    def failing_replace(source: object, destination: object) -> None:
+        if Path(str(destination)).name == "mergecraft.yml":
+            # Between the two renames, the leaf becomes a link out of the workspace.
+            config.unlink()
+            config.symlink_to(victim)
+            raise OSError(28, "No space left on device", str(destination))
+        real_replace(source, destination)
+
+    monkeypatch.setattr("mergecraft.friend.safe_files.os.replace", failing_replace)
+
+    with pytest.raises(PipelineWriteFailed):
+        write_pipeline_files(root, {CONFIG: "config: 2\n", WORKFLOW: "name: new\n"})
+
+    assert victim.read_text(encoding="utf-8") == "NOT-ME\n"
+    assert not config.is_symlink()
+    assert config.read_text(encoding="utf-8") == "config: 1\n"

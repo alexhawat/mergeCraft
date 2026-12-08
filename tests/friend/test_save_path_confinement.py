@@ -14,7 +14,13 @@ from typing import Any
 import pytest
 import yaml
 
-from tests.friend.conftest import CONFIG_YAML, WORKFLOW_YAML, add_clone, git_repo_with_origin
+from tests.friend.conftest import (
+    CONFIG_YAML,
+    PORT,
+    WORKFLOW_YAML,
+    add_clone,
+    git_repo_with_origin,
+)
 
 CONFIG = ".mergecraft/config.yaml"
 WORKFLOW = ".github/workflows/mergecraft.yml"
@@ -89,6 +95,19 @@ def _snapshot(repo: Path) -> dict[str, str]:
         except (OSError, UnicodeDecodeError):
             snapshot[path.relative_to(repo).as_posix()] = "<binary>"
     return snapshot
+
+
+def _quiet_client(friend_state: Any) -> Any:
+    """A client that turns an unhandled server exception into a response."""
+    from fastapi.testclient import TestClient
+
+    from mergecraft.friend.server import create_friend_app
+
+    return TestClient(
+        create_friend_app(friend_state),
+        base_url=f"http://127.0.0.1:{PORT}",
+        raise_server_exceptions=False,
+    )
 
 
 def _assert_unsafe(response: Any, relative: str, tmp_path: Path) -> None:
@@ -219,6 +238,66 @@ def test_remote_clone_save_refuses_a_linked_clone_file(
     assert response.json()["error"]["code"] == "unsafe-path"
     assert (remote.root / WORKFLOW).read_bytes() == before_cache
     assert outside.read_text(encoding="utf-8") == SECRET
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_check_pipeline_refuses_a_linked_path(
+    friend_state: Any, auth: dict[str, str], friend_repo: Path, tmp_path: Path, case: str
+) -> None:
+    target, relative = _prepare(friend_repo, tmp_path, case)
+
+    response = _quiet_client(friend_state).post(
+        "/api/workspaces/local/pipeline/check",
+        headers=auth,
+        json={"document": _document()},
+    )
+
+    _assert_unsafe(response, relative, tmp_path)
+    assert target.exists()
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_edit_pipeline_refuses_a_linked_path(
+    friend_state: Any, auth: dict[str, str], friend_repo: Path, tmp_path: Path, case: str
+) -> None:
+    target, relative = _prepare(friend_repo, tmp_path, case)
+
+    response = _quiet_client(friend_state).post(
+        "/api/workspaces/local/pipeline/edit",
+        headers=auth,
+        json={"document": _document(), "op": {"kind": "noop"}},
+    )
+
+    _assert_unsafe(response, relative, tmp_path)
+    assert target.exists()
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_credentials_get_refuses_a_linked_path(
+    friend_state: Any, auth: dict[str, str], friend_repo: Path, tmp_path: Path, case: str
+) -> None:
+    target, relative = _prepare(friend_repo, tmp_path, case)
+
+    response = _quiet_client(friend_state).get("/api/workspaces/local/credentials", headers=auth)
+
+    _assert_unsafe(response, relative, tmp_path)
+    assert target.exists()
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_credentials_put_refuses_a_linked_path(
+    friend_state: Any, auth: dict[str, str], friend_repo: Path, tmp_path: Path, case: str
+) -> None:
+    target, relative = _prepare(friend_repo, tmp_path, case)
+
+    response = _quiet_client(friend_state).put(
+        "/api/workspaces/local/credentials/anthropic",
+        headers=auth,
+        json={"value": "sk-placeholder-value", "scope": "local"},
+    )
+
+    _assert_unsafe(response, relative, tmp_path)
+    assert target.exists()
 
 
 def test_library_symlink_entry_is_still_refused(
