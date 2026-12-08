@@ -174,10 +174,10 @@ def _snapshot_attrs(
 
 
 def _load_learnings(repo_root: Path) -> str:
-    learnings = repo_root / ".mergecraft" / "learnings.md"
-    if not learnings.is_file():
-        return ""
-    return learnings.read_text(encoding="utf-8")
+    """Read the workspace learnings file, leniently and capped, for the CLI/offline path."""
+    from mergecraft.utils.learnings import load_learnings_text
+
+    return load_learnings_text(repo_root / ".mergecraft" / "learnings.md") or ""
 
 
 def _pipeline_settings(
@@ -364,6 +364,8 @@ def run_analyzer_pipeline(
     settings_resolved_from: str | None = None,
     settings_detail: str | None = None,
     adapter_diff_text: str = "",
+    learnings_text: str | None = None,
+    memory_root: Path | None = None,
 ) -> AnalyzerRunState:
     """Run enabled analyzers end-to-end and return scoped, budgeted findings.
 
@@ -383,6 +385,12 @@ def run_analyzer_pipeline(
     ``analyzers.*`` config is never applied to its own review (#942).
     ``adapter_diff_text`` is the diff the in-process ``self-silencing`` analyzer reads
     when the caller scoped findings without supplying one.
+
+    ``learnings_text`` and ``memory_root`` are the run's base-pinned review memory: an
+    Action run passes the text seeded at run start (base plus this run's verifier
+    withdrawals) and the directory the pinned inputs were written to, so a pull
+    request's own copies suppress nothing. ``None`` keeps the workspace read, which
+    is what the CLI and the offline path use.
     """
     from mergecraft.analyzers.sandbox import require_sandbox_for_enabled_shell
     from mergecraft.tracing.tracer import Span, get_tracer_from_settings
@@ -580,7 +588,9 @@ def run_analyzer_pipeline(
         ledger = DispositionLedger()
         ledger.register_raw(raw_findings)
 
-        learnings_text = _load_learnings(repo_root)
+        pinned_learnings = (
+            learnings_text if learnings_text is not None else _load_learnings(repo_root)
+        )
         diff_scope: DiffScope | None = None
         if diff_text.strip():
             diff_scope = parse_diff_scope(diff_text)
@@ -588,17 +598,21 @@ def run_analyzer_pipeline(
                 raw_findings,
                 diff_text=diff_text,
                 repo_root=repo_root,
-                learnings_text=learnings_text,
+                learnings_text=pinned_learnings,
                 scope=diff_scope,
                 ledger=ledger,
             )
         else:
-            scoped = suppress_withdrawn_findings(raw_findings, learnings_text, ledger=ledger)
+            scoped = suppress_withdrawn_findings(raw_findings, pinned_learnings, ledger=ledger)
 
         from mergecraft.utils.learnings import apply_repo_memory_to_findings
 
         scoped = apply_repo_memory_to_findings(
-            scoped, repo_root=repo_root, trust_tier=tier, ledger=ledger
+            scoped,
+            repo_root=repo_root,
+            trust_tier=tier,
+            ledger=ledger,
+            memory_root=memory_root,
         )
 
         base_run = base_comparison_available(

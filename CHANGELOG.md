@@ -205,6 +205,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pinned semgrep install runs from mergeCraft's analyzer cache with `--no-config` and an
   allowlisted environment, and installs only the pinned version.
 
+- Learnings, cross-repo notes and review memory (`.mergecraft/learnings.md`,
+  `xrepo-learnings.md`, `xrepo-brief.md`, `memory.json`, `feedback.json`) are read from the
+  base commit on a pull-request event, on every trust tier, so a pull request can no longer
+  suppress its own analyzer findings, steer its own reviewer prompt or brief, or seed its own
+  reviewer memory. Editing those files is now a review configuration change rather than run
+  state. Recorded withdrawals are recognised wherever the section sits in the file, a learnings
+  file that is not valid UTF-8 or is larger than the review limit no longer stops a run, and an
+  instruction file a pull request adds or changes is shown as fenced evidence on every tier.
 - OpenTelemetry is pinned past CVE-2026-126360, a denial of service in trace
   context parsing (#1469).
 - Both images build GitHub CLI from a checksum-verified archive, and the Trivy
