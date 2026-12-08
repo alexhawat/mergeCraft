@@ -267,6 +267,8 @@ def _bound_receipt(
     *,
     posted: dict[str, Any],
     verdict: str | None,
+    requested_event: str | None = None,
+    published_event: str | None = None,
 ) -> ReviewRecord:
     """Build the receipt for one accepted review from the payload GitHub accepted."""
     inline = _inline_marker_fingerprints(list(posted.get("comments") or []))
@@ -278,6 +280,8 @@ def _bound_receipt(
         verdict=verdict,
         payload_hash=_receipt_payload_hash(verdict, published) if verdict else None,
         inline_fingerprints=tuple(sorted(inline)),
+        requested_event=requested_event,
+        published_event=published_event,
     )
 
 
@@ -674,34 +678,116 @@ def _log_review_422_payload(
     )
 
 
-def _last_resort_comment_payload(
+def _last_resort_payload(
     ctx: ToolContext,
     current: dict[str, Any],
     *,
     pull_number: int,
 ) -> dict[str, Any]:
-    """Build the final COMMENT-only retry payload once normal 422 recovery is exhausted.
+    """Build the final retry payload once normal 422 recovery is exhausted.
 
     #619 Task 4b — before this, an unrecovered 422 simply re-raised and the
     review was lost: the terminal verdict stayed recorded on ``ToolState``
     but never reached the Reviews tab. This is the single extra attempt
-    callers make before giving up — every inline comment is dropped and
-    ``event`` is forced to ``COMMENT`` (accepted unconditionally, unlike
-    ``APPROVE``/``REQUEST_CHANGES``), so an unresolvable inline anchor or a
-    refused review event cannot make the whole review vanish. The terminal
-    submission's body is left otherwise intact.
+    callers make before giving up — every inline comment is dropped, but the
+    requested event is kept, so an unresolvable inline anchor cannot turn a
+    REQUEST_CHANGES into a COMMENT without that change being recorded. The
+    terminal submission's body is left otherwise intact.
     """
     logger.warning(
-        "review publication on PR #{} exhausted normal 422 recovery; retrying once as a "
-        "bare COMMENT review with no inline comments (dropping {} pending comment(s))",
+        "review publication on PR #{} exhausted normal 422 recovery; retrying once with "
+        "event {} and no inline comments (dropping {} pending comment(s))",
         pull_number,
+        str(current.get("event") or "COMMENT"),
         len(current.get("comments") or []),
     )
     fallback = dict(current)
-    fallback["event"] = "COMMENT"
     fallback.pop("comments", None)
     ctx.tool_state.review_comment_fallback_applied = True
     return fallback
+
+
+async def _reanchor_inline_comments_against_pull_files(
+    ctx: ToolContext,
+    current: dict[str, Any],
+    *,
+    pull_number: int,
+) -> dict[str, Any] | None:
+    """Re-anchor every inline comment against the PR's own file patches (D6).
+
+    GitHub rejected an anchor without naming the comment. The diff this run read
+    may not be the diff GitHub validates against (a stale checkout, a truncated
+    patch), so ask GitHub for the pull's files, build one anchor index per file
+    patch, and demote only the comments that patch cannot anchor. Keeps the
+    event. Returns ``None`` when the file listing cannot be read or is
+    incomplete, so the caller demotes every comment and still keeps the event.
+    """
+    from mergecraft.scm.pull_files import list_pull_files
+
+    try:
+        listing = await list_pull_files(
+            ctx.scm,
+            ctx.repo.owner,
+            ctx.repo.name,
+            pull_number,
+            page_size=100,
+            max_pages=30,
+        )
+    except Exception as exc:  # a failed fetch falls back to demote-all, same event
+        logger.warning(
+            "could not list the files of PR #{} to re-anchor inline comments: {}",
+            pull_number,
+            exc,
+        )
+        return None
+    if listing.incomplete:
+        logger.warning(
+            "the file listing for PR #{} is incomplete; demoting every inline comment",
+            pull_number,
+        )
+        return None
+
+    indexes: dict[str, InlineAnchorIndex] = {}
+    for row in listing.items:
+        filename = str(row.get("filename") or "")
+        patch = str(row.get("patch") or "")
+        if not filename or not patch:
+            continue
+        diff_text = (
+            f"diff --git a/{filename} b/{filename}\n--- a/{filename}\n+++ b/{filename}\n{patch}"
+        )
+        index = _inline_anchor_index_for_diff(diff_text)
+        if index is not None:
+            indexes[filename] = index
+
+    kept: list[dict[str, Any]] = []
+    demoted: list[str] = []
+    for comment in list(current.get("comments") or []):
+        index = indexes.get(str(comment.get("path") or ""))
+        if index is None:
+            demoted.append(format_demoted_inline_comment(comment))
+            continue
+        adjustment = adjust_inline_comment_anchor(dict(comment), index=index)
+        if adjustment.comment is None:
+            if adjustment.demoted_body:
+                demoted.append(adjustment.demoted_body)
+            continue
+        kept.append(adjustment.comment)
+
+    updated = dict(current)
+    if demoted:
+        updated["body"] = append_demoted_inline_comments(str(current.get("body") or ""), demoted)
+    if kept:
+        updated["comments"] = kept
+    else:
+        updated.pop("comments", None)
+    logger.warning(
+        "re-anchored {} inline comment(s) of PR #{} against GitHub's file patches; demoted {}",
+        len(kept),
+        pull_number,
+        len(demoted),
+    )
+    return updated
 
 
 async def create_github_review_with_anchor_recovery(
@@ -723,6 +809,7 @@ async def create_github_review_with_anchor_recovery(
     approve_fallback = False
     attempt = 0
     last_resort_attempted = False
+    reanchored_against_files = False
 
     while True:
         current = truncate_review_body_for_github(ctx, current, pull_number=pull_number)
@@ -747,7 +834,7 @@ async def create_github_review_with_anchor_recovery(
             if attempt > ANCHOR_RECOVERY_RETRY_CEILING:
                 if last_resort_attempted:
                     raise
-                current = _last_resort_comment_payload(ctx, current, pull_number=pull_number)
+                current = _last_resort_payload(ctx, current, pull_number=pull_number)
                 last_resort_attempted = True
                 continue
 
@@ -757,12 +844,27 @@ async def create_github_review_with_anchor_recovery(
                 comments = list(current.get("comments") or [])
 
                 if index is None:
-                    logger.warning(
-                        "review comment 422 on PR #{} without index; demoting all inline comments",
-                        pull_number,
-                    )
-                    current = _demote_all_inline_comments(current)
-                    ctx.tool_state.review_inline_comments_demoted = True
+                    if reanchored_against_files:
+                        logger.warning(
+                            "review comment 422 on PR #{} without index after re-anchoring; "
+                            "demoting all inline comments",
+                            pull_number,
+                        )
+                        current = _demote_all_inline_comments(current)
+                        ctx.tool_state.review_inline_comments_demoted = True
+                    else:
+                        # The index is unknown. Ask GitHub for the pull's own
+                        # file patches and demote only what those cannot
+                        # anchor; one attempt, the event stays as requested.
+                        reanchored_against_files = True
+                        reanchored = await _reanchor_inline_comments_against_pull_files(
+                            ctx, current, pull_number=pull_number
+                        )
+                        if reanchored is None:
+                            current = _demote_all_inline_comments(current)
+                        else:
+                            current = reanchored
+                        ctx.tool_state.review_inline_comments_demoted = True
                 elif index < 0 or index >= len(comments):
                     logger.warning(
                         "review comment 422 on PR #{} at out-of-range index {} "
@@ -806,7 +908,7 @@ async def create_github_review_with_anchor_recovery(
                     )
                     if last_resort_attempted:
                         raise exc
-                    current = _last_resort_comment_payload(ctx, current, pull_number=pull_number)
+                    current = _last_resort_payload(ctx, current, pull_number=pull_number)
                     last_resort_attempted = True
                 continue
 
@@ -830,7 +932,7 @@ async def create_github_review_with_anchor_recovery(
                     )
                     if last_resort_attempted:
                         raise exc
-                    current = _last_resort_comment_payload(ctx, current, pull_number=pull_number)
+                    current = _last_resort_payload(ctx, current, pull_number=pull_number)
                     last_resort_attempted = True
                 continue
 
@@ -839,7 +941,7 @@ async def create_github_review_with_anchor_recovery(
             # (bare COMMENT, no inline comments) before giving up entirely.
             if last_resort_attempted:
                 raise
-            current = _last_resort_comment_payload(ctx, current, pull_number=pull_number)
+            current = _last_resort_payload(ctx, current, pull_number=pull_number)
             last_resort_attempted = True
 
 
@@ -878,6 +980,12 @@ async def recover_review_after_lost_receipt(
 _REVIEW_STATE_VERDICTS: dict[str, str] = {
     "APPROVED": "approve",
     "CHANGES_REQUESTED": "request_changes",
+}
+
+# What a published review event proves about the verdict. COMMENT proves none.
+_REVIEW_EVENT_VERDICTS: dict[str, str] = {
+    "APPROVE": "approve",
+    "REQUEST_CHANGES": "request_changes",
 }
 
 
@@ -1116,6 +1224,7 @@ async def publish_github_review(
         event = "APPROVE"
     elif request_changes:
         event = "REQUEST_CHANGES"
+    requested_event = event
 
     publish_sets = recall_publish_sets(ctx)
     enforce_recall_deferred_lane_at_publish(ctx, publish_sets=publish_sets)
@@ -1330,6 +1439,7 @@ async def publish_github_review(
         payload.pop("comments", None)
 
     accepted_payloads: list[dict[str, Any]] = []
+    event_downgraded: dict[str, str] | None = None
     try:
         recovered = (
             await recover_review_after_lost_receipt(
@@ -1386,12 +1496,23 @@ async def publish_github_review(
             if submission is not None
             else _requested_publication_verdict(params)
         )
+        posted_payload = accepted_payloads[-1] if accepted_payloads else payload
+        published_event = str(posted_payload.get("event") or requested_event)
+        downgraded = published_event != requested_event
+        proven_verdict = _REVIEW_EVENT_VERDICTS.get(published_event)
         receipt = _bound_receipt(
             result,
-            posted=accepted_payloads[-1] if accepted_payloads else payload,
-            verdict=published_verdict,
+            posted=posted_payload,
+            # A downgraded event proves whatever the published event proves, not
+            # the verdict that was requested: a review posted as COMMENT proves
+            # none. The mismatch flag below makes the run inconclusive either way.
+            verdict=proven_verdict if downgraded else published_verdict,
+            requested_event=requested_event,
+            published_event=published_event,
         )
         ctx.tool_state.review = receipt
+        if downgraded:
+            event_downgraded = {"requested": requested_event, "published": published_event}
     # Clear only after the response has yielded a parseable id and the local
     # receipt has been stored. Failed or malformed retry responses remain
     # unresolved and continue to fail closed in final outcome classification.
@@ -1406,11 +1527,16 @@ async def publish_github_review(
         if publication_gap
         else TerminalPublicationState.published_ok
     )
-    apply_terminal_publication_flags(
-        ctx.tool_state,
-        pub_state,
-        publication_incomplete=tuple(ctx.tool_state.publication_incomplete),
-    )
+    if event_downgraded is not None:
+        # GitHub changed the event this run requested. That is not the recorded
+        # verdict's publication, so it must never read as a clean run.
+        apply_terminal_publication_flags(ctx.tool_state, TerminalPublicationState.verdict_mismatch)
+    else:
+        apply_terminal_publication_flags(
+            ctx.tool_state,
+            pub_state,
+            publication_incomplete=tuple(ctx.tool_state.publication_incomplete),
+        )
     _maybe_suggest_eval_add(ctx)
     ctx.tool_state.approval = ApprovalRecord(
         would_approve=approved,
@@ -1428,6 +1554,8 @@ async def publish_github_review(
     if approve_fallback:
         response["approveFallbackDueTo422"] = True
         response["requestedReviewState"] = "APPROVE"
+    if event_downgraded is not None:
+        response["eventDowngraded"] = event_downgraded
     if ctx.tool_state.review_comment_fallback_applied:
         response["commentFallbackDueTo422"] = True
     if ctx.tool_state.review_body_truncated:

@@ -151,6 +151,12 @@ class ReviewRecord:
     state proves no verdict and leaves it unset), and ``inline_fingerprints`` from
     its listed inline comments, or ``None`` when that list could not be read (the
     inline set is unknown, so no publication gap is claimed from it).
+
+    ``requested_event`` and ``published_event`` name the review event this run
+    asked GitHub for and the one GitHub accepted. When they differ, the receipt
+    is not a receipt for the recorded verdict: ``verdict`` holds the verdict the
+    published event proves (``None`` for a ``COMMENT``), and the run reads
+    ``inconclusive``.
     """
 
     id: int
@@ -159,6 +165,8 @@ class ReviewRecord:
     verdict: str | None = None
     payload_hash: str | None = None
     inline_fingerprints: tuple[str, ...] | None = ()
+    requested_event: str | None = None
+    published_event: str | None = None
 
 
 @dataclass(slots=True)
