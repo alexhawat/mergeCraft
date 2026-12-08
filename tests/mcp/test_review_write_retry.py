@@ -189,6 +189,11 @@ async def test_502_with_a_recovered_review_is_not_resent(tmp_path: Path) -> None
     assert receipt is not None
     assert receipt.id == _RECOVERED_ID
     assert receipt.reviewed_sha == HEAD_SHA
+    # The receipt is bound from GitHub's view, never from the payload whose
+    # response was lost: the fake cannot list the recovered review's inline
+    # comments, so the inline set is unknown rather than claimed from the send.
+    assert receipt.inline_fingerprints is None
+    assert receipt.payload_hash is None
 
 
 @pytest.mark.asyncio
