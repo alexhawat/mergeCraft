@@ -57,7 +57,6 @@ avoids reusing a one-hour token throughout the 95-minute fallback cascade.
 Tokens have real post-job revocation through the pinned official token action.
 
 This repository has no separate App approval workflow. Self-review publishes a
-This repository has no separate App approval workflow. Self-review publishes a
 COMMENT review and the `mergecraft review` job; that job is a required check of
 `require-ci-on-main` (with ten `Verify (…)` checks) and enforces the gate from
 the run's own verdict. The `mergecraft-approval` check-run corroborates that
