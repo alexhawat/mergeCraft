@@ -52,6 +52,7 @@ from mergecraft.evals.publication import (
     _provider_metrics,
     _resolve_verified,
     _validate_common_protocol,
+    load_label_receipt,
     validate_campaign_artifacts,
 )
 from mergecraft.evals.scoring import (
@@ -121,7 +122,7 @@ class _Campaign:
     manifest_path: Path
     manifest: BenchmarkCampaignManifest
     cases: list[DetectionCase]
-    judge: JudgeCalibrationReport
+    judge: JudgeCalibrationReport | None
 
 
 @dataclass
@@ -647,8 +648,13 @@ def summarize_campaign(protocol_path: Path, results_dir: Path) -> dict[str, obje
             all_results[model].append((result, receipt))
             result_hashes[path.name] = result_sha256
             result_hashes[receipt_path.name] = hashlib.sha256(receipt_bytes).hexdigest()
-    _validate_common_protocol(
-        [result for runs in all_results.values() for result, _ in runs], campaign.judge
+    loaded_runs = [result for runs in all_results.values() for result, _ in runs]
+    _validate_common_protocol(loaded_runs, campaign.judge)
+    # Convention 14: the labels were frozen before the first provider call.
+    load_label_receipt(
+        campaign.manifest,
+        manifest_root=campaign.manifest_path.parent,
+        first_run_at=min(result.pins.recorded_at for result in loaded_runs),
     )
     providers = [
         _summarize_provider(campaign, model, results) for model, results in all_results.items()

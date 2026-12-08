@@ -336,7 +336,6 @@
       "src/mergecraft/evals/mcp_public.py:variable:expected_tool",
       "src/mergecraft/evals/mcp_public.py:variable:forbidden_tools",
       "src/mergecraft/evals/multi_round_types.py:variable:first_appeared_round",
-      "src/mergecraft/evals/publication.py:variable:adjudicated_at",
       "src/mergecraft/evals/publication.py:variable:closed_world_case_count",
       "src/mergecraft/evals/publication.py:variable:configured_per_review_cost_budget_usd",
       "src/mergecraft/evals/publication.py:variable:excluded_reason",

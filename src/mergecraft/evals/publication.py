@@ -5,9 +5,10 @@ import json
 import math
 import re
 import shlex
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -18,6 +19,7 @@ from mergecraft.evals.judge_calibration import (
     threshold_results_for_metrics,
 )
 from mergecraft.evals.scoring import (
+    DEFAULT_LINE_SLACK,
     fold_score_reports,
     load_baseline_issues,
     load_reported_findings,
@@ -121,22 +123,96 @@ class DetectionLabelCasePin(BaseModel):
     closed_world: bool
 
 
-class DetectionLabelReceipt(BaseModel):
-    """Independent decision that the exact campaign case hashes are eligible."""
+class LabelSetPin(BaseModel):
+    """One rater's independent label file, pinned by content hash."""
 
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: Literal["1.0.0"]
+    path: str
+    sha256: str = Field(pattern=_SHA256_PATTERN)
+
+
+class LabelResolutionPin(BaseModel):
+    """The written resolution of every disagreement, pinned by content hash."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str
+    sha256: str = Field(pattern=_SHA256_PATTERN)
+
+
+class LabelAgreement(BaseModel):
+    """Agreement between the two independent label sets."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    case_kappa: float = Field(allow_inf_nan=False)
+    location_agreement: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
+
+
+class LabelSetCase(BaseModel):
+    """One rater's label for one case: its class and the lines it implicates."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    case_class: Literal["clean", "defective"] = Field(alias="class")
+    locations: list[str] = Field(default_factory=list)
+
+
+class LabelSet(BaseModel):
+    """One rater's complete, independently written label set."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    synthetic: bool = False
+    rater: str
+    labeled_at: datetime
+    cases: dict[str, LabelSetCase]
+
+
+class DetectionLabelReceipt(BaseModel):
+    """Independent decision that the exact campaign case hashes are eligible.
+
+    Schema ``1.0.0`` records one adjudicator and stays readable. Schema
+    ``1.1.0`` records two independent raters, pins each rater's label file and
+    the written resolution, and carries the agreement computed from them;
+    publication refuses ``1.0.0``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["1.0.0", "1.1.0"]
+    synthetic: bool = False
     corpus_commit: str = Field(pattern=_COMMIT_PATTERN)
     case_hashes: dict[str, DetectionLabelCasePin]
     label_status: Literal["independently_adjudicated"]
-    adjudicator_login: str
-    adjudicated_at: datetime
+    adjudicated_at: datetime | None = None
+    # 1.0.0 only.
+    adjudicator_login: str | None = None
+    # 1.1.0 only.
+    raters: list[str] | None = None
+    label_sets: dict[str, LabelSetPin] | None = None
+    agreement: LabelAgreement | None = None
+    resolution: LabelResolutionPin | None = None
 
     @model_validator(mode="after")
     def _complete_receipt(self) -> Self:
-        if not self.case_hashes or not self.adjudicator_login.strip():
-            raise ValueError("label receipt requires cases and an adjudicator identity")
+        if not self.case_hashes or self.adjudicated_at is None:
+            raise ValueError("label receipt requires cases and an adjudication time")
+        if self.schema_version == "1.0.0":
+            if not (self.adjudicator_login or "").strip():
+                raise ValueError("label receipt requires an adjudicator identity")
+            return self
+        if self.raters is None or len(self.raters) != 2:
+            raise ValueError("label receipt 1.1.0 requires exactly two raters")
+        if len({rater for rater in self.raters}) != 2 or any(
+            not rater.strip() for rater in self.raters
+        ):
+            raise ValueError("label receipt requires two distinct raters")
+        if self.label_sets is None or set(self.label_sets) != set(self.raters):
+            raise ValueError("label receipt requires one pinned label set per rater")
+        if self.agreement is None or self.resolution is None:
+            raise ValueError("label receipt requires agreement and a written resolution")
         return self
 
 
@@ -152,8 +228,12 @@ class BenchmarkCampaignManifest(BaseModel):
     cases: list[CampaignCase]
     detection_label_receipt_path: str
     detection_label_receipt_sha256: str = Field(pattern=_SHA256_PATTERN)
-    judge_calibration_receipt_path: str
-    judge_calibration_receipt_sha256: str = Field(pattern=_SHA256_PATTERN)
+    # How the campaign is scored (D6): the deterministic location scorer on
+    # closed-world, two-rater labels by default, or a calibrated model judge.
+    # The judge-calibration receipt is required only for "judge".
+    scoring: Literal["location", "judge"] = "location"
+    judge_calibration_receipt_path: str | None = None
+    judge_calibration_receipt_sha256: str | None = Field(default=None, pattern=_SHA256_PATTERN)
     models: list[str]
     model_pins: dict[str, str]
     per_review_timeout_seconds: int = Field(gt=0)
@@ -194,9 +274,18 @@ class BenchmarkCampaignManifest(BaseModel):
             self.detection_label_receipt_path,
             self.judge_calibration_receipt_path,
         ):
+            if value is None:
+                continue
             path = Path(value)
             if path.is_absolute() or ".." in path.parts:
                 raise ValueError("receipt paths must be confined relative paths")
+        if self.scoring == "judge" and (
+            self.judge_calibration_receipt_path is None
+            or self.judge_calibration_receipt_sha256 is None
+        ):
+            raise ValueError("judge scoring requires a judge calibration receipt")
+        if self.scoring == "location" and self.judge_calibration_receipt_path is not None:
+            raise ValueError("location scoring must not claim a judge calibration receipt")
         if self.reserved_spend_usd > self.total_campaign_spend_ceiling_usd:
             raise ValueError("conservative campaign reservation exceeds the spend ceiling")
         return self
@@ -273,7 +362,9 @@ class BenchmarkPublicationSummary(BaseModel):
     generated_at: datetime
     manifest_sha256: str = Field(pattern=_SHA256_PATTERN)
     detection_label_receipt_sha256: str = Field(pattern=_SHA256_PATTERN)
-    judge_calibration_receipt_sha256: str = Field(pattern=_SHA256_PATTERN)
+    # None when the campaign is scored by the deterministic location scorer and
+    # therefore has no judge. Never a fabricated hash.
+    judge_calibration_receipt_sha256: str | None = Field(default=None, pattern=_SHA256_PATTERN)
     manifest_path: str
     input_results: list[InputResultArtifact]
     judge_candidate_id: str
@@ -335,6 +426,103 @@ def _percentile(values: list[float], fraction: float) -> float:
     return ordered[lower] + (ordered[upper] - ordered[lower]) * (rank - lower)
 
 
+def compute_label_agreement(
+    raters: Mapping[str, Mapping[str, Any]], *, slack: int
+) -> LabelAgreement:
+    """Compute Cohen's κ on case class and the location agreement between two raters.
+
+    ``raters`` maps each rater to its decoded label-set document. Location
+    agreement is the share of both raters' locations that the other rater
+    placed on the same path within ``slack`` lines.
+
+    Args:
+        raters: Exactly two rater login → label-set documents.
+        slack: Campaign line slack for a location match.
+
+    Returns:
+        LabelAgreement: Case-class κ and the location agreement.
+
+    Raises:
+        ValueError: Not exactly two label sets, mismatched case sets, or a
+            malformed ``path:line`` location.
+
+    Examples:
+        >>> compute_label_agreement({"a": {}, "b": {}}, slack=0)
+        Traceback (most recent call last):
+        ...
+        ValueError: label sets must name a cases mapping
+    """
+    if len(raters) != 2:
+        raise ValueError("agreement needs exactly two label sets")
+    first_login, second_login = sorted(raters)
+    first = raters[first_login]
+    second = raters[second_login]
+    if not isinstance(first.get("cases"), dict) or not isinstance(second.get("cases"), dict):
+        raise ValueError("label sets must name a cases mapping")
+    first_cases: dict[str, Any] = first["cases"]
+    second_cases: dict[str, Any] = second["cases"]
+    if set(first_cases) != set(second_cases):
+        raise ValueError("label sets must cover the same case ids")
+    case_ids = sorted(first_cases)
+    if not case_ids:
+        raise ValueError("label sets must not be empty")
+
+    first_classes = {case_id: first_cases[case_id]["class"] for case_id in case_ids}
+    second_classes = {case_id: second_cases[case_id]["class"] for case_id in case_ids}
+    observed = sum(
+        1 for case_id in case_ids if first_classes[case_id] == second_classes[case_id]
+    ) / len(case_ids)
+    chance = sum(
+        (sum(1 for label in first_classes.values() if label == name) / len(case_ids))
+        * (sum(1 for label in second_classes.values() if label == name) / len(case_ids))
+        for name in ("clean", "defective")
+    )
+    kappa = 1.0 if chance == 1.0 else (observed - chance) / (1 - chance)
+
+    def parse(locations: list[str]) -> list[tuple[str, int]]:
+        parsed: list[tuple[str, int]] = []
+        for location in locations:
+            path, separator, line = location.rpartition(":")
+            if not separator or not path or not line.isdigit():
+                raise ValueError(f"label location {location!r} is not path:line")
+            parsed.append((path, int(line)))
+        return parsed
+
+    first_locations = {
+        case_id: parse(first_cases[case_id].get("locations", [])) for case_id in case_ids
+    }
+    second_locations = {
+        case_id: parse(second_cases[case_id].get("locations", [])) for case_id in case_ids
+    }
+    matched = 0
+    total = 0
+    for case_id in case_ids:
+        own = first_locations[case_id]
+        theirs = second_locations[case_id]
+        total += len(own) + len(theirs)
+        matched += sum(
+            1
+            for path, line in own
+            if any(
+                other_path == path and abs(other_line - line) <= slack
+                for other_path, other_line in theirs
+            )
+        )
+        matched += sum(
+            1
+            for path, line in theirs
+            if any(
+                other_path == path and abs(other_line - line) <= slack
+                for other_path, other_line in own
+            )
+        )
+    location_agreement = 1.0 if total == 0 else matched / total
+    return LabelAgreement(
+        case_kappa=kappa,
+        location_agreement=location_agreement,
+    )
+
+
 def _validate_label_receipt(
     manifest: BenchmarkCampaignManifest,
     receipt: DetectionLabelReceipt,
@@ -353,22 +541,144 @@ def _validate_label_receipt(
         raise ValueError("detection-label receipt case hashes do not match the manifest")
 
 
-def validate_campaign_artifacts(
+def load_label_receipt(
     manifest: BenchmarkCampaignManifest,
     *,
     manifest_root: Path,
-) -> JudgeCalibrationReport:
-    """Verify current corpus artifacts and both prerequisite receipts."""
-    for case in manifest.cases:
-        _resolve_verified(manifest_root, case.patch_path, case.patch_sha256)
-        _resolve_verified(manifest_root, case.baseline_path, case.baseline_sha256)
+    first_run_at: datetime | None = None,
+    slack: int = DEFAULT_LINE_SLACK,
+) -> DetectionLabelReceipt:
+    """Load and validate the publishable two-rater label receipt.
+
+    Args:
+        manifest: The campaign manifest that pins the receipt.
+        manifest_root: Directory the manifest's relative paths resolve under.
+        first_run_at: Timestamp of the first campaign run, when known; a label
+            file written after it is refused.
+        slack: Campaign line slack for the location agreement.
+
+    Returns:
+        DetectionLabelReceipt: The validated ``1.1.0`` receipt.
+
+    Raises:
+        ValueError: The receipt is ``1.0.0``, the case hashes disagree, a label
+            set or the resolution is missing or invalid, agreement does not
+            recompute, or a label file post-dates the first run.
+    """
     label_path = _resolve_verified(
         manifest_root,
         manifest.detection_label_receipt_path,
         manifest.detection_label_receipt_sha256,
     )
     receipt = DetectionLabelReceipt.model_validate_json(label_path.read_text(encoding="utf-8"))
+    if receipt.schema_version == "1.0.0":
+        raise ValueError(
+            "detection-label receipt schema 1.0.0 is not publishable; re-adjudicate with two raters"
+        )
     _validate_label_receipt(manifest, receipt)
+    assert receipt.raters is not None
+    assert receipt.label_sets is not None
+    assert receipt.agreement is not None
+    assert receipt.resolution is not None
+
+    label_documents: dict[str, dict[str, Any]] = {}
+    for rater in receipt.raters:
+        pin = receipt.label_sets[rater]
+        path = _resolve_verified(manifest_root, pin.path, pin.sha256)
+        document = json.loads(path.read_text(encoding="utf-8"))
+        label_set = LabelSet.model_validate(document)
+        if label_set.rater != rater:
+            raise ValueError(f"label set for {rater} names rater {label_set.rater!r}")
+        if first_run_at is not None and label_set.labeled_at > first_run_at:
+            raise ValueError(f"label set for {rater} was written after the first run receipt")
+        label_documents[rater] = document
+
+    computed = compute_label_agreement(label_documents, slack=slack)
+    if not math.isclose(receipt.agreement.case_kappa, computed.case_kappa, abs_tol=1e-9):
+        raise ValueError("label agreement does not match the two label sets")
+    if not math.isclose(
+        receipt.agreement.location_agreement, computed.location_agreement, abs_tol=1e-9
+    ):
+        raise ValueError("label agreement does not match the two label sets")
+
+    resolution_path = _resolve_verified(
+        manifest_root, receipt.resolution.path, receipt.resolution.sha256
+    )
+    resolution = json.loads(resolution_path.read_text(encoding="utf-8"))
+    entries = resolution.get("cases")
+    if not isinstance(entries, dict) or not set(receipt.case_hashes) <= set(entries):
+        raise ValueError("the written resolution must resolve every campaign case")
+    for extra_id in set(entries) - set(receipt.case_hashes):
+        if not entries[extra_id].get("excluded"):
+            raise ValueError(f"resolution names an unknown or excluded case: {extra_id}")
+
+    baselines = {
+        case.case_id: _resolve_verified(manifest_root, case.baseline_path, case.baseline_sha256)
+        for case in manifest.cases
+    }
+    first_login, second_login = receipt.raters
+    for case_id in sorted(receipt.case_hashes):
+        entry = entries[case_id]
+        first_label = label_documents[first_login]["cases"][case_id]
+        second_label = label_documents[second_login]["cases"][case_id]
+        agrees = first_label == second_label
+        final = entry.get("final")
+        if not agrees and final is None:
+            if not entry.get("discussion"):
+                raise ValueError(f"resolution is missing a disagreement for {case_id}")
+            if not entry.get("excluded"):
+                raise ValueError(
+                    f"the written resolution leaves the {case_id} disagreement unresolved; "
+                    "exclude the case"
+                )
+        if final is None:
+            raise ValueError(f"case {case_id} has no resolved label")
+        if not agrees and not (entry.get("discussion") or "").strip():
+            raise ValueError(f"resolution is missing a disagreement for {case_id}")
+        issues = load_baseline_issues(json.loads(baselines[case_id].read_text(encoding="utf-8")))
+        expected_locations = sorted(f"{issue.path}:{issue.start_line}" for issue in issues)
+        final_locations = sorted(str(location) for location in final.get("locations", []))
+        expected_class = "defective" if issues else "clean"
+        if final_locations != expected_locations or final.get("class") != expected_class:
+            raise ValueError(f"resolution for {case_id} does not match the frozen baseline")
+        resolved = {"class": final.get("class"), "locations": final_locations}
+        first_resolved = {
+            "class": first_label.get("class"),
+            "locations": sorted(str(location) for location in first_label.get("locations", [])),
+        }
+        second_resolved = {
+            "class": second_label.get("class"),
+            "locations": sorted(str(location) for location in second_label.get("locations", [])),
+        }
+        if resolved not in (first_resolved, second_resolved):
+            raise ValueError(f"resolution for {case_id} does not match either rater's label")
+        if agrees and resolved != first_resolved:
+            raise ValueError(f"resolution for {case_id} does not match the agreed labels")
+    return receipt
+
+
+def validate_campaign_artifacts(
+    manifest: BenchmarkCampaignManifest,
+    *,
+    manifest_root: Path,
+    first_run_at: datetime | None = None,
+) -> JudgeCalibrationReport | None:
+    """Verify current corpus artifacts and the required prerequisite receipts.
+
+    The two-rater label receipt is always required. The judge-calibration
+    receipt is required only when the campaign is scored by a model judge.
+    """
+    for case in manifest.cases:
+        _resolve_verified(manifest_root, case.patch_path, case.patch_sha256)
+        _resolve_verified(manifest_root, case.baseline_path, case.baseline_sha256)
+    load_label_receipt(manifest, manifest_root=manifest_root, first_run_at=first_run_at)
+    if manifest.scoring == "location":
+        return None
+    if (
+        manifest.judge_calibration_receipt_path is None
+        or manifest.judge_calibration_receipt_sha256 is None
+    ):
+        raise ValueError("judge scoring requires a judge calibration receipt")
     judge_path = _resolve_verified(
         manifest_root,
         manifest.judge_calibration_receipt_path,
@@ -590,9 +900,13 @@ def _provider_metrics(
 
 def _validate_common_protocol(
     results: list[BenchmarkResultSet],
-    judge: JudgeCalibrationReport,
+    judge: JudgeCalibrationReport | None,
 ) -> None:
-    """Require both providers to use one scorer/prompt/judge protocol."""
+    """Require both providers to use one scorer/prompt protocol.
+
+    The judge pins are compared only when a calibrated judge scores the
+    campaign; the location scorer has none.
+    """
     first = results[0].pins
     if first.scorer_version != SCORER_VERSION:
         raise ValueError("result scorer version does not match the running scorer")
@@ -606,7 +920,7 @@ def _validate_common_protocol(
             not key.strip() or not value.strip()
             for key, value in first.mode_prompt_versions.items()
         )
-        or not first.judge_pins
+        or (judge is not None and not first.judge_pins)
     ):
         raise ValueError("result protocol pins are incomplete")
     for result in results[1:]:
@@ -621,6 +935,9 @@ def _validate_common_protocol(
             or pins.mergecraft_version != first.mergecraft_version
         ):
             raise ValueError("provider results do not share one frozen evaluation protocol")
+
+    if judge is None:
+        return
 
     match = re.fullmatch(
         r"(?P<identity>.+)@judge-(?P<judge>[^/]+)/rubric-(?P<rubric>[^/]+)"
@@ -689,6 +1006,12 @@ def build_publication(
     if known_campaign_cost > manifest.total_campaign_spend_ceiling_usd:
         raise ValueError("reported provider costs exceed the campaign spend ceiling")
     first_pins = results[0].pins
+    judge_candidate_id = judge.candidate_id if judge is not None else "location-scorer"
+    judge_prompt_sha256 = (
+        judge.prompt_sha256
+        if judge is not None
+        else hashlib.sha256(b"location-scoring").hexdigest()
+    )
     return BenchmarkPublicationSummary(
         campaign_id=manifest.campaign_id,
         generated_at=datetime.now(UTC),
@@ -699,8 +1022,8 @@ def build_publication(
         input_results=[
             InputResultArtifact(path=str(path), sha256=_sha256(path)) for path in result_paths
         ],
-        judge_candidate_id=judge.candidate_id,
-        judge_prompt_sha256=judge.prompt_sha256,
+        judge_candidate_id=judge_candidate_id,
+        judge_prompt_sha256=judge_prompt_sha256,
         judge_pins=first_pins.judge_pins,
         mode_prompt_versions=first_pins.mode_prompt_versions,
         rubric_version=first_pins.rubric_version,
@@ -837,14 +1160,24 @@ def write_publication(
 
 
 __all__ = [
+    "ALLOWED_CASE_LICENCES",
     "ArtifactDigest",
     "BenchmarkCampaignManifest",
     "BenchmarkPublicationSummary",
     "CampaignCase",
+    "CampaignCaseProvenance",
+    "DetectionLabelCasePin",
     "DetectionLabelReceipt",
     "InputResultArtifact",
+    "LabelAgreement",
+    "LabelResolutionPin",
+    "LabelSet",
+    "LabelSetCase",
+    "LabelSetPin",
     "PublishedProviderMetrics",
     "build_publication",
+    "compute_label_agreement",
+    "load_label_receipt",
     "render_publication_markdown",
     "validate_campaign_artifacts",
     "write_publication",

@@ -3,12 +3,12 @@ UV ?= uv
 UV_PROJECT_ENVIRONMENT ?= $(abspath ../.venv-dev)
 export UV_PROJECT_ENVIRONMENT
 
-.PHONY: check test detection-run detection-summarize detection-context-sha256 campaign-cases-check
+.PHONY: check test detection-run detection-summarize detection-context-sha256 campaign-cases-check adjudication-blank adjudication-compare adjudication-freeze
 
 check:
-	cd .. && $(UV) run --no-sync ruff check evals/repeated_detection.py evals/campaign_cases.py evals/tests
-	cd .. && $(UV) run --no-sync ruff format --check evals/repeated_detection.py evals/campaign_cases.py evals/tests
-	cd .. && $(UV) run --no-sync mypy evals/repeated_detection.py evals/campaign_cases.py
+	cd .. && $(UV) run --no-sync ruff check evals/repeated_detection.py evals/campaign_cases.py evals/adjudication_pair.py evals/tests
+	cd .. && $(UV) run --no-sync ruff format --check evals/repeated_detection.py evals/campaign_cases.py evals/adjudication_pair.py evals/tests
+	cd .. && $(UV) run --no-sync mypy --explicit-package-bases evals/repeated_detection.py evals/campaign_cases.py evals/adjudication_pair.py
 	$(MAKE) test
 
 test:
@@ -25,3 +25,12 @@ detection-context-sha256:
 
 campaign-cases-check:
 	@cd .. && $(UV) run --no-sync python -m evals.campaign_cases validate "$(CASES)" $(if $(MANIFEST),--manifest "$(MANIFEST)",)
+
+adjudication-blank:
+	@cd .. && $(UV) run --no-sync python -m evals.adjudication_pair blank "$(CASES)" "$(RATER)" "$(OUTPUT)"
+
+adjudication-compare:
+	@cd .. && $(UV) run --no-sync python -m evals.adjudication_pair compare "$(LABELS_A)" "$(LABELS_B)" "$(OUTPUT)" --slack $(or $(SLACK),3)
+
+adjudication-freeze:
+	@cd .. && $(UV) run --no-sync python -m evals.adjudication_pair freeze "$(MANIFEST)" "$(CASES)" "$(LABELS_A)" "$(LABELS_B)" "$(RESOLUTION)" "$(OUTPUT)" --slack $(or $(SLACK),3)

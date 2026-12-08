@@ -159,6 +159,52 @@ claim:
 score labels its own pinned model produced; that is the circularity the corpus
 already suffers from, and no config key waives it.
 
+### Two independent raters and a written resolution
+
+A publishable campaign label receipt names **two** raters. Each rater labels the
+frozen case list independently, blind to the other rater's sheet and to any
+reviewer output, and each label file is written from scratch.
+
+```bash
+make --no-print-directory -C evals adjudication-blank \
+  CASES=/path/to/cases.json RATER=reviewer-a OUTPUT=/path/to/rater-a.md
+make --no-print-directory -C evals adjudication-blank \
+  CASES=/path/to/cases.json RATER=reviewer-b OUTPUT=/path/to/rater-b.md
+```
+
+The sheet lists case metadata only — repository, pull request, commits and
+licence. A rater records, per case, the class (`clean` or `defective`) and every
+implicated `path:line` location, in the label-set JSON shape:
+
+```json
+{"rater": "reviewer-a", "labeled_at": "2026-12-08T10:00:00Z",
+ "cases": {"case-1": {"class": "defective", "locations": ["src/app.py:10"]}}}
+```
+
+Compare the two sets and write the resolution:
+
+```bash
+make --no-print-directory -C evals adjudication-compare \
+  LABELS_A=/path/to/rater-a.json LABELS_B=/path/to/rater-b.json \
+  OUTPUT=/path/to/resolution.json
+```
+
+The comparison prints Cohen's κ on the case class and the location agreement.
+Every disagreement in the template needs a discussion summary, a final label,
+who agreed and the date; an unresolved disagreement excludes the case from the
+campaign. Freeze the receipt last — it pins both label files and the resolution:
+
+```bash
+make --no-print-directory -C evals adjudication-freeze \
+  MANIFEST=/path/to/manifest.json CASES=/path/to/cases.json \
+  LABELS_A=/path/to/rater-a.json LABELS_B=/path/to/rater-b.json \
+  RESOLUTION=/path/to/resolution.json OUTPUT=/path/to/receipts/labels.json
+```
+
+Pin the printed receipt hash in the manifest. A receipt with one rater, a label
+file written after the first campaign run, or a resolution that disagrees with
+the frozen baseline is refused.
+
 ## Scoring
 
 Score a run's findings against a baseline:
