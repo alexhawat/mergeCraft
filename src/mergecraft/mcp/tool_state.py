@@ -646,6 +646,11 @@ class ToolState:
     # walking git again.
     linked_repo_base_manifest: BaseManifestLookup | None = None
     linked_repo_review: XrepoReview | None = None
+    # LLM-judge verdicts recorded this run (``record_finding_verdict``). Each
+    # row is the ``JudgeVerdict`` dump plus the ``VerdictOutcome`` routing
+    # fields. Rendered advisory-only into the deterministic review record and
+    # step summary — the merge gate never reads this list.
+    judge_verdicts: list[dict[str, Any]] = field(default_factory=list)
     # Evidence normalised from the consumer's finished CI (#36). ``None`` until
     # a CI source is actually read, so a run that consulted no CI records
     # nothing rather than an empty section.

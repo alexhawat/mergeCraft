@@ -30,7 +30,7 @@ from mergecraft.analyzers.trust import (
 from mergecraft.config import load_repo_settings
 from mergecraft.diff import changed_paths_in_diff, diff_lines
 from mergecraft.evidence.merge import merge_findings
-from mergecraft.jev.client import AsyncJevClient, TypeSafeAPIError
+from mergecraft.jev.client import AsyncJevClient
 from mergecraft.review.offline_agent import run_offline_agent_review
 from mergecraft.review.offline_result import (
     OfflineReviewResult as OfflineReviewResult,
@@ -64,7 +64,6 @@ if TYPE_CHECKING:
 
     from mergecraft.config.settings import CliTrustOverride, RepoSettings
     from mergecraft.jev.cost import TokenBudget
-    from mergecraft.jev.types import JevCallResult
     from mergecraft.mcp.tool_state import AnalyzerRunState
     from mergecraft.review.engine import ReviewEngine
     from mergecraft.tracing.review_context import ReviewContext
@@ -611,14 +610,6 @@ def _record_shadow_jev_skip(result: OfflineReviewResult, reason: str) -> None:
         result.jev_skip_reason = reason
 
 
-def _shadow_provider_skip_code(exc: BaseException) -> str:
-    """Skip code for a shadow-path provider or transport failure (D6)."""
-    code = getattr(exc, "code", None)
-    if isinstance(code, str) and code:
-        return code
-    return "transport_error"
-
-
 #: Top-level entries of the offline review's temp dir that outlive it: the
 #: evidence directory (``resolve_evidence_dir`` falls back to ``<tmpdir>/evidence``
 #: for the packet, its Jev shadow sibling and ``--capture-verdicts`` output) and
@@ -635,33 +626,6 @@ def _jev_shadow_artifact_path(
     if packet:
         return Path(packet).with_name("merge-evidence-shadow.jsonl")
     return driver.out_dir / "jev-shadow.jsonl"
-
-
-def _persist_shadow_jev_artifacts(
-    review_out: OfflineReviewResult,
-    *,
-    packet: Any,
-    shadow_path: Path,
-    judge: Any,
-    change_id: str,
-) -> None:
-    """Write judge + unit rows to the durable shadow log and stamp the result."""
-    from mergecraft.jev.judge import record_parallel_judge
-
-    try:
-        if judge is not None:
-            record_parallel_judge(
-                packet,
-                judge,
-                output_path=shadow_path,
-                run_id="offline-review",
-                change_id=change_id,
-            )
-            review_out.jev_judge = judge.model_dump(mode="json")
-        if shadow_path.is_file():
-            review_out.jev_shadow_path = str(shadow_path)
-    except Exception as exc:  # an audit artifact never fails the review (D6)
-        logger.warning("jev shadow persist failed — {}", exc)
 
 
 def _findings_for_shadow_judge(
@@ -684,11 +648,8 @@ async def _run_shadow_jev_review(
 ) -> None:
     """Run residual dispatch, parallel judge, and lens fallback as shadow (D6)."""
     from mergecraft.evidence.packet import PACKET_SCHEMA_VERSION, AgentMetadata, MergeEvidencePacket
-    from mergecraft.jev.judge import run_parallel_judge
-    from mergecraft.jev.policy import dispatch_residual_units
-    from mergecraft.jev.questions import select_lenses, select_lenses_or_fallback
-    from mergecraft.jev.segment import segment_hunks
-    from mergecraft.jev.types import PINNED_MODEL, JevError
+    from mergecraft.jev.shadow import run_shadow_jev
+    from mergecraft.jev.types import PINNED_MODEL
 
     materialization = driver.materialization
     if materialization is None or materialization.empty:
@@ -705,64 +666,33 @@ async def _run_shadow_jev_review(
         deterministic_checks=[],
     )
     shadow_path = _jev_shadow_artifact_path(review_out, driver)
-    try:
-        units = segment_hunks(diff_text)
-        dispatch_skips: list[JevCallResult] = []
-        predictions = await dispatch_residual_units(
-            units,
-            findings,
-            client=client,
-            trust_tier=driver.trust_tier,
-            packet=packet,
-            output_path=shadow_path,
-            run_id="offline-review",
-            change_id=change_id,
-            settings=settings,
-            skipped_out=dispatch_skips,
-        )
-        review_out.jev_dispatch_skips = [
-            str(skip.reason or "unknown") for skip in dispatch_skips
-        ] or None
-        # Predictions were computed, logged to the shadow JSONL, and then
-        # discarded — nothing rendered them into the review a human reads
-        # (#786). Stash the dumps so the caller can build the summary section.
-        review_out.jev_predictions = [
-            prediction.model_dump(mode="json") for prediction in predictions
-        ]
-        body = review_out.output or ""
-        judge = None
-        if body:
-            judge = await run_parallel_judge(
-                findings=findings,
-                review_body=body,
-                client=client,
-                trust_tier=driver.trust_tier,
-                settings=settings,
-            )
-        _persist_shadow_jev_artifacts(
-            review_out,
-            packet=packet,
-            shadow_path=shadow_path,
-            judge=judge,
-            change_id=change_id,
-        )
-        selected = await select_lenses(
-            state={"diff": diff_text}, client=client, trust_tier=driver.trust_tier
-        )
-        select_lenses_or_fallback(
-            enabled=True,
-            trigger_ids=(),
-            confidence=selected.confidence,
-            selected_ids=selected.lens_ids,
-            settings=settings,
-        )
-    except (JevError, TypeSafeAPIError) as exc:
-        _record_shadow_jev_skip(review_out, exc.code)
-    except Exception as exc:
-        # Status-less SDK/network failures (DNS/connect/timeout) must not
-        # fail an otherwise completed review (D6).
-        logger.warning("jev shadow provider failure type={} — {}", type(exc).__name__, exc)
-        _record_shadow_jev_skip(review_out, _shadow_provider_skip_code(exc))
+    outcome = await run_shadow_jev(
+        diff_text=diff_text,
+        findings=findings,
+        review_body=review_out.output or "",
+        client=client,
+        trust_tier=driver.trust_tier,
+        settings=settings,
+        packet=packet,
+        shadow_path=shadow_path,
+        run_id="offline-review",
+        change_id=change_id,
+    )
+    review_out.jev_dispatch_skips = [
+        str(skip.reason or "unknown") for skip in outcome.dispatch_skips
+    ] or None
+    # Predictions were computed, logged to the shadow JSONL, and then
+    # discarded — nothing rendered them into the review a human reads
+    # (#786). Stash the dumps so the caller can build the summary section.
+    review_out.jev_predictions = [
+        prediction.model_dump(mode="json") for prediction in outcome.predictions
+    ]
+    if outcome.judge_dump is not None:
+        review_out.jev_judge = outcome.judge_dump
+    if shadow_path.is_file():
+        review_out.jev_shadow_path = str(shadow_path)
+    if outcome.skip_reason:
+        _record_shadow_jev_skip(review_out, outcome.skip_reason)
 
 
 @dataclass(slots=True)

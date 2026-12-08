@@ -19,7 +19,12 @@ from mergecraft.agents.resolution.chain import (
     pick_runnable_slug_from_chain,
 )
 from mergecraft.agents.reviewer import REVIEWER_SYSTEM_PROMPT
-from mergecraft.agents.verifier import VERIFIER_SYSTEM_PROMPT, pinned_judge_model
+from mergecraft.agents.verifier import (
+    VERIFIER_SYSTEM_PROMPT,
+    configured_judge_model,
+    model_reference_valid,
+    pinned_judge_model,
+)
 from mergecraft.config.roster_graph import (
     AfterEdge,
     RosterGraphError,
@@ -40,7 +45,7 @@ from mergecraft.mcp.shared import (
     ToolClass,
     admits_readonly_role,
 )
-from mergecraft.models import AUTO_EFFICIENT, MODEL_ALIASES, resolve_display_alias
+from mergecraft.models import AUTO_EFFICIENT
 from mergecraft.types import RECALL_AGENT_NAME, REVIEWER_AGENT_NAME, VERIFIER_AGENT_NAME
 
 if TYPE_CHECKING:
@@ -158,15 +163,6 @@ def resolve_prompt_text(prompt_id: str, *, version: str | None = None) -> str:
     return text
 
 
-def _model_reference_valid(ref: str) -> bool:
-    if resolve_display_alias(ref) is not None:
-        return True
-    pinned = pinned_judge_model("claude")
-    if pinned is not None and ref == pinned:
-        return True
-    return any(alias.resolve == ref for alias in MODEL_ALIASES)
-
-
 def _parse_role(value: str) -> AgentRole | None:
     try:
         return AgentRole(value)
@@ -184,7 +180,9 @@ def _default_model_chain(
     if not run_chain:
         run_chain = [AUTO_EFFICIENT]
     if role is AgentRole.verifier:
-        pinned = pinned_judge_model("claude")
+        pinned = configured_judge_model(
+            config_model=settings.review.judge_model
+        ) or pinned_judge_model("claude")
         if pinned is None:
             return run_chain
         tail = [entry for entry in run_chain if entry != pinned]
@@ -437,7 +435,7 @@ class Registry:
                 msg = f"agent {binding.agent_id!r} has empty model_chain"
                 raise RegistryValidationError(msg)
             for slug in binding.model_chain:
-                if not _model_reference_valid(slug):
+                if not model_reference_valid(slug):
                     msg = f"unresolvable model slug {slug!r} on agent {binding.agent_id!r}"
                     raise RegistryValidationError(msg)
             if binding.prompt_id not in _PROMPT_CATALOG:

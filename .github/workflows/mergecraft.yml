@@ -661,6 +661,10 @@ jobs:
           # OpenCode Go is registered in .mergecraft/config.yaml with envIndex 9.
           LLM_PROVIDER_9_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          # Pin the recorded judge identity to this rung's own model — the
+          # verifier falls back to it anyway, so the pin records reality
+          # instead of model_pinned=false. Env wins over review.judgeModel.
+          MERGECRAFT_JUDGE_MODEL: opencode-go/deepseek-v4.1-flash
           MERGECRAFT_TRACING_PROJECT: mergecraft-dev
           MERGECRAFT_TRACING_REGION: eu
 
@@ -922,6 +926,8 @@ jobs:
           CODEX_AUTH_JSON: ${{ secrets.CODEX_AUTH_JSON }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          # Same per-rung judge pin as the Nous rung — see that step's comment.
+          MERGECRAFT_JUDGE_MODEL: openai/gpt-terra
           MERGECRAFT_TRACING_PROJECT: mergecraft-dev
           MERGECRAFT_TRACING_REGION: eu
           # Codex rotates the subscription's refresh token on use and rewrites
@@ -1341,6 +1347,10 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          # Same per-rung judge pin as the Nous rung — see that step's comment.
+          # anthropic/claude-sonnet resolves to claude-sonnet-5, matching the
+          # claude-harness verifier subagent entry.
+          MERGECRAFT_JUDGE_MODEL: anthropic/claude-sonnet
           MERGECRAFT_TRACING_PROJECT: mergecraft-dev
           MERGECRAFT_TRACING_REGION: eu
 
