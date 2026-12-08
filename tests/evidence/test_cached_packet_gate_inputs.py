@@ -10,8 +10,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import pytest
-
 from mergecraft.evidence.run_packet import resolve_prepared_run_packet
 from tests.evidence.test_packet_dispositions import _closed_ledger, _hit, _record
 from tests.support.publication import (
@@ -27,7 +25,6 @@ if TYPE_CHECKING:
 INVALID_DIFF = APP_DIFF + "diff --git a/d b/x b/e b/y\n"
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_cached_refinalisation_keeps_invalid_diff_neutral(tmp_path: Path) -> None:
     """An unparseable diff stays ``neutral`` when the prepared packet is finalised twice."""
     ctx = publication_ctx(
