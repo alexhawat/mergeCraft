@@ -64,6 +64,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Documentation now tells the truth about the product's state: the landing page states the alpha
+  status, the unmeasured review quality, the fork-secret posture and the CLI-only features before
+  the quickstart; consumer docs name the `mergecraft-approval` check as the gate and the
+  `mergecraft review` job where they mean a job; learnings are described as workspace-local in the
+  Action; the threat model lists its known gaps; every configuration example validates; and the
+  tracing sink, `friend --cwd`, Action description and Claude plugin version match the code.
+
 - A review run that is still going after a newer push no longer reviews the newer head. The
   run compares the head it was started for with the pull request's current head and skips
   when they differ, so the newer head is reviewed by its own run. Before, the older run
