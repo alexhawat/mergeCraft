@@ -103,6 +103,43 @@ async def test_same_model_runs_twice_with_different_keys(
 
 
 @pytest.mark.asyncio
+async def test_an_unset_bound_position_reports_the_missing_credential_line_and_never_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A bound position whose own variable is unset never runs on the ambient key.
+
+    The bound variable alone decides a position's credential: with it unset the
+    chain reports the missing-credential line for that position and returns,
+    instead of letting the attempt fall through to the ambient provider key.
+    """
+    from mergecraft.agents.resolution.chain import run_with_model_chain
+    from mergecraft.agents.resolution.credentials import SlotBinding
+
+    monkeypatch.delenv("REVIEW_KEY_MISSING", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "ambient-anthropic-key")
+    settings = _settings()
+    slots = [SlotBinding(slug=A, source="REVIEW_KEY_MISSING")]
+    attempts: list[str] = []
+
+    async def run_once(slug: str) -> AgentResult:
+        attempts.append(slug)
+        return AgentResult(success=True, terminal_submission_received=True)
+
+    _winning_slug, result = await run_with_model_chain(
+        settings=settings, run_once=run_once, slots=slots
+    )
+
+    assert attempts == [], "an unset bound position must not run on the ambient credential"
+    assert result.success is False
+    error = (result.error or "").lower()
+    assert "skipped for missing credentials" in error, result.error
+    assert "review_key_missing" in error, result.error
+    assert os.environ["ANTHROPIC_API_KEY"] == "ambient-anthropic-key", (
+        "the refused position must leave the ambient provider key untouched"
+    )
+
+
+@pytest.mark.asyncio
 async def test_pin_runs_the_first_position_only(monkeypatch: pytest.MonkeyPatch) -> None:
     """``pin=True`` cuts the bound chain to its first position."""
     from mergecraft.agents.resolution.chain import run_with_model_chain

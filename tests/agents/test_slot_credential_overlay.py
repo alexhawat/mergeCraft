@@ -218,6 +218,47 @@ def test_two_attempts_on_different_targets_do_not_serialize(tmp_path: Path) -> N
     assert entered == 2, "different targets were serialized"
 
 
+def test_a_second_overlay_on_the_same_target_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A second overlay on a target already written must fail before it yields.
+
+    Overlapping overlays on different targets legitimately share the hidden
+    competing names, but the target itself has one owner: a same-target attempt
+    that did not serialize on its lock is refused, and the owner keeps writing
+    its key until it exits. ``monkeypatch`` proves both attempts restore the
+    environment afterwards.
+    """
+    import os
+
+    from mergecraft.agents.resolution.credentials import (
+        SlotBinding,
+        SlotCredentialError,
+        slot_credential,
+        slot_target,
+    )
+
+    settings = _settings()
+    target = slot_target(A, settings)
+    monkeypatch.setenv(SOURCE, VALUE)
+    monkeypatch.setenv(OTHER_SOURCE, OTHER_VALUE)
+    monkeypatch.setenv(target, "ambient-provider-key")
+    before = dict(os.environ)
+
+    with slot_credential(SlotBinding(slug=A, source=SOURCE), settings):
+        assert os.environ[target] == VALUE, "the first overlay owns the target"
+        with (
+            pytest.raises(SlotCredentialError, match="same-target attempts must serialize"),
+            slot_credential(SlotBinding(slug=A, source=OTHER_SOURCE), settings),
+        ):
+            pytest.fail("the second same-target overlay must be refused before it yields")
+        assert os.environ[target] == VALUE, (
+            "the refused overlay must not disturb the attempt that owns the target"
+        )
+
+    assert dict(os.environ) == before, "both overlays must restore the environment"
+
+
 def test_no_lock_exists_for_a_registry_with_no_bound_reviewer(tmp_path: Path) -> None:
     """A run with no bound reviewer creates no lock at all."""
     from mergecraft.agents.resolution.credentials import slot_locks_for_registry
