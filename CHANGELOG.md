@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Agent roster: an agent entry may set `credentialEnv`, one environment variable name per
+  `modelChain` position. Each position then runs with its provider key taken from that
+  variable for that attempt only, so one chain can name the same model twice with different
+  keys, and a secondary reviewer with `credentialEnv` moves to its next position after a
+  provider failure. Without `credentialEnv` nothing changes.
+
 - `mergecraft friend`: shows for each model whether CI can authenticate it, can add the
   missing workflow wiring to a save, and accepts an API key once, passing it to
   `gh secret set` or the local `.env` without storing, showing or logging it.
