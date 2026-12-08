@@ -33,11 +33,14 @@ from loguru import logger
 from mergecraft.analyzers.scope import DiffHunk, iter_diff_hunks
 from mergecraft.classify.review_config import is_review_config_path as _is_review_config_path
 from mergecraft.config.settings import AnalyzersSettings, ReviewSettings
+from mergecraft.review_policy.base_inputs import OPERATOR_INPUT_FILES
 from mergecraft.utils.path_confinement import resolved_within_root
 
 _MAX_CONFIG_BYTES = 512 * 1024
 _MERGECRAFT_CONFIG = ".mergecraft/config.yaml"
-_REVIEW_MEMORY_NAMES = frozenset({"learnings.md", "feedback.json", "memory.json"})
+#: The five base-pinned operator inputs, from the one resolver that owns the list: an
+#: edit to any of them changes what later reviews are told, so each reports once.
+_REVIEW_MEMORY_NAMES = frozenset(OPERATOR_INPUT_FILES)
 _RUFF_NAMES = frozenset({"ruff.toml", ".ruff.toml"})
 _ESLINT_STRUCTURED = frozenset({".eslintrc", ".eslintrc.json", ".eslintrc.yml", ".eslintrc.yaml"})
 _IGNORE_FILES = frozenset({".gitleaksignore", ".semgrepignore", ".trivyignore"})
