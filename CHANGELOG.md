@@ -174,6 +174,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The reviewer `git` tool now checks option values in every form git accepts
+  (separate, `=`, attached to a short letter, bundled, abbreviated), refuses
+  options outside each subcommand's table, and runs the spelling it checked.
 - OpenTelemetry is pinned past CVE-2026-126360, a denial of service in trace
   context parsing (#1469).
 - Both images build GitHub CLI from a checksum-verified archive, and the Trivy
