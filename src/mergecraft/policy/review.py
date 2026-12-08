@@ -600,29 +600,41 @@ def _unreadable_row(error: PolicyLoadError, *, source: str) -> Finding:
 def _unevaluated_row(
     diff_path: str,
     *,
-    detail: str | None = None,
-    message: str | None = None,
+    message: str,
+    evidence: Sequence[str] | None = None,
 ) -> Finding:
-    """One ``policy.unevaluated`` row: the diff was unread, or the listing was cut.
-
-    ``detail`` names why the diff could not be read. ``message`` overrides the text
-    for the other shape — a truncated file listing, where the diff was readable and
-    the paths beyond the files-API page cap were never seen.
-    """
-    if message is None:
-        message = (
-            f"Policy rules could not be evaluated: the diff {diff_path} could not be "
-            f"read ({detail})"
-        )
-        evidence = [f"diff: {diff_path}", f"policy source: unavailable ({detail})"]
-    else:
-        evidence = [f"diff: {diff_path}", "file listing: truncated at the files-API page cap"]
+    """One ``policy.unevaluated`` row, with the message and evidence its caller knows."""
     return _policy_row(
         rule_id=RULE_UNEVALUATED,
         severity="Major",
         message=message,
         path=diff_path,
-        evidence=evidence,
+        evidence=list(evidence or [f"diff: {diff_path}"]),
+    )
+
+
+def _diff_unread_row(diff_path: str, *, detail: str) -> Finding:
+    """The ``policy.unevaluated`` row for a review diff this run could not read."""
+    return _unevaluated_row(
+        diff_path,
+        message=(
+            f"Policy rules could not be evaluated: the diff {diff_path} could not be "
+            f"read ({detail})"
+        ),
+        evidence=[f"diff: {diff_path}", f"policy source: unavailable ({detail})"],
+    )
+
+
+def _truncated_listing_row(diff_path: str) -> Finding:
+    """The ``policy.unevaluated`` row for a files-API listing that hit its page cap."""
+    return _unevaluated_row(
+        diff_path,
+        message=(
+            "Policy rules were evaluated on a truncated file listing: the files "
+            "API page cap was reached, so files this pull request changes beyond "
+            "it were not evaluated"
+        ),
+        evidence=[f"diff: {diff_path}", "file listing: truncated at the files-API page cap"],
     )
 
 
@@ -1325,6 +1337,28 @@ def _collect_run_evidence(ctx: Any, keys: Collection[str]) -> PolicyEvidence:
         return PolicyEvidence(present={}, absent=dict.fromkeys(keys, reason))
 
 
+def _has_rules(ctx: Any, snapshot: PolicySnapshot, repo_root: Path) -> bool:
+    """Return whether any rule judges this change set.
+
+    A waiver without a rule waives nothing, so a waiver-only repository has no
+    policy to report as unevaluated; a base commit that carries rules still counts.
+    """
+    return bool(snapshot.rules or _policy_source_says_fail_closed(ctx, snapshot, repo_root))
+
+
+def _policy_is_live(ctx: Any, snapshot: PolicySnapshot, repo_root: Path) -> bool:
+    """Return whether this repository has policy that must judge the change set.
+
+    A policy tree in ``snapshot`` counts. So does a base commit that carries one,
+    because a pull request can delete the head copy and leave an empty tree.
+    """
+    return bool(
+        snapshot.rules
+        or snapshot.exceptions
+        or _policy_source_says_fail_closed(ctx, snapshot, repo_root)
+    )
+
+
 def _run_change_set(ctx: Any, diff_path: str) -> tuple[list[str], bool]:
     """Return the paths this run's policy judges, and whether the listing was complete.
 
@@ -1380,18 +1414,18 @@ def _evaluate_run_policy(ctx: Any) -> tuple[list[Finding], PolicyEvidence | None
     try:
         changed, listing_complete = _run_change_set(ctx, diff_path)
     except (OSError, ValueError) as exc:
-        if nothing_loaded and not _policy_source_says_fail_closed(ctx, snapshot, repo_root):
+        if not _policy_is_live(ctx, snapshot, repo_root):
             # The diff is not a policy input for a repository with no policy
             # tree, so a diff this run cannot read must not fail closed there:
             # it reviews exactly as it did before this feature existed.
             logger.debug("policy: no policy tree and no readable diff, skipping: {}", exc)
             return [], None
         detail = str(exc) or type(exc).__name__
-        return [_unevaluated_row(diff_path, detail=detail)], None
+        return [_diff_unread_row(diff_path, detail=detail)], None
     if (
         nothing_loaded
         and not _policy_paths_in(changed)
-        and not _policy_source_says_fail_closed(ctx, snapshot, repo_root)
+        and not _policy_is_live(ctx, snapshot, repo_root)
     ):
         # No policy tree, no change: a repository without a policy tree reviews
         # exactly as it did before this feature existed, and an untouched empty
@@ -1428,24 +1462,10 @@ def _evaluate_run_policy(ctx: Any) -> tuple[list[Finding], PolicyEvidence | None
         now=datetime.now(UTC),
         evidence=evidence,
     )
-    if not listing_complete and (
-        resolved.rules
-        or resolved.exceptions
-        or _policy_source_says_fail_closed(ctx, resolved, repo_root)
-    ):
+    if not listing_complete and _has_rules(ctx, resolved, repo_root):
         # The files API page cap means later paths were never listed. The known
         # paths are still judged; this row says the rest were not.
-        rows = [
-            *rows,
-            _unevaluated_row(
-                diff_path,
-                message=(
-                    "Policy rules were evaluated on a truncated file listing: the files "
-                    "API page cap was reached, so files this pull request changes beyond "
-                    "it were not evaluated"
-                ),
-            ),
-        ]
+        rows = [*rows, _truncated_listing_row(diff_path)]
     if rows:
         logger.info(
             "policy: {} row(s) from {} for diff {}",

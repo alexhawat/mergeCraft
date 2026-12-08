@@ -70,6 +70,27 @@ _HEAD_N_RE: Final[re.Pattern[str]] = re.compile(r"^(?P<count>\d+)$")
 # are a subset the command line cannot name.
 _WHOLE_FILE_READERS: Final[frozenset[str]] = frozenset({"cat", "bat", "less", "more", "nl"})
 _COMPOUND_SHELL_SYNTAX: Final[tuple[str, ...]] = ("|", ">", "<", ";", "&&", "||", "&")
+# ``nl`` options that take a value, so the operand parser does not read it as a path.
+_NL_VALUE_OPTIONS: Final[frozenset[str]] = frozenset(
+    {
+        "-b",
+        "--body-numbering",
+        "-f",
+        "--footer-numbering",
+        "-h",
+        "--header-numbering",
+        "-i",
+        "--line-increment",
+        "-n",
+        "--number-format",
+        "-s",
+        "--separator",
+        "-v",
+        "--starting-line-number",
+        "-w",
+        "--width",
+    }
+)
 # Generated artifacts are in the diff but not worth a human read. The nudge
 # names them, as pullfrog does, so the agent can decide to skip deliberately
 # rather than silently.
@@ -436,7 +457,7 @@ def _read_paths(command: str | None) -> list[str]:
     if not argv:
         return []
     tool = argv[0].rsplit("/", maxsplit=1)[-1]
-    if tool not in {"cat", "bat", "less", "more", "head", "tail", "sed", "awk", "diff"}:
+    if tool not in {"cat", "bat", "less", "more", "nl", "head", "tail", "sed", "awk", "diff"}:
         return []
     operands: list[str] = []
     skip_next = False
@@ -444,6 +465,8 @@ def _read_paths(command: str | None) -> list[str]:
     value_options = (
         {"-e", "--expression", "-f", "--file"}
         if tool in {"sed", "awk"}
+        else _NL_VALUE_OPTIONS
+        if tool == "nl"
         else {"-n", "--lines", "-c", "--bytes"}
     )
     for token in argv[1:]:

@@ -226,7 +226,7 @@ _TOOL_INTENTS: Final[dict[str, Intent]] = {
 }
 
 # Commands that print the whole file, so a read of them covers every added line.
-_FULL_FILE_READ_COMMANDS: Final[frozenset[str]] = frozenset({"bat", "cat", "less", "more"})
+_FULL_FILE_READ_COMMANDS: Final[frozenset[str]] = frozenset({"bat", "cat", "less", "more", "nl"})
 
 # Leading argv tokens that mean "this command looked at something".
 _READ_COMMANDS: Final[frozenset[str]] = frozenset(
@@ -241,6 +241,7 @@ _READ_COMMANDS: Final[frozenset[str]] = frozenset(
         "less",
         "ls",
         "more",
+        "nl",
         "rg",
         "sed",
         "tail",
@@ -328,6 +329,7 @@ _SHELL_NO_VALUE_OPTIONS: Final[dict[str, frozenset[str]]] = {
         }
     ),
     "diff": frozenset({"-q", "--brief", "-s", "--report-identical-files", "-u", "-y"}),
+    "nl": frozenset({"-p", "--no-renumber"}),
     "grep": frozenset(
         {
             "-E",
@@ -415,6 +417,28 @@ _SHELL_VALUE_OPTIONS: Final[dict[str, frozenset[str]]] = {
         }
     ),
     "head": frozenset({"-c", "--bytes", "-n", "--lines"}),
+    "nl": frozenset(
+        {
+            "-b",
+            "--body-numbering",
+            "-f",
+            "--footer-numbering",
+            "-h",
+            "--header-numbering",
+            "-i",
+            "--line-increment",
+            "-l",
+            "--join-blank-lines",
+            "-n",
+            "--number-format",
+            "-s",
+            "--separator",
+            "-v",
+            "--starting-line-number",
+            "-w",
+            "--width",
+        }
+    ),
     "rg": frozenset(
         {
             "-A",
