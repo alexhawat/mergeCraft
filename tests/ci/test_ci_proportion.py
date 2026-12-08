@@ -17,8 +17,6 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from tests.ci.workflow_support import (
     REPO_ROOT,
     WORKFLOWS,
@@ -88,7 +86,6 @@ def _job_names(doc: dict[str, Any]) -> set[str]:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_no_pr_job_measures_the_coverage_delta_twice() -> None:
     measuring: list[tuple[str, str]] = []
     for workflow, doc in _pr_workflows():
@@ -102,7 +99,6 @@ def test_no_pr_job_measures_the_coverage_delta_twice() -> None:
     )
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_ci_cd_verify_runs_make_ci_only_for_tags_and_dispatch() -> None:
     doc = load_workflow("ci-cd.yml")
     verify = job(doc, "verify")
@@ -194,7 +190,6 @@ def _run_wait(tmp_path: Path, runs: list[dict[str, Any]]) -> subprocess.Complete
     )
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_wait_script_fails_closed(tmp_path: Path) -> None:
     failed = _run_wait(tmp_path / "failed", [_ci_run(conclusion="failure")])
     assert failed.returncode == 1
@@ -213,7 +208,6 @@ def test_wait_script_fails_closed(tmp_path: Path) -> None:
     assert "https://github.com/owner/repo/actions/runs/1" in success.stdout
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_e2e_gate_runs_on_tags_and_dispatch_and_build_images_accepts_skip() -> None:
     doc = load_workflow("ci-cd.yml")
     e2e_condition = str(job(doc, "e2e-gate")["if"])
@@ -230,7 +224,6 @@ def test_e2e_gate_runs_on_tags_and_dispatch_and_build_images_accepts_skip() -> N
     assert set(as_list(build["needs"])) == {"verify", "e2e-gate"}
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_ci_matrix_push_scope_uses_the_pushed_range() -> None:
     step = next(
         candidate
