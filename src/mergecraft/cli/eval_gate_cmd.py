@@ -16,6 +16,7 @@ from mergecraft.evals import permanent_test_path
 from mergecraft.evals.adversarial_corpora import eval_adversarial_gate
 from mergecraft.evals.gate import (
     DEFAULT_GATE_TOLERANCE,
+    check_published_detection,
     eval_gate,
     format_delta_value,
     format_pr_gate_summary,
@@ -79,6 +80,15 @@ def register_gate_command(app: typer.Typer) -> None:
                 "carries (release mode); the PR check keeps the skip."
             ),
         ),
+        require_published_detection: Path | None = typer.Option(
+            None,
+            "--require-published-detection",
+            help=(
+                "Fail unless this campaign directory holds a publishable live "
+                "detection result (summary, manifest, two-rater receipt, three "
+                "complete runs per provider, release-bar counts, not synthetic)."
+            ),
+        ),
         json_output: bool = typer.Option(
             False,
             "--json",
@@ -116,9 +126,23 @@ def register_gate_command(app: typer.Typer) -> None:
         candidate drops a half the baseline carries (e.g. its detection join);
         without it the absent half is skipped, which is what the PR check wants
         because its candidate never carries detection.
+
+        ``--require-published-detection`` adds the release bar for the live
+        detection campaign: the named directory's summary, manifest, two-rater
+        label receipt and run result sets must validate, every input hash must
+        match, each provider must have three complete runs, the case counts must
+        reach the bar, and no input may be synthetic. Without the flag the gate
+        behaves exactly as before.
         """
         if (baseline is None) != (candidate is None):
             cli_bail("--baseline and --candidate must be given together")
+
+        if require_published_detection is not None:
+            published = check_published_detection(require_published_detection)
+            if not published.passed:
+                cli_bail(published.reason)
+            if not wants_json_output(ctx, json_flag=json_output):
+                console.print(f"published detection: {published.reason}")
 
         gate_report = None
         if baseline is not None and candidate is not None:

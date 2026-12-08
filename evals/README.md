@@ -490,4 +490,37 @@ Run `make evals-check` from the repository root to lint, type-check, and test
 the harness without provider credentials. Both `make ci-static` and
 `make ci-resume` require this check.
 
+### Operator checklist for a live campaign
+
+Every step runs before the first provider call; each produces a file the
+operator keeps for publication.
+
+1. Fix the repository pool, date window and sampling seed; run the candidate
+   query and record the query, pool and seed.
+2. Screen candidates and write an exclusion reason for each; check each
+   licence against the allow-list; fill the case list and run
+   `make -C evals campaign-cases-check CASES=… MANIFEST=…`.
+3. Give each rater a `make -C evals adjudication-blank` sheet; they label
+   independently, without reviewer output; `adjudication-compare` lists the
+   disagreements; settle each in writing; `adjudication-freeze` writes the
+   `1.1.0` receipt and the printed hash is pinned in the manifest.
+4. Build each case's patch, `baseline.json` and `repo/` tree; compute the
+   context digests with `make -C evals detection-context-sha256`; write the
+   manifest (`repetitions: 3`, `scoring: location`, two providers with
+   immutable pins) and the repeat protocol.
+5. Pilot on two non-campaign cases, record the reported cost per review, set
+   `per_review_cost_budget_usd` to twice the pilot maximum, and get the spend
+   ceiling approved. Pilot cases are not campaign cases.
+6. Hash-seal steps 1–4 before the first campaign run.
+7. `make -C evals detection-run PROTOCOL=… RESULTS=…`, then
+   `detection-summarize`; keep the raw outputs.
+8. An incomplete run makes the comparison ineligible: re-run that provider's
+   set as a new run and never edit recorded results.
+9. Copy the sealed inputs and run outputs unchanged into
+   `evals/campaigns/<id>/` and `evals/results/campaigns/<id>/`, render
+   `report.md` with `make -C evals quality-report`, and confirm
+   `mergecraft eval gate --require-published-detection evals/results/campaigns/<id>`
+   passes. A campaign smaller than 30 clean and 30 defect-bearing cases is
+   published with its intervals and reported as `below_release_bar`.
+
 See the [1.0 exit criteria](release-criteria.md) for the publication bar.
