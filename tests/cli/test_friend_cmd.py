@@ -59,7 +59,7 @@ def test_friend_help_has_no_host_option(monkeypatch: pytest.MonkeyPatch) -> None
     text = compact_cli_text(result.stdout)
     for option in ("--port", "--no-open", "--cwd"):
         assert option in text
-    assert "--host" not in text
+    assert re.search(r"--host(?![\w-])", text) is None
 
 
 def test_binds_loopback_only(monkeypatch: pytest.MonkeyPatch) -> None:

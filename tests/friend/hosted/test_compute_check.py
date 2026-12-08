@@ -1,0 +1,135 @@
+"""The ``check`` route: parse, settings and roster issues without a workspace.
+
+Marked RED for the wave that adds ``models.py`` and the compute routes.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.friend.hosted.contract_cases import CONFIG_TEXT, SKIP_PATHS_TEXT
+
+pytestmark = pytest.mark.xfail(reason="green after W3", strict=True)
+
+COMMENTED_TEXT = """\
+# pipeline kept in the repository
+trust:
+  selfReview: "off"  # never approve its own pull request
+  agentSandbox: dispatch
+
+agents:
+  reviewer:
+    role: reviewer
+    modelChain:
+      - openai/gpt-5
+"""
+
+
+def _check(client: Any, auth: dict[str, str], text: str | None) -> Any:
+    return client.post("/api/hosted/check", json={"configText": text}, headers=auth)
+
+
+def test_null_text_is_an_empty_document(hosted_client: Any, hosted_auth: dict[str, str]) -> None:
+    response = _check(hosted_client, hosted_auth, None)
+    assert response.status_code == 200
+    assert response.json() == {"issues": [], "document": {}}
+
+
+def test_valid_commented_text_has_no_issue_and_keeps_its_document(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    import yaml
+
+    response = _check(hosted_client, hosted_auth, COMMENTED_TEXT)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["issues"] == []
+    assert body["document"] == yaml.safe_load(COMMENTED_TEXT)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "review:\n  mode: advisory\nreview:\n  mode: advisory\n",
+        "a: !!python/object:os.system []\n",
+        "- just\n- a list\n",
+        "[" * 70 + "]" * 70,
+    ],
+    ids=["duplicate-key", "tag", "not-a-mapping", "too-deep"],
+)
+def test_unreadable_text_is_one_document_error(
+    hosted_client: Any, hosted_auth: dict[str, str], text: str
+) -> None:
+    response = _check(hosted_client, hosted_auth, text)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["document"] is None
+    assert len(body["issues"]) == 1
+    issue = body["issues"][0]
+    assert issue["severity"] == "error"
+    assert issue["code"] == "document"
+    assert issue["path"] == ""
+
+
+def test_text_over_512_kib_is_refused_as_too_large(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    text = "a: " + "x" * (512 * 1024 + 1)
+    response = _check(hosted_client, hosted_auth, text)
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "config-too-large"
+
+
+def test_issues_equal_the_loopback_check_without_a_workflow(
+    hosted_client: Any, hosted_auth: dict[str, str], tmp_path: Path
+) -> None:
+    from mergecraft.config.io import load_config_dict
+    from mergecraft.friend.document import check
+    from mergecraft.friend.workspaces import Workspace
+
+    text = CONFIG_TEXT + "review:\n  bogusKey: true\n"
+    workspace = Workspace(id="w", kind="local", root=tmp_path, repo=None, label="w", writable=False)
+    workspace.config_path.parent.mkdir(parents=True)
+    workspace.config_path.write_text(text, encoding="utf-8")
+    expected = check(workspace, load_config_dict(workspace.config_path))
+
+    response = _check(hosted_client, hosted_auth, text)
+    assert response.status_code == 200
+    assert response.json()["issues"] == expected
+
+
+def test_valid_skip_paths_are_kept_and_raise_no_issue(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    response = _check(hosted_client, hosted_auth, SKIP_PATHS_TEXT)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["issues"] == []
+    assert body["document"]["review"]["skipWhenOnly"] == ["docs/**"]
+
+
+@pytest.mark.parametrize(
+    "skip",
+    [
+        "skipWhenOnly: docs/**\n",
+        "skipWhenOnly:\n" + "".join(f"  - path{i}\n" for i in range(65)),
+        "skipWhenOnly:\n  - " + "x" * 201 + "\n",
+        "skipWhenOnly:\n  - 1\n",
+    ],
+    ids=["not-a-list", "too-many", "too-long", "not-strings"],
+)
+def test_invalid_skip_paths_are_one_skip_paths_issue(
+    hosted_client: Any, hosted_auth: dict[str, str], skip: str
+) -> None:
+    text = CONFIG_TEXT + "review:\n" + skip
+    response = _check(hosted_client, hosted_auth, text)
+    assert response.status_code == 200
+    issues = response.json()["issues"]
+    skip_issues = [item for item in issues if item["code"] == "skip-paths"]
+    assert len(skip_issues) == 1
+    assert skip_issues[0]["severity"] == "error"
+    assert skip_issues[0]["path"] == "review.skipWhenOnly"
+    assert not [item for item in issues if item["code"] == "settings"]

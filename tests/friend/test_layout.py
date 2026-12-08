@@ -5,6 +5,8 @@ from __future__ import annotations
 import itertools
 from typing import Any
 
+import pytest
+
 MODEL = "anthropic/claude-sonnet"
 MODEL2 = "anthropic/claude-haiku"
 MODEL3 = "anthropic/claude-opus"
@@ -307,3 +309,54 @@ def test_the_run_enters_the_top_card_of_a_column_from_above(workspace: Any) -> N
     end_x, end_y = path["points"][-1]
     assert end_y == reviewer["y"]
     assert reviewer["x"] < end_x < reviewer["x"] + reviewer["w"]
+
+
+#: A minimal view recorded from ``main`` before the ``top_stages`` keyword existed.
+RECORDED_VIEW: dict[str, Any] = {
+    "stages": [
+        {"id": "event", "title": "Pull request event", "summary": "x", "editable": False},
+        {"id": "verdict", "title": "Verdict", "summary": "x", "editable": True},
+    ],
+    "agents": [],
+    "edges": [],
+}
+
+#: ``layout(RECORDED_VIEW)`` on the base, node for node.
+RECORDED_LAYOUT: dict[str, Any] = {
+    "height": 416,
+    "nodes": {
+        "event": {"h": 64, "w": 176, "x": 32, "y": 88},
+        "verdict": {"h": 64, "w": 176, "x": 84, "y": 320},
+    },
+    "paths": [],
+    "width": 1000,
+}
+
+
+@pytest.mark.xfail(reason="green after W4", strict=True)
+def test_layout_without_the_keyword_is_the_recorded_laptop_layout() -> None:
+    from mergecraft.friend.layout import layout
+
+    assert layout(RECORDED_VIEW) == RECORDED_LAYOUT
+    assert layout(
+        RECORDED_VIEW, top_stages=("event", "trust", "gates", "analyzers", "context")
+    ) == (RECORDED_LAYOUT)
+
+
+@pytest.mark.xfail(reason="green after W4", strict=True)
+def test_the_top_stages_keyword_places_a_new_stage_in_the_top_row() -> None:
+    from mergecraft.friend.layout import STAGE_TOP, layout
+
+    view = {
+        "stages": [
+            {"id": "event", "title": "Pull request event", "summary": "x", "editable": False},
+            {"id": "my-ci", "title": "my-ci", "summary": "review off", "editable": True},
+        ],
+        "agents": [],
+        "edges": [],
+    }
+    assert "my-ci" not in layout(view)["nodes"]
+    drawing = layout(view, top_stages=("my-ci", "event", "trust", "gates", "analyzers", "context"))
+    assert "my-ci" in drawing["nodes"]
+    assert drawing["nodes"]["my-ci"]["y"] == STAGE_TOP
+    assert drawing["nodes"]["my-ci"]["x"] < drawing["nodes"]["event"]["x"]
