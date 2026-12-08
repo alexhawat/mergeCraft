@@ -1349,12 +1349,15 @@ def _has_rules(ctx: Any, snapshot: PolicySnapshot, repo_root: Path) -> bool:
 def _policy_is_live(ctx: Any, snapshot: PolicySnapshot, repo_root: Path) -> bool:
     """Return whether this repository has policy that must judge the change set.
 
-    A policy tree in ``snapshot`` counts. So does a base commit that carries one,
-    because a pull request can delete the head copy and leave an empty tree.
+    A policy tree in ``snapshot`` counts, even one that could not be loaded: an
+    unreadable document still has to be reported. So does a base commit that
+    carries policy, because a pull request can delete the head copy and leave an
+    empty tree.
     """
     return bool(
         snapshot.rules
         or snapshot.exceptions
+        or snapshot.load_errors
         or _policy_source_says_fail_closed(ctx, snapshot, repo_root)
     )
 

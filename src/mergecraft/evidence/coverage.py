@@ -152,7 +152,7 @@ def account_coverage(
     diff_truncated: bool = False,
     reads_observed: bool = True,
     covered_lines: Mapping[str, Sequence[tuple[int, int]]] | None = None,
-    read_paths: Iterable[str] = (),
+    section_read_paths: Iterable[str] = (),
     added_lines: tuple[int, int] | None = None,
 ) -> CoverageSection:
     """Account for which changed hunks an observed read covered.
@@ -176,9 +176,9 @@ def account_coverage(
             hunks are ``not_observed``; absence of evidence is uncovered, not
             unknown, because this check gates the verdict.
         covered_lines: Added-line ranges each observed read returned, keyed by path.
-        read_paths: Files an observed read touched at all (their own content or
-            their section of the diff). This is what covers a hunk with no added
-            line.
+        section_read_paths: Files whose diff section an observed read showed. A
+            hunk with no added line is visible only there, so this is what covers
+            it.
         added_lines: ``(read, total)`` added lines from the read-tracking layer,
             recorded beside the delivery counts. Ignored when no read was observed.
     """
@@ -195,15 +195,16 @@ def account_coverage(
     )
     if reads_observed:
         # A hunk that adds no line — a deletion, or a hunk git renders with only
-        # context — has no added line an observed read could return. It is
-        # covered when an observed read touched its file or diff section, not by
-        # delivery: reading an unrelated file must cover nothing.
+        # context — has no added line an observed read could return, and its
+        # removed lines are visible only in the diff. It is covered when an
+        # observed read showed its diff section; delivery is not evidence, and
+        # neither is reading the file's current content.
         added = _added_lines_by_path(authoritative_diff)
-        touched = set(read_paths)
+        sections_read = set(section_read_paths)
         uncovered_hunks = {
             hunk
             for hunk in uncovered_hunks
-            if _hunk_adds_lines(hunk, added) or hunk.path not in touched
+            if _hunk_adds_lines(hunk, added) or hunk.path not in sections_read
         }
 
     rows: list[UncoveredRange] = []
@@ -352,9 +353,11 @@ def coverage_section_for_state(state: ToolState) -> CoverageSection | None:
         return None
     breakdown = _read_breakdown(state, authoritative, delivered_diffs)
     observed, covered = _read_evidence(state, authoritative, breakdown)
-    # Every path an observed read touched at all — its source or its diff section.
-    # This is what covers a hunk that adds no line.
-    read_paths = {file.path for file in breakdown.files if file.read} if breakdown else set()
+    # Files whose diff section an observed read showed. This is the only evidence
+    # that can cover a hunk which adds no line.
+    sections_read = (
+        {file.path for file in breakdown.files if file.section_read} if breakdown else set()
+    )
     return account_coverage(
         added_lines=(breakdown.covered_lines, breakdown.total_lines) if breakdown else None,
         authoritative_diff=authoritative,
@@ -363,7 +366,7 @@ def coverage_section_for_state(state: ToolState) -> CoverageSection | None:
         diff_truncated=record.diff_truncated,
         reads_observed=observed,
         covered_lines=covered,
-        read_paths=read_paths,
+        section_read_paths=sections_read,
     )
 
 

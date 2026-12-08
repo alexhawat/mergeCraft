@@ -182,6 +182,13 @@ class FileDiffCoverage:
     unread: tuple[LineRange, ...]
     deletion_only: bool = False
     read: bool = False
+    section_read: bool = False
+    """True when an observed read showed this file's section of the diff.
+
+    A hunk that adds no line — a deletion — is visible only in the diff, so this
+    is the evidence that covers it. ``read`` also counts a source-file read, which
+    shows the current content but never the removed lines.
+    """
 
     @property
     def line_count(self) -> int:
@@ -311,8 +318,9 @@ def _parse_file_section(
 def parse_diff_toc(diff_text: str) -> tuple[DiffTocEntry, ...]:
     """Parse a unified diff into per-file added-line ranges.
 
-    A file with no added lines (deletion-only, binary, mode change) is omitted:
-    there is nothing on the RIGHT side for a review to account for.
+    A file with no added lines (deletion-only, binary, mode change) is returned
+    with ``deletion_only=True`` and empty ranges: there is nothing on the RIGHT
+    side to read, but coverage still needs to know the section exists.
     """
     lines = diff_lines(diff_text, strip_cr=True)
     # A ``None`` path is a section whose ``diff --git`` header could not be
@@ -633,6 +641,7 @@ def compute_diff_coverage(
     }
     covered_by_file: dict[str, list[LineRange]] = {entry.path: [] for entry in entries}
     read_files: set[str] = set()
+    section_read: set[str] = set()
     observed = False
     entry_by_path = {entry.path: entry for entry in entries}
     for call in calls:
@@ -650,6 +659,7 @@ def compute_diff_coverage(
                 section = LineRange(entry.diff_start, entry.diff_end)
                 if diff_range.intersect(section) is not None:
                     read_files.add(entry.path)
+                    section_read.add(entry.path)
                 covered_by_file[entry.path].extend(
                     _diff_covered_ranges(entry, diff_range=diff_range)
                 )
@@ -673,6 +683,7 @@ def compute_diff_coverage(
                 unread=_subtract(entry.ranges, covered),
                 deletion_only=entry.deletion_only,
                 read=entry.path in read_files,
+                section_read=entry.path in section_read,
             )
         )
     return DiffCoverageBreakdown(files=tuple(files), observed=observed)
