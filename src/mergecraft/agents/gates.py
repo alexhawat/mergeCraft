@@ -482,16 +482,18 @@ def _packet_decision_reason(
             "neutral: untrusted tier — attestation is inert and a fallback rung "
             "cannot change the verdict"
         )
-    if conclusion == "neutral" and verdict_missing:
-        # The structural evidence attested the run but no reviewer accepted a
-        # verdict for this commit, so the gate cannot say the change is approved.
-        return "neutral: no accepted review verdict for this commit"
     if (
         conclusion == "neutral"
         and packet.agent_terminal_verdict == "request_changes"
         and not _packet_has_blockers(packet)
     ):
+        # Read before the accepted-verdict branch: a run that requested changes
+        # did accept a verdict, so naming one as missing would be false.
         return "neutral: agent terminal verdict request_changes; no structural blocker attested"
+    if conclusion == "neutral" and verdict_missing:
+        # The structural evidence attested the run but no reviewer accepted a
+        # verdict for this commit, so the gate cannot say the change is approved.
+        return "neutral: no accepted review verdict for this commit"
     if (
         conclusion == "success"
         and not _packet_attested_findings(packet)
