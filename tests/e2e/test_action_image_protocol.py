@@ -18,14 +18,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 E2E = ROOT / "docker" / "e2e"
 
-# Mirrors the plan's D3 table until assert_e2e_outputs.py exposes it (W2).
-EXPECTED_FAILURE_MODES: dict[str, tuple[str, set[str]]] = {
-    "no-submission": ("inconclusive", {"neutral"}),
-    "request-changes": ("passed", {"failure"}),
-    "crash": ("failed", {"neutral"}),
-    "malformed": ("inconclusive", {"neutral"}),
-}
-
 
 def load_helper(name: str, relative: str) -> Any:
     spec = importlib.util.spec_from_file_location(name, E2E / relative)
@@ -34,6 +26,14 @@ def load_helper(name: str, relative: str) -> Any:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+EXPECTED_FAILURE_MODES: dict[str, tuple[str, set[str]]] = {
+    mode: (outcome, set(conclusions))
+    for mode, (outcome, conclusions) in load_helper(
+        "action_assertions_expectations", "assert_e2e_outputs.py"
+    ).PROVIDER_MODE_EXPECTATIONS.items()
+}
 
 
 def _gha_env(
@@ -602,3 +602,10 @@ async def test_no_mode_file_means_approve(tmp_path: Path) -> None:
         expected_sha=event["pull_request"]["head"]["sha"],
         require_checks=True,
     )
+
+
+def test_expected_outcome_for_mode_covers_approve_and_failure_modes() -> None:
+    helper = load_helper("action_assertions_outcomes", "assert_e2e_outputs.py")
+    assert helper.expected_outcome_for_mode("approve") == "passed"
+    observed = {mode: helper.expected_outcome_for_mode(mode) for mode in EXPECTED_FAILURE_MODES}
+    assert observed == {mode: outcome for mode, (outcome, _) in EXPECTED_FAILURE_MODES.items()}

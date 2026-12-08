@@ -61,6 +61,7 @@ OUTPUT_SCHEMA="$(python3 -c 'import sys,json; sys.path.insert(0,sys.argv[1]); fr
 
 # Fake CLI shims must win over the image's real agent CLIs. Copy them so the
 # selected mode travels in a file beside the shim, never in the repository tree.
+rm -rf "${SHIM_DIR}"
 cp -R "${E2E_DIR}/fake-provider-cli" "${SHIM_DIR}"
 printf '%s\n' "${PROVIDER_MODE}" > "${SHIM_DIR}/mode"
 chmod +x "${SHIM_DIR}/claude" "${SHIM_DIR}/codex"
@@ -114,7 +115,7 @@ if [[ "${EVENT_NAME}" == "pull_request_target" ]]; then
     exit 1
   fi
 else
-  EXPECT_OUTCOME="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from assert_e2e_outputs import PROVIDER_MODE_EXPECTATIONS; print(PROVIDER_MODE_EXPECTATIONS[sys.argv[2]][0])' "${E2E_DIR}" "${PROVIDER_MODE}")"
+  EXPECT_OUTCOME="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from assert_e2e_outputs import expected_outcome_for_mode; print(expected_outcome_for_mode(sys.argv[2]))' "${E2E_DIR}" "${PROVIDER_MODE}")"
   EXPECTED_EXIT=30
   if [[ "${EXPECT_OUTCOME}" == "passed" ]]; then
     EXPECTED_EXIT=0

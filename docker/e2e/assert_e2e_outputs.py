@@ -21,6 +21,16 @@ PROVIDER_MODE_EXPECTATIONS: dict[str, tuple[str, frozenset[str]]] = {
 }
 
 
+def expected_outcome_for_mode(mode: str) -> str:
+    """Return the ``result.outcome`` a provider mode must report (``approve`` is the control)."""
+    if mode == "approve":
+        return "passed"
+    try:
+        return PROVIDER_MODE_EXPECTATIONS[mode][0]
+    except KeyError:
+        raise ValueError(f"unknown provider mode: {mode}") from None
+
+
 def _parse_github_output(path: Path) -> dict[str, str]:
     """Parse a ``$GITHUB_OUTPUT`` file including UUID-heredoc multiline values."""
     text = path.read_text(encoding="utf-8")
