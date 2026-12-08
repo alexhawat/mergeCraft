@@ -138,6 +138,16 @@ def test_documented_refusals_are_refused() -> None:
             problems.append(f"the SSRF section does not name the {label!r} class it refuses")
         if _blocked_address(ipaddress.ip_address(address)) is None:
             problems.append(f"the SSRF section says {label} is refused but {address} passes")
+    for token in _IP_LITERAL.findall(section):
+        try:
+            if "/" in token:
+                address = ipaddress.ip_network(token, strict=False).network_address
+            else:
+                address = ipaddress.ip_address(token)
+        except ValueError:
+            continue
+        if _blocked_address(address) is None:
+            problems.append(f"the SSRF section names {token} as refused but it passes")
     assert not problems, "\n".join(problems)
 
 
