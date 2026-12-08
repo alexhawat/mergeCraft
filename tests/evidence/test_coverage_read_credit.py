@@ -17,8 +17,6 @@ from mergecraft.evidence.packet import CoverageSection
 from mergecraft.evidence.trajectory import ToolCallRecord
 from mergecraft.mcp.tool_state import init_tool_state, primary_repo_state
 
-READ_CREDIT_REASON = "green after W3"
-
 # One file, one hunk; the added lines are new-side 2 and 3.
 DIFF = (
     "diff --git a/src/auth.py b/src/auth.py\n"
@@ -80,7 +78,6 @@ def _only_uncovered_auth_hunk(section: CoverageSection) -> None:
     assert row.end_line >= _ADDED_END
 
 
-@pytest.mark.xfail(reason=READ_CREDIT_REASON, strict=True)
 @pytest.mark.parametrize(
     ("command", "paths"),
     [
@@ -111,7 +108,6 @@ def test_unrelated_or_partial_read_does_not_cover(
     _only_uncovered_auth_hunk(section)
 
 
-@pytest.mark.xfail(reason=READ_CREDIT_REASON, strict=True)
 @pytest.mark.parametrize("command", ["tail -n 3", "grep +"], ids=["tail", "grep"])
 def test_diff_file_partial_read_does_not_cover(tmp_path: Path, command: str) -> None:
     diff_path = tmp_path / "pr-1.diff"
