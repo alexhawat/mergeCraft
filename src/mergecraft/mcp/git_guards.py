@@ -177,7 +177,7 @@ _SUBCOMMAND_SHORT_FLAGS: dict[str, frozenset[str]] = {
     "branch": frozenset("arvi"),
     "show-ref": frozenset("dhns"),
     "for-each-ref": frozenset("cq"),
-    "ls-remote": frozenset("ht"),
+    "ls-remote": frozenset("hto"),
     "config": frozenset(),
     # #619 Task 6 — context/pattern/list flags: -n line numbers, -i ignore-case,
     # -l/-L files-with/without-matches, -w word-regexp, -v invert-match,

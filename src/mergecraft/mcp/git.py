@@ -24,7 +24,9 @@ from mergecraft.mcp.git_guards import (
     _SUBCOMMAND_OWNS_DASH_C,
     _SUBCOMMAND_SHORT_FLAGS,
     _SYMBOLIC_REFS,
+    _credential_path_message,
     _is_config_flag,
+    _is_denied_credential_path,
     _reject_branch_writes,
     _reject_config_flags,
     _reject_config_invocation,
@@ -43,6 +45,7 @@ from mergecraft.mcp.git_guards import (
     validate_fetch_refspec,
     validate_tag_name,
 )
+from mergecraft.mcp.git_options import NormalizedArgs, normalize_git_args
 from mergecraft.mcp.shared import (
     ToolClass,
     ToolRefusedError,
@@ -196,41 +199,22 @@ def _validate_path_confinement(
             raise _checkout_refusal(flag, value)
 
 
-# ``ls-remote`` options that take their value as the next token.
-_LS_REMOTE_VALUE_OPTIONS = frozenset({"--sort", "-o", "--server-option", "--upload-pack", "--exec"})
-
-
-def _ls_remote_repository(args: list[str]) -> str | None:
-    """Return the repository operand of an ``ls-remote`` invocation, if any."""
-    idx = 0
-    options_done = False
-    while idx < len(args):
-        tok = args[idx]
-        if not options_done:
-            if tok == "--":
-                options_done = True
-                idx += 1
-                continue
-            if tok in _LS_REMOTE_VALUE_OPTIONS:
-                idx += 2
-                continue
-            if tok.startswith("-"):
-                idx += 1
-                continue
-        return tok
-    return None
-
-
 def _validate_ls_remote_operand(
-    args: list[str], cwd: str, *, tmpdir: str, checkout_roots: Sequence[str] = ()
+    normalized: NormalizedArgs,
+    cwd: str,
+    *,
+    tmpdir: str,
+    checkout_roots: Sequence[str] = (),
 ) -> None:
     """Keep ``ls-remote`` to ``origin`` or a registered checkout.
 
-    No repository operand, ``origin``, or a local path / ``file://`` URL that
-    resolves to a registered checkout (root or git dir) is accepted; any other
-    remote or path is refused.
+    The repository operand is the first parsed operand (or, after a real ``--``,
+    the first token that ends option parsing). No repository operand, ``origin``,
+    or a local path / ``file://`` URL that resolves to a registered checkout
+    (root or git dir) is accepted; any other remote or path is refused.
     """
-    repository = _ls_remote_repository(args)
+    candidates = (*normalized.operands, *normalized.paths)
+    repository = candidates[0] if candidates else None
     if repository is None or repository == "origin":
         return
     value = repository[len("file://") :] if repository.startswith("file://") else repository
@@ -247,6 +231,39 @@ def _validate_ls_remote_operand(
     work_trees, git_dirs = checkout_identity_paths(roots)
     if resolved is None or (resolved not in work_trees and resolved not in git_dirs):
         raise refusal
+
+
+def _validate_option_values(
+    command: str,
+    normalized: NormalizedArgs,
+    cwd: str,
+    *,
+    tmpdir: str,
+    checkout_roots: Sequence[str] = (),
+) -> None:
+    """Refuse refused options and check every path-valued option's value.
+
+    The parse has already resolved each token to the option the guards mean, so
+    a value glued to a short letter, bundled behind other flags, written with
+    ``=`` or hidden behind an abbreviation reaches the same confinement and
+    credential rules an operand after ``--`` gets.
+    """
+    for option in normalized.options:
+        value_class = option.spec.value_class
+        if value_class == "refused":
+            raise ToolRefusedError(
+                f"Blocked: 'git {command} {option.spelling}' ({option.name}) {option.spec.reason}."
+            )
+        if value_class not in {"path", "range_path"} or option.value is None:
+            continue
+        value = option.value
+        if value_class == "range_path":
+            _, _, value = value.rpartition(":")
+        if not value:
+            continue
+        _confine_to_repo_root(value, option.name, cwd)
+        if _is_denied_credential_path(value, cwd=cwd, tmpdir=tmpdir, checkout_roots=checkout_roots):
+            raise ToolRefusedError(_credential_path_message(value))
 
 
 def _validate_positional_path_confinement(args: list[str], cwd: str) -> None:
@@ -799,6 +816,7 @@ def _validate_git_invocation(
     *,
     tmpdir: str = "",
     checkout_roots: Sequence[str] = (),
+    normalized: NormalizedArgs | None = None,
 ) -> None:
     """Run every guard a normalized git invocation must pass, in order.
 
@@ -808,6 +826,16 @@ def _validate_git_invocation(
     precedes the allowlist so a rejected verb names its dedicated tool instead
     of producing a generic "invalid subcommand", and path confinement runs last
     because it needs the cwd git will actually run in.
+
+    The invocation is parsed once, after the guards that refuse a raw token on
+    its spelling and before the guards that read a value, so every value is
+    checked in the option git will actually resolve it to and no guard has to
+    re-scan raw tokens for a value (the raw scans before it stay as a second
+    layer).
+
+    Args:
+        normalized: A parse already made by the caller. When omitted, the
+            invocation is parsed here.
 
     Raises:
         ToolRefusedError: on every refusal — the verb redirect, the read-only
@@ -852,9 +880,13 @@ def _validate_git_invocation(
     _reject_content_filter_exec(global_opts)
     _reject_content_filter_exec(args)
     _reject_file_writing_flags(command, args)
+    # Parse once, then check what the parse resolved: an option's value class is
+    # only knowable after the verb's own table has resolved the spelling.
+    parsed = normalized if normalized is not None else normalize_git_args(command, args)
+    _validate_option_values(command, parsed, cwd, tmpdir=tmpdir, checkout_roots=checkout_roots)
     _reject_credential_path_operands(args, cwd=cwd, tmpdir=tmpdir, checkout_roots=checkout_roots)
     if command == "ls-remote":
-        _validate_ls_remote_operand(args, cwd, tmpdir=tmpdir, checkout_roots=checkout_roots)
+        _validate_ls_remote_operand(parsed, cwd, tmpdir=tmpdir, checkout_roots=checkout_roots)
     _validate_positional_path_confinement(args, cwd)
     # Bind -C / --git-dir / --work-tree to a registered checkout, with relative
     # values resolved against the cwd git will run in (#257 / D7).
