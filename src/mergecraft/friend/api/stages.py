@@ -38,6 +38,12 @@ class ParseRequest(BaseModel):
     text: str
 
 
+#: A decoded document may hold at most this many nodes once aliases are expanded.
+#: The limit keeps an anchored document from turning a small text into a huge
+#: answer: ``safe_load_unique`` shares anchored nodes, so the node count is what
+#: decides the size of every later serialisation.
+MAX_EXPANDED_NODES = 100_000
+
 #: Collections may nest this deep in YAML typed into a text area. Settings
 #: values are a few levels deep; the bound keeps the recursive loader and the
 #: JSON encoder far from the interpreter's recursion limit.
@@ -82,6 +88,37 @@ def nests_too_deep(text: str) -> bool:
     return False
 
 
+def _expanded_nodes(value: Any, limit: int = MAX_EXPANDED_NODES) -> int | None:
+    """Return the node count of *value* with aliases expanded, or ``None`` on a cycle."""
+    memo: dict[int, int] = {}
+    visiting: set[int] = set()
+
+    def count(node: Any) -> int:
+        if not isinstance(node, (dict, list)):
+            return 1
+        identity = id(node)
+        if identity in visiting:
+            return -1
+        if identity in memo:
+            return memo[identity]
+        visiting.add(identity)
+        total = 1
+        children = node.values() if isinstance(node, dict) else node
+        for child in children:
+            child_total = count(child)
+            if child_total < 0:
+                return -1
+            total += child_total
+            if total > limit:
+                break
+        visiting.discard(identity)
+        memo[identity] = total
+        return total
+
+    total = count(value)
+    return None if total < 0 else total
+
+
 def _error(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
 
@@ -123,6 +160,11 @@ def parse_yaml(body: ParseRequest) -> Any:
         return _error(422, "yaml-parse", "a mapping repeats a key")
     except (yaml.YAMLError, RecursionError):
         return _error(422, "yaml-parse", "the document is not valid YAML")
+    expanded = _expanded_nodes(value)
+    if expanded is None:
+        return _error(422, "yaml-parse", "the value is not a JSON document")
+    if expanded > MAX_EXPANDED_NODES:
+        return _error(422, "yaml-parse", "the value is too large")
     try:
         encoded = json.dumps(value, allow_nan=False)
     except (TypeError, ValueError, RecursionError):
@@ -132,4 +174,11 @@ def parse_yaml(body: ParseRequest) -> Any:
     return {"value": value}
 
 
-__all__ = ["get_stage_schema", "nests_too_deep", "parse_yaml", "render_yaml", "router"]
+__all__ = [
+    "MAX_EXPANDED_NODES",
+    "get_stage_schema",
+    "nests_too_deep",
+    "parse_yaml",
+    "render_yaml",
+    "router",
+]

@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mergecraft.friend import operations
 from mergecraft.friend.layout import TOP_STAGES, layout
 from mergecraft.friend.operations import BadOperation as LaptopBadOperation
 from mergecraft.friend.stages import STAGES
+
+if TYPE_CHECKING:
+    from mergecraft.friend.hosted.models import Effective, MyCiSettings, MyCiSlot, Origins
 
 #: my-ci's own key in the base file; mergeCraft refuses it, so it is set aside.
 SKIP_KEY = "skipWhenOnly"
@@ -22,6 +25,15 @@ SKIP_KEY = "skipWhenOnly"
 MAX_SKIP_PATHS = 64
 #: The longest glob my-ci stores.
 MAX_SKIP_PATH_CHARS = 200
+
+#: The three owners an item can have in the effective config.
+OWNER_BASE = "base"
+OWNER_MY_CI = "my-ci"
+OWNER_FIXED = "fixed"
+
+#: The answer buckets ``route`` fills, in the spec's spelling.
+BUCKET_BASE = "base"
+BUCKET_MY_CI = "myCi"
 
 #: The words spec V3 gives each failure threshold.
 THRESHOLD_WORDS: dict[str, str] = {
@@ -207,7 +219,7 @@ def _unset_path(document: dict[str, Any], path: str) -> None:
             break
 
 
-def my_ci_summary(settings: Any) -> str:
+def my_ci_summary(settings: MyCiSettings) -> str:
     """Return the one-line summary of the ``my-ci`` stage."""
     if not settings.review:
         return "review off"
@@ -220,11 +232,11 @@ def pipeline_agent_names(chains: Sequence[Any]) -> list[str]:
     return ["reviewer" if index == 0 else f"reviewer-{index + 1}" for index in range(len(chains))]
 
 
-def check_effective(effective: dict[str, Any], pipeline: Sequence[Any]) -> None:
+def check_effective(effective: Effective, pipeline: Sequence[Sequence[MyCiSlot]]) -> None:
     """Raise :class:`BadEffective` when the origins do not describe the config."""
-    raw_agents = effective["config"].get("agents")
+    raw_agents = effective.config.get("agents")
     config_agents = raw_agents if isinstance(raw_agents, Mapping) else {}
-    origins_agents = effective["origins"]["agents"]
+    origins_agents = effective.origins.agents
     if {str(name) for name in config_agents} != {str(name) for name in origins_agents}:
         msg = "origins.agents and config.agents must name the same agents"
         raise BadEffective(msg)
@@ -244,13 +256,14 @@ def check_effective(effective: dict[str, Any], pipeline: Sequence[Any]) -> None:
 
 def label_view(
     payload: dict[str, Any],
-    effective: dict[str, Any],
-    pipeline: Sequence[Any],
-    settings: Any,
+    effective: Effective,
+    pipeline: Sequence[Sequence[MyCiSlot]],
+    settings: MyCiSettings,
+    base_issues: Sequence[Mapping[str, Any]],
 ) -> dict[str, Any]:
     """Return *payload* with origins, locks, key status, issues and the my-ci stage."""
-    origins_agents = effective["origins"]["agents"]
-    secret_names = set(effective["secretNames"])
+    origins_agents = effective.origins.agents
+    secret_names = set(effective.secretNames)
     names = pipeline_agent_names(pipeline)
     for agent in payload["agents"]:
         name = str(agent["name"])
@@ -278,8 +291,8 @@ def label_view(
         },
     )
     payload["layout"] = layout(payload, top_stages=("my-ci", *TOP_STAGES))
-    issues = [dict(item) for item in effective.get("baseIssues", [])]
-    issues.extend(_blocker_issues(effective.get("blockers", [])))
+    issues = [dict(item) for item in base_issues]
+    issues.extend(_blocker_issues([blocker.model_dump() for blocker in effective.blockers]))
     payload["issues"] = issues
     return payload
 
@@ -312,61 +325,59 @@ def key_origin(keys: Mapping[str, str], path: str) -> str:
     """Return the origin of *path* by its longest dotted prefix in *keys*."""
     matches = [key for key in keys if path == key or path.startswith(f"{key}.")]
     if not matches:
-        return "base"
+        return OWNER_BASE
     longest = max(matches, key=len)
     return keys[longest]
 
 
 def route_operations(
-    operations_list: Sequence[Mapping[str, Any]], origins: Mapping[str, Any]
+    operations_list: Sequence[Mapping[str, Any]], origins: Origins
 ) -> dict[str, list[Any]]:
     """Split *operations_list* by owner; the answer is the spec §6.2 table."""
-    agents = origins["agents"]
-    keys = origins["keys"]
+    agents = origins.agents
+    keys = origins.keys
     base: list[Any] = []
     my_ci: list[Any] = []
     refused: list[dict[str, Any]] = []
     for operation in operations_list:
         kind = operation.get("kind") if isinstance(operation, Mapping) else None
+        if not isinstance(kind, str):
+            refused.append({"operation": operation, "reason": "unknown operation None"})
+            continue
         if kind in MY_CI_OPERATION_KINDS:
-            owner = _my_ci_operation_owner(operation, str(kind), agents)
+            owner = _my_ci_operation_owner(operation, kind, agents)
         elif kind in BASE_OPERATION_KINDS:
-            owner = _base_operation_owner(operation, str(kind), agents, keys)
+            owner = _base_operation_owner(operation, kind, agents, keys)
         else:
             refused.append({"operation": operation, "reason": f"unknown operation {kind!r}"})
             continue
-        if owner == "fixed":
+        if owner == OWNER_FIXED:
             refused.append(
-                {
-                    "operation": operation,
-                    "reason": f"{kind} edits an item fixed by my-ci",
-                }
+                {"operation": operation, "reason": f"{kind} edits an item fixed by my-ci"}
             )
-        elif owner == "my-ci":
-            refused.append(
-                {
-                    "operation": operation,
-                    "reason": f"{kind} edits an item my-ci owns",
-                }
-            )
-        elif owner == "myCi":
+        elif owner == OWNER_MY_CI:
+            refused.append({"operation": operation, "reason": f"{kind} edits an item my-ci owns"})
+        elif owner == BUCKET_MY_CI:
             my_ci.append(operation)
         else:
             base.append(operation)
-    return {"base": base, "myCi": my_ci, "refused": refused}
+    return {BUCKET_BASE: base, BUCKET_MY_CI: my_ci, "refused": refused}
 
 
 def _my_ci_operation_owner(
     operation: Mapping[str, Any], kind: str, agents: Mapping[str, str]
 ) -> str:
+    """Return the bucket a my-ci operation belongs to, or the owner that refuses it."""
     if kind.startswith("slot."):
         reviewer = str(operation.get("reviewer", ""))
-        return "fixed" if agents.get(reviewer) == "fixed" else "myCi"
+        return OWNER_FIXED if agents.get(reviewer) == OWNER_FIXED else BUCKET_MY_CI
     if kind == "agent.convert":
         name = str(operation.get("name", ""))
-        origin = agents.get(name, "base")
-        return origin if origin in {"fixed", "my-ci"} else "myCi"
-    return "myCi"
+        origin = agents.get(name, OWNER_BASE)
+        if origin in {OWNER_FIXED, OWNER_MY_CI}:
+            return origin
+        return BUCKET_MY_CI
+    return BUCKET_MY_CI
 
 
 def _base_operation_owner(
@@ -375,19 +386,25 @@ def _base_operation_owner(
     agents: Mapping[str, str],
     keys: Mapping[str, str],
 ) -> str:
+    """Return the owner of the item a base operation edits."""
     if kind == "stage.set":
         return key_origin(keys, str(operation.get("path", "")))
     if kind == "skipPaths.set":
-        return keys.get("review.skipWhenOnly", "base")
-    return agents.get(str(operation.get("name", "")), "base")
+        return keys.get("review.skipWhenOnly", OWNER_BASE)
+    return agents.get(str(operation.get("name", "")), OWNER_BASE)
 
 
 __all__ = [
     "BASE_OPERATION_KINDS",
+    "BUCKET_BASE",
+    "BUCKET_MY_CI",
     "LAPTOP_OPERATION_KINDS",
     "MAX_SKIP_PATHS",
     "MAX_SKIP_PATH_CHARS",
     "MY_CI_OPERATION_KINDS",
+    "OWNER_BASE",
+    "OWNER_FIXED",
+    "OWNER_MY_CI",
     "SKIP_KEY",
     "THRESHOLD_WORDS",
     "BadEffective",

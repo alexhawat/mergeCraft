@@ -9,6 +9,7 @@ requests. Handlers run in a worker thread under :data:`COMPUTE_DEADLINE_SECONDS`
 from __future__ import annotations
 
 import difflib
+import json
 import tempfile
 from collections.abc import Mapping
 from contextlib import contextmanager
@@ -17,14 +18,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 import anyio
-import yaml
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 import mergecraft
 from mergecraft.config.io import save_config_dict
-from mergecraft.config.yaml_unique import DuplicateKeyError, safe_load_unique
 from mergecraft.friend.api.stages import ParseRequest, RenderRequest, parse_yaml, render_yaml
 from mergecraft.friend.document import check as document_check
 from mergecraft.friend.document import view as document_view
@@ -49,7 +48,7 @@ from mergecraft.friend.hosted.models import (
     ViewRequest,
 )
 from mergecraft.friend.operations import OperationRefused
-from mergecraft.friend.stages import get_stage, stage_schema
+from mergecraft.friend.stages import get_stage, inline_schema, stage_schema
 from mergecraft.friend.workspaces import Workspace
 
 if TYPE_CHECKING:
@@ -115,9 +114,7 @@ async def view(body: ViewRequest) -> Any:
 @router.post("/route")
 async def route(body: RouteRequest) -> Any:
     """Split operations by the owner of the thing each one edits."""
-    return await _in_worker(
-        partial(route_operations, body.operations, body.origins.model_dump(mode="json"))
-    )
+    return await _in_worker(partial(route_operations, body.operations, body.origins))
 
 
 @router.post("/stages/schema")
@@ -183,7 +180,8 @@ def _check(config_text: str | None) -> Any:
     if skip_error is not None:
         issues.append(_skip_paths_issue(skip_error))
     with hosted_workspace(config_text) as workspace:
-        issues.extend(document_check(workspace, cleaned))
+        checked = document_check(workspace, cleaned)
+    issues.extend(_without_skip_only_warning(checked, document=document, current=document))
     return {"issues": issues, "document": document}
 
 
@@ -215,7 +213,11 @@ def _edit(config_text: str | None, operations_list: Sequence[Mapping[str, Any]])
             # document's own label, so the answer carries no path of this process.
             message = _without_temporary_paths(str(writer_errors[0]["message"]))
             raise ComputeError(409, "writer-refused", message)
-        warnings = [item for item in checked if item["code"] == "comments-removed"]
+        warnings = _without_skip_only_warning(
+            [item for item in checked if item["code"] == "comments-removed"],
+            document=document,
+            current=current,
+        )
         issues.extend(item for item in checked if item["code"] not in _EDIT_ONLY_CODES)
         save_config_dict(workspace.config_path, dict(current))
         after = workspace.config_path.read_text(encoding="utf-8")
@@ -233,16 +235,15 @@ _EDIT_ONLY_CODES = frozenset({"writer", "comments-removed"})
 
 
 def _view(body: ViewRequest) -> Any:
-    effective = body.effective.model_dump(mode="json")
     pipeline = body.pipeline.root
     try:
-        check_effective(effective, pipeline)
+        check_effective(body.effective, pipeline)
     except BadEffective as exc:
         raise ComputeError(400, "bad-effective", str(exc)) from None
-    effective["baseIssues"] = [item.model_dump(mode="json") for item in body.baseIssues]
     with hosted_workspace(None) as workspace:
-        payload = document_view(workspace, effective["config"])
-    return label_view(payload, effective, pipeline, body.settings)
+        payload = document_view(workspace, body.effective.config)
+    base_issues = [item.model_dump(mode="json") for item in body.baseIssues]
+    return label_view(payload, body.effective, pipeline, body.settings, base_issues)
 
 
 def _stage_schema(stage_id: str) -> Any:
@@ -254,26 +255,15 @@ def _stage_schema(stage_id: str) -> Any:
     return stage_schema(stage_id)
 
 
+_MY_CI_SCHEMA: dict[str, Any] | None = None
+
+
 def _my_ci_schema() -> dict[str, Any]:
-    schema = MyCiSettings.model_json_schema()
-    definitions = schema.pop("$defs", None)
-    if definitions:
-        schema = _inline_refs(schema, definitions)
-    return schema
-
-
-def _inline_refs(node: Any, definitions: Mapping[str, Any]) -> Any:
-    if isinstance(node, Mapping):
-        reference = node.get("$ref")
-        if isinstance(reference, str):
-            name = reference.rsplit("/", 1)[-1]
-            resolved = _inline_refs(definitions[name], definitions)
-            extra = {key: value for key, value in node.items() if key != "$ref"}
-            return {**resolved, **_inline_refs(extra, definitions)} if extra else resolved
-        return {key: _inline_refs(value, definitions) for key, value in node.items()}
-    if isinstance(node, list):
-        return [_inline_refs(item, definitions) for item in node]
-    return node
+    """Return the ``my-ci`` stage schema, inlined the way every stage schema is."""
+    global _MY_CI_SCHEMA
+    if _MY_CI_SCHEMA is None:
+        _MY_CI_SCHEMA = inline_schema(MyCiSettings.model_json_schema())
+    return _MY_CI_SCHEMA
 
 
 def _stage_render(value: Any, stage: str | None) -> Any:
@@ -301,22 +291,60 @@ def _validate_my_ci(value: Any) -> MyCiSettings:
 
 
 def _parse_document(text: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """Return the mapping *text* holds, or the one issue that says why it cannot."""
-    from mergecraft.friend.api.stages import nests_too_deep
+    """Return the mapping *text* holds, or the one issue that says why it cannot.
 
-    if nests_too_deep(text):
-        return {}, _document_issue("the document nests too deeply")
-    try:
-        loaded = safe_load_unique(text)
-    except DuplicateKeyError:
-        return {}, _document_issue("a mapping repeats a key")
-    except (yaml.YAMLError, RecursionError):
-        return {}, _document_issue("the document is not valid YAML")
+    The laptop route's ``parse_yaml`` owns every rule: the nesting bound, the
+    unique-key loader, the JSON-encodable check and the expanded-size bound.
+    """
+    result = parse_yaml(ParseRequest(text=text))
+    if isinstance(result, JSONResponse):
+        return {}, _document_issue(_error_message(result))
+    loaded = result["value"]
     if loaded is None:
         return {}, None
     if not isinstance(loaded, dict):
         return {}, _document_issue("the configuration must be a mapping")
     return loaded, None
+
+
+def _error_message(response: JSONResponse) -> str:
+    """Return only the message of a ``{"error": ...}`` response."""
+    try:
+        payload = json.loads(bytes(response.body))
+    except (TypeError, ValueError):
+        return "the configuration could not be read"
+    error = payload.get("error") if isinstance(payload, Mapping) else None
+    message = error.get("message") if isinstance(error, Mapping) else None
+    return str(message) if message else "the configuration could not be read"
+
+
+def _without_skip_only_warning(
+    issues: list[dict[str, Any]],
+    *,
+    document: Mapping[str, Any],
+    current: Mapping[str, Any],
+) -> list[dict[str, Any]]:
+    """Drop the ``review`` comment warning the split key alone would cause.
+
+    my-ci's ``review.skipWhenOnly`` is set aside for the settings check and is
+    written back unchanged, so when the ``review`` block itself did not change
+    the writer keeps its comments. Reporting ``comments-removed`` for ``review``
+    then would tell the person a pull request removes a comment it does not.
+    """
+    if not _has_skip_key(document) or not _has_skip_key(current):
+        return issues
+    if document.get("review") != current.get("review"):
+        return issues
+    return [
+        item
+        for item in issues
+        if not (item["code"] == "comments-removed" and item["path"] == "review")
+    ]
+
+
+def _has_skip_key(document: Mapping[str, Any]) -> bool:
+    review = document.get("review")
+    return isinstance(review, Mapping) and "skipWhenOnly" in review
 
 
 def _document_issue(message: str) -> dict[str, Any]:

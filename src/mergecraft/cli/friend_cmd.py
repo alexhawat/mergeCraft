@@ -234,32 +234,27 @@ def _run_hosted(
 
     token = secrets.token_urlsafe(32)
     _write_token(token_file, token)
-    previous_umask = os.umask(0o117)
+    _bind_placeholder(socket_path)
+    settings = HostedSettings(
+        token=token,
+        frame_ancestor=origin,
+        socket_path=socket_path,
+        token_path=token_file,
+    )
+    config = uvicorn.Config(
+        create_hosted_app(settings),
+        uds=str(socket_path),
+        log_level="warning",
+        access_log=False,
+    )
+    previous_handlers = {
+        signum: signal.signal(signum, _stop_on_signal) for signum in (signal.SIGTERM, signal.SIGINT)
+    }
     try:
-        _bind_placeholder(socket_path)
-        settings = HostedSettings(
-            token=token,
-            frame_ancestor=origin,
-            socket_path=socket_path,
-            token_path=token_file,
-        )
-        config = uvicorn.Config(
-            create_hosted_app(settings),
-            uds=str(socket_path),
-            log_level="warning",
-            access_log=False,
-        )
-        previous_handlers = {
-            signum: signal.signal(signum, _stop_on_signal)
-            for signum in (signal.SIGTERM, signal.SIGINT)
-        }
-        try:
-            uvicorn.Server(config).run()
-        finally:
-            for signum, handler in previous_handlers.items():
-                signal.signal(signum, handler)
+        uvicorn.Server(config).run()
     finally:
-        os.umask(previous_umask)
+        for signum, handler in previous_handlers.items():
+            signal.signal(signum, handler)
 
 
 def _stop_on_signal(_signum: int, _frame: Any) -> None:
@@ -293,12 +288,22 @@ def _write_token(path: Path, token: str) -> None:
 
 
 def _bind_placeholder(socket_path: Path) -> None:
-    """Bind a ``0660`` socket at *socket_path* so uvicorn keeps that mode."""
-    placeholder = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    """Bind a ``0660`` socket at *socket_path* so uvicorn keeps that mode.
+
+    The umask applies only while the placeholder is bound. Holding it for the
+    whole process would strip the owner's execute bit from every directory a
+    compute request creates in its temporary workspace (``0o117`` removes
+    ``0o100``), and nothing could be written there.
+    """
+    previous = os.umask(0o117)
     try:
-        placeholder.bind(str(socket_path))
+        placeholder = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            placeholder.bind(str(socket_path))
+        finally:
+            placeholder.close()
     finally:
-        placeholder.close()
+        os.umask(previous)
     os.chmod(socket_path, 0o660)
 
 

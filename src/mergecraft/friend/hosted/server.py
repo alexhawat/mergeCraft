@@ -13,7 +13,7 @@ import json
 import re
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, cast
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -95,13 +95,9 @@ def create_hosted_app(settings: HostedSettings) -> FastAPI:
 
 async def validation_error(_request: Request, exc: Exception) -> JSONResponse:
     """Answer a bad body with its first error's location and message, never a value."""
-    error_rows: list[dict[str, Any]] = list(getattr(exc, "errors", list)())
-    if error_rows:
-        first = error_rows[0]
-        location = ".".join(str(part) for part in first.get("loc", ()))
-        message = f"{location}: {first.get('msg', 'invalid request')}"
-    else:
-        message = "invalid request"
+    first = cast("RequestValidationError", exc).errors()[0]  # reason: this error only
+    location = ".".join(str(part) for part in first.get("loc", ()))
+    message = f"{location}: {first.get('msg', 'invalid request')}"
     return JSONResponse({"error": {"code": "bad-request", "message": message}}, status_code=422)
 
 

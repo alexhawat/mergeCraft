@@ -74,16 +74,8 @@ class MyCiPipeline(RootModel[list[list[MyCiSlot]]]):
         return value
 
 
-class AgentOrigin(RootModel[str]):
-    """Where one agent of the effective config comes from."""
-
-    @field_validator("root")
-    @classmethod
-    def _one_origin(cls, value: str) -> str:
-        if value not in {"base", "my-ci", "fixed"}:
-            msg = f"unknown origin {value!r}"
-            raise ValueError(msg)
-        return value
+#: Where an item of the effective config comes from.
+AgentOrigin = Literal["base", "my-ci", "fixed"]
 
 
 class Origins(BaseModel):
