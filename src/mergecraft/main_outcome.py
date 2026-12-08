@@ -216,6 +216,14 @@ def _classify_outcome(
             logger.warning("» agent idle watchdog stalled the attempt: {}", result.error)
             return RunOutcome.infra_error, result.error
         return RunOutcome.failed, result.error
+    unusable_winner = (result.metadata or {}).get("unusable_winner")
+    if isinstance(unusable_winner, str) and unusable_winner and not _is_review_mode(mode):
+        # The chain tail returned an attempt that succeeded at the driver level
+        # but never produced a usable review — a model that selected no mode, for
+        # one. A successful exit is not a review; the run is inconclusive.
+        reason = f"the model chain ended without a usable review ({unusable_winner})"
+        logger.warning("» {}", reason)
+        return RunOutcome.inconclusive, reason
     if setup_reason and setup_policy == "fail":
         # D10 ``fail`` — operator has declared the failure is unrecoverable.
         logger.warning(

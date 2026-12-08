@@ -908,6 +908,13 @@ async def run_with_model_chain(
                         slug,
                         skip_reason.value,
                     )
+                    # Nothing follows this entry, so this attempt is the answer
+                    # even though it is not a usable review. Name why on the
+                    # result: a successful driver exit must not read as a pass
+                    # when the model never selected a mode to review in.
+                    meta = dict(result.metadata or {})
+                    meta["unusable_winner"] = skip_reason.value
+                    result.metadata = meta
 
             # The ``agent.attempt`` span has now closed and emitted. Emit
             # "would-have-advanced" synthetic spans for any chain entries
