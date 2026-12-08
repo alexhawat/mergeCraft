@@ -70,6 +70,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Each model-fallback attempt starts without the previous attempt's findings, withdrawals or
+  verification results, so a review that falls back to another model publishes only the winning
+  attempt's findings.
+
+- Codex starts its credential broker with the key the provider registry resolved, and no longer
+  falls back to an ambient `OPENAI_API_KEY` when the registry supplied one.
+
+- A provider result that reports an error fails the attempt on Claude, Gemini and OpenCode
+  whatever the exit code, and a rate-limit message is retried or falls back to the next model.
+
 - Documentation now tells the truth about the product's state: the landing page states the alpha
   status, the unmeasured review quality, the fork-secret posture and the CLI-only features before
   the quickstart; consumer docs name the `mergecraft-approval` check as the gate and the
