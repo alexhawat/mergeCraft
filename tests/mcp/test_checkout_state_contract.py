@@ -113,12 +113,11 @@ RETAINED_TOOL_FIELDS = {
     ("state_type", "reset", "retained"),
     [
         (RepoToolState, set(RESET_REPO_FIELDS), RETAINED_REPO_FIELDS),
-        pytest.param(
+        (
             ToolState,
             set(RESET_TOOL_FIELDS)
             | {"review_phase", "checkout_scope_invalidated", "review_scope_tool_call_start"},
             RETAINED_TOOL_FIELDS,
-            marks=pytest.mark.xfail(reason="green after W5", strict=True),
         ),
     ],
 )

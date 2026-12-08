@@ -86,7 +86,6 @@ SKIP_KINDS = [
 ]
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 @pytest.mark.parametrize(("label", "recognizer", "tier"), SKIP_KINDS)
 @pytest.mark.asyncio
 async def test_a_skip_gate_publishes_on_the_event_head(
@@ -112,7 +111,6 @@ async def test_a_skip_gate_publishes_on_the_event_head(
     assert packet.reviewed_head_sha == EVENT_HEAD
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 @pytest.mark.asyncio
 async def test_skip_without_event_head_posts_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
