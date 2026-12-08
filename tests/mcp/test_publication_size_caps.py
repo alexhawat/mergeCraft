@@ -137,6 +137,10 @@ async def test_check_summary_is_capped_with_a_truncation_line(tmp_path: Path) ->
     truncated = [summary for summary in summaries if _last_line(summary).startswith("… truncated:")]
     assert truncated, "the over-cap summary must end with a truncation line"
     assert "the full list is in the evidence packet" in _last_line(truncated[0])
+    # A capped summary still carries some of what it was summarising; dropping
+    # every line leaves only the marker and loses the check's own content.
+    kept_lines = truncated[0].splitlines()[:-1]
+    assert kept_lines, "the truncated summary kept no content line"
 
 
 @pytest.mark.asyncio
