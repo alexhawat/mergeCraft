@@ -146,3 +146,15 @@ def test_an_omitted_excluded_reason_is_treated_as_included(tmp_path: Path) -> No
     assert (report.clean, report.defective, report.excluded) == (5, 4, 0)
     sheet = blank_sheet(campaign.case_list_path, "rater-a")
     assert "rater-a" in sheet
+
+
+def test_a_manifest_case_cannot_be_excluded(tmp_path: Path) -> None:
+    from pydantic import ValidationError
+
+    from mergecraft.evals.campaign import BenchmarkCampaignManifest
+
+    campaign = build(tmp_path)
+    manifest = json.loads(campaign.manifest_path.read_text(encoding="utf-8"))
+    manifest["cases"][0]["provenance"]["excluded_reason"] = "copyleft licence found on review"
+    with pytest.raises(ValidationError, match="excluded case"):
+        BenchmarkCampaignManifest.model_validate(manifest)
