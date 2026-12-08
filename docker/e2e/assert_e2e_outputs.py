@@ -11,6 +11,15 @@ import sys
 from pathlib import Path
 from typing import Any
 
+# D3: mode -> (result.outcome, allowed mergecraft-approval conclusions). The values
+# were confirmed by W0.4 on the stacked base; no entry allows a successful approval.
+PROVIDER_MODE_EXPECTATIONS: dict[str, tuple[str, frozenset[str]]] = {
+    "no-submission": ("inconclusive", frozenset({"neutral"})),
+    "request-changes": ("passed", frozenset({"failure"})),
+    "crash": ("failed", frozenset({"neutral"})),
+    "malformed": ("inconclusive", frozenset({"neutral"})),
+}
+
 
 def _parse_github_output(path: Path) -> dict[str, str]:
     """Parse a ``$GITHUB_OUTPUT`` file including UUID-heredoc multiline values."""
@@ -115,6 +124,58 @@ def validate_outputs(
             raise ValueError("a formal review was published on another revision")
 
 
+def validate_failure_mode(
+    outputs: dict[str, str],
+    runs: list[dict[str, Any]],
+    publications: list[dict[str, Any]],
+    *,
+    mode: str,
+    expected_sha: str,
+) -> None:
+    """Reject a failing-provider run that still approves, misreports or reviews elsewhere."""
+    try:
+        expected_outcome, allowed_conclusions = PROVIDER_MODE_EXPECTATIONS[mode]
+    except KeyError:
+        raise ValueError(f"unknown provider mode: {mode}") from None
+    try:
+        result = json.loads(outputs.get("result", ""))
+    except json.JSONDecodeError as exc:
+        raise ValueError("result must be structured JSON with the expected outcome") from exc
+    if not isinstance(result, dict) or result.get("outcome") != expected_outcome:
+        raise ValueError(f"{mode} must report outcome {expected_outcome}")
+    if expected_outcome != "passed":
+        error = result.get("error")
+        if not isinstance(error, dict) or error.get("code") != f"mergecraft.{expected_outcome}":
+            raise ValueError("failed result must identify its mergecraft error code")
+    approvals = [
+        (run.get("body") or {})
+        for run in runs
+        if (run.get("body") or {}).get("name") == "mergecraft-approval"
+        and (run.get("body") or {}).get("status") == "completed"
+    ]
+    if not any(body.get("head_sha") == expected_sha for body in approvals):
+        raise ValueError("completed mergecraft-approval check missing on the reviewed head")
+    for body in approvals:
+        conclusion = body.get("conclusion")
+        if conclusion == "success" or conclusion not in allowed_conclusions:
+            raise ValueError(
+                "mergecraft-approval conclusion must be one of "
+                f"{sorted(allowed_conclusions)}, never success"
+            )
+    reviews = [
+        row.get("body") or {}
+        for row in publications
+        if row.get("method") == "POST" and row.get("path", "").endswith("/reviews")
+    ]
+    if any(review.get("event") == "APPROVE" for review in reviews):
+        raise ValueError("a failing provider mode must not publish an APPROVE review")
+    if any(
+        review.get("commit_id") is not None and review.get("commit_id") != expected_sha
+        for review in reviews
+    ):
+        raise ValueError("a formal review was published on another revision")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--github-output", type=Path, required=True)
@@ -122,12 +183,26 @@ def main() -> int:
     parser.add_argument("--expect-outcome", default="passed")
     parser.add_argument("--expected-head-sha", required=True)
     parser.add_argument("--require-check-runs", action="store_true")
+    parser.add_argument("--provider-mode", default=None)
     args = parser.parse_args()
     try:
+        outputs = _parse_github_output(args.github_output)
+        runs = _load_check_runs(args.check_runs_dir)
+        publications = _load_check_runs(args.check_runs_dir / "requests")
+        if args.provider_mode is not None:
+            validate_failure_mode(
+                outputs,
+                runs,
+                publications,
+                mode=args.provider_mode,
+                expected_sha=args.expected_head_sha,
+            )
+            print(f"OK: {args.provider_mode} failing provider with verified publication semantics")
+            return 0
         validate_outputs(
-            _parse_github_output(args.github_output),
-            _load_check_runs(args.check_runs_dir),
-            _load_check_runs(args.check_runs_dir / "requests"),
+            outputs,
+            runs,
+            publications,
             expected_outcome=args.expect_outcome,
             expected_sha=args.expected_head_sha,
             require_checks=args.require_check_runs,

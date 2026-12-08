@@ -20,6 +20,7 @@ REQUIRED_TOOLS = {
     "submit_review_verdict",
     "set_output",
 }
+PROVIDER_MODES = ("approve", "no-submission", "request-changes", "crash", "malformed")
 OUTPUT_SCHEMA = {
     "type": "object",
     "properties": {
@@ -31,6 +32,17 @@ OUTPUT_SCHEMA = {
     "required": ["outcome", "head_sha", "terminal_id", "read_path"],
     "additionalProperties": False,
 }
+
+
+def _mode() -> str:
+    """Read the provider mode from the sibling ``mode`` file (D1); default approve."""
+    path = Path(__file__).with_name("mode")
+    if not path.is_file():
+        return "approve"
+    mode = path.read_text(encoding="utf-8").strip()
+    if mode not in PROVIDER_MODES:
+        raise RuntimeError(f"unknown E2E provider mode: {mode!r}")
+    return mode
 
 
 # Claude Code expands ``${VAR}`` and ``${VAR:-default}`` in an MCP server's
@@ -52,7 +64,10 @@ def expand_env(value: str) -> str:
     return _ENV_REF.sub(_sub, value)
 
 
-def review(config_path: Path) -> dict[str, Any]:
+def review(config_path: Path, mode: str = "approve") -> dict[str, Any]:
+    """Run one provider behaviour: approve, no-submission, request-changes, crash, malformed."""
+    if mode not in PROVIDER_MODES:
+        raise RuntimeError(f"unknown E2E provider mode: {mode!r}")
     config = json.loads(config_path.read_text())
     entries = config["mcpServers"].values()
     entry = next(row for row in entries if row.get("url", "").endswith("/mcp/reviewer"))
@@ -106,13 +121,30 @@ def review(config_path: Path) -> dict[str, Any]:
     available = {tool["name"] for tool in rpc("tools/list", {})["tools"]}
     if not available >= REQUIRED_TOOLS:
         raise RuntimeError(f"review protocol tools missing: {sorted(REQUIRED_TOOLS - available)}")
+    if mode == "no-submission":
+        checkout = call("checkout_pr", {"pull_number": 42})
+        if checkout.get("scope") == "api-only" or checkout.get("degraded"):
+            raise RuntimeError("fixture checkout must provide the full local diff")
+        call("git", {"command": "show", "args": ["HEAD:README.md"]})
+        return {"outcome": "passed", "head_sha": checkout["headSha"]}
     call("select_mode", {"mode": "Review", "issue_number": 42})
+    if mode == "crash":
+        call("checkout_pr", {"pull_number": 42})
+        sys.stdout.write('{"type":"assistant","message":{"content":[')
+        sys.stdout.flush()
+        os._exit(1)
     checkout = call("checkout_pr", {"pull_number": 42})
     if checkout.get("scope") == "api-only" or checkout.get("degraded"):
         raise RuntimeError("fixture checkout must provide the full local diff")
     read = call("git", {"command": "show", "args": ["HEAD:README.md"]})
     if "Fixture update validated through MCP." not in read["output"]:
         raise RuntimeError("MCP file read did not return the fixture head")
+    if mode == "malformed":
+        print("not json one", flush=True)
+        print("not json two", flush=True)
+        print("not json three", flush=True)
+        print(json.dumps([1, 2]), flush=True)
+        return {"outcome": "passed", "head_sha": checkout["headSha"]}
     analyzed = call(
         "run_analyzers", {"changed_files": ["README.md"], "diff_path": checkout["diffPath"]}
     )
@@ -120,6 +152,32 @@ def review(config_path: Path) -> dict[str, Any]:
         row["id"] == "self-silencing" and row["status"] == "passed" for row in analyzed["analyzers"]
     ):
         raise RuntimeError("native analyzer did not execute successfully")
+    if mode == "request-changes":
+        terminal = call(
+            "submit_review_verdict",
+            {
+                "verdict": "request_changes",
+                "summary": "The fixture README change needs a correction.",
+                "findings": [
+                    {
+                        "path": "README.md",
+                        "line": 3,
+                        "severity": "Major",
+                        "body": "The added sentence needs a review correction.",
+                    }
+                ],
+            },
+        )
+        if terminal.get("recorded") is not True or terminal.get("verdict") != "request_changes":
+            raise RuntimeError("terminal request-changes verdict was not accepted")
+        output = {
+            "outcome": "passed",
+            "head_sha": checkout["headSha"],
+            "terminal_id": terminal["id"],
+            "read_path": "README.md",
+        }
+        call("set_output", output)
+        return output
     terminal = call(
         "submit_review_verdict",
         {
@@ -145,7 +203,7 @@ def main() -> None:
         print("claude-e2e 1.0")
         return
     config = Path(sys.argv[sys.argv.index("--mcp-config") + 1])
-    output = review(config)
+    output = review(config, _mode())
     print(
         json.dumps(
             {
