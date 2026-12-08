@@ -14,8 +14,6 @@ import re
 from pathlib import Path
 from types import ModuleType
 
-import pytest
-
 from tests.ci.workflow_support import REPO_ROOT
 
 ARCHITECTURE = REPO_ROOT / "docs" / "architecture.md"
@@ -169,7 +167,6 @@ def _in_closure(cited: str, closure: set[str]) -> bool:
     return module in closure
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_every_stage_row_has_a_runs_in_label() -> None:
     """The stage table carries a 'Runs in' column with one of the three labels."""
     assert "Runs in" in _header(), "the stage table has no 'Runs in' column"
@@ -177,7 +174,6 @@ def test_every_stage_row_has_a_runs_in_label() -> None:
     assert not bad, f"rows without a valid 'Runs in' label: {bad}"
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_action_rows_are_reachable() -> None:
     """Every module a stage says the Action runs is in the Action's import closure."""
     assert "Runs in" in _header(), "the stage table has no 'Runs in' column"
@@ -192,7 +188,6 @@ def test_action_rows_are_reachable() -> None:
     assert not problems, problems
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_cli_only_rows_are_unreachable_from_the_action() -> None:
     """A CLI-only stage is outside the Action closure and inside the CLI's."""
     action = _action_closure()
@@ -223,7 +218,6 @@ def _import_cited_module(cited: str) -> ModuleType:
     return importlib.import_module(_module_name(cited))
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_deferred_rows_name_their_switch() -> None:
     """A deferred stage names the switch that keeps it off."""
     rows = [row for row in _data_rows() if _label(row) == "deferred"]

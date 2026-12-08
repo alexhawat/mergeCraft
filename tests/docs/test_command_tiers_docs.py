@@ -13,8 +13,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from tests.ci.workflow_support import REPO_ROOT
 
 CLI_DOC = REPO_ROOT / "docs" / "cli.md"
@@ -189,14 +187,12 @@ def _line_with(path: Path, *needles: str) -> str:
     raise AssertionError(f"{path.name} has no line with {needles}")
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_telemetry_opt_out_documented_as_off() -> None:
     """``opt-out`` is documented as the same behaviour as ``off``."""
     line = _line_with(TRACING, "opt-out", "off")
     assert any(word in line for word in ("same", "alias", "spelling"))
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_audit_log_documented_as_local() -> None:
     """The docs say the Action does not keep the audit log."""
     candidates = [_read(TROUBLESHOOTING), _read(ARCHITECTURE)]
