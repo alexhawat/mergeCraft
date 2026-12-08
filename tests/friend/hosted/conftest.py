@@ -28,10 +28,11 @@ class _LazyHostedClient:
     def _inner(self) -> Any:
         if self._client is None:
             from fastapi.testclient import TestClient
+
             from mergecraft.friend.hosted.server import create_hosted_app
 
             self._client = TestClient(
-                create_hosted_app(self._settings),
+                create_hosted_app(self._settings()),
                 base_url="http://editor",
             )
         return self._client

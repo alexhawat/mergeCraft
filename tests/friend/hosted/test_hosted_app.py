@@ -23,20 +23,19 @@ def test_hosted_route_table(hosted_client: Any, hosted_settings: Any) -> None:
     paths = {path for _methods, path in table}
     assert "/host-origin.js" in paths
     assert any(path == "/api/hosted/meta" for path in paths)
-    assert ("<mount>", "") in table
-    # Every compute route is a POST; only ``meta`` and the generated module are GET.
+    assert (["<mount>"], "") in table
+    # ``meta`` and the generated module are the only GET routes; the compute
+    # routes arrive with the waves that add them (the complete table is pinned
+    # in ``test_compute_stages.py``).
     get_paths = sorted(path for methods, path in table if methods == ["GET"])
     assert get_paths == ["/api/hosted/meta", "/host-origin.js"]
-    post_paths = sorted(path for methods, path in table if methods == ["POST"])
-    assert post_paths == [
-        "/api/hosted/check",
-        "/api/hosted/edit",
-        "/api/hosted/route",
-        "/api/hosted/stages/parse",
-        "/api/hosted/stages/render",
-        "/api/hosted/stages/schema",
-        "/api/hosted/view",
+    unexpected = [
+        path
+        for methods, path in table
+        if path not in {"/api/hosted/meta", "/host-origin.js", ""}
+        and (methods != ["POST"] or not path.startswith("/api/hosted/"))
     ]
+    assert unexpected == []
 
 
 def test_hosted_app_has_no_laptop_route(hosted_settings: Any) -> None:
@@ -58,9 +57,8 @@ def test_hosted_app_has_no_laptop_route(hosted_settings: Any) -> None:
 def test_meta_answers_contract_version_and_features(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
-    from mergecraft.friend.hosted import CONTRACT_VERSION
-
     import mergecraft
+    from mergecraft.friend.hosted import CONTRACT_VERSION
 
     response = hosted_client.get("/api/hosted/meta", headers=hosted_auth)
     assert response.status_code == 200

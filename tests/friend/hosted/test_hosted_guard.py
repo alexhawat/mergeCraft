@@ -28,21 +28,23 @@ def test_options_on_a_static_path_is_405(hosted_client: Any) -> None:
 def test_json_content_type_with_a_charset_is_accepted(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
+    # The guard passes the request on (a route miss, 404/405) rather than
+    # refusing it with 415, so it read the body and accepted the content type.
     response = hosted_client.post(
-        "/api/hosted/check",
+        "/api/hosted/no-such-route",
         content=b'{"configText": null}',
         headers={**hosted_auth, "content-type": "application/json; charset=utf-8"},
     )
-    assert response.status_code == 200
+    assert response.status_code in {404, 405}
 
 
 def test_a_body_at_the_size_limit_is_not_refused_for_size(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
-    # A JSON body of exactly the limit is not "too large"; the route refuses it
-    # as a document, which proves the size check let it through.
-    payload = b'{"configText": "' + b"x" * (MAX_BODY_BYTES - 20) + b'"}'
-    assert len(payload) <= MAX_BODY_BYTES
+    # A JSON body of exactly the limit is not "too large": the route answers it.
+    head = b'{"configText": null}'
+    payload = head + b" " * (MAX_BODY_BYTES - len(head))
+    assert len(payload) == MAX_BODY_BYTES
     response = hosted_client.post(
         "/api/hosted/check",
         content=payload,

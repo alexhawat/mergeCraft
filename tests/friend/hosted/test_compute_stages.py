@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 import yaml
 
+from tests.friend.hosted.conftest import route_table
 from tests.friend.hosted.contract_cases import SETTINGS
 
 pytestmark = pytest.mark.xfail(reason="green after W4", strict=True)
@@ -145,3 +146,22 @@ def test_render_with_the_my_ci_stage_validates_the_value(
     )
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "settings"
+
+
+def test_the_complete_hosted_route_table(hosted_settings: Any) -> None:
+    from mergecraft.friend.hosted.server import create_hosted_app
+
+    table = route_table(create_hosted_app(hosted_settings()))
+    get_paths = sorted(path for methods, path in table if methods == ["GET"])
+    post_paths = sorted(path for methods, path in table if methods == ["POST"])
+    assert get_paths == ["/api/hosted/meta", "/host-origin.js"]
+    assert post_paths == [
+        "/api/hosted/check",
+        "/api/hosted/edit",
+        "/api/hosted/route",
+        "/api/hosted/stages/parse",
+        "/api/hosted/stages/render",
+        "/api/hosted/stages/schema",
+        "/api/hosted/view",
+    ]
+    assert (["<mount>"], "") in table

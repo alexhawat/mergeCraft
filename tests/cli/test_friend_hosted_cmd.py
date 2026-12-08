@@ -24,6 +24,20 @@ FRAME = "http://localhost:8787"
 pytestmark = pytest.mark.xfail(reason="green after W2", strict=True)
 
 
+@pytest.fixture
+def socket_dir() -> Any:
+    """A short directory, so a Unix socket path fits the platform's limit."""
+    import shutil
+    import tempfile
+
+    base = "/tmp" if Path("/tmp").is_dir() else None
+    directory = Path(tempfile.mkdtemp(prefix="mc-sock-", dir=base))
+    try:
+        yield directory
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+
+
 def _required_args(directory: Path) -> list[str]:
     return [
         "--hosted",
@@ -60,20 +74,20 @@ def _invoke(
 
 
 def test_hosted_gives_uvicorn_uds_and_neither_host_nor_port(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, socket_dir: Path
 ) -> None:
-    result, captured = _invoke(monkeypatch, _required_args(tmp_path))
+    result, captured = _invoke(monkeypatch, _required_args(socket_dir))
     assert result.exit_code == 0, result.stderr
     kwargs = captured["kwargs"]
-    assert kwargs["uds"] == str(tmp_path / "friend.sock")
+    assert kwargs["uds"] == str(socket_dir / "friend.sock")
     assert "host" not in kwargs
     assert "port" not in kwargs
     assert kwargs["access_log"] is False
-    assert str(captured["config"].uds) == str(tmp_path / "friend.sock")
+    assert str(captured["config"].uds) == str(socket_dir / "friend.sock")
 
 
 def test_hosted_never_opens_a_browser_or_resolves_a_workspace(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, socket_dir: Path
 ) -> None:
     from mergecraft.cli import friend_cmd
 
@@ -84,14 +98,14 @@ def test_hosted_never_opens_a_browser_or_resolves_a_workspace(
     monkeypatch.setattr(friend_cmd, "local_workspace", refuse)
     monkeypatch.setattr(friend_cmd, "scan_clones", refuse)
     monkeypatch.setattr(friend_cmd, "select_port", refuse)
-    result, _captured = _invoke(monkeypatch, _required_args(tmp_path))
+    result, _captured = _invoke(monkeypatch, _required_args(socket_dir))
     assert result.exit_code == 0, result.stderr
 
 
 def test_hosted_needs_socket_token_file_and_frame_ancestor(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, socket_dir: Path
 ) -> None:
-    args = _required_args(tmp_path)
+    args = _required_args(socket_dir)
     for option in ("--socket", "--token-file", "--frame-ancestor"):
         index = args.index(option)
         without = args[:index] + args[index + 2 :]
@@ -101,9 +115,9 @@ def test_hosted_needs_socket_token_file_and_frame_ancestor(
 
 
 def test_hosted_refuses_port_cwd_repos_dir_and_library_dir(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, socket_dir: Path
 ) -> None:
-    base = _required_args(tmp_path)
+    base = _required_args(socket_dir)
     for extra, name in (
         (["--port", "9000"], "--port"),
         (["--port", "0"], "--port"),
@@ -117,11 +131,11 @@ def test_hosted_refuses_port_cwd_repos_dir_and_library_dir(
 
 
 def test_hosted_options_without_hosted_are_refused(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, socket_dir: Path
 ) -> None:
     for args, name in (
-        (["--socket", str(tmp_path / "friend.sock")], "--socket"),
-        (["--token-file", str(tmp_path / "token")], "--token-file"),
+        (["--socket", str(socket_dir / "friend.sock")], "--socket"),
+        (["--token-file", str(socket_dir / "token")], "--token-file"),
         (["--frame-ancestor", FRAME], "--frame-ancestor"),
         (["--print-contract"], "--print-contract"),
     ):
@@ -170,9 +184,9 @@ def test_frame_ancestor_refuses_path_wildcard_list_and_injection() -> None:
 
 
 def test_the_cli_refuses_a_bad_frame_ancestor(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, socket_dir: Path
 ) -> None:
-    args = _required_args(tmp_path)
+    args = _required_args(socket_dir)
     index = args.index("--frame-ancestor")
     args[index + 1] = "http://a/x"
     result, _captured = _invoke(monkeypatch, args)
@@ -181,12 +195,12 @@ def test_the_cli_refuses_a_bad_frame_ancestor(
 
 
 def test_token_file_is_fresh_0640_and_replaces_old_content(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, socket_dir: Path
 ) -> None:
-    token_path = tmp_path / "token"
+    token_path = socket_dir / "token"
     token_path.write_text("old-token-value-that-must-be-replaced", encoding="utf-8")
     os.chmod(token_path, 0o644)
-    result, _captured = _invoke(monkeypatch, _required_args(tmp_path))
+    result, _captured = _invoke(monkeypatch, _required_args(socket_dir))
     assert result.exit_code == 0, result.stderr
     assert token_path.is_file()
     assert stat.S_IMODE(token_path.stat().st_mode) == 0o640
@@ -197,41 +211,41 @@ def test_token_file_is_fresh_0640_and_replaces_old_content(
 
 
 def test_token_is_not_printed_or_in_argv_or_environment(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, socket_dir: Path
 ) -> None:
-    result, _captured = _invoke(monkeypatch, _required_args(tmp_path))
+    result, _captured = _invoke(monkeypatch, _required_args(socket_dir))
     assert result.exit_code == 0, result.stderr
-    token = (tmp_path / "token").read_text(encoding="utf-8")
+    token = (socket_dir / "token").read_text(encoding="utf-8")
     assert token not in result.stdout
     assert token not in result.stderr
     assert token not in os.environ.values()
     assert token not in " ".join(sys.argv)
 
 
-def test_socket_parent_must_exist(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    args = _required_args(tmp_path)
-    args[args.index("--socket") + 1] = str(tmp_path / "missing" / "friend.sock")
+def test_socket_parent_must_exist(monkeypatch: pytest.MonkeyPatch, socket_dir: Path) -> None:
+    args = _required_args(socket_dir)
+    args[args.index("--socket") + 1] = str(socket_dir / "missing" / "friend.sock")
     result, _captured = _invoke(monkeypatch, args)
     assert result.exit_code == 2
     assert "--socket" in compact_cli_text(result.stderr)
 
 
 def test_a_regular_file_at_the_socket_path_is_refused(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, socket_dir: Path
 ) -> None:
-    (tmp_path / "friend.sock").write_text("not a socket", encoding="utf-8")
-    result, _captured = _invoke(monkeypatch, _required_args(tmp_path))
+    (socket_dir / "friend.sock").write_text("not a socket", encoding="utf-8")
+    result, _captured = _invoke(monkeypatch, _required_args(socket_dir))
     assert result.exit_code == 2
     assert "--socket" in compact_cli_text(result.stderr)
 
 
 def test_print_contract_prints_the_number_and_exits_0(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, socket_dir: Path
 ) -> None:
     result = CliRunner().invoke(app, ["friend", "--hosted", "--print-contract"], env=ENV)
     assert result.exit_code == 0
     assert result.stdout == "1\n"
-    assert list(tmp_path.iterdir()) == []
+    assert list(socket_dir.iterdir()) == []
 
 
 def test_help_lists_the_hosted_options_and_no_address_option() -> None:

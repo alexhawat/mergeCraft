@@ -13,6 +13,7 @@ import stat
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -27,38 +28,70 @@ TOKEN_NAME = "token"
 SOCKET_NAME = "friend.sock"
 
 
-def _listeners(pid: int) -> list[str]:
-    """Return the TCP rows *pid* holds in LISTEN state."""
-    proc = Path(f"/proc/{pid}")
-    if proc.is_dir():
-        inodes: set[str] = set()
-        for fd in (proc / "fd").iterdir():
-            try:
-                target = os.readlink(fd)
-            except OSError:
-                continue
-            if target.startswith("socket:[") and target.endswith("]"):
-                inodes.add(target[len("socket:[") : -1])
-        rows: list[str] = []
-        for name in ("tcp", "tcp6"):
-            table = Path(f"/proc/net/{name}")
-            if not table.is_file():
-                continue
-            for line in table.read_text(encoding="utf-8").splitlines()[1:]:
-                fields = line.split()
-                if len(fields) > 9 and fields[3] == "0A" and fields[9] in inodes:
-                    rows.append(line)
-        return rows
+@pytest.fixture
+def socket_dir() -> Any:
+    """A short directory, so the Unix socket path fits the platform's limit."""
+    import tempfile
+
+    base = "/tmp" if Path("/tmp").is_dir() else None
+    directory = Path(tempfile.mkdtemp(prefix="mc-sock-", dir=base))
+    try:
+        yield directory
+    finally:
+        shutil.rmtree(directory, ignore_errors=True)
+
+
+def _listen_rows() -> set[str]:
+    """Return every TCP endpoint in LISTEN state, as ``proto address`` strings."""
     if sys.platform == "darwin":
-        lsof = shutil.which("lsof")
-        if lsof is not None:
-            result = subprocess.run(
-                [lsof, "-nP", "-a", "-p", str(pid), "-iTCP", "-sTCP:LISTEN"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            return [line for line in result.stdout.splitlines()[1:] if line.strip()]
+        result = subprocess.run(
+            ["netstat", "-an", "-p", "tcp"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+        rows: set[str] = set()
+        for line in result.stdout.splitlines()[1:]:
+            fields = line.split()
+            if len(fields) >= 6 and fields[-1] == "LISTEN":
+                rows.add(f"{fields[0]} {fields[3]}")
+        return rows
+    return _proc_listen_rows()
+
+
+def _proc_listen_rows(pids: set[int] | None = None) -> set[str]:
+    """Return the Linux LISTEN rows, optionally only for the given pids."""
+    inodes: set[str] = set()
+    if pids is not None:
+        for pid in pids:
+            for fd in Path(f"/proc/{pid}/fd").iterdir():
+                try:
+                    target = os.readlink(fd)
+                except OSError:
+                    continue
+                if target.startswith("socket:[") and target.endswith("]"):
+                    inodes.add(target[len("socket:[") : -1])
+    rows: set[str] = set()
+    for name in ("tcp", "tcp6"):
+        table = Path(f"/proc/net/{name}")
+        if not table.is_file():
+            continue
+        for line in table.read_text(encoding="utf-8").splitlines()[1:]:
+            fields = line.split()
+            if len(fields) > 9 and fields[3] == "0A" and (pids is None or fields[9] in inodes):
+                rows.add(f"{name} {fields[1]}")
+    return rows
+
+
+def _listeners(pid: int, baseline: set[str]) -> list[str]:
+    """Return the TCP sockets *pid* holds in LISTEN state."""
+    if Path(f"/proc/{pid}").is_dir():
+        return sorted(_proc_listen_rows({pid}))
+    if sys.platform == "darwin":
+        # macOS has no /proc: compare the system's LISTEN set to the one taken
+        # before the child started.
+        return sorted(_listen_rows() - baseline)
     raise AssertionError("this platform offers no way to list a process's TCP listeners")
 
 
@@ -70,13 +103,12 @@ def _wait_for(path: Path, timeout: float = 10.0) -> None:
     assert asyncio.run(support_child.wait_until(path.is_file, timeout)), f"{path} never appeared"
 
 
-def test_hosted_process_serves_the_socket_and_stops_cleanly(tmp_path: Path) -> None:
+def test_hosted_process_serves_the_socket_and_stops_cleanly(socket_dir: Path) -> None:
     import httpx
 
     import mergecraft
 
-    directory = tmp_path / "hosted"
-    directory.mkdir()
+    directory = socket_dir
     socket_path = directory / SOCKET_NAME
     token_path = directory / TOKEN_NAME
     source_root = str(Path(mergecraft.__file__).resolve().parents[1])
@@ -101,6 +133,7 @@ def test_hosted_process_serves_the_socket_and_stops_cleanly(tmp_path: Path) -> N
         "--frame-ancestor",
         FRAME_ANCESTOR,
     ]
+    baseline = _listen_rows() if sys.platform == "darwin" else set()
     child = subprocess.Popen(
         argv,
         cwd=directory,
@@ -115,7 +148,7 @@ def test_hosted_process_serves_the_socket_and_stops_cleanly(tmp_path: Path) -> N
         assert token
         assert stat.S_IMODE(socket_path.stat().st_mode) == 0o660
         assert stat.S_IMODE(token_path.stat().st_mode) == 0o640
-        assert _listeners(child.pid) == []
+        assert _listeners(child.pid, baseline) == []
 
         transport = httpx.HTTPTransport(uds=str(socket_path))
         with httpx.Client(transport=transport, base_url="http://editor", timeout=5) as client:
