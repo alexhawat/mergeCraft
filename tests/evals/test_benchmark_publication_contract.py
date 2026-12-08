@@ -686,3 +686,19 @@ def test_publication_refuses_a_result_from_a_dirty_working_tree(tmp_path: Path) 
     results[0].write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(ValueError, match="uncommitted changes"):
         build_publication(manifest, results)
+
+
+def test_location_scored_publication_reports_no_judge(tmp_path: Path) -> None:
+    manifest_path, results = _campaign(tmp_path)
+    payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    payload["scoring"] = "location"
+    payload.pop("judge_calibration_receipt_path")
+    payload.pop("judge_calibration_receipt_sha256")
+    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+    summary = build_publication(manifest_path, results)
+    assert summary.judge_candidate_id is None
+    assert summary.judge_prompt_sha256 is None
+    _, report_path = write_publication(summary, output_dir=tmp_path / "published-location")
+    report = report_path.read_text(encoding="utf-8")
+    assert "no model judge" in report
+    assert "Judge candidate" not in report

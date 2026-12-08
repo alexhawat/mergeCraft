@@ -27,7 +27,7 @@ from mergecraft.evals.benchmark import (
     run_structural_replay,
     write_result_set,
 )
-from mergecraft.evals.live_run import ReviewOutcome, run_live_detection
+from mergecraft.evals.live_run import ReviewOutcome, ReviewVerdict, run_live_detection
 from mergecraft.evals.publication import BenchmarkCampaignManifest
 
 CaseClass = Literal["clean", "defective"]
@@ -99,7 +99,7 @@ def case_specs(clean: int, defective: int) -> tuple[CaseSpec, ...]:
 # Rater B misses case 002 and reads case 004 one file region away. Both agree
 # on every other case; those two disagreements are the ones the written
 # resolution settles.
-DISAGREEMENTS: dict[str, dict[str, list[str]]] = {
+DISAGREEMENTS: dict[str, list[str]] = {
     "synthetic-case-002": [],
     "synthetic-case-004": ["src/config.py:40"],
 }
@@ -218,6 +218,13 @@ def _case_payload(spec: CaseSpec, *, selected_index: int) -> dict[str, Any]:
         "licence_url": f"https://github.com/{spec.repo}/blob/{_commit(f'{spec.case_id}-head')}/LICENSE",
         "selected_by": f"sample:20261208:{selected_index}",
         "class": spec.case_class,
+        "language": {
+            ".py": "Python",
+            ".js": "JavaScript",
+            ".ts": "TypeScript",
+            ".go": "Go",
+            ".rs": "Rust",
+        }.get(Path(spec.path).suffix, "Other"),
         "excluded_reason": None,
     }
 
@@ -403,7 +410,7 @@ def _detection_cases(campaign: SyntheticCampaign) -> list[DetectionCase]:
     ]
 
 
-def default_verdict(case_id: str) -> str:
+def default_verdict(case_id: str) -> ReviewVerdict:
     """Defective cases 001-003 approve, 004 requests changes; clean 008 blocks."""
     if case_id.endswith("004"):
         return "request_changes"
@@ -430,7 +437,7 @@ def _stub_findings(case: DetectionCase) -> list[dict[str, Any]]:
 def write_runs(
     campaign: SyntheticCampaign,
     *,
-    verdicts: dict[str, str] | None = None,
+    verdicts: dict[str, ReviewVerdict] | None = None,
 ) -> dict[str, Any]:
     """Record the full 2 providers x 3 repetitions schedule with a stub review."""
     cases = _detection_cases(campaign)
@@ -443,7 +450,7 @@ def write_runs(
     def review(case: DetectionCase) -> ReviewOutcome:
         return ReviewOutcome(
             findings=_stub_findings(case),
-            verdict=(verdicts or {}).get(case.case_id, default_verdict(case.case_id)),  # type: ignore[arg-type]
+            verdict=(verdicts or {}).get(case.case_id, default_verdict(case.case_id)),
         )
 
     for repetition in range(1, REPETITIONS + 1):

@@ -29,7 +29,9 @@ def _entry(document: dict[str, Any], case_id: str) -> dict[str, Any]:
 
 def _included_ids(document: dict[str, Any]) -> set[str]:
     return {
-        row["case_id"] for row in document["cases"] if row["provenance"]["excluded_reason"] is None
+        row["case_id"]
+        for row in document["cases"]
+        if row["provenance"].get("excluded_reason") is None
     }
 
 
@@ -119,3 +121,28 @@ def test_one_repository_may_not_supply_more_than_a_quarter_of_a_class(
     )
     with pytest.raises(ValueError, match="repository"):
         validate_case_list(document)
+
+
+def test_a_branch_name_as_the_fix_commit_is_refused(tmp_path: Path) -> None:
+    from evals.campaign_cases import validate_case_list
+
+    document = _document(tmp_path)
+    _entry(document, "synthetic-case-001")["provenance"]["fix_commit_url"] = (
+        "https://github.com/example-org/example-001/commit/main"
+    )
+    with pytest.raises(ValueError, match="fix_commit_url"):
+        validate_case_list(document)
+
+
+def test_an_omitted_excluded_reason_is_treated_as_included(tmp_path: Path) -> None:
+    from evals.adjudication_pair import blank_sheet
+    from evals.campaign_cases import validate_case_list
+
+    campaign = build(tmp_path)
+    document = json.loads(campaign.case_list_path.read_text(encoding="utf-8"))
+    for entry in document["cases"]:
+        entry["provenance"].pop("excluded_reason", None)
+    report = validate_case_list(document, manifest_case_ids=_included_ids(document))
+    assert (report.clean, report.defective, report.excluded) == (5, 4, 0)
+    sheet = blank_sheet(campaign.case_list_path, "rater-a")
+    assert "rater-a" in sheet

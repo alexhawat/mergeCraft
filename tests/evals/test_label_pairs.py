@@ -147,3 +147,59 @@ def test_a_1_0_0_receipt_loads_but_cannot_be_published(tmp_path: Path) -> None:
     assert DetectionLabelReceipt.model_validate_json(campaign.receipt_path.read_bytes())
     with pytest.raises(ValueError, match=r"1\.0\.0"):
         _load(campaign)
+
+
+def _rewrite_resolution(campaign: SyntheticCampaign, resolution: dict[str, Any]) -> None:
+    campaign.resolution_path.write_text(json.dumps(resolution), encoding="utf-8")
+    payload = _receipt_payload(campaign)
+    payload["resolution"]["sha256"] = hashlib.sha256(
+        campaign.resolution_path.read_bytes()
+    ).hexdigest()
+    _write_receipt(campaign, payload)
+
+
+def test_a_resolution_without_a_resolver_is_refused(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    resolution = json.loads(campaign.resolution_path.read_text(encoding="utf-8"))
+    resolution["resolved_by"] = ""
+    _rewrite_resolution(campaign, resolution)
+    with pytest.raises(ValueError, match="who resolved"):
+        _load(campaign)
+
+
+def test_a_malformed_final_label_is_refused_with_a_reason(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    resolution = json.loads(campaign.resolution_path.read_text(encoding="utf-8"))
+    resolution["cases"]["synthetic-case-003"]["final"] = "clean"
+    _rewrite_resolution(campaign, resolution)
+    with pytest.raises(ValueError, match="malformed final label"):
+        _load(campaign)
+
+
+def test_a_naive_label_timestamp_is_refused(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    receipt = _receipt_payload(campaign)
+    for rater, pin in receipt["label_sets"].items():
+        path = campaign.root / pin["path"]
+        labels = json.loads(path.read_text(encoding="utf-8"))
+        labels["labeled_at"] = "2026-12-08T10:00:00"
+        path.write_text(json.dumps(labels), encoding="utf-8")
+        pin["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        del rater
+    _write_receipt(campaign, receipt)
+    with pytest.raises(ValueError, match="timezone"):
+        _load(campaign)
+
+
+def test_a_label_set_missing_a_case_is_refused(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    receipt = _receipt_payload(campaign)
+    pin = receipt["label_sets"][RATER_A]
+    path = campaign.root / pin["path"]
+    labels = json.loads(path.read_text(encoding="utf-8"))
+    del labels["cases"]["synthetic-case-003"]
+    path.write_text(json.dumps(labels), encoding="utf-8")
+    pin["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    _write_receipt(campaign, receipt)
+    with pytest.raises(ValueError, match="does not cover"):
+        _load(campaign)

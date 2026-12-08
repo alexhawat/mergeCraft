@@ -115,3 +115,23 @@ def test_the_check_target_detects_drift(tmp_path: Path) -> None:
     assert run_check().returncode == 0
     report_path.write_text(report_path.read_text(encoding="utf-8") + "\ndrift\n", encoding="utf-8")
     assert run_check().returncode == 1
+
+
+def test_the_page_links_the_protocol_from_its_published_location(tmp_path: Path) -> None:
+    from evals.quality_report import PROTOCOL_LINK, render_quality_report
+
+    summary, case_list, _ = _inputs(tmp_path)
+    page = render_quality_report(summary, case_list)
+    assert PROTOCOL_LINK == "../../../../docs/eval-methodology.md#reproducible-live-campaign"
+    assert f"({PROTOCOL_LINK})" in page
+
+
+def test_a_case_list_without_excluded_reason_still_renders(tmp_path: Path) -> None:
+    from evals.quality_report import render_quality_report
+
+    summary, case_list, _ = _inputs(tmp_path)
+    for entry in case_list["cases"]:
+        entry["provenance"].pop("excluded_reason", None)
+    page = render_quality_report(summary, case_list)
+    assert "Languages:" in page
+    assert "Python (" in page
