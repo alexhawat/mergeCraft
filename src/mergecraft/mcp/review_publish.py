@@ -26,6 +26,7 @@ Exports:
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -69,7 +70,7 @@ from mergecraft.review_policy.ignore_paths import merge_ignored_paths_into_revie
 from mergecraft.review_resolution import finding_fingerprints_in
 from mergecraft.review_taxonomy import finding_fingerprint, stamp_finding_fingerprint
 from mergecraft.types import INCREMENTAL_REVIEW_MODE
-from mergecraft.utils.github import github_review_request
+from mergecraft.utils.github import github_review_request, is_rate_limited_response
 from mergecraft.utils.learnings import (
     ensure_learnings_review_delta,
     merge_learnings_delta_into_review_body,
@@ -589,6 +590,37 @@ def _demote_all_inline_comments(payload: dict[str, Any]) -> dict[str, Any]:
 # and an over-cap body is itself a 422 — the same failure mode this whole
 # recovery ladder exists to avoid.
 REVIEW_BODY_MAX_CHARS = 65536
+_INLINE_COMMENT_TRUNCATION_MARKER_TEMPLATE = (
+    "\n\n… truncated ({removed} characters) — the full finding is in the evidence packet"
+)
+# GitHub caps a review comment body at 65536 characters. A finding whose body is
+# longer is posted truncated with a visible pointer to the evidence packet
+# instead of being refused outright.
+INLINE_COMMENT_MAX_CHARS = 65_000
+
+
+def truncate_inline_comment_body(body: str) -> str:
+    """Cap one inline comment body at ``INLINE_COMMENT_MAX_CHARS`` with a marker."""
+    if len(body) <= INLINE_COMMENT_MAX_CHARS:
+        return body
+    # Binary search the longest prefix whose prefix plus marker still fits; the
+    # marker's digit count depends on how much is dropped, so recompute it per
+    # candidate rather than assuming a fixed suffix length.
+    low, high = 0, len(body)
+    best = ""
+    while low <= high:
+        middle = (low + high) // 2
+        removed = len(body) - middle
+        marker = _INLINE_COMMENT_TRUNCATION_MARKER_TEMPLATE.format(removed=removed)
+        candidate = body[:middle].rstrip() + marker
+        if len(candidate) <= INLINE_COMMENT_MAX_CHARS:
+            best = candidate
+            low = middle + 1
+        else:
+            high = middle - 1
+    return best
+
+
 _REVIEW_BODY_TRUNCATION_MARKER = (
     "\n\n> _[mergeCraft] review body truncated — exceeded GitHub's "
     f"{REVIEW_BODY_MAX_CHARS}-character review body cap._"
@@ -790,6 +822,104 @@ async def _reanchor_inline_comments_against_pull_files(
     return updated
 
 
+async def _sleep_publication_retry(seconds: float) -> None:
+    """Wait before re-sending a review write.
+
+    One module-level seam so a test can assert the requested wait instead of
+    sleeping it; production awaits the real delay.
+    """
+    await asyncio.sleep(seconds)
+
+
+# A review write is idempotent per (pull, commit, verdict) now that publication
+# requires a bound commit, so a refused write is safe to re-send. Bounded:
+# at most two re-sends, and no more than the rate-limit cap of waiting in total.
+REVIEW_WRITE_RETRY_MAX_RESENDS = 2
+REVIEW_WRITE_RETRY_WAIT_BUDGET_S = 60.0
+
+
+def _retry_after_hint(exc: httpx.HTTPStatusError) -> float | None:
+    """Return the raw ``Retry-After`` seconds GitHub asked for, before the cap."""
+    value = exc.response.headers.get("retry-after")
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
+async def _post_review_with_write_retry(
+    ctx: ToolContext,
+    *,
+    pull_number: int,
+    payload: dict[str, Any],
+    posted: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """POST one review, re-sending only refusals that provably did not land (D11).
+
+    A rate-limit 403/429 is refused before GitHub reads the body, so the write
+    did not happen: wait what GitHub asked (up to the cap) and re-send. A 5xx
+    may have landed, so re-send only when the run has an Actions URL and no
+    review this run already posted carries it; a found review is returned so
+    the caller binds the receipt to it. Every other status (including a 422,
+    which belongs to the anchor-recovery loop) propagates immediately.
+    """
+    from mergecraft.utils.github import rate_limit_wait_s
+    from mergecraft.utils.status_checks import github_run_url
+
+    resends = 0
+    waited = 0.0
+    while True:
+        try:
+            result = await ctx.scm.create_review(
+                ctx.repo.owner,
+                ctx.repo.name,
+                pull_number,
+                **github_review_request(payload),
+            )
+            if posted is not None:
+                posted.append(dict(payload))
+            return result
+        except httpx.HTTPStatusError as exc:
+            if is_rate_limited_response(exc):
+                wait = rate_limit_wait_s(exc)
+                raw = _retry_after_hint(exc)
+                if (
+                    wait is None
+                    or resends >= REVIEW_WRITE_RETRY_MAX_RESENDS
+                    or waited + wait > REVIEW_WRITE_RETRY_WAIT_BUDGET_S
+                    or (raw is not None and raw > REVIEW_WRITE_RETRY_WAIT_BUDGET_S - waited)
+                ):
+                    raise
+                await _sleep_publication_retry(wait)
+                waited += wait
+                resends += 1
+                continue
+            if exc.response.status_code >= 500:
+                recovered = (
+                    await recover_review_after_lost_receipt(
+                        ctx, pull_number=pull_number, commit_id=payload.get("commit_id")
+                    )
+                    if github_run_url(ctx) is not None
+                    else None
+                )
+                if recovered is not None:
+                    return recovered
+                wait = min(2.0**resends, 8.0)
+                if (
+                    github_run_url(ctx) is None
+                    or resends >= REVIEW_WRITE_RETRY_MAX_RESENDS
+                    or waited + wait > REVIEW_WRITE_RETRY_WAIT_BUDGET_S
+                ):
+                    raise
+                await _sleep_publication_retry(wait)
+                waited += wait
+                resends += 1
+                continue
+            raise
+
+
 async def create_github_review_with_anchor_recovery(
     ctx: ToolContext,
     *,
@@ -804,7 +934,6 @@ async def create_github_review_with_anchor_recovery(
     truncation) is appended to it, so the caller can bind its receipt to what
     was actually published rather than to what it first asked for.
     """
-    scm = ctx.scm
     current = dict(payload)
     approve_fallback = False
     attempt = 0
@@ -814,14 +943,12 @@ async def create_github_review_with_anchor_recovery(
     while True:
         current = truncate_review_body_for_github(ctx, current, pull_number=pull_number)
         try:
-            result = await scm.create_review(
-                ctx.repo.owner,
-                ctx.repo.name,
-                pull_number,
-                **github_review_request(current),
+            result = await _post_review_with_write_retry(
+                ctx,
+                pull_number=pull_number,
+                payload=current,
+                posted=posted,
             )
-            if posted is not None:
-                posted.append(dict(current))
             return result, approve_fallback
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code != 422:
@@ -1389,6 +1516,7 @@ async def publish_github_review(
             # belongs in the review body, never as an unanchored inline comment.
             demoted_bodies.append(format_demoted_inline_comment(item))
             continue
+        item["body"] = truncate_inline_comment_body(item["body"])
         if line is not None:
             item["line"] = line
         if "side" in c:

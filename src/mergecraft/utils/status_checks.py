@@ -29,7 +29,7 @@ that only have the boolean (pre-W5 call sites, tests) keep working unchanged —
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from loguru import logger
 
@@ -276,6 +276,47 @@ def _build_approval_summary(
     return "\n".join(lines)
 
 
+CHECK_SUMMARY_MAX_CHARS: Final[int] = 65_000
+_CHECK_SUMMARY_TRUNCATION_TEMPLATE = (
+    "… truncated: {dropped} more lines — the full list is in the evidence packet"
+)
+
+
+def truncate_check_summary(summary: str, *, run_url: str | None = None) -> str:
+    """Cap a check-run summary at GitHub's limit, keeping whole lines.
+
+    GitHub refuses a check-run whose summary exceeds 65,535 characters, which
+    would lose the whole check. Whole lines are kept while they fit; the last
+    line names how many lines were dropped and where the full list lives (the
+    run URL when the caller has one). A short summary is returned unchanged.
+    """
+    if len(summary) <= CHECK_SUMMARY_MAX_CHARS:
+        return summary
+    lines = summary.splitlines()
+    kept_count = len(lines)
+    kept = lines
+    for _ in range(3):
+        marker = _CHECK_SUMMARY_TRUNCATION_TEMPLATE.format(dropped=len(lines) - kept_count)
+        if run_url:
+            marker = f"{marker} ({run_url})"
+        budget = CHECK_SUMMARY_MAX_CHARS - len(marker) - 1
+        kept = []
+        used = 0
+        for line in lines:
+            cost = len(line) + (1 if kept else 0)
+            if used + cost > budget:
+                break
+            kept.append(line)
+            used += cost
+        if len(kept) == kept_count:
+            break
+        kept_count = len(kept)
+    marker = _CHECK_SUMMARY_TRUNCATION_TEMPLATE.format(dropped=len(lines) - len(kept))
+    if run_url:
+        marker = f"{marker} ({run_url})"
+    return "\n".join([*kept, marker])
+
+
 async def create_check_run(
     scm: ScmProvider,
     *,
@@ -299,6 +340,7 @@ async def create_check_run(
         body["external_id"] = f"{run_id}:{os.environ.get('GITHUB_RUN_ATTEMPT', '1')}"
         server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
         body["details_url"] = f"{server}/{owner}/{repo}/actions/runs/{run_id}"
+    body["output"]["summary"] = truncate_check_summary(summary, run_url=body.get("details_url"))
     await scm.post(f"/repos/{owner}/{repo}/check-runs", json=body)
     logger.info(
         "» posted {} check ({}) on {}",
