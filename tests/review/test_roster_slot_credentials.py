@@ -1,9 +1,9 @@
 """Bound secondary reviewers walk their chain under one deadline (D7, D8, D9).
 
-Every test here is RED on the base and green after W4; the roster executor gains
-the bound-position picker, the per-target lock and the running-position record.
-The fixture is my-ci's image test translated to the native mechanism: three
-reviewers in an ``after:`` chain, one scripted agent, and a per-position key.
+The roster executor picks a bound position by index, takes the per-target lock
+around its attempt and records the running position. The fixture is my-ci's
+image test translated to the native mechanism: three reviewers in an ``after:``
+chain, one scripted agent, and a per-position key.
 """
 
 from __future__ import annotations
@@ -82,7 +82,6 @@ async def _run_roster(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W4: retryable failures walk the bound chain", strict=True)
 async def test_retryable_failures_walk_the_bound_chain(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -115,7 +114,6 @@ async def test_retryable_failures_walk_the_bound_chain(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W4: a non-retryable failure does not advance", strict=True)
 async def test_a_non_retryable_failure_does_not_advance(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -145,7 +143,6 @@ async def test_a_non_retryable_failure_does_not_advance(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W4: every attempt is charged once", strict=True)
 async def test_every_attempt_is_charged_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -177,7 +174,6 @@ async def test_every_attempt_is_charged_once(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W4: a stored finding stops the walk", strict=True)
 async def test_no_advance_after_a_finding_was_stored(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -216,7 +212,6 @@ async def test_no_advance_after_a_finding_was_stored(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W4: budget exhaustion stops the walk", strict=True)
 async def test_no_advance_once_the_budget_is_exhausted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -247,7 +242,6 @@ async def test_no_advance_once_the_budget_is_exhausted(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W4: positions share one reviewer deadline", strict=True)
 async def test_positions_share_one_deadline(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -284,7 +278,6 @@ async def test_positions_share_one_deadline(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W4: peers sharing one target serialize", strict=True)
 async def test_peers_with_the_same_target_do_not_overlap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -337,7 +330,6 @@ async def test_peers_with_the_same_target_do_not_overlap(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W4: an unset position is skipped and named", strict=True)
 async def test_an_unset_position_is_skipped_and_named(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -376,10 +368,6 @@ async def test_an_unset_position_is_skipped_and_named(
     assert missing.lower() in reported.lower()
 
 
-@pytest.mark.xfail(
-    reason="green after W4: bound reviewers are left out of dispatch instructions",
-    strict=True,
-)
 def test_bound_reviewers_are_left_out_of_harness_dispatch_instructions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -429,7 +417,6 @@ agents:
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W4: the record tool uses the running position", strict=True)
 async def test_record_run_uses_the_running_position_model(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -456,10 +443,6 @@ async def test_record_run_uses_the_running_position_model(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(
-    reason="green after W4: record tools refuse a bound reviewer that is not running",
-    strict=True,
-)
 async def test_record_tools_refuse_a_bound_reviewer_that_is_not_running(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

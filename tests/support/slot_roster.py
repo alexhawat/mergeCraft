@@ -170,6 +170,12 @@ def install_slot_fakes(monkeypatch: MonkeyPatch, agent: Any) -> None:
         "mergecraft.review.roster_execution.credential_status_for_slug",
         lambda *_args, **_kwargs: type("_Status", (), {"available": True})(),
     )
+    # The bound position picker also checks the harness binary; the suite must not
+    # depend on which model CLIs this machine happens to have installed.
+    monkeypatch.setattr(
+        "mergecraft.review.roster_execution.agent_binary_available",
+        lambda _slug: True,
+    )
     monkeypatch.setattr(
         "mergecraft.utils.instructions.resolve_instructions",
         lambda **_kwargs: ResolvedInstructions(system="review", user=""),

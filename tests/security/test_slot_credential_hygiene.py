@@ -1,12 +1,10 @@
 """A bound value has one way in and no way out (Global convention 12, D10, D12).
 
-Every test here is RED on the base. The value-hygiene tests are greened by W3
-(the overlay and the bound chain); the child-environment tests by W4 (the
-``filter_env``/``build_agent_env`` scope). The value is never formatted into a
-log line, a trace attribute, an ``AgentResult`` or an exception; a bound
-variable name never reaches a child environment, even when ``envAllowlist``
-names it; and the only value the overlay puts in a child is the active target
-variable.
+The value is never formatted into a log line, a trace attribute, an
+``AgentResult`` or an exception; a bound variable name never reaches a child
+environment, even when ``envAllowlist`` names it, because ``filter_env`` and
+``build_agent_env`` drop it inside ``bound_credential_env_scope``; and the only
+value the overlay puts in a child is the active target variable.
 """
 
 from __future__ import annotations
@@ -134,9 +132,6 @@ async def test_value_is_absent_from_results_and_exception_text(
     assert not leaked, leaked
 
 
-@pytest.mark.xfail(
-    reason="green after W4: a bound name never reaches a child environment", strict=True
-)
 def test_bound_variable_name_is_absent_from_child_environments_even_when_allowlisted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -167,7 +162,6 @@ def test_bound_variable_name_is_absent_from_child_environments_even_when_allowli
     assert SOURCE_1 not in child
 
 
-@pytest.mark.xfail(reason="green after W4: only the target carries the slot value", strict=True)
 def test_the_target_variable_carries_the_slot_value_and_nothing_else(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
