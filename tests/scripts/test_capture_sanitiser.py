@@ -56,7 +56,6 @@ def _content(module: ModuleType, value: Any, **kwargs: Any) -> str:
     return module.sanitise_capture(value, **kwargs).content
 
 
-@pytest.mark.xfail(reason="green after W2: the sanitiser is not written yet", strict=True)
 @pytest.mark.parametrize(
     "secret",
     [_GH_TOKEN, _ANTHROPIC_TOKEN, _GOOGLE_TOKEN, _JWT, _BEARER, _FINE_GRAINED],
@@ -71,7 +70,6 @@ def test_every_token_family_is_removed(secret: str) -> None:
     module.verify_clean(content)
 
 
-@pytest.mark.xfail(reason="green after W2: the sanitiser is not written yet", strict=True)
 def test_account_identifiers_become_stable_placeholders() -> None:
     module = _sanitiser()
     payload = {
@@ -93,7 +91,6 @@ def test_account_identifiers_become_stable_placeholders() -> None:
     assert set(rendered["user"]) == set(_GITHUB_USER)
 
 
-@pytest.mark.xfail(reason="green after W2: the sanitiser is not written yet", strict=True)
 def test_the_same_value_maps_to_the_same_placeholder() -> None:
     module = _sanitiser()
 
@@ -103,7 +100,6 @@ def test_the_same_value_maps_to_the_same_placeholder() -> None:
     assert first == second
 
 
-@pytest.mark.xfail(reason="green after W2: the sanitiser is not written yet", strict=True)
 def test_an_email_becomes_an_example_invalid_address() -> None:
     module = _sanitiser()
 
@@ -113,7 +109,6 @@ def test_an_email_becomes_an_example_invalid_address() -> None:
     assert "@example.invalid" in content
 
 
-@pytest.mark.xfail(reason="green after W2: the sanitiser is not written yet", strict=True)
 def test_a_private_hostname_is_replaced_and_public_api_hosts_are_kept() -> None:
     module = _sanitiser()
 
@@ -127,7 +122,6 @@ def test_a_private_hostname_is_replaced_and_public_api_hosts_are_kept() -> None:
     assert "https://api.github.com/" in content
 
 
-@pytest.mark.xfail(reason="green after W2: the sanitiser is not written yet", strict=True)
 def test_a_local_path_becomes_the_workdir_placeholder() -> None:
     module = _sanitiser()
 
@@ -137,7 +131,6 @@ def test_a_local_path_becomes_the_workdir_placeholder() -> None:
     assert "<WORKDIR>" in content
 
 
-@pytest.mark.xfail(reason="green after W2: the sanitiser is not written yet", strict=True)
 def test_a_private_ipv4_address_becomes_documentation_range() -> None:
     module = _sanitiser()
 
@@ -147,7 +140,6 @@ def test_a_private_ipv4_address_becomes_documentation_range() -> None:
     assert "192.0.2." in content
 
 
-@pytest.mark.xfail(reason="green after W2: the sanitiser is not written yet", strict=True)
 def test_a_repository_slug_becomes_acme_demo() -> None:
     module = _sanitiser()
 
@@ -157,7 +149,6 @@ def test_a_repository_slug_becomes_acme_demo() -> None:
     assert "acme/demo" in content
 
 
-@pytest.mark.xfail(reason="green after W2: the sanitiser is not written yet", strict=True)
 def test_the_result_reports_each_rule_with_a_count() -> None:
     module = _sanitiser()
 
@@ -169,7 +160,6 @@ def test_the_result_reports_each_rule_with_a_count() -> None:
     assert all(isinstance(entry["count"], int) for entry in result.rules)
 
 
-@pytest.mark.xfail(reason="green after W2: the sanitiser is not written yet", strict=True)
 @pytest.mark.parametrize(
     "shape",
     ["plain", "json", "url", "base64"],
@@ -189,7 +179,6 @@ def test_a_forbidden_literal_anywhere_refuses_the_write(shape: str) -> None:
         module.sanitise_capture(rendered, forbid_literals=(literal,))
 
 
-@pytest.mark.xfail(reason="green after W2: the sanitiser is not written yet", strict=True)
 def test_verify_clean_refuses_residue_and_accepts_placeholders() -> None:
     module = _sanitiser()
 
