@@ -10,18 +10,43 @@ cannot drift back to presenting them as gates.
 from __future__ import annotations
 
 import importlib
+import ipaddress
 import re
 
+import pytest
+
+from mergecraft.security.egress import _blocked_address
 from tests.ci.workflow_support import REPO_ROOT
 
 _DOC = REPO_ROOT / "docs" / "THREAT-MODEL.md"
 _FUNC = re.compile(r"`(mergecraft(?:\.[a-z_]+)+):([A-Za-z_]+)`")
 _TEST = re.compile(r"`(tests/[\w/]+\.py)(?:::(\w+))?`")
+_IP_LITERAL = re.compile(r"`([0-9A-Fa-f:.]+(?:/\d{1,3})?)`")
 _NOT_CONTROLS = (
     "allow_egress",
     "dependency_vulnerability_gate",
     "container_image_vulnerability_gate",
 )
+_REFUSAL_REPRESENTATIVES: dict[str, str] = {
+    "loopback": "127.0.0.1",
+    "ipv6": "::1",
+    "link-local": "169.254.169.254",
+    "private": "10.0.0.1",
+    "reserved": "198.18.0.1",
+    "multicast": "224.0.0.1",
+}
+
+
+def _document() -> str:
+    return _DOC.read_text(encoding="utf-8")
+
+
+def _section(heading: str) -> str:
+    text = _document()
+    assert heading in text, f"docs/THREAT-MODEL.md has no {heading!r} section"
+    start = text.index(heading)
+    end = text.find("\n## ", start + 1)
+    return text[start:] if end == -1 else text[start:end]
 
 
 def _controls_table() -> str:
@@ -81,3 +106,55 @@ def test_documented_non_controls_stay_uncalled_by_product_code() -> None:
             if re.search(rf"\b{func}\(", text) and "def " + func not in text
         ]
         assert not callers, f"{func} is now called from {callers}; update THREAT-MODEL.md"
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_known_gaps_are_still_gaps() -> None:
+    """Every address the Known gaps table names must still pass the SSRF guard."""
+    section = _section("## Known gaps")
+    addresses: list[tuple[str, ipaddress.IPv4Address | ipaddress.IPv6Address]] = []
+    for token in _IP_LITERAL.findall(section):
+        try:
+            if "/" in token:
+                network = ipaddress.ip_network(token, strict=False)
+                addresses.append((token, network.network_address))
+            else:
+                addresses.append((token, ipaddress.ip_address(token)))
+        except ValueError:
+            continue
+    assert addresses, "the Known gaps table must name at least one probe address"
+    now_refused = [token for token, address in addresses if _blocked_address(address) is not None]
+    assert not now_refused, (
+        "the SSRF guard now refuses a documented gap — remove that row from "
+        f"docs/THREAT-MODEL.md Known gaps: {sorted(set(now_refused))}"
+    )
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_documented_refusals_are_refused() -> None:
+    """A representative of each class the SSRF section says is refused must be."""
+    section = _section("## SSRF on external retrieval")
+    lowered = section.lower()
+    problems: list[str] = []
+    for label, address in _REFUSAL_REPRESENTATIVES.items():
+        if label not in lowered:
+            problems.append(f"the SSRF section does not name the {label!r} class it refuses")
+        if _blocked_address(ipaddress.ip_address(address)) is None:
+            problems.append(f"the SSRF section says {label} is refused but {address} passes")
+    assert not problems, "\n".join(problems)
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_test_paths_in_every_section_exist() -> None:
+    """Every test path anywhere in the document must exist, not only in the table."""
+    refs = _TEST.findall(_document())
+    assert refs, "THREAT-MODEL.md names no tests at all"
+    missing: list[str] = []
+    for path, name in refs:
+        test_file = REPO_ROOT / path
+        if not test_file.is_file():
+            missing.append(path)
+            continue
+        if name and f"def {name}(" not in test_file.read_text(encoding="utf-8"):
+            missing.append(f"{path}::{name}")
+    assert not missing, "THREAT-MODEL.md names tests that do not exist: " + ", ".join(missing)
