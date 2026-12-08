@@ -20,8 +20,6 @@ from __future__ import annotations
 
 from dataclasses import fields
 
-import pytest
-
 from mergecraft.mcp.tool_state import (
     AnalyzerRunState,
     ApprovalRecord,
@@ -169,7 +167,6 @@ def test_retained_attempt_fields_name_exactly_the_current_fields() -> None:
     assert known >= RETAINED_ATTEMPT_FIELDS, sorted(RETAINED_ATTEMPT_FIELDS - known)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_every_tool_state_field_has_one_attempt_lifetime() -> None:
     """Per-attempt fields plus retained fields cover ``ToolState``, disjointly."""
     attempt_state = _attempt_state_module()
@@ -179,7 +176,6 @@ def test_every_tool_state_field_has_one_attempt_lifetime() -> None:
     assert reset | RETAINED_ATTEMPT_FIELDS == {field.name for field in fields(ToolState)}
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_reset_restores_fresh_values() -> None:
     """Every reset field returns to what a fresh ``ToolState`` holds; usage survives."""
     attempt_state = _attempt_state_module()

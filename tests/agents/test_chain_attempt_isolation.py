@@ -48,7 +48,6 @@ def _record_attempt_one(state: ToolState, *, mode: str = "Review") -> None:
     state.review_phase = "submit"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.asyncio
 async def test_fallback_attempt_starts_with_empty_findings_state(tmp_path: Path) -> None:
     """The second model sees no finding, confirmation, withdrawal or verification."""
@@ -85,7 +84,6 @@ async def test_fallback_attempt_starts_with_empty_findings_state(tmp_path: Path)
     assert seen["verified_ids"] == set()
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.asyncio
 async def test_tail_retry_of_the_same_slug_starts_clean(tmp_path: Path) -> None:
     """The chain's retry of one slug is a new attempt, not a continuation."""
@@ -120,7 +118,6 @@ async def test_tail_retry_of_the_same_slug_starts_clean(tmp_path: Path) -> None:
     assert attempts[1]["withdrawn_fingerprints"] == set()
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.asyncio
 async def test_second_attempt_may_select_a_mode(tmp_path: Path) -> None:
     """Mode selection is per attempt; the failed attempt's choice is not final."""
