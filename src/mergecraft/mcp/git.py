@@ -470,6 +470,11 @@ def _grep_segments(head: list[str]) -> tuple[list[tuple[bool, list[str]]], bool]
     if any; a positional segment is one token. The flag reports whether an
     option followed a positional: git grep stops option parsing at the pattern,
     so ``grep 'def x' -A 4`` exits 128.
+
+    This is grep's own normaliser, not a second option table: the authorisation
+    decision (which option a token is, and whether its value may be read) is
+    ``normalize_git_args``, and this only groups the tokens it already let
+    through so a misplaced option can be moved and oversized context dropped.
     """
     segments: list[tuple[bool, list[str]]] = []
     seen_positional = misplaced = False
@@ -816,7 +821,6 @@ def _validate_git_invocation(
     *,
     tmpdir: str = "",
     checkout_roots: Sequence[str] = (),
-    normalized: NormalizedArgs | None = None,
 ) -> NormalizedArgs:
     """Run every guard a normalized git invocation must pass, in order.
 
@@ -833,9 +837,8 @@ def _validate_git_invocation(
     re-scan raw tokens for a value (the raw scans before it stay as a second
     layer).
 
-    Args:
-        normalized: A parse already made by the caller. When omitted, the
-            invocation is parsed here.
+    Returns:
+        The one parse of the invocation, whose ``argv`` the tool runs.
 
     Raises:
         ToolRefusedError: on every refusal — the verb redirect, the read-only
@@ -882,7 +885,7 @@ def _validate_git_invocation(
     _reject_file_writing_flags(command, args)
     # Parse once, then check what the parse resolved: an option's value class is
     # only knowable after the verb's own table has resolved the spelling.
-    parsed = normalized if normalized is not None else normalize_git_args(command, args)
+    parsed = normalize_git_args(command, args)
     _validate_option_values(command, parsed, cwd, tmpdir=tmpdir, checkout_roots=checkout_roots)
     _reject_credential_path_operands(args, cwd=cwd, tmpdir=tmpdir, checkout_roots=checkout_roots)
     if command == "ls-remote":

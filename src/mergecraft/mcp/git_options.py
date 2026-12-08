@@ -121,9 +121,20 @@ def _value_specs(
 def _refused_specs(verb: str) -> dict[str, OptionSpec]:
     """Long options the raw-token guards refuse, mirrored with their own reason."""
     return {
-        name: OptionSpec(name, "flag", "refused", reason)
+        name: OptionSpec(name, _REFUSED_ARITY.get(name, "flag"), "refused", reason)
         for name, reason in _REFUSED_LONG_OPTIONS.get(verb, {}).items()
     }
+
+
+# Refused options whose value binds to the option rather than to the next operand.
+# The parse still has to consume it, so the operand after it is never mistaken for
+# the value of the option that follows.
+_REFUSED_ARITY: dict[str, Arity] = {
+    "--contents": "required",
+    "--ignore-revs-file": "required",
+    "--upload-pack": "required",
+    "--exec": "required",
+}
 
 
 def _short(letter: str, arity: Arity = "flag", value_class: ValueClass = "none") -> OptionSpec:
@@ -152,7 +163,6 @@ def _short_values(
 # ---------------------------------------------------------------------------
 
 _DIFF_REQUIRED: dict[str, ValueClass] = {
-    "-O": "path",
     "--line-prefix": "opaque",
     "--src-prefix": "opaque",
     "--dst-prefix": "opaque",
@@ -190,10 +200,6 @@ _DIFF_OPTIONAL: dict[str, ValueClass] = {
     "--abbrev": "count",
     "--find-renames": "count",
     "--find-copies": "count",
-    "-M": "count",
-    "-C": "count",
-    "-B": "count",
-    "-l": "count",
 }
 
 _DIFF_FLAGS: tuple[str, ...] = (
@@ -246,21 +252,10 @@ _DIFF_FLAGS: tuple[str, ...] = (
     "--follow",
     "--no-relative",
     "--no-follow",
-    "-p",
-    "-s",
-    "-u",
-    "-a",
-    "-b",
-    "-w",
-    "-W",
-    "-z",
-    "-E",
-    "-F",
-    "-P",
 )
 
 _DIFF_SHORTS: dict[str, OptionSpec] = {
-    **_short_flags("psuabwWzGIR"),
+    **_short_flags("mpsuabwWz"),
     **_short_values(
         required={
             "S": "pattern",
@@ -367,20 +362,6 @@ _LOG_FLAGS: tuple[str, ...] = (
     "--column",
     "--cc",
     "--namespaces",
-    "-p",
-    "-s",
-    "-u",
-    "-c",
-    "-m",
-    "-z",
-    "-i",
-    "-E",
-    "-F",
-    "-P",
-    "-W",
-    "-a",
-    "-b",
-    "-w",
 )
 
 _LOG_SHORTS: dict[str, OptionSpec] = {
@@ -430,12 +411,6 @@ def _patch_table(*, family: str) -> dict[str, OptionSpec]:
 # ---------------------------------------------------------------------------
 
 _GREP_REQUIRED: dict[str, ValueClass] = {
-    "-e": "pattern",
-    "-f": "path",
-    "-A": "count",
-    "-B": "count",
-    "-C": "count",
-    "-m": "count",
     "--after-context": "count",
     "--before-context": "count",
     "--context": "count",
@@ -444,7 +419,7 @@ _GREP_REQUIRED: dict[str, ValueClass] = {
     "--threads": "count",
 }
 
-_GREP_OPTIONAL: dict[str, ValueClass] = {"--color": "opaque", "-O": "opaque"}
+_GREP_OPTIONAL: dict[str, ValueClass] = {"--color": "opaque"}
 
 _GREP_SHORTS: dict[str, OptionSpec] = {
     **_short_values(
@@ -464,6 +439,10 @@ _GREP_SHORTS: dict[str, OptionSpec] = {
 _GREP_LONGS: dict[str, OptionSpec] = {
     **_flag_specs(sorted(_GREP_LONG_OPTIONS)),
     **_value_specs(_GREP_REQUIRED, _GREP_OPTIONAL),
+    **_refused_specs("grep"),
+    "--no-index": OptionSpec(
+        "--no-index", "flag", "refused", "searches files outside any repository"
+    ),
     "--open-files-in-pager": OptionSpec(
         "--open-files-in-pager",
         "optional",
@@ -471,11 +450,6 @@ _GREP_LONGS: dict[str, OptionSpec] = {
         "opens a pager — arbitrary command execution",
     ),
 }
-for _name, _reason in _REFUSED_LONG_OPTIONS["grep"].items():
-    _GREP_LONGS[_name] = OptionSpec(_name, "flag", "refused", _reason)
-_GREP_LONGS["--no-index"] = OptionSpec(
-    "--no-index", "flag", "refused", "searches files outside any repository"
-)
 
 _BLAME_SHORTS: dict[str, OptionSpec] = {
     **_short_values(required={"S": "path", "L": "opaque"}, optional={"C": "count", "M": "count"}),
@@ -546,8 +520,6 @@ _LS_FILES_LONGS: dict[str, OptionSpec] = {
     ),
     **_value_specs(
         required={
-            "-X": "path",
-            "-x": "pattern",
             "--exclude-from": "path",
             "--exclude": "pattern",
             "--exclude-per-directory": "opaque",
@@ -647,13 +619,13 @@ _LS_REMOTE_LONGS: dict[str, OptionSpec] = {
     ),
     **_value_specs(required={"--sort": "opaque"}),
     **_refused_specs("ls-remote"),
+    "--server-option": OptionSpec(
+        "--server-option",
+        "required",
+        "refused",
+        "sends option text to the remote — option not available through this tool",
+    ),
 }
-_LS_REMOTE_LONGS["--server-option"] = OptionSpec(
-    "--server-option",
-    "required",
-    "refused",
-    "sends option text to the remote — option not available through this tool",
-)
 
 _FOR_EACH_REF_LONGS: dict[str, OptionSpec] = {
     **_flag_specs(
@@ -748,12 +720,10 @@ _STATUS_LONGS: dict[str, OptionSpec] = {
         optional={
             "--porcelain": "opaque",
             "--untracked-files": "opaque",
-            "-u": "opaque",
             "--ignored": "opaque",
             "--ignore-submodules": "opaque",
             "--column": "opaque",
             "--find-renames": "count",
-            "-M": "count",
         },
     ),
 }
