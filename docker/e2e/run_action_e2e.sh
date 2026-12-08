@@ -11,6 +11,7 @@
 #   E2E_GITHUB_CONTROL_URL (optional host-side URL; Docker host maps to loopback)
 #   E2E_CHECK_RUNS_DIR   (host path; default docker/e2e/fixtures/check-runs/<event>)
 #   E2E_WORK_DIR         (scratch dir for GITHUB_OUTPUT / workspace copy)
+#   E2E_PROVIDER_MODE    (approve [default] | no-submission | request-changes | crash | malformed)
 #
 # Local Linux runs retain root-owned fixture/output files in E2E_WORK_DIR for
 # debugging (the controller must own the local Git origin). After inspection,
@@ -26,6 +27,8 @@ E2E_DIR="${ROOT}/docker/e2e"
 API_URL="${E2E_GITHUB_API_URL:-http://host.docker.internal:8765}"
 WORK_DIR="${E2E_WORK_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/mergecraft-e2e.XXXXXX")}"
 CHECK_RUNS_DIR="${E2E_CHECK_RUNS_DIR:-${E2E_DIR}/fixtures/check-runs/live}"
+PROVIDER_MODE="${E2E_PROVIDER_MODE:-approve}"
+SHIM_DIR="${WORK_DIR}/fake-provider-cli"
 echo "» E2E artifacts retained in: ${WORK_DIR}"
 
 # The local origin invokes git-upload-pack inside the Action container. Create
@@ -56,8 +59,11 @@ PYCONFIG
 HEAD_SHA="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["pull_request"]["head"]["sha"])' "${WORK_DIR}/github/event.json")"
 OUTPUT_SCHEMA="$(python3 -c 'import sys,json; sys.path.insert(0,sys.argv[1]); from fake_provider import OUTPUT_SCHEMA; print(json.dumps(OUTPUT_SCHEMA))' "${E2E_DIR}/fake-provider-cli")"
 
-# Fake CLI shims must win over the image's real agent CLIs.
-chmod +x "${E2E_DIR}/fake-provider-cli/claude" "${E2E_DIR}/fake-provider-cli/codex"
+# Fake CLI shims must win over the image's real agent CLIs. Copy them so the
+# selected mode travels in a file beside the shim, never in the repository tree.
+cp -R "${E2E_DIR}/fake-provider-cli" "${SHIM_DIR}"
+printf '%s\n' "${PROVIDER_MODE}" > "${SHIM_DIR}/mode"
+chmod +x "${SHIM_DIR}/claude" "${SHIM_DIR}/codex"
 
 echo "» E2E: image=${IMAGE} event=${EVENT_NAME} api=${API_URL}"
 set +e
@@ -67,7 +73,7 @@ docker run --rm \
   -v "${WORK_DIR}/workspace:/github/workspace" \
   -v "${WORK_DIR}/runner-temp:/github/runner-temp" \
   -v "${WORK_DIR}/github:/github/file_commands" \
-  -v "${E2E_DIR}/fake-provider-cli:/opt/e2e-shim:ro" \
+  -v "${SHIM_DIR}:/opt/e2e-shim:ro" \
   -v "${E2E_DIR}/fixtures/events:/opt/e2e-events:ro" \
   -e PATH="/opt/e2e-shim:/opt/mergecraft/.venv/bin:/usr/local/bin:/usr/bin:/bin" \
   -e GITHUB_ACTIONS=true \
@@ -99,18 +105,28 @@ set -e
 # Fork-head pull_request_target + provider credentials must refuse before review
 # (lane B D2b). The fixture event is an external fork; credentials stay in env
 # so the gate is exercised. mergecraft gha exits 30 (configuration_error).
+REQUIRE_CHECK_RUNS_ARG=()
+MODE_ASSERTION_ARG=()
 if [[ "${EVENT_NAME}" == "pull_request_target" ]]; then
   EXPECT_OUTCOME="configuration_error"
-  REQUIRE_CHECK_RUNS_ARG=()
   if [[ "${ACTION_EXIT}" -ne 30 ]]; then
     echo "FAIL: fork pull_request_target expected exit 30 (configuration_error), got ${ACTION_EXIT}" >&2
     exit 1
   fi
 else
-  EXPECT_OUTCOME="passed"
-  REQUIRE_CHECK_RUNS_ARG=(--require-check-runs)
-  if [[ "${ACTION_EXIT}" -ne 0 ]]; then
-    exit "${ACTION_EXIT}"
+  EXPECT_OUTCOME="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from assert_e2e_outputs import PROVIDER_MODE_EXPECTATIONS; print(PROVIDER_MODE_EXPECTATIONS[sys.argv[2]][0])' "${E2E_DIR}" "${PROVIDER_MODE}")"
+  EXPECTED_EXIT=30
+  if [[ "${EXPECT_OUTCOME}" == "passed" ]]; then
+    EXPECTED_EXIT=0
+  fi
+  if [[ "${ACTION_EXIT}" -ne "${EXPECTED_EXIT}" ]]; then
+    echo "FAIL: provider mode ${PROVIDER_MODE} expects outcome ${EXPECT_OUTCOME} (exit ${EXPECTED_EXIT}), got ${ACTION_EXIT}" >&2
+    exit 1
+  fi
+  if [[ "${PROVIDER_MODE}" == "approve" ]]; then
+    REQUIRE_CHECK_RUNS_ARG=(--require-check-runs)
+  else
+    MODE_ASSERTION_ARG=(--provider-mode "${PROVIDER_MODE}")
   fi
 fi
 
@@ -119,6 +135,7 @@ python3 "${E2E_DIR}/assert_e2e_outputs.py" \
   --check-runs-dir "${CHECK_RUNS_DIR}" \
   --expect-outcome "${EXPECT_OUTCOME}" \
   --expected-head-sha "${HEAD_SHA}" \
-  "${REQUIRE_CHECK_RUNS_ARG[@]}"
+  "${REQUIRE_CHECK_RUNS_ARG[@]}" \
+  "${MODE_ASSERTION_ARG[@]}"
 
-echo "» E2E OK: ${EVENT_NAME}"
+echo "» E2E OK: ${EVENT_NAME} (provider mode: ${PROVIDER_MODE})"

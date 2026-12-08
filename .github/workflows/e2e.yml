@@ -129,6 +129,15 @@ jobs:
           rm -f "${E2E_CHECK_RUNS_DIR}"/*.json
           docker/e2e/run_action_e2e.sh "${E2E_IMAGE}" pull_request
 
+      - name: Action E2E — failing provider modes
+        env:
+          E2E_GITHUB_API_URL: http://host.docker.internal:${{ env.E2E_MOCK_PORT }}
+        run: |
+          for mode in no-submission request-changes crash malformed; do
+            rm -f "${E2E_CHECK_RUNS_DIR}"/*.json
+            E2E_PROVIDER_MODE="${mode}" docker/e2e/run_action_e2e.sh "${E2E_IMAGE}" pull_request
+          done
+
       - name: Action E2E — pull_request_target fixture
         env:
           E2E_GITHUB_API_URL: http://host.docker.internal:${{ env.E2E_MOCK_PORT }}
