@@ -21,8 +21,10 @@ def _agent_table() -> dict[str, AgentImpl]:
         from mergecraft.agents.cursor import cursor
         from mergecraft.agents.gemini import gemini
         from mergecraft.agents.opencode import opencode
+        from mergecraft.agents.sdk import sdk
 
         _agents = {
+            "agents-sdk": sdk,
             "claude": claude,
             "codex": codex,
             "cursor": cursor,

@@ -6,6 +6,11 @@ help string added later is covered too.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
 import re
 
 import typer
@@ -71,3 +76,32 @@ def test_unknown_command_suggests_once() -> None:
 
     assert result.exit_code == 2
     assert result.output.count("Did you mean") == 1
+
+
+def test_legacy_credential_can_read_stdin_without_echoing_it(tmp_path: Path) -> None:
+    base = ["provider", "auth", "no-such-provider", "--cwd", str(tmp_path), "--api-key"]
+    runner = CliRunner()
+    secret = "example-local-credential"
+    piped = runner.invoke(app, [*base, "-"], input=secret + "\n")
+    assert "unknown provider" in piped.output
+    assert "deprecated" not in piped.output
+    assert secret not in piped.output
+    legacy = runner.invoke(app, [*base, secret])
+    assert legacy.exit_code == 2
+    assert "Pipe the credential" in legacy.stderr
+    assert "unknown provider" not in legacy.output
+    assert secret not in legacy.output
+    empty = runner.invoke(app, [*base, "-"], input="\n")
+    assert "Standard input contained no credential" in empty.stderr
+
+
+def test_local_repo_aliases_select_the_same_credential_directory(tmp_path: Path) -> None:
+    from mergecraft.cli.startup_env import startup_local_target
+
+    for option in ("--repo", "-r", "--cwd"):
+        assert startup_local_target(app, ["memory", "list", option, str(tmp_path)]) == tmp_path
+    for option in ("--repo-root", "--cwd"):
+        assert (
+            startup_local_target(app, ["evidence", "show", "sample", option, str(tmp_path)])
+            == tmp_path
+        )

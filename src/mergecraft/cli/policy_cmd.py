@@ -73,6 +73,7 @@ def lint_cmd(
     repo: Path = typer.Option(
         Path("."),
         "--repo",
+        "--cwd",
         "-r",
         help="Repository root containing ``.mergecraft/policy/``.",
         exists=True,
@@ -108,6 +109,7 @@ def run_fixtures_cmd(
     repo: Path = typer.Option(
         Path("."),
         "--repo",
+        "--cwd",
         "-r",
         help="Repository root containing ``.mergecraft/policy/``.",
         exists=True,

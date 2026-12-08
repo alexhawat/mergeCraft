@@ -1,4 +1,12 @@
-"""Skip agent dispatch when this exact head SHA already has a trusted review (#1490)."""
+"""Skip agent dispatch when this exact head SHA already has requested changes (#1490).
+
+The skip reuses only a blocking verdict. A pass on the same head is reviewed again:
+the authenticated review history proves who reviewed the head, but not that the
+review still applies (the base can move without the head changing), so it cannot
+grant approval. Carrying a pass over needs the re-approval proof instead
+(:mod:`mergecraft.reapproval`: a trusted App's check and the review-policy stamp).
+Reusing requested changes can only keep a merge blocked, never unblock one.
+"""
 
 from __future__ import annotations
 
@@ -41,7 +49,7 @@ async def evaluate_same_head_skip(
 
     reviews = await list_mergecraft_reviews(ctx, pull_number=pull_number)
     prior = trusted_completed_review_on_head(reviews, head_sha)
-    if prior is None:
+    if prior is None or str(prior.get("state")).upper() != "CHANGES_REQUESTED":
         return None
     review_id = prior.get("id")
     pointer = f"prior review on `{head_sha[:12]}`"
@@ -54,16 +62,52 @@ async def evaluate_same_head_skip(
         pointer += f" ({url})"
         relied_on = (url,)
     reason = (
-        "This head SHA already has a trusted mergeCraft review; "
-        f"reusing {pointer} instead of dispatching the agent again."
+        "This head SHA already has a trusted mergeCraft review that requested changes; "
+        f"reusing {pointer} instead of dispatching the agent again. Push a commit or "
+        "dispatch a review to get a new one."
     )
     return TriageDecision(
         tier="skip", recognizer=SAME_HEAD_RECOGNIZER, reason=reason, relied_on_checks=relied_on
     )
 
 
+SUPERSEDED_HEAD_RECOGNIZER = "supersededHead"
+
+
+async def evaluate_superseded_head(
+    ctx: ToolContext, *, head_sha: str, pull_number: int
+) -> TriageDecision | None:
+    """Build a skip decision when the pull request has moved past this run's head.
+
+    A run is started for one head SHA. Checkout follows the pull request, so a
+    run that is still going after a newer push would review and publish on the
+    newer head, in the place of the run that was started for it. Such a run is
+    superseded: it reviews nothing. The lookup failing, or either SHA not being
+    a full commit id, leaves the normal path open.
+    """
+    if not _HEAD_SHA_RE.fullmatch(head_sha or ""):
+        return None
+    try:
+        pull = await ctx.scm.get_pull(ctx.repo.owner, ctx.repo.name, pull_number)
+    except Exception:
+        return None
+    head = pull.get("head") if isinstance(pull, dict) else None
+    live_sha = head.get("sha") if isinstance(head, dict) else None
+    if not isinstance(live_sha, str) or not _HEAD_SHA_RE.fullmatch(live_sha):
+        return None
+    if live_sha.casefold() == head_sha.casefold():
+        return None
+    reason = (
+        f"This run was started for head `{head_sha[:12]}`, and the pull request is now at "
+        f"`{live_sha[:12]}`. The run for the newer head reviews it; this one reviews nothing."
+    )
+    return TriageDecision(tier="skip", recognizer=SUPERSEDED_HEAD_RECOGNIZER, reason=reason)
+
+
 __all__ = [
     "SAME_HEAD_RECOGNIZER",
+    "SUPERSEDED_HEAD_RECOGNIZER",
     "evaluate_same_head_skip",
+    "evaluate_superseded_head",
     "trusted_completed_review_on_head",
 ]

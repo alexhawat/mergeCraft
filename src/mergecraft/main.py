@@ -531,8 +531,11 @@ async def _run_review_after_analyze(
     triage_out = await _triage_gate(ctx)
     if triage_out is not None:
         return _skip_without_review_diff(ctx, triage_out)
-    from mergecraft.action.review_policy import _same_head_skip_gate
+    from mergecraft.action.review_policy import _same_head_skip_gate, _superseded_head_gate
 
+    superseded = await _superseded_head_gate(ctx)
+    if superseded is not None:
+        return _skip_without_review_diff(ctx, superseded)
     same_head = await _same_head_skip_gate(ctx)
     if same_head is not None:
         return _skip_without_review_diff(ctx, same_head)

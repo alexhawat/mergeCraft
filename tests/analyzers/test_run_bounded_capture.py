@@ -140,6 +140,48 @@ def test_small_output_is_unchanged(tmp_path: Path) -> None:
     assert "analyzer output exceeded" not in outcome.output
 
 
+@pytest.mark.timeout(60)
+def test_undecodable_bytes_do_not_stop_the_drain(tmp_path: Path) -> None:
+    """A child's invalid UTF-8 must not leave the pipe unread and the run mislabelled."""
+    script = (
+        "import sys\n"
+        "sys.stdout.buffer.write(b'\\xff\\xfe')\n"
+        "sys.stdout.buffer.flush()\n"
+        "sys.stdout.buffer.write(b'x' * (4 * 1024 * 1024))\n"
+        "sys.stdout.buffer.flush()\n"
+    )
+
+    started = time.monotonic()
+    outcome = run_mod.run_plan(_plan(tmp_path, script, timeout_s=20))
+
+    assert outcome.status == "passed"
+    assert outcome.exit_code == 0
+    assert time.monotonic() - started < 15
+    assert "on stdout was not valid UTF-8" in outcome.output
+    assert "undecodable bytes were replaced" in outcome.output
+    assert "exceeded the capture limit" not in outcome.output
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
+@pytest.mark.timeout(60)
+def test_a_pipe_holder_outside_the_group_is_not_waited_for_twice(tmp_path: Path) -> None:
+    """The timeout drain has one shared bound, not one per reader."""
+    holder = (
+        "import subprocess, sys, time\n"
+        "subprocess.Popen("
+        "[sys.executable, '-c', 'import time; time.sleep(15)'], start_new_session=True"
+        ")\n"
+        "time.sleep(15)\n"
+    )
+
+    started = time.monotonic()
+    outcome = run_mod.run_plan(_plan(tmp_path, holder, timeout_s=1))
+    elapsed = time.monotonic() - started
+
+    assert outcome.status == "timed_out"
+    assert elapsed < 9
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
 @pytest.mark.timeout(60)
 def test_timeout_still_kills_the_process_group(tmp_path: Path) -> None:

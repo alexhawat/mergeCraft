@@ -1,0 +1,10 @@
+{
+  "default": "all",
+  "description": "Which secondary reviewers the run needs. ``all`` (default): every configured reviewer is required, and any one that fails or times out makes the run inconclusive. ``marked``: only reviewers with ``required: true`` under ``agents:`` count; any other failure is recorded as a degradation note.",
+  "enum": [
+    "all",
+    "marked"
+  ],
+  "title": "Rosterrequired",
+  "type": "string"
+}

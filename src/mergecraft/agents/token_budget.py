@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from mergecraft.jev.cost import TokenBudget, compute_cost
 
 PROVIDER_PATHS: Final[frozenset[str]] = frozenset(
-    {"claude", "codex", "cursor", "gemini", "opencode", "jev"}
+    {"agents-sdk", "claude", "codex", "cursor", "gemini", "opencode", "jev"}
 )
 
 _RUN_BUDGET: ContextVar[TokenBudget | None] = ContextVar(

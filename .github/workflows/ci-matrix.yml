@@ -16,9 +16,9 @@ name: CI matrix
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, dep_test]
   push:
-    branches: [main]
+    branches: [main, dep_test]
   schedule:
     - cron: "43 5 * * *"
   workflow_dispatch:

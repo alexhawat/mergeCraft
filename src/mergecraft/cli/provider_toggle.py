@@ -180,13 +180,13 @@ def _clear_local(secrets: ProviderSecrets, env_path: Path) -> tuple[list[str], l
     disable``: the key stays present so the operator can see what the repo
     expects and re-enable in place.
     """
-    from mergecraft.cli.auth_cmd import _write_env_value
+    from mergecraft.cli.auth_cmd import write_env_value
 
     cleared: list[str] = []
     failed: list[str] = []
     # Not short-circuited — a failure on one key must not strand the rest.
     for key in secrets.local:
-        if _write_env_value(env_path, key, ""):
+        if write_env_value(env_path, key, ""):
             cleared.append(key)
         else:
             failed.append(key)

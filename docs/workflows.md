@@ -98,7 +98,7 @@ mergecraft review --cwd ../feature-wt --base origin/main # linked worktree vs or
 mergecraft review --repo .                               # explicit local checkout
 mergecraft review --repo owner/repo --head feature --base main   # public GitHub repo at a branch
 mergecraft review --repo owner/repo --head pull/42/head --base main  # open or past GitHub PR
-mergecraft review --repo https://github.com/o/r --token "$GH_TOKEN"  # private repo
+mergecraft review --repo https://github.com/o/r # private repo, reads GH_TOKEN
 mergecraft review --staged                               # staged changes only
 mergecraft review --diff changes.patch --dry-run         # inspect the prompt, no LLM call
 gh pr diff 42 > /tmp/pr-42.diff && mergecraft review --diff /tmp/pr-42.diff
@@ -162,7 +162,7 @@ permissions:
 jobs:
   review:
     steps:
-      - uses: alexhawat/mergeCraft@44bd67c55666303d5bd35efed5ef53868b27bb46 # v0.1.0a6
+      - uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
         with:
           sarif_upload: enabled
 ```
@@ -180,7 +180,7 @@ Every run can emit a per-request span tree — to local JSONL, to
 default:
 
 ```yaml
-- uses: alexhawat/mergeCraft@44bd67c55666303d5bd35efed5ef53868b27bb46 # v0.1.0a6
+- uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
   with:
     tracing: enabled
     tracing-to: logfire
@@ -308,6 +308,48 @@ head branch — the base moved, say — because nothing then re-triggers the run
 A conflicted PR is unmergeable on its own account anyway, so weigh this against
 running with secrets in scope rather than treating it as decisive.
 
+## The `dep_test` staging branch
+
+This repository stages dependency updates and mechanical refactors on a
+long-lived `dep_test` branch, then promotes them to `main` together. The branch
+gets CI but no mergeCraft review.
+
+**A pull request into `dep_test`, or a push to it, runs:**
+
+- `ci.yml`: every required `Verify (…)` job, with the same tiers as `main`
+  ([CI tiers](ci-tiers.md)). A push publishes the `mergecraft-coverage-json`
+  artifact that a later `dep_test` pull request's coverage-delta step uses as its
+  baseline.
+- `integration.yml`, `codeql.yml` and `ci-matrix.yml`.
+- Workflows with no branch filter, as for any base: `agents-sdk-smoke.yml`
+  (when its paths change), and `bump-action-pin.yml` when a pull request is
+  closed (its job is skipped unless the merged head branch is
+  `chore/action-manifest-*`).
+
+`dep_test` is listed by name in each of those trigger lists, not matched by a
+pattern.
+
+**The review workflow does not run.** `mergecraft.yml` is a
+`pull_request_target` workflow, so it runs with repository secrets, and its
+branch list leaves `dep_test` out on purpose. A pull request into `dep_test`
+gets no `mergecraft review` and no `mergecraft-approval` check, and costs no
+model call. A test in `tests/ci/` fails if any `pull_request_target` workflow's
+branch list names `dep_test` or has a pattern that matches it.
+
+Three `pull_request_target` workflows have no branch filter, so they also run
+for `dep_test` pull requests. None of them checks out or runs pull-request
+code:
+
+| Workflow | When it runs | What it does for a `dep_test` pull request |
+|---|---|---|
+| `changelog-preview.yml` | opened, synchronized, edited, labelled | Posts a changelog preview comment and status. It receives no repository secrets and is not a required check |
+| `auto-close-fixed-issues.yml` | on close | When the pull request is merged, it closes every issue its body references with a closing keyword (`Closes #N`, `Fixes #N`) and comments that the fix was merged into `dep_test`. This happens before the change reaches `main`, so leave closing keywords out of `dep_test` pull requests that should not close an issue yet |
+| `findings-carryover.yml` | on close | Files an issue for each mergeCraft review finding the pull request left unresolved. A `dep_test` pull request is not reviewed, so it has no findings and the sweep files nothing |
+
+**Promotion into `main` is an ordinary pull request.** It runs every workflow a
+pull request into `main` runs, including the mergeCraft review, and needs the
+approval and required checks the `main` rulesets ask for.
+
 ## Action pin and evidence artifacts
 
 Pin `uses: alexhawat/mergeCraft@…` to a full commit SHA or a release tag
@@ -381,7 +423,7 @@ on:
       - "host/evals/**/*.jsonl"
       - "CHANGELOG.md"
 # ...
-      - uses: alexhawat/mergeCraft@44bd67c55666303d5bd35efed5ef53868b27bb46 # v0.1.0a6
+      - uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
         with:
           # Leave these out of the diff the reviewer sees on a mixed PR.
           # Newline- or comma-separated globs; `**` crosses directories.
@@ -492,6 +534,13 @@ review:
   still trigger a review if the workflow sends those events. Missing or
   unverifiable review history allows a review.
   `onRequest` suppresses automatic PR reviews, including ready events.
+- Whatever the frequency, a run on a head SHA whose newest verified mergeCraft
+  review requested changes does not review it again. It links that review and
+  reports a failing `mergecraft-approval` check, so a re-run cannot clear or hide
+  the request. A head whose newest review passed is reviewed again: carrying a
+  pass over needs the proof `review.fastPath.reapproval` checks
+  ([review checks](REVIEW-CHECKS.md)). Push a commit or use an
+  authorized manual dispatch to get a new review of a blocked head.
 
 The Action reads these settings from the base checkout for
 `pull_request_target` and the pinned base commit for `pull_request`. If it

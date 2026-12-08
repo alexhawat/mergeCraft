@@ -343,7 +343,7 @@ full record behind that summary.
   `python-dotenv`'s `quote_mode="always"` produced `MERGECRAFT_LOGFIRE_TOKEN='pylf_v2_eu_…'`,
   which broke grep workflows operators rely on to confirm a fresh save.
   Tokens (`[A-Za-z0-9_-]+`) and project labels (`[A-Za-z0-9_-/]+`) are safe
-  unquoted, so `_write_env_value` now calls `set_key(..., quote_mode="never")`.
+  unquoted, so `write_env_value` now calls `set_key(..., quote_mode="never")`.
   Test: `test_auth_logfire_writes_token_unquoted`
 - `mergecraft tracing logfire enable` now resolves the token + project via the
   same precedence layer used by every other mergecraft config command:
@@ -554,8 +554,8 @@ full record behind that summary.
   clears the local `.env` keys via `set_key` with an empty value and removes the
   `LOGFIRE_TOKEN` Actions secret via `gh secret delete` (a missing secret is
   treated as success — the post-condition we want — secret is absent — already
-  holds). Both commands reuse `_set_gh_secret`, `_validate_logfire_token`,
-  `_write_env_value`, and the local-env loader from `cli/app.py`; the new
+  holds). Both commands reuse `set_gh_secret`, `_validate_logfire_token`,
+  `write_env_value`, and the local-env loader from `cli/app.py`; the new
   module lives at `src/mergecraft/cli/tracing_logfire_cmd.py`. Tests in
   `tests/cli/test_tracing_logfire_cmd.py` (10 cases covering the four validators
   × scope permutations and the missing-secret idempotency)

@@ -315,7 +315,10 @@ async def run_ci_intelligence(
             record_sarif_findings(ctx.tool_state, sarif)
         coverage_names = [name.strip() for name in ctx.ci_coverage_artifacts if name.strip()]
         mutation_names = [name.strip() for name in ctx.ci_mutation_artifacts if name.strip()]
-        if coverage_names or mutation_names:
+        revert_proof_names = [
+            name.strip() for name in ctx.ci_revert_proof_artifacts if name.strip()
+        ]
+        if coverage_names or mutation_names or revert_proof_names:
             from mergecraft.ci.coverage import coverage_inputs_from_context
 
             diff, source_tree = coverage_inputs_from_context(ctx)
@@ -381,6 +384,20 @@ async def run_ci_intelligence(
                 record_ci_ingest_metadata(ctx.tool_state, skip_reason=mutation.skip_reason)
                 if mutation.findings:
                     record_ci_findings(ctx.tool_state, mutation.findings)
+            if revert_proof_names:
+                from mergecraft.ci.revert_proof import collect_ci_revert_proof_findings
+
+                revert_proof = await collect_ci_revert_proof_findings(
+                    ctx,
+                    client=client,
+                    runs=runs,
+                    artifacts=revert_proof_names,
+                    diff=diff,
+                    check_runs=check_runs,
+                )
+                record_ci_ingest_metadata(ctx.tool_state, skip_reason=revert_proof.skip_reason)
+                if revert_proof.findings:
+                    record_ci_findings(ctx.tool_state, revert_proof.findings)
         suite = await _GITHUB_PROVIDER.fetch_check_suite_logs(
             ctx, check_suite_id=check_suite_id, client=client, runs=runs
         )

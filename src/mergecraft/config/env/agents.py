@@ -101,6 +101,9 @@ class AgentRuntimeEnv(EnvSettings):
         default=None, validation_alias="MERGECRAFT_CODEX_AUTH_EXPORT"
     )
     model: _Stripped = Field(default=None, validation_alias="MERGECRAFT_MODEL")
+    agents_sdk_harvest_port: int | None = Field(
+        default=None, validation_alias="MERGECRAFT_AGENTS_SDK_HARVEST_PORT"
+    )
     agents_sdk_model: _Stripped = Field(
         default=None, validation_alias="MERGECRAFT_AGENTS_SDK_MODEL"
     )

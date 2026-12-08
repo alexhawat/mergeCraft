@@ -50,7 +50,7 @@ jobs:
       - name: Prepare release (Craft)
         id: craft
         # Pin: getsentry/craft@v2 → 2.30.1; dependabot owns bumps.
-        uses: getsentry/craft@b2a6fa4904f37b46f34b82330e0f3bf02a40f681 # v3.13.0
+        uses: getsentry/craft@e5409592f80c355d192d13124cf2f4359d8fe27f # v3.15.0
         with:
           version: ${{ inputs.version }}
           force: ${{ inputs.force && 'true' || 'false' }}
@@ -149,6 +149,36 @@ jobs:
           gh workflow run ci-cd.yml --ref "${PREPARED_BRANCH}"
           echo "Dispatched CI/CD on ${PREPARED_BRANCH}; its build-dist job uploads artifact-python-dist." >> "$GITHUB_STEP_SUMMARY"
 
+  tier-three:
+    name: Require full CI on the prepared release SHA
+    needs: prepare
+    if: ${{ needs.prepare.outputs.sha != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    steps:
+      - name: Dispatch and verify full CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_BRANCH: ${{ needs.prepare.outputs.branch }}
+          RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          set -euo pipefail
+          run_id=$(gh api --method POST "repos/$GH_REPO/actions/workflows/ci.yml/dispatches" \
+            -f ref="$RELEASE_BRANCH" -F return_run_details=true --jq '.workflow_run_id')
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          actual=$(gh api "repos/$GH_REPO/actions/runs/$run_id" --jq '.head_sha')
+          if [[ "$actual" != "$RELEASE_SHA" ]]; then
+            echo "::error::CI run $run_id targets $actual, expected $RELEASE_SHA"
+            exit 1
+          fi
+          echo "Tier 3 for \`$RELEASE_SHA\`: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run_id" >> "$GITHUB_STEP_SUMMARY"
+          gh run watch "$run_id" --exit-status --interval 30
+
   # EV3 eval regression gate — structural replay of the eval bank compared
   # against the committed baseline with the declared tolerance band
   # (mergecraft.evals.gate.DEFAULT_GATE_TOLERANCE). Blocking: a metric that
@@ -197,7 +227,7 @@ jobs:
   # release, GHCR version tags and merge-back PR follow in the same job.
   publish:
     name: Publish release
-    needs: [prepare, dispatch-build, eval-gate]
+    needs: [prepare, dispatch-build, eval-gate, tier-three]
     if: ${{ needs.prepare.outputs.branch != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -278,7 +308,7 @@ jobs:
           uv run python scripts/release_publish.py verify-dist --dist dist --version "$RELEASE_VERSION"
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Prepare the release Action tag
         env:
           GH_TOKEN: ${{ github.token }}

@@ -854,7 +854,7 @@ file that is missing.
 
 ```text
 mergecraft review --tracing|--no-tracing [--tracing-to <shorthand>] \
-                       [--trace-dir <path>] [--logfire-token <token>] \
+                       [--trace-dir <path>] [--logfire-token -] \
                        [--otel-endpoint <url>] \
                        [--tracing-content off|metadata|redacted|full] \
                        [--tracing-export-untrusted-content]

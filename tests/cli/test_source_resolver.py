@@ -172,6 +172,27 @@ def test_linked_worktree_resolves_common_dir(tmp_path: Path) -> None:
     assert result.base_ref == "main"
 
 
+def test_pinned_parent_does_not_need_a_second_shallow_fetch(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    content = _init_repo(tmp_path)
+    _git(content, "commit", "--allow-empty", "-m", "child")
+    bare = _init_bare_remote(tmp_path)
+    _push_to_bare(content, bare)
+    mod = _patch_local_git(monkeypatch)
+    head, parent = mod._run_git(["rev-list", "--max-count=2", "HEAD"], cwd=str(content)).split()
+    monkeypatch.setattr(
+        mod, "_fetch_remote_ref", lambda **kwargs: pytest.fail("redundant shallow fetch")
+    )
+    workspace = mod.resolve_workspace(
+        mod.SourceResolverSpec(repo=bare.as_uri(), head=head, base=parent)
+    )
+    assert (
+        mod._run_git(["merge-base", "HEAD", f"origin/{parent}"], cwd=str(workspace.cwd)).strip()
+        == parent
+    )
+
+
 @pytest.mark.parametrize("name", ["remote.git", "repo#name?literal.git"])
 def test_public_repo_url_source(
     monkeypatch: pytest.MonkeyPatch,

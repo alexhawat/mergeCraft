@@ -12,10 +12,20 @@ from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass
 from typing import Any
 
+from mergecraft.config.model_registry import normalize_model_id
 from mergecraft.config.roster_graph import AfterEdge, RosterGraphError, validate_after_graph
-from mergecraft.models import PROVIDERS
+from mergecraft.models import PROVIDERS, parse_model
 
 _SLOT_RE = re.compile(r"^p(\d+)$")
+_AGENT_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+
+#: The accepted roster name pattern, as the CLI reports it.
+AGENT_NAME_PATTERN = r"^[a-z][a-z0-9_-]{0,31}$"
+#: Roles the pipeline requires at least one explicit binding of.
+REQUIRED_ROSTER_ROLES = frozenset({"reviewer", "verifier"})
+#: Mirrors ``mergecraft.agents.registry.AgentRole``; kept as strings here so this
+#: module stays free of the agent runtime and its MCP dependency graph.
+_ROSTER_ROLES = frozenset({"orchestrator", "reviewer", "verifier", "recall", "judge", "classifier"})
 
 _AGENTS_KEY = "agents"
 _MODEL_CHAIN_KEY = "modelChain"
@@ -25,6 +35,170 @@ _ROLE_KEY = "role"
 
 class AgentRosterError(ValueError):
     """Raised when roster config or slot operations are invalid."""
+
+
+def validate_agent_name(name: str) -> str:
+    """Return *name* when it matches the roster pattern; raise otherwise."""
+    if not _AGENT_NAME_RE.match(name):
+        msg = f"invalid agent name {name!r}: must match pattern {AGENT_NAME_PATTERN}"
+        raise AgentRosterError(msg)
+    return name
+
+
+def effective_roster_role(agent_name: str, entry: Mapping[str, Any]) -> str | None:
+    """Return the role an ``agents:`` entry binds, falling back to its name."""
+    role_value = entry.get(_ROLE_KEY)
+    if role_value is not None:
+        return str(role_value).lower()
+    lowered = agent_name.lower()
+    return lowered if lowered in _ROSTER_ROLES else None
+
+
+def count_role_bindings(agents: Mapping[str, Any], role: str) -> int:
+    """Count ``agents:`` entries whose effective role is *role*."""
+    return sum(
+        1
+        for agent_name, entry in agents.items()
+        if isinstance(entry, Mapping) and effective_roster_role(str(agent_name), entry) == role
+    )
+
+
+def validate_single_orchestrator(agents: Mapping[str, Any]) -> None:
+    """Refuse a roster that declares more than one orchestrator binding."""
+    if count_role_bindings(agents, "orchestrator") > 1:
+        msg = "cannot create a second orchestrator — orchestrator may not be duplicated"
+        raise AgentRosterError(msg)
+
+
+def validate_role(role: str) -> str:
+    """Return the lower-case role when it names an ``AgentRole``; raise otherwise."""
+    from mergecraft.agents.registry import AgentRole
+
+    role_key = role.strip().lower()
+    try:
+        AgentRole(role_key)
+    except ValueError:
+        known = ", ".join(item.value for item in AgentRole)
+        msg = f"unknown role: {role!r} (expected one of: {known})"
+        raise AgentRosterError(msg) from None
+    return role_key
+
+
+def validate_new_agent(agent_name: str, agents: Mapping[str, Any]) -> None:
+    """Refuse a name an ``agents:`` mapping already binds."""
+    if agent_name in agents:
+        msg = f"agent {agent_name!r} already exists"
+        raise AgentRosterError(msg)
+
+
+def validate_orchestrator_binding(agent_name: str, role: str, agents: Mapping[str, Any]) -> None:
+    """Refuse a second orchestrator or an orchestrator role on another name."""
+    if role != "orchestrator":
+        return
+    if agent_name != "orchestrator":
+        msg = "orchestrator role is reserved for the primary agents.orchestrator binding"
+        raise AgentRosterError(msg)
+    if count_role_bindings(agents, "orchestrator") > 0:
+        msg = "cannot create a second orchestrator — orchestrator may not be duplicated"
+        raise AgentRosterError(msg)
+
+
+def validate_after_reference(after: str, agents: Mapping[str, Any]) -> str:
+    """Return *after* when it names an existing agent in *agents*; raise otherwise."""
+    validate_agent_name(after)
+    if after not in agents:
+        msg = f"unknown after agent {after!r}"
+        raise AgentRosterError(msg)
+    return after
+
+
+def validate_deletable(
+    agent_name: str, entry: Mapping[str, Any], agents: Mapping[str, Any]
+) -> None:
+    """Refuse deleting the last binding of a required role."""
+    role = effective_roster_role(agent_name, entry)
+    if role in REQUIRED_ROSTER_ROLES and count_role_bindings(agents, role) <= 1:
+        msg = f"cannot delete the last {role!r} binding — the pipeline requires at least one"
+        raise AgentRosterError(msg)
+
+
+def _provider_entries(document: Mapping[str, Any]) -> list[dict[str, Any]]:
+    raw = document.get("providers")
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        msg = "providers must be a list in config"
+        raise AgentRosterError(msg)
+    return [entry for entry in raw if isinstance(entry, dict)]
+
+
+def _find_provider_index(entries: list[dict[str, Any]], label: str) -> int | None:
+    lowered = label.strip().lower()
+    for index, entry in enumerate(entries):
+        if str(entry.get("label", "")).lower() == lowered:
+            return index
+    return None
+
+
+def _model_rows(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    raw = entry.get("models")
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        msg = "models must be a list on provider entry"
+        raise AgentRosterError(msg)
+    return [row for row in raw if isinstance(row, dict)]
+
+
+def _model_id_from_row(row: Mapping[str, Any]) -> str:
+    for key in ("id", "modelId", "model"):
+        value = row.get(key)
+        if value is not None:
+            return str(value)
+    return ""
+
+
+def registered_model_slug(document: Mapping[str, Any], provider_label: str, model_id: str) -> str:
+    """Validate ``provider_label/model_id`` against the document's ``providers:``."""
+    entries = _provider_entries(document)
+    labels = [str(entry["label"]) for entry in entries if entry.get("label")]
+    provider_label = provider_label.strip()
+    provider_index = _find_provider_index(entries, provider_label)
+    if provider_index is None:
+        registered = ", ".join(labels) if labels else "none"
+        msg = (
+            f"unknown provider {provider_label!r} — not registered; "
+            f"registered providers: {registered}"
+        )
+        raise AgentRosterError(msg)
+
+    entry = entries[provider_index]
+    provider_name = str(entry.get("label", provider_label))
+    normalised_id = normalize_model_id(provider_name, model_id)
+    if not normalised_id:
+        msg = "model id must not be empty"
+        raise AgentRosterError(msg)
+
+    for row in _model_rows(entry):
+        if _model_id_from_row(row) == normalised_id:
+            return f"{provider_name.strip().lower()}/{normalised_id}"
+    msg = (
+        f"unregistered model {normalised_id!r} on provider {provider_name!r} — "
+        "run mergecraft model add first"
+    )
+    raise AgentRosterError(msg)
+
+
+def validate_document_model_slug(document: Mapping[str, Any], slug: str) -> str:
+    """Return *slug* when this document registers it, using the CLI's own rules."""
+    try:
+        provider, model_id = parse_model(slug)
+    except ValueError as exc:
+        raise AgentRosterError(str(exc)) from None
+    models = document.get("models")
+    if isinstance(models, list) and slug in [str(item) for item in models]:
+        return slug
+    return registered_model_slug(document, provider, model_id)
 
 
 def parse_slot(token: str) -> int:
@@ -278,17 +452,30 @@ def write_roster(config: MutableMapping[str, Any], roster: Roster) -> None:
 
 
 __all__ = [
+    "AGENT_NAME_PATTERN",
+    "REQUIRED_ROSTER_ROLES",
     "AgentRosterError",
     "Roster",
     "RosterEntry",
     "add_model",
     "assign_slot",
+    "count_role_bindings",
+    "effective_roster_role",
     "load_roster",
     "model_chain_from_entry",
     "parse_slot",
     "preferred_model_slug",
+    "registered_model_slug",
     "remove_slot",
     "reviewer_model_chain_is_empty",
     "seed_reviewer_p0_if_empty",
+    "validate_after_reference",
+    "validate_agent_name",
+    "validate_deletable",
+    "validate_document_model_slug",
+    "validate_new_agent",
+    "validate_orchestrator_binding",
+    "validate_role",
+    "validate_single_orchestrator",
     "write_roster",
 ]

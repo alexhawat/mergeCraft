@@ -27,12 +27,12 @@ Use this when asked to add AI PR review to another repository.
    CLI binary is still `mergecraft`:
 
    ```bash
-   uv tool install mergecraft-action==0.1.0a6
+   uv tool install mergecraft-action==0.1.0a7
    mergecraft --install-completion   # optional shell completion
    ```
 
    Docs on `main` may describe unreleased behavior. Use the
-   [matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a6/docs)
+   [matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a7/docs)
    for this install; do not assume newer CLI flags or fixes are included.
 
    To run an unreleased commit instead, pin the distribution to the repository:
@@ -115,6 +115,9 @@ make ci         # full pre-merge gate
 - **Review behaviour:** read [`docs/REVIEW-DOCTRINE.md`](docs/REVIEW-DOCTRINE.md) before
   editing review logic under `modes/`, `agents/`, or `analyzers/`
 - **Examples:** generated under `examples/` — edit templates in `scripts/`, not generated files
+- **Friend UI:** `src/mergecraft/friend/static/app.css` is normative; its palette, type and
+  states are summarised in [`taste/friend/`](taste/friend/README.md). Change the canvas with
+  the stylesheet — `make design-tokens-check` fails when the two disagree
 - **MCP:** `mergecraft mcp serve` (HTTP, Bearer-required per-run token on an ephemeral port;
   reviewer role at `/mcp/reviewer`) and `mergecraft mcp list` — see [`docs/cli.md`](docs/cli.md)
 
@@ -138,3 +141,5 @@ Do not set these in CI or production workflows.
 - Do not weaken trust-tier or fail-closed security behaviour
   ([`docs/workflows.md`](docs/workflows.md), [`SECURITY.md`](SECURITY.md)).
 - Conventional Commits; subject ≤ 72 characters; no `--no-verify` unless the operator allows it.
+- A change to the friend stylesheet must touch `taste/friend/`; the design-token check runs in
+  `make ci-static` and fails when a canvas token and its CSS counterpart disagree.

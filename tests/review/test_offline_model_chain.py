@@ -129,6 +129,21 @@ async def test_offline_model_fallback_policy(
         assert set(dispatch["models"]) == {primary}
 
 
+async def test_capped_sdk_harvest_pins_the_actual_dispatch(
+    dispatch: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MERGECRAFT_AGENTS_SDK_HARVEST_PORT", "1234")
+    dispatch["settings"] = RepoSettings(models=[BACKUP, PRIMARY], allow_fallback=True)
+    head = offline_agent.resolve_model(slug=BACKUP, respect_env_override=False)
+    dispatch["results"][head] = AgentResult(
+        success=False, error="provider unavailable", metadata={"retryable": True}
+    )
+    result = await run(dispatch, tmp_path, BACKUP)
+    assert not result.success
+    # The normal same-model retry remains within the shared allowance.
+    assert dispatch["models"] == [head, head]
+
+
 @pytest.fixture
 def priced_provider() -> ProviderRegistryEntry:
     return ProviderRegistryEntry(label="paperinstruments", harness="opencode", envIndex=1)

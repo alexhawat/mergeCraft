@@ -20,6 +20,10 @@ mergecraft provider status --github   # also check repo secret presence
 
 Full command reference: [`docs/cli.md`](cli.md).
 
+The same edits are available without the command line: `mergecraft friend` draws
+the roster as a graph and edits it with the same rules (see
+[`docs/friend.md`](friend.md) § Editing the roster).
+
 ## Two files, two jobs
 
 | File | Owns |

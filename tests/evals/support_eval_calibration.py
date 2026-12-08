@@ -10,7 +10,7 @@ from tests.ci.workflow_support import REPO_ROOT, job, load_workflow, read_text
 STRUCTURAL_BASELINE: Final[str] = "evals/results/latest.json"
 EVAL_GATE_JOB_ID: Final[str] = "eval-gate"
 PROVIDER_PATHS: Final[frozenset[str]] = frozenset(
-    {"claude", "codex", "cursor", "gemini", "opencode", "jev"}
+    {"agents-sdk", "claude", "codex", "cursor", "gemini", "opencode", "jev"}
 )
 PROVIDER_SECRET_ENV: Final[frozenset[str]] = frozenset(
     {

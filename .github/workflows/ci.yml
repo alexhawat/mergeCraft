@@ -6,9 +6,9 @@ on:
   pull_request:
     # fix/review-pipeline-hardening is the stacked hardening base: its layer
     # PRs must run the same verify gate as a main-targeted PR.
-    branches: [main, pre-0.0.1, fix/review-pipeline-hardening, codex/audit-remediation]
+    branches: [main, pre-0.0.1, fix/review-pipeline-hardening, codex/audit-remediation, dep_test]
   push:
-    branches: [main, pre-0.0.1, "release/**"]
+    branches: [main, pre-0.0.1, "release/**", dep_test]
   schedule:
     # Nightly mutation advisory (non-blocking); runs on schedule only.
     - cron: "17 6 * * *"
@@ -73,7 +73,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/bootstrap
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -197,7 +197,7 @@ jobs:
 
   coverage-gate:
     name: Verify (coverage gate py3.14)
-    needs: changes
+    needs: [changes, verify-rules]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -224,8 +224,8 @@ jobs:
         with:
           python-version: "3.14"
         env:
-          # Tracing extra: exporter unit tests are part of coverage-measure (D14 / TH8).
-          MERGECRAFT_UV_EXTRAS: tracing
+          # Measure the SDK review driver and tracing exporters inside the full coverage run.
+          MERGECRAFT_UV_EXTRAS: tracing --extra agents
       - name: Coverage floors and ratchet
         if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
         env:
@@ -319,7 +319,7 @@ jobs:
   # classifier is read from the base blob so a PR cannot classify itself out.
   privileged-proofs:
     name: Privileged boundary proofs
-    needs: changes
+    needs: [changes, verify-rules]
     if: needs.changes.outputs.image_only != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -435,7 +435,7 @@ jobs:
   static-checks:
     name: Static checks (py${{ matrix.python }})
     # Static work needs only classification, not images or acceptance tests.
-    needs: changes
+    needs: [changes, verify-rules]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -618,7 +618,7 @@ jobs:
 
   security:
     name: Verify (security audit py${{ matrix.python }})
-    needs: changes
+    needs: [changes, verify-rules]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -652,7 +652,7 @@ jobs:
       - name: Scanner waivers are well-formed and unexpired
         if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14'
         run: python3 scripts/scanner_waivers.py
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14'
         with:
           node-version: "22"
@@ -765,7 +765,7 @@ jobs:
   # The check summary (GITHUB_STEP_SUMMARY / format_pr_gate_summary) states
   # that this proves structural replay, not live detection quality.
   eval-gate:
-    needs: changes
+    needs: [changes, verify-rules]
     if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
     name: Eval gate (structural replay, not live detection)
     runs-on: ubuntu-latest
@@ -810,7 +810,7 @@ jobs:
           make eval-trajectory-gate
 
   eval-rescore-delta:
-    needs: changes
+    needs: [changes, verify-rules]
     name: Eval rescore delta (advisory, reviewer surface)
     if: needs.changes.outputs.image_only != 'true' && (github.event_name == 'pull_request')
     runs-on: ubuntu-latest
@@ -849,7 +849,7 @@ jobs:
   # is not a live-reviewer comparison and leaves #737 open.
   # continue-on-error keeps it advisory, and it reads no provider secret.
   shadow-comparison:
-    needs: changes
+    needs: [changes, verify-rules]
     if: needs.changes.outputs.image_only != 'true'
     name: Shadow fixture replay (advisory, keyless)
     runs-on: ubuntu-latest

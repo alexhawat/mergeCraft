@@ -148,8 +148,8 @@ def _print_tracing_next_steps(console: Console) -> None:
         "\n[bold]next steps[/bold]\n"
         "  - enable the Logfire sink interactively:\n"
         "      [cyan]mergecraft tracing logfire enable[/cyan]\n"
-        "  - or set it up non-interactively (token + project):\n"
-        "      [cyan]mergecraft tracing logfire enable --token X --project Y[/cyan]\n"
+        "  - or read the token from standard input:\n"
+        "      [cyan]mergecraft tracing logfire enable --token - --project Y < token-file[/cyan]\n"
         "  - or disable remote tracing and keep a local JSONL file sink:\n"
         "      [cyan]export MERGECRAFT_TRACING=true[/cyan]\n"
         "      [cyan]export MERGECRAFT_TRACING_TO=local_files[/cyan]\n"
@@ -362,7 +362,7 @@ def render_resolved(resolved: dict[str, Any], *, sources: ConfigSources | None =
     if not resolved.get("enabled"):
         parts.append(
             "  next steps: mergecraft tracing logfire enable "
-            "[--token X --project Y] | or set MERGECRAFT_TRACING=true "
+            "[--project Y] with MERGECRAFT_LOGFIRE_TOKEN | or set MERGECRAFT_TRACING=true "
             "MERGECRAFT_TRACING_TO=local_files"
         )
     if sources is not None:

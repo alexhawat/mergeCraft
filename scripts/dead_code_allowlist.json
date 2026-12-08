@@ -249,6 +249,16 @@
     ]
   },
   {
+    "reason": "Versioned behaviour-verification report contract in mergecraft.verify.models and mergecraft.verify.review: the schema version, criterion statuses, JSON Schema export, behaviour-section renderer and always-empty Findings mapping. tests/verify imports and pins them from these submodules; the package root no longer re-exports them, so the production scan sees no caller.",
+    "symbols": [
+      "src/mergecraft/verify/models.py:function:verification_report_schema",
+      "src/mergecraft/verify/models.py:variable:CRITERION_STATUSES",
+      "src/mergecraft/verify/models.py:variable:VERIFICATION_SCHEMA_VERSION",
+      "src/mergecraft/verify/review.py:function:render_behavior_section",
+      "src/mergecraft/verify/review.py:function:verification_report_to_findings"
+    ]
+  },
+  {
     "reason": "Named Pydantic/dataclass fields, enum values, and public state/type aliases form serialized results, configuration schemas, or supported integration contracts. They are reviewed individually, not exempted by model/module pattern.",
     "symbols": [
       "src/mergecraft/action/inputs.py:variable:Shorthand",
@@ -257,6 +267,7 @@
       "src/mergecraft/agents/registry.py:variable:recorded_model",
       "src/mergecraft/agents/shared.py:variable:terminal_submission_id",
       "src/mergecraft/agents_sdk/loop.py:variable:final_report",
+      "src/mergecraft/agents_sdk/report.py:variable:schema_id",
       "src/mergecraft/agents_sdk/loop.py:variable:guardrail_violations",
       "src/mergecraft/analyzers/pattern.py:variable:ruleset_name",
       "src/mergecraft/analyzers/pattern.py:variable:ruleset_source",
@@ -270,6 +281,7 @@
       "src/mergecraft/ci/flaky.py:variable:blame_on_author",
       "src/mergecraft/ci/providers/github_actions.py:variable:supports_retry_state",
       "src/mergecraft/ci/red_green.py:variable:schema_id",
+      "src/mergecraft/ci/revert_proof.py:variable:schema_id",
       "src/mergecraft/ci/types.py:variable:failure_fingerprint",
       "src/mergecraft/ci/types.py:variable:job_url",
       "src/mergecraft/ci/types.py:variable:run_attempt",
@@ -489,6 +501,7 @@
   {
     "reason": "Public query, rendering, taxonomy and memory facade methods remain supported for callers and compatibility tests outside the production scan. They are not framework callbacks.",
     "symbols": [
+      "src/mergecraft/agents_sdk/report.py:method:to_json",
       "src/mergecraft/agents_sdk/types.py:method:severity_values",
       "src/mergecraft/analyzers/trust_posture.py:method:may_run_full_analyzers",
       "src/mergecraft/evidence/packet.py:method:is_required",
@@ -504,7 +517,6 @@
     "symbols": [
       "src/mergecraft/analyzers/__init__.py:function:__getattr__",
       "src/mergecraft/config/__init__.py:function:__getattr__",
-      "src/mergecraft/mcp/__init__.py:function:__getattr__",
       "src/mergecraft/utils/__init__.py:function:__getattr__"
     ]
   },
@@ -518,6 +530,21 @@
     "reason": "Pydantic exposes the build provenance field on the typed environment model. The standalone version path uses a lightweight reader with tested parity.",
     "symbols": [
       "src/mergecraft/config/env/runtime.py:variable:build_commit"
+    ]
+  },
+  {
+    "reason": "The OpenAI Agents SDK invokes its usage callback after each model response.",
+    "symbols": [
+      "src/mergecraft/agents_sdk/driver.py:method:on_llm_end"
+    ]
+  },
+  {
+    "reason": "The harvest script calls the broker externally. The stdlib HTTP server dispatches the method handlers and reads daemon_threads during shutdown.",
+    "symbols": [
+      "src/mergecraft/agents_sdk/harvest_budget.py:function:budget_broker",
+      "src/mergecraft/agents_sdk/harvest_budget.py:method:do_POST",
+      "src/mergecraft/agents_sdk/harvest_budget.py:method:log_message",
+      "src/mergecraft/agents_sdk/harvest_budget.py:attribute:daemon_threads"
     ]
   }
 ]

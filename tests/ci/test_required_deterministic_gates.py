@@ -33,7 +33,7 @@ def test_static_work_starts_without_waiting_for_the_final_gate() -> None:
     ci = load_workflow("ci.yml")
     checks = job(ci, "static-checks")
     gate = job(ci, "static")
-    assert as_list(checks["needs"]) == ["changes"]
+    assert as_list(checks["needs"]) == ["changes", "verify-rules"]
     assert checks["strategy"]["matrix"]["python"] == ["3.11", "3.14"]
     assert checks["strategy"]["fail-fast"] is False
     assert not checks.get("continue-on-error", False)
@@ -48,6 +48,13 @@ def test_static_work_starts_without_waiting_for_the_final_gate() -> None:
 
 
 _GATED_ON_RULES = (
+    "coverage-gate",
+    "privileged-proofs",
+    "static-checks",
+    "security",
+    "eval-gate",
+    "eval-rescore-delta",
+    "shadow-comparison",
     "toolchain",
     "test",
     "deterministic-integration",

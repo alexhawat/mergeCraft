@@ -28,13 +28,23 @@ column says where it runs today.
   these jobs there. They stay on PRs, and stay required through
   `Verify (static + build …)`, until a merge queue requires them. Moving them
   off PRs is a follow-up that has to land together with the ruleset change.
-- **Tier 4 is planned.** `release.yml` does not yet check that a SHA passed
-  tier 3 before publishing.
+- **The `dep_test` staging branch runs the same tiers as `main`.** `ci.yml`,
+  `integration.yml`, `codeql.yml` and `ci-matrix.yml` list it in both their
+  `pull_request` and `push` branch filters, so their tier 1–3 jobs run on a
+  pull request into `dep_test` and on a push to it as they do for `main`. The
+  `mergecraft.yml` review jobs do not run for `dep_test`, and nothing on it is
+  released or published (`ci-cd.yml` and `release.yml` do not run for it); see
+  [The `dep_test` staging branch](workflows.md#the-dep_test-staging-branch).
+- **Tier 4 requires a passing tier 3.** After Craft prepares the release
+  branch, the release workflow dispatches full CI on that branch, verifies the
+  run ID belongs to the prepared SHA, and waits for success before publishing.
+  GitHub retains the run URL and SHA in the release job summary.
 
 ## Job inventory: `ci.yml`
 
 | Job | Tier | Runs on | Reason |
 |-----|------|---------|--------|
+| `changes` | 1 | All CI events | Classifies code and image-only changes |
 | `Verify (rules py3.14)` | 1 | PR, merge group, push | Cheapest signal; gates the expensive jobs |
 | `Verify (toolchain py*)` | 2 | PR, merge group, push | Lockfile and toolchain match on both Pythons |
 | `Verify (tests …)` | 2 | PR, merge group, push | Full unit lane on py3.11 |
@@ -59,9 +69,77 @@ Docs-only PRs skip the work in the code-only jobs, and image-only PRs (a sole
 `action.yml` image pin) skip everything but the deployment-candidate check; the
 final gate knows which skips each of those allows.
 
-The other workflows (`integration.yml`, `ci-matrix.yml`, `e2e.yml`,
-`docker.yml`, `image-security.yml`, `codeql.yml`, `mergecraft.yml`,
-`ci-cd.yml`, `release.yml`) are not inventoried here yet.
+## Other workflow jobs
+
+Reusable jobs inherit the caller's event. Each row names the job IDs as declared
+in the workflow so that changes can be checked against this inventory.
+
+| Workflow | Job IDs | Tier | Purpose |
+| --- | --- | --- | --- |
+| `classify-pr.yml` | `changes` | 1 | Identify the paths that need checks |
+| `ci-matrix.yml` | `changes`, `scope` | 1 | Select compatibility checks |
+| `ci-matrix.yml` | `compat-smoke`, `extras` | 2 | Check installation and optional dependencies |
+| `ci-matrix.yml` | `compat-unit`, `macos-unit` | 3 | Exercise the supported runtime matrix |
+| `integration.yml` | `changes` | 1 | Select integration jobs |
+| `integration.yml` | `integration-pr`, `security-scope`, `otlp-collector-e2e` | 2 | Check changed coverage, Ruff rules, and telemetry |
+| `integration.yml` | `random-order` | 3 | Find suite order dependencies |
+| `integration.yml` | `integration-live` | 4 | Exercise live providers |
+| `e2e.yml` | `e2e-pr` | 3 | Exercise the built Action image and security boundary |
+| `e2e.yml` | `e2e-nightly` | 4 | Run broad and live release scenarios |
+| `docker.yml` | `build` | 3 | Build the image on demand |
+| `image-security.yml` | `scan` | 3 | Scan the actual image |
+| `codeql.yml` | `changes` | 1 | Select CodeQL jobs |
+| `codeql.yml` | `analyze` | 2 | Analyze code for security defects |
+| `mergecraft.yml` | `changes` | 1 | Identify changes for review |
+| `mergecraft.yml` | `image-review`, `wait-for-ci`, `review`, `review-codex`, `review-backstop`, `review-sonnet`, `approval-gate` | 2 | Review each PR and enforce its verdict |
+| `ci-cd.yml` | `verify`, `e2e-gate`, `build-images`, `sbom-scan` | 3 | Verify source, image behavior, and scan results |
+| `ci-cd.yml` | `build-dist`, `sign-attest`, `verify-images`, `publish-canonical`, `promote` | 4 | Package and promote verified artifacts |
+| `release.yml` | `prepare`, `dispatch-build`, `tier-three`, `eval-gate`, `publish` | 4 | Bind the release to the prepared, tested revision |
+| `agents-sdk-smoke.yml` | `smoke` | 2 | Run the SDK and MCP integration tests on changes |
+| `agents-sdk-smoke.yml` | `harvest` | Manual evaluation | Collect public failure candidates under a single $10 allowance |
+| `auto-close-fixed-issues.yml` | `close-referenced-issues` | 2 | Reconcile issue state after a PR merges |
+| `changelog-preview.yml` | `changelog-preview` | 2 | Render release notes for a PR |
+| `findings-carryover.yml` | `carryover` | 2 | Carry review findings to the next revision |
+| `ruleset-drift.yml` | `drift` | 3 | Verify protections on the main branch |
+| `security-sweep.yml` | `python-audit`, `image-scan`, `report` | 3 | Check dependencies and images on a schedule |
+| `test-durations.yml` | `durations` | 3 | Measure the full suite for shard balancing |
+| `action-pin-staleness.yml` | `staleness` | 3 | Check the deployed reviewer's age |
+| `bump-action-pin.yml` | `prepare` | 4 | Prepare deployment of a signed image |
+| `quickstart-smoke.yml` | `smoke` | 4 | Validate the source or published install against a real scratch PR |
+
+## Baseline before enabling a merge queue
+
+On 2026-11-30, the final successful `ci.yml` run on the PR head took
+**9.4 min p50 and 10.2 min p90** across 20 merged PRs. Pull-request workflows
+used **180.1 runner-minutes per PR** on average. The sample contains
+334 `pull_request` and `pull_request_target` runs on those head branches between
+PR creation and merge, including repeated pushes. Wall time runs from workflow
+creation to completion. Runner-minutes sum actual job start-to-finish durations
+over all attempts and operating systems, before billing multipliers or rounding.
+Repeat the same sample selection after 20 PRs merge with the queue active.
+
+| PR | Final CI wall time (min) | Runner-minutes across PR workflows |
+| --- | ---: | ---: |
+| [#1618](https://github.com/alexhawat/mergeCraft/pull/1618) | 9.4 | 347.4 |
+| [#1613](https://github.com/alexhawat/mergeCraft/pull/1613) | 9.0 | 321.1 |
+| [#1615](https://github.com/alexhawat/mergeCraft/pull/1615) | 9.7 | 257.3 |
+| [#1614](https://github.com/alexhawat/mergeCraft/pull/1614) | 10.0 | 61.6 |
+| [#1607](https://github.com/alexhawat/mergeCraft/pull/1607) | 8.0 | 55.9 |
+| [#1606](https://github.com/alexhawat/mergeCraft/pull/1606) | 8.2 | 68.5 |
+| [#1604](https://github.com/alexhawat/mergeCraft/pull/1604) | 8.5 | 69.7 |
+| [#1603](https://github.com/alexhawat/mergeCraft/pull/1603) | 8.7 | 93.1 |
+| [#1600](https://github.com/alexhawat/mergeCraft/pull/1600) | 11.0 | 272.7 |
+| [#1599](https://github.com/alexhawat/mergeCraft/pull/1599) | 9.4 | 449.0 |
+| [#1598](https://github.com/alexhawat/mergeCraft/pull/1598) | 7.8 | 143.4 |
+| [#1597](https://github.com/alexhawat/mergeCraft/pull/1597) | 11.2 | 204.7 |
+| [#1582](https://github.com/alexhawat/mergeCraft/pull/1582) | 9.6 | 139.9 |
+| [#1581](https://github.com/alexhawat/mergeCraft/pull/1581) | 10.1 | 186.2 |
+| [#1580](https://github.com/alexhawat/mergeCraft/pull/1580) | 8.1 | 142.7 |
+| [#1579](https://github.com/alexhawat/mergeCraft/pull/1579) | 9.4 | 214.4 |
+| [#1577](https://github.com/alexhawat/mergeCraft/pull/1577) | 9.7 | 90.8 |
+| [#1575](https://github.com/alexhawat/mergeCraft/pull/1575) | 8.7 | 175.7 |
+| [#1578](https://github.com/alexhawat/mergeCraft/pull/1578) | 10.2 | 140.7 |
+| [#1576](https://github.com/alexhawat/mergeCraft/pull/1576) | 9.0 | 166.3 |
 
 ## Agents and contributors
 

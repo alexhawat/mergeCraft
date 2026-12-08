@@ -1,0 +1,348 @@
+# Local pipeline editor (`mergecraft friend`)
+
+`mergecraft friend` starts a small web page on your machine that shows the
+review pipeline in the current checkout, reports what is wrong with it, and
+saves a corrected configuration through the same writer the CLI uses. It is a
+local, single-user tool: it binds `127.0.0.1` and never reaches another host.
+
+## Start and stop
+
+```bash
+mergecraft friend
+```
+
+The command prints one address and opens it in your browser:
+
+```text
+mergecraft friend listening on http://127.0.0.1:<port>/#token=<token>
+```
+
+The editor stops when you press Ctrl-C in the terminal that started it. Its
+exit codes are `0` on a normal stop, `2` for an unknown option, and `30` when
+`--cwd`, `--repos-dir` or `--library-dir` names something that is not a usable
+directory.
+
+| Option | Meaning |
+|--------|---------|
+| `--port N` | Loopback port. `0` (the default) asks the operating system for a free one. |
+| `--no-open` | Print the address and do not open a browser. |
+| `--cwd DIR` | Checkout to open as the local workspace. Defaults to the git root of the current directory. |
+| `--repos-dir DIR` | A directory whose direct children are local clones. Repeatable. A value that is not a directory exits `30`. |
+| `--library-dir DIR` | Where saved pipelines are kept. Defaults to `~/.config/mergecraft/pipelines`; it does not follow `XDG_CONFIG_HOME`. A value that exists and is not a directory exits `30`. |
+
+There is no `--host` option: the bind address is always the literal loopback
+address. Outside a git checkout the page starts with no workspace and says so.
+
+## What the page shows
+
+The page draws the whole run as a graph:
+
+- the run's stages in order, each with a one-line summary; selecting an
+  editable stage opens its settings (see [Editing stage settings](#editing-stage-settings));
+- a dashed "Agent roster" region holding one card per agent, in columns by
+  dispatch level, with the verifier after the last level; each card shows the
+  agent's name, role or lens, and its model chain as `p0 <provider/model>`
+  lines (a reviewer or verifier the configuration leaves implicit is shown and
+  marked implicit);
+- verdict and publish on a bottom row;
+- the issues the server found, with severity, document path and the underlying
+  message, filtered to the selected card;
+- whether the configuration file has comments, and a button that reloads the
+  page.
+
+Selecting a card with the pointer or with Tab and Enter opens its inspector on
+the right: the stages' summary, or an agent's role, "Runs after", lens, timeout,
+required flag and model chain. The graph is drawn from the layout the server
+computes, so the same document always produces the same drawing; the Fit and
+100% buttons scale the view.
+
+## Editing the roster
+
+The editor applies the same roster rules as the command line, and every edit is
+posted to the server as one operation that it checks before answering. A
+refused edit shows the command's own message next to the inspector and changes
+nothing. Nothing is written until you save.
+
+| Control | What it does | The command it follows |
+|---------|--------------|------------------------|
+| **+ Reviewer** | Adds a reviewer named `reviewer2`, `reviewer3`, … with the first free name. | `agent create` |
+| **+ Lens** | Adds a reviewer bound to one of the bundled lenses, named after the lens id. | `agent create --role reviewer` with a `lens:` key |
+| Select a card, then edit the inspector | Rename the agent, choose what it runs after, set a lens, a timeout of 1–900 seconds, or whether it is required. | `agent set-after`, or the entry's own keys |
+| Model chain (**Move up**, **Move down**, **Remove**, **+ Add fallback model**) | Reorders, removes or appends a model in the chain. Slots stay dense: `p0`, `p1`, … | `agent assign-model`, `agent add-model`, `agent remove-model` |
+| Drag a card's handle onto another card | Makes the first agent run after the second. The same change is always in the inspector's "Runs after" select. | `agent set-after` |
+| **Delete agent** | Removes an explicit binding and rewires any agent that ran after it. Disabled, with the reason shown, for an implicit binding or the last binding of a required role. | `agent delete` |
+| **Undo** / **Redo** | Moves through this page's edit history (up to 100 documents). | — |
+
+Models must already be registered on a provider in the configuration; registering
+a new provider or model from the page is not part of this release. A model whose
+provider has no credential step in `.github/workflows/mergecraft.yml` is shown as
+a warning, not refused here: this release does not wire the workflow when it
+saves, so run `mergecraft workflow sync --apply` (or add the provider with
+`mergecraft workflow provider add`) before CI can authenticate that model.
+
+The inspector also shows the YAML diff of the edit against the file on disk as
+you work, and warns when a save would remove comment lines. **Review and save**
+goes to the save page, which shows the diff, the remaining issues and the places
+the document can go (see [Saving](#saving)). A page with unsaved changes asks
+before closing the tab.
+
+## Repositories
+
+With `gh` installed and signed in, **Repositories** lists the account's
+repositories, most recently pushed first, fifty at a time. Each row shows the
+repository and its visibility and default branch, whether it carries
+mergeCraft's configuration and workflow, the pipeline shape, whether GitHub
+Actions runs it, and whether a local clone is known. The status of a row is read
+when the row is drawn and kept for a minute.
+
+The action depends on what the repository already has:
+
+- **Edit pipeline** opens the repository and goes to the pipeline page.
+- **Add reviewer** opens it, fills the document from `mergecraft init`'s config
+  template and holds `init`'s workflow text in the page, then goes to the
+  pipeline page. Nothing is written until a save; a pull request or a commit
+  carries both pipeline files, while the notes file and `.gitignore` lines that
+  `mergecraft init` writes locally are added only by a save to a local clone.
+- Archived repositories and repositories the account cannot push to show no
+  action, with the reason.
+
+Opening a repository does not clone it. The server reads the default branch's
+head commit and the two pipeline files at that commit into a temporary
+directory it owns, and removes that directory when the editor stops. A file over
+1 MiB is refused. The same repository opened twice returns the same workspace,
+refreshed from GitHub when the page holds no unsaved change.
+
+`--repos-dir` tells the editor where your clones live: it scans each directory
+once at start, reads every child's stored `origin` URL, and skips symlinked
+children. `--cwd` is scanned too.
+
+Without `gh`, the page shows the local checkouts it can edit and the sentence
+that says how to connect: **Run `gh auth login` to list and edit your GitHub
+repositories.** Everything else on the page keeps working.
+
+## Saving
+
+**Review and save** shows the two files' diffs, the issues and the places the
+document can go. Nothing is written until the primary button is pressed, and a
+document with an error cannot be saved.
+
+| Target | What it writes | When it is offered |
+|--------|----------------|--------------------|
+| **Open pull request** | One commit on a new branch `mergecraft/friend-<hash of the change>`, then a pull request titled `chore(mergecraft): update review pipeline` | `gh` is signed in, the repository is not archived, and the account has push access |
+| **Commit to the default branch** | The same single commit, then a non-forced update of the default branch | The same, and the branch has no rule that requires a pull request. When the branch rules cannot be read the target is offered with the note "may be refused by branch rules" |
+| **Write to local clone** | `.mergecraft/config.yaml` and the workflow in the clone's working tree. No commit and no push | A clone of the repository is known, or the workspace is the local checkout itself |
+| **Save to the library** | The pipeline's roster keys under a name in the library on this machine | Always. A name that already exists is refused with `409` unless you confirm that it may be replaced |
+
+Before a GitHub save the default branch is read again. If either pipeline file
+changed there since the repository was opened, the save is refused with `409` and
+nothing is created; the page offers **Reload from GitHub**. A save from a local
+workspace that found a file changed on disk keeps the choice the old dialog
+offered: **Reload** discards the open document and loads the files, and **Keep my
+version open** leaves the document untouched so it can be compared or copied.
+Neither choice writes anything. A clone whose two files differ from the ones
+fetched from GitHub is refused with `409`, naming the file.
+
+## Credentials
+
+Every model the roster names carries a credential state on the graph card and in
+the inspector:
+
+| State | What it means |
+|-------|---------------|
+| **credential wired** | The workflow passes a secret for the provider, and the repository either has that secret or could not be asked |
+| **needs key: `<provider>`** | The workflow does not wire the provider, or the repository is missing its secret |
+| **not checked** | The workspace has no workflow file, so there is nothing to compare |
+
+The state comes from three sources: the workflow wiring (`mergecraft` review
+steps' `env:`), the repository Actions secrets read with `gh secret list`, and
+the `.env` beside a local workspace. The repository answer is cached for thirty
+seconds and is read again after a key is written. A local `.env` is read from the
+file only; the editor never consults the process environment.
+
+**Review and save** lists each provider's secret as **Secret set**, **Missing on
+GitHub** or **Not checked**. For a provider that signs in with an API key, a
+password field appears, together with a choice to store the key in the repository
+Actions secrets, the local `.env`, or both. The value is read once when the
+primary button is pressed, the field is cleared before the request leaves the
+page, and the server hands the value to `gh secret set` (on standard input) or to
+the same `.env` writer the CLI uses. It is never stored by the editor, shown in a
+response, written to a log line or placed in the page URL. The button reads **Set
+secret and `<target>`** while a key is present; a failed secret write leaves the
+document unsaved and names the secret that failed.
+
+Ticking **Wire the workflow** runs the same wiring `mergecraft workflow sync
+--apply` uses, on the previewed copy: the added `env:` line references the same
+secret name the status row reports. The save writes exactly what the preview
+showed. A workspace with no workflow file answers `409` and offers no wiring. A
+provider the configuration does not register comes back as an issue with the
+CLI's message, and nothing is written.
+
+Providers that sign in through a browser, a device code or a cloud chain are not
+handled in the page. Their row shows the exact terminal command, with a copy
+button: `mergecraft provider auth <provider> --scope github` (or `--scope both`
+in a local checkout).
+
+## Library and templates
+
+The **Library** page keeps pipelines you want to reuse. Each pipeline is one
+YAML file in the library directory (`--library-dir`, by default
+`~/.config/mergecraft/pipelines`); the directory is created `0700` on the first
+save and each file is written atomically with mode `0600`. Names match
+`^[a-z0-9][a-z0-9-]{0,62}$`, and a name that would leave the directory is
+refused.
+
+A library entry carries a roster and nothing else: the agents, the model list
+and fallbacks, `allowFallback`, `modelPin`, `review.rosterRequired`, and the
+`label` and `harness` of each provider. It never carries a credential, a trust
+setting, a provider URL, an `envIndex` or a path. A file edited by hand to
+contain anything else is refused when it is read, with the extra keys named.
+
+Four templates start a pipeline:
+
+| Template | Roster |
+|----------|--------|
+| Single reviewer | `reviewer` with one model, `verifier` |
+| Primary and backup model | `reviewer` with a two-model chain, `verifier` |
+| Two reviewers in parallel | `reviewer` and `reviewer2` at the same level, `verifier` |
+| Reviewer and security lens | `reviewer`, then a `security` lens agent after it, `verifier` |
+
+A template's model slugs come from the workspace's first registered provider
+(the catalog's preferred model), or from the model `mergecraft init` scaffolds
+when no provider is registered. When no second model is available, the backup
+entry is dropped and the page says so.
+
+**Apply template** on the pipeline page lists the templates and the saved
+pipelines. Applying replaces only the roster keys of the open document and
+leaves every other key alone; a provider the document already has keeps its
+`envIndex` and its other fields, so the secret names CI reads do not move. A
+provider the pipeline names but the repository does not register is reported
+with the `mergecraft provider add --label <label>` command to run, and no row is
+added. Applying is one history step, so **Undo** restores the previous roster.
+
+On the Library page, **Use template** applies a template to the chosen
+workspace, **Save to library** starts a new saved pipeline from one, **Edit**
+opens a saved pipeline in the same graph, **Apply to a repository** applies it to
+the chosen workspace, **Duplicate** saves a copy under the next free `-copy`
+name, and **Delete** asks for confirmation before removing the file. **New blank
+pipeline** creates an empty entry.
+
+## Editing stage settings
+
+Selecting the trust, gates, analyzers, verdict or publish card opens that
+stage's settings in the inspector. The form is built from the JSON Schema of the
+settings the server sends for that stage: the field list, labels, defaults and
+bounds all come from the configured settings model, so the page never carries a
+copy of them. The event and context cards describe the run and have no editable
+fields.
+
+A field whose key is not in the configuration shows its schema default as a
+placeholder and a **default** tag; leaving it alone keeps the key absent.
+Choosing **not set** on a nullable field removes the key, and removes any parent
+mapping that the removal leaves empty. Setting a field to its default value
+writes the value: it does not unset it.
+
+Values a form cannot draw field by field — a list of mappings, a free-form
+mapping, or a value nested too deeply — are edited as YAML text. The server
+renders and parses that text, so the browser never parses YAML; a value the
+settings reject, or text that is not valid YAML, is shown next to its field with
+the server's own message. Every edit is checked and kept in the page's history
+like a roster edit, and the YAML diff and save dialog work the same way.
+
+The trust panel carries a fixed note explaining that these settings decide what
+an untrusted pull request may do, and names the operator trust policy file
+(`docs/trust-policy.md`) in the checkout. On a configuration file that contains
+comments, the trust panel is read-only and shows the writer's refusal message:
+the config writer cannot rewrite a commented `trust` block without destroying
+the comments, so edit that block by hand. Every other stage stays editable on a
+commented file.
+
+## Dry-run
+
+The Dry-run page runs the pipeline against the checkout the editor has open and
+shows what the command prints. It is the same command a terminal runs:
+`mergecraft review --dry-run` for the dry run, or `mergecraft review` for a real
+local review. The server starts it as a child process with a fixed argument
+list (`review`, `--cwd` the workspace root, the diff choice, and `--dry-run` in
+dry-run mode) and passes no trust option and no trust environment variable: the
+tier is whatever `mergecraft review` decides on its own. Nothing is posted to
+GitHub.
+
+The pipeline being edited is what runs. An unsaved document is written to a
+temporary file the server owns and handed to the child through
+`MERGECRAFT_CONFIG`; the checkout is not modified. A real review runs only on
+the pipeline saved on disk: if the document the page holds differs from the
+file, the server answers `409` and starts nothing, and the page says to save
+first.
+
+The diff choice is the working tree (the same as a bare `review`), a branch base
+(the refs route lists the branches), or patch text pasted into the page. A patch
+is written to a temporary file that is removed when the run ends.
+
+Output arrives line by line: stdout as printed, stderr prefixed with `stderr:`.
+Every line passes through the log redactor before it is stored or sent, a line
+over 8 KiB is truncated, and after 20 000 lines one `output truncated` line is
+shown while the child keeps running. Copy copies what is on screen.
+
+One run is active at a time; a second start is refused until the first ends. A
+run can be stopped, and it is stopped when its time limit passes (120 s for a
+dry run, 1800 s for a review) or when the server shuts down. Stopping ends the
+child and the processes in its process group.
+
+A real review asks first: it runs with the keys on the machine, calls the model
+provider and may cost money. The confirmation says so, and cancelling starts
+nothing.
+
+## Security model
+
+The server binds the literal `127.0.0.1` and refuses any request whose `Host`
+header is not `127.0.0.1:<port>` or `localhost:<port>`, which stops DNS
+rebinding. Every request under `/api/` carries a bearer token made fresh at
+start, compared in constant time, and delivered in the URL fragment so the
+browser never sends it to a server in a path or query. A request that carries an
+`Origin` header must name the server's own origin, no cross-origin header is
+ever sent, and a request with a body must be JSON of at most 1 MiB. Responses
+carry `default-src 'self'; frame-ancestors 'none'`, `nosniff` and `no-store`, the
+page loads nothing from another origin, and the token is never written to a
+file, an environment variable, a log line or the process arguments. The page
+takes no filesystem path from the browser: workspaces are named by an id the
+server issued and resolved itself, and repository text is drawn with
+`textContent`, never as HTML.
+
+## What it never does
+
+- It never listens on an address other than loopback and offers no `--host`.
+- It never stores, echoes or logs a credential value.
+- It never takes a path from the browser, and it writes no file other than
+  `.mergecraft/config.yaml` and `.github/workflows/mergecraft.yml` inside a
+  workspace it resolved itself.
+- It never rewrites a commented file's `trust` block; that refusal is the config
+  writer's own message.
+- It never deletes a branch or closes a pull request, never force-updates a
+  ref, and never writes to a clone with a git command.
+
+## Tests
+
+The contract is covered by `tests/friend/test_guard.py` (token, `Host`,
+`Origin`, body limits, response headers), `tests/friend/test_session.py`,
+`tests/friend/test_document_check.py`, `tests/friend/test_document_view.py`
+(the view and its layout), `tests/friend/test_layout.py` (boxes and paths),
+`tests/friend/test_catalog.py`, `tests/friend/test_operations.py` (each roster
+operation and its CLI equivalence), `tests/friend/test_edit_route.py`, `tests/friend/test_github_client.py`
+(the `gh` client), `tests/friend/test_repos_routes.py`, `tests/friend/test_clones.py`,
+`tests/friend/test_remote_workspace.py`, `tests/friend/test_scaffold.py`,
+`tests/friend/test_targets.py`, `tests/friend/test_save_routes.py`,
+`tests/friend/test_pipeline_routes.py` (check, preview, save and staleness),
+`tests/friend/test_static_page.py` and `tests/friend/test_js_modules.py` (the
+page shell, the store, the graph, the diff classifier, the document path
+helpers and the schema-driven forms), `tests/friend/test_runs.py`,
+`tests/friend/test_run_routes.py`, `tests/friend/test_run_redaction.py` and
+`tests/friend/test_run_lifecycle.py` (the review child, its stream, redaction and
+stops), `tests/friend/test_stages.py` and
+`tests/friend/test_stage_schema_route.py` (the stage table, its summaries and
+the schema route), `tests/friend/test_stage_yaml_routes.py` (YAML render and
+parse), `tests/friend/test_pipeline_keys.py`, `tests/friend/test_library_store.py`
+(the library directory, its modes and its strict reader), `tests/friend/test_templates.py`
+(the four starter templates), `tests/friend/test_apply.py`,
+`tests/friend/test_library_routes.py`, `tests/friend/test_library_target.py`,
+`tests/friend/test_packaging.py`, `tests/friend/test_startup.py`, and
+`tests/cli/test_friend_cmd.py`.

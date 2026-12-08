@@ -486,14 +486,31 @@ def resolve_workspace(spec: SourceResolverSpec) -> ResolvedWorkspace:
         url = _normalize_remote_repo(repo)
         ref = spec.head or "main"
         temp_dir = Path(tempfile.mkdtemp(prefix="mergecraft-source-"))
+        pinned_pair = bool(
+            re.fullmatch(r"[a-f0-9]{40}", ref) and re.fullmatch(r"[a-f0-9]{40}", spec.base or "")
+        )
         acquired = acquire(
-            ReviewSource(url=url, ref=ref, token=auth.token),
+            ReviewSource(
+                url=url, ref=ref, token=auth.token, depth=2 if pinned_pair else DEFAULT_DEPTH
+            ),
             dest=temp_dir,
         )
         auth_env = _credential_env(auth.token)
         comparison_base: str | None = None
         if spec.base and spec.base != ref:
-            _fetch_remote_ref(ref=spec.base, cwd=acquired.path, env=auth_env)
+            # A pinned parent is already in the depth-two pack. A second shallow
+            # fetch can rewrite the same boundary while Git is resolving it.
+            if (
+                pinned_pair
+                and spec.base
+                in _run_git(["show", "-s", "--format=%P", "HEAD"], cwd=str(acquired.path)).split()
+            ):
+                _run_git(
+                    ["update-ref", f"refs/remotes/origin/{spec.base}", spec.base],
+                    cwd=str(acquired.path),
+                )
+            else:
+                _fetch_remote_ref(ref=spec.base, cwd=acquired.path, env=auth_env)
             comparison_base = spec.base
         elif spec.head and spec.base is None and ref not in {"main", "master"}:
             for candidate in ("main", "master"):

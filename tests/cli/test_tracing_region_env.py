@@ -143,12 +143,13 @@ def test_cli_region_writes_env(tmp_path: Path, monkeypatch: MonkeyPatch) -> None
             "logfire",
             "enable",
             "--token",
-            "pylf_test_xxx",
+            "-",
             "--project",
             "mergecraft-dev",
             "--region",
             "eu",
         ],
+        input="pylf_test_xxx\n",
     )
 
     assert result.exit_code == 0, result.stdout + result.stderr
@@ -177,12 +178,13 @@ def test_cli_region_invalid_rejected(tmp_path: Path, monkeypatch: MonkeyPatch) -
             "logfire",
             "enable",
             "--token",
-            "pylf_test_xxx",
+            "-",
             "--project",
             "mergecraft-dev",
             "--region",
             "de",
         ],
+        input="pylf_test_xxx\n",
     )
 
     assert result.exit_code != 0

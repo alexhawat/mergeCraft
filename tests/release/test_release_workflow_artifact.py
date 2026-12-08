@@ -13,6 +13,11 @@ just prepared. They parse the workflow files; they never run the release.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
 import re
 from typing import Any
 
@@ -128,3 +133,47 @@ def test_prepare_regenerates_agent_packages_before_reporting_the_release_sha() -
     assert prepare["outputs"]["sha"] == "${{ steps." + generator[0]["id"] + ".outputs.sha }}", (
         "publish waits for CI/CD on prepare's sha, so it must be the regenerated head"
     )
+
+
+def test_tier_three_checks_the_dispatched_revision_and_conclusion(tmp_path: Path) -> None:
+    import os
+    import subprocess
+
+    doc = load_workflow(_RELEASE)
+    gate = job(doc, "tier-three")
+    assert "tier-three" in job(doc, "publish")["needs"]
+    assert gate["needs"] == "prepare"
+    script = gate["steps"][0]["run"]
+    fake = tmp_path / "gh"
+    fake.write_text(
+        """#!/bin/bash
+case "$*" in
+  "api --method POST repos/test/repo/actions/workflows/ci.yml/dispatches -f ref=release/candidate -F return_run_details=true --jq .workflow_run_id") echo 42 ;;
+  "api repos/test/repo/actions/runs/42 --jq .head_sha") echo "$ACTUAL_SHA" ;;
+  "run watch 42 --exit-status --interval 30") exit "$CI_EXIT" ;;
+  *) exit 99 ;;
+esac
+"""
+    )
+    fake.chmod(0o755)
+    env = dict(
+        os.environ,
+        PATH=f"{tmp_path}:{os.environ['PATH']}",
+        GH_REPO="test/repo",
+        RELEASE_BRANCH="release/candidate",
+        RELEASE_SHA="candidate",
+        GITHUB_SERVER_URL="https://github.com",
+        GITHUB_STEP_SUMMARY=str(tmp_path / "summary"),
+    )
+    for actual_sha, ci_exit, expected in (
+        ("candidate", "0", 0),
+        ("moved", "0", 1),
+        ("candidate", "1", 1),
+    ):
+        result = subprocess.run(
+            ["bash", "-c", script],
+            env={**env, "ACTUAL_SHA": actual_sha, "CI_EXIT": ci_exit},
+            capture_output=True,
+            check=False,
+        )
+        assert result.returncode == expected

@@ -12,7 +12,7 @@ ARG SOURCE_DATE_EPOCH=1700000000
 
 # Build the upstream gh release from its locked source.
 # The archive, Go toolchain and dependency checksums are immutable inputs.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS gh-builder
+FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS gh-builder
 ARG TARGETARCH
 ENV GOTOOLCHAIN=local CGO_ENABLED=0
 ADD --checksum=sha256:09bc3a29ab105e5cd36589550550ab6246711002b8f53a7237ce316e3482315c \
@@ -23,7 +23,7 @@ RUN tar -xzf /tmp/gh-source.tar.gz --strip-components=1 -C /src/gh \
         -ldflags="-s -w -X github.com/cli/cli/v2/internal/build.Version=2.105.0" \
         -o /out/gh ./cmd/gh
 
-FROM python:3.14-slim-bookworm@sha256:3fe1a0b6c2d6b2ebb572906cdabeca75aeb558c0c17db5ffefbcf8094871c32b
+FROM python:3.14-slim-bookworm@sha256:e60ad028afdcdd14772a3d46decf0eaf616720f9102aeb4397a2045ff6718c3d
 
 ARG SOURCE_DATE_EPOCH
 ARG SOURCE_REVISION=""
@@ -40,27 +40,51 @@ COPY --from=node:22-bookworm-slim@sha256:d649c27dae7ba0137b3cef5dd75baa422c08dc3
 # the vulnerable npm 10 bundle. No floating global installation is used.
 ADD --checksum=sha256:9f58bff01604cb1b14008fef14dceb14d836a49225e45c6c2e37de3be3e707f0 \
     https://registry.npmjs.org/npm/-/npm-11.19.1.tgz /tmp/npm.tgz
-# No npm release (11.x or 12.x) bundles a fixed brace-expansion or undici yet,
-# so both are replaced in place with the patched releases, pinned by checksum.
-# npm's own ranges accept them: minimatch wants brace-expansion ^5.0.5 and
-# node-gyp wants undici ^6.25.0. Drop these two when npm ships them.
+# No npm release (11.x or 12.x) bundles a fixed brace-expansion, undici or tar
+# yet, so each is replaced in place with the patched release, pinned by checksum.
+# npm's own ranges accept brace-expansion ^5.0.5 and undici ^6.25.0. npm still
+# pins tar ^7, which has no fixed release in that major, so node-tar 8 ships
+# behind a stream-compatibility layer (docker/npm-tar-compat.cjs) that keeps
+# pacote, libnpmdiff, node-gyp and npm's own pack output on tar 8. Drop these
+# when npm ships the fixes.
 ADD --checksum=sha256:ef8448ec78f20b692f04fa6d01f39b5ab34c66404bea3429f5a39c6c9e0be8b4 \
     https://registry.npmjs.org/brace-expansion/-/brace-expansion-5.0.12.tgz /tmp/brace-expansion.tgz
 ADD --checksum=sha256:29c4b8e0b2d86cb8795571c1959012ce057a14ecfd34858335f47c31e770a04f \
     https://registry.npmjs.org/undici/-/undici-6.29.1.tgz /tmp/undici.tgz
-RUN mkdir -p /usr/local/lib/node_modules/npm \
+ADD --checksum=sha256:eec70368f61a0017a50be754b767432b1d554c3b9a4acc4650c4e1968988b222 \
+    https://registry.npmjs.org/tar/-/tar-8.0.2.tgz /tmp/tar.tgz
+COPY docker/npm-tar-compat.cjs /tmp/npm-tar-compat.cjs
+RUN rm -rf /usr/local/lib/node_modules/npm \
+    && mkdir -p /usr/local/lib/node_modules/npm \
     && tar -xzf /tmp/npm.tgz --strip-components=1 -C /usr/local/lib/node_modules/npm \
     && rm -rf /usr/local/lib/node_modules/npm/node_modules/brace-expansion \
         /usr/local/lib/node_modules/npm/node_modules/undici \
+        /usr/local/lib/node_modules/npm/node_modules/tar \
     && mkdir /usr/local/lib/node_modules/npm/node_modules/brace-expansion \
         /usr/local/lib/node_modules/npm/node_modules/undici \
+        /usr/local/lib/node_modules/npm/node_modules/tar \
     && tar -xzf /tmp/brace-expansion.tgz --strip-components=1 \
         -C /usr/local/lib/node_modules/npm/node_modules/brace-expansion \
     && tar -xzf /tmp/undici.tgz --strip-components=1 \
         -C /usr/local/lib/node_modules/npm/node_modules/undici \
+    && tar -xzf /tmp/tar.tgz --strip-components=1 \
+        -C /usr/local/lib/node_modules/npm/node_modules/tar \
+    && mkdir -p /usr/local/lib/node_modules/npm/node_modules/tar7compat \
+    && cp /tmp/npm-tar-compat.cjs \
+        /usr/local/lib/node_modules/npm/node_modules/tar7compat/index.js \
+    && printf '{"name":"tar7compat","version":"1.0.0","main":"index.js"}\n' \
+        > /usr/local/lib/node_modules/npm/node_modules/tar7compat/package.json \
+    && for f in node_modules/pacote/lib/fetcher.js node_modules/pacote/lib/dir.js \
+        node_modules/node-gyp/lib/install.js node_modules/libnpmdiff/lib/untar.js \
+        node_modules/libnpmdiff/lib/tarball.js lib/utils/tar.js \
+        lib/commands/stage/download.js; do \
+        sed -i "s/require('tar')/require('tar7compat')/" \
+            "/usr/local/lib/node_modules/npm/$f"; \
+    done \
     && ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
-    && rm /tmp/npm.tgz /tmp/brace-expansion.tgz /tmp/undici.tgz
+    && rm /tmp/npm.tgz /tmp/brace-expansion.tgz /tmp/undici.tgz /tmp/tar.tgz \
+        /tmp/npm-tar-compat.cjs
 
 # uv is the supported Python package installer in this image. Even pip's
 # latest release vendors vulnerable msgpack/setuptools; remove that unused
@@ -92,7 +116,11 @@ ENV IS_SANDBOX=1
 # CVE-2026-84782; both are pinned so the image cannot drift back. apt 2.6.1 is
 # vulnerable to CVE-2026-109518 (DLA-4880-1, HIGH: an on-path mirror can make a
 # retried download install an unverified package); bookworm-security ships
-# 2.6.2, pinned the same way.
+# 2.6.2, pinned the same way. The base also ships libpam* 1.5.2-6+deb12u2,
+# vulnerable to CVE-2025-6020 (HIGH: pam_namespace path traversal to local
+# root); 1.5.2-6+deb12u3 fixes it, and all four PAM packages are pinned
+# together so their exact-version dependencies resolve. libzstd1 and zlib1g
+# from the slim base lag bookworm-security (CVE-2026-124851, CVE-2026-85091).
 RUN apt-get update -qq \
     && apt-get install -qq -y --no-install-recommends \
         apt=2.6.2 \
@@ -103,8 +131,14 @@ RUN apt-get update -qq \
         iptables \
         jq \
         libapt-pkg6.0=2.6.2 \
+        libpam-modules=1.5.2-6+deb12u3 \
+        libpam-modules-bin=1.5.2-6+deb12u3 \
+        libpam-runtime=1.5.2-6+deb12u3 \
+        libpam0g=1.5.2-6+deb12u3 \
         libpcre2-8-0=10.42-1+deb12u2 \
         libssl3=3.0.22-1~deb12u2 \
+        libzstd1=1.5.4+dfsg2-5+deb12u1 \
+        zlib1g=1:1.2.13.dfsg-1+deb12u1 \
         openssh-client \
         openssl=3.0.22-1~deb12u2 \
         procps \
@@ -155,14 +189,16 @@ COPY integrations/opencode ./integrations/opencode
 # with a warning (src/mergecraft/tracing/sinks.py), so an Action run wired with
 # ``tracing-to: logfire`` would silently export nothing. The extra is exact-pinned
 # in pyproject and covered by ``uv.lock``, so ``--frozen`` still applies.
-RUN uv sync --frozen --no-dev --extra tracing \
+RUN uv sync --frozen --no-dev --extra tracing --extra agents \
     && useradd -m -u 10001 -s /bin/bash mergecraft \
     && python -m compileall -q /opt/mergecraft \
     && rm -f /opt/mergecraft/.venv/lib/python3.14/site-packages/mergecraft_action-*.dist-info/uv_cache.json \
     && sed -i '/uv_cache\.json/d' \
         /opt/mergecraft/.venv/lib/python3.14/site-packages/mergecraft_action-*.dist-info/RECORD \
     && rm -rf /root/.cache/uv /tmp/* \
-    && { command -v setpriv >/dev/null && getent passwd mergecraft >/dev/null || { echo "FATAL: privilege drop unavailable (setpriv or mergecraft user missing)"; exit 1; }; }
+    && if ! command -v setpriv >/dev/null || ! getent passwd mergecraft >/dev/null; then \
+        echo "FATAL: privilege drop unavailable (setpriv or mergecraft user missing)" >&2; exit 1; \
+    fi
 
 # The container build has no .git directory. Stamp only the source S, never
 # the future manifest commit C or this image's own digest D.

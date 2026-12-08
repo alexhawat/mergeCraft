@@ -37,12 +37,12 @@ def _text(relative: str) -> str:
 
 
 def test_init_seeds_every_documented_provider_label(tmp_path: Path) -> None:
-    from mergecraft.cli.init_cmd import _config_template
+    from mergecraft.cli.init_cmd import config_template
     from mergecraft.cli.provider_cmd import seed_builtin_providers
 
     config_path = tmp_path / ".mergecraft" / "config.yaml"
     config_path.parent.mkdir(parents=True)
-    config_path.write_text(_config_template(), encoding="utf-8")
+    config_path.write_text(config_template(), encoding="utf-8")
     seed_builtin_providers(config_path)
 
     raw = yaml.safe_load(config_path.read_text(encoding="utf-8"))

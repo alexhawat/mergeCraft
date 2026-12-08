@@ -65,6 +65,14 @@ def test_default_mutation_artifacts_empty_mode_shadow_threshold_zero() -> None:
     assert settings.mutation.survivor_threshold == DEFAULT_SURVIVOR_THRESHOLD
 
 
+def test_default_revert_proof_artifacts_empty_mode_shadow() -> None:
+    from mergecraft.config.settings import default_settings
+
+    settings = default_settings()
+    assert settings.ci_evidence.revert_proof_artifacts == []
+    assert settings.revert_proof.mode == "shadow"
+
+
 def test_default_cli_bounds() -> None:
     from mergecraft.config.settings import default_settings
 
@@ -156,10 +164,17 @@ def test_c2_c4_deliverable_symbol_export() -> None:
     from mergecraft.ci.crap import CrapBands
     from mergecraft.ci.local_evidence import LocalEvidenceResult
     from mergecraft.ci.mutation import MutationIngestResult, MutationSurvivor, ParsedMutation
+    from mergecraft.ci.revert_proof import (
+        ParsedRevertProof,
+        RevertProofIngestResult,
+        build_revert_proof_receipt_json,
+        junit_xml_to_receipt_tests,
+    )
     from mergecraft.config.settings import (
         CoverageBandSettings,
         CoverageSettings,
         MutationSettings,
+        RevertProofSettings,
     )
     from mergecraft.mcp.context import ToolContext
 
@@ -178,6 +193,12 @@ def test_c2_c4_deliverable_symbol_export() -> None:
     assert MutationIngestResult.__name__ == "MutationIngestResult"
     assert MutationSettings.__name__ == "MutationSettings"
     assert "ci_mutation_artifacts" in ToolContext.__dataclass_fields__
+    assert ParsedRevertProof.__name__ == "ParsedRevertProof"
+    assert RevertProofIngestResult.__name__ == "RevertProofIngestResult"
+    assert RevertProofSettings.__name__ == "RevertProofSettings"
+    assert "ci_revert_proof_artifacts" in ToolContext.__dataclass_fields__
+    assert callable(build_revert_proof_receipt_json)
+    assert callable(junit_xml_to_receipt_tests)
     assert LocalEvidenceResult.__name__ == "LocalEvidenceResult"
 
 

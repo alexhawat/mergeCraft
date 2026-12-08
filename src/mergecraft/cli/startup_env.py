@@ -74,7 +74,10 @@ def startup_local_target(app: typer.Typer, args: list[str]) -> Path | None:
     """
     # Only explicit target options can redirect credential discovery. Keep the
     # full grammar pass when they occur, including as another option's value.
-    if not any(arg.split("=", 1)[0] in {"--cwd", "--repo"} for arg in args):
+    if not any(
+        arg.startswith("-r") or arg.split("=", 1)[0] in {"--cwd", "--repo", "--repo-root"}
+        for arg in args
+    ):
         return None
     from mergecraft.utils.source_resolve import _is_remote_source
 
@@ -94,10 +97,13 @@ def startup_local_target(app: typer.Typer, args: list[str]) -> Path | None:
             context_settings={"allow_interspersed_args": not group, "allow_extra_args": True},
         )
         with parser.make_context(command.name, remaining, resilient_parsing=True) as context:
-            if context.get_parameter_source("cwd") is ParameterSource.COMMANDLINE:
-                cwd = context.params.get("cwd")
-                if cwd is not None:
-                    target = Path(cwd).expanduser().resolve()
+            for name in ("cwd", "repo_root", "repo"):
+                value = context.params.get(name)
+                if (
+                    isinstance(value, Path)
+                    and context.get_parameter_source(name) is ParameterSource.COMMANDLINE
+                ):
+                    target = value.expanduser().resolve()
             if command.name in {"review", "diff-review"}:
                 repo = context.params.get("repo")
                 if isinstance(repo, str) and not _is_remote_source(repo):

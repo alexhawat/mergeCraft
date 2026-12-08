@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -42,6 +41,12 @@ from mergecraft.config.agent_roster import (
     model_chain_from_entry,
     parse_slot,
     remove_slot,
+    validate_after_reference,
+    validate_agent_name,
+    validate_deletable,
+    validate_new_agent,
+    validate_orchestrator_binding,
+    validate_role,
     write_roster,
 )
 from mergecraft.config.io import config_path_for_root, load_config_dict, save_config_dict
@@ -59,8 +64,6 @@ from mergecraft.workflow.auth_manifest import (
     parse_auth_manifest,
 )
 
-_AGENT_NAME_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
-_REQUIRED_ROLES = frozenset({AgentRole.reviewer.value, AgentRole.verifier.value})
 _LOCAL_CONFIG_GITIGNORE_LINE = ".mergecraft/config.local.yaml"
 
 
@@ -71,37 +74,20 @@ class AgentRosterTarget(StrEnum):
     LOCAL = "local"
 
 
-def _known_roles_message() -> str:
-    return ", ".join(item.value for item in AgentRole)
-
-
 def _validate_role(role: str) -> str:
-    role_key = role.strip().lower()
     try:
-        AgentRole(role_key)
-    except ValueError:
-        cli_bail(
-            f"unknown role: {role!r} (expected one of: {_known_roles_message()})",
-            code=CLI_USAGE_EXIT_CODE,
-        )
-    return role_key
+        return validate_role(role)
+    except AgentRosterError as exc:
+        cli_bail(str(exc), code=CLI_USAGE_EXIT_CODE)
+    return ""  # unreachable — cli_bail exits
 
 
 def _validate_agent_name(name: str) -> str:
-    if not _AGENT_NAME_RE.match(name):
-        cli_bail(f"invalid agent name {name!r}: must match pattern ^[a-z][a-z0-9_-]{{0,31}}$")
-    return name
-
-
-def _effective_role(agent_name: str, entry: dict[str, Any]) -> str | None:
-    role_value = entry.get("role")
-    if role_value is not None:
-        return str(role_value).lower()
     try:
-        AgentRole(agent_name)
-    except ValueError:
-        return None
-    return agent_name.lower()
+        return validate_agent_name(name)
+    except AgentRosterError as exc:
+        cli_bail(str(exc))
+    return name  # unreachable — cli_bail exits
 
 
 def _scope_config_path(target_dir: Path, target: AgentRosterTarget) -> Path:
@@ -266,20 +252,6 @@ def _remove_entry(
         cli_bail(str(exc))
     write_roster(raw, roster)
     save_config_dict(config_path, raw)
-
-
-def _count_role_bindings(agents: dict[str, Any], role: str) -> int:
-    count = 0
-    for agent_name, entry in agents.items():
-        if not isinstance(entry, dict):
-            continue
-        if _effective_role(agent_name, entry) == role:
-            count += 1
-    return count
-
-
-def _orchestrator_exists(agents: dict[str, Any]) -> bool:
-    return _count_role_bindings(agents, AgentRole.orchestrator.value) > 0
 
 
 def _wired_providers_from_workflow(workflow_path: Path) -> frozenset[str]:
@@ -503,21 +475,17 @@ def create_agent_app(*, target: AgentRosterTarget) -> typer.Typer:
         if not isinstance(merged_agents, dict):
             merged_agents = {}
 
-        if agent_name in agents or agent_name in merged_agents:
-            cli_bail(f"agent {agent_name!r} already exists")
-
-        if role_key == AgentRole.orchestrator.value:
-            if agent_name != AgentRole.orchestrator.value:
-                cli_bail(
-                    "orchestrator role is reserved for the primary agents.orchestrator binding"
-                )
-            if _orchestrator_exists(merged_agents):
-                cli_bail("cannot create a second orchestrator — orchestrator may not be duplicated")
+        try:
+            validate_new_agent(agent_name, merged_agents)
+            validate_orchestrator_binding(agent_name, role_key, merged_agents)
+        except AgentRosterError as exc:
+            cli_bail(str(exc))
 
         if after is not None:
-            _validate_agent_name(after)
-            if after not in merged_agents:
-                cli_bail(f"unknown after agent {after!r}", code=CLI_USAGE_EXIT_CODE)
+            try:
+                validate_after_reference(after, merged_agents)
+            except AgentRosterError as exc:
+                cli_bail(str(exc), code=CLI_USAGE_EXIT_CODE)
 
         entry: dict[str, Any] = {"role": role_key}
         if after is not None:
@@ -539,11 +507,10 @@ def create_agent_app(*, target: AgentRosterTarget) -> typer.Typer:
         if not isinstance(merged_agents, dict):
             merged_agents = agents
         entry = _agent_entry(agents, agent_name, target=target)
-        role = _effective_role(agent_name, entry)
-        if role in _REQUIRED_ROLES and _count_role_bindings(merged_agents, role) <= 1:
-            cli_bail(
-                f"cannot delete the last {role!r} binding — the pipeline requires at least one"
-            )
+        try:
+            validate_deletable(agent_name, entry, merged_agents)
+        except AgentRosterError as exc:
+            cli_bail(str(exc))
 
         _remove_entry(target_dir, target, config_path, raw, agents, agent_name)
         console.print(f"[green]deleted agents.{agent_name}[/green]")
@@ -690,10 +657,11 @@ def create_agent_app(*, target: AgentRosterTarget) -> typer.Typer:
         if after in {"--none", "--clear"}:
             entry.pop("after", None)
         else:
-            after_name = _validate_agent_name(after)
-            if after_name not in merged_agents:
-                cli_bail(f"unknown after agent {after_name!r}", code=CLI_USAGE_EXIT_CODE)
-            entry["after"] = after_name
+            try:
+                validate_after_reference(after, merged_agents)
+            except AgentRosterError as exc:
+                cli_bail(str(exc), code=CLI_USAGE_EXIT_CODE)
+            entry["after"] = _validate_agent_name(after)
 
         _persist_entry(target_dir, target, config_path, raw, agents, agent_name, entry)
         if after in {"--none", "--clear"}:

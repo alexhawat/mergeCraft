@@ -68,13 +68,11 @@ def _load_validator() -> Any:
     return validator
 
 
-def _load_write_env_value() -> Any:
-    """Return the ``_write_env_value`` symbol (or fail loudly if absent)."""
-    module = _load_auth_cmd()
-    fn = getattr(module, "_write_env_value", None)
-    if fn is None:
-        pytest.fail("mergecraft.cli.auth_cmd._write_env_value is not implemented")
-    return fn
+def _load_env_writer() -> Any:
+    """Return the env writer (or fail loudly if absent)."""
+    from tests.support.credential_names import resolve
+
+    return resolve(_load_auth_cmd(), "write_env_value")
 
 
 def _patch_httpx_with(monkeypatch: MonkeyPatch, handler) -> None:
@@ -105,7 +103,7 @@ def _stub_git_remote(monkeypatch: MonkeyPatch, owner: str = "acme", repo: str = 
 
 
 def _capture_secret_set(monkeypatch: MonkeyPatch) -> list[dict[str, Any]]:
-    """Replace ``_set_gh_secret`` with a recorder that always reports success."""
+    """Replace the secret setter with a recorder that always reports success."""
     captured: list[dict[str, Any]] = []
 
     def _recorder(*, name: str, value: str, repo_slug: str) -> bool:
@@ -113,7 +111,9 @@ def _capture_secret_set(monkeypatch: MonkeyPatch) -> list[dict[str, Any]]:
         return True
 
     module = _load_auth_cmd()
-    monkeypatch.setattr(module, "_set_gh_secret", _recorder)
+    from tests.support.credential_names import name
+
+    monkeypatch.setattr(module, name(module, "set_gh_secret"), _recorder)
     return captured
 
 
@@ -569,7 +569,7 @@ def test_auth_logfire_writes_token_unquoted(tmp_path: Path, monkeypatch: MonkeyP
     monkeypatch.setenv("MERGECRAFT_ENV", str(tmp_path / ".env"))
     env_path = tmp_path / ".env"
     env_path.write_text("", encoding="utf-8")
-    _write_env_value = _load_write_env_value()
+    write_value = _load_env_writer()
 
     # Token contains the hyphen + underscore pattern of a real write token.
     token_value = (
@@ -577,9 +577,9 @@ def test_auth_logfire_writes_token_unquoted(tmp_path: Path, monkeypatch: MonkeyP
     )
     project_value = "mergecraft-dev"
 
-    result = _write_env_value(env_path, "MERGECRAFT_LOGFIRE_TOKEN", token_value)
+    result = write_value(env_path, "MERGECRAFT_LOGFIRE_TOKEN", token_value)
     assert result is True
-    result = _write_env_value(env_path, "MERGECRAFT_TRACING_PROJECT", project_value)
+    result = write_value(env_path, "MERGECRAFT_TRACING_PROJECT", project_value)
     assert result is True
 
     written = env_path.read_text(encoding="utf-8")
