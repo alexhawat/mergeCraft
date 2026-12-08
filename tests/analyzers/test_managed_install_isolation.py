@@ -106,7 +106,6 @@ def _install(*, cache_dir: Path, checkout: Path, monkeypatch: pytest.MonkeyPatch
     )
 
 
-@pytest.mark.xfail(reason="green after W2: managed installs are isolated", strict=True)
 def test_install_passes_no_config(
     cache_dir: Path, checkout: Path, recorder: _Recorder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -117,7 +116,6 @@ def test_install_passes_no_config(
     assert "semgrep==9.9.9" in argv, f"the pinned version must be requested: {argv}"
 
 
-@pytest.mark.xfail(reason="green after W2: managed installs are isolated", strict=True)
 def test_install_runs_from_mergecraft_cache(
     cache_dir: Path, checkout: Path, recorder: _Recorder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -130,7 +128,6 @@ def test_install_runs_from_mergecraft_cache(
     assert checkout.resolve() not in resolved.parents, f"{resolved} must not be in the checkout"
 
 
-@pytest.mark.xfail(reason="green after W2: managed installs are isolated", strict=True)
 @pytest.mark.parametrize("name", _PACKAGE_CONFIG_VARS)
 def test_install_env_drops_inherited_package_config(
     name: str,
@@ -148,7 +145,6 @@ def test_install_env_drops_inherited_package_config(
     assert env.get(name) is None
 
 
-@pytest.mark.xfail(reason="green after W2: managed installs are isolated", strict=True)
 def test_install_env_keeps_proxy_and_path(
     cache_dir: Path, checkout: Path, recorder: _Recorder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -168,7 +164,6 @@ def test_install_env_keeps_proxy_and_path(
     assert env["UV_PYTHON_DOWNLOADS"] == "never"
 
 
-@pytest.mark.xfail(reason="green after W2: managed installs are isolated", strict=True)
 def test_managed_argv_entry_uses_isolated_install(
     cache_dir: Path, checkout: Path, recorder: _Recorder, monkeypatch: pytest.MonkeyPatch
 ) -> None:
