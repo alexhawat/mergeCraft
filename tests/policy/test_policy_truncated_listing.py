@@ -12,13 +12,9 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from mergecraft.mcp.tool_state import init_tool_state, primary_repo_state
 from tests.support.policy_fixtures import rule, write_policy
 from tests.support.tool_context import make_tool_context
-
-TRUNCATED_LISTING_REASON = "green after W2"
 
 _RULE_UNEVALUATED = "policy.unevaluated"
 
@@ -66,7 +62,6 @@ def _app_diff(tmp_path: Path) -> Path:
     return path
 
 
-@pytest.mark.xfail(reason=TRUNCATED_LISTING_REASON, strict=True)
 def test_a_truncated_listing_records_one_unevaluated_row(tmp_path: Path) -> None:
     """The known path is evaluated and one row says later paths were never seen."""
     from mergecraft.policy.review import ensure_policy_evaluated

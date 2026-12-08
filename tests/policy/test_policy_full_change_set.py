@@ -34,8 +34,6 @@ from tests.support.policy_fixtures import rule, write_policy
 if TYPE_CHECKING:
     from _pytest.monkeypatch import MonkeyPatch
 
-FULL_CHANGE_SET_REASON = "green after W2"
-
 _LOCK_RULE_ID = "deps-need-security-review"
 _BUNDLE_RULE_ID = "static-bundle"
 
@@ -137,7 +135,6 @@ def _lockfile_pr(tmp_path: Path) -> Path:
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason=FULL_CHANGE_SET_REASON, strict=True)
 async def test_rule_on_ignored_lockfile_fires(tmp_path: Path) -> None:
     """A rule scoped to ``**/*.lock`` fires although the lockfile left the review diff."""
     from mergecraft.policy.review import ensure_policy_evaluated
@@ -156,7 +153,6 @@ async def test_rule_on_ignored_lockfile_fires(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason=FULL_CHANGE_SET_REASON, strict=True)
 async def test_rule_on_minified_bundle_fires(tmp_path: Path) -> None:
     """A rule scoped to ``web/static/**`` fires although the bundle left the review diff."""
     from mergecraft.policy.review import ensure_policy_evaluated
@@ -175,7 +171,6 @@ async def test_rule_on_minified_bundle_fires(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason=FULL_CHANGE_SET_REASON, strict=True)
 async def test_budget_dropped_file_is_evaluated(tmp_path: Path) -> None:
     """A file the diff-line budget drops from ``diffPath`` still triggers its rule."""
     from mergecraft.policy.review import ensure_policy_evaluated
@@ -210,7 +205,6 @@ async def test_budget_dropped_file_is_evaluated(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason=FULL_CHANGE_SET_REASON, strict=True)
 async def test_rename_source_is_evaluated(tmp_path: Path) -> None:
     """A lockfile rename dropped from the review diff still triggers a rule on its source."""
     from mergecraft.policy.review import ensure_policy_evaluated
@@ -242,7 +236,6 @@ async def test_rename_source_is_evaluated(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason=FULL_CHANGE_SET_REASON, strict=True)
 async def test_files_api_branch_records_full_list(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     """When the fetch fails and the files API supplies the diff, policy still sees every file."""
     from mergecraft.mcp import checkout as checkout_module
@@ -290,7 +283,6 @@ async def test_files_api_branch_records_full_list(tmp_path: Path, monkeypatch: M
     assert _BUNDLE_RULE_ID in ids
 
 
-@pytest.mark.xfail(reason=FULL_CHANGE_SET_REASON, strict=True)
 def test_offline_fallback_unions_ignored_and_unreviewable(tmp_path: Path) -> None:
     """Without a recorded list, the run unions the review diff, ignored and unreviewable paths."""
     from mergecraft.policy.review import ensure_policy_evaluated
