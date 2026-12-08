@@ -100,6 +100,6 @@ def _primary_slots(settings: RepoSettings) -> list[SlotBinding] | None:
     # provider is started with a key the run cannot place.
     registry.validate()
     return [
-        SlotBinding(slug=slug, source=source)
+        SlotBinding(slug=slug, source=source, agent_id=primary.agent_id)
         for slug, source in zip(primary.model_chain, primary.credential_env, strict=True)
     ]

@@ -41,6 +41,7 @@ class SlotBinding:
 
     slug: str
     source: str
+    agent_id: str = "reviewer"
 
 
 def slot_target(slug: str, settings: RepoSettings) -> str:
@@ -128,8 +129,14 @@ def slot_credential(slot: SlotBinding, settings: RepoSettings) -> Iterator[None]
     competing = [
         name for name in _credential_looked_for_envs(provider, settings=settings) if name != target
     ]
+    if _ACTIVE_CREDENTIAL_TARGETS.get(target, 0) > 0:
+        msg = (
+            f"target variable {target!r} is already written by another attempt; "
+            "same-target attempts must serialize on its lock"
+        )
+        raise SlotCredentialError(msg)
     target_previous = os.environ.get(target)
-    _ACTIVE_CREDENTIAL_TARGETS[target] = _ACTIVE_CREDENTIAL_TARGETS.get(target, 0) + 1
+    _ACTIVE_CREDENTIAL_TARGETS[target] = 1
     hidden: list[str] = []
     for name in competing:
         if _ACTIVE_CREDENTIAL_TARGETS.get(name, 0) > 0:

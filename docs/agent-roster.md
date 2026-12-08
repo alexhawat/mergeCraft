@@ -67,18 +67,13 @@ Because the key belongs to the position, one chain may name the same model twice
 with two different keys:
 
 ```yaml
-providers:
-  - label: acme
-    harness: opencode
-    envIndex: 7
-    authKind: api_key
 agents:
   reviewer:
     role: reviewer
     modelChain:
-      - acme/fast
-      - acme/fast
-      - acme/small
+      - google/gemini-3.1-pro-preview
+      - google/gemini-3.1-pro-preview
+      - google/gemini-3.5-flash
     credentialEnv:
       - REVIEW_KEY_A
       - REVIEW_KEY_B

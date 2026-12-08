@@ -462,7 +462,7 @@ async def _dispatch_bound_reviewer(
     chain = binding.model_chain
     sources = binding.credential_env
     for position, (slug, source) in enumerate(zip(chain, sources, strict=True)):
-        slot = SlotBinding(slug=slug, source=source)
+        slot = SlotBinding(slug=slug, source=source, agent_id=record_as)
         if not slot_status(slot, settings).available:
             skipped.append((position, source, "variable is unset"))
             logger.warning(

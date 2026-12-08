@@ -854,15 +854,34 @@ async def run_with_model_chain(
                 ) as call_span:
                     if bound_slots is not None:
                         slot = bound_slots[chain_index]
-                        target = credentials.slot_target(slot.slug, settings)
-                        lock = bound_locks.get(target)
-                        if lock is None:
-                            with credentials.slot_credential(slot, settings):
-                                result = await run_once(slug)
+                        status = credentials.slot_status(slot, settings)
+                        if not status.available:
+                            # A bound position with no variable must not fall
+                            # through to an ambient provider key: report the
+                            # existing missing-credential line instead.
+                            reason = credentials.build_missing_credential_degradation(
+                                agent_id=slot.agent_id,
+                                slot=f"p{chain_index}",
+                                slug=slug,
+                                wired=True,
+                                settings=settings,
+                                status=status,
+                            )
+                            result = AgentResult(
+                                success=False,
+                                error=reason,
+                                metadata={"retryable": False},
+                            )
                         else:
-                            async with lock:
+                            target = credentials.slot_target(slot.slug, settings)
+                            lock = bound_locks.get(target)
+                            if lock is None:
                                 with credentials.slot_credential(slot, settings):
                                     result = await run_once(slug)
+                            else:
+                                async with lock:
+                                    with credentials.slot_credential(slot, settings):
+                                        result = await run_once(slug)
                     else:
                         result = await run_once(slug)
                     last_result = result
