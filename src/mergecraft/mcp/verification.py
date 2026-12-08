@@ -522,7 +522,7 @@ def verify_agent_findings_tool(ctx: ToolContext) -> ToolSpec:
                         "type": "object",
                         "properties": {
                             "path": {"type": "string"},
-                            "line": {"type": "number"},
+                            "line": {"type": "integer", "minimum": 1},
                             "severity": {
                                 "type": "string",
                                 "enum": list(FINDING_SEVERITIES),

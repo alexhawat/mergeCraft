@@ -64,7 +64,7 @@ from mergecraft.mcp.review_body import (
 )
 from mergecraft.mcp.review_threads import resolve_fixed_finding_threads
 from mergecraft.mcp.tool_state import ApprovalRecord, ReviewRecord, primary_repo_state
-from mergecraft.mcp.verdict import ReviewPhase
+from mergecraft.mcp.verdict import ReviewPhase, _valid_line_value
 from mergecraft.review_policy.ignore_paths import merge_ignored_paths_into_review_body
 from mergecraft.review_resolution import finding_fingerprints_in
 from mergecraft.review_taxonomy import finding_fingerprint, stamp_finding_fingerprint
@@ -1331,7 +1331,14 @@ async def publish_github_review(
     inline: list[dict[str, Any]] = []
     for c in comments:
         path = str(c["path"])
-        line = int(c["line"]) if "line" in c else None
+        raw_line = c.get("line") if "line" in c else None
+        line = _valid_line_value(raw_line) if "line" in c else None
+        if "line" in c and line is None:
+            logger.warning(
+                "inline comment on {} carries an invalid line {!r}; publishing it file-level",
+                path,
+                raw_line,
+            )
         collateral = c.get("collateral")
         collateral_list = (
             [str(item) for item in collateral if str(item).strip()]
@@ -1377,13 +1384,20 @@ async def publish_github_review(
         )
         if short_id:
             item["body"] = prepend_short_id(item["body"], short_id)
-        if "line" in c:
-            item["line"] = int(c["line"])
+        if line is None:
+            # A finding with no line (or an unusable one) is file-level: it
+            # belongs in the review body, never as an unanchored inline comment.
+            demoted_bodies.append(format_demoted_inline_comment(item))
+            continue
+        if line is not None:
+            item["line"] = line
         if "side" in c:
             item["side"] = c["side"]
         if "start_line" in c:
-            item["start_line"] = int(c["start_line"])
-            item["start_side"] = c.get("start_side") or c.get("side") or "RIGHT"
+            start_line = _valid_line_value(c["start_line"])
+            if start_line is not None:
+                item["start_line"] = start_line
+                item["start_side"] = c.get("start_side") or c.get("side") or "RIGHT"
         if anchor_index is not None:
             adjustment = adjust_inline_comment_anchor(item, index=anchor_index)
             if adjustment.comment is None:
@@ -1614,9 +1628,9 @@ def _comments_from_submission_findings(submission: Any) -> list[dict[str, Any]]:
         fingerprint = _finding_identity(item)
         if fingerprint:
             comment["fingerprint"] = fingerprint
-        line = row.get("line")
+        line = _valid_line_value(row.get("line"))
         if line is not None:
-            comment["line"] = int(line)
+            comment["line"] = line
         comments.append(comment)
     return comments
 

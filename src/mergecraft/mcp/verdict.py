@@ -1063,12 +1063,50 @@ def validate_submission(
     return SubmissionValidation(accepted=True, rejection_reason=None)
 
 
+_LINE_FIELD_KEYS: tuple[str, ...] = ("line", "start_line", "end_line")
+
+
+def _line_field_error(index: int, key: str, value: object) -> str:
+    return (
+        f"findings[{index}]: {key} must be an integer >= 1, got {value!r}; "
+        "omit line for a file-level finding"
+    )
+
+
+def _valid_line_value(value: object) -> int | None:
+    """Return the integer a line field carries, or ``None`` when it is not one.
+
+    A ``bool`` is not an integer even though Python says so; a float with an
+    integral value is that integer; a string is not.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 1 else None
+    if isinstance(value, float) and value.is_integer():
+        return int(value) if value >= 1 else None
+    return None
+
+
+def _validate_finding_line_fields(item: object, index: int) -> None:
+    """Refuse a present line field that is not an integer >= 1 (D9)."""
+    if not isinstance(item, dict):
+        return
+    for key in _LINE_FIELD_KEYS:
+        if key not in item:
+            continue
+        if _valid_line_value(item[key]) is None:
+            msg = _line_field_error(index, key, item[key])
+            raise ValueError(msg)
+
+
 def _sanitize_submit_findings(raw: list[object]) -> list[Any]:
     """Drop malformed draft rows instead of failing the whole terminal submit."""
     from pydantic import ValidationError
 
     coerced: list[Any] = []
     for index, item in enumerate(raw):
+        _validate_finding_line_fields(item, index)
         if isinstance(item, dict) and item.get("raised_by") is not None:
             msg = (
                 f"findings[{index}]: raised_by is server-stamped and must not "
@@ -1639,7 +1677,9 @@ def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
                         "type": "object",
                         "properties": {
                             "path": {"type": "string"},
-                            "line": {"type": "number"},
+                            "line": {"type": "integer", "minimum": 1},
+                            "start_line": {"type": "integer", "minimum": 1},
+                            "end_line": {"type": "integer", "minimum": 1},
                             "severity": {
                                 "type": "string",
                                 "enum": list(FINDING_SEVERITIES),

@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from loguru import logger
+
 from mergecraft.analyzers.budget import (
     agent_dict_to_finding,
     finding_to_deferred_row,
@@ -25,6 +27,21 @@ def _recall_row_to_finding(row: Mapping[str, object]) -> Finding:
     item = dict(row)
     item.setdefault("category", "Functional Correctness")
     item.setdefault("severity", "Major")
+    # A line that is not an integer >= 1 can never anchor. Drop it here so the
+    # row publishes file-level instead of raising out of publication.
+    from mergecraft.mcp.verdict import _valid_line_value
+
+    for key in ("line", "start_line", "end_line"):
+        if key not in item:
+            continue
+        if _valid_line_value(item[key]) is None:
+            logger.warning(
+                "recall row for {} carries an invalid {} {!r}; publishing it file-level",
+                item.get("path", ""),
+                key,
+                item[key],
+            )
+            item.pop(key, None)
     return agent_dict_to_finding(item, rule_id="agent:recall")
 
 
