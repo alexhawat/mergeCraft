@@ -1000,7 +1000,20 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   `mergecraft review` does not read or write it.
 - **Finding fingerprints** — each inline comment is stamped server-side with a content hash of its path and body (`<!-- mergecraft-finding:v1:… -->`). Whitespace and case are normalized, so a re-raised finding is recognizable across runs even when reworded.
 - **Open-PR finding ledger** — mergeCraft's formal reviews carry `<!-- mergecraft-ledger:v2:<fingerprint>:<state>:<metadata> -->` markers (metadata is URL-encoded JSON: `round_index`, `recorded_at`, `source`, `reason`) for every finding this pull request's reviews considered, including published inline findings (`open`), deferred overflow, verifier drops (`withdrawn`), and over-budget verifications (`unpublished`). A legacy sticky progress comment is read only for migration. Persistence is GitHub-only; inspect with `mergecraft findings ledger --pr N`. The ledger never files GitHub issues — post-merge carryover owns issue filing, and it skips ledger fingerprints only while the pull request is still open ([findings carryover](findings-carryover.md#open-pr-finding-ledger)).
-- **Repo learnings** — test commands, conventions, gotchas, and architecture notes are written to the same file and read from the checkout at the start of a run. They have the same lifetime as the section above: in the Action the copy is workspace-local and a maintainer must commit `.mergecraft/learnings.md` for a later run to see it; the CLI writes it in the local checkout.
+- **Repo learnings** — test commands, conventions, gotchas, and architecture notes are written to the same file. They have the same lifetime as the section above: in the Action the copy is workspace-local and a maintainer must commit `.mergecraft/learnings.md` for a later run to see it; the CLI writes it in the local checkout. On a pull-request event the run reads the base commit's copy, as described next.
+- **Review memory is read from the base commit** — on a pull-request event,
+  `.mergecraft/learnings.md`, `.mergecraft/xrepo-learnings.md`,
+  `.mergecraft/xrepo-brief.md`, `.mergecraft/memory.json` and `.mergecraft/feedback.json`
+  are read from the base commit, on every trust tier; a pull request's own edits to them
+  apply only after merge. An operator-owned `pull_request_target` run reads the base
+  checkout, and a run with no pull request reads its own workspace. When the base copy
+  cannot be read the input is empty — never the pull request's copy.
+- **Instruction files a pull request changes are evidence** — on a pull-request event, an
+  instruction or review-skill file the pull request added or changed (`AGENTS.md`,
+  `CLAUDE.md`, Copilot instructions, Cursor rules, a `SKILL.md` or one of its references)
+  is shown in a nonce-fenced evidence block, never as an instruction, on every trust
+  tier. Unchanged files keep their normal rendering. When the run cannot prove which
+  files changed, every instruction file is shown as evidence.
 
 ## 8. Output shape
 
@@ -1886,6 +1899,18 @@ attestation metadata is available there. Absent read evidence stays
 *unknown*, not zero: `read_coverage=False` never attests (#1056 — unknown
 is never green).
 
+Attestation is necessary but not sufficient. Every form above also needs an
+**accepted review verdict**: a `submit_review_verdict` `approve` that was
+accepted for the run's current attempt and is bound to the commit the packet
+reviewed, recorded under the `enforce` terminal-verdict protocol. Without it
+the conclusion is capped at `neutral`, with a reason that names the missing
+verdict. That is the same rule for every mode and protocol, so a run in Plan
+mode, a run in which the model selected no mode, an incremental review that
+wrote only a summary, and a shadow-protocol run all end `neutral` — each
+produced evidence, none approved the change. A `Critical` or `Major` finding
+still yields `failure`, and the re-approval carry-over (#1284) remains the one
+path that reuses an approval proved on an earlier commit.
+
 The gate-action routing table gained the matching pair of named rules:
 
 - **`clean_pass` → `auto_merge`** — a blocker-free packet with a trusted
@@ -2197,7 +2222,11 @@ mergeCraft separates three layers that older review flows conflated:
    is idempotent, a conflicting payload is rejected.
 2. **Structural verdict** — `decide_approval(findings, *, run_succeeded, tier)`
    is a pure function of typed findings and run state. It never reads agent
-   prose, `result.output`, or `ApprovalRecord.would_approve`.
+   prose, `result.output`, or `ApprovalRecord.would_approve`. The packet
+   overload takes one more input, `accepted_verdict`: the terminal verdict the
+   run accepted, bound to the commit it reviewed. `success` additionally
+   requires an accepted `approve` for that commit under the `enforce`
+   protocol; without one the conclusion is capped at `neutral`.
 3. **Publication** — `publish_pull_request_review` is the internal publisher
    (not an MCP tool), and the run calls it: once the final attempt's
    submission is accepted, the orchestrator publishes it before classifying

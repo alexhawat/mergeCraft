@@ -60,10 +60,10 @@ REVIEW_CONFIG_NAMES: Final[frozenset[str]] = frozenset(
 )
 
 #: ``.mergecraft/`` entries the tool itself writes during a run; editing them is not a
-#: configuration change.
-RUN_STATE_FILE_NAMES: Final[frozenset[str]] = frozenset(
-    {"learnings.md", "feedback.json", "memory.json", "analyzers.lock"}
-)
+#: configuration change. Review memory (``learnings.md``, ``feedback.json``,
+#: ``memory.json``) is deliberately not here: editing it changes what later reviews
+#: see, so it is configuration.
+RUN_STATE_FILE_NAMES: Final[frozenset[str]] = frozenset({"analyzers.lock"})
 _RUN_STATE_DIRS: Final[tuple[str, ...]] = (
     ".mergecraft/analyzer-scratch/",
     ".mergecraft/analyzer-runs/",
