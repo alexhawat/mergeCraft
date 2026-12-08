@@ -70,11 +70,11 @@ _HEAD_N_RE: Final[re.Pattern[str]] = re.compile(r"^(?P<count>\d+)$")
 # are a subset the command line cannot name.
 _WHOLE_FILE_READERS: Final[frozenset[str]] = frozenset({"cat", "bat", "less", "more", "nl"})
 _COMPOUND_SHELL_SYNTAX: Final[tuple[str, ...]] = ("|", ">", "<", ";", "&&", "||", "&")
-# The git subcommands that print a file the call named. The dedicated ``git``
-# tool has no shell command line, so its ``command`` is the subcommand: ``show``
-# and ``cat-file`` return whole files, while ``diff``/``log``/``grep``/``blame``
-# return a subset the tracker cannot name.
-_WHOLE_FILE_GIT_SUBCOMMANDS: Final[frozenset[str]] = frozenset({"cat-file", "show"})
+# The git subcommand that prints a file the call named. ``git show HEAD:<path>``
+# prints the whole file; ``diff``/``log``/``grep``/``blame`` print a subset the
+# tracker cannot name, and ``cat-file -t|-s|-e`` prints no content at all, so
+# only ``show`` earns whole-file credit.
+_WHOLE_FILE_GIT_SUBCOMMANDS: Final[frozenset[str]] = frozenset({"show"})
 # ``nl`` options that take a value, so the operand parser does not read it as a path.
 _NL_VALUE_OPTIONS: Final[frozenset[str]] = frozenset(
     {
@@ -561,11 +561,32 @@ def _source_read_span(call: ToolCallRecord) -> tuple[int, int] | None:
     if call.diff_read_path is None and call.diff_read is not None:
         return call.diff_read
     if call.tool == "git":
-        subcommand = (call.command or "").strip().split(maxsplit=1)
-        if subcommand and subcommand[0].rsplit("/", maxsplit=1)[-1] in _WHOLE_FILE_GIT_SUBCOMMANDS:
-            return None
-        return (0, 0)
+        return None if _git_whole_file_read(call) else (0, 0)
     return command_line_span(call.command)
+
+
+def _git_whole_file_read(call: ToolCallRecord) -> bool:
+    """True when this git-tool call printed a whole file the call named.
+
+    ``show`` prints the file; every other subcommand prints a subset (or, for
+    ``cat-file -t|-s|-e``, no content), so it earns nothing.
+    """
+    if not call.paths:
+        return False
+    parts = (call.command or "").split()
+    if parts and parts[0].rsplit("/", maxsplit=1)[-1] == "git":
+        parts = parts[1:]
+    index = 0
+    while index < len(parts) and parts[index] in {
+        "-C",
+        "--git-dir",
+        "--work-tree",
+        "--namespace",
+    }:
+        index += 2
+    while index < len(parts) and parts[index].startswith("-"):
+        index += 1
+    return index < len(parts) and parts[index] in _WHOLE_FILE_GIT_SUBCOMMANDS
 
 
 def _source_ranges(

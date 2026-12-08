@@ -118,7 +118,7 @@ def _hunk_adds_lines(hunk: Hunk, added: Mapping[str, set[int]]) -> bool:
     """True when ``hunk`` contains at least one added line.
 
     Only added lines can be returned by a source read, so a hunk with none is
-    covered per-file instead: there is no added line a read could credit.
+    covered through its diff section instead: there is no added line a read could credit.
     """
     lines = added.get(hunk.path)
     if not lines:

@@ -559,9 +559,10 @@ reached the reviewer. At the end of the run mergeCraft accounts for every
 changed hunk of the PR diff: a hunk is *covered* only when an observed read
 returned lines inside it. Receiving the diff is not evidence that it was read, so
 reading another file covers nothing, and neither does a command whose printed
-lines cannot be told from the command line — `tail`, `grep`, `rg`, `awk`, `git`
-reads and any pipeline. A whole-file read (`cat`, `bat`, `less`, `more`, `nl`) or
-an explicit span (`sed -n 'A,Bp'`, `head -n N`) covers the lines it returned.
+lines cannot be told from the command line — `tail`, `grep`, `rg`, `awk`, `git diff`/
+`git log`/`git grep` and any pipeline. A whole-file read (`cat`, `bat`, `less`, `more`,
+`nl`, `git show HEAD:<path>`) or an explicit span (`sed -n 'A,Bp'`, `head -n N`) covers
+the lines it returned.
 Absence of read evidence counts as uncovered, not unknown. Files GitHub sent line counts for but no patch (`no_inline_patch`)
 and files beyond the files-API page cap (`diff_truncated`) are listed and can
 never be cleared, because there are no lines to hand back; generated, minified
