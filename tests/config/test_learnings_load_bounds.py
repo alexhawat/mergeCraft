@@ -29,7 +29,9 @@ def _learnings_path(tmp_path: Path) -> Path:
 
 def _capture_warnings() -> tuple[list[str], int]:
     messages: list[str] = []
-    sink_id = logger.add(lambda record: messages.append(record["message"]), level="WARNING")
+    sink_id = logger.add(
+        lambda message: messages.append(message.record["message"]), level="WARNING"
+    )
     return messages, sink_id
 
 
@@ -87,10 +89,12 @@ def test_oversized_learnings_capped_at_load(
     finally:
         logger.remove(sink_id)
 
+    full = path.read_text(encoding="utf-8")
     assert loaded is not None
     assert len(loaded) <= MAX_LEARNINGS_LENGTH
-    assert loaded == path.read_text(encoding="utf-8")[: len(loaded)]
-    assert loaded.endswith("\n"), "the cap cuts at a line boundary"
+    assert loaded == full[: len(loaded)]
+    assert full[len(loaded)] == "\n", "the cap cuts at a line boundary, never mid-line"
+    assert loaded.splitlines()[-1].endswith("padding"), "the last kept line is complete"
     assert settings.learnings == loaded
     warnings = " ".join(messages)
     assert str(path) in warnings

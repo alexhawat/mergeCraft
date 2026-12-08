@@ -159,7 +159,9 @@ def run_start_env(tmp_path: Path, monkeypatch: Any) -> Iterator[Path]:
 def captured_warnings() -> tuple[list[str], int]:
     """Add a loguru warning sink; the caller removes it with ``logger.remove(sink_id)``."""
     messages: list[str] = []
-    sink_id = logger.add(lambda record: messages.append(record["message"]), level="WARNING")
+    sink_id = logger.add(
+        lambda message: messages.append(message.record["message"]), level="WARNING"
+    )
     return messages, sink_id
 
 
