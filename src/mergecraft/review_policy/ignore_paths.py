@@ -37,7 +37,6 @@ Exports:
 
 from __future__ import annotations
 
-import base64
 import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Final
@@ -272,12 +271,6 @@ def filter_diff(
     )
 
 
-def _http_status(err: BaseException) -> int | None:
-    response = getattr(err, "response", None)
-    status = getattr(response, "status_code", None)
-    return status if isinstance(status, int) else None
-
-
 def _repo_settings_from_text(text: str) -> RepoSettings:
     from mergecraft.analyzers.settings_pin import repo_settings_from_text
 
@@ -306,24 +299,17 @@ async def _read_base_repo_settings(
     is ``None`` with the reason, so each caller fails toward its own safe side.
     """
     from mergecraft.config.settings import default_settings
+    from mergecraft.review_policy.base_inputs import read_base_file
 
+    base_file = await read_base_file(
+        scm, owner, repo, base_sha, _CONFIG_REL, max_bytes=_MAX_CONFIG_BYTES
+    )
+    if base_file.status == "absent":
+        return default_settings(), "base_sha", f"the PR base has no {_CONFIG_REL}"
+    if base_file.status == "unreadable":
+        return None, "defaults", base_file.detail or f"{_CONFIG_REL} at the PR base is unusable"
     try:
-        payload = await scm.get(
-            f"/repos/{owner}/{repo}/contents/{_CONFIG_REL}", params={"ref": base_sha}
-        )
-    except Exception as err:  # an unreadable base config drops the YAML half, never the review
-        if _http_status(err) == 404:
-            return default_settings(), "base_sha", f"the PR base has no {_CONFIG_REL}"
-        return None, "defaults", f"the PR base config could not be read ({type(err).__name__})"
-    if not isinstance(payload, dict) or payload.get("type") != "file":
-        return None, "defaults", f"{_CONFIG_REL} at the PR base is not a regular file"
-    if payload.get("encoding") != "base64":
-        return None, "defaults", f"{_CONFIG_REL} at the PR base has no inline content"
-    try:
-        raw = base64.b64decode(str(payload.get("content") or ""))
-        if len(raw) > _MAX_CONFIG_BYTES:
-            return None, "defaults", f"{_CONFIG_REL} at the PR base is too large"
-        return _repo_settings_from_text(raw.decode("utf-8")), "base_sha", None
+        return _repo_settings_from_text(base_file.text), "base_sha", None
     except Exception as err:  # a malformed base config fails toward reviewing more
         return None, "defaults", f"{_CONFIG_REL} at the PR base is invalid ({err})"
 

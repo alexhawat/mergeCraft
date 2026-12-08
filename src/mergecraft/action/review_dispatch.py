@@ -570,6 +570,58 @@ async def _run_setup_script_phase(ctx: RunContext) -> None:
     tool_state.phase_elapsed_s["setup"] = round(setup_elapsed_s, 3)
 
 
+async def _pin_operator_inputs(ctx: RunContext, settings: RepoSettings) -> RepoSettings:
+    """Resolve the operator-owned ``.mergecraft/`` inputs before anything seeds them.
+
+    On a pull-request event the base commit's learnings, cross-repo notes and review
+    memory are the run's inputs, on every tier (D1, D6); the pull request's own copies
+    never reach the prompt, the verifier brief or the analyzer pipeline. A resolver
+    failure leaves every input empty and still records the root, so downstream readers
+    have one place to read from.
+    """
+    from mergecraft.config.settings import parse_learnings_headings
+    from mergecraft.review_policy.base_inputs import (
+        OPERATOR_INPUT_FILES,
+        OperatorInputs,
+        resolve_operator_inputs,
+    )
+
+    assert ctx.tool_context is not None
+    assert ctx.tmpdir is not None
+    dest = Path(ctx.tmpdir) / "operator-inputs"
+    try:
+        inputs = await resolve_operator_inputs(
+            ctx.tool_context.scm,
+            ctx.tool_context.repo.owner,
+            ctx.tool_context.repo.name,
+            event=ctx.gh_event,
+            operator_owned=bool(ctx.settings_snapshot_operator_owned),
+            run_start_root=Path.cwd(),
+            dest=dest,
+        )
+    except Exception as exc:
+        logger.warning(
+            "» operator inputs could not be resolved: {} — continuing with empty inputs", exc
+        )
+        inputs = OperatorInputs(root=dest, source="unavailable", files={}, detail=str(exc))
+    if ctx.tool_state is not None:
+        ctx.tool_state.operator_inputs_root = inputs.root
+    texts = {name: inputs.text(name) for name in OPERATOR_INPUT_FILES}
+    learnings = texts["learnings.md"]
+    xrepo_learnings = texts["xrepo-learnings.md"]
+    return settings.model_copy(
+        update={
+            "learnings": learnings,
+            "learnings_headings": parse_learnings_headings(learnings) if learnings else [],
+            "xrepo_learnings": xrepo_learnings,
+            "xrepo_learnings_headings": (
+                parse_learnings_headings(xrepo_learnings) if xrepo_learnings else []
+            ),
+            "xrepo_brief": texts["xrepo-brief.md"],
+        }
+    )
+
+
 async def _run_start_instruction_scope(
     ctx: RunContext,
 ) -> tuple[list[str], ReviewSettings | None]:
@@ -641,6 +693,8 @@ async def _prepare_agent_dispatch(ctx: RunContext) -> None:
     ctx.subagent_denied = subagent_denied
     verifier_denied = verifier_denied_tool_names(tool_context, ctx.output_schema)
     ctx.verifier_denied = verifier_denied
+
+    settings = ctx.settings = await _pin_operator_inputs(ctx, settings)
 
     try:
         learnings_path = await seed_learnings_file(tmpdir=tmpdir, current=settings.learnings)

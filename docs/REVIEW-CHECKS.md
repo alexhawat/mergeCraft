@@ -608,6 +608,13 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
 - **Finding fingerprints** — each inline comment is stamped server-side with a content hash of its path and body (`<!-- mergecraft-finding:v1:… -->`). Whitespace and case are normalized, so a re-raised finding is recognizable across runs even when reworded.
 - **Open-PR finding ledger** — mergeCraft's formal reviews carry `<!-- mergecraft-ledger:v2:<fingerprint>:<state>:<metadata> -->` markers (metadata is URL-encoded JSON: `round_index`, `recorded_at`, `source`, `reason`) for every finding this pull request's reviews considered, including published inline findings (`open`), deferred overflow, verifier drops (`withdrawn`), and over-budget verifications (`unpublished`). A legacy sticky progress comment is read only for migration. Persistence is GitHub-only; inspect with `mergecraft findings ledger --pr N`. The ledger never files GitHub issues — post-merge carryover owns issue filing, and it skips ledger fingerprints only while the pull request is still open ([findings carryover](findings-carryover.md#open-pr-finding-ledger)).
 - **Repo learnings** — test commands, conventions, gotchas, and architecture notes persist in the same file and are loaded into every run.
+- **Review memory is read from the base commit** — on a pull-request event,
+  `.mergecraft/learnings.md`, `.mergecraft/xrepo-learnings.md`,
+  `.mergecraft/xrepo-brief.md`, `.mergecraft/memory.json` and `.mergecraft/feedback.json`
+  are read from the base commit, on every trust tier; a pull request's own edits to them
+  apply only after merge. An operator-owned `pull_request_target` run reads the base
+  checkout, and a run with no pull request reads its own workspace. When the base copy
+  cannot be read the input is empty — never the pull request's copy.
 
 ## 8. Output shape
 

@@ -546,5 +546,12 @@
       "src/mergecraft/agents_sdk/harvest_budget.py:method:log_message",
       "src/mergecraft/agents_sdk/harvest_budget.py:attribute:daemon_threads"
     ]
+  },
+  {
+    "reason": "The run-start resolver records where the base-pinned operator inputs were written; the analyzer and memory readers that consume it land next.",
+    "symbols": [
+      "src/mergecraft/action/review_dispatch.py:attribute:operator_inputs_root",
+      "src/mergecraft/mcp/tool_state.py:variable:operator_inputs_root"
+    ]
   }
 ]
