@@ -194,7 +194,12 @@ def _read_run_start_file(run_start_root: Path, name: str, *, max_bytes: int) -> 
     return BaseFile(raw.decode("utf-8", errors="replace"), "present", None)
 
 
-def _event_base_sha(event: Mapping[str, Any] | None) -> str:
+def event_base_sha(event: Mapping[str, Any] | None) -> str:
+    """Return the bound event's ``pull_request.base.sha``, or ``""`` when absent.
+
+    One reader for the event's base sha: the review-ignore resolver applies the same
+    source rule as the operator-input resolver, so both read the boundary here.
+    """
     pull = event.get("pull_request") if isinstance(event, Mapping) else None
     base = pull.get("base") if isinstance(pull, Mapping) else None
     sha = base.get("sha") if isinstance(base, Mapping) else None
@@ -255,6 +260,8 @@ async def resolve_operator_inputs(
             for name in OPERATOR_INPUT_FILES
         }
     else:
+        from mergecraft.review_policy.ignore_paths import _event_base_sha
+
         base_sha = _event_base_sha(event)
         if not base_sha:
             source = "unavailable"
@@ -287,6 +294,7 @@ __all__ = [
     "BaseFileStatus",
     "OperatorInputSource",
     "OperatorInputs",
+    "event_base_sha",
     "read_base_file",
     "resolve_operator_inputs",
 ]

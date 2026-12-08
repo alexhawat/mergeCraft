@@ -51,7 +51,7 @@ from mergecraft.classify.path_globs import path_full_matches_glob
 from mergecraft.diff import parse_diff
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
 
     from mergecraft.config.settings import RepoSettings, ReviewSettings
     from mergecraft.scm.protocol import ScmProvider
@@ -322,11 +322,11 @@ async def _base_review_settings(
     return (settings.review if settings is not None else None), source, detail
 
 
-def _event_base_sha(event: dict[str, Any] | None) -> str:
-    pull = event.get("pull_request") if isinstance(event, dict) else None
-    base = pull.get("base") if isinstance(pull, dict) else None
-    sha = base.get("sha") if isinstance(base, dict) else None
-    return sha.strip() if isinstance(sha, str) else ""
+def _event_base_sha(event: Mapping[str, Any] | None) -> str:
+    """Return the bound event's ``pull_request.base.sha``, or ``""`` when absent."""
+    from mergecraft.review_policy.base_inputs import event_base_sha
+
+    return event_base_sha(event)
 
 
 async def resolve_review_ignore(
