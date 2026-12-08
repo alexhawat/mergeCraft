@@ -9,7 +9,8 @@ import json
 from typing import Any
 
 from mergecraft.friend.guard import MAX_BODY_BYTES
-from tests.friend.hosted.conftest import FRAME_ANCESTOR, route_table
+from tests.friend.hosted.conftest import FRAME_ANCESTOR
+from tests.support.app_routes import route_table
 
 
 def test_hosted_route_table(hosted_client: Any, hosted_settings: Any) -> None:

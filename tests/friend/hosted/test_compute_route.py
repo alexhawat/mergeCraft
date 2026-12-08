@@ -187,3 +187,16 @@ def test_more_than_256_operations_is_422(hosted_client: Any, hosted_auth: dict[s
     response = _route(hosted_client, hosted_auth, [{"kind": "skipPaths.set", "value": []}] * 257)
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "bad-request"
+
+
+def test_an_unhashable_kind_is_refused_not_a_500(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    operation = {"kind": ["not", "a", "string"]}
+    response = _route(hosted_client, hosted_auth, [operation])
+    assert response.status_code == 200
+    body = response.json()
+    assert body["base"] == []
+    assert body["myCi"] == []
+    assert body["refused"][0]["operation"] == operation
+    assert "unknown" in body["refused"][0]["reason"]

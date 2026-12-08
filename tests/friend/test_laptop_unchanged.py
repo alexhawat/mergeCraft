@@ -8,15 +8,13 @@ uvicorn configuration ``mergecraft friend`` builds without ``--hosted``.
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from typer.testing import CliRunner
 
 from mergecraft.cli.app import app
+from tests.support.app_routes import route_table
 from tests.support.cli_text import compact_cli_text
-
-if TYPE_CHECKING:
-    from fastapi import FastAPI
 
 ENV = {"COLUMNS": "200", "NO_COLOR": "1", "TERM": "dumb"}
 
@@ -61,29 +59,10 @@ LAPTOP_HEADERS = {
 }
 
 
-def _route_table(application: FastAPI) -> list[tuple[list[str], str]]:
-    """Return ``(methods, path)`` rows for *application*, prefixes included."""
-    rows: list[tuple[list[str], str]] = []
-
-    def walk(routes: Any, prefix: str) -> None:
-        for route in routes:
-            context = getattr(route, "include_context", None)
-            inner = getattr(route, "original_router", None)
-            if inner is not None:
-                walk(inner.routes, prefix + str(getattr(context, "prefix", "") or ""))
-                continue
-            methods = getattr(route, "methods", None)
-            path = prefix + str(getattr(route, "path", "") or "")
-            rows.append((["<mount>"], path) if methods is None else (sorted(methods), path))
-
-    walk(application.routes, "")
-    return sorted(rows, key=lambda item: (item[1], item[0]))
-
-
 def test_laptop_route_table_is_the_recorded_one(friend_state: Any) -> None:
     from mergecraft.friend.server import create_friend_app
 
-    recorded = _route_table(create_friend_app(friend_state))
+    recorded = route_table(create_friend_app(friend_state))
     assert recorded == LAPTOP_ROUTES
 
 
@@ -92,7 +71,7 @@ def test_laptop_app_has_no_hosted_route(
 ) -> None:
     from mergecraft.friend.server import create_friend_app
 
-    paths = [path for _methods, path in _route_table(create_friend_app(friend_state))]
+    paths = [path for _methods, path in route_table(create_friend_app(friend_state))]
     assert [path for path in paths if path.startswith("/api/hosted")] == []
     response = client.get("/host-origin.js", headers=auth)
     assert response.status_code == 404

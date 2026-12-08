@@ -10,8 +10,8 @@ from typing import Any
 import pytest
 import yaml
 
-from tests.friend.hosted.conftest import route_table
 from tests.friend.hosted.contract_cases import SETTINGS
+from tests.support.app_routes import route_table
 
 MY_CI_KEYS = [
     "review",

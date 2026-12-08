@@ -342,3 +342,41 @@ def test_unreadable_text_is_422_document(hosted_client: Any, hosted_auth: dict[s
     )
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "document"
+
+
+def test_a_recursive_alias_is_422_document(hosted_client: Any, hosted_auth: dict[str, str]) -> None:
+    response = _edit(
+        hosted_client,
+        hosted_auth,
+        "agents: &a\n  - *a\n",
+        [{"kind": "agent.set", "name": "reviewer", "field": "required", "value": True}],
+    )
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "document"
+
+
+def test_a_comment_inside_an_unchanged_skipped_review_block_is_not_a_warning(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    text = (
+        "# keep every line outside the changed block\n"
+        "agents:\n"
+        "  reviewer:\n"
+        "    role: reviewer\n"
+        "    modelChain:\n"
+        "      - openai/gpt-5\n"
+        "review:\n"
+        "  # my-ci keeps this note\n"
+        "  skipWhenOnly:\n"
+        "    - docs/**\n"
+    )
+    response = _edit(
+        hosted_client,
+        hosted_auth,
+        text,
+        [{"kind": "agent.set", "name": "reviewer", "field": "required", "value": True}],
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert [item["code"] for item in body["commentWarnings"]] == []
+    assert "  # my-ci keeps this note" in body["configText"]

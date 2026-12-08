@@ -131,3 +131,57 @@ def test_invalid_skip_paths_are_one_skip_paths_issue(
     assert skip_issues[0]["severity"] == "error"
     assert skip_issues[0]["path"] == "review.skipWhenOnly"
     assert not [item for item in issues if item["code"] == "settings"]
+
+
+def test_a_recursive_alias_is_one_document_error(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    response = _check(hosted_client, hosted_auth, "agents: &a\n  - *a\n")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["document"] is None
+    assert len(body["issues"]) == 1
+    assert body["issues"][0]["code"] == "document"
+    assert len(response.content) < 10_000
+
+
+def test_an_anchored_document_that_would_expand_hugely_is_refused(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    text = (
+        "a: &a [1, 1, 1, 1, 1, 1, 1, 1, 1, 1]\n"
+        "b: &b [" + ", ".join(["*a"] * 10) + "]\n"
+        "c: &c [" + ", ".join(["*b"] * 10) + "]\n"
+        "d: &d [" + ", ".join(["*c"] * 10) + "]\n"
+        "e: &e [" + ", ".join(["*d"] * 10) + "]\n"
+        "f: [" + ", ".join(["*e"] * 10) + "]\n"
+    )
+    assert len(text) < 2_000
+    response = _check(hosted_client, hosted_auth, text)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["document"] is None
+    assert len(body["issues"]) == 1
+    assert "large" in body["issues"][0]["message"]
+    assert len(response.content) < 10_000
+
+
+def test_a_comment_inside_a_skipped_review_block_is_not_reported_removed(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    text = (
+        "agents:\n"
+        "  reviewer:\n"
+        "    role: reviewer\n"
+        "    modelChain:\n"
+        "      - openai/gpt-5\n"
+        "review:\n"
+        "  # my-ci keeps this note\n"
+        "  skipWhenOnly:\n"
+        "    - docs/**\n"
+    )
+    response = _check(hosted_client, hosted_auth, text)
+    assert response.status_code == 200
+    body = response.json()
+    assert [item for item in body["issues"] if item["code"] == "comments-removed"] == []
+    assert body["document"]["review"]["skipWhenOnly"] == ["docs/**"]

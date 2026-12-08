@@ -7,7 +7,6 @@ start-up test that binds a real socket.
 from __future__ import annotations
 
 import os
-import shutil
 import signal
 import stat
 import subprocess
@@ -18,24 +17,14 @@ from typing import Any
 import pytest
 
 from tests.friend.hosted.conftest import FRAME_ANCESTOR
+from tests.support import temp_socket
+
+socket_dir = temp_socket.socket_dir
 
 pytestmark = pytest.mark.timeout(30)
 
 TOKEN_NAME = "token"
 SOCKET_NAME = "friend.sock"
-
-
-@pytest.fixture
-def socket_dir() -> Any:
-    """A short directory, so the Unix socket path fits the platform's limit."""
-    import tempfile
-
-    base = "/tmp" if Path("/tmp").is_dir() else None
-    directory = Path(tempfile.mkdtemp(prefix="mc-sock-", dir=base))
-    try:
-        yield directory
-    finally:
-        shutil.rmtree(directory, ignore_errors=True)
 
 
 def _listen_rows() -> set[str]:
@@ -179,6 +168,16 @@ def test_hosted_process_serves_the_socket_and_stops_cleanly(socket_dir: Path) ->
             )
             assert authorised.status_code == 200
             assert authorised.json()["contract"] == 1
+            # A compute request writes into a per-request temporary directory;
+            # it must work in the real process, whose socket setup must not
+            # leave a umask behind that makes every directory unwritable.
+            checked = client.post(
+                "/api/hosted/check",
+                json={"configText": None},
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            assert checked.status_code == 200, checked.text
+            assert checked.json() == {"issues": [], "document": {}}
     finally:
         if child.poll() is None:
             child.send_signal(signal.SIGTERM)

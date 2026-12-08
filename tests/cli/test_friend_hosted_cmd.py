@@ -13,27 +13,16 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.support import temp_socket
 from tests.support.cli_text import compact_cli_text
 from typer.testing import CliRunner
 
 from mergecraft.cli.app import app
 
+socket_dir = temp_socket.socket_dir
+
 ENV = {"COLUMNS": "200", "NO_COLOR": "1", "TERM": "dumb"}
 FRAME = "http://localhost:8787"
-
-
-@pytest.fixture
-def socket_dir() -> Any:
-    """A short directory, so a Unix socket path fits the platform's limit."""
-    import shutil
-    import tempfile
-
-    base = "/tmp" if Path("/tmp").is_dir() else None
-    directory = Path(tempfile.mkdtemp(prefix="mc-sock-", dir=base))
-    try:
-        yield directory
-    finally:
-        shutil.rmtree(directory, ignore_errors=True)
 
 
 def _required_args(directory: Path) -> list[str]:
