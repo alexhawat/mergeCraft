@@ -12,6 +12,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from mergecraft.friend import operations
+from mergecraft.friend.layout import TOP_STAGES, layout
 from mergecraft.friend.operations import BadOperation as LaptopBadOperation
 from mergecraft.friend.stages import STAGES
 
@@ -21,6 +22,13 @@ SKIP_KEY = "skipWhenOnly"
 MAX_SKIP_PATHS = 64
 #: The longest glob my-ci stores.
 MAX_SKIP_PATH_CHARS = 200
+
+#: The words spec V3 gives each failure threshold.
+THRESHOLD_WORDS: dict[str, str] = {
+    "major": "Major or Critical",
+    "minor": "Minor and above",
+    "trivial": "Any finding",
+}
 
 #: The operations the laptop editor already has.
 LAPTOP_OPERATION_KINDS: frozenset[str] = frozenset(
@@ -199,6 +207,107 @@ def _unset_path(document: dict[str, Any], path: str) -> None:
             break
 
 
+def my_ci_summary(settings: Any) -> str:
+    """Return the one-line summary of the ``my-ci`` stage."""
+    if not settings.review:
+        return "review off"
+    waits = "CI waits" if settings.ciRequiresReview else "CI does not wait"
+    return f"{THRESHOLD_WORDS[settings.failureThreshold]} · {waits} · {settings.timeoutSeconds} s"
+
+
+def pipeline_agent_names(chains: Sequence[Any]) -> list[str]:
+    """Return the agent names my-ci gives its chains, in chain order."""
+    return ["reviewer" if index == 0 else f"reviewer-{index + 1}" for index in range(len(chains))]
+
+
+def check_effective(effective: dict[str, Any], pipeline: Sequence[Any]) -> None:
+    """Raise :class:`BadEffective` when the origins do not describe the config."""
+    raw_agents = effective["config"].get("agents")
+    config_agents = raw_agents if isinstance(raw_agents, Mapping) else {}
+    origins_agents = effective["origins"]["agents"]
+    if {str(name) for name in config_agents} != {str(name) for name in origins_agents}:
+        msg = "origins.agents and config.agents must name the same agents"
+        raise BadEffective(msg)
+    names = pipeline_agent_names(pipeline)
+    my_ci = sorted(name for name, origin in origins_agents.items() if origin == "my-ci")
+    if set(my_ci) != set(names):
+        msg = "the my-ci agents are not the reviewers the pipeline creates"
+        raise BadEffective(msg)
+    for index, name in enumerate(names):
+        entry = config_agents.get(name)
+        chain = entry.get("modelChain") if isinstance(entry, Mapping) else None
+        length = len(chain) if isinstance(chain, list) else 0
+        if len(pipeline[index]) != length:
+            msg = f"the chain for {name!r} does not match its modelChain"
+            raise BadEffective(msg)
+
+
+def label_view(
+    payload: dict[str, Any],
+    effective: dict[str, Any],
+    pipeline: Sequence[Any],
+    settings: Any,
+) -> dict[str, Any]:
+    """Return *payload* with origins, locks, key status, issues and the my-ci stage."""
+    origins_agents = effective["origins"]["agents"]
+    secret_names = set(effective["secretNames"])
+    names = pipeline_agent_names(pipeline)
+    for agent in payload["agents"]:
+        name = str(agent["name"])
+        origin = origins_agents.get(name, "base")
+        agent["origin"] = origin
+        agent["locked"] = origin == "fixed"
+        if origin == "my-ci":
+            chain = pipeline[names.index(name)]
+            for index, entry in enumerate(agent["modelChain"]):
+                stored = chain[index].credential in secret_names
+                entry["credential"] = "stored" if stored else "missing"
+        else:
+            for entry in agent["modelChain"]:
+                entry["credential"] = "not-applicable"
+
+    payload["stages"].insert(
+        0,
+        {
+            "id": "my-ci",
+            "title": "my-ci",
+            "editable": True,
+            "keys": [],
+            "doc": "docs/friend.md",
+            "summary": my_ci_summary(settings),
+        },
+    )
+    payload["layout"] = layout(payload, top_stages=("my-ci", *TOP_STAGES))
+    issues = [dict(item) for item in effective.get("baseIssues", [])]
+    issues.extend(_blocker_issues(effective.get("blockers", [])))
+    payload["issues"] = issues
+    return payload
+
+
+def _blocker_issues(blockers: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    issues: list[dict[str, Any]] = []
+    for blocker in blockers:
+        agent = blocker.get("agent")
+        slot = blocker.get("slot")
+        if agent is not None and slot is not None:
+            path = f"agents.{agent}.modelChain.{slot}"
+        elif agent is not None:
+            path = f"agents.{agent}"
+        else:
+            path = ""
+        issues.append(
+            {
+                "severity": "error",
+                "code": str(blocker.get("code", "")),
+                "path": path,
+                "message": str(blocker.get("message", "")),
+                "source": "my-ci",
+                "fix": None,
+            }
+        )
+    return issues
+
+
 def key_origin(keys: Mapping[str, str], path: str) -> str:
     """Return the origin of *path* by its longest dotted prefix in *keys*."""
     matches = [key for key in keys if path == key or path.startswith(f"{key}.")]
@@ -280,6 +389,7 @@ __all__ = [
     "MAX_SKIP_PATH_CHARS",
     "MY_CI_OPERATION_KINDS",
     "SKIP_KEY",
+    "THRESHOLD_WORDS",
     "BadEffective",
     "BadOperation",
     "apply_operation",

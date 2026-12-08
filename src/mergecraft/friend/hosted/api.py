@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import difflib
 import tempfile
+from collections.abc import Mapping
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
@@ -19,28 +20,40 @@ import anyio
 import yaml
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 
 import mergecraft
 from mergecraft.config.io import save_config_dict
 from mergecraft.config.yaml_unique import DuplicateKeyError, safe_load_unique
+from mergecraft.friend.api.stages import ParseRequest, RenderRequest, parse_yaml, render_yaml
 from mergecraft.friend.document import check as document_check
+from mergecraft.friend.document import view as document_view
 from mergecraft.friend.hosted import CONTRACT_VERSION
 from mergecraft.friend.hosted.effective import (
+    BadEffective,
     BadOperation,
     apply_operation,
+    check_effective,
+    label_view,
     route_operations,
     split_skip_paths,
 )
-from mergecraft.friend.hosted.models import (  # noqa: TC001 -- FastAPI resolves route bodies at runtime
+from mergecraft.friend.hosted.models import (
     CheckRequest,
     EditRequest,
+    MyCiSettings,
     RouteRequest,
+    StageParseRequest,
+    StageRenderRequest,
+    StageSchemaRequest,
+    ViewRequest,
 )
 from mergecraft.friend.operations import OperationRefused
+from mergecraft.friend.stages import get_stage, stage_schema
 from mergecraft.friend.workspaces import Workspace
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
 router = APIRouter()
 
@@ -54,6 +67,9 @@ FEATURES: tuple[str, ...] = ("check", "edit", "view", "route", "stages")
 MAX_CONFIG_BYTES = 512 * 1024
 
 _CONFIG_LABEL = ".mergecraft/config.yaml"
+
+#: The stage id the host's own review settings are edited under.
+MY_CI_STAGE = "my-ci"
 
 _T = TypeVar("_T")
 
@@ -90,12 +106,36 @@ async def edit(body: EditRequest) -> Any:
     return await _in_worker(partial(_edit, body.configText, body.operations))
 
 
+@router.post("/view")
+async def view(body: ViewRequest) -> Any:
+    """Draw the effective config with origins, locks, key status and issues."""
+    return await _in_worker(partial(_view, body))
+
+
 @router.post("/route")
 async def route(body: RouteRequest) -> Any:
     """Split operations by the owner of the thing each one edits."""
     return await _in_worker(
         partial(route_operations, body.operations, body.origins.model_dump(mode="json"))
     )
+
+
+@router.post("/stages/schema")
+async def stages_schema(body: StageSchemaRequest) -> Any:
+    """Return one stage's settings schema; ``my-ci`` is the host's own stage."""
+    return await _in_worker(partial(_stage_schema, body.id))
+
+
+@router.post("/stages/render")
+async def stages_render(body: StageRenderRequest) -> Any:
+    """Render a stage value as block YAML, validating the ``my-ci`` stage."""
+    return await _in_worker(partial(_stage_render, body.value, body.stage))
+
+
+@router.post("/stages/parse")
+async def stages_parse(body: StageParseRequest) -> Any:
+    """Parse a stage's YAML, validating the value for the ``my-ci`` stage."""
+    return await _in_worker(partial(_stage_parse, body.text, body.stage))
 
 
 async def _in_worker(work: Callable[[], _T]) -> Any:
@@ -189,6 +229,74 @@ def _edit(config_text: str | None, operations_list: Sequence[Mapping[str, Any]])
 _EDIT_ONLY_CODES = frozenset({"writer", "comments-removed"})
 
 
+def _view(body: ViewRequest) -> Any:
+    effective = body.effective.model_dump(mode="json")
+    pipeline = body.pipeline.root
+    try:
+        check_effective(effective, pipeline)
+    except BadEffective as exc:
+        raise ComputeError(400, "bad-effective", str(exc)) from None
+    effective["baseIssues"] = [item.model_dump(mode="json") for item in body.baseIssues]
+    with hosted_workspace(None) as workspace:
+        payload = document_view(workspace, effective["config"])
+    return label_view(payload, effective, pipeline, body.settings)
+
+
+def _stage_schema(stage_id: str) -> Any:
+    if stage_id == MY_CI_STAGE:
+        return {"stage": MY_CI_STAGE, "keys": [], "schema": _my_ci_schema()}
+    stage = get_stage(stage_id)
+    if stage is None or not stage.editable:
+        raise ComputeError(404, "unknown-stage", "unknown or non-editable stage")
+    return stage_schema(stage_id)
+
+
+def _my_ci_schema() -> dict[str, Any]:
+    schema = MyCiSettings.model_json_schema()
+    definitions = schema.pop("$defs", None)
+    if definitions:
+        schema = _inline_refs(schema, definitions)
+    return schema
+
+
+def _inline_refs(node: Any, definitions: Mapping[str, Any]) -> Any:
+    if isinstance(node, Mapping):
+        reference = node.get("$ref")
+        if isinstance(reference, str):
+            name = reference.rsplit("/", 1)[-1]
+            resolved = _inline_refs(definitions[name], definitions)
+            extra = {key: value for key, value in node.items() if key != "$ref"}
+            return {**resolved, **_inline_refs(extra, definitions)} if extra else resolved
+        return {key: _inline_refs(value, definitions) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_inline_refs(item, definitions) for item in node]
+    return node
+
+
+def _stage_render(value: Any, stage: str | None) -> Any:
+    if stage == MY_CI_STAGE:
+        _validate_my_ci(value)
+    return render_yaml(RenderRequest(value=value))
+
+
+def _stage_parse(text: str, stage: str | None) -> Any:
+    result = parse_yaml(ParseRequest(text=text))
+    if stage != MY_CI_STAGE or isinstance(result, JSONResponse):
+        return result
+    settings = _validate_my_ci(result["value"])
+    return {"value": settings.model_dump(mode="json")}
+
+
+def _validate_my_ci(value: Any) -> MyCiSettings:
+    try:
+        return MyCiSettings.model_validate(value)
+    except ValidationError as exc:
+        error = exc.errors()[0]
+        location = ".".join(str(part) for part in error.get("loc", ()))
+        message = f"{location}: {error.get('msg', 'invalid settings')}"
+        raise ComputeError(422, "settings", message) from None
+
+
 def _parse_document(text: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Return the mapping *text* holds, or the one issue that says why it cannot."""
     from mergecraft.friend.api.stages import nests_too_deep
@@ -255,4 +363,8 @@ __all__ = [
     "meta",
     "route",
     "router",
+    "stages_parse",
+    "stages_render",
+    "stages_schema",
+    "view",
 ]

@@ -39,8 +39,12 @@ def card_height(chain_length: int) -> int:
     return 56 + 20 * max(1, chain_length) + 20
 
 
-def layout(view: Mapping[str, Any]) -> dict[str, Any]:
-    """Return ``{width, height, nodes, paths}`` for one view payload."""
+def layout(view: Mapping[str, Any], *, top_stages: Sequence[str] = TOP_STAGES) -> dict[str, Any]:
+    """Return ``{width, height, nodes, paths}`` for one view payload.
+
+    *top_stages* names the stages drawn in the top row, in order; the hosted
+    view puts ``my-ci`` first, and the default is the laptop's five stages.
+    """
     stages = {
         str(stage["id"]): stage
         for stage in view.get("stages", [])
@@ -50,7 +54,7 @@ def layout(view: Mapping[str, Any]) -> dict[str, Any]:
     edges = [edge for edge in view.get("edges", []) if isinstance(edge, Mapping)]
 
     nodes: dict[str, Box] = {}
-    top_ids = [stage_id for stage_id in TOP_STAGES if stage_id in stages]
+    top_ids = [stage_id for stage_id in top_stages if stage_id in stages]
     for index, stage_id in enumerate(top_ids):
         nodes[stage_id] = {
             "x": MARGIN_LEFT + index * (STAGE_W + STAGE_GAP),
