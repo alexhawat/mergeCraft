@@ -33,6 +33,23 @@ DIFF = (
 _ADDED_START = 2
 _ADDED_END = 3
 
+# One deletion-only hunk (no added line) and one added hunk, so a read can cover
+# the deletion only through its own file.
+DELETION_DIFF = (
+    "diff --git a/src/dead.py b/src/dead.py\n"
+    "--- a/src/dead.py\n"
+    "+++ b/src/dead.py\n"
+    "@@ -1,2 +0,0 @@\n"
+    "-gone one\n"
+    "-gone two\n"
+    "diff --git a/src/live.py b/src/live.py\n"
+    "--- a/src/live.py\n"
+    "+++ b/src/live.py\n"
+    "@@ -1 +1,2 @@\n"
+    " keep\n"
+    "+added\n"
+)
+
 
 def _call(
     sequence: int,
@@ -55,13 +72,15 @@ def _call(
     )
 
 
-def _section(tmp_path: Path, calls: list[ToolCallRecord]) -> CoverageSection:
+def _section(
+    tmp_path: Path, calls: list[ToolCallRecord], *, diff_text: str = DIFF
+) -> CoverageSection:
     diff_path = tmp_path / "pr-1.diff"
-    diff_path.write_text(DIFF, encoding="utf-8")
+    diff_path.write_text(diff_text, encoding="utf-8")
     state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
     primary = primary_repo_state(state)
     primary.diff_path = str(diff_path)
-    state.coverage.authoritative_diff = DIFF
+    state.coverage.authoritative_diff = diff_text
     state.tool_calls = list(calls)
     section = coverage_section_for_state(state)
     assert section is not None
@@ -138,6 +157,25 @@ def test_a_read_of_the_hunk_still_covers(tmp_path: Path, command: str, paths: li
     assert section.uncovered == []
 
 
+def test_a_numbered_whole_file_read_is_recorded_and_covers(tmp_path: Path) -> None:
+    """``nl`` is a whole-file reader end to end: intent, path and span all agree."""
+    from mergecraft.evidence.trajectory import record_tool_call
+
+    diff_path = tmp_path / "pr-1.diff"
+    diff_path.write_text(DIFF, encoding="utf-8")
+    state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
+    primary_repo_state(state).diff_path = str(diff_path)
+    state.coverage.authoritative_diff = DIFF
+    record_tool_call(state, tool="shell", arguments={"command": "nl -ba src/auth.py"}, ok=True)
+
+    [call] = state.tool_calls
+    assert call.intent == "read"
+    assert call.paths == ["src/auth.py"]
+    section = coverage_section_for_state(state)
+    assert section is not None
+    assert section.complete is True
+
+
 def test_a_whole_diff_read_still_covers(tmp_path: Path) -> None:
     diff_path = tmp_path / "pr-1.diff"
     diff_path.write_text(DIFF, encoding="utf-8")
@@ -166,3 +204,29 @@ def test_no_reads_at_all_is_incomplete(tmp_path: Path) -> None:
 
     assert section.complete is False
     _only_uncovered_auth_hunk(section)
+
+
+def test_a_deletion_hunk_is_covered_when_its_own_file_is_read(tmp_path: Path) -> None:
+    section = _section(
+        tmp_path,
+        [
+            _call(1, command="cat src/dead.py", paths=["src/dead.py"]),
+            _call(2, command="cat src/live.py", paths=["src/live.py"]),
+        ],
+        diff_text=DELETION_DIFF,
+    )
+
+    assert section.complete is True
+    assert section.uncovered == []
+
+
+def test_a_deletion_hunk_is_not_covered_by_reading_something_else(tmp_path: Path) -> None:
+    """A deletion has no added line, but delivery plus an unrelated read is not evidence."""
+    section = _section(
+        tmp_path,
+        [_call(1, command="cat src/live.py", paths=["src/live.py"])],
+        diff_text=DELETION_DIFF,
+    )
+
+    assert section.complete is False
+    assert [(row.path, row.cause) for row in section.uncovered] == [("src/dead.py", "not_observed")]

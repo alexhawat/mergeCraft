@@ -70,7 +70,7 @@ async def test_a_files_api_diff_over_the_page_cap_is_recorded_as_truncated(
     assert section.complete is False
     causes = [row.cause for row in section.uncovered]
     assert causes[-1] == "diff_truncated"
-    assert set(causes) <= {"diff_truncated", "not_observed"}
+    assert causes[:-1] == ["not_observed"] * (len(causes) - 1)
 
 
 @pytest.mark.asyncio
