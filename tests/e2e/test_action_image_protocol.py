@@ -487,7 +487,6 @@ async def test_gha_entrypoint_with_real_mcp_and_local_publication(
 
 @pytest.mark.hermetic_integration
 @pytest.mark.parametrize("mode", sorted(EXPECTED_FAILURE_MODES))
-@pytest.mark.xfail(reason="green after W2", strict=True)
 async def test_gha_entrypoint_failure_modes(tmp_path: Path, mode: str) -> None:
     expected_outcome, allowed_conclusions = EXPECTED_FAILURE_MODES[mode]
     shim = _shim_copy(tmp_path, mode)
@@ -528,7 +527,6 @@ async def test_gha_entrypoint_failure_modes(tmp_path: Path, mode: str) -> None:
     assert approve_reviews == []
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_failure_mode_cli_rejects_an_approve_review(tmp_path: Path) -> None:
     output, records, sha = _write_failure_mode_records(tmp_path, outcome="inconclusive")
     record = {
@@ -542,7 +540,6 @@ def test_failure_mode_cli_rejects_an_approve_review(tmp_path: Path) -> None:
     assert "APPROVE" in completed.stderr
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_failure_mode_cli_rejects_a_successful_approval_check(tmp_path: Path) -> None:
     output, records, sha = _write_failure_mode_records(
         tmp_path, outcome="inconclusive", approval_conclusion="success"
@@ -551,7 +548,6 @@ def test_failure_mode_cli_rejects_a_successful_approval_check(tmp_path: Path) ->
     assert completed.returncode == 1
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_failure_mode_cli_rejects_a_missing_approval_check(tmp_path: Path) -> None:
     output, records, sha = _write_failure_mode_records(
         tmp_path, outcome="inconclusive", approval_conclusion=None
@@ -560,14 +556,12 @@ def test_failure_mode_cli_rejects_a_missing_approval_check(tmp_path: Path) -> No
     assert completed.returncode == 1
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_failure_mode_cli_rejects_the_wrong_outcome(tmp_path: Path) -> None:
     output, records, sha = _write_failure_mode_records(tmp_path, outcome="passed")
     completed = _run_assertions_cli(output, records, sha, "crash")
     assert completed.returncode == 1
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_failure_mode_cli_accepts_a_neutral_run(tmp_path: Path) -> None:
     output, records, sha = _write_failure_mode_records(tmp_path, outcome="inconclusive")
     completed = _run_assertions_cli(output, records, sha, "no-submission")
