@@ -111,6 +111,41 @@ async def test_exception_after_approve_dismisses_it(
 
 
 @pytest.mark.asyncio
+async def test_comment_only_review_is_not_dismissed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A review published as COMMENT is never an approval to withdraw."""
+    github = RecordingReviewGitHub()
+    ctx = publication_ctx(
+        tmp_path,
+        github=github,
+        trust_tier="trusted",
+        pr_approve_enabled=True,
+    )
+    ctx.comment_only_review = True
+    await submit_verdict(ctx, "approve")
+    published = await publish_pull_request_review(ctx)
+    assert published["state"] == "COMMENT", "fixture: review_event comment publishes as COMMENT"
+    receipt = ctx.tool_state.review
+    assert receipt is not None
+    assert receipt.verdict == "approve"
+    assert receipt.published_event == "COMMENT"
+    monkeypatch.setattr(action_review_publish, "report_status_checks", _noop)
+    monkeypatch.setattr(action_review_publish, "persist_learnings", _noop)
+
+    result = await main_mod._action_failure_result(_failure_run(ctx), TimeoutError("timed out"))
+
+    assert result.success is False
+    assert github.dismissals == [], "a COMMENT review has no approval to dismiss"
+    failed_dismissals = [
+        call
+        for call in ctx.tool_state.tool_calls
+        if call.tool == "orchestrator.dismiss_approval" and call.ok is False
+    ]
+    assert failed_dismissals == [], "a skipped dismissal must not record a failure"
+
+
+@pytest.mark.asyncio
 async def test_failure_without_approve_dismisses_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
