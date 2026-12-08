@@ -239,7 +239,6 @@ _PINNED_DIFF_FLAGS: tuple[str, ...] = (
 )
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 @pytest.mark.parametrize(
     ("args", "subcommand"),
     [

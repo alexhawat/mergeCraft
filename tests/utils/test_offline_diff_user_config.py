@@ -118,7 +118,6 @@ def _materialize(repo: Path, out_dir: Path, mode: str) -> bytes:
     return materialize_resolved_diff(workspace, spec=spec, out_dir=out_dir).path.read_bytes()
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 @pytest.mark.parametrize(
     ("hostile", "mode"),
     REPRODUCING_PARAMS,
@@ -167,7 +166,6 @@ def test_stable_configurations_stay_identical(
     assert b"\x1b" not in changed
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_untracked_addition_has_standard_prefixes(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     """An untracked addition keeps ``a/`` and ``b/`` under ``diff.mnemonicPrefix``."""
     repo = _init_repo(tmp_path)
@@ -181,7 +179,6 @@ def test_untracked_addition_has_standard_prefixes(tmp_path: Path, monkeypatch: M
     assert "diff --git a/un.py b/un.py" in text
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_review_summary_under_color_ui(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     """``color.ui=always`` no longer turns a real diff into ``(empty diff)``."""
     repo = _init_repo(tmp_path)

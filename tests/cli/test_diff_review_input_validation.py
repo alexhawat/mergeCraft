@@ -56,7 +56,6 @@ def _invoke(*args: str) -> Any:
 # --- §C2: a --diff file that is not a unified diff --------------------------
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_ansi_diff_file_is_refused(tmp_path: Path) -> None:
     """A file produced by ``git -c color.ui=always diff`` is a usage error."""
     repo = _init_repo(tmp_path)
@@ -79,7 +78,6 @@ def test_ansi_diff_file_is_refused(tmp_path: Path) -> None:
     assert "--diff" in output
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_non_diff_file_is_refused(tmp_path: Path) -> None:
     """A file with no diff header is refused rather than reviewed as empty."""
     diff_file = tmp_path / "notes.diff"
