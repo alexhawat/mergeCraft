@@ -42,8 +42,6 @@ RESET_ATTEMPT_FIELDS: tuple[str, ...] = (
     "finding_ledger_loaded",
     "judge_verdicts",
     "pending_review_publication",
-    "static_checks",
-    "static_checks_ran",
 )
 
 
@@ -62,6 +60,13 @@ def reset_attempt_review_state(state: ToolState) -> None:
     could not deliver), and it is what makes a truncated change set fail closed.
     No checkout runs between attempts, so clearing it would let a fallback
     attempt account coverage against a smaller universe than the run's.
+
+    ``static_checks`` and ``static_checks_ran`` are kept for the same reason: they
+    are mechanical gate evidence about this revision, not about the attempt. The
+    approve gate reads the rows, and an empty list passes, so clearing them would
+    let a fallback attempt approve a review whose required check already failed.
+    ``_persist_static_checks`` already retains an earlier failure until a rerun
+    replaces that gate's row; the attempt boundary must not undo it.
     """
     fresh = ToolState(repos={}, primary_repo_key="")
     for name in RESET_ATTEMPT_FIELDS:
