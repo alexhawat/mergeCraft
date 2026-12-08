@@ -170,6 +170,57 @@ def test_claude_error_result_keeps_the_provider_message_and_usage(tmp_path: Path
     assert result.usage.output_tokens == 2
 
 
+@pytest.mark.parametrize("harness", ["claude", "gemini", "opencode"])
+def test_exit_zero_error_result_still_falls_back(harness: str, tmp_path: Path) -> None:
+    """An error the CLI reported while exiting 0 hands the review to the next entry.
+
+    The CLI finished its turn without a usable review, so re-running this entry
+    cannot help; before the error result was a failure this path advanced. The
+    chain must keep advancing, or a turn-budget error ends the run instead of
+    trying the next model.
+    """
+    result = _error_result(harness, tmp_path, 0)
+
+    assert result.success is False
+    assert may_advance_chain(result) is True
+
+
+@pytest.mark.parametrize("harness", ["claude", "gemini", "opencode"])
+def test_non_zero_terminal_error_does_not_advance(harness: str, tmp_path: Path) -> None:
+    """Guard: a non-retryable failure at a non-zero exit keeps the old chain rule."""
+    if harness == "claude":
+        result = _run_claude(tmp_path, CLAUDE_AUTH_ERROR, 1)
+    elif harness == "gemini":
+        result = _run_gemini(
+            tmp_path,
+            [{"type": "init", "session_id": "g1"}, {"type": "error", "message": GEMINI_AUTH_ERROR}],
+            1,
+        )
+    else:
+        result = _run_opencode(
+            tmp_path,
+            [
+                {"type": "step_start", "sessionID": "o1"},
+                {
+                    "type": "error",
+                    "sessionID": "o1",
+                    "error": {
+                        "name": "ProviderAuthError",
+                        "data": {
+                            "message": "Unauthorized",
+                            "statusCode": 401,
+                            "isRetryable": False,
+                        },
+                    },
+                },
+            ],
+            1,
+        )
+
+    assert result.success is False
+    assert may_advance_chain(result) is False
+
+
 @pytest.mark.parametrize(
     ("body", "harness"),
     [
