@@ -72,13 +72,9 @@ if len(lock_pattern.findall(lock_text)) != 1:
 # plugin loader reads this file, and the version must track the package so a plugin
 # install reports the release it ships with.
 plugin_path = Path(".claude-plugin/plugin.json")
-plugin_text = plugin_path.read_text(encoding="utf-8")
-plugin = json.loads(plugin_text)
+plugin = json.loads(plugin_path.read_text(encoding="utf-8"))
 if not isinstance(plugin.get("version"), str):
     raise SystemExit(".claude-plugin/plugin.json is missing its top-level version field")
-plugin_pattern = re.compile(r'(?m)^  "version": "[^"]*",$')
-if len(plugin_pattern.findall(plugin_text)) != 1:
-    raise SystemExit(".claude-plugin/plugin.json must carry exactly one top-level version line")
 
 # A release advances every install pin, release-doc link, generated skill hash
 # and bundled copy. A development bump keeps the last documented release.
@@ -98,8 +94,9 @@ server_path.write_text(
     encoding="utf-8",
 )
 
+plugin["version"] = new_version
 plugin_path.write_text(
-    plugin_pattern.sub(f'  "version": "{new_version}",', plugin_text),
+    json.dumps(plugin, indent=2, ensure_ascii=False) + "\n",
     encoding="utf-8",
 )
 
