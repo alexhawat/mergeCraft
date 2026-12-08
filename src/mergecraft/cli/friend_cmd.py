@@ -304,7 +304,7 @@ def _bind_placeholder(socket_path: Path) -> None:
             placeholder.close()
     finally:
         os.umask(previous)
-    os.chmod(socket_path, 0o660)
+    os.chmod(socket_path, 0o660)  # nosec B103 — spec §2: the host's group must connect
 
 
 def _open_browser(address: str) -> None:
