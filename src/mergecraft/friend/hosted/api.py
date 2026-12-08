@@ -211,7 +211,10 @@ def _edit(config_text: str | None, operations_list: Sequence[Mapping[str, Any]])
         checked = document_check(workspace, cleaned)
         writer_errors = [item for item in checked if item["code"] == "writer"]
         if writer_errors:
-            raise ComputeError(409, "writer-refused", str(writer_errors[0]["message"]))
+            # The writer names the temporary path it refused; the host is told the
+            # document's own label, so the answer carries no path of this process.
+            message = _without_temporary_paths(str(writer_errors[0]["message"]))
+            raise ComputeError(409, "writer-refused", message)
         warnings = [item for item in checked if item["code"] == "comments-removed"]
         issues.extend(item for item in checked if item["code"] not in _EDIT_ONLY_CODES)
         save_config_dict(workspace.config_path, dict(current))
@@ -339,6 +342,17 @@ def _skip_paths_issue(message: str) -> dict[str, Any]:
 def _refuse_a_large_text(text: str) -> None:
     if len(text.encode("utf-8")) > MAX_CONFIG_BYTES:
         raise ComputeError(413, "config-too-large", "the config text is over 512 KiB")
+
+
+def _without_temporary_paths(message: str) -> str:
+    """Replace the path the writer refused with the document's own label."""
+    marker = "refusing to rewrite "
+    if not message.startswith(marker):
+        return message
+    _prefix, separator, rest = message.partition(": ")
+    if not separator:
+        return message
+    return f"{marker}{_CONFIG_LABEL}: {rest}"
 
 
 def _unified_diff(before: str, after: str) -> str:

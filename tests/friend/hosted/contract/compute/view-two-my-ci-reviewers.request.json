@@ -51,6 +51,11 @@
           "credential": "ANTHROPIC_API_KEY",
           "label": "Backup",
           "model": "anthropic/claude-sonnet"
+        },
+        {
+          "credential": "TEAM_B_API_KEY",
+          "label": "Backup 2",
+          "model": "anthropic/claude-haiku"
         }
       ]
     ],

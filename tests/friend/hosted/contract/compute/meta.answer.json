@@ -1,0 +1,14 @@
+{
+  "body": {
+    "contract": 1,
+    "features": [
+      "check",
+      "edit",
+      "view",
+      "route",
+      "stages"
+    ],
+    "version": "<version>"
+  },
+  "status": 200
+}
