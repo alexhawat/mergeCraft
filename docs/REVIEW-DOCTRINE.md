@@ -84,7 +84,8 @@ rule id, severity, and `scope="run"` (advisory, never a gate) are unchanged; wha
 changed is what counts as read. Reads of the diff file itself count, via the
 `diff_read_path` / `diff_read` marker recorded from the raw command before the
 redactor can rewrite a run-temp path. Deletion-only and mode-only sections have
-no added lines but stay in scope until their path is read. Absent read evidence
+no added lines and their removed lines are visible only in the diff, so they stay
+in scope until an observed read shows their section of the diff. Absent read evidence
 is still *unknown*, not zero: a run whose reads never reach mergeCraft gets no
 nudge and no finding.
 

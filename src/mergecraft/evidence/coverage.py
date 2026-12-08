@@ -8,8 +8,9 @@ recorded that. This module accounts for it, as structural evidence.
   binary headers excluded).
 * **Covered** means an observed read returned at least one of the hunk's added lines.
   Receiving the diff is not evidence that it was read. A hunk that adds no line (a
-  deletion) has no added line a read could return, so it is covered when an observed
-  read touched its file or its diff section. A hunk nothing covers is *uncovered*,
+  deletion) has no added line a read could return, and its removed lines are visible
+  only in the diff, so it is covered when an observed read showed its diff section.
+  A hunk nothing covers is *uncovered*,
   never *unknown* — the opposite of the trajectory auditor's silence rule, on purpose,
   because this check gates the verdict.
 * **No observed read at all** leaves every delivered hunk ``not_observed``, because
@@ -159,8 +160,9 @@ def account_coverage(
 
     A hunk counts as covered only when a read returned at least one of its added
     lines; receiving the diff is not evidence that it was read. A hunk that adds
-    no line — a deletion — has no added line for a read to return, so it counts as
-    covered when an observed read touched its file or its diff section.
+    no line — a deletion — has no added line for a read to return, and its removed
+    lines are visible only in the diff, so it counts as covered when an observed
+    read showed its diff section.
     ``delivered_diff`` is still recorded, because it tells an unread delivered
     hunk (``not_observed``) apart from one the reviewer never received
     (``not_delivered``).
