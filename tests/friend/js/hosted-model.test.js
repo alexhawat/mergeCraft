@@ -98,6 +98,28 @@ test("checkReply refuses three malformed shapes for each reply type", async () =
   }
 });
 
+test("checkReply refuses a load that breaks the settings, pipeline, keys or revision bounds", async () => {
+  const { checkReply } = await import(MODEL);
+  assert.deepEqual(checkReply("load", LOAD), LOAD);
+  const seventeenChains = Array.from({ length: 17 }, () => [{ ...SLOT_OPENAI }]);
+  const fourSlots = [
+    [{ ...SLOT_OPENAI }, { ...SLOT_ANTHROPIC }, { ...SLOT_TEAM_B }, { ...SLOT_OPENAI }],
+  ];
+  const bads = [
+    { ...LOAD, pipeline: 5 },
+    { ...LOAD, pipeline: seventeenChains },
+    { ...LOAD, pipeline: fourSlots },
+    { ...LOAD, settings: "x" },
+    { ...LOAD, settings: { ...LOAD.settings, timeoutSeconds: 59 } },
+    { ...LOAD, secretNames: "x" },
+    { ...LOAD, revision: 5 },
+  ];
+  for (const bad of bads) {
+    const error = badReply(() => checkReply("load", bad));
+    assert.equal(error.code, "bad-reply");
+  }
+});
+
 test("load.base is accepted with and without an error", async () => {
   const { checkReply } = await import(MODEL);
   const withError = { ...LOAD, base: { ...BASE_REVISION, error: "no config" } };

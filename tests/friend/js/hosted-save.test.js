@@ -410,6 +410,50 @@ test("each missing key has one Set key button and set-key carries only the name"
   }
 });
 
+test("a stored key is not listed as missing and only the missing key has a Set key button", async () => {
+  const running = await start({ pipeline: [[{ ...SLOT }, { ...MISSING_SLOT }]] });
+  try {
+    await goToSave(running);
+    const text = textOf(running.dom.app);
+    assert.ok(text.includes("TEAM_B_API_KEY"), text);
+    assert.ok(!text.includes("OPENAI_API_KEY"), text);
+    const setKey = allElements(running.dom.app).filter(
+      (element) => element.tagName === "BUTTON" && textOf(element) === "Set key",
+    );
+    assert.equal(setKey.length, 1);
+  } finally {
+    running.done();
+  }
+});
+
+test("a my-ci edit that is changed back draws no my-ci group", async () => {
+  const running = await start();
+  try {
+    running.dom.app.querySelector('[data-node="reviewer"]').fire("click");
+    await flush();
+    const model = allElements(running.dom.app).find(
+      (element) => element.tagName === "INPUT" && element.value === "openai/gpt-5",
+    );
+    model.value = "anthropic/claude-sonnet";
+    model.fire("change");
+    await flush();
+    const modelBack = allElements(running.dom.app).find(
+      (element) => element.tagName === "INPUT" && element.value === "anthropic/claude-sonnet",
+    );
+    modelBack.value = "openai/gpt-5";
+    modelBack.fire("change");
+    await flush();
+    await goToSave(running);
+    const text = textOf(running.dom.app);
+    assert.ok(!text.includes("Saved in my-ci"), text);
+    assert.ok(!text.includes(MY_CI_EFFECT), text);
+    assert.equal(buttonByText(running.dom.app, "Save in my-ci"), undefined);
+    assert.equal(saveButton(running.dom.app, "my-ci"), undefined);
+  } finally {
+    running.done();
+  }
+});
+
 test("no message of any type carries the key-shaped marker", async () => {
   const running = await start();
   try {
