@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from tests.friend.hosted.contract_cases import CONFIG_TEXT
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -68,7 +70,7 @@ def _play(client: Any, auth: Mapping[str, str]) -> tuple[Session, dict[str, Any]
     repo = json.loads((CONTRACT / "repo.json").read_text(encoding="utf-8"))
     effective = json.loads((CONTRACT / "effective.json").read_text(encoding="utf-8"))
     settings = repo["settings"]
-    base_text = repo["baseText"]
+    base_text = CONFIG_TEXT
     pipeline = _pipeline(effective, repo["secretNames"][0])
     session = Session()
 

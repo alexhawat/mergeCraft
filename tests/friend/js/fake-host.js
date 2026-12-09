@@ -8,8 +8,10 @@
  * count of messages of that type so far (the first is 1); `answers.compute` is
  * called with the compute name, the body and the same count. It can withhold an
  * answer, forge one from another window or origin, add a key or deliver twice.
- * With `answers.transcript` it answers a request only when its name and body
- * equal a recorded entry, and records a violation otherwise.
+ * With `answers.transcript` it answers a request only when its name equals a
+ * recorded entry's and the entry's recorded body (when it has one) equals the
+ * request's, and records a violation otherwise; an entry without a body matches
+ * any body.
  *
  * `prepareHostedPage({origin})` copies the static modules beside a generated
  * `host-origin.js`, which is the one module the hosted app generates at run
@@ -187,7 +189,7 @@ export function createFakeHost({ origin, answers = {}, hash = "#/pipeline" } = {
       if (entry.name !== name) {
         return false;
       }
-      return body === undefined || deepEqual(entry.body, body);
+      return entry.body === undefined || deepEqual(entry.body, body);
     });
   }
 

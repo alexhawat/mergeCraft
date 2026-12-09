@@ -124,6 +124,61 @@ test("a transcript answers only an exactly equal request body", async () => {
   assert.equal(page.violations[0].kind, "unrecorded-request");
 });
 
+test("a transcript entry without a body answers any body, and only under its own name", async () => {
+  const page = createFakeHost({
+    origin: ORIGIN,
+    answers: {
+      transcript: [
+        { name: "dirty", status: 200, answer: {} },
+        {
+          name: "check",
+          body: { configText: "agents: {}" },
+          status: 200,
+          answer: { issues: [] },
+        },
+      ],
+    },
+  });
+  const events = listener(page);
+
+  page.parent.postMessage(
+    { friend: 1, id: 1, type: "dirty", payload: { unsaved: true } },
+    ORIGIN,
+  );
+  await flush();
+  page.parent.postMessage({ friend: 1, id: 2, type: "dirty", payload: {} }, ORIGIN);
+  await flush();
+  page.parent.postMessage(
+    { friend: 1, id: 3, type: "dirty", payload: { nested: { value: [1, 2] } } },
+    ORIGIN,
+  );
+  await flush();
+
+  assert.deepEqual(
+    events.map((event) => event.data),
+    [
+      { friend: 1, id: 1, ok: true, payload: {} },
+      { friend: 1, id: 2, ok: true, payload: {} },
+      { friend: 1, id: 3, ok: true, payload: {} },
+    ],
+  );
+  assert.equal(page.violations.length, 0);
+
+  page.parent.postMessage(
+    { friend: 1, id: 4, type: "check", payload: { configText: "agents: {a: 1}" } },
+    ORIGIN,
+  );
+  await flush();
+  assert.equal(events[3].data.ok, false);
+  assert.equal(events[3].data.error.code, "no-recorded-answer");
+  assert.equal(page.violations.length, 1);
+  assert.deepEqual(page.violations[0], {
+    kind: "unrecorded-request",
+    name: "check",
+    body: { configText: "agents: {a: 1}" },
+  });
+});
+
 test("a function answer sees the call count for its type, starting at 1", async () => {
   const seen = [];
   const page = createFakeHost({
