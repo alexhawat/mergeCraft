@@ -195,7 +195,7 @@ function answersFor({ pipeline = [[SLOT]], readOnly = false, state } = {}) {
     effective: EFFECTIVE,
     compute(name, body) {
       if (name === "check") {
-        return { issues: [ISSUE], document: {} };
+        return { issues: [ISSUE], document: { review: { skipWhenOnly: ["docs/**"] } } };
       }
       if (name === "view") {
         return VIEW;
