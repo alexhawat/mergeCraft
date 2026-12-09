@@ -586,3 +586,142 @@ def test_nothing_is_written_outside_the_output_directory(
         and not path.is_relative_to(bin_dir)
     ]
     assert not outside
+
+
+class _FakeGitHub:
+    """A scratch repository that keeps GitHub's ref and contents contracts.
+
+    Creating a ref that already exists is refused with 422. Updating an existing
+    file without the current blob ``sha`` is refused with 422; a matching ``sha``
+    writes a new commit and advances the branch head. A review on any commit but
+    the head is refused with 422.
+    """
+
+    def __init__(self, *, existing_refs: set[str] | None = None) -> None:
+        self.refs: dict[str, str] = dict.fromkeys(existing_refs or set(), "f" * 40)
+        self.blob_shas: list[str] = []
+        self.heads: list[str] = []
+        self.created_refs: list[str] = []
+        self.seen: list[tuple[str, str]] = []
+        self.content_puts: list[dict[str, Any]] = []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        self.seen.append((request.method, path))
+        body = json.loads(request.content) if request.content else {}
+        if request.method == "GET" and path.endswith("/git/ref/heads/main"):
+            return httpx.Response(200, request=request, json={"object": {"sha": "a" * 40}})
+        if request.method == "POST" and path.endswith("/git/refs"):
+            ref = body["ref"]
+            if ref in self.refs:
+                return _refusal(request, 422, {"message": "Reference already exists"})
+            self.refs[ref] = body["sha"]
+            self.created_refs.append(ref)
+            return httpx.Response(201, request=request, json={"ref": ref})
+        if request.method == "PUT" and "/contents/" in path:
+            self.content_puts.append(body)
+            if self.blob_shas and body.get("sha") != self.blob_shas[-1]:
+                return _refusal(request, 422, {"message": "sha wasn't supplied"})
+            number = len(self.heads) + 1
+            self.blob_shas.append(f"{number:x}" * 40)
+            commit = f"{number + 1:x}" * 40
+            self.heads.append(commit)
+            status = 201 if number == 1 else 200
+            return httpx.Response(
+                status,
+                request=request,
+                json={"content": {"sha": self.blob_shas[-1]}, "commit": {"sha": commit}},
+            )
+        if request.method == "POST" and path.endswith("/pulls"):
+            return httpx.Response(
+                201, request=request, json={"number": 7, "head": {"sha": self.heads[-1]}}
+            )
+        if path.endswith("/reviews"):
+            if body.get("commit_id") != self.heads[-1]:
+                return _refusal(request, 422, {"message": "Unprocessable Entity"})
+            return httpx.Response(201, request=request, json={"id": 1, "state": "COMMENTED"})
+        if request.method == "DELETE":
+            return httpx.Response(204, request=request)
+        return httpx.Response(200, request=request, json={"default_branch": "main"})
+
+
+def _run_against(
+    fake: _FakeGitHub,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scenario: str,
+) -> tuple[int, Path]:
+    module = _script()
+    monkeypatch.setattr(
+        module,
+        "_make_client",
+        lambda token: httpx.Client(
+            base_url="https://api.github.com", transport=httpx.MockTransport(fake.handler)
+        ),
+    )
+    monkeypatch.setenv("GH_TOKEN", "public-parser-fixture")
+    _env(tmp_path / "bin", monkeypatch, tmp_path)
+    out = tmp_path / "recorded"
+    code = module.main(
+        ["--github-repo", "example/scratch", "--scenarios", scenario, "--out", str(out)]
+    )
+    return code, out
+
+
+def test_a_refused_ref_creation_aborts_without_deleting_any_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A branch this run did not create is never deleted by its cleanup."""
+    fake = _FakeGitHub()
+
+    def _refuse_every_ref(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path.endswith("/git/refs"):
+            fake.seen.append((request.method, request.url.path))
+            return _refusal(request, 422, {"message": "Reference already exists"})
+        return _FakeGitHub.handler(fake, request)
+
+    monkeypatch.setattr(fake, "handler", _refuse_every_ref)
+
+    code, out = _run_against(fake, tmp_path, monkeypatch, "review_created_201")
+
+    assert code != 0
+    assert not any(method == "DELETE" for method, _ in fake.seen), fake.seen
+    assert not any("/contents/" in path or path.endswith("/pulls") for _, path in fake.seen)
+    assert not _capture(out, "github-rest", "review_created_201").exists()
+
+
+def test_each_run_creates_and_deletes_only_its_own_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A branch left by an earlier run does not collide with, or get deleted by, this run."""
+    fake = _FakeGitHub(existing_refs={"refs/heads/mergecraft-capture"})
+
+    code, _ = _run_against(fake, tmp_path, monkeypatch, "review_created_201")
+
+    assert code == 0
+    assert len(fake.created_refs) == 1
+    created = fake.created_refs[0]
+    assert created != "refs/heads/mergecraft-capture"
+    deleted = [path for method, path in fake.seen if method == "DELETE"]
+    assert deleted == [f"/repos/example/scratch/git/{created}"]
+
+
+def test_the_stale_commit_scenario_advances_the_head_and_records_the_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second write is an update, so it carries the blob sha and moves the head."""
+    fake = _FakeGitHub()
+
+    code, out = _run_against(fake, tmp_path, monkeypatch, "review_stale_commit")
+
+    assert code == 0
+    assert len(fake.content_puts) == 2
+    assert "sha" not in fake.content_puts[0]
+    assert fake.content_puts[1]["sha"] == fake.blob_shas[0]
+    assert len(fake.heads) == 2
+    manifest = json.loads(
+        (_capture(out, "github-rest", "review_stale_commit") / "manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert manifest["http_status"] == 422
