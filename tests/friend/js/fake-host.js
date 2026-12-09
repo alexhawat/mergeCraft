@@ -4,10 +4,12 @@
  * `createFakeHost({origin, answers})` returns the window the page sees. Its
  * `parent.postMessage` records every `(message, targetOrigin)` and answers
  * through the `message` listener the page registered, exactly as the host page
- * would. It can withhold an answer, forge one from another window or origin,
- * add a key or deliver twice. With `answers.transcript` it answers a request
- * only when its name and body equal a recorded entry, and records a violation
- * otherwise.
+ * would. An answer that is a function is called with the message payload and the
+ * count of messages of that type so far (the first is 1); `answers.compute` is
+ * called with the compute name, the body and the same count. It can withhold an
+ * answer, forge one from another window or origin, add a key or deliver twice.
+ * With `answers.transcript` it answers a request only when its name and body
+ * equal a recorded entry, and records a violation otherwise.
  *
  * `prepareHostedPage({origin})` copies the static modules beside a generated
  * `host-origin.js`, which is the one module the hosted app generates at run
@@ -79,6 +81,7 @@ export function createFakeHost({ origin, answers = {}, hash = "#/pipeline" } = {
   const posted = [];
   const violations = [];
   const listeners = new Map();
+  const calls = new Map();
   let holding = false;
 
   function emit(name, event) {
@@ -193,6 +196,8 @@ export function createFakeHost({ origin, answers = {}, hash = "#/pipeline" } = {
   }
 
   function answerFor(message) {
+    const count = (calls.get(message.type) || 0) + 1;
+    calls.set(message.type, count);
     if (answers.refuse && answers.refuse[message.type]) {
       return { ok: false, error: answers.refuse[message.type] };
     }
@@ -224,7 +229,7 @@ export function createFakeHost({ origin, answers = {}, hash = "#/pipeline" } = {
     if (message.type === "compute") {
       const name = message.payload && message.payload.name;
       if (typeof answers.compute === "function") {
-        const payload = answers.compute(name, message.payload.body);
+        const payload = answers.compute(name, message.payload.body, count);
         if (payload && payload.__refuse) {
           return { ok: false, error: payload.__refuse };
         }
@@ -245,7 +250,7 @@ export function createFakeHost({ origin, answers = {}, hash = "#/pipeline" } = {
     }
     if (answers[message.type] !== undefined) {
       const value = answers[message.type];
-      const payload = typeof value === "function" ? value(message.payload) : value;
+      const payload = typeof value === "function" ? value(message.payload, count) : value;
       return { ok: true, payload };
     }
     if (message.type === "ready") {

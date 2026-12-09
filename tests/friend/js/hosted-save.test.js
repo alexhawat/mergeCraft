@@ -106,16 +106,16 @@ const VIEW = {
 
 function answersFor({ pipeline = [[SLOT]], readOnly = false, state, load } = {}) {
   const status = state || {};
+  let editCalls = 0;
   const loadAnswer =
     load ||
-    ((_payload, call) => ({
+    (() => ({
       settings: SETTINGS,
       pipeline,
       revision: "rev-1",
       baseText: BASE_TEXT,
       base: { branch: "main", commit: COMMIT, present: true, error: null },
       secretNames: ["OPENAI_API_KEY"],
-      call,
     }));
   return {
     ready: { contract: 1, theme: "light", repo: "o/r", readOnly },
@@ -129,8 +129,10 @@ function answersFor({ pipeline = [[SLOT]], readOnly = false, state, load } = {})
         return VIEW;
       }
       if (name === "edit") {
+        editCalls += 1;
         return {
-          configText: status.editText === undefined ? body.configText : status.editText,
+          configText:
+            editCalls > 1 && status.editText !== undefined ? status.editText : body.configText,
           diff: status.diff || "--- a/.mergecraft/config.yaml\n+++ b/.mergecraft/config.yaml\n@@ -1 +1 @@\n-old\n+DIFF-SENTINEL\n",
           issues: status.editIssues || [],
           commentWarnings: [],

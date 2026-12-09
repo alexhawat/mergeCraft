@@ -100,6 +100,12 @@ def _play(client: Any, auth: Mapping[str, str]) -> tuple[Session, dict[str, Any]
     )
 
     check = post("check", "/api/hosted/check", {"configText": base_text})
+    session.record(
+        "effective",
+        {"baseText": base_text, "settings": settings, "pipeline": pipeline},
+        200,
+        effective,
+    )
     post(
         "view",
         "/api/hosted/view",

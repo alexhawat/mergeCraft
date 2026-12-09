@@ -124,6 +124,60 @@ test("a transcript answers only an exactly equal request body", async () => {
   assert.equal(page.violations[0].kind, "unrecorded-request");
 });
 
+test("a function answer sees the call count for its type, starting at 1", async () => {
+  const seen = [];
+  const page = createFakeHost({
+    origin: ORIGIN,
+    answers: {
+      load: (_payload, call) => {
+        seen.push(call);
+        return { revision: `r${call}` };
+      },
+    },
+  });
+  const events = listener(page);
+
+  page.parent.postMessage({ friend: 1, id: 1, type: "load", payload: {} }, ORIGIN);
+  await flush();
+  page.parent.postMessage({ friend: 1, id: 2, type: "load", payload: {} }, ORIGIN);
+  await flush();
+
+  assert.deepEqual(seen, [1, 2]);
+  assert.deepEqual(
+    events.map((event) => event.data.payload.revision),
+    ["r1", "r2"],
+  );
+});
+
+test("a compute answer is handed the same count as a third argument", async () => {
+  const seen = [];
+  const page = createFakeHost({
+    origin: ORIGIN,
+    answers: {
+      compute: (name, body, call) => {
+        seen.push([name, body, call]);
+        return { name, call };
+      },
+    },
+  });
+
+  page.parent.postMessage(
+    { friend: 1, id: 1, type: "compute", payload: { name: "check", body: { n: 1 } } },
+    ORIGIN,
+  );
+  await flush();
+  page.parent.postMessage(
+    { friend: 1, id: 2, type: "compute", payload: { name: "view", body: { n: 2 } } },
+    ORIGIN,
+  );
+  await flush();
+
+  assert.deepEqual(seen, [
+    ["check", { n: 1 }, 1],
+    ["view", { n: 2 }, 2],
+  ]);
+});
+
 test("the DOM stub matches a comma-separated selector list", () => {
   installDom();
   const container = document.createElement("div");
