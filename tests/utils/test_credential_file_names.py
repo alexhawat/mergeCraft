@@ -60,6 +60,32 @@ PATTERNS = [
     "config/secrets.json",
     "secrets.toml",
     "secrets.env",
+    "secrets.prod.yaml",
+    "config/secrets.staging.json",
+    "Secrets.Local.YML",
+    # The rule reads only the first and last name parts, so this is a match too.
+    "secrets.py.yaml",
+]
+
+#: Private keys under a suffixed name: any ``id_<type>*`` that is not ``*.pub``.
+KEY_PREFIXES = [
+    "id_rsa_deploy",
+    "deploy/id_rsa-ci",
+    "id_dsa.old",
+    "id_ecdsa_work",
+    "keys/id_ed25519_github",
+]
+
+#: Trailing spaces and dots do not hide a name.
+TRAILING = [
+    ".netrc ",
+    ".npmrc.",
+    "id_rsa ",
+    "server.pem.",
+    "secrets.yaml . ",
+    ".aws/credentials.",
+    ".env ",
+    ".mergecraft/config.local.yaml ",
 ]
 
 NEAR_MISSES = [
@@ -79,6 +105,12 @@ NEAR_MISSES = [
     "npmrc.md",
     "src/keys.py",
     "monkey.txt",
+    "id_rsa_deploy.pub",
+    "keys/id_ed25519_github.pub",
+    "id_rsa.pub. ",
+    "secretsmanager.yaml",
+    "secrets.yaml.md",
+    "my_id_rsa.txt",
 ]
 
 
@@ -100,6 +132,16 @@ def test_tool_directory_files_are_credential_files(tmp_path: Path, rel: str) -> 
 
 @pytest.mark.parametrize("rel", PATTERNS)
 def test_patterned_names_are_credential_files(tmp_path: Path, rel: str) -> None:
+    assert is_credential_file(rel, root=tmp_path) is True
+
+
+@pytest.mark.parametrize("rel", KEY_PREFIXES)
+def test_suffixed_private_key_names_are_credential_files(tmp_path: Path, rel: str) -> None:
+    assert is_credential_file(rel, root=tmp_path) is True
+
+
+@pytest.mark.parametrize("rel", TRAILING)
+def test_trailing_spaces_and_dots_do_not_hide_a_name(tmp_path: Path, rel: str) -> None:
     assert is_credential_file(rel, root=tmp_path) is True
 
 

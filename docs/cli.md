@@ -78,17 +78,20 @@ only change is one of them is inconclusive, not a pass. A credential-named file
 that the base already tracks (a test fixture `server.pem`, a checked-in
 `.npmrc`) is in history already and is reviewed like any other file.
 
-Credential files are recognised by name, at any depth and in any letter case:
+Credential files are recognised by name, at any depth and in any letter case,
+with trailing spaces and dots ignored (`.netrc .` counts as `.netrc`):
 
 - `.env*` (`.env`, `.env.local`, `.envrc`, and `.env.example` too);
 - `.netrc`, `_netrc`, `.npmrc`, `.yarnrc.yml`, `.pypirc`, `.git-credentials`,
-  `.pgpass`, `.my.cnf`, `.dockercfg`, `.dev.vars`, `credentials.json`, `id_rsa`,
-  `id_dsa`, `id_ecdsa`, `id_ed25519`;
+  `.pgpass`, `.my.cnf`, `.dockercfg`, `.dev.vars`, `credentials.json`;
+- names starting with `id_rsa`, `id_dsa`, `id_ecdsa` or `id_ed25519`
+  (`id_rsa_deploy` too), except those ending in `.pub`;
 - names ending in `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore` or `.kdbx`;
 - `.docker/config.json`, `.aws/credentials`, `.kube/config`, and every file
   under an `.ssh` directory except `*.pub` and `known_hosts`;
-- `service-account*.json`, and `secrets.yaml`, `secrets.yml`, `secrets.json`,
-  `secrets.toml` or `secrets.env`;
+- `service-account*.json`, and names starting with `secrets.` and ending in
+  `.yaml`, `.yml`, `.json`, `.toml` or `.env` (`secrets.yaml`,
+  `secrets.prod.yaml`);
 - `.mergecraft/config.local.yaml` and the file `MERGECRAFT_ENV` names.
 
 A changed file whose name is not valid UTF-8 cannot be checked against these

@@ -10,18 +10,22 @@ The rules, one table:
 * the basename matches ``.env*`` at any depth (``.env``, ``.env.local``,
   ``.envrc``, and, fail closed, ``.env.example``);
 * the basename is a known credential store (``.netrc``, ``.npmrc``,
-  ``.pypirc``, ``.git-credentials``, ``id_rsa``, ``credentials.json``, ...);
+  ``.pypirc``, ``.git-credentials``, ``credentials.json``, ...);
+* the basename starts with ``id_rsa``, ``id_dsa``, ``id_ecdsa`` or
+  ``id_ed25519`` and does not end in ``.pub`` (``id_rsa_deploy``);
 * the basename ends in a key or keystore suffix (``.pem``, ``.key``, ``.p12``,
   ``.pfx``, ``.jks``, ``.keystore``, ``.kdbx``);
 * the file is a credential only inside its tool's directory
   (``.docker/config.json``, ``.aws/credentials``, ``.kube/config``, and any
   ``.ssh`` file except public keys and ``known_hosts``);
-* the basename matches ``service-account*.json`` or ``secrets.<data suffix>``;
+* the basename matches ``service-account*.json``, or starts with ``secrets.``
+  and ends in a data suffix (``secrets.yaml``, ``secrets.prod.yaml``);
 * the path is ``.mergecraft/config.local.yaml``, the local settings overlay that
   holds provider and model overrides;
 * the path resolves to the same file ``MERGECRAFT_ENV`` names.
 
-Names are compared case-insensitively. Whether a matching file is withheld also
+Names are compared case-insensitively, after trailing spaces and dots are
+dropped from each name part. Whether a matching file is withheld also
 depends on its history: the diff assembly withholds it only when it is new
 relative to the comparison base (see :mod:`mergecraft.utils.offline_diff`).
 """
@@ -78,26 +82,40 @@ _DIRECTORY_FILES: frozenset[tuple[str, str]] = frozenset(
 #: Files in an ``.ssh`` directory that are public by design.
 _SSH_PUBLIC_NAMES: frozenset[str] = frozenset({"known_hosts"})
 
-#: Data suffixes that make ``secrets.<suffix>`` a credential store.
+#: Name prefixes of SSH private keys; a ``.pub`` name is the public half.
+_PRIVATE_KEY_PREFIXES: tuple[str, ...] = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")
+
+#: Data suffixes that make ``secrets[.<anything>].<suffix>`` a credential store.
 _SECRETS_DATA_SUFFIXES: frozenset[str] = frozenset({"yaml", "yml", "json", "toml", "env"})
+
+
+def _normalized(part: str) -> str:
+    """Lower-case a name part and drop trailing spaces and dots.
+
+    Some file systems drop them when a file is opened, so ``.netrc .`` is
+    ``.netrc``; the name rules compare what is left.
+    """
+    return part.rstrip(" .").lower()
 
 
 def _named_as_credential_store(path: PurePosixPath) -> bool:
     """Return whether the name alone marks *path* as a credential store."""
-    name = path.name.lower()
+    name = _normalized(path.name)
     if name.startswith(".env") or name in _CREDENTIAL_NAMES:
         return True
     if name.endswith(_CREDENTIAL_SUFFIXES):
         return True
-    parent = path.parent.name.lower()
+    if name.startswith(_PRIVATE_KEY_PREFIXES) and not name.endswith(".pub"):
+        return True
+    parent = _normalized(path.parent.name)
     if (parent, name) in _DIRECTORY_FILES:
         return True
-    if ".ssh" in (part.lower() for part in path.parts[:-1]):
+    if ".ssh" in (_normalized(part) for part in path.parts[:-1]):
         return not name.endswith(".pub") and name not in _SSH_PUBLIC_NAMES
     if name.startswith("service-account") and name.endswith(".json"):
         return True
-    stem, dot, suffix = name.partition(".")
-    return stem == "secrets" and bool(dot) and suffix in _SECRETS_DATA_SUFFIXES
+    parts = name.split(".")
+    return len(parts) > 1 and parts[0] == "secrets" and parts[-1] in _SECRETS_DATA_SUFFIXES
 
 
 def is_credential_file(rel: str, *, root: Path) -> bool:
@@ -115,7 +133,7 @@ def is_credential_file(rel: str, *, root: Path) -> bool:
     path = PurePosixPath(Path(rel).as_posix())
     if _named_as_credential_store(path):
         return True
-    if path.as_posix() == _LOCAL_CONFIG_REL:
+    if "/".join(_normalized(part) for part in path.parts) == _LOCAL_CONFIG_REL:
         return True
 
     from mergecraft.config.env import LocalDotEnv, from_env

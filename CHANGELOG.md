@@ -40,9 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - An instruction or skill file reached through a symbolic link is treated as changed by the
   pull request when the link, any link on the way, the file it points to or a directory that
-  holds one of them (a submodule, say) is changed. Its text
-  is then shown to the reviewer as evidence, never as an instruction. A link that leaves the
-  checkout or does not resolve is not read.
+  holds one of them (a submodule, say) is changed. Its text is then shown to the reviewer as
+  evidence, never as an instruction. A link that leaves the checkout or does not resolve is not
+  read.
 - A model-chain attempt that fails no longer leaves its secondary reviewers' findings and runs
   behind. The next attempt publishes only what it produced, and a required reviewer must run in
   the attempt whose verdict is published.
@@ -52,12 +52,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Analyzer output that cannot be parsed is reported as a tool error, not as a clean scan.
 - `mergecraft review` withholds more credential files from the diff it sends to the provider:
   `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, SSH private keys, key and keystore files
-  (`.pem`, `.key`, `.p12`, ...), cloud and container credential files, `service-account*.json`
-  and `secrets.*` data files. A file with such a name is withheld when it is untracked, staged
-  or added on the branch under review; one already present at the comparison base is reviewed
-  as before. A file whose name is not valid UTF-8 is withheld too, since its name cannot be
-  checked. The review names each withheld path. `mergecraft auth` refuses to write a `.env`
-  or a `.gitignore` that is a symbolic link.
+  (`.pem`, `.key`, `.p12`, ...) and `id_rsa*`-style key names, cloud and container credential
+  files, `service-account*.json` and `secrets.*` data files (`secrets.prod.yaml` too), whatever
+  trailing spaces or dots the name carries. A file with such a name is withheld when it is
+  untracked, staged or added on the branch under review; one already present at the comparison
+  base is reviewed as before. A file whose name is not valid UTF-8 is withheld too, since its
+  name cannot be checked. The review names each withheld path. `mergecraft auth` refuses to
+  write a `.env` or a `.gitignore` that is a symbolic link.
 - A pull request whose every changed file is ignored by `review.ignorePaths` is still judged by
   the repository's policy. The agent review is skipped as before; a blocking policy rule is
   reported and fails the `mergecraft-approval` check. When the policy cannot be read from the
