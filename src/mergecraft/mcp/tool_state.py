@@ -456,6 +456,13 @@ class ToolState:
     reviewer_dispatch_errors: dict[str, str] = field(default_factory=dict)
     # D7 / #574 — per-reviewer findings recorded before terminal submission.
     reviewer_dispatch_runs: list[Any] = field(default_factory=list)
+    # A bound reviewer's running position: agent id -> slug of the attempt in
+    # flight. Per run and per agent id, so concurrent peers never share it.
+    reviewer_running_models: dict[str, str] = field(default_factory=dict)
+    # One lock per provider target variable, created only when the run's
+    # registry has at least one bound reviewer. Peers that share a target
+    # variable take the same lock for the length of one attempt.
+    slot_credential_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     # File-group fan-out: group agent ids dispatched right now, and which group
     # recorded each finding row (fingerprint -> ``file-group/<group-id>``).
     active_file_groups: list[str] = field(default_factory=list)

@@ -138,6 +138,7 @@ RETAINED_ATTEMPT_FIELDS = {
     "setup_script_skip_reason",
     "sha_pinned",
     "skip_unbound",
+    "slot_credential_locks",
     "static_checks",
     "static_checks_ran",
     "summary_file_path",
