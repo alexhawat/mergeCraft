@@ -414,6 +414,47 @@ A real review asks first: it runs with the keys on the machine, calls the model
 provider and may cost money. The confirmation says so, and cancelling starts
 nothing.
 
+## Connecting to my-ci
+
+`mergecraft friend --my-ci URL` connects the laptop editor to one my-ci
+installation with an agent token. The address must be `https://`, or `http://`
+on `127.0.0.1`, `::1` or `localhost`; it carries no user, password, query,
+fragment or path. The token comes from `MERGERCRAFT_MY_CI_TOKEN`, or from a
+prompt without echo when the variable is unset and the terminal is interactive.
+It is held in memory only and removed from the process environment after it is
+read, so a review child or `gh` cannot inherit it. It is never printed, logged,
+written to a file, sent to another host or placed in the address line. Without
+`--my-ci` the variable is not read and the editor is exactly the local one.
+
+Repositories my-ci reviews are marked **runs on my-ci** in the repository list,
+with my-ci's first blocker and the action **Edit my-ci pipeline**. Opening one
+shows the pipeline my-ci will run: the repository's base config changed by
+my-ci's stored reviewers, with my-ci's forced settings locked and their reasons.
+The graph is computed from my-ci's own `effective` answer, so the page never
+re-implements my-ci's rules. The pipeline and save screens are the hosted ones,
+driven over the loopback routes instead of the frame.
+
+Changes to a my-ci setting or a my-ci reviewer are saved through my-ci's agent
+API with one request and a revision check; a stale revision keeps the draft and
+offers a reload. Changes to the base config (a lens, the verifier, a gate, an
+analyzer, policy) go to the laptop's existing Review-and-save page: the page
+opens the repository as a laptop workspace, checks the draft's document there
+and hands it over, and the laptop's pull-request, commit or clone targets apply.
+The two groups are independent, and the save page says when each takes effect.
+
+Keys are shown as stored or missing, from the secret names my-ci returns; no
+value is ever in an answer. A missing key links to my-ci's own tab, where the
+value is entered and stored. A token without `write-config` is discovered only
+at the first refused save: that save keeps the draft, the my-ci group becomes
+read-only for the rest of the process, and the page shows the reason. The editor
+never sends a write to find out a token's scope.
+
+If my-ci speaks another contract, cannot be reached, answers `404` because the
+mergeCraft add-on or agent access is off, or refuses the token, the editor works
+as it does without a connection, marks nothing, and the Repositories page shows
+one notice with the reason and what to do. The connection is remembered for the
+life of the process only; the address and the token are not stored between runs.
+
 ## Security model
 
 The server binds the literal `127.0.0.1` and refuses any request whose `Host`
@@ -429,6 +470,13 @@ file, an environment variable, a log line or the process arguments. The page
 takes no filesystem path from the browser: workspaces are named by an id the
 server issued and resolved itself, and repository text is drawn with
 `textContent`, never as HTML.
+
+With `--my-ci`, a second secret, the my-ci agent token, is read once, held as a
+`SecretStr` on the connection and leaves only as the `Authorization` header of a
+request to the one origin given at start. It is removed from the process
+environment before serving and is in no file, log line, response body, printed
+line or child environment; every answer is validated against the contract models
+and drawn as text.
 
 ## What it never does
 

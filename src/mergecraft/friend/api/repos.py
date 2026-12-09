@@ -183,6 +183,11 @@ def open_repo(request: Request, owner: str, name: str, refresh: bool = False) ->
         check_owner_name(owner, name)
     except ValueError as exc:
         return _error(400, "invalid-repo", str(exc))
+    clone = state.clone_for(f"{owner}/{name}")
+    if clone is not None and clone.base_commit:
+        payload = workspace_payload(clone)
+        payload["baseCommit"] = clone.base_commit
+        return payload
     try:
         workspace = open_remote_workspace(state, owner, name, refresh=refresh)
     except UnknownRepository as exc:
@@ -193,7 +198,9 @@ def open_repo(request: Request, owner: str, name: str, refresh: bool = False) ->
         return _error(502, "github-error", exc.message)
     except PipelineWriteFailed:
         return _error(500, "write-failed", "the workspace copy could not be written")
-    return workspace_payload(workspace)
+    payload = workspace_payload(workspace)
+    payload["baseCommit"] = workspace.base_commit
+    return payload
 
 
 __all__ = ["list_repos", "open_repo", "repo_status", "router"]
