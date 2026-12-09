@@ -413,8 +413,10 @@ refactors. It is `main` plus the changes of that kind not yet promoted.
   and `main` is then merged back into `dep_test` so the two stay level.
 
 Dependabot **security** updates ignore its target branch and still open against
-`main`. They are reviewed and merged there unless the lane automation moves
-them to `dep_test`.
+`main`. They cannot merge there: a `dependabot/*` head fails the required
+`Merge source (test only)` job. Change the pull request's base to `test`, or to
+`dep_test` to have CI run on it first. Nothing in this repository does that for
+you; the lane automation (my-ci) moves them only if it is set up to.
 [The `dep_test` staging branch](../docs/workflows.md#the-dep_test-staging-branch)
 lists which workflows run for it.
 
