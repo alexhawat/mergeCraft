@@ -79,11 +79,61 @@ What the hosted process never does:
 
 The recorded compute answers both repositories test against live in
 `tests/friend/hosted/contract/`: `contract.json` names the number, `compute/`
-holds one request/answer pair per case, and `my-ci/` holds my-ci's recorded
-documents. Regenerate the answers with `make hosted-contract`; the test fails
-when the files and the running API disagree byte for byte. While no my-ci
-checkout is available, its files are provisional copies marked `"provisional":
-true`, to be replaced by my-ci's own records.
+holds one request/answer pair per case, and `my-ci/` holds my-ci's own recorded
+documents, copied byte for byte from the `my-ci` repository
+(`tests/fixtures/editor-contract/my-ci/`, commit `5efdde2`). Regenerate the
+compute answers with `make hosted-contract`; the test fails when the files and
+the running API disagree byte for byte.
+
+### The page inside the frame
+
+`GET /hosted.html` is a second entry page beside the laptop editor's
+`index.html`. It runs only inside the host's frame: it posts a fixed message set
+to its parent window, at the one origin `--frame-ancestor` names, and it never
+makes a network request of its own. The full set is in the design spec §5.2;
+this page uses `ready`, `load`, `compute` (for `check`, `edit`, `view`, `route`
+and the stage routes), `effective`, `save-my-ci`, `save-base`, `set-key` and
+`dirty`, and listens for `theme`, `reload` and `closing`. Every reply is checked
+by shape before use and drawn as text; anything from another window, another
+origin or the wrong shape changes nothing. A request with no reply in 20
+seconds fails; the two saves and `set-key` wait on a person in the host and do
+not time out.
+
+What the page shows:
+
+- the pipeline my-ci will run, drawn from the host's `view` answer, with each
+  stage and agent labelled **base config**, **my-ci** or **fixed by my-ci**, the
+  key a slot uses (`key stored`, `key missing: NAME`), and a slot my-ci cannot
+  run with an API key marked as such;
+- the my-ci panel: the reviewer chains my-ci stores (label, model and
+  credential name), my-ci's review settings drawn from the stage schema and
+  validated by `stage-parse`, the skip globs with the sentence that a
+  skipped-only change counts as a pass for "CI waits for a passing review", and
+  the settings my-ci fixes with the reason each one is locked;
+- every other stage's form, with a field my-ci fixes disabled and showing its
+  reason; an edit reaches its owner without a choice: my-ci's own items change
+  the draft and are checked by `effective`, base-config items go through
+  `compute edit`;
+- the **Review and save** page: the changes saved in my-ci and, separately, the
+  changes handed to the host as a pull request. The my-ci group takes effect at
+  the next run or retry (queued runs keep their settings); the base group takes
+  effect after the pull request merges, because my-ci reads the base branch.
+  The page draws its own YAML diff and never sends it; a group with no change is
+  absent; a refused route entry, an error in the base config or a
+  base text that cannot be reproduced blocks the group with the reason;
+- the missing keys, each with a **Set key** button that names the credential;
+  the host collects the value in its own dialog. The page never holds, sees or
+  transports a key value.
+
+What it hides: the Repositories and Library pages, the dry-run page's "run a
+real review" control, the commit and library save targets, terminal sign-in
+text, and templates (contract 2). A repository my-ci does not run is drawn
+read-only: no save button and no **Set key** anywhere, with the reason shown.
+
+The theme class comes from the `ready` reply and `theme` events; `hosted.css`
+re-declares the `app.css` tokens under `theme-light` and `theme-dark`, so a
+host that sets neither follows the operating system. `app.css`, `index.html`,
+`routes.js` and `extensions.js` are unchanged by hosted mode.
 
 The hosted security model is in
 [THREAT-MODEL.md](THREAT-MODEL.md#hosted-editor-mergecraft-friend---hosted).
@@ -399,5 +449,9 @@ parse), `tests/friend/test_pipeline_keys.py`, `tests/friend/test_library_store.p
 (the library directory, its modes and its strict reader), `tests/friend/test_templates.py`
 (the four starter templates), `tests/friend/test_apply.py`,
 `tests/friend/test_library_routes.py`, `tests/friend/test_library_target.py`,
-`tests/friend/test_packaging.py`, `tests/friend/test_startup.py`, and
-`tests/cli/test_friend_cmd.py`.
+`tests/friend/test_packaging.py`, `tests/friend/test_startup.py`,
+`tests/friend/test_hosted_page.py` (the hosted page's files: no network API of
+their own, the import closure, the headers), `tests/friend/hosted/` (the
+hosted app, the compute API, the recorded answers and
+`test_page_end_to_end.py`, which plays one session against the real app and runs
+the page modules under `node`), and `tests/cli/test_friend_cmd.py`.

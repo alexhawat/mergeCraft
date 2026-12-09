@@ -49,6 +49,11 @@ const state = {
   addingBackup: null,
   lastDirty: false,
   message: null,
+  banner: null,
+  needsReload: false,
+  loadBaseText: null,
+  loadSettings: null,
+  loadPipeline: null,
 };
 
 function drawText(tag, className, text) {
@@ -78,6 +83,17 @@ function drawShell() {
   }
   if (state.message) {
     shell.appendChild(notice(state.message));
+  }
+  if (state.banner) {
+    shell.appendChild(notice(state.banner));
+  }
+  if (state.needsReload) {
+    const reload = element("button", "small", "Reload");
+    reload.type = "button";
+    reload.addEventListener("click", () => {
+      context.reloadAll().catch(() => {});
+    });
+    shell.appendChild(reload);
   }
   const content = element("div", "hosted-content");
   shell.appendChild(content);
@@ -161,6 +177,7 @@ function commit(next, logEntries) {
     pipeline: next.pipeline === undefined ? draft.pipeline : next.pipeline,
     log: [...(draft.log || []), ...(logEntries || [])],
   });
+  state.draft = state.store.current();
   sendDirty();
   scheduleRefresh().catch(() => {});
 }
@@ -296,6 +313,60 @@ const context = {
       redraw();
     }
   },
+  route: (operations, origins) =>
+    bridge.request("compute", {
+      name: "route",
+      body: { operations, origins },
+    }),
+  recomputeBase: (operations) =>
+    bridge.request("compute", {
+      name: "edit",
+      body: { configText: state.loadBaseText, operations },
+    }),
+  saveMyCi: async (summary) => {
+    if (state.readOnly) {
+      return;
+    }
+    const draft = draftNow();
+    try {
+      const answer = await bridge.request("save-my-ci", {
+        revision: state.revision,
+        settings: draft.settings,
+        pipeline: draft.pipeline,
+        summary,
+      });
+      if (answer && answer.revision) {
+        state.revision = answer.revision;
+      }
+      state.message = null;
+      await afterSave("base");
+    } catch (error) {
+      await handleRefusal(error);
+    }
+  },
+  saveBase: async (summary) => {
+    if (state.readOnly) {
+      return;
+    }
+    const draft = draftNow();
+    try {
+      await bridge.request("save-base", {
+        baseCommit: state.base.commit,
+        configText: draft.baseText,
+        summary,
+      });
+      state.message = null;
+      await afterSave("my-ci");
+    } catch (error) {
+      await handleRefusal(error);
+    }
+  },
+  reloadAll: async () => {
+    state.needsReload = false;
+    state.banner = null;
+    state.message = null;
+    await reloadBase();
+  },
   undo: () => {
     if (!state.store.undo()) {
       return;
@@ -330,9 +401,19 @@ async function draw() {
 
 async function reloadBase() {
   const load = checkReply("load", await bridge.request("load", {}));
+  applyLoad(load);
+  await refresh();
+}
+
+/** Take one `load` answer as the new baseline and draft. */
+function applyLoad(load) {
+  const previous = state.base;
   state.base = load.base;
   state.revision = load.revision;
   state.secretNames = load.secretNames;
+  state.loadBaseText = load.baseText;
+  state.loadSettings = load.settings;
+  state.loadPipeline = load.pipeline;
   state.draft = {
     baseText: load.baseText,
     settings: load.settings,
@@ -341,7 +422,83 @@ async function reloadBase() {
   };
   state.store = createStore(state.draft);
   state.lastDirty = false;
+  if (previous && previous.commit !== load.base.commit) {
+    state.banner = "The default branch has moved since this page read it";
+  }
+}
+
+function operationsFor(log, origins, owner) {
+  return (log || []).filter((operation) => ownerOf(operation, origins) === owner);
+}
+
+/**
+ * Reload after a save and keep the other group's edits, then draw. A
+ * re-application the compute API refuses is shown with its message.
+ */
+async function afterSave(keep) {
+  const log = (state.draft && state.draft.log) || [];
+  const origins = (state.effective && state.effective.origins) || { agents: {}, keys: {} };
+  const baseOps = operationsFor(log, origins, "base");
+  const load = checkReply("load", await bridge.request("load", {}));
+  applyLoad(load);
+  if (keep === "base" && baseOps.length) {
+    try {
+      const answer = await bridge.request("compute", {
+        name: "edit",
+        body: { configText: state.draft.baseText, operations: baseOps },
+      });
+      if (typeof answer.configText === "string") {
+        state.store.push({ ...state.draft, baseText: answer.configText, log: baseOps });
+        state.draft = state.store.current();
+      }
+    } catch (error) {
+      state.message = error.message;
+    }
+  } else if (keep === "my-ci") {
+    let { pipeline, settings } = state.draft;
+    try {
+      for (const operation of log) {
+        if (ownerOf(operation, origins) !== "my-ci") {
+          continue;
+        }
+        if (
+          ["pipeline.add", "pipeline.remove", "pipeline.move", "slot.set", "slot.remove", "slot.move", "agent.convert"].includes(
+            operation.kind,
+          )
+        ) {
+          pipeline = applyPipelineOperation(pipeline, operation);
+        } else if (operation.kind === "settings.set") {
+          settings = applySettingsOperation(settings, operation);
+        }
+      }
+      state.store.push({ ...state.draft, pipeline, settings, log });
+      state.draft = state.store.current();
+    } catch (error) {
+      state.message = error.message;
+    }
+  }
   await refresh();
+}
+
+/** Handle a refused save: `stale` reloads into a side copy, the rest keep the draft. */
+async function handleRefusal(error) {
+  if (error.code === "stale") {
+    const fresh = checkReply("load", await bridge.request("load", {}));
+    const moved = [];
+    if (fresh.revision !== state.revision) {
+      moved.push("my-ci's stored settings changed");
+    }
+    if (state.base && fresh.base.commit !== state.base.commit) {
+      moved.push(
+        `the default branch moved from ${state.base.commit.slice(0, 7)} to ${fresh.base.commit.slice(0, 7)}`,
+      );
+    }
+    state.message = moved.join("; ") || "my-ci's stored data changed";
+    state.needsReload = true;
+  } else if (error.code !== "cancelled") {
+    state.message = error.message;
+  }
+  redraw();
 }
 
 async function start() {
@@ -369,6 +526,14 @@ async function start() {
   bridge.onHostEvent((event) => {
     if (event.type === "theme") {
       setTheme(event.payload.theme);
+    } else if (event.type === "reload") {
+      if (state.store && state.store.isDirty()) {
+        state.banner = "my-ci's stored data changed elsewhere";
+        state.needsReload = true;
+        redraw();
+      } else {
+        context.reloadAll().catch(() => {});
+      }
     }
   });
   drawShell();
@@ -381,16 +546,7 @@ async function start() {
     shell.content.replaceChildren(notice(error.message));
     return;
   }
-  state.base = load.base;
-  state.revision = load.revision;
-  state.secretNames = load.secretNames;
-  state.draft = {
-    baseText: load.baseText,
-    settings: load.settings,
-    pipeline: load.pipeline,
-    log: [],
-  };
-  state.store = createStore(state.draft);
+  applyLoad(load);
 
   try {
     const check = checkReply(
