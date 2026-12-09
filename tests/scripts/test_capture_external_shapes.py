@@ -291,7 +291,12 @@ def test_the_github_201_review_body_leaks_no_owner_or_login(
     created: dict[str, Any] = {
         "id": 4242,
         "html_url": "https://github.com/octo-org/secret-name/pull/7#pullrequestreview-1234567890",
-        "user": {"login": "alice", "html_url": "https://github.com/alice"},
+        "user": {
+            "id": 4242,
+            "login": "alice",
+            "html_url": "https://github.com/alice",
+            "avatar_url": "https://avatars.githubusercontent.com/u/4242?v=4",
+        },
         "state": "COMMENTED",
     }
 
@@ -345,11 +350,84 @@ def test_the_github_201_review_body_leaks_no_owner_or_login(
     assert before_fragment == "https://github.com/acme/demo/pull/7"
     assert fragment.startswith("review-")
     assert body["user"]["html_url"] == f"https://github.com/{body['user']['login']}"
+    avatar_tail = body["user"]["avatar_url"].rsplit("/u/", 1)[-1].split("?")[0]
+    assert avatar_tail.startswith("id-placeholder-")
     rendered = json.dumps(body)
     assert "octo-org" not in rendered
     assert "secret-name" not in rendered
     assert "alice" not in rendered
     assert "1234567890" not in rendered
+
+
+def test_an_ok_run_that_exits_non_zero_is_not_a_capture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A non-zero exit is not the ok shape (round 1 Minor finding)."""
+    module = _script()
+    bin_dir = tmp_path / "bin"
+    _fake_cli(bin_dir, "claude", stdout="", stderr="crashed\n", exit_code=9)
+    _env(bin_dir, monkeypatch, tmp_path)
+    out = tmp_path / "recorded"
+
+    code = module.main(["--providers", "claude-code", "--scenarios", "ok", "--out", str(out)])
+
+    assert code == 0
+    assert not _capture(out, "claude-code", "ok").exists()
+    index = json.loads((out / "index.json").read_text(encoding="utf-8"))
+    row = next(entry for entry in index["captures"] if entry["scenario"] == "ok")
+    assert row["status"] == "not_captured"
+    assert "exited 9" in row["reason"]
+
+
+def test_a_422_scenario_does_not_accept_a_server_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each scenario records only the status it names (round 1 Minor finding)."""
+    module = _script()
+    server_error: dict[str, Any] = {"message": "Server Error"}
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/git/ref/heads/main"):
+            return httpx.Response(200, request=request, json={"object": {"sha": "a" * 40}})
+        if path.endswith("/git/refs") and request.method == "POST":
+            return httpx.Response(201, request=request, json={"ref": "refs/heads/capture"})
+        if "/contents/" in path:
+            return httpx.Response(201, request=request, json={"commit": {"sha": "b" * 40}})
+        if path.endswith("/pulls") and request.method == "POST":
+            return httpx.Response(
+                201, request=request, json={"number": 7, "head": {"sha": "c" * 40}}
+            )
+        if path.endswith("/reviews"):
+            return _refusal(request, 500, server_error)
+        if request.method == "DELETE":
+            return httpx.Response(204, request=request)
+        return httpx.Response(200, request=request, json={"default_branch": "main"})
+
+    monkeypatch.setattr(
+        module,
+        "_make_client",
+        lambda token: httpx.Client(
+            base_url="https://api.github.com", transport=httpx.MockTransport(_handler)
+        ),
+    )
+    monkeypatch.setenv("GH_TOKEN", "public-parser-fixture")
+    _env(tmp_path / "bin", monkeypatch, tmp_path)
+    out = tmp_path / "recorded"
+
+    code = module.main(
+        [
+            "--github-repo",
+            "example/scratch",
+            "--scenarios",
+            "review_422_unanchorable",
+            "--out",
+            str(out),
+        ]
+    )
+
+    assert code == 0
+    assert not _capture(out, "github-rest", "review_422_unanchorable").exists()
 
 
 def test_the_mergecraft_repository_is_refused(

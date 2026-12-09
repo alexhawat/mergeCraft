@@ -275,3 +275,53 @@ def test_verify_clean_accepts_the_github_placeholders() -> None:
     module.verify_clean(
         "review https://github.com/acme/demo/pull/7 and profile https://github.com/acct-placeholder-1"
     )
+
+
+_AVATAR_URL = "https://avatars.githubusercontent.com/u/4242?v=4"
+_GRAVATAR_ID = "abcdef1234567890abcdef1234567890"
+
+
+def test_an_avatar_url_loses_its_account_id() -> None:
+    """The avatar URL repeats the numeric id that login and id already hide (round 3)."""
+    module = _sanitiser()
+    payload = {
+        "user": {"id": 4242, "login": "alice", "avatar_url": _AVATAR_URL},
+    }
+
+    rendered = json.loads(_content(module, payload))
+
+    avatar = rendered["user"]["avatar_url"]
+    assert "4242" not in json.dumps(rendered)
+    assert avatar.rsplit("/u/", 1)[-1].split("?")[0].startswith("id-placeholder-")
+
+
+def test_a_non_empty_gravatar_id_becomes_a_placeholder() -> None:
+    module = _sanitiser()
+
+    rendered = json.loads(_content(module, {"gravatar_id": _GRAVATAR_ID}))
+
+    assert _GRAVATAR_ID not in rendered["gravatar_id"]
+    assert rendered["gravatar_id"].endswith("placeholder-1")
+
+
+def test_an_empty_gravatar_id_stays_empty() -> None:
+    module = _sanitiser()
+
+    rendered = json.loads(_content(module, {"gravatar_id": ""}))
+
+    assert rendered["gravatar_id"] == ""
+
+
+@pytest.mark.parametrize(
+    "residue",
+    [
+        "avatar https://host-1.example.invalid/u/4242?v=4",
+        '"gravatar_id": "abcdef1234567890abcdef1234567890"',
+    ],
+    ids=["avatar-path", "gravatar"],
+)
+def test_verify_clean_rejects_a_residual_avatar_id(residue: str) -> None:
+    module = _sanitiser()
+
+    with pytest.raises(module.SanitisationError, match="account_id"):
+        module.verify_clean(residue)
