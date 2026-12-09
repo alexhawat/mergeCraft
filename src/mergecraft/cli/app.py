@@ -9,6 +9,7 @@ import typer
 
 import mergecraft
 from mergecraft import __version__, format_version_display, version_json_payload
+from mergecraft.cli.command_catalog import COMMAND_TIERS
 from mergecraft.cli.consoles import err_console
 from mergecraft.cli.exits import (
     CLI_CONFIGURATION_EXIT_CODE,
@@ -72,6 +73,11 @@ def _root(
         help="Show version and exit.",
         is_eager=True,
     ),
+    help_all: bool = typer.Option(
+        False,
+        "--help-all",
+        help="Show every command, including experimental ones.",
+    ),
     output_format: OutputFormat = typer.Option(
         "table",
         "--format",
@@ -113,6 +119,12 @@ def _root(
     if version:
         typer.echo(format_version_display(__version__, mergecraft.__commit__))
         raise typer.Exit(CLI_SUCCESS_EXIT_CODE)
+    if help_all:
+        root = ctx.command
+        if isinstance(root, LazyRootGroup):
+            root.show_all = True
+        typer.echo(ctx.get_help())
+        raise typer.Exit(CLI_SUCCESS_EXIT_CODE)
     if ctx.invoked_subcommand is None:
         from mergecraft.cli.interactive import (
             command_was_invoked_bare,
@@ -127,7 +139,7 @@ def _root(
         raise typer.Exit(CLI_SUCCESS_EXIT_CODE)
 
 
-@app.command("version")
+@app.command("version", hidden=COMMAND_TIERS["version"] != "core")
 def version_cmd(
     format: OutputFormat | None = typer.Option(
         None,

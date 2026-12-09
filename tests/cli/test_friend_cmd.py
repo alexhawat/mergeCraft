@@ -47,8 +47,8 @@ def _invoke(
     return result, captured, opened
 
 
-def test_root_help_lists_friend() -> None:
-    result = CliRunner().invoke(app, ["--help"], env=ENV)
+def test_help_all_lists_friend() -> None:
+    result = CliRunner().invoke(app, ["--help-all"], env=ENV)
     assert result.exit_code == 0
     assert "Open the local visual editor for review pipelines." in compact_cli_text(result.stdout)
 

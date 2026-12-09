@@ -63,9 +63,9 @@ def test_pr_has_a_review_or_cli_production_call_site() -> None:
     )
 
 
-def test_root_help_lists_describe() -> None:
-    """Happy: ``mergecraft --help`` advertises ``describe`` (#351)."""
-    result = _invoke("--help")
+def test_help_all_lists_describe() -> None:
+    """Happy: ``mergecraft --help-all`` advertises ``describe`` (#351)."""
+    result = _invoke("--help-all")
     help_text = _plain(result.stdout + result.stderr).casefold()
     assert result.exit_code == CLI_SUCCESS_EXIT_CODE, help_text
     assert "describe" in help_text
