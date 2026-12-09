@@ -331,15 +331,12 @@ def test_optional_value_does_not_hide_a_path_option(
 
 # --- an attached-only count option never swallows the next option -----------
 
-GREEN_AFTER_W4 = pytest.mark.xfail(reason="green after W4", strict=True)
-
 
 @pytest.mark.parametrize(
     "args",
     [
         pytest.param(
             ["-U", "-O../outside.txt"],
-            marks=GREEN_AFTER_W4,
             id="count-switch-before-order-file",
         ),
     ],
@@ -360,7 +357,6 @@ def test_attached_only_count_option_does_not_hide_an_order_file(
     [
         pytest.param(
             ["-U", "-O.git/config"],
-            marks=GREEN_AFTER_W4,
             id="count-switch-before-credential-file",
         ),
     ],
@@ -381,10 +377,10 @@ def test_attached_only_count_option_does_not_hide_a_credential_path(
     [
         pytest.param("diff", ["-U5", "HEAD"], id="diff-attached-value"),
         pytest.param("diff", ["-U", "HEAD"], id="diff-followed-by-a-revision"),
-        pytest.param("diff", ["-U"], marks=GREEN_AFTER_W4, id="diff-alone-as-the-last-token"),
+        pytest.param("diff", ["-U"], id="diff-alone-as-the-last-token"),
         pytest.param("log", ["-U", "-1"], id="log-followed-by-a-count"),
         pytest.param("log", ["-U5"], id="log-attached-value"),
-        pytest.param("show", ["-U"], marks=GREEN_AFTER_W4, id="show-alone-as-the-last-token"),
+        pytest.param("show", ["-U"], id="show-alone-as-the-last-token"),
         pytest.param("show", ["-U3", "HEAD"], id="show-attached-value"),
     ],
 )
