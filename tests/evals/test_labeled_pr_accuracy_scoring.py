@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from evals.labeled_pr_accuracy.schema import GroundTruthFinding, LabeledCase
 from evals.labeled_pr_accuracy.scoring import score_labeled_case
+
 from mergecraft.evals.scoring import ReportedFinding
 
 
