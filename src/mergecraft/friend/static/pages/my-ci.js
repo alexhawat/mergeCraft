@@ -342,11 +342,21 @@ export async function render({ api, session, reload }) {
 
   function handleRefusal(error) {
     if (error.code === "stale") {
+      // Keep the draft and its log; the Reload button applies a fresh load.
       host
         .request("load", {})
         .then((load) => {
-          applyLoad(checkReply("load", load));
-          state.message = "my-ci's stored data changed; reload to continue";
+          const fresh = checkReply("load", load);
+          const moved = [];
+          if (fresh.revision !== state.revision) {
+            moved.push("my-ci's stored settings changed");
+          }
+          if (state.base && fresh.base.commit !== state.base.commit) {
+            moved.push(
+              `the default branch moved from ${state.base.commit.slice(0, 7)} to ${fresh.base.commit.slice(0, 7)}`,
+            );
+          }
+          state.message = moved.join("; ") || "my-ci's stored data changed";
           state.needsReload = true;
           return draw();
         })

@@ -419,7 +419,7 @@ nothing.
 `mergecraft friend --my-ci URL` connects the laptop editor to one my-ci
 installation with an agent token. The address must be `https://`, or `http://`
 on `127.0.0.1`, `::1` or `localhost`; it carries no user, password, query,
-fragment or path. The token comes from `MERGERCRAFT_MY_CI_TOKEN`, or from a
+fragment or path. The token comes from `MERGECRAFT_MY_CI_TOKEN`, or from a
 prompt without echo when the variable is unset and the terminal is interactive.
 It is held in memory only and removed from the process environment after it is
 read, so a review child or `gh` cannot inherit it. It is never printed, logged,

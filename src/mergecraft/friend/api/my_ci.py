@@ -50,12 +50,17 @@ def _connection(request: Request) -> MyCiConnection:
     return connection
 
 
-def _refusal(exc: Any) -> JSONResponse:
-    body: dict[str, Any] = {"detail": exc.message, "code": exc.code}
-    if exc.revision is not None:
-        body["revision"] = exc.revision
-    status = exc.status if isinstance(exc.status, int) and exc.status >= 400 else 502
+def _error(status: int, code: str, message: str, *, revision: str | None = None) -> JSONResponse:
+    """Return the standard ``{"error": {"code", "message"}}`` envelope."""
+    body: dict[str, Any] = {"error": {"code": code, "message": message}}
+    if revision is not None:
+        body["revision"] = revision
     return JSONResponse(body, status_code=status)
+
+
+def _refusal(exc: Any) -> JSONResponse:
+    status = exc.status if isinstance(exc.status, int) and exc.status >= 400 else 502
+    return _error(status, exc.code, exc.message, revision=exc.revision)
 
 
 def _call(work: Callable[[], Any]) -> Any:
@@ -67,22 +72,23 @@ def _call(work: Callable[[], Any]) -> Any:
         return _refusal(exc)
 
 
-def _require_listed(connection: MyCiConnection, owner: str, name: str) -> None:
+def _require_listed(connection: MyCiConnection, owner: str, name: str) -> JSONResponse | None:
     """Refuse a repository my-ci does not list, before my-ci is asked about it."""
     try:
         check_owner_name(owner, name)
     except ValueError:
-        raise HTTPException(404, "unknown repository") from None
+        return _error(404, "unknown-repository", "my-ci does not list this repository")
     key = f"{owner}/{name}".lower()
     listed = [str(row.get("repo", "")).lower() for row in connection.rows()]
     if key not in listed:
-        raise HTTPException(404, "unknown repository")
+        return _error(404, "unknown-repository", "my-ci does not list this repository")
+    return None
 
 
-def _draft(body: Any) -> dict[str, Any]:
+def _draft(body: Any) -> dict[str, Any] | JSONResponse:
     keys = {"baseText", "settings", "pipeline"}
     if not isinstance(body, dict) or set(body) - keys:
-        raise HTTPException(422, "the draft must carry baseText, settings and pipeline")
+        return _error(422, "invalid", "the draft must carry baseText, settings and pipeline")
     return {key: body.get(key) for key in keys}
 
 
@@ -111,7 +117,9 @@ def repos(request: Request) -> Any:
 def load(request: Request, owner: str, name: str) -> Any:
     """Return one repository's stored review settings, pipeline and base text."""
     connection = _connection(request)
-    _require_listed(connection, owner, name)
+    refusal = _require_listed(connection, owner, name)
+    if refusal is not None:
+        return refusal
     return _call(lambda: connection.client.load(owner, name))
 
 
@@ -119,8 +127,12 @@ def load(request: Request, owner: str, name: str) -> Any:
 def effective(request: Request, owner: str, name: str, body: Any = Body(default=None)) -> Any:
     """Return the effective config of the draft, as my-ci computes it."""
     connection = _connection(request)
-    _require_listed(connection, owner, name)
+    refusal = _require_listed(connection, owner, name)
+    if refusal is not None:
+        return refusal
     draft = _draft(body)
+    if isinstance(draft, JSONResponse):
+        return draft
     return _call(lambda: connection.client.effective(owner, name, draft))
 
 
@@ -130,9 +142,11 @@ def save(request: Request, owner: str, name: str, body: Any = Body(default=None)
     from mergecraft.friend.hosted.client import MyCiError
 
     connection = _connection(request)
-    _require_listed(connection, owner, name)
+    refusal = _require_listed(connection, owner, name)
+    if refusal is not None:
+        return refusal
     if not isinstance(body, dict) or "revision" not in body:
-        raise HTTPException(422, "the save must carry a revision")
+        return _error(422, "invalid", "the save must carry a revision")
     try:
         return connection.client.save_review(
             owner,
@@ -152,7 +166,7 @@ def save(request: Request, owner: str, name: str, body: Any = Body(default=None)
 async def compute(name: str, body: Any = Body(default=None)) -> Any:
     """Run one hosted compute function in-process, never through my-ci."""
     if name not in _COMPUTE_NAMES:
-        raise HTTPException(404, "unknown compute name")
+        return _error(404, "unknown-compute", "unknown compute name")
     from mergecraft.friend.hosted import api as hosted_api
     from mergecraft.friend.hosted.models import (
         CheckRequest,

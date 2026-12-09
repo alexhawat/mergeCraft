@@ -169,7 +169,7 @@ def test_stale_is_409_with_the_current_revision(friend_repo: Path) -> None:
     response = client.put("/api/my-ci/repos/o/r/review", json=body, headers=auth())
     assert response.status_code == 409
     payload = response.json()
-    assert payload["code"] == "stale"
+    assert payload["error"]["code"] == "stale"
     assert payload["revision"] == answer("review", "stale")["body"]["revision"]
 
 
@@ -178,7 +178,7 @@ def test_read_only_and_invalid_pass_my_ci_s_code_and_sentence(friend_repo: Path)
     body = answer("review")["request"]["body"]
     response = read_only.put("/api/my-ci/repos/o/r/review", json=body, headers=auth())
     assert response.status_code == 409
-    assert response.json()["detail"] == answer("review", "read-only")["body"]["detail"]
+    assert response.json()["error"]["message"] == answer("review", "read-only")["body"]["detail"]
 
     def invalid(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/repos"):
@@ -189,8 +189,8 @@ def test_read_only_and_invalid_pass_my_ci_s_code_and_sentence(friend_repo: Path)
     invalid_app = laptop_client(state_with_my_ci(friend_repo, _connection_with(invalid)))
     response = invalid_app.put("/api/my-ci/repos/o/r/review", json=body, headers=auth())
     assert response.status_code == 422
-    assert response.json()["code"] == "invalid"
-    assert response.json()["detail"] == "not valid"
+    assert response.json()["error"]["code"] == "invalid"
+    assert response.json()["error"]["message"] == "not valid"
 
 
 def test_403_marks_the_connection_read_only_with_the_reason(friend_repo: Path) -> None:
