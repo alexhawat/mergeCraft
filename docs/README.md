@@ -31,7 +31,7 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [blast-radius](blast-radius.md) | contributor | Blast-radius lane semantics in the merge evidence packet. |
 | [ci-tiers](ci-tiers.md) | contributor | CI tier inventory — PR, merge-queue, and release gates for this repository. |
 | [cli-examples](cli-examples.md) | consumer | Runnable mergecraft review CLI example trees under examples/cli/. |
-| [cli](cli.md) | consumer | Full mergecraft CLI command reference derived from the live Typer app. |
+| [cli](cli.md) | consumer | Core mergecraft CLI commands; experimental commands listed separately. |
 | [compatibility-matrix](compatibility-matrix.md) | contributor | Harness and provider compatibility notes for maintainers. |
 | [config-failure-policy](config-failure-policy.md) | contributor | setup_failure_policy and setup_timeout runtime behaviour. |
 | [cost](cost.md) | consumer | What a review spends, which settings change it, and where provider prices are recorded. |

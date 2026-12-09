@@ -59,6 +59,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The analyzer catalog and the generated analyzer page show how every analyzer is provisioned: a
   pinned download, a pinned PyPI version, a repository install or CI SARIF. The ten analyzers
   mergeCraft cannot install and the container-only presidio are marked as not provisioned.
+- `mergecraft --help` lists the core commands only (`init`, `auth`, `provider`, `doctor`,
+  `review`, `workflow`). Every experimental command keeps its name, flags, exit codes and shell
+  completion, and `mergecraft --help-all` lists them; `docs/cli.md` groups them in their own
+  table.
+
+- The architecture page labels each stage as run by the Action, CLI-only or deferred, and a test
+  checks the labels against the Action's import graph. The audit log and support bundle are
+  documented as CLI-only and experimental, and `telemetry: opt-out` is documented as the same
+  behaviour as `off`.
 
 - Pull requests into the `dep_test` staging branch, and pushes to it, now run the same CI,
   integration, CodeQL and CI-matrix checks as `main`, so pushes to `dep_test` also publish the
