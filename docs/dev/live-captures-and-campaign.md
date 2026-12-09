@@ -106,6 +106,13 @@ scenario to `tests/support/recorded.py`, and remove their entries from
 Inputs live in `evals/campaigns/<id>/`; results in
 `evals/results/campaigns/<id>/`.
 
+The release workflow checks one campaign: the directories
+`evals/campaigns/published/` and `evals/results/campaigns/published/`
+([evals/release-criteria.md](../../evals/release-criteria.md), "Release workflow
+check"). Run the campaign a release should rest on with `<id>` = `published`.
+Until those two directories hold a passing campaign, a prerelease is published
+with a warning and any other release is refused.
+
 ```bash
 # 1. Case list against the manifest
 make -C evals campaign-cases-check CASES=evals/campaigns/<id>/cases.json \
