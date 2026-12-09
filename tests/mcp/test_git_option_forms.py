@@ -393,6 +393,96 @@ def test_attached_only_count_option_still_accepts_its_own_forms(
     _validate(verb, args, tmp_path)
 
 
+# --- an attached-only long option never swallows the next option ------------
+
+GREEN_AFTER_W4_FOLLOWUP = pytest.mark.xfail(reason="green after W4 review follow-up", strict=True)
+
+# git's rev-parse parser accepts these only as ``--name=value``; a separate token
+# stays a revision operand, so a following path option must be parsed on its own.
+_REV_PARSE_ATTACHED_ONLY = ["--since", "--until", "--glob", "--exclude", "--disambiguate", "--sq"]
+
+
+@pytest.mark.parametrize(
+    ("suffix", "match"),
+    [
+        pytest.param(["--git-path=../outside.txt"], "must be within", id="attached-path"),
+        pytest.param(["--git-path", "../outside.txt"], "must be within", id="separate-path"),
+        pytest.param(["--git-path=.git/config"], "credential material", id="credential-path"),
+    ],
+)
+@pytest.mark.parametrize(
+    "option",
+    [
+        pytest.param(option, marks=GREEN_AFTER_W4_FOLLOWUP, id=option.strip("-"))
+        for option in _REV_PARSE_ATTACHED_ONLY
+    ],
+)
+def test_rev_parse_attached_only_option_does_not_hide_a_path_option(
+    option: str, suffix: list[str], match: str, tmp_path: Path
+) -> None:
+    """``--glob <token>`` leaves the token an operand; ``--git-path`` after it is still an option."""
+    _checkout(tmp_path)
+
+    with pytest.raises(ToolRefusedError, match=match):
+        _validate("rev-parse", [option, *suffix], tmp_path)
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        pytest.param(option, marks=GREEN_AFTER_W4_FOLLOWUP, id=option.strip("-"))
+        for option in ("--format", "--min-parents", "--max-parents")
+    ],
+)
+@pytest.mark.parametrize("verb", ["log", "show", "rev-list"])
+@pytest.mark.parametrize(
+    ("suffix", "match"),
+    [
+        pytest.param(["-O../outside.txt"], "must be within", id="outside-order-file"),
+        pytest.param(["-O.git/config"], "credential material", id="credential-order-file"),
+    ],
+)
+def test_log_family_attached_only_option_does_not_hide_an_order_file(
+    verb: str, option: str, suffix: list[str], match: str, tmp_path: Path
+) -> None:
+    """The same attached-only rule keeps the order file in front of the checks."""
+    _checkout(tmp_path)
+
+    with pytest.raises(ToolRefusedError, match=match):
+        _validate(verb, [option, *suffix], tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("verb", "args"),
+    [
+        pytest.param("rev-parse", ["--since=2020-01-01"], id="since"),
+        pytest.param("rev-parse", ["--until=2030-01-01"], id="until"),
+        pytest.param("rev-parse", ["--glob=refs/heads/*"], id="glob"),
+        pytest.param("rev-parse", ["--exclude=v1"], id="exclude"),
+        pytest.param("rev-parse", ["--disambiguate=abc"], id="disambiguate"),
+        pytest.param("rev-parse", ["--sq"], marks=GREEN_AFTER_W4_FOLLOWUP, id="sq-is-a-flag"),
+        pytest.param("log", ["--format=%H"], id="log-format"),
+        pytest.param("show", ["--format=oneline"], id="show-format"),
+        pytest.param("rev-list", ["--min-parents=1"], id="min-parents"),
+        pytest.param("rev-list", ["--max-parents=2"], id="max-parents"),
+        pytest.param("describe", ["--abbrev=7"], id="describe-abbrev-attached"),
+        pytest.param(
+            "describe",
+            ["--abbrev"],
+            marks=GREEN_AFTER_W4_FOLLOWUP,
+            id="describe-abbrev-alone",
+        ),
+    ],
+)
+def test_attached_only_long_option_still_accepts_its_own_form(
+    verb: str, args: list[str], tmp_path: Path
+) -> None:
+    """The fix is arity, not a removal: the attached form (and a bare flag) still parses."""
+    _checkout(tmp_path)
+
+    _validate(verb, args, tmp_path)
+
+
 # --- leak tests through the tool -------------------------------------------
 
 _LEAK_CASES: list[tuple[str, list[str]]] = [
