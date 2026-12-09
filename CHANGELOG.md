@@ -33,6 +33,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are saved in my-ci; base-config changes are handed to the host as a pull request. A key is
   entered in my-ci and never reaches the page.
 
+- `mergecraft friend --my-ci URL`: connects the local editor to a my-ci installation with an
+  agent token, read from `MERGECRAFT_MY_CI_TOKEN` or a prompt and kept in memory only.
+  Repositories my-ci reviews are marked **runs on my-ci** and open with the pipeline my-ci will
+  run; my-ci settings and reviewers are saved through my-ci's agent API, base-config changes
+  through the existing save targets. Keys are shown as stored or missing and are set in my-ci's
+  own tab.
+
 - Evaluation campaign tooling for published review quality: campaign cases record their
   pull request, commits, permissive licence and sampling slot (validated before any run);
   the label receipt names two independent raters, pins both label sets and a written

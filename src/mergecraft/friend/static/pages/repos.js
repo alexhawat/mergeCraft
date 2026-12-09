@@ -48,6 +48,18 @@ export async function render({ api, session }) {
   head.appendChild(
     element("p", "muted", `Signed in as ${session.github.login || "your account"}.`),
   );
+  if ((session.features || []).includes("my-ci")) {
+    try {
+      const myCi = await api("/api/my-ci");
+      if (myCi.state !== "ok") {
+        section.appendChild(
+          notice(myCi.reason || "my-ci cannot be reached; the repositories are unchanged."),
+        );
+      }
+    } catch {
+      // The route is absent when the connection was never mounted.
+    }
+  }
 
   const controls = element("div", "repo-controls");
   const searchLabel = element("label", "field");
@@ -102,6 +114,16 @@ export async function render({ api, session }) {
 
   function applyAction(tr, row, actionCell) {
     actionCell.replaceChildren();
+    const parts = repoParts(row.repo);
+    if (row.myCi && parts) {
+      const link = element("a", "toolbar-item", "Edit my-ci pipeline");
+      link.setAttribute(
+        "href",
+        `#/my-ci/${encodeURIComponent(parts.owner)}/${encodeURIComponent(parts.name)}`,
+      );
+      actionCell.appendChild(link);
+      return;
+    }
     const action = actionFor(row);
     if (action === "none") {
       const reason = row.archived ? "archived" : "read only";
@@ -136,8 +158,13 @@ export async function render({ api, session }) {
       cells.pipeline.textContent = failure.message || "status unavailable";
       return;
     }
-    cells.runsOn.textContent = row.runsOn || "Not set up";
-    cells.pipeline.textContent = row.shape || "not set up";
+    if (row.myCi) {
+      cells.runsOn.textContent = "my-ci";
+      cells.pipeline.textContent = `reviewers: ${row.myCi.reviewers || "base"}`;
+    } else {
+      cells.runsOn.textContent = row.runsOn || "Not set up";
+      cells.pipeline.textContent = row.shape || "not set up";
+    }
     applyAction(tr, row, actionCell);
   }
 
@@ -163,6 +190,12 @@ export async function render({ api, session }) {
         details.push(row.defaultBranch);
       }
       repoCell.appendChild(element("div", "muted", details.join(" · ")));
+      if (row.myCi) {
+        repoCell.appendChild(element("span", "badge my-ci-badge", "runs on my-ci"));
+        if ((row.myCi.blockers || []).length) {
+          repoCell.appendChild(element("div", "muted", row.myCi.blockers[0]));
+        }
+      }
       tr.appendChild(repoCell);
       const cells = {
         runsOn: cell(tr, "…"),
