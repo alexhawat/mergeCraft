@@ -100,10 +100,11 @@ def _contract_pipeline(
         return pipeline, None
     from pydantic import ValidationError
 
-    from mergecraft.friend.hosted.models import ContractOneError, to_v1
+    from mergecraft.friend.hosted.models import ContractOneError, MyCiPipeline, to_v1
 
     try:
-        return to_v1([] if pipeline is None else pipeline), None
+        parsed = MyCiPipeline.model_validate([] if pipeline is None else pipeline)
+        return to_v1(parsed), None
     except ValidationError as exc:
         first = exc.errors()[0]
         location = ".".join(str(part) for part in first.get("loc", ()))

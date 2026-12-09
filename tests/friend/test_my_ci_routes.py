@@ -330,6 +330,18 @@ def test_a_malformed_pipeline_to_a_contract_one_my_ci_is_422(friend_repo: Path) 
     assert not [item for item in stub.requests if item["method"] == "PUT"]
 
 
+def test_a_structurally_malformed_pipeline_is_422_not_500(friend_repo: Path) -> None:
+    slot = {"label": "Primary", "model": "openai/gpt-5", "credential": "OPENAI_API_KEY"}
+    for pipeline in ([[]], [None], [5], [[slot] for _ in range(17)]):
+        stub = Stub()
+        client = _app(friend_repo, stub)
+        body = {**answer("review")["request"]["body"], "pipeline": pipeline}
+        response = client.put("/api/my-ci/repos/o/r/review", json=body, headers=auth())
+        assert response.status_code == 422, (pipeline, response.text)
+        assert response.json()["error"]["code"] == "invalid"
+        assert not [item for item in stub.requests if item["method"] == "PUT"]
+
+
 def test_no_write_is_sent_to_learn_the_scope(friend_repo: Path) -> None:
     stub = Stub()
     client = _app(friend_repo, stub)
