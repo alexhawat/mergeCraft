@@ -257,7 +257,8 @@ in the repository ruleset.
 ### Ruleset drift check (#1298)
 
 `.github/rulesets.expected.json` is the committed expectation of the repository
-rulesets (`protect-main`, `require-ci-on-main`): per ruleset its enforcement,
+rulesets (`protect-main`, `require-ci-on-main`, `protect-test`,
+`protect-dep-test`): per ruleset its enforcement,
 target, ref include/exclude, and every rule with its parameters (required
 status-check contexts, the strict up-to-date policy, pull-request review
 settings, `deletion`, `non_fast_forward`). Lists are sorted, so ordering never
@@ -373,6 +374,24 @@ For authors: the pull request as a whole must pass CI; the commits on your
 branch need not each pass on their own. If you want every commit on your branch
 to stand alone, squash or rework them locally before you push.
 
+## Integration branch
+
+Open every pull request against `test`, not `main`. `test` is the only branch
+that can merge into `main`: a pull request into `main` from any other branch
+fails the required `Merge source (test only)` check.
+
+- **What runs on your pull request.** The mergeCraft review, and no CI. Run
+  `make ci` locally before you open it; the full CI runs once, on the promotion
+  pull request.
+- **What lets it merge.** The `protect-test` ruleset: a pull request and the
+  `mergecraft review` check. No approving review is required.
+- **How it reaches `main`.** A maintainer opens a promotion pull request from
+  `test` into `main`. It runs every check, is merged with a merge commit, and
+  `test` is then brought level with `main`.
+
+[The `test` integration branch](../docs/workflows.md#the-test-integration-branch)
+lists which workflows run for it.
+
 ## Staging branch
 
 `dep_test` is a long-lived branch for dependency updates and mechanical
@@ -381,18 +400,17 @@ refactors. It is `main` plus the changes of that kind not yet promoted.
 - **What goes there.** Dependabot's version updates open against `dep_test`
   (`.github/dependabot.yml`). A refactor pull request with the `refactor` label
   is moved there too. Everything else, features and fixes included, targets
-  `main` as before.
+  `test` ([Integration branch](#integration-branch)).
 - **Who merges.** Nobody pushes to `dep_test` directly; its ruleset blocks it.
   Pull requests into it run the same CI as `main` but get no mergeCraft review
   and need no approval. The maintainer's lane automation (my-ci, which runs
   outside this repository) merges them once the required `Verify (…)` checks
   pass.
-- **How it reaches `main`.** A few times a day the automation opens a
-  promotion pull request from `dep_test` into `main`. It is an ordinary pull
-  request: it runs every check, gets the mergeCraft review, and needs the
-  required checks; no approving review is required. A maintainer merges it with
-  a merge commit, and `main` is then merged back into `dep_test` so the two stay
-  level.
+- **How it reaches `main`.** Through `test`, the only branch that can merge
+  into `main`. A promotion pull request from `dep_test` into `test` gets the
+  mergeCraft review, and its changes reach `main` with the next promotion of
+  `test`, which runs every check. Promotions are merged with a merge commit,
+  and `main` is then merged back into `dep_test` so the two stay level.
 
 Dependabot **security** updates ignore its target branch and still open against
 `main`. They are reviewed and merged there unless the lane automation moves

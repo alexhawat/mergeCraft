@@ -95,6 +95,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   documented as CLI-only and experimental, and `telemetry: opt-out` is documented as the same
   behaviour as `off`.
 
+- A `test` integration branch. Every pull request now targets `test`, where it gets the
+  mergeCraft review and no CI; the full CI runs once, on the promotion pull request from `test`
+  into `main`. A new required check, `Merge source (test only)`, fails any pull request into
+  `main` whose head is not `test`, so `test` is the only branch that can merge into `main`
+  ([workflows docs](docs/workflows.md#the-test-integration-branch),
+  [Integration branch](.github/CONTRIBUTING.md#integration-branch)).
+
 - Pull requests into the `dep_test` staging branch, and pushes to it, now run the same CI,
   integration, CodeQL and CI-matrix checks as `main`, so pushes to `dep_test` also publish the
   coverage baseline its pull requests compare against. The mergeCraft review workflow still

@@ -71,6 +71,11 @@ column says where it runs today.
   `mergecraft.yml` review jobs do not run for `dep_test`, and nothing on it is
   released or published (`ci-cd.yml` and `release.yml` do not run for it); see
   [The `dep_test` staging branch](workflows.md#the-dep_test-staging-branch).
+- **The `test` integration branch runs no tier.** Every change lands on `test`
+  first. No CI workflow lists it, so a pull request into `test`, or a push to
+  it, runs none of the jobs below; only the `mergecraft.yml` review runs. The
+  tiers run once, on the promotion pull request from `test` into `main`; see
+  [The `test` integration branch](workflows.md#the-test-integration-branch).
 - **Tier 4 requires a passing tier 3.** After Craft prepares the release
   branch, the release workflow dispatches full CI on that branch, verifies the
   run ID belongs to the prepared SHA, and waits for success before publishing.
@@ -79,9 +84,10 @@ column says where it runs today.
 ## What gates a merge
 
 `require-ci-on-main` is what lets a pull request into `main` merge. It requires
-these eleven checks on the head commit, all green, on an up-to-date branch
+these twelve checks on the head commit, all green, on an up-to-date branch
 (`strict_required_status_checks_policy`), and it has no bypass actor:
 
+- `Merge source (test only)`
 - `Verify (rules py3.14)`
 - `Verify (coverage gate py3.14)`
 - `Verify (security audit py3.11)`
@@ -97,8 +103,15 @@ these eleven checks on the head commit, all green, on an up-to-date branch
 `protect-main` requires a pull request and resolved review threads. No approving
 review is required (`required_approving_review_count: 0`,
 `require_code_owner_review: false`), and the repository's **admin role can still
-bypass** that pull-request requirement (`bypass_mode: always`). The eleven checks
-above, which have no bypass, are what actually gate a merge. Read a ruleset's
+bypass** that pull-request requirement (`bypass_mode: always`). The twelve checks
+above, which have no bypass, are what actually gate a merge.
+
+`Merge source (test only)` comes from `merge-source.yml`. It passes only when
+the pull request's head is the `test` branch of this repository, so `test` is
+the only branch that can merge into `main`: a pull request from any other
+branch, or from a fork, has to change its base to `test`. Merges into `test`
+are gated by `protect-test`, which requires a pull request and the
+`mergecraft review` check and no `Verify (…)` check. Read a ruleset's
 bypass actors with `gh api repos/<owner>/<repo>/rulesets/<id>`; the API only
 returns them to a caller with write access.
 
