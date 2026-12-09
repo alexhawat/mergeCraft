@@ -198,7 +198,6 @@ def test_the_my_ci_settings_are_read_without_the_environment(
     assert credential_reads == []
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize("path", ["/api/hosted/plan", "/api/hosted/catalog"])
 def test_the_new_routes_need_the_token_and_the_body_limit(
     hosted_client: Any, hosted_auth: dict[str, str], path: str
@@ -218,7 +217,6 @@ def test_the_new_routes_need_the_token_and_the_body_limit(
     assert hosted_client.post(path, json={}, headers=hosted_auth).status_code == 422
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_laptop_app_mounts_neither_new_route() -> None:
     from mergecraft.friend.server import create_friend_app
     from mergecraft.friend.state import FriendState

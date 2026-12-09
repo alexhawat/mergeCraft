@@ -1,0 +1,615 @@
+{
+  "body": {
+    "lenses": [
+      {
+        "id": "api-compatibility",
+        "title": "API compatibility"
+      },
+      {
+        "id": "concurrency",
+        "title": "concurrency"
+      },
+      {
+        "id": "copy-vs-code",
+        "title": "copy vs code"
+      },
+      {
+        "id": "correctness",
+        "title": "correctness & invariants"
+      },
+      {
+        "id": "cross-repo",
+        "title": "cross-repo"
+      },
+      {
+        "id": "data-integrity",
+        "title": "data integrity & atomicity"
+      },
+      {
+        "id": "dependency-build",
+        "title": "dependency/build"
+      },
+      {
+        "id": "holistic",
+        "title": "holistic"
+      },
+      {
+        "id": "impact",
+        "title": "impact"
+      },
+      {
+        "id": "integration",
+        "title": "integration & cross-cutting"
+      },
+      {
+        "id": "operational-readiness",
+        "title": "operational readiness"
+      },
+      {
+        "id": "performance",
+        "title": "performance"
+      },
+      {
+        "id": "policy",
+        "title": "policy"
+      },
+      {
+        "id": "privilege-drop-ordering",
+        "title": "privilege drop ordering"
+      },
+      {
+        "id": "requirements",
+        "title": "requirements"
+      },
+      {
+        "id": "research-validated-assumptions",
+        "title": "research-validated assumptions"
+      },
+      {
+        "id": "schema-migration",
+        "title": "migration/data"
+      },
+      {
+        "id": "security",
+        "title": "security"
+      },
+      {
+        "id": "test-integrity",
+        "title": "test integrity"
+      },
+      {
+        "id": "user-journey",
+        "title": "user-journey"
+      }
+    ],
+    "limits": {
+      "agentName": "^[a-z][a-z0-9_-]{0,31}$",
+      "timeoutS": {
+        "max": 900
+      }
+    },
+    "models": [
+      {
+        "freeTier": false,
+        "provider": "anthropic",
+        "slug": "anthropic/claude-fable"
+      },
+      {
+        "freeTier": false,
+        "provider": "anthropic",
+        "slug": "anthropic/claude-opus"
+      },
+      {
+        "freeTier": false,
+        "provider": "anthropic",
+        "slug": "anthropic/claude-sonnet"
+      },
+      {
+        "freeTier": false,
+        "provider": "anthropic",
+        "slug": "anthropic/claude-haiku"
+      },
+      {
+        "freeTier": false,
+        "provider": "openai",
+        "slug": "openai/gpt"
+      },
+      {
+        "freeTier": false,
+        "provider": "openai",
+        "slug": "openai/gpt-pro"
+      },
+      {
+        "freeTier": false,
+        "provider": "openai",
+        "slug": "openai/gpt-terra"
+      },
+      {
+        "freeTier": false,
+        "provider": "openai",
+        "slug": "openai/gpt-mini"
+      },
+      {
+        "freeTier": false,
+        "provider": "openai",
+        "slug": "openai/gpt-codex"
+      },
+      {
+        "freeTier": false,
+        "provider": "openai",
+        "slug": "openai/gpt-codex-mini"
+      },
+      {
+        "freeTier": false,
+        "provider": "openai",
+        "slug": "openai/gpt-5.4"
+      },
+      {
+        "freeTier": false,
+        "provider": "openai",
+        "slug": "openai/o3"
+      },
+      {
+        "freeTier": false,
+        "provider": "google",
+        "slug": "google/gemini-pro"
+      },
+      {
+        "freeTier": false,
+        "provider": "google",
+        "slug": "google/gemini-flash"
+      },
+      {
+        "freeTier": false,
+        "provider": "xai",
+        "slug": "xai/grok"
+      },
+      {
+        "freeTier": false,
+        "provider": "xai",
+        "slug": "xai/grok-fast"
+      },
+      {
+        "freeTier": false,
+        "provider": "xai",
+        "slug": "xai/grok-code-fast"
+      },
+      {
+        "freeTier": false,
+        "provider": "deepseek",
+        "slug": "deepseek/deepseek-pro"
+      },
+      {
+        "freeTier": false,
+        "provider": "deepseek",
+        "slug": "deepseek/deepseek-flash"
+      },
+      {
+        "freeTier": false,
+        "provider": "deepseek",
+        "slug": "deepseek/deepseek-reasoner"
+      },
+      {
+        "freeTier": false,
+        "provider": "deepseek",
+        "slug": "deepseek/deepseek-chat"
+      },
+      {
+        "freeTier": false,
+        "provider": "moonshotai",
+        "slug": "moonshotai/kimi-k2"
+      },
+      {
+        "freeTier": true,
+        "provider": "opencode",
+        "slug": "opencode/big-pickle"
+      },
+      {
+        "freeTier": false,
+        "provider": "opencode",
+        "slug": "opencode/claude-opus"
+      },
+      {
+        "freeTier": false,
+        "provider": "opencode",
+        "slug": "opencode/claude-sonnet"
+      },
+      {
+        "freeTier": false,
+        "provider": "opencode",
+        "slug": "opencode/claude-haiku"
+      },
+      {
+        "freeTier": false,
+        "provider": "opencode",
+        "slug": "opencode/gpt"
+      },
+      {
+        "freeTier": false,
+        "provider": "opencode",
+        "slug": "opencode/gpt-pro"
+      },
+      {
+        "freeTier": false,
+        "provider": "opencode",
+        "slug": "opencode/gpt-terra"
+      },
+      {
+        "freeTier": false,
+        "provider": "opencode",
+        "slug": "opencode/gpt-mini"
+      },
+      {
+        "freeTier": false,
+        "provider": "opencode",
+        "slug": "opencode/gpt-codex"
+      },
+      {
+        "freeTier": false,
+        "provider": "opencode",
+        "slug": "opencode/gpt-codex-mini"
+      },
+      {
+        "freeTier": false,
+        "provider": "opencode",
+        "slug": "opencode/gpt-5.4"
+      },
+      {
+        "freeTier": false,
+        "provider": "opencode",
+        "slug": "opencode/gemini-pro"
+      },
+      {
+        "freeTier": false,
+        "provider": "opencode",
+        "slug": "opencode/gemini-flash"
+      },
+      {
+        "freeTier": false,
+        "provider": "opencode",
+        "slug": "opencode/kimi-k2"
+      },
+      {
+        "freeTier": false,
+        "provider": "opencode",
+        "slug": "opencode/minimax-m2.5"
+      },
+      {
+        "freeTier": false,
+        "provider": "opencode",
+        "slug": "opencode/gpt-5-nano"
+      },
+      {
+        "freeTier": true,
+        "provider": "opencode",
+        "slug": "opencode/mimo-v2-pro-free"
+      },
+      {
+        "freeTier": false,
+        "provider": "opencode-go",
+        "slug": "opencode-go/glm-5.1"
+      },
+      {
+        "freeTier": false,
+        "provider": "opencode-go",
+        "slug": "opencode-go/kimi-k2"
+      },
+      {
+        "freeTier": false,
+        "provider": "opencode-go",
+        "slug": "opencode-go/deepseek-v4-pro"
+      },
+      {
+        "freeTier": false,
+        "provider": "opencode-go",
+        "slug": "opencode-go/deepseek-v4.1-flash"
+      },
+      {
+        "freeTier": false,
+        "provider": "bedrock",
+        "slug": "bedrock/byok"
+      },
+      {
+        "freeTier": false,
+        "provider": "vertex",
+        "slug": "vertex/byok"
+      },
+      {
+        "freeTier": false,
+        "provider": "tokenhub",
+        "slug": "tokenhub/hy3"
+      },
+      {
+        "freeTier": false,
+        "provider": "tokenhub",
+        "slug": "tokenhub/deepseek-v4-flash"
+      },
+      {
+        "freeTier": false,
+        "provider": "tokenhub",
+        "slug": "tokenhub/deepseek-v4-pro"
+      },
+      {
+        "freeTier": false,
+        "provider": "tokenhub",
+        "slug": "tokenhub/glm-5.2"
+      },
+      {
+        "freeTier": false,
+        "provider": "tokenhub",
+        "slug": "tokenhub/kimi-k3"
+      },
+      {
+        "freeTier": false,
+        "provider": "paperinstruments",
+        "slug": "paperinstruments/ultramarine-1-flash"
+      },
+      {
+        "freeTier": false,
+        "provider": "minimax",
+        "slug": "minimax/MiniMax-M3"
+      },
+      {
+        "freeTier": false,
+        "provider": "openrouter",
+        "slug": "openrouter/claude-opus"
+      },
+      {
+        "freeTier": false,
+        "provider": "openrouter",
+        "slug": "openrouter/claude-sonnet"
+      },
+      {
+        "freeTier": false,
+        "provider": "openrouter",
+        "slug": "openrouter/claude-haiku"
+      },
+      {
+        "freeTier": false,
+        "provider": "openrouter",
+        "slug": "openrouter/gpt"
+      },
+      {
+        "freeTier": false,
+        "provider": "openrouter",
+        "slug": "openrouter/gpt-pro"
+      },
+      {
+        "freeTier": false,
+        "provider": "openrouter",
+        "slug": "openrouter/gpt-terra"
+      },
+      {
+        "freeTier": false,
+        "provider": "openrouter",
+        "slug": "openrouter/gpt-mini"
+      },
+      {
+        "freeTier": false,
+        "provider": "openrouter",
+        "slug": "openrouter/gpt-codex"
+      },
+      {
+        "freeTier": false,
+        "provider": "openrouter",
+        "slug": "openrouter/gpt-codex-mini"
+      },
+      {
+        "freeTier": false,
+        "provider": "openrouter",
+        "slug": "openrouter/gpt-5.4"
+      },
+      {
+        "freeTier": false,
+        "provider": "openrouter",
+        "slug": "openrouter/o4-mini"
+      },
+      {
+        "freeTier": false,
+        "provider": "openrouter",
+        "slug": "openrouter/gemini-pro"
+      },
+      {
+        "freeTier": false,
+        "provider": "openrouter",
+        "slug": "openrouter/gemini-flash"
+      },
+      {
+        "freeTier": false,
+        "provider": "openrouter",
+        "slug": "openrouter/grok"
+      },
+      {
+        "freeTier": false,
+        "provider": "openrouter",
+        "slug": "openrouter/deepseek-pro"
+      },
+      {
+        "freeTier": false,
+        "provider": "openrouter",
+        "slug": "openrouter/deepseek-flash"
+      },
+      {
+        "freeTier": false,
+        "provider": "openrouter",
+        "slug": "openrouter/deepseek-chat"
+      },
+      {
+        "freeTier": false,
+        "provider": "openrouter",
+        "slug": "openrouter/kimi-k2"
+      },
+      {
+        "freeTier": false,
+        "provider": "openrouter",
+        "slug": "openrouter/minimax-m2.5"
+      }
+    ],
+    "notes": [],
+    "providers": [],
+    "roles": [
+      "orchestrator",
+      "reviewer",
+      "verifier",
+      "recall",
+      "judge",
+      "classifier"
+    ],
+    "templates": [
+      {
+        "id": "single-reviewer",
+        "notes": [
+          "the verifier stays as the base config has it"
+        ],
+        "pipeline": [
+          {
+            "after": null,
+            "chain": [
+              {
+                "credential": "",
+                "label": "Primary",
+                "model": "anthropic/claude-sonnet"
+              }
+            ],
+            "label": "Primary",
+            "lens": null,
+            "name": "reviewer",
+            "required": true,
+            "timeoutSeconds": null
+          }
+        ],
+        "shape": [
+          "reviewer",
+          "verifier"
+        ],
+        "summary": "One reviewer reads the diff; a verifier checks the findings before they publish.",
+        "title": "Single reviewer"
+      },
+      {
+        "id": "primary-backup",
+        "notes": [
+          "the verifier stays as the base config has it"
+        ],
+        "pipeline": [
+          {
+            "after": null,
+            "chain": [
+              {
+                "credential": "",
+                "label": "Primary",
+                "model": "anthropic/claude-sonnet"
+              },
+              {
+                "credential": "",
+                "label": "Backup 1",
+                "model": "anthropic/claude-haiku"
+              }
+            ],
+            "label": "Primary",
+            "lens": null,
+            "name": "reviewer",
+            "required": true,
+            "timeoutSeconds": null
+          }
+        ],
+        "shape": [
+          "reviewer",
+          "verifier"
+        ],
+        "summary": "One reviewer with a second model in its chain, so a provider failure does not stop the review.",
+        "title": "Primary and backup model"
+      },
+      {
+        "id": "two-reviewers",
+        "notes": [
+          "the verifier stays as the base config has it"
+        ],
+        "pipeline": [
+          {
+            "after": null,
+            "chain": [
+              {
+                "credential": "",
+                "label": "Primary",
+                "model": "anthropic/claude-sonnet"
+              }
+            ],
+            "label": "Primary",
+            "lens": null,
+            "name": "reviewer",
+            "required": true,
+            "timeoutSeconds": null
+          },
+          {
+            "after": null,
+            "chain": [
+              {
+                "credential": "",
+                "label": "Primary",
+                "model": "anthropic/claude-sonnet"
+              }
+            ],
+            "label": "Primary",
+            "lens": null,
+            "name": "reviewer2",
+            "required": true,
+            "timeoutSeconds": null
+          }
+        ],
+        "shape": [
+          "reviewer",
+          "reviewer",
+          "verifier"
+        ],
+        "summary": "Two reviewers read the same diff at once; their findings merge with the strictest severity.",
+        "title": "Two reviewers in parallel"
+      },
+      {
+        "id": "reviewer-security-lens",
+        "notes": [
+          "the verifier stays as the base config has it"
+        ],
+        "pipeline": [
+          {
+            "after": null,
+            "chain": [
+              {
+                "credential": "",
+                "label": "Primary",
+                "model": "anthropic/claude-sonnet"
+              }
+            ],
+            "label": "Primary",
+            "lens": null,
+            "name": "reviewer",
+            "required": true,
+            "timeoutSeconds": null
+          },
+          {
+            "after": "reviewer",
+            "chain": [
+              {
+                "credential": "",
+                "label": "Primary",
+                "model": "anthropic/claude-sonnet"
+              }
+            ],
+            "label": "Primary",
+            "lens": "security",
+            "name": "security",
+            "required": true,
+            "timeoutSeconds": null
+          }
+        ],
+        "shape": [
+          "reviewer",
+          "lens",
+          "verifier"
+        ],
+        "summary": "A reviewer reads the diff, then a security lens looks at it for auth, secrets and privilege bugs.",
+        "title": "Reviewer and security lens"
+      }
+    ]
+  },
+  "status": 200
+}

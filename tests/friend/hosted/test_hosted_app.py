@@ -8,8 +8,6 @@ from __future__ import annotations
 import json
 from typing import Any
 
-import pytest
-
 from mergecraft.friend.guard import MAX_BODY_BYTES
 from tests.friend.hosted.conftest import FRAME_ANCESTOR
 from tests.support.app_routes import route_table
@@ -78,7 +76,6 @@ def test_the_contract_version_is_two(hosted_client: Any, hosted_auth: dict[str, 
     assert body["contract"] == 2
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_meta_features_include_plan_and_catalog(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:

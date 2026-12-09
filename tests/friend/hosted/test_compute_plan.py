@@ -6,11 +6,12 @@ Marked RED for the wave that adds the plan route.
 from __future__ import annotations
 
 import copy
-from typing import Any
-
-import pytest
+from typing import TYPE_CHECKING, Any
 
 from tests.friend.hosted.contract_cases import EFFECTIVE_V2, PULL
+
+if TYPE_CHECKING:
+    import pytest
 
 ROW_KEYS = ["agent", "credential", "firstModel", "lens", "origin", "required", "runs"]
 
@@ -42,7 +43,6 @@ def _rows(body: dict[str, Any]) -> list[dict[str, Any]]:
     return [row for level in body["levels"] for row in level]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_levels_and_order_for_a_sequence_and_a_parallel_pair(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -55,7 +55,6 @@ def test_levels_and_order_for_a_sequence_and_a_parallel_pair(
     ]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_every_row_has_the_spec_keys_and_the_verifier_is_separate(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -69,7 +68,6 @@ def test_every_row_has_the_spec_keys_and_the_verifier_is_separate(
     assert all(row["agent"] != "verifier" for row in _rows(body))
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_first_model_is_the_first_chain_entry(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -83,7 +81,6 @@ def test_first_model_is_the_first_chain_entry(
     }
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_credential_is_the_views_state(hosted_client: Any, hosted_auth: dict[str, str]) -> None:
     body = _plan(hosted_client, hosted_auth).json()
     states = {row["agent"]: row["credential"] for row in (*_rows(body), body["verifier"])}
@@ -95,7 +92,6 @@ def test_credential_is_the_views_state(hosted_client: Any, hosted_auth: dict[str
     }
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_lens_with_triggers_is_decided_at_run_time(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -107,7 +103,6 @@ def test_a_lens_with_triggers_is_decided_at_run_time(
     assert body["verifier"]["runs"] == "yes"
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_plain_lens_without_triggers_runs(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -117,7 +112,6 @@ def test_a_plain_lens_without_triggers_runs(
     assert {row["agent"]: row["runs"] for row in _rows(body)}["security"] == "yes"
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_lens_is_named_and_required_is_carried(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -130,7 +124,6 @@ def test_the_lens_is_named_and_required_is_carried(
     assert rows["reviewer"]["origin"] == "my-ci"
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_pull_fields_are_accepted_and_bounded(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -147,7 +140,6 @@ def test_the_pull_fields_are_accepted_and_bounded(
     assert all("skip" not in row for row in _rows(body))
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_pull_with_an_unknown_key_is_422(hosted_client: Any, hosted_auth: dict[str, str]) -> None:
     response = _plan(hosted_client, hosted_auth, pull={**PULL, "bogus": "hunter2-value"})
     assert response.status_code == 422
@@ -155,7 +147,6 @@ def test_a_pull_with_an_unknown_key_is_422(hosted_client: Any, hosted_auth: dict
     assert "hunter2-value" not in response.text
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_an_effective_whose_origins_disagree_with_its_agents_is_400(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -165,7 +156,6 @@ def test_an_effective_whose_origins_disagree_with_its_agents_is_400(
     assert response.json()["error"]["code"] == "bad-effective"
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_plan_decides_no_skip_and_never_probes_a_credential(
     hosted_client: Any, hosted_auth: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

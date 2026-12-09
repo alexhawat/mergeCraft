@@ -6,12 +6,14 @@ Marked RED for the wave that adds the catalog route and the templates answer.
 from __future__ import annotations
 
 import copy
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import pytest
 import yaml
 
 from tests.friend.hosted.contract_cases import CONFIG_TEXT
+
+if TYPE_CHECKING:
+    import pytest
 
 TEMPLATE_IDS = {
     "single-reviewer",
@@ -30,7 +32,6 @@ def _templates(body: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {template["id"]: template for template in body["templates"]}
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_laptop_keys_equal_the_catalog_of_the_same_document(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -43,7 +44,6 @@ def test_the_laptop_keys_equal_the_catalog_of_the_same_document(
     assert {key: body[key] for key in laptop} == laptop
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_null_text_is_the_empty_document(hosted_client: Any, hosted_auth: dict[str, str]) -> None:
     from mergecraft.friend.api.catalog import catalog
 
@@ -58,7 +58,6 @@ def test_a_null_text_is_the_empty_document(hosted_client: Any, hosted_auth: dict
     assert set(_templates(body)) == TEMPLATE_IDS
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_text_that_does_not_parse_is_the_empty_document(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -69,7 +68,6 @@ def test_a_text_that_does_not_parse_is_the_empty_document(
     assert set(_templates(body)) == TEMPLATE_IDS
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_models_list_every_non_hidden_alias_once_with_its_free_tier_flag(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -86,7 +84,6 @@ def test_models_list_every_non_hidden_alias_once_with_its_free_tier_flag(
     assert all(isinstance(row["freeTier"], bool) for row in rows)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_model_list_is_read_from_the_catalog_and_not_copied(
     hosted_client: Any, hosted_auth: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -122,7 +119,6 @@ def test_the_model_list_is_read_from_the_catalog_and_not_copied(
     ]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_every_template_is_a_valid_shape_two_pipeline_once_names_are_filled(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -160,7 +156,6 @@ def test_every_template_is_a_valid_shape_two_pipeline_once_names_are_filled(
     assert pipelines == [True] * len(body["templates"])
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_two_reviewers_in_parallel_has_no_after(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -171,7 +166,6 @@ def test_two_reviewers_in_parallel_has_no_after(
     assert all(reviewer["lens"] is None for reviewer in pipeline)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_lens_template_runs_its_lens_after_the_first_reviewer(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -184,7 +178,6 @@ def test_the_lens_template_runs_its_lens_after_the_first_reviewer(
     assert lens["after"] == first["name"]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_verifier_is_left_out_with_its_note(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -198,7 +191,6 @@ def test_the_verifier_is_left_out_with_its_note(
     assert isinstance(body["notes"], list)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_template_with_one_known_model_keeps_its_note(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -210,7 +202,6 @@ def test_a_template_with_one_known_model_keeps_its_note(
     assert any("secondary" in note for note in template["notes"])
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_an_unknown_body_key_is_bad_request(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:

@@ -6,7 +6,9 @@
       "edit",
       "view",
       "route",
-      "stages"
+      "stages",
+      "plan",
+      "catalog"
     ],
     "version": "<version>"
   },

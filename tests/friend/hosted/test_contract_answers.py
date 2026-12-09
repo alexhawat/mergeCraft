@@ -36,7 +36,6 @@ def test_recorded_answers_are_byte_identical(hosted_client: Any) -> None:
     assert differing == []
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize("case", CONTRACT_2_CASES, ids=lambda case: case.name)
 def test_contract_two_answers_are_byte_identical(hosted_client: Any, case: Any) -> None:
     files = record(hosted_client, (case,))
@@ -58,7 +57,6 @@ def test_every_case_has_a_request_and_an_answer_file(case: Any) -> None:
     assert missing == []
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize("case", CONTRACT_2_CASES, ids=lambda case: case.name)
 def test_every_contract_two_case_has_a_request_and_an_answer_file(case: Any) -> None:
     missing = [
