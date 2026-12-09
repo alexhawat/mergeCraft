@@ -49,6 +49,9 @@ function fakeApi(answers = {}) {
   const calls = [];
   async function api(path, options = {}) {
     calls.push({ path, method: options.method || "GET", body: options.body });
+    if (path.endsWith("/my-ci/compute/check")) {
+      return { document: { agents: { verifier: { role: "verifier" } } }, issues: [] };
+    }
     if (path.endsWith("/pipeline/check")) {
       return { document: { agents: { verifier: { role: "verifier" } } }, issues: [] };
     }
@@ -169,7 +172,9 @@ test("save-base hands the checked document to the store and replies cancelled", 
     }),
     (error) => error.code === "cancelled",
   );
-  assert.equal(calls[0].path, "/api/workspaces/local/pipeline/check");
+  assert.equal(calls[0].path, "/api/my-ci/compute/check");
+  assert.equal(calls[0].method, "POST");
+  assert.equal(calls[0].body.configText, "agents:\n  verifier: {role: verifier}\n");
   assert.deepEqual(stored, [{ agents: { verifier: { role: "verifier" } } }]);
   assert.deepEqual(went, ["#/save/local"]);
 });
