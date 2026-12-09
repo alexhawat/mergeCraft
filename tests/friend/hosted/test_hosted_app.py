@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import pytest
+
 from mergecraft.friend.guard import MAX_BODY_BYTES
 from tests.friend.hosted.conftest import FRAME_ANCESTOR
 from tests.support.app_routes import route_table
@@ -61,9 +63,29 @@ def test_meta_answers_contract_version_and_features(
     response = hosted_client.get("/api/hosted/meta", headers=hosted_auth)
     assert response.status_code == 200
     body = response.json()
-    assert body["contract"] == CONTRACT_VERSION == 1
+    assert body["contract"] == CONTRACT_VERSION
     assert body["version"] == mergecraft.__version__
-    assert body["features"] == ["check", "edit", "view", "route", "stages"]
+    assert {"check", "edit", "view", "route", "stages"} <= set(body["features"])
+    assert len(body["features"]) == len(set(body["features"]))
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_the_contract_version_is_two(hosted_client: Any, hosted_auth: dict[str, str]) -> None:
+    """The editor speaks contract 2 and nothing answers under contract 1."""
+    from mergecraft.friend.hosted import CONTRACT_VERSION
+
+    body = hosted_client.get("/api/hosted/meta", headers=hosted_auth).json()
+    assert CONTRACT_VERSION == 2
+    assert body["contract"] == 2
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_meta_features_include_plan_and_catalog(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    response = hosted_client.get("/api/hosted/meta", headers=hosted_auth)
+    features = response.json()["features"]
+    assert features == ["check", "edit", "view", "route", "stages", "plan", "catalog"]
 
 
 def test_api_without_token_is_401(hosted_client: Any) -> None:
@@ -239,8 +261,12 @@ def test_my_ci_copy_is_my_ci_s_own_and_speaks_the_same_contract() -> None:
 
     expected = {
         "effective.json",
+        "effective-v2.json",
         "index.json",
         "key-audit.json",
+        "load-v2.json",
+        "pipeline-v2.json",
+        "preview.json",
         "repo.json",
         "repos.json",
         "review.json",

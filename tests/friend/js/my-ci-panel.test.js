@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { installDom, allElements, textOf } from "./dom-stub.js";
-import { createFakeHost, flush, prepareHostedPage } from "./fake-host.js";
+import { chainAt, createFakeHost, flush, PAGE_CONTRACT, prepareHostedPage } from "./fake-host.js";
 
 const ORIGIN = "http://localhost:8787";
 const COMMIT = "abcdef1234567890abcdef1234567890abcdef12";
@@ -26,6 +26,20 @@ const SKIP_SENTENCE =
 const READ_ONLY = "my-ci does not run this repository; nothing can be saved from here";
 
 const SLOT = { label: "Primary", model: "openai/gpt-5", credential: "OPENAI_API_KEY" };
+
+const CATALOG = {
+  roles: ["reviewer", "verifier"],
+  lenses: [{ id: "security", title: "Security" }, { id: "tests", title: "Tests" }],
+  providers: [],
+  limits: { agentName: "^[a-z][a-z0-9_-]{0,31}$", timeoutS: { max: 900 } },
+  models: [
+    { slug: "openai/gpt-5", provider: "openai", freeTier: false },
+    { slug: "anthropic/claude-sonnet", provider: "anthropic", freeTier: false },
+    { slug: "security/reviewer", provider: "security", freeTier: false },
+  ],
+  templates: [],
+  notes: [],
+};
 
 const SETTINGS = {
   review: true,
@@ -189,7 +203,7 @@ const STAGE_SCHEMAS = {
 function answersFor({ pipeline = [[SLOT]], readOnly = false, state, view = VIEW } = {}) {
   const status = state || { refuseParse: null };
   return {
-    ready: { contract: 1, theme: "light", repo: "o/r", readOnly },
+    ready: { contract: PAGE_CONTRACT, theme: "light", repo: "o/r", readOnly },
     load: {
       settings: SETTINGS,
       pipeline,
@@ -223,6 +237,9 @@ function answersFor({ pipeline = [[SLOT]], readOnly = false, state, view = VIEW 
       }
       if (name === "stage-render") {
         return { text: "" };
+      }
+      if (name === "catalog") {
+        return CATALOG;
       }
       return {};
     },
@@ -475,7 +492,7 @@ test("a slot is logged only when label, model and credential are all filled", as
     await flush();
     const effective = running.page.sent("effective").at(-1);
     assert.equal(effective.payload.pipeline.length, 2);
-    assert.deepEqual(effective.payload.pipeline[1], [
+    assert.deepEqual(chainAt(effective.payload.pipeline, 1), [
       { label: "Security", model: "security/reviewer", credential: "SECURITY_API_KEY" },
     ]);
   } finally {

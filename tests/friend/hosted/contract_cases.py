@@ -310,9 +310,165 @@ CASES: tuple[Case, ...] = (
 )
 
 
+# ── contract 2 cases ─────────────────────────────────────────────────────────
+#
+# The shapes below come from the design spec §9: a reviewer carries ``name``,
+# ``label``, ``after``, ``lens``, ``required``, ``timeoutSeconds`` and ``chain``;
+# ``preview`` answers ``skip``/``pulls``/``pull``; ``compute plan`` answers
+# ``levels``/``verifier``; ``compute catalog`` answers the laptop catalog plus
+# ``models`` and ``templates``.
+
+#: A reviewer with a lens that runs after the first one, in the v2 shape.
+V2_PIPELINE: list[dict[str, Any]] = [
+    {
+        "name": "reviewer",
+        "label": "Primary",
+        "after": None,
+        "lens": None,
+        "required": True,
+        "timeoutSeconds": None,
+        "chain": [SLOT_OPENAI],
+    },
+    {
+        "name": "security",
+        "label": "Security",
+        "after": "reviewer",
+        "lens": "security",
+        "required": False,
+        "timeoutSeconds": 300,
+        "chain": [SLOT_ANTHROPIC],
+    },
+    {
+        "name": "reviewer-2",
+        "label": "Second opinion",
+        "after": None,
+        "lens": None,
+        "required": True,
+        "timeoutSeconds": None,
+        "chain": [SLOT_TEAM_B],
+    },
+]
+
+#: The effective config of ``V2_PIPELINE``, as my-ci would hand it to a run.
+V2_CONFIG: dict[str, Any] = {
+    "agents": {
+        "reviewer": {
+            "role": "reviewer",
+            "modelChain": ["openai/gpt-5"],
+            "credentialEnv": ["OPENAI_API_KEY"],
+            "required": True,
+        },
+        "security": {
+            "role": "reviewer",
+            "lens": "security",
+            "after": "reviewer",
+            "modelChain": ["anthropic/claude-sonnet"],
+            "credentialEnv": ["ANTHROPIC_API_KEY"],
+            "required": False,
+            "timeoutS": 300,
+            "triggers": {"paths": ["src/**"]},
+        },
+        "reviewer-2": {
+            "role": "reviewer",
+            "modelChain": ["anthropic/claude-haiku"],
+            "credentialEnv": ["TEAM_B_API_KEY"],
+            "required": True,
+        },
+        "verifier": {"role": "verifier", "modelChain": ["anthropic/claude-sonnet"]},
+    },
+    "push": "disabled",
+}
+
+EFFECTIVE_V2: dict[str, Any] = {
+    "config": V2_CONFIG,
+    "origins": {
+        "agents": {
+            "reviewer": "my-ci",
+            "security": "my-ci",
+            "reviewer-2": "my-ci",
+            "verifier": "base",
+        },
+        "keys": {"push": "fixed"},
+    },
+    "fixed": [{"key": "push", "value": "disabled", "reason": "my-ci reviews never push"}],
+    "blockers": [],
+    "secretNames": ["OPENAI_API_KEY"],
+    "base": BASE_REVISION,
+}
+
+#: What my-ci stores about the pull request a preview is asked about.
+PULL = {"author": "octocat", "labels": ["review"], "paths": [], "bot": False}
+
+CONTRACT_2_CASES: tuple[Case, ...] = (
+    Case(
+        "view-shape-two",
+        "POST",
+        "/api/hosted/view",
+        {
+            "effective": EFFECTIVE_TWO_REVIEWERS,
+            "settings": SETTINGS,
+            "pipeline": [
+                {
+                    "name": "reviewer",
+                    "label": "Primary",
+                    "after": None,
+                    "lens": None,
+                    "required": True,
+                    "timeoutSeconds": None,
+                    "chain": [SLOT_OPENAI],
+                },
+                {
+                    "name": "reviewer-2",
+                    "label": "Backup",
+                    "after": "reviewer",
+                    "lens": None,
+                    "required": True,
+                    "timeoutSeconds": None,
+                    "chain": [SLOT_ANTHROPIC, SLOT_TEAM_B],
+                },
+            ],
+            "baseIssues": [],
+        },
+    ),
+    Case(
+        "route-pipeline-set",
+        "POST",
+        "/api/hosted/route",
+        {
+            "operations": [
+                {"kind": "pipeline.set", "index": 0, "key": "required", "value": False},
+                {
+                    "kind": "pipeline.set",
+                    "reviewer": "ghost",
+                    "index": 0,
+                    "key": "label",
+                    "value": "Ghost",
+                },
+            ],
+            "origins": MIXED_ORIGINS,
+        },
+    ),
+    Case(
+        "plan-two-levels",
+        "POST",
+        "/api/hosted/plan",
+        {"effective": EFFECTIVE_V2, "pull": PULL},
+    ),
+    Case("catalog-init", "POST", "/api/hosted/catalog", {"configText": CONFIG_TEXT}),
+    Case("catalog-null", "POST", "/api/hosted/catalog", {"configText": None}),
+)
+
+
 def document_bytes(payload: Any) -> bytes:
     """Return the canonical recorded bytes of one JSON document."""
     return (json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n").encode()
+
+
+def contract_bytes() -> bytes:
+    """Return the recorded bytes of ``contract.json``."""
+    from mergecraft.friend.hosted import CONTRACT_VERSION
+
+    return document_bytes({"contract": CONTRACT_VERSION})
 
 
 def request_payload(case: Case) -> dict[str, Any]:
@@ -331,10 +487,14 @@ def _normalised_body(case: Case, body: Any) -> Any:
     return body
 
 
-def record(client: Any) -> dict[str, bytes]:
-    """Return every recorded request and answer file for *client*."""
-    files: dict[str, bytes] = {}
-    for case in CASES:
+def record(client: Any, cases: tuple[Case, ...] | None = None) -> dict[str, bytes]:
+    """Return every recorded request and answer file for *client*.
+
+    *cases* defaults to the contract 1 cases; the contract 2 cases are recorded
+    by the same generator once the routes that answer them exist.
+    """
+    files: dict[str, bytes] = {"contract.json": contract_bytes()}
+    for case in CASES if cases is None else cases:
         headers = {} if case.unauthorized else {"Authorization": f"Bearer {TOKEN}"}
         if case.method == "GET":
             response = client.get(case.path, headers=headers)
@@ -379,6 +539,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     client = build_client()
     files = record(client)
+    files.update(record(client, CONTRACT_2_CASES))
     client.close()
     if args.write:
         write(files)

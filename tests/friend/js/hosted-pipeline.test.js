@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { installDom, allElements, textOf } from "./dom-stub.js";
-import { createFakeHost, flush, prepareHostedPage } from "./fake-host.js";
+import { createFakeHost, flush, PAGE_CONTRACT, prepareHostedPage, slotAt } from "./fake-host.js";
 
 const ORIGIN = "http://localhost:8787";
 const COMMIT = "abcdef1234567890abcdef1234567890abcdef12";
@@ -21,6 +21,19 @@ const BASE_TEXT = [
 ].join("\n");
 
 const SLOT = { label: "Primary", model: "openai/gpt-5", credential: "OPENAI_API_KEY" };
+
+const CATALOG = {
+  roles: ["reviewer", "verifier"],
+  lenses: [{ id: "security", title: "Security" }],
+  providers: [],
+  limits: { agentName: "^[a-z][a-z0-9_-]{0,31}$", timeoutS: { max: 900 } },
+  models: [
+    { slug: "openai/gpt-5", provider: "openai", freeTier: false },
+    { slug: "anthropic/claude-sonnet", provider: "anthropic", freeTier: false },
+  ],
+  templates: [],
+  notes: [],
+};
 
 const SETTINGS = {
   review: true,
@@ -124,7 +137,7 @@ const VIEW = {
 
 function baseAnswers(overrides = {}) {
   return {
-    ready: { contract: 1, theme: "light", repo: "o/r", readOnly: false },
+    ready: { contract: PAGE_CONTRACT, theme: "light", repo: "o/r", readOnly: false },
     load: {
       settings: SETTINGS,
       pipeline: [[SLOT]],
@@ -155,6 +168,9 @@ function baseAnswers(overrides = {}) {
       }
       if (name === "stage-render") {
         return { text: "" };
+      }
+      if (name === "catalog") {
+        return CATALOG;
       }
       return {};
     },
@@ -189,8 +205,11 @@ async function start({ answers = baseAnswers(), hash = "#/pipeline" } = {}) {
 function protocolNames(page) {
   return page
     .messages()
-    .filter((message) => message.type !== "dirty" && message.type !== "open")
-    .map((message) => (message.type === "compute" ? message.payload.name : message.type));
+    .filter((message) => !["dirty", "open"].includes(message.type))
+    .map((message) => (message.type === "compute" ? message.payload.name : message.type))
+    // The catalog is asked only once the page has one to ask for: before it is
+    // part of the contract the same session has one message fewer.
+    .filter((name) => name !== "catalog");
 }
 
 function control(root, labelText) {
@@ -249,7 +268,7 @@ test("the header shows the base branch and the short commit", async () => {
   }
 });
 
-test("the toolbar has four entries and no dry-run, template or repository entry", async () => {
+test("the toolbar has four entries and no dry-run or repository entry", async () => {
   const running = await start();
   try {
     const labels = allElements(running.dom.app)
@@ -258,7 +277,7 @@ test("the toolbar has four entries and no dry-run, template or repository entry"
       .filter((text) => ["+ Reviewer", "Undo", "Redo", "Review and save"].includes(text));
     assert.deepEqual(labels, ["+ Reviewer", "Undo", "Redo", "Review and save"]);
     const text = textOf(running.dom.app);
-    for (const hidden of ["Dry-run", "Apply template", "Repositories", "Library"]) {
+    for (const hidden of ["Dry-run", "Repositories", "Library"]) {
       assert.ok(!text.includes(hidden), hidden);
     }
   } finally {
@@ -272,16 +291,18 @@ test("changing a slot's model changes the draft and sends effective then view, n
     running.dom.app.querySelector('[data-node="reviewer"]').fire("click");
     await flush();
     const input = allElements(running.dom.app).find(
-      (element) => element.tagName === "INPUT" && element.value === "openai/gpt-5",
+      (element) =>
+        (element.tagName === "INPUT" || element.tagName === "SELECT") &&
+        element.value === "openai/gpt-5",
     );
-    assert.ok(input, "the my-ci reviewer form holds the model as a text input");
+    assert.ok(input, "the my-ci reviewer form holds the model as a control");
     input.value = "anthropic/claude-sonnet";
     input.fire("change");
     await flush();
 
     assert.deepEqual(protocolNames(running.page).slice(5), ["effective", "view"]);
     const effective = running.page.sent("effective").at(-1);
-    assert.equal(effective.payload.pipeline[0][0].model, "anthropic/claude-sonnet");
+    assert.equal(slotAt(effective.payload.pipeline, 0, 0).model, "anthropic/claude-sonnet");
     assert.equal(
       running.page.messages().filter((message) => message.type === "compute" && message.payload.name === "edit").length,
       0,

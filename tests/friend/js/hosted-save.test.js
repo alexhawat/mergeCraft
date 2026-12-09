@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { installDom, allElements, textOf } from "./dom-stub.js";
-import { createFakeHost, flush, prepareHostedPage } from "./fake-host.js";
+import { createFakeHost, flush, PAGE_CONTRACT, prepareHostedPage, slotAt } from "./fake-host.js";
 
 const ORIGIN = "http://localhost:8787";
 const COMMIT = "abcdef1234567890abcdef1234567890abcdef12";
@@ -27,6 +27,19 @@ const LEAK_MARKER = "sk-test-DO-NOT-LEAK-7f3a";
 
 const SLOT = { label: "Primary", model: "openai/gpt-5", credential: "OPENAI_API_KEY" };
 const MISSING_SLOT = { label: "Primary", model: "openai/gpt-5", credential: "TEAM_B_API_KEY" };
+
+const CATALOG = {
+  roles: ["reviewer", "verifier"],
+  lenses: [{ id: "tests", title: "Tests" }],
+  providers: [],
+  limits: { agentName: "^[a-z][a-z0-9_-]{0,31}$", timeoutS: { max: 900 } },
+  models: [
+    { slug: "openai/gpt-5", provider: "openai", freeTier: false },
+    { slug: "anthropic/claude-sonnet", provider: "anthropic", freeTier: false },
+  ],
+  templates: [],
+  notes: [],
+};
 
 const SETTINGS = {
   review: true,
@@ -118,12 +131,15 @@ function answersFor({ pipeline = [[SLOT]], readOnly = false, state, load } = {})
       secretNames: ["OPENAI_API_KEY"],
     }));
   return {
-    ready: { contract: 1, theme: "light", repo: "o/r", readOnly },
+    ready: { contract: PAGE_CONTRACT, theme: "light", repo: "o/r", readOnly },
     load: loadAnswer,
     effective: EFFECTIVE,
     compute(name, body) {
       if (name === "check") {
         return { issues: status.checkIssues || [], document: {} };
+      }
+      if (name === "catalog") {
+        return CATALOG;
       }
       if (name === "view") {
         return VIEW;
@@ -269,7 +285,9 @@ test("a my-ci-only draft draws no base pull-request group", async () => {
     running.dom.app.querySelector('[data-node="reviewer"]').fire("click");
     await flush();
     const model = allElements(running.dom.app).find(
-      (element) => element.tagName === "INPUT" && element.value === "openai/gpt-5",
+      (element) =>
+        (element.tagName === "INPUT" || element.tagName === "SELECT") &&
+        element.value === "openai/gpt-5",
     );
     model.value = "anthropic/claude-sonnet";
     model.fire("change");
@@ -310,7 +328,7 @@ test("save-my-ci carries revision, settings, pipeline and summary", async () => 
     assert.deepEqual(Object.keys(sent.payload).sort(), ["pipeline", "revision", "settings", "summary"]);
     assert.equal(sent.payload.revision, "rev-1");
     assert.deepEqual(sent.payload.settings, SETTINGS);
-    assert.equal(sent.payload.pipeline[0][0].model, "anthropic/claude-sonnet");
+    assert.equal(slotAt(sent.payload.pipeline, 0, 0).model, "anthropic/claude-sonnet");
     assert.ok(Array.isArray(sent.payload.summary));
     assert.ok(sent.payload.summary.join(" ").toLowerCase().includes("reviewer"));
     assert.ok(sent.payload.summary.every((line) => line.length <= 200));
@@ -432,13 +450,17 @@ test("a my-ci edit that is changed back draws no my-ci group", async () => {
     running.dom.app.querySelector('[data-node="reviewer"]').fire("click");
     await flush();
     const model = allElements(running.dom.app).find(
-      (element) => element.tagName === "INPUT" && element.value === "openai/gpt-5",
+      (element) =>
+        (element.tagName === "INPUT" || element.tagName === "SELECT") &&
+        element.value === "openai/gpt-5",
     );
     model.value = "anthropic/claude-sonnet";
     model.fire("change");
     await flush();
     const modelBack = allElements(running.dom.app).find(
-      (element) => element.tagName === "INPUT" && element.value === "anthropic/claude-sonnet",
+      (element) =>
+        (element.tagName === "INPUT" || element.tagName === "SELECT") &&
+        element.value === "anthropic/claude-sonnet",
     );
     modelBack.value = "openai/gpt-5";
     modelBack.fire("change");
@@ -636,7 +658,9 @@ test("a reload event with a dirty draft shows a banner and does not reload", asy
     running.dom.app.querySelector('[data-node="reviewer"]').fire("click");
     await flush();
     const model = allElements(running.dom.app).find(
-      (element) => element.tagName === "INPUT" && element.value === "openai/gpt-5",
+      (element) =>
+        (element.tagName === "INPUT" || element.tagName === "SELECT") &&
+        element.value === "openai/gpt-5",
     );
     model.value = "anthropic/claude-sonnet";
     model.fire("change");

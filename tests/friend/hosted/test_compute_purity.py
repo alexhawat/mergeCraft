@@ -11,14 +11,15 @@ import subprocess
 import tempfile
 import traceback
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import pytest
 
-from tests.friend.hosted.contract_cases import CASES, TOKEN
+from tests.friend.hosted.contract_cases import CASES, CONTRACT_2_CASES, TOKEN
 
-if TYPE_CHECKING:
-    import pytest
+#: Every recorded case, in both contracts; the contract 2 routes must be as pure
+#: as the contract 1 ones, so the same sweep covers both.
+ALL_CASES = (*CASES, *CONTRACT_2_CASES)
 
 
 class _Recorder:
@@ -110,8 +111,10 @@ def test_every_compute_case_leaves_no_file_and_starts_nothing(
     monkeypatch.setattr(tempfile, "tempdir", str(watched))
     before = _files_under(watched)
     with _PatchedProcess(monkeypatch) as recorder:
-        statuses = [(case.name, _send(hosted_client, case).status_code) for case in CASES]
-    unexpected = [item for item in statuses if item[1] not in {200, 400, 401, 404, 409, 413, 422}]
+        statuses = [(case.name, _send(hosted_client, case).status_code) for case in ALL_CASES]
+    unexpected = [
+        item for item in statuses if item[1] not in {200, 400, 401, 404, 405, 409, 413, 422}
+    ]
     assert unexpected == []
     product_calls = recorder.product_calls()
     # Pydantic reads its own ``PYDANTIC_*`` switches while a model is built.
@@ -193,3 +196,48 @@ def test_the_my_ci_settings_are_read_without_the_environment(
         if any(word in call[1].upper() for word in ("API_KEY", "TOKEN", "SECRET", "PASSWORD"))
     ]
     assert credential_reads == []
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+@pytest.mark.parametrize("path", ["/api/hosted/plan", "/api/hosted/catalog"])
+def test_the_new_routes_need_the_token_and_the_body_limit(
+    hosted_client: Any, hosted_auth: dict[str, str], path: str
+) -> None:
+    from mergecraft.friend.guard import MAX_BODY_BYTES
+
+    assert hosted_client.post(path, json={}).status_code == 401
+    large = hosted_client.post(
+        path,
+        content=b"x" * (MAX_BODY_BYTES + 1),
+        headers={**hosted_auth, "content-type": "application/json"},
+    )
+    assert large.status_code == 413
+    assert large.json()["error"]["code"] == "body-too-large"
+    # The route exists and validates its body: an empty body is a refused shape,
+    # not a missing route.
+    assert hosted_client.post(path, json={}, headers=hosted_auth).status_code == 422
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_the_laptop_app_mounts_neither_new_route() -> None:
+    from mergecraft.friend.server import create_friend_app
+    from mergecraft.friend.state import FriendState
+    from tests.support.app_routes import route_table
+
+    app = create_friend_app(FriendState(token="hosted-test-token", port=1))
+    table = route_table(app)
+    paths = [path for _methods, path in table]
+    assert [path for path in paths if path.startswith("/api/hosted")] == []
+
+    from mergecraft.friend.hosted.server import HostedSettings, create_hosted_app
+
+    hosted = create_hosted_app(
+        HostedSettings(
+            token="hosted-test-token",
+            frame_ancestor="http://localhost:8787",
+            socket_path=Path("/tmp/friend-test.sock"),
+            token_path=Path("/tmp/friend-test.token"),
+        )
+    )
+    hosted_table = {path for methods, path in route_table(hosted) if methods == ["POST"]}
+    assert {"/api/hosted/plan", "/api/hosted/catalog"} <= hosted_table
