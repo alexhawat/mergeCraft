@@ -507,13 +507,26 @@ def _listed_as_evidence(untrusted_paths: UntrustedPaths, chain: Sequence[str]) -
 
     ``chain`` is what :func:`_instruction_link_chain` returns for one file: the
     path it was discovered at, every link on the way and the final target. A
-    change to any of them changes what the file says. A bare string is read as
-    exactly one path (or ``"*"``), never as a substring: ``"AGENTS.md"`` must
-    not fence ``src/AGENTS.md``.
+    change to any of them changes what the file says, and so does a change to a
+    directory entry that holds one of them (a submodule the pull request moves,
+    say): a listed path that equals a chain entry or is one of its parent
+    directories counts. A bare string is read as exactly one path (or ``"*"``),
+    never as a substring: ``"AGENTS.md"`` must not fence ``src/AGENTS.md``, and
+    ``"sub2"`` is not a parent of ``sub/AGENTS.md``.
     """
     if isinstance(untrusted_paths, str):
-        return untrusted_paths == _UNTRUSTED_ALL or untrusted_paths in chain
-    return any(path in untrusted_paths for path in chain)
+        if untrusted_paths == _UNTRUSTED_ALL:
+            return True
+        listed: Collection[str] = (untrusted_paths,)
+    else:
+        listed = untrusted_paths
+    return any(prefix in listed for entry in chain for prefix in _self_and_parents(entry))
+
+
+def _self_and_parents(rel_path: str) -> tuple[str, ...]:
+    """``a/b/c`` → ``("a/b/c", "a/b", "a")``: the path and each parent directory."""
+    parts = rel_path.split("/")
+    return tuple("/".join(parts[:end]) for end in range(len(parts), 0, -1))
 
 
 def _estimated_section_header_bytes(

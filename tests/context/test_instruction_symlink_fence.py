@@ -285,3 +285,57 @@ def test_unknown_listing_still_fences_a_link(tmp_path: Path) -> None:
     rendered, _record = _bundle(root, untrusted_paths="*")
 
     _assert_evidence_only(rendered, "STAR_MARKER")
+
+
+def _git(cwd: Path, *args: str) -> None:
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "protocol.file.allow=always",
+            *args,
+        ],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+    )
+
+
+def _with_submodule(tmp_path: Path, text: str) -> Path:
+    """A checkout whose ``sub`` is a real submodule holding ``AGENTS.md``."""
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    _git(upstream, "init", "-q")
+    _write(upstream, "AGENTS.md", text)
+    _git(upstream, "add", "AGENTS.md")
+    _git(upstream, "commit", "-q", "-m", "agents")
+    root = _checkout(tmp_path)
+    _git(root, "submodule", "add", "-q", str(upstream), "sub")
+    return root
+
+
+def test_link_into_a_changed_submodule_is_evidence(tmp_path: Path) -> None:
+    """The pull request moves the gitlink ``sub``; the link's target lies inside it."""
+    root = _with_submodule(tmp_path, f"SUBMODULE_MARKER {PAYLOAD}\n")
+    _link(root, "CLAUDE.md", "sub/AGENTS.md")
+
+    rendered, _record = _bundle(root, untrusted_paths=["sub"])
+
+    _assert_evidence_only(rendered, "SUBMODULE_MARKER")
+
+
+@pytest.mark.parametrize("changed", ["sub2", "sub2/AGENTS.md", "su", "sub.md"])
+def test_changed_sibling_with_a_shared_prefix_is_not_a_parent(tmp_path: Path, changed: str) -> None:
+    """Only a changed path ending at a ``/`` boundary is a parent directory."""
+    root = _with_submodule(tmp_path, f"SIBLING_MARKER {PAYLOAD}\n")
+    _link(root, "CLAUDE.md", "sub/AGENTS.md")
+
+    rendered, _record = _bundle(root, untrusted_paths=[changed])
+
+    assert "SIBLING_MARKER" in _unfenced(rendered)

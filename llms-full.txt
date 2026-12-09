@@ -1032,8 +1032,10 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   files changed, every instruction file is shown as evidence.
 - **Instruction files behind symbolic links** — a file read through a symbolic link counts
   as changed when the pull request changed the path it is read at, any link on the way
-  (a linked directory included), or the file the links end at: `CLAUDE.md -> AGENTS.md`
-  is evidence when the pull request edits `AGENTS.md`. Links are followed one at a time
+  (a linked directory included), the file the links end at, or a directory that holds one
+  of them (a submodule the pull request moves, say): `CLAUDE.md -> AGENTS.md` is evidence
+  when the pull request edits `AGENTS.md`, and `CLAUDE.md -> sub/AGENTS.md` is evidence
+  when it moves the submodule `sub`. Links are followed one at a time
   inside the checkout, at most eight of them. A link that leaves the checkout, does not
   end at a file or needs more links than that is not read at all, and the run records a
   notice naming its repository-relative path. A link inside the checkout whose whole

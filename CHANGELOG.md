@@ -39,7 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - An instruction or skill file reached through a symbolic link is treated as changed by the
-  pull request when the link, any link on the way or the file it points to is changed. Its text
+  pull request when the link, any link on the way, the file it points to or a directory that
+  holds one of them (a submodule, say) is changed. Its text
   is then shown to the reviewer as evidence, never as an instruction. A link that leaves the
   checkout or does not resolve is not read.
 - A model-chain attempt that fails no longer leaves its secondary reviewers' findings and runs
