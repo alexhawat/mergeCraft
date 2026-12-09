@@ -85,6 +85,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   trailing `/` means the whole directory (`infra/` behaves like `infra/**`). Waivers are not
   normalised, and a waiver written that way is named in the run log.
 
+- Each model-fallback attempt starts without the previous attempt's findings, withdrawals or
+  verification results, so a review that falls back to another model publishes only the winning
+  attempt's findings.
+
+- Codex starts its credential broker with the key the provider registry resolved, and no longer
+  falls back to an ambient `OPENAI_API_KEY` when the registry supplied one.
+
+- A provider result that reports an error fails the attempt on Claude, Gemini and OpenCode
+  whatever the exit code, and a rate-limit message is retried or falls back to the next model.
+
 - `mergecraft-approval` is `success` only when a review verdict was accepted for the reviewed
   commit. A run that wrote a summary, selected Plan, selected no mode, or ran under the shadow
   protocol ends `neutral`, so a maintainer can require the check as the merge gate it claims
@@ -157,6 +167,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The comments on this repository's advisory Sonnet review job no longer say
   the pinned Action ignores `review_event`.
 
+- A review is published only on the commit it reviewed and once per commit, and an
+  approval from a run that then failed is dismissed. GitHub's validation errors keep the
+  inline comments it accepts and never change the review event silently. Invalid finding
+  lines are refused at submission and published file-level instead of stopping
+  publication. Rate-limited review writes are retried within a bound. Check summaries and
+  inline comments are capped with a visible truncation note.
+
 ### Internal
 
 - Dependabot pull requests no longer wait for a human code-owner review.
@@ -209,6 +226,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Learnings, cross-repo notes and review memory (`.mergecraft/learnings.md`,
+  `xrepo-learnings.md`, `xrepo-brief.md`, `memory.json`, `feedback.json`) are read from the
+  base commit on a pull-request event, on every trust tier, so a pull request can no longer
+  suppress its own analyzer findings, steer its own reviewer prompt or brief, or seed its own
+  reviewer memory. Editing those files is now a review configuration change rather than run
+  state. Recorded withdrawals are recognised wherever the section sits in the file, a learnings
+  file that is not valid UTF-8 or is larger than the review limit no longer stops a run, and an
+  instruction file a pull request adds or changes is shown as fenced evidence on every tier.
 - OpenTelemetry is pinned past CVE-2026-126360, a denial of service in trace
   context parsing (#1469).
 - Both images build GitHub CLI from a checksum-verified archive, and the Trivy

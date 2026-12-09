@@ -32,6 +32,7 @@ def apply_precision_pipeline_with_indices(
     enforce_causality: bool = False,
     repo_root: Path | None = None,
     trust_tier: Literal["trusted", "untrusted"] = "trusted",
+    memory_root: Path | None = None,
 ) -> PrecisionResult:
     """Run transforms while retaining row identity through filtering and ranking.
 
@@ -63,6 +64,7 @@ def apply_precision_pipeline_with_indices(
             adjusted,
             repo_root=repo_root,
             trust_tier=trust_tier,
+            memory_root=memory_root,
         )
     ordered = list(prioritize_findings(adjusted))
     return PrecisionResult(
@@ -78,6 +80,7 @@ def apply_precision_pipeline(
     enforce_causality: bool = False,
     repo_root: Path | None = None,
     trust_tier: Literal["trusted", "untrusted"] = "trusted",
+    memory_root: Path | None = None,
 ) -> list[Finding]:
     """Run DG1 precision transforms before publication or scoring."""
     return apply_precision_pipeline_with_indices(
@@ -86,6 +89,7 @@ def apply_precision_pipeline(
         enforce_causality=enforce_causality,
         repo_root=repo_root,
         trust_tier=trust_tier,
+        memory_root=memory_root,
     ).findings
 
 

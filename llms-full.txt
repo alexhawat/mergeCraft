@@ -1004,7 +1004,20 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   `mergecraft review` does not read or write it.
 - **Finding fingerprints** — each inline comment is stamped server-side with a content hash of its path and body (`<!-- mergecraft-finding:v1:… -->`). Whitespace and case are normalized, so a re-raised finding is recognizable across runs even when reworded.
 - **Open-PR finding ledger** — mergeCraft's formal reviews carry `<!-- mergecraft-ledger:v2:<fingerprint>:<state>:<metadata> -->` markers (metadata is URL-encoded JSON: `round_index`, `recorded_at`, `source`, `reason`) for every finding this pull request's reviews considered, including published inline findings (`open`), deferred overflow, verifier drops (`withdrawn`), and over-budget verifications (`unpublished`). A legacy sticky progress comment is read only for migration. Persistence is GitHub-only; inspect with `mergecraft findings ledger --pr N`. The ledger never files GitHub issues — post-merge carryover owns issue filing, and it skips ledger fingerprints only while the pull request is still open ([findings carryover](findings-carryover.md#open-pr-finding-ledger)).
-- **Repo learnings** — test commands, conventions, gotchas, and architecture notes are written to the same file and read from the checkout at the start of a run. They have the same lifetime as the section above: in the Action the copy is workspace-local and a maintainer must commit `.mergecraft/learnings.md` for a later run to see it; the CLI writes it in the local checkout.
+- **Repo learnings** — test commands, conventions, gotchas, and architecture notes are written to the same file. They have the same lifetime as the section above: in the Action the copy is workspace-local and a maintainer must commit `.mergecraft/learnings.md` for a later run to see it; the CLI writes it in the local checkout. On a pull-request event the run reads the base commit's copy, as described next.
+- **Review memory is read from the base commit** — on a pull-request event,
+  `.mergecraft/learnings.md`, `.mergecraft/xrepo-learnings.md`,
+  `.mergecraft/xrepo-brief.md`, `.mergecraft/memory.json` and `.mergecraft/feedback.json`
+  are read from the base commit, on every trust tier; a pull request's own edits to them
+  apply only after merge. An operator-owned `pull_request_target` run reads the base
+  checkout, and a run with no pull request reads its own workspace. When the base copy
+  cannot be read the input is empty — never the pull request's copy.
+- **Instruction files a pull request changes are evidence** — on a pull-request event, an
+  instruction or review-skill file the pull request added or changed (`AGENTS.md`,
+  `CLAUDE.md`, Copilot instructions, Cursor rules, a `SKILL.md` or one of its references)
+  is shown in a nonce-fenced evidence block, never as an instruction, on every trust
+  tier. Unchanged files keep their normal rendering. When the run cannot prove which
+  files changed, every instruction file is shown as evidence.
 
 ## 8. Output shape
 
