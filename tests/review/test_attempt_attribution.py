@@ -27,7 +27,7 @@ from mergecraft.mcp.context import (
     ResolvedPayload,
     ToolContext,
 )
-from mergecraft.mcp.tool_state import TerminalSubmission, init_tool_state
+from mergecraft.mcp.tool_state import TerminalSubmission, init_tool_state, primary_repo_state
 from mergecraft.modes import compute_modes
 from mergecraft.utils.github import GitHubClient
 from tests.support.tool_context import give_review_scope
@@ -187,15 +187,17 @@ def _read_the_diff(ctx: ToolContext) -> None:
 
     ``prepare_chain_attempt`` moves ``review_scope_tool_call_start`` to the end of
     the audit trail, so an earlier attempt's read no longer proves this one saw
-    the diff. Without this observation the changed-line coverage gate reads the
-    attempt as unread and the run is inconclusive by design.
+    the diff. The attempt reads the diff file itself: the fixture's diff adds no
+    line, and a hunk that adds nothing is evidenced only by its diff section.
     """
     from mergecraft.evidence.trajectory import record_tool_call
 
+    diff_path = primary_repo_state(ctx.tool_state).diff_path
+    assert diff_path is not None
     record_tool_call(
         ctx.tool_state,
         tool="shell",
-        arguments={"command": "cat src/app.py"},
+        arguments={"command": f"cat {diff_path}"},
         ok=True,
     )
 
