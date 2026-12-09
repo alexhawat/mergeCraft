@@ -143,6 +143,7 @@ async def publish_deterministic_record(
     from mergecraft.mcp.review_publish import (
         should_publish_sticky_only,
         truncate_review_body_for_github,
+        with_refused_request_changes_line,
     )
     from mergecraft.scm.github import create_github_scm
     from mergecraft.utils.learnings import merge_learnings_delta_into_review_body
@@ -214,6 +215,9 @@ async def publish_deterministic_record(
         body += f"\n{tail}\n"
     body = merge_ledger_into_comment(body, records=ensure_finding_ledger(tool_state).records())
     body = add_footer(resolved_ctx, body)
+    # The record replaces the review's opening; a change request GitHub
+    # refused for this account must still say so first.
+    body = with_refused_request_changes_line(body, review)
     body = str(
         truncate_review_body_for_github(resolved_ctx, {"body": body}, pull_number=pull_number)[
             "body"

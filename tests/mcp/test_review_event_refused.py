@@ -99,13 +99,26 @@ class _RefusesAnchorGitHub(RecordingReviewGitHub):
         return await super().create_review(owner, repo, pull_number, **payload)
 
 
+def _first_raw_line(body: object) -> str:
+    return str(body).lstrip().splitlines()[0]
+
+
+def _first_visible_line(body: object) -> str:
+    """First line a reader sees: hidden HTML comment lines are not rendered."""
+    lines = [line for line in str(body).splitlines() if line.strip()]
+    return next(line for line in lines if not line.lstrip().startswith("<!--"))
+
+
+def _without_line(body: object) -> list[str]:
+    return [line for line in str(body).splitlines() if line.strip() and line != _DOWNGRADE_LINE]
+
+
 async def _request_changes_ctx(tmp_path: Path, github: RecordingReviewGitHub) -> ToolContext:
     ctx = publication_ctx(tmp_path, github=github, trust_tier="trusted", pr_approve_enabled=True)
     await submit_verdict(ctx, "request_changes", [finding(_FINDING_BODY, line=12)])
     return ctx
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize(
     "message",
     [_OWN_PR_REQUEST_CHANGES, _OWN_PR_REQUEST_CHANGES.lower(), _OWN_PR_REQUEST_CHANGES.upper()],
@@ -128,9 +141,10 @@ async def test_refused_request_changes_is_published_as_a_comment(
     assert published["commit_id"] == refused["commit_id"]
     assert published["comments"] == refused["comments"]
     assert published["comments"], "the inline findings must survive the downgrade"
-    first_line, _, rest = str(published["body"]).partition("\n")
-    assert first_line == _DOWNGRADE_LINE
-    assert rest.strip() == str(refused["body"]).strip()
+    assert _first_visible_line(published["body"]) == _DOWNGRADE_LINE
+    assert _without_line(published["body"]) == _without_line(refused["body"])
+    # The hidden record marker that later runs find the review by stays first.
+    assert _first_raw_line(published["body"]) == _first_raw_line(refused["body"])
     assert result["success"] is True
     assert result["eventDowngraded"] == {"requested": "REQUEST_CHANGES", "published": "COMMENT"}
     assert ctx.tool_state.terminal_submission is not None
@@ -139,7 +153,7 @@ async def test_refused_request_changes_is_published_as_a_comment(
 
 async def _finalized(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, github: RecordingReviewGitHub
-) -> tuple[Any, Any, list[dict[str, Any]]]:
+) -> tuple[Any, Any]:
     from tests.support import publication
 
     monkeypatch.setattr(publication, "HEAD_SHA", "a" * 40)
@@ -147,7 +161,7 @@ async def _finalized(
     ctx = await _request_changes_ctx(tmp_path, github)
     record = await run_finalize(ctx, monkeypatch=monkeypatch, real_publish=True, real_emission=True)
     packet = record.publish_calls[-1]["packet"]
-    return record, packet, github.review_payloads
+    return record, packet
 
 
 @pytest.fixture
@@ -159,26 +173,32 @@ def run_dirs(tmp_path: Path) -> tuple[Path, Path]:
     return accepted, refused
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 async def test_refused_request_changes_blocks_exactly_like_a_published_one(
     run_dirs: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     accepted_dir, refused_dir = run_dirs
-    accepted, accepted_packet, accepted_posts = await _finalized(
-        accepted_dir, monkeypatch, RecordingReviewGitHub()
+    accepted_github = RecordingReviewGitHub()
+    refused_github = _RefusesEventGitHub(
+        refused_event="REQUEST_CHANGES", body=_refusal_body(_OWN_PR_REQUEST_CHANGES)
     )
-    refused, refused_packet, refused_posts = await _finalized(
-        refused_dir,
-        monkeypatch,
-        _RefusesEventGitHub(
-            refused_event="REQUEST_CHANGES", body=_refusal_body(_OWN_PR_REQUEST_CHANGES)
-        ),
-    )
+    accepted, accepted_packet = await _finalized(accepted_dir, monkeypatch, accepted_github)
+    refused, refused_packet = await _finalized(refused_dir, monkeypatch, refused_github)
 
-    assert [post["event"] for post in accepted_posts] == ["REQUEST_CHANGES"]
-    assert [post["event"] for post in refused_posts] == ["REQUEST_CHANGES", "COMMENT"]
+    assert [post["event"] for post in accepted_github.review_payloads] == ["REQUEST_CHANGES"]
+    assert [post["event"] for post in refused_github.review_payloads] == [
+        "REQUEST_CHANGES",
+        "COMMENT",
+    ]
+    # The run record is written onto the posted review afterwards; the line stays first.
+    (final_body,) = refused_github.review_bodies.values()
+    assert _first_visible_line(final_body) == _DOWNGRADE_LINE
+    assert final_body.count(_DOWNGRADE_LINE) == 1
+    assert _FINDING_BODY in final_body
     assert accepted_packet.decision.verdict == "failure"
     assert refused_packet.decision.verdict == accepted_packet.decision.verdict
+    assert refused_packet.decision.reason == accepted_packet.decision.reason
+    assert accepted.outcome is not None
+    assert accepted.outcome.value == "passed"
     assert refused.outcome is accepted.outcome
     assert refused.failure_reason == accepted.failure_reason
     assert refused_packet.agent_terminal_verdict == "request_changes"
@@ -209,7 +229,7 @@ async def test_a_line_outside_the_diff_keeps_the_requested_event(tmp_path: Path)
     assert "comments" not in github.review_payloads[-1]
     assert _FINDING_BODY in str(github.review_payloads[-1]["body"])
     assert "eventDowngraded" not in result
-    assert not str(github.review_payloads[-1]["body"]).startswith("Changes requested.")
+    assert _DOWNGRADE_LINE not in str(github.review_payloads[-1]["body"])
 
 
 @pytest.mark.parametrize(
@@ -245,6 +265,6 @@ async def test_accepted_request_changes_is_unchanged(tmp_path: Path) -> None:
 
     (posted,) = github.review_payloads
     assert posted["event"] == "REQUEST_CHANGES"
-    assert not str(posted["body"]).startswith("Changes requested.")
+    assert _DOWNGRADE_LINE not in str(posted["body"])
     assert "eventDowngraded" not in result
     assert review_outcome(ctx).value == "passed"

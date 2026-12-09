@@ -468,6 +468,15 @@ and [App setup](authentication.md#reviewer-app-identity). How this
 repository runs its own self-review is in
 [`docs/dev/self-review.md`](dev/self-review.md).
 
+GitHub refuses `APPROVE` and `REQUEST_CHANGES` from the account that opened the
+pull request, which happens when the review is published with that person's
+token. mergeCraft then posts the same review as a COMMENT. A refused change
+request keeps its inline comments, its first line says that changes were
+requested, and the `mergecraft-approval` check blocks exactly as it does for a
+published `REQUEST_CHANGES`. A refused approval is posted as a comment and the
+run does not pass. To publish the review event itself, publish with a reviewer
+App or another account's token.
+
 ## Ignoring paths
 
 Two layers, and you usually want both. A workflow-level `paths-ignore` skips the
