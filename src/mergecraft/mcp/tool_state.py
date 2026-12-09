@@ -94,6 +94,13 @@ class RepoToolState:
     last_reviewed_sha: str | None = None
     incremental_diff_path: str | None = None
     incremental_changed_paths: list[str] | None = None
+    # Every path the pull request changes, recorded by ``checkout_pr`` before the
+    # review diff loses files to the ignore globs or the diff-line budget: both
+    # images of every ``diff --git`` header of the full merge-base diff, plus the
+    # paths the files API could not deliver. Policy rules judge this list; the
+    # reviewer's diff stays exactly as it was. ``None`` means the checkout did not
+    # record one (a caller-supplied scope, the CLI, an older state).
+    full_changed_paths: list[str] | None = None
 
 
 @dataclass(slots=True)
@@ -152,6 +159,12 @@ class ReviewRecord:
     state proves no verdict and leaves it unset), and ``inline_fingerprints`` from
     its listed inline comments, or ``None`` when that list could not be read (the
     inline set is unknown, so no publication gap is claimed from it).
+
+    ``requested_event`` and ``published_event`` name the review event this run
+    asked GitHub for and the one GitHub accepted. When they differ, the receipt
+    is not a receipt for the recorded verdict: ``verdict`` holds the verdict the
+    published event proves (``None`` for a ``COMMENT``), and the run reads
+    ``inconclusive``.
     """
 
     id: int
@@ -160,6 +173,8 @@ class ReviewRecord:
     verdict: str | None = None
     payload_hash: str | None = None
     inline_fingerprints: tuple[str, ...] | None = ()
+    requested_event: str | None = None
+    published_event: str | None = None
 
 
 @dataclass(slots=True)
@@ -469,6 +484,15 @@ class ToolState:
     learnings_seed: str | None = None
     learnings_persist_attempted: bool = False
     learnings_review_delta: str | None = None
+    # The base-pinned operator inputs (``.mergecraft/learnings.md``,
+    # ``xrepo-*.md``, ``memory.json``, ``feedback.json``) resolved at run start.
+    # ``None`` means the run has no pinned copy (the CLI/offline path), which
+    # reads its own workspace instead.
+    operator_inputs_root: Path | None = None
+    # The instruction and review-skill paths this pull request added or changed,
+    # or ``"*"`` when the run cannot prove which files it changed. Listed files
+    # are rendered as fenced evidence on every tier.
+    pr_untrusted_instruction_paths: frozenset[str] | str = frozenset()
     # D10 / W6.2 — provenance + quarantine gate for new learning entries.
     # New entries land in a ``## Staging`` section by default; only entries
     # whose provenance chain contains an ``OWNER``/``MEMBER``/``COLLABORATOR``

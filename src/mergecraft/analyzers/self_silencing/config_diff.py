@@ -33,10 +33,14 @@ from loguru import logger
 from mergecraft.analyzers.scope import DiffHunk, iter_diff_hunks
 from mergecraft.classify.review_config import is_review_config_path as _is_review_config_path
 from mergecraft.config.settings import AnalyzersSettings, ReviewSettings
+from mergecraft.review_policy.base_inputs import OPERATOR_INPUT_FILES
 from mergecraft.utils.path_confinement import resolved_within_root
 
 _MAX_CONFIG_BYTES = 512 * 1024
 _MERGECRAFT_CONFIG = ".mergecraft/config.yaml"
+#: The five base-pinned operator inputs, from the one resolver that owns the list: an
+#: edit to any of them changes what later reviews are told, so each reports once.
+_REVIEW_MEMORY_NAMES = frozenset(OPERATOR_INPUT_FILES)
 _RUFF_NAMES = frozenset({"ruff.toml", ".ruff.toml"})
 _ESLINT_STRUCTURED = frozenset({".eslintrc", ".eslintrc.json", ".eslintrc.yml", ".eslintrc.yaml"})
 _IGNORE_FILES = frozenset({".gitleaksignore", ".semgrepignore", ".trivyignore"})
@@ -98,6 +102,8 @@ def _load(text: str, kind: str) -> Any:
 
 def _kind(path: str) -> str | None:
     name = PurePosixPath(path).name
+    if path.startswith(".mergecraft/") and name in _REVIEW_MEMORY_NAMES:
+        return "review_memory"
     if path == _MERGECRAFT_CONFIG or (
         name.endswith((".yml", ".yaml")) and name.startswith(".eslintrc")
     ):
@@ -383,6 +389,19 @@ def scan_config_changes(*, repo_root: Path, diff_text: str) -> list[ConfigChange
             )
             continue
         kind = _kind(path)
+        if kind == "review_memory":
+            # Review memory changes what later reviews suppress; one change per
+            # file is the honest report, not one row per edited line.
+            changes.append(
+                ConfigChange(
+                    path,
+                    description="edited review memory",
+                    security=False,
+                    mergecraft=True,
+                    line=_first_changed_line(hunks),
+                )
+            )
+            continue
         structured: list[tuple[str, bool]] | None = None
         if kind is not None:
             head = _read_head(repo_root, path)

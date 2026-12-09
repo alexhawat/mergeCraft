@@ -22,6 +22,7 @@ from mergecraft.agents.shared import (
     agent,
     log_token_table,
     mcp_auth_headers,
+    provider_error_metadata,
     stderr_tail_for_error,
     with_prompt,
 )
@@ -333,6 +334,26 @@ def _run_gemini_streaming(
         output = accumulator.final_output
         usage = accumulator.to_usage()
 
+        # Gemini reports a failed turn as an ``error`` event on stdout, so the
+        # exit code alone is not the verdict: a recorded stream error fails the
+        # attempt at any exit code, and its message is what decides the retry.
+        stream_error = accumulator.stream_error
+        if stream_error:
+            retryable = is_retryable_cli_failure(
+                returncode=returncode,
+                stderr=f"{stream_error}\n{stderr_text}",
+            )
+            return with_prompt(
+                AgentResult(
+                    success=False,
+                    output=output or None,
+                    error=f"gemini reported an error: {stream_error}",
+                    usage=usage,
+                    metadata=provider_error_metadata(returncode=returncode, retryable=retryable),
+                ),
+                prompt,
+            )
+
         if returncode != 0:
             retryable = is_retryable_cli_failure(returncode=returncode, stderr=stderr_text)
             return with_prompt(
@@ -562,6 +583,12 @@ def _gemini_stream_event_handler(
             err = event.get("message")
             if isinstance(err, str):
                 accumulator.set_output(err)
+            # A diagnostic whose severity is anything but ``error`` is not a
+            # failed turn; only a real error event records the stream error
+            # that ``classify`` turns into a failed attempt.
+            severity = event.get("severity")
+            if (severity is None or severity == "error") and isinstance(err, str):
+                accumulator.set_stream_error(err)
             for entry in list(open_tool_spans.values()):
                 span_obj = entry.get("span")
                 if span_obj is not None:
