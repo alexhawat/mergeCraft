@@ -34,6 +34,36 @@ def _validate_reviewer_agent_id(ctx: ToolContext, agent_id: str) -> None:
         raise ValueError(msg)
 
 
+def _require_running_bound_reviewer(ctx: ToolContext, agent_id: str) -> str | None:
+    """Return a bound reviewer's running slug, or refuse a bound one with none.
+
+    An unbound reviewer returns ``None`` and keeps today's behaviour. Only the
+    server can hand a bound reviewer its key, so only its active attempt may
+    record the reviewer's outcome.
+    """
+    from mergecraft.agents.registry import load_registry
+
+    repo_root = Path(primary_repo_state(ctx.tool_state).dir)
+    registry = load_registry(
+        settings=repo_settings_from_context(ctx),
+        repo_root=repo_root,
+    )
+    try:
+        binding = registry.resolve_agent_ref(agent_id)
+    except KeyError:
+        return None
+    if not binding.credential_env:
+        return None
+    running = ctx.tool_state.reviewer_running_models.get(agent_id)
+    if running is None:
+        msg = (
+            f"Only the active pipeline reviewer can record its outcome: {agent_id!r} "
+            "is bound but has no running attempt"
+        )
+        raise ValueError(msg)
+    return running
+
+
 def _refuse_during_file_group(ctx: ToolContext, tool_name: str) -> None:
     """Refuse a roster record while a file group is dispatched.
 
@@ -79,6 +109,7 @@ def record_reviewer_dispatch_error_tool(ctx: ToolContext) -> ToolSpec:
     async def _run(params: dict[str, Any]) -> dict[str, Any]:
         validated = RecordReviewerDispatchErrorParams.model_validate(params)
         _refuse_during_file_group(ctx, "record_reviewer_dispatch_error")
+        _require_running_bound_reviewer(ctx, validated.agent_id)
         record_reviewer_dispatch_error(
             ctx.tool_state,
             agent_id=validated.agent_id,
@@ -123,19 +154,23 @@ def record_reviewer_dispatch_run_tool(ctx: ToolContext) -> ToolSpec:
         validated = RecordReviewerDispatchRunParams.model_validate(params)
         _refuse_during_file_group(ctx, "record_reviewer_dispatch_run")
         _validate_reviewer_agent_id(ctx, validated.agent_id)
+        active_model = _require_running_bound_reviewer(ctx, validated.agent_id)
         from mergecraft.agents.registry import AgentRole, load_registry, resolve_agent_model
 
         repo_root = Path(primary_repo_state(ctx.tool_state).dir)
         settings = repo_settings_from_context(ctx)
         registry = load_registry(settings=settings, repo_root=repo_root)
-        model_slug: str | None = None
-        for binding in registry.resolve_roles(AgentRole.reviewer):
-            if binding.agent_id == validated.agent_id:
-                try:
-                    model_slug = resolve_agent_model(binding, settings=settings).dispatched_model
-                except RuntimeError:
-                    model_slug = binding.model_chain[0] if binding.model_chain else None
-                break
+        model_slug: str | None = active_model
+        if model_slug is None:
+            for binding in registry.resolve_roles(AgentRole.reviewer):
+                if binding.agent_id == validated.agent_id:
+                    try:
+                        model_slug = resolve_agent_model(
+                            binding, settings=settings
+                        ).dispatched_model
+                    except RuntimeError:
+                        model_slug = binding.model_chain[0] if binding.model_chain else None
+                    break
         record_reviewer_dispatch_run(
             ctx.tool_state,
             agent_id=validated.agent_id,

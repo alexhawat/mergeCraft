@@ -11,7 +11,6 @@ from loguru import logger
 from mergecraft.prep.node import install_node_dependencies
 from mergecraft.prep.python import install_python_dependencies
 from mergecraft.prep.types import (
-    DEFAULT_PREP_TIMEOUT_S,
     PrepOptions,
     PrepResult,
     is_prep_install_failure,
@@ -249,7 +248,6 @@ class PrepRun:
 
 
 __all__ = [
-    "DEFAULT_PREP_TIMEOUT_S",
     "PrepOptions",
     "PrepResult",
     "PrepRun",

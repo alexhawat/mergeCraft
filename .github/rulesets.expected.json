@@ -83,12 +83,49 @@
             "squash"
           ],
           "dismiss_stale_reviews_on_push": true,
-          "require_code_owner_review": true,
-          "require_extra_approval_for_unattributed_changes": true,
-          "require_last_push_approval": true,
-          "required_approving_review_count": 1,
+          "require_code_owner_review": false,
+          "require_extra_approval_for_unattributed_changes": false,
+          "require_last_push_approval": false,
+          "required_approving_review_count": 0,
           "required_review_thread_resolution": true,
           "required_reviewers": []
+        }
+      },
+      "target": "branch"
+    },
+    "protect-test": {
+      "enforcement": "active",
+      "ref_name": {
+        "exclude": [],
+        "include": [
+          "refs/heads/test"
+        ]
+      },
+      "rules": {
+        "deletion": {},
+        "non_fast_forward": {},
+        "pull_request": {
+          "allowed_merge_methods": [
+            "merge",
+            "squash"
+          ],
+          "dismiss_stale_reviews_on_push": false,
+          "require_code_owner_review": false,
+          "require_extra_approval_for_unattributed_changes": false,
+          "require_last_push_approval": false,
+          "required_approving_review_count": 0,
+          "required_review_thread_resolution": false,
+          "required_reviewers": []
+        },
+        "required_status_checks": {
+          "do_not_enforce_on_create": false,
+          "required_status_checks": [
+            {
+              "context": "mergecraft review",
+              "integration_id": 15368
+            }
+          ],
+          "strict_required_status_checks_policy": false
         }
       },
       "target": "branch"
@@ -105,6 +142,10 @@
         "required_status_checks": {
           "do_not_enforce_on_create": false,
           "required_status_checks": [
+            {
+              "context": "Merge source (test only)",
+              "integration_id": 15368
+            },
             {
               "context": "Verify (coverage gate py3.14)"
             },

@@ -344,3 +344,89 @@ def test_save_page_collects_the_library_name_and_overwrite() -> None:
     assert "Pipeline name" in page
     assert "body.name" in page
     assert "body.overwrite" in page
+
+
+def test_index_html_does_not_load_hosted_files() -> None:
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    for name in ("hosted.js", "hosted.css", "bridge.js"):
+        assert name not in html
+
+
+def test_laptop_route_table_has_no_hosted_page() -> None:
+    routes = (STATIC / "routes.js").read_text(encoding="utf-8")
+    assert "hosted" not in routes.lower()
+
+
+# ── the laptop page connected to my-ci ─────────────────────────────────────
+
+MY_CI_LAPTOP_MODULES = ("my-ci-laptop.js", "pages/my-ci.js")
+NETWORK_APIS = ("fetch(", "XMLHttpRequest", "WebSocket", "EventSource", "sendBeacon", "postMessage")
+
+
+def test_the_my_ci_laptop_modules_exist_and_have_no_injection_sinks() -> None:
+    missing = [name for name in MY_CI_LAPTOP_MODULES if not (STATIC / name).is_file()]
+    assert missing == []
+    violations = [
+        f"{sink} in {name}"
+        for name in MY_CI_LAPTOP_MODULES
+        for sink in ("innerHTML", "insertAdjacentHTML", "document.write")
+        if sink in (STATIC / name).read_text(encoding="utf-8")
+    ]
+    assert violations == []
+
+
+def test_the_my_ci_laptop_modules_hold_no_storage_console_or_literal_url() -> None:
+    missing = [name for name in MY_CI_LAPTOP_MODULES if not (STATIC / name).is_file()]
+    assert missing == []
+    leaks = [
+        f"{banned} in {name}"
+        for name in MY_CI_LAPTOP_MODULES
+        for banned in ("localStorage", "sessionStorage", "console.")
+        if banned in (STATIC / name).read_text(encoding="utf-8")
+    ]
+    assert leaks == []
+    external = [
+        name
+        for name in MY_CI_LAPTOP_MODULES
+        if EXTERNAL_URL.search(
+            (STATIC / name).read_text(encoding="utf-8").replace(SVG_NAMESPACE, "")
+        )
+    ]
+    assert external == []
+
+
+def test_the_my_ci_laptop_modules_name_no_network_api() -> None:
+    missing = [name for name in MY_CI_LAPTOP_MODULES if not (STATIC / name).is_file()]
+    assert missing == []
+    leaks = [
+        f"{api} in {name}"
+        for name in MY_CI_LAPTOP_MODULES
+        for api in NETWORK_APIS
+        if api in (STATIC / name).read_text(encoding="utf-8")
+    ]
+    assert leaks == []
+
+
+def test_routes_registry_lists_the_my_ci_page() -> None:
+    routes = (STATIC / "routes.js").read_text(encoding="utf-8")
+    assert "pages/my-ci.js" in routes
+    assert "/my-ci/:owner/:name" in routes
+
+
+def test_hosted_entry_does_not_import_the_laptop_page() -> None:
+    assert (STATIC / "my-ci-laptop.js").is_file()
+    assert (STATIC / "pages" / "my-ci.js").is_file()
+    hosted = (STATIC / "hosted.js").read_text(encoding="utf-8")
+    assert "my-ci-laptop" not in hosted
+    assert "pages/my-ci" not in hosted
+    for name in ("pages/hosted-pipeline.js", "pages/hosted-save.js", "hosted-model.js"):
+        text = (STATIC / name).read_text(encoding="utf-8")
+        assert "my-ci-laptop" not in text, name
+        assert "pages/my-ci" not in text, name
+
+
+def test_every_my_ci_control_is_a_native_element_with_a_label() -> None:
+    text = (STATIC / "pages" / "repos.js").read_text(encoding="utf-8")
+    assert 'role="button"' not in text.lower()
+    assert "runs on my-ci" in text.lower()
+    assert "Edit my-ci pipeline" in text

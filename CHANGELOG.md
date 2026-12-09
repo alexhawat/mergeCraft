@@ -9,12 +9,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Action-image test now runs a provider that never submits a verdict, one that requests
+  changes, one that crashes mid-stream, one that prints malformed output and one that approves
+  in a non-review mode, and checks that none of them yields a successful approval check or an
+  APPROVE review.
+
+- Agent roster: a reviewer entry may set `credentialEnv`, one environment variable name per
+  `modelChain` position. Each position then runs with its provider key taken from that
+  variable for that attempt only, so one chain can name the same model twice with different
+  keys, and a secondary reviewer with `credentialEnv` moves to its next position after a
+  provider failure. Without `credentialEnv` nothing changes.
+
 - `mergecraft friend --hosted`: a separate mode for a host such as my-ci. It serves a Unix
   socket only (`--socket`, `--token-file`, `--frame-ancestor`), holds no repository and no
   credential, and answers stateless routes that check a config text, apply edits through the
   config writer, and draw the pipeline the host computed. This release speaks editor contract
   1 (`mergecraft friend --hosted --print-contract`). `mergecraft friend` without `--hosted` is
   unchanged.
+
+- `mergecraft friend --hosted`: the editor page for a host such as my-ci. It runs in the host's
+  sandboxed frame, makes no network request of its own, and shows the pipeline my-ci will run
+  with every item marked as base config, my-ci or fixed by my-ci. my-ci's settings and reviewers
+  are saved in my-ci; base-config changes are handed to the host as a pull request. A key is
+  entered in my-ci and never reaches the page.
+
+- `mergecraft friend --my-ci URL`: connects the local editor to a my-ci installation with an
+  agent token, read from `MERGECRAFT_MY_CI_TOKEN` or a prompt and kept in memory only.
+  Repositories my-ci reviews are marked **runs on my-ci** and open with the pipeline my-ci will
+  run; my-ci settings and reviewers are saved through my-ci's agent API, base-config changes
+  through the existing save targets. Keys are shown as stored or missing and are set in my-ci's
+  own tab.
+
+- Evaluation campaign tooling for published review quality: campaign cases record their
+  pull request, commits, permissive licence and sampling slot (validated before any run);
+  the label receipt names two independent raters, pins both label sets and a written
+  resolution of every disagreement, and records their agreement; each review's terminal
+  verdict is stored on its execution receipt, and the repeated-campaign summary reports
+  unsafe-approval and false-block rates with case-clustered intervals; a generated results
+  page renders the committed summary; and `mergecraft eval gate
+  --require-published-detection` refuses a release without a valid, non-synthetic published
+  detection result. No result is published yet — the live campaign is an operator step.
 
 - `mergecraft friend`: shows for each model whether CI can authenticate it, can add the
   missing workflow wiring to a save, and accepts an API key once, passing it to
@@ -63,6 +97,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The analyzer catalog and the generated analyzer page show how every analyzer is provisioned: a
+  pinned download, a pinned PyPI version, a repository install or CI SARIF. The ten analyzers
+  mergeCraft cannot install and the container-only presidio are marked as not provisioned.
+- CI now runs each suite once per change. A pull request measures the coverage delta once, in
+  the required coverage gate. A push to `main` reuses that commit's CI result for its image build
+  instead of running the suite and the Action end-to-end again. The platform matrix runs on a
+  push only when platform files change, and stays nightly.
+
+- A pull request's dependency audit runs only when it changes a dependency input; the daily
+  security sweep now covers `npm audit` too and files what it finds in the same tracking issue.
+
+- Mutation testing maps the outcome and publication modules, blocks a pull request that changes
+  the approval gate through the required static check, and lowers the advisory escape threshold
+  to 30%.
+
+- The CI documentation states what gates a merge to `main`: `require-ci-on-main`'s checks, which
+  have no bypass, and a review rule that requires no approving review.
+
 - Contributor tooling can record a sanitised corpus of provider CLI streams and GitHub
   error bodies: `scripts/capture_external_shapes.py` runs each CLI with the argv the product
   uses (pinned by a test) and writes a manifest with the CLI or API version and capture date;
@@ -80,6 +132,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   documented as CLI-only and experimental, and `telemetry: opt-out` is documented as the same
   behaviour as `off`.
 
+- A `test` integration branch. Every pull request now targets `test`, where it gets the
+  mergeCraft review and no CI; the full CI runs once, on the promotion pull request from `test`
+  into `main`. A new required check, `Merge source (test only)`, fails any pull request into
+  `main` whose head is not `test`, so `test` is the only branch that can merge into `main`
+  ([workflows docs](docs/workflows.md#the-test-integration-branch),
+  [Integration branch](.github/CONTRIBUTING.md#integration-branch)).
+
 - Pull requests into the `dep_test` staging branch, and pushes to it, now run the same CI,
   integration, CodeQL and CI-matrix checks as `main`, so pushes to `dep_test` also publish the
   coverage baseline its pull requests compare against. The mergeCraft review workflow still
@@ -94,6 +153,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An analyzer whose parser raises an unexpected exception is reported as a tool error naming the
+  exception type, and the other analyzers still run and report. A run with a tool error is shown
+  as `incomplete`, never as a clean scan.
 - Policy rules are evaluated against every path the pull request changes, including files the
   review diff leaves out through the ignore globs or the diff-line budget, so a rule scoped to a
   lockfile or a generated bundle fires. A truncated files-API listing is reported as unevaluated
@@ -178,6 +240,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their key's indentation and collections reached through an alias. The refusal used to depend on reaching the
   interpreter's recursion limit, which made one test fail under coverage on `main`.
 
+- `mergecraft friend` refuses to read or write `.mergecraft/config.yaml` or
+  `.github/workflows/mergecraft.yml` through a symbolic link and never writes
+  outside the workspace: a linked directory or file on either path answers `409`
+  with the workspace-relative path and changes nothing. A failed save leaves
+  both files as they were, removes the files and directories the attempt
+  created, and answers a structured error instead of a bare `500`; a workspace
+  `.env` that is a symbolic link is refused too.
+
 - Local CLI repository flags accept `--cwd`, and credential flags require stdin for secret values.
   Expensive CI checks wait for the rules job. Release publication verifies full CI on
   the exact prepared commit.
@@ -200,6 +270,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Internal
 
+- A Dependabot bump of `typos`, `vulture`, `bandit`, `pytest`, `pytest-asyncio` or an agent
+  CLI no longer needs a hand edit to pass CI. The tests compare the installed tools with
+  `uv.lock`, `pyproject.toml` and `docker/agent-clis/package.json` instead of literal copies,
+  and the in-image test scripts read their pytest pins from `pyproject.toml`. The catalog
+  `version:` of `typos`, `vulture` and `bandit` and the matching rows in
+  `docs/dev/local-analyzers.md` are now generated from `uv.lock` by `make catalog-pins`;
+  `make catalog-pins-check` runs on `main` from `.github/workflows/catalog-pins.yml`, which
+  keeps a tracking issue open while a copy is stale. `ruff` bumps arrive in their own
+  Dependabot group, because its pre-commit hook SHA still has to be moved by hand.
+
 - Dependabot pull requests no longer wait for a human code-owner review.
   `.github/workflows/dependabot-approve.yml` runs
   `scripts/approve_dependabot_prs.py` hourly and approves them with a
@@ -209,6 +289,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It skips a pull request a reviewer has requested changes on. Required checks
   and the human merge are unchanged. The token is an environment secret limited
   to `main`; operator setup is in `.github/CONTRIBUTING.md`.
+
+### Security
+
+- `mergecraft review` keeps credential files out of the review input and reports them as not
+  reviewed.
+- Commands that write an environment file now make sure git ignores it, and refuse when it cannot
+  be ignored.
+- The local diff is no longer affected by user git configuration (colour, path prefixes,
+  relative paths, rename detection, hunk shape or file order); a `--diff` file that is not a
+  unified diff is refused with exit `2`.
+- Revision arguments that start with `-` are refused with exit `2` before git runs.
 
 ## 0.1.0a7
 ### Breaking — action required
@@ -250,6 +341,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Managed analyzer installs ignore repository and workflow package-manager configuration: the
+  pinned semgrep install runs from mergeCraft's analyzer cache with `--no-config` and an
+  allowlisted environment, and installs only the pinned version.
+
 - Learnings, cross-repo notes and review memory (`.mergecraft/learnings.md`,
   `xrepo-learnings.md`, `xrepo-brief.md`, `memory.json`, `feedback.json`) are read from the
   base commit on a pull-request event, on every trust tier, so a pull request can no longer
@@ -258,6 +353,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   state. Recorded withdrawals are recognised wherever the section sits in the file, a learnings
   file that is not valid UTF-8 or is larger than the review limit no longer stops a run, and an
   instruction file a pull request adds or changes is shown as fenced evidence on every tier.
+- The reviewer `git` tool now checks option values in every form git accepts
+  (separate, `=`, attached to a short letter, bundled, abbreviated), refuses
+  options outside each subcommand's table, and runs the spelling it checked.
 - OpenTelemetry is pinned past CVE-2026-126360, a denial of service in trace
   context parsing (#1469).
 - Both images build GitHub CLI from a checksum-verified archive, and the Trivy

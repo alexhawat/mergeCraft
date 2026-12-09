@@ -526,10 +526,13 @@ async def _run_setup_script_phase(ctx: RunContext) -> None:
     if settings.setup_script:
         if ctx.trust_tier == "trusted":
             logger.info("» running setup script")
+            from mergecraft.utils.secrets import env_without_bound_credential_names
+
             proc = await asyncio.create_subprocess_shell(
                 settings.setup_script,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
+                env=env_without_bound_credential_names(),
                 start_new_session=True,  # F6 — session leader so killpg reaches grandchildren
             )
             register_process_group(proc.pid)
@@ -1078,6 +1081,13 @@ async def _run_agent_task_with_deadline(
         last_attempt[:] = [(slug, attempt_result)]
         return attempt_result
 
+    def _primary_reviewer_is_bound() -> bool:
+        """Return whether the primary reviewer carries a slot-bound chain."""
+        from mergecraft.agents.registry import AgentRole, load_registry
+
+        registry = load_registry(settings=settings)
+        return bool(registry.resolve_roles(AgentRole.reviewer)[0].credential_env)
+
     async def _dispatch_selected_agent() -> tuple[str | None, AgentResult]:
         async def _single_attempt() -> tuple[str | None, AgentResult]:
             attempt_ctx = replace(run_ctx, stream_charges=ctx.stream_charges)
@@ -1095,7 +1105,9 @@ async def _run_agent_task_with_deadline(
                 model_pin=model_pin,
                 tool_state=tool_state,
                 run_once=_run_agent_once,
-                single_attempt=None if use_model_chain else _single_attempt,
+                single_attempt=(
+                    None if use_model_chain or _primary_reviewer_is_bound() else _single_attempt
+                ),
             )
         except BudgetExhausted as exc:
             _note_budget_exhaustion(ctx, exc)
