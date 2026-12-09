@@ -193,6 +193,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their key's indentation and collections reached through an alias. The refusal used to depend on reaching the
   interpreter's recursion limit, which made one test fail under coverage on `main`.
 
+- `mergecraft friend` refuses to read or write `.mergecraft/config.yaml` or
+  `.github/workflows/mergecraft.yml` through a symbolic link and never writes
+  outside the workspace: a linked directory or file on either path answers `409`
+  with the workspace-relative path and changes nothing. A failed save leaves
+  both files as they were, removes the files and directories the attempt
+  created, and answers a structured error instead of a bare `500`; a workspace
+  `.env` that is a symbolic link is refused too.
+
 - Local CLI repository flags accept `--cwd`, and credential flags require stdin for secret values.
   Expensive CI checks wait for the rules job. Release publication verifies full CI on
   the exact prepared commit.
