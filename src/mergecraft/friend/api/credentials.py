@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, SecretStr
 from mergecraft.cli.auth_cmd import set_gh_secret, write_env_value
 from mergecraft.cli.local_env import local_env_path_for_cwd
 from mergecraft.friend.credentials import clear_github_cache, repo_slug, status
+from mergecraft.friend.safe_files import UnsafePath, confined_path
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -87,9 +88,21 @@ def _write_secret(name: str, secret: str, repo_slug: str) -> None:
         raise WriteFailure(name)
 
 
-def _write_env(name: str, secret: str, env_path: Path) -> None:
+def _write_env(name: str, secret: str, env_path: Path, workspace: Workspace) -> None:
+    """Write one value into the workspace's ``.env``, refusing a symlinked file.
+
+    ``MERGECRAFT_ENV`` names its own file and the operator has taken the choice
+    (``cli/local_env.py`` documents that); the workspace ``.env`` does not, so a
+    link where it belongs is refused like any other pipeline path.
+    """
+    target = env_path
+    if env_path == workspace.root / ".env":
+        try:
+            target = confined_path(workspace.root, ".env")
+        except UnsafePath:
+            raise WriteFailure(name) from None
     try:
-        written = write_env_value(env_path, name, secret)
+        written = write_env_value(target, name, secret)
     except Exception:
         raise WriteFailure(name) from None
     if not written:
@@ -136,7 +149,7 @@ def put_credential(
                     return _error(409, "no-repository", "this workspace has no GitHub repository")
                 _write_secret(name, secret, slug)
             if needs_local:
-                _write_env(name, secret, local_env_path_for_cwd(workspace.root))
+                _write_env(name, secret, local_env_path_for_cwd(workspace.root), workspace)
         except WriteFailure:
             return _error(502, "write-failed", f"could not write {name}")
         written.append(name)

@@ -26,6 +26,7 @@ _PREREQUISITES = {
     "action-e2e",
     "image-scan-slim",
     "image-scan-analyzers",
+    "mutation-gate",
 }
 
 
@@ -144,7 +145,7 @@ def test_image_only_required_guard_still_requires_verified_candidate(verifier: s
     results: dict[str, dict[str, object]] = {name: {"result": "skipped"} for name in _PREREQUISITES}
     results["changes"] = {"result": "success", "outputs": {"image_only": "true"}}
     results["verify-rules"] = {"result": "success"}
-    for name in ("static-checks", "test", "security", "coverage-gate"):
+    for name in ("static-checks", "test", "security", "coverage-gate", "mutation-gate"):
         results[name] = {"result": "success"}
     results["deployment-candidate"] = {"result": verifier}
     run = subprocess.run(

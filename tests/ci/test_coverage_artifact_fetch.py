@@ -114,15 +114,16 @@ def test_exit_status_tracks_whether_a_publisher_can_still_deliver(
         assert json.loads((tmp_path / "out.json").read_text())["totals"] == {}
 
 
-def test_head_wait_outlasts_a_busy_runner_pool_and_stops_when_ci_has_finished() -> None:
-    steps = job(load_workflow("integration.yml"), "integration-pr")["steps"]
-    head = next(s for s in steps if s.get("name") == "Fetch head coverage from ci.yml artifact")
-    base = next(s for s in steps if str(s.get("name", "")).startswith("Fetch base coverage"))
-    assert "seq 1 300" in head["run"], "a 6 minute wait gave up and re-ran the coverage gate"
-    assert '"${rc}" -eq 3' in head["run"]
-    assert '"${rc}" -eq 3' in base["run"]
-    assert head["env"]["MERGECRAFT_COVERAGE_ARTIFACT_STATUS"] == "any"
-    assert base["env"]["MERGECRAFT_COVERAGE_ARTIFACT_STATUS"] == "any"
+def test_ci_delta_base_fetch_is_bounded_and_stops_when_the_base_run_finished() -> None:
+    """ci.yml's delta step polls a handful of times, never a 25-minute re-glance."""
+    steps = job(load_workflow("ci.yml"), "coverage-gate")["steps"]
+    delta = next(s for s in steps if str(s.get("name")) == "Coverage delta vs main")
+    assert "for attempt in 1 2 3 4 5 6" in delta["run"]
+    assert "MERGECRAFT_COVERAGE_EMPTY_GRACE_ATTEMPTS=2" in delta["run"]
+    assert '"${rc}" -eq 3' in delta["run"]
+    assert delta["env"]["MERGECRAFT_COVERAGE_ARTIFACT_STATUS"] == "any"
+    assert delta["env"]["MERGECRAFT_COVERAGE_ARTIFACT_EVENT"] == "push"
+    assert delta["env"]["MERGECRAFT_COVERAGE_ARTIFACT_REQUIRE_SUCCESS"] == "1"
 
 
 @pytest.mark.parametrize("status", ["queued", "waiting", "requested", "pending", "in_progress"])
@@ -198,8 +199,8 @@ def test_a_failed_run_is_still_accepted_when_success_is_not_required(tmp_path: P
     assert result.returncode == 0, result.stderr
 
 
-def test_integration_base_lookup_passes_the_branch_and_success_filters() -> None:
-    steps = job(load_workflow("integration.yml"), "integration-pr")["steps"]
-    base = next(s for s in steps if str(s.get("name", "")).startswith("Fetch base coverage"))
+def test_ci_delta_base_lookup_passes_the_branch_and_success_filters() -> None:
+    steps = job(load_workflow("ci.yml"), "coverage-gate")["steps"]
+    base = next(s for s in steps if str(s.get("name")) == "Coverage delta vs main")
     assert base["env"]["MERGECRAFT_COVERAGE_ARTIFACT_BRANCH"] == "${{ github.base_ref }}"
     assert base["env"]["MERGECRAFT_COVERAGE_ARTIFACT_REQUIRE_SUCCESS"] == "1"

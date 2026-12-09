@@ -42,6 +42,7 @@ RESET_ATTEMPT_FIELDS: tuple[str, ...] = (
     "finding_ledger_loaded",
     "judge_verdicts",
     "pending_review_publication",
+    "reviewer_running_models",
 )
 
 

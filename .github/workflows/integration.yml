@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: MIT
 # W12.1 / #21 — integration gate + W12.3 workflow-lint / npm-audit.
 #
-# PR: coverage delta against main's published base coverage. The mocked /
-# self-skipping ``@pytest.mark.integration`` suite itself runs once per PR, in
-# ci.yml ``deterministic-integration`` (it used to run again here). npm audit
-# and actionlint/zizmor are blocking steps of ci.yml's required jobs.
+# PR: the coverage delta is measured once per pull request, in ci.yml
+# ``coverage-gate`` ("Patch coverage" and "Coverage delta vs main"). This
+# workflow used to measure it a second time in ``integration-pr`` and no longer
+# does. The mocked / self-skipping ``@pytest.mark.integration`` suite also runs
+# once per PR, in ci.yml ``deterministic-integration``. npm audit and
+# actionlint/zizmor are blocking steps of ci.yml's required jobs.
 # Schedule / dispatch: live-provider integration with secrets (release
 # precondition — see .github/CONTRIBUTING.md §Cut a release), plus a non-blocking
 # unit-suite run with a per-run random seed (#776 / F9): a pinned seed fixes
@@ -39,138 +41,6 @@ jobs:
     uses: ./.github/workflows/classify-pr.yml
     with:
       classify-code: true
-
-  integration-pr:
-    name: Integration (PR / coverage delta / py${{ matrix.python }})
-    needs: changes
-    # PR only. A push to main is already gated by ci.yml coverage-gate and
-    # ci-cd.yml `make ci`; running the gate here a third time on every push
-    # bought nothing and delayed the base artifact PRs read.
-    if: >-
-      needs.changes.outputs.image_only != 'true' &&
-      github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 55
-    permissions:
-      contents: read
-      actions: read
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ["3.14"]
-    steps:
-      - name: Docs-only skip
-        if: github.event_name == 'pull_request' && needs.changes.outputs.code != 'true'
-        run: echo "::notice title=Integration skipped::Docs-only PR — integration leg skipped."
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
-        with:
-          # Ref-resolution checks ask git whether a tag or branch exists
-          # (README Action pin D25, tests/docs/support.py). A shallow fetch
-          # has neither, so they answer "no" on PR builds while passing on
-          # tag builds. Full history is what makes those answers truthful.
-          fetch-depth: 0
-          # #432 / D6 — score the merge result, not the PR head branch alone.
-          ref: >-
-            ${{ github.event_name == 'pull_request'
-                && format('refs/pull/{0}/merge', github.event.pull_request.number)
-                || github.ref }}
-          persist-credentials: false
-      - uses: ./.github/actions/bootstrap
-        if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
-        with:
-          python-version: ${{ matrix.python }}
-        env:
-          # Exporter unit tests run in coverage-measure (D14 / TH8).
-          MERGECRAFT_UV_EXTRAS: tracing
-      - name: Restore base coverage from main cache
-        id: base_coverage_cache
-        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14' && github.event_name == 'pull_request'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: coverage.json
-          key: mergecraft-coverage-main-${{ github.event.pull_request.base.sha }}
-      - name: Fetch base coverage (cache or ci-cd artifact)
-        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14' && github.event_name == 'pull_request'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          # Only a successful push run of the base branch (main's CI or CI/CD) may
-          # supply the baseline; the script also ignores every other workflow.
-          MERGECRAFT_COVERAGE_ARTIFACT_EVENT: push
-          MERGECRAFT_COVERAGE_ARTIFACT_BRANCH: ${{ github.base_ref }}
-          MERGECRAFT_COVERAGE_ARTIFACT_REQUIRE_SUCCESS: "1"
-          MERGECRAFT_COVERAGE_ARTIFACT_STATUS: any
-        run: |
-          set -euo pipefail
-          dest="${{ runner.temp }}/coverage-base.json"
-          base_sha="${{ github.event.pull_request.base.sha }}"
-          if [[ -f coverage.json ]]; then
-            cp coverage.json "${dest}"
-            echo "Using cached base coverage for ${base_sha} (coverage.json cache restore)"
-            exit 0
-          fi
-          chmod +x scripts/ci_fetch_coverage_artifact.sh
-          for attempt in $(seq 1 12); do
-            rc=0
-            MERGECRAFT_COVERAGE_ATTEMPT="${attempt}" scripts/ci_fetch_coverage_artifact.sh "${base_sha}" "${dest}" || rc=$?
-            if [[ "${rc}" -eq 0 ]]; then
-              echo "Base coverage artifact ready for ${base_sha} (attempt ${attempt})"
-              exit 0
-            fi
-            if [[ "${rc}" -eq 3 ]]; then
-              echo "Base ${base_sha} finished without publishing coverage; not waiting" >&2
-              break
-            fi
-            echo "Base coverage artifact not ready for ${base_sha} (attempt ${attempt}/12); sleeping 5s…" >&2
-            sleep 5
-          done
-          echo "Base coverage cache/artifact miss — the delta check is skipped; floors still gate in ci.yml coverage-gate" >&2
-          exit 1
-      - name: Fetch head coverage from ci.yml artifact
-        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14' && github.event_name == 'pull_request'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          MERGECRAFT_COVERAGE_ARTIFACT_EVENT: pull_request
-          # Read the artifact as soon as coverage-gate uploads it; do not wait
-          # for the rest of the CI run (image scans, e2e) to complete.
-          MERGECRAFT_COVERAGE_ARTIFACT_STATUS: any
-        run: |
-          set -euo pipefail
-          chmod +x scripts/ci_fetch_coverage_artifact.sh
-          dest="${{ runner.temp }}/coverage-head.json"
-          # integration-pr often starts before ci.yml finishes; poll for the artifact.
-          head_sha="${{ github.event.pull_request.head.sha }}"
-          # Wait up to 25 minutes: ci.yml's coverage-gate can start late when the
-          # runner pool is busy, and giving up early meant a full coverage re-run
-          # here (10-13 minutes, measured on 6 of 14 PR runs after #1392). Stop at
-          # once when every ci.yml run for the SHA has finished without publishing.
-          for attempt in $(seq 1 300); do
-            rc=0
-            MERGECRAFT_COVERAGE_ATTEMPT="${attempt}" scripts/ci_fetch_coverage_artifact.sh "${head_sha}" "${dest}" || rc=$?
-            if [[ "${rc}" -eq 0 ]]; then
-              echo "Head coverage artifact ready for ${head_sha} (attempt ${attempt})"
-              exit 0
-            fi
-            if [[ "${rc}" -eq 3 ]]; then
-              echo "CI finished for ${head_sha} without publishing coverage; not waiting" >&2
-              break
-            fi
-            echo "Head coverage artifact not ready for ${head_sha} (attempt ${attempt}/300); sleeping 5s…" >&2
-            sleep 5
-          done
-          echo "Head coverage artifact never appeared — the delta gate requires this artifact" >&2
-          exit 1
-      - name: Coverage ratchet
-        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14'
-        env:
-          GITHUB_EVENT_NAME: ${{ github.event_name }}
-          GITHUB_BASE_REF: ${{ github.base_ref }}
-          GITHUB_WORKSPACE: ${{ github.workspace }}
-          MERGECRAFT_BASE_COVERAGE_PATH: ${{ runner.temp }}/coverage-base.json
-          MERGECRAFT_HEAD_COVERAGE_PATH: ${{ runner.temp }}/coverage-head.json
-        run: bash scripts/ci_coverage_delta_gate.sh
 
   # npm audit and actionlint/zizmor are blocking steps in ci.yml now: npm audit
   # in `Verify (security audit py3.14)`, actionlint/zizmor in `Static checks
