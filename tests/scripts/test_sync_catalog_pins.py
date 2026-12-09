@@ -9,12 +9,15 @@ the lock never changes what these tests expect.
 
 from __future__ import annotations
 
+import os
+import stat
 from typing import TYPE_CHECKING
 
 import pytest
 from scripts.sync_catalog_pins import (
     CATALOG_DIR,
     LOCAL_ANALYZERS_DOC,
+    STALE_SENTINEL,
     UV_LOCK,
     PinSyncError,
     entrypoint,
@@ -320,3 +323,108 @@ def test_an_unexpected_error_never_exits_with_the_stale_code(
     err = capsys.readouterr().err
     assert "Traceback" in err
     assert "RuntimeError: planner bug" in err
+
+
+# --- all-or-nothing rewrite ----------------------------------------------------
+
+
+def _all_bumped() -> dict[str, str | tuple[str, ...]]:
+    return _bumped(typos="1.53.0", vulture="2.17", bandit="1.9.5")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write a read-only file")
+def test_a_read_only_target_aborts_the_rewrite_before_any_file_changes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _tree(tmp_path, lock=_all_bumped())
+    locked = root / CATALOG_DIR / "vulture.yaml"
+    locked.chmod(0o444)
+    before = _snapshot(root)
+
+    assert main(["--root", str(root)]) == 2
+
+    out, err = capsys.readouterr()
+    assert err == (
+        f"sync_catalog_pins: {CATALOG_DIR / 'vulture.yaml'}: cannot write (read-only); "
+        "nothing was rewritten\n"
+    )
+    assert out == ""
+    assert _snapshot(root) == before, "every file byte-identical, and no temp file left"
+
+
+def test_a_failed_replace_names_the_files_already_replaced(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If the final rename fails part-way, the error lists what already moved."""
+    root = _tree(tmp_path, lock=_all_bumped())
+    before = _snapshot(root)
+    real_replace = os.replace
+    calls: list[str] = []
+
+    def _replace(src: str, dst: str) -> None:
+        calls.append(dst)
+        if len(calls) == 2:
+            raise PermissionError(13, "Permission denied")
+        real_replace(src, dst)
+
+    monkeypatch.setattr("scripts.sync_catalog_pins.os.replace", _replace)
+
+    assert main(["--root", str(root)]) == 2
+
+    err = capsys.readouterr().err
+    assert err == (
+        f"sync_catalog_pins: {CATALOG_DIR / 'vulture.yaml'}: cannot replace (Permission denied); "
+        f"already rewritten: {CATALOG_DIR / 'typos.yaml'}\n"
+    )
+    after = _snapshot(root)
+    assert set(after) == set(before), "no temp file left behind"
+    typos_key = str(CATALOG_DIR / "typos.yaml")
+    assert after[typos_key] != before[typos_key]
+    assert {k: v for k, v in after.items() if k != typos_key} == {
+        k: v for k, v in before.items() if k != typos_key
+    }
+
+
+def test_a_crlf_manifest_keeps_its_line_endings_and_mode(tmp_path: Path) -> None:
+    root = _tree(tmp_path, lock=_bumped(typos="1.53.0"))
+    manifest = root / CATALOG_DIR / "typos.yaml"
+    manifest.write_bytes(manifest.read_bytes().replace(b"\n", b"\r\n"))
+    manifest.chmod(0o640)
+
+    assert main(["--check", "--root", str(root)]) == 1
+    assert main(["--root", str(root)]) == 0
+
+    raw = manifest.read_bytes()
+    assert b'version: "1.53.0"\r\n' in raw
+    assert raw.count(b"\r\n") == raw.count(b"\n"), "every line still ends in CRLF"
+    assert stat.S_IMODE(manifest.stat().st_mode) == 0o640
+    assert main(["--check", "--root", str(root)]) == 0
+
+
+def test_an_in_step_crlf_manifest_is_left_alone(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    manifest = root / CATALOG_DIR / "typos.yaml"
+    manifest.write_bytes(manifest.read_bytes().replace(b"\n", b"\r\n"))
+    before = manifest.read_bytes()
+
+    assert main(["--root", str(root)]) == 0
+
+    assert manifest.read_bytes() == before
+
+
+# --- the stale sentinel the workflow requires alongside exit 1 ----------------
+
+
+def test_only_a_stale_check_prints_the_sentinel(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stale_root = _tree(tmp_path / "stale", lock=_bumped(typos="1.53.0"))
+    assert main(["--check", "--root", str(stale_root)]) == 1
+    assert capsys.readouterr().err.splitlines().count(STALE_SENTINEL) == 1
+
+    fresh_root = _tree(tmp_path / "fresh")
+    assert main(["--check", "--root", str(fresh_root)]) == 0
+    broken_root = _tree(tmp_path / "broken")
+    (broken_root / UV_LOCK).unlink()
+    assert main(["--check", "--root", str(broken_root)]) == 2
+    assert STALE_SENTINEL not in capsys.readouterr().err
