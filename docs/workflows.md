@@ -217,7 +217,9 @@ issues-showcase-readiness follow-up. -->
   with no mergeCraft-operated service in the path. If `jev.enabled: true` and
   `TYPESAFE_API_KEY` are set, Jev also sends review content to TypeSafe without
   redaction; see [Data sent to TypeSafe](jev-gate-patterns.md#data-sent-to-typesafe).
-  The GitHub Action's PR review does not call Jev in this release.
+  This includes the GitHub Action's PR review, which sends the PR diff, the
+  findings and the review body after the review; the answer is advisory and
+  never changes the approval.
 - **Comment triggers are authorized, not authenticated-by-content** — only
   `OWNER`/`MEMBER`/`COLLABORATOR` associations can invoke; the body is never
   consulted. Two opt-in knobs (`allow_pr_target_comments`,

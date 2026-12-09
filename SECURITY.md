@@ -69,12 +69,17 @@ TypeSafe's hosted System One API (`https://api.typesafe.ai`) with your
   `mergecraft mcp serve` review tool) sends the changed hunks with their paths,
   the full diff, each finding's message, path, lines and cited code, and the
   claims in the rendered review;
+- the GitHub Action's PR review (`mergecraft gha`, with `TYPESAFE_API_KEY` in
+  the workflow environment), after the review is written, sends the PR diff
+  with its hunks and paths, each finding's message, path, lines and cited code,
+  and the claims in the review body. The answer is shown as an advisory section
+  of the review record and never changes the approval. With `risk.mode: jev`
+  the Action also sends an excerpt of the PR diff before the review starts;
 - `mergecraft verify-behavior` sends each acceptance criterion and the
   reproduction claim together with the page text it observed.
 
 mergeCraft keeps only the fields each question pack needs, but it does not
-redact that content, so secrets in the diff go too. The PR review that the
-GitHub Action runs does not call Jev in this release. Leave `jev.enabled` off
+redact that content, so secrets in the diff go too. Leave `jev.enabled` off
 if your code may only go to your model provider. The full list of what is sent
 per call is in
 [docs/jev-gate-patterns.md](docs/jev-gate-patterns.md#data-sent-to-typesafe).

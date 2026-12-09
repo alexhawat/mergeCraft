@@ -95,7 +95,6 @@ async def test_action_review_calls_jev_only_when_enabled(
     assert on.outcome is off.outcome
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_security_policy_says_the_action_review_can_call_jev() -> None:
     security = (_REPO_ROOT / "SECURITY.md").read_text(encoding="utf-8")
     workflows = (_REPO_ROOT / "docs" / "workflows.md").read_text(encoding="utf-8")
