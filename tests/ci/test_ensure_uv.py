@@ -16,7 +16,6 @@ import subprocess
 from pathlib import Path
 from typing import Final
 
-import pytest
 import yaml
 
 from tests.ci.workflow_support import REPO_ROOT, read_text
@@ -90,7 +89,6 @@ def _run_ensure_uv(
     return result, calls
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_uv_on_path_makes_no_request_and_prints_nothing(tmp_path: Path) -> None:
     result, calls = _run_ensure_uv(tmp_path, with_uv=True)
     assert calls == [], f"ensure-uv downloaded although uv is on PATH: {calls}"
@@ -98,7 +96,6 @@ def test_uv_on_path_makes_no_request_and_prints_nothing(tmp_path: Path) -> None:
     assert result.stdout == "", result.stdout
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_uv_given_as_make_variable_makes_no_request(tmp_path: Path) -> None:
     """``make setup UV=/path/to/uv`` (the bootstrap action's spelling) counts as installed."""
     uv = tmp_path / "elsewhere" / "uv"
@@ -110,7 +107,6 @@ def test_uv_given_as_make_variable_makes_no_request(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_missing_uv_fetches_only_the_pinned_installer(tmp_path: Path) -> None:
     version = _bootstrap_uv_version()
     result, calls = _run_ensure_uv(tmp_path, with_uv=False)
@@ -121,7 +117,6 @@ def test_missing_uv_fetches_only_the_pinned_installer(tmp_path: Path) -> None:
     assert result.returncode != 0, result.stdout + result.stderr
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_no_install_opt_out_stops_with_instructions(tmp_path: Path) -> None:
     version = _bootstrap_uv_version()
     result, calls = _run_ensure_uv(
@@ -134,7 +129,6 @@ def test_no_install_opt_out_stops_with_instructions(tmp_path: Path) -> None:
     assert _INSTALL_PAGE in output, output
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_makefile_uv_version_matches_the_bootstrap_action() -> None:
     """One pin: a bump of either copy fails here until the other follows."""
     match = _UV_VERSION.search(read_text("Makefile"))

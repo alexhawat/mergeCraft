@@ -8,7 +8,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 import yaml
 
 from tests.ci.workflow_support import REPO_ROOT
@@ -18,7 +17,6 @@ from tests.ci.workflow_support import REPO_ROOT
 _FAKE_CURL = '#!/bin/sh\nprintf "%s\\n" "$*" >> "$FAKE_CURL_LOG"\nexit 7\n'
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_ci_bootstrap_rejects_stale_lock_without_rewriting(tmp_path: Path) -> None:
     uv = shutil.which("uv")
     assert uv, "uv is required for the repository's bootstrap contract"
