@@ -89,7 +89,6 @@ def _parse_theme_blocks(css: str) -> dict[str, dict[str, str]]:
     return blocks
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_no_module_names_a_network_api() -> None:
     files = sorted(STATIC.rglob("*.js"))
     assert files
@@ -106,7 +105,6 @@ def test_no_module_names_a_network_api() -> None:
     assert (STATIC / "transport.js").is_file()
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_only_the_bridge_posts_messages_and_never_to_star() -> None:
     bridge = STATIC / "bridge.js"
     assert bridge.is_file(), "bridge.js must exist"
@@ -119,7 +117,6 @@ def test_only_the_bridge_posts_messages_and_never_to_star() -> None:
     assert '"*"' not in _strip_comments(bridge.read_text(encoding="utf-8"))
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_hosted_import_closure_excludes_the_laptop_only_modules() -> None:
     closure = _closure(STATIC)
     names = {path.relative_to(STATIC).as_posix() for path in closure}
@@ -134,7 +131,6 @@ def test_hosted_import_closure_excludes_the_laptop_only_modules() -> None:
     assert dynamic == []
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_hosted_closure_uses_no_storage_cookie_top_or_opener() -> None:
     forbidden = ("localStorage", "sessionStorage", "document.cookie", "window.top", ".opener")
     offenders = [
@@ -146,7 +142,6 @@ def test_hosted_closure_uses_no_storage_cookie_top_or_opener() -> None:
     assert offenders == []
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_hosted_html_has_relative_urls_no_inline_code_and_loads_three_files() -> None:
     page = STATIC / "hosted.html"
     assert page.is_file(), "hosted.html must exist"
@@ -161,7 +156,6 @@ def test_hosted_html_has_relative_urls_no_inline_code_and_loads_three_files() ->
     assert "<link" in html
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_hosted_html_has_no_repositories_or_library_link() -> None:
     page = STATIC / "hosted.html"
     assert page.is_file(), "hosted.html must exist"
@@ -170,7 +164,6 @@ def test_hosted_html_has_no_repositories_or_library_link() -> None:
         assert forbidden not in html
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_hosted_files_are_served_with_the_hosted_headers(tmp_path: Path) -> None:
     from fastapi.testclient import TestClient
 

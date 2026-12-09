@@ -84,22 +84,18 @@ def test_fake_host_under_node() -> None:
     _run("fake-host.test.js")
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_transport_module_under_node() -> None:
     _run("transport.test.js")
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_router_module_under_node() -> None:
     _run("router.test.js")
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_bridge_module_under_node() -> None:
     _run("bridge.test.js")
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_hosted_start_under_node() -> None:
     _run("hosted-start.test.js")
 
