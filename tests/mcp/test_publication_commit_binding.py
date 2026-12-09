@@ -79,6 +79,25 @@ def _review_outcome(ctx: ToolContext) -> RunOutcome:
     return review_outcome(ctx)
 
 
+def _read_the_scope_diff(ctx: ToolContext) -> None:
+    """Record the reviewer reading the diff the scope tool just registered.
+
+    Re-registering the scope moves ``review_scope_tool_call_start``, so the read
+    ``publication_ctx`` made no longer covers this scope. The fixture diff adds no
+    line, and a hunk that adds nothing is evidenced only by its diff section.
+    """
+    from mergecraft.evidence.trajectory import record_tool_call
+
+    diff_path = primary_repo_state(ctx.tool_state).diff_path
+    assert diff_path is not None
+    record_tool_call(
+        ctx.tool_state,
+        tool="shell",
+        arguments={"command": f"cat {diff_path}"},
+        ok=True,
+    )
+
+
 @pytest.mark.asyncio
 async def test_review_is_not_published_without_a_bound_commit(tmp_path: Path) -> None:
     """No reviewed commit bound: no POST, the refusal is recorded, run inconclusive."""
@@ -108,6 +127,7 @@ async def test_establish_review_scope_binds_the_validated_head(tmp_path: Path) -
 
     assert scoped.is_error is False, scoped.content[0]["text"]
     assert primary_repo_state(ctx.tool_state).checkout_sha == HEAD_SHA.lower()
+    _read_the_scope_diff(ctx)
     await submit_verdict(ctx, "approve")
     await publish_pull_request_review(ctx)
     assert [payload["commit_id"] for payload in _client(ctx).review_payloads] == [HEAD_SHA]
@@ -122,6 +142,7 @@ async def test_second_publish_on_same_commit_posts_nothing(tmp_path: Path) -> No
     await establish_review_scope_tool(ctx).execute(
         {"diff_path": str(diff_path), "base_sha": "0" * 40, "head_sha": HEAD_SHA}
     )
+    _read_the_scope_diff(ctx)
     await submit_verdict(ctx, "request_changes", [finding("Unchecked index.")])
 
     first = await publish_pull_request_review(ctx)
