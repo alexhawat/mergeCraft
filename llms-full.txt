@@ -644,7 +644,13 @@ the cap and the tokens used in the evidence packet, and **never grants
 Critical or Major finding, and usage over the cap or a malformed answer is
 `inconclusive`. Any read
 failure, truncated listing or file without a patch is a full review. The PR
-title, body and labels are never inputs.
+title, body and labels are never inputs. Neither tier skips policy: before a
+`skip` or `lite` tier takes the agent's place, the repository's policy rules are
+evaluated on the complete changed-path list, read for the run's own head and
+base commits, and a blocking rule (one scoped over `**/*.lock`, say) fails
+`mergecraft-approval`. When that cannot be done (a listing that cannot be
+pinned or is truncated, a base commit the checkout does not hold, an evaluation
+error) the run gets the full review instead.
 
 **Re-approval over changelog prose (`review.fastPath.reapproval`).** Off by
 default; needs `review.fastPath.enabled` in the operator's base-side config.

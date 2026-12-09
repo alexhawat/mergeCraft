@@ -1520,8 +1520,9 @@ def _evaluate_change_set(
 
 
 #: Cache key of a policy evaluation made without a review diff: a run whose
-#: every changed path is ignored skips the agent, so no diff is ever written.
-_NO_REVIEW_DIFF = "(no review diff: every changed path is ignored)"
+#: agent is skipped (every changed path ignored, a ``skip`` or ``lite`` triage
+#: tier) never writes one.
+_NO_REVIEW_DIFF = "(no review diff: the agent did not review)"
 
 
 class PolicyBaseUnavailableError(RuntimeError):
@@ -1533,11 +1534,11 @@ def evaluate_policy_without_review_diff(
 ) -> list[Finding]:
     """Evaluate policy for a run that skips the agent before any review diff exists.
 
-    A pull request whose every path is ignored is never shown to the agent, but
-    its rules still judge it: the complete changed-path list goes through the
-    same evaluator the review path uses, and the rows are cached on the run so
-    the evidence packet and the approval check read them as they read any policy
-    row.
+    A pull request the agent never sees (every path ignored, a ``skip`` or
+    ``lite`` triage tier) is still judged by its rules: the complete
+    changed-path list goes through the same evaluator the review path uses, and
+    the rows are cached on the run so the evidence packet and the approval
+    check read them as they read any policy row.
 
     Nothing on such a run has fetched the base commit. Unless the policy is the
     operator's own snapshot, the rules are read from ``base_sha``; when that
@@ -1611,8 +1612,8 @@ def ensure_policy_evaluated(ctx: Any) -> list[Finding]:
     diff_path = primary_repo_state(state).diff_path
     cached = state.policy_evaluation
     if not diff_path:
-        # A run that skipped the agent because every path is ignored has no
-        # review diff; its policy was evaluated on the complete listing.
+        # A run that skipped the agent (every path ignored, a fast-path tier)
+        # has no review diff; its policy was evaluated on the complete listing.
         if isinstance(cached, PolicyEvaluation) and cached.diff_path == _NO_REVIEW_DIFF:
             return list(cached.rows)
         return []

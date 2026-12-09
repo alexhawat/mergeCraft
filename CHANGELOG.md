@@ -62,6 +62,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the repository's policy. The agent review is skipped as before; a blocking policy rule is
   reported and fails the `mergecraft-approval` check. When the policy cannot be read from the
   pull request's base commit there, the review runs instead.
+- A pull request that `review.fastPath` skips or sends to the `lite` tier is still judged by the
+  repository's policy: a blocking rule fails the `mergecraft-approval` check. When the policy
+  cannot be evaluated on the pull request's complete file list, the full review runs instead.
 
 ## 0.1.0a8
 ### Security

@@ -317,6 +317,12 @@ async def _triage_gate(ctx: RunContext) -> SkipAgentReview | LiteAgentReview | N
     config are never read. With ``review.fastPath.reapproval`` enabled, the
     re-approval proof (:func:`_reapproval_gate`) runs first and may return a
     ``SkipAgentReview`` that carries a trusted prior pass over to this head.
+
+    Neither tier writes a review diff, so neither skips policy: before a
+    ``skip`` or ``lite`` tier returns, the repository's policy is evaluated on
+    the complete changed-path list (:func:`_policy_before_agentless_tier`), and
+    a blocking rule fails the approval check. When that cannot be done the
+    decision becomes ``full`` and the normal review runs.
     """
     assert ctx.settings is not None
     assert ctx.tool_state is not None
@@ -347,6 +353,19 @@ async def _triage_gate(ctx: RunContext) -> SkipAgentReview | LiteAgentReview | N
         instruction_extra_filenames=ctx.settings.review.instruction_extra_filenames,
     )
     ctx.tool_state.triage = decision
+    agentless = decision.tier == "skip" or (decision.tier == "lite" and inputs is not None)
+    if agentless and not await _policy_before_agentless_tier(
+        ctx, int(pull["number"]), gate="fast path"
+    ):
+        decision = TriageDecision(
+            tier="full",
+            recognizer=None,
+            reason="policy could not be evaluated before the fast path, so the pull request "
+            "gets a full review",
+        )
+        ctx.tool_state.triage = decision
+        logger.warning("» Tier: full — {}", decision.reason)
+        return None
     if decision.tier == "lite" and inputs is not None:
         return await _run_lite_tier(ctx, decision, diff_text=inputs.diff_text)
     if decision.tier != "skip":
@@ -470,8 +489,20 @@ async def _superseded_head_gate(ctx: RunContext) -> SkipAgentReview | None:
     return SkipAgentReview(reason=decision.reason)
 
 
-def _policy_on_ignored_paths(ctx: RunContext, paths: list[str], *, base_sha: str) -> bool:
-    """Evaluate policy on an all-ignored change set; ``False`` when it could not run.
+def _pinned_revisions(event: dict[str, Any]) -> tuple[str, str] | None:
+    """The event's head and base commits, or ``None`` when either is not a full SHA."""
+    from mergecraft.config.trust_policy import bound_head_sha
+    from mergecraft.review_policy.ignore_paths import _event_base_sha
+
+    head_sha = bound_head_sha(event, event_name=os.environ.get("GITHUB_EVENT_NAME", ""))
+    base_sha = _event_base_sha(event)
+    if not _is_full_sha(head_sha) or not _is_full_sha(base_sha):
+        return None
+    return head_sha, base_sha
+
+
+def _policy_on_listed_paths(ctx: RunContext, paths: list[str], *, base_sha: str, gate: str) -> bool:
+    """Evaluate policy on a change set the agent will not see; ``False`` when it could not run.
 
     The rows are cached on the run, where the evidence packet and the approval
     check read them. A failure here is doubt, and doubt reviews: the caller
@@ -487,14 +518,44 @@ def _policy_on_ignored_paths(ctx: RunContext, paths: list[str], *, base_sha: str
         )
     except Exception as err:  # policy must judge this change; failing it reviews
         logger.warning(
-            "ignore_paths: policy could not be evaluated on the ignored paths, "
-            "reviewing every file: {}",
+            "{}: policy could not be evaluated without a review diff, reviewing every file: {}",
+            gate,
             type(err).__name__,
         )
         return False
     if rows:
-        logger.warning("ignore_paths: {} policy row(s) on the ignored paths", len(rows))
+        logger.warning("{}: {} policy row(s) on the changed paths", gate, len(rows))
     return True
+
+
+async def _policy_before_agentless_tier(ctx: RunContext, pull_number: int, *, gate: str) -> bool:
+    """Evaluate policy for a tier that takes the agent's place; ``False`` is doubt.
+
+    The complete changed-path list is read for the event's head and base
+    commits, as the all-ignored gate reads it; a listing that cannot be pinned
+    to both, a truncated or failed listing, or a policy evaluation that fails
+    (a base commit the checkout does not hold included) returns ``False``.
+    """
+    assert ctx.tool_context is not None
+    event = ctx.gh_event if isinstance(ctx.gh_event, dict) else {}
+    pinned = _pinned_revisions(event)
+    if pinned is None:
+        logger.info("{}: the file listing cannot be pinned to the run's head and base", gate)
+        return False
+    head_sha, base_sha = pinned
+    repo = ctx.tool_context.repo
+    paths = await list_pull_request_paths(
+        ctx.tool_context.scm,
+        repo.owner,
+        repo.name,
+        pull_number,
+        head_sha=head_sha,
+        base_sha=base_sha,
+    )
+    if not paths:
+        logger.info("{}: the complete file listing could not be read", gate)
+        return False
+    return _policy_on_listed_paths(ctx, paths, base_sha=base_sha, gate=gate)
 
 
 async def _ignore_paths_gate(ctx: RunContext) -> SkipAgentReview | None:
@@ -544,14 +605,11 @@ async def _ignore_paths_gate(ctx: RunContext) -> SkipAgentReview | None:
         return None
     if os.environ.get("GITHUB_EVENT_NAME", "") not in _IGNORE_SKIP_EVENTS:
         return None
-    from mergecraft.config.trust_policy import bound_head_sha
-    from mergecraft.review_policy.ignore_paths import _event_base_sha
-
-    head_sha = bound_head_sha(event, event_name=os.environ.get("GITHUB_EVENT_NAME", ""))
-    base_sha = _event_base_sha(event)
-    if not _is_full_sha(head_sha) or not _is_full_sha(base_sha):
+    pinned = _pinned_revisions(event)
+    if pinned is None:
         logger.info("ignore_paths: the file listing cannot be pinned to the run's head and base")
         return None
+    head_sha, base_sha = pinned
     paths = await list_pull_request_paths(
         ctx.tool_context.scm,
         repo.owner,
@@ -565,7 +623,7 @@ async def _ignore_paths_gate(ctx: RunContext) -> SkipAgentReview | None:
     kept, ignored = ignore.partition(paths)
     if kept:
         return None
-    if not _policy_on_ignored_paths(ctx, paths, base_sha=base_sha):
+    if not _policy_on_listed_paths(ctx, paths, base_sha=base_sha, gate="ignore_paths"):
         return None
     reason = f"nothing to review: all {len(ignored)} changed file(s) are ignored by config"
     ctx.tool_state.ignored_review_paths = ignored
