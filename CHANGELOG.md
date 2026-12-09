@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Hosted editor, contract 2: a my-ci pipeline can hold reviewers in parallel as well as in
+  sequence, each with a lens, a "required" flag and a timeout; pipelines stored in the earlier
+  shape are read unchanged. The page gets a catalog of models, lenses and starter templates; a
+  template applied to a my-ci repository asks for a credential name per slot. A preview shows
+  whether my-ci would skip a pull request and which reviewers would run, in which order and with
+  which model first, without a model call, and my-ci can be asked to run the saved pipeline. A
+  pipeline that starts with a free-tier model shows a warning. A host must speak contract 2.
+
 - The Action-image test now runs a provider that never submits a verdict, one that requests
   changes, one that crashes mid-stream, one that prints malformed output and one that approves
   in a non-review mode, and checks that none of them yields a successful approval check or an
@@ -23,8 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `mergecraft friend --hosted`: a separate mode for a host such as my-ci. It serves a Unix
   socket only (`--socket`, `--token-file`, `--frame-ancestor`), holds no repository and no
   credential, and answers stateless routes that check a config text, apply edits through the
-  config writer, and draw the pipeline the host computed. This release speaks editor contract
-  1 (`mergecraft friend --hosted --print-contract`). `mergecraft friend` without `--hosted` is
+  config writer, and draw the pipeline the host computed. The first hosted release spoke editor
+  contract 1; the contract 2 entry above states what this one speaks
+  (`mergecraft friend --hosted --print-contract`). `mergecraft friend` without `--hosted` is
   unchanged.
 
 - `mergecraft friend --hosted`: the editor page for a host such as my-ci. It runs in the host's
