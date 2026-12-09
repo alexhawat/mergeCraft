@@ -70,11 +70,15 @@ TypeSafe's hosted System One API (`https://api.typesafe.ai`) with your
   the full diff, each finding's message, path, lines and cited code, and the
   claims in the rendered review;
 - the GitHub Action's PR review (`mergecraft gha`, with `TYPESAFE_API_KEY` in
-  the workflow environment), after the review is written, sends the PR diff
-  with its hunks and paths, each finding's message, path, lines and cited code,
-  and the claims in the review body. The answer is shown as an advisory section
-  of the review record and never changes the approval. With `risk.mode: jev`
-  the Action also sends an excerpt of the PR diff before the review starts;
+  the workflow environment) calls Jev whenever it writes its run record: after
+  a full review, a lite review, or a run whose model verdict was not accepted,
+  and on untrusted (fork) runs too. Each call sends the full PR diff and its
+  hunks with their paths and each finding's message, path, lines and cited
+  code; when the run has a review body it also sends the claims in it. On an
+  untrusted run the text is fenced as untrusted, but it is still sent. The
+  answer is shown as an advisory section of the run record and never changes
+  the approval. With `risk.mode: jev` the Action also sends an excerpt of the
+  PR diff before the review starts;
 - `mergecraft verify-behavior` sends each acceptance criterion and the
   reproduction claim together with the page text it observed.
 

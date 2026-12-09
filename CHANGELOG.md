@@ -36,8 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   finding on the empty `.mergecraft/learnings.md` that `init` wrote. Adding the file with
   anything but the lines `init` writes, editing it or deleting it is reported as before.
 - `SECURITY.md`, `docs/workflows.md` and `docs/jev-gate-patterns.md` said the Action's PR
-  review does not call Jev. It does when `jev.enabled` is on: after the review it sends the
-  diff, the findings and the review's claims. The pages now say so.
+  review does not call Jev. It does when `jev.enabled` is on: every run that writes its run
+  record, including lite runs, runs with no accepted verdict and untrusted runs, sends the
+  diff, the findings and the review's claims. The pages now say so, and
+  `docs/architecture.md` no longer says the Jev gate runs before the reviewer.
 
 ### Internal
 

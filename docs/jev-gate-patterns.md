@@ -56,9 +56,13 @@ is redacted, so a secret in the diff or the page reaches TypeSafe.
 "Local review" means the offline review engine behind `mergecraft review` and
 the `mergecraft mcp serve` review tool. A dry run makes no Jev call. "Action PR
 review" means the GitHub Action's review (`mergecraft gha`) with
-`TYPESAFE_API_KEY` in the workflow environment. The four packs they share run
-after the generative review has finished; on the Action their answer is an
-advisory section of the review record and never changes the approval.
+`TYPESAFE_API_KEY` in the workflow environment. On a local review the four
+packs they share run after the generative review has finished. On the Action
+they run whenever the run writes its run record: after a full review, a lite
+review, or a run whose model verdict was not accepted, and on untrusted runs
+too (fenced, still sent). `claim/v1` runs only when the run has a review body.
+Their answer is an advisory section of the run record and never changes the
+approval.
 `align/v1` is registered, but no production path calls it.
 
 The GitHub Action PR review (`mergecraft gha`) can call `risk/v1` before agent
