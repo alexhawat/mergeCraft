@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import pytest
 from tests.support.finalize_harness import run_finalize
+from tests.support.github_error_bodies import github_error_body, github_http_error
 from tests.support.publication import (
     RecordingReviewGitHub,
     finding,
@@ -39,13 +40,11 @@ from tests.support.publication import (
 from mergecraft.mcp.review import publish_pull_request_review
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from mergecraft.mcp.context import ToolContext
 
-_DOCS_URL = "https://docs.github.com/rest/pulls/reviews#create-a-review-for-a-pull-request"
-_OWN_PR_REQUEST_CHANGES = "Review Can not request changes on your own pull request"
-_OWN_PR_APPROVE = "Review Can not approve your own pull request"
 _DOWNGRADE_LINE = (
     "Changes requested. GitHub does not accept a change request from the account that "
     "opened this pull request, so this review is posted as a comment."
@@ -53,35 +52,36 @@ _DOWNGRADE_LINE = (
 _FINDING_BODY = "Verified Major: the retry loop never backs off."
 
 
-def _github_422(body: dict[str, Any]) -> httpx.HTTPStatusError:
-    request = httpx.Request("POST", "https://api.github.com/repos/acme/demo/pulls/7/reviews")
-    response = httpx.Response(422, request=request, json=body)
-    return httpx.HTTPStatusError("422", request=request, response=response)
-
-
-def _refusal_body(message: str) -> dict[str, Any]:
-    return {
-        "message": "Unprocessable Entity",
-        "errors": [message],
-        "documentation_url": _DOCS_URL,
-        "status": "422",
-    }
+def _github_422(kind: str, *, wording: Callable[[str], str] | None = None) -> httpx.HTTPStatusError:
+    """The scripted 422 for ``kind``; ``wording`` re-cases its ``errors[]`` strings."""
+    error = github_http_error(
+        kind, method="POST", url="https://api.github.com/repos/acme/demo/pulls/7/reviews"
+    )
+    if wording is None:
+        return error
+    body = github_error_body(kind)
+    body["errors"] = [wording(text) for text in body["errors"]]
+    response = httpx.Response(error.response.status_code, request=error.request, json=body)
+    return httpx.HTTPStatusError(str(error), request=error.request, response=response)
 
 
 class _RefusesEventGitHub(RecordingReviewGitHub):
-    """Answers a review POST carrying ``refused_event`` with ``body`` as a 422."""
+    """Answers a review POST carrying ``refused_event`` with the 422 named ``kind``."""
 
-    def __init__(self, *, refused_event: str, body: dict[str, Any]) -> None:
+    def __init__(
+        self, *, refused_event: str, kind: str, wording: Callable[[str], str] | None = None
+    ) -> None:
         super().__init__()
         self._refused_event = refused_event
-        self._body = body
+        self._kind = kind
+        self._wording = wording
 
     async def create_review(
         self, owner: str, repo: str, pull_number: int, **payload: Any
     ) -> dict[str, Any]:
         if payload.get("event") == self._refused_event:
             self.review_payloads.append(dict(payload))
-            raise _github_422(self._body)
+            raise _github_422(self._kind, wording=self._wording)
         return await super().create_review(owner, repo, pull_number, **payload)
 
 
@@ -93,9 +93,7 @@ class _RefusesAnchorGitHub(RecordingReviewGitHub):
     ) -> dict[str, Any]:
         if payload.get("comments"):
             self.review_payloads.append(dict(payload))
-            raise _github_422(
-                _refusal_body("Pull request review thread line must be part of the diff")
-            )
+            raise _github_422("review_422_unanchorable_strings")
         return await super().create_review(owner, repo, pull_number, **payload)
 
 
@@ -120,14 +118,18 @@ async def _request_changes_ctx(tmp_path: Path, github: RecordingReviewGitHub) ->
 
 
 @pytest.mark.parametrize(
-    "message",
-    [_OWN_PR_REQUEST_CHANGES, _OWN_PR_REQUEST_CHANGES.lower(), _OWN_PR_REQUEST_CHANGES.upper()],
+    "wording",
+    [None, str.lower, str.upper],
     ids=["github-wording", "lower-case", "upper-case"],
 )
 async def test_refused_request_changes_is_published_as_a_comment(
-    tmp_path: Path, message: str
+    tmp_path: Path, wording: Callable[[str], str] | None
 ) -> None:
-    github = _RefusesEventGitHub(refused_event="REQUEST_CHANGES", body=_refusal_body(message))
+    github = _RefusesEventGitHub(
+        refused_event="REQUEST_CHANGES",
+        kind="review_422_own_pr_request_changes",
+        wording=wording,
+    )
     ctx = await _request_changes_ctx(tmp_path, github)
 
     try:
@@ -179,7 +181,7 @@ async def test_refused_request_changes_blocks_exactly_like_a_published_one(
     accepted_dir, refused_dir = run_dirs
     accepted_github = RecordingReviewGitHub()
     refused_github = _RefusesEventGitHub(
-        refused_event="REQUEST_CHANGES", body=_refusal_body(_OWN_PR_REQUEST_CHANGES)
+        refused_event="REQUEST_CHANGES", kind="review_422_own_pr_request_changes"
     )
     accepted, accepted_packet = await _finalized(accepted_dir, monkeypatch, accepted_github)
     refused, refused_packet = await _finalized(refused_dir, monkeypatch, refused_github)
@@ -205,7 +207,7 @@ async def test_refused_request_changes_blocks_exactly_like_a_published_one(
 
 
 async def test_refused_approve_is_still_downgraded_and_inconclusive(tmp_path: Path) -> None:
-    github = _RefusesEventGitHub(refused_event="APPROVE", body=_refusal_body(_OWN_PR_APPROVE))
+    github = _RefusesEventGitHub(refused_event="APPROVE", kind="review_422_own_pr_approve")
     ctx = publication_ctx(tmp_path, github=github, trust_tier="trusted", pr_approve_enabled=True)
     await submit_verdict(ctx, "approve", [])
 
@@ -233,19 +235,12 @@ async def test_a_line_outside_the_diff_keeps_the_requested_event(tmp_path: Path)
 
 
 @pytest.mark.parametrize(
-    "body",
-    [
-        {
-            "message": "Validation Failed",
-            "errors": [{"resource": "PullRequestReview", "field": "event", "code": "invalid"}],
-            "documentation_url": _DOCS_URL,
-        },
-        {"message": "Unprocessable Entity", "documentation_url": _DOCS_URL},
-    ],
+    "kind",
+    ["review_422_approve_rejected", "review_422_no_errors"],
     ids=["event-invalid-object", "no-errors"],
 )
-async def test_any_other_422_still_publishes_nothing(tmp_path: Path, body: dict[str, Any]) -> None:
-    github = _RefusesEventGitHub(refused_event="REQUEST_CHANGES", body=body)
+async def test_any_other_422_still_publishes_nothing(tmp_path: Path, kind: str) -> None:
+    github = _RefusesEventGitHub(refused_event="REQUEST_CHANGES", kind=kind)
     ctx = await _request_changes_ctx(tmp_path, github)
 
     with pytest.raises(httpx.HTTPStatusError):
