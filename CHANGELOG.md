@@ -77,6 +77,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An analyzer whose parser raises an unexpected exception is reported as a tool error naming the
   exception type, and the other analyzers still run and report. A run with a tool error is shown
   as `incomplete`, never as a clean scan.
+- Each model-fallback attempt starts without the previous attempt's findings, withdrawals or
+  verification results, so a review that falls back to another model publishes only the winning
+  attempt's findings.
+
+- Codex starts its credential broker with the key the provider registry resolved, and no longer
+  falls back to an ambient `OPENAI_API_KEY` when the registry supplied one.
+
+- A provider result that reports an error fails the attempt on Claude, Gemini and OpenCode
+  whatever the exit code, and a rate-limit message is retried or falls back to the next model.
+
 - `mergecraft-approval` is `success` only when a review verdict was accepted for the reviewed
   commit. A run that wrote a summary, selected Plan, selected no mode, or ran under the shadow
   protocol ends `neutral`, so a maintainer can require the check as the merge gate it claims
@@ -148,6 +158,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose newest review passed is reviewed again, as in 0.1.0a6 (#1490).
 - The comments on this repository's advisory Sonnet review job no longer say
   the pinned Action ignores `review_event`.
+
+- A review is published only on the commit it reviewed and once per commit, and an
+  approval from a run that then failed is dismissed. GitHub's validation errors keep the
+  inline comments it accepts and never change the review event silently. Invalid finding
+  lines are refused at submission and published file-level instead of stopping
+  publication. Rate-limited review writes are retried within a bound. Check summaries and
+  inline comments are capped with a visible truncation note.
 
 ### Internal
 
