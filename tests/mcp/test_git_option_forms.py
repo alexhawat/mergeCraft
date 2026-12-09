@@ -395,8 +395,6 @@ def test_attached_only_count_option_still_accepts_its_own_forms(
 
 # --- an attached-only long option never swallows the next option ------------
 
-GREEN_AFTER_W4_FOLLOWUP = pytest.mark.xfail(reason="green after W4 review follow-up", strict=True)
-
 # git's rev-parse parser accepts these only as ``--name=value``; a separate token
 # stays a revision operand, so a following path option must be parsed on its own.
 _REV_PARSE_ATTACHED_ONLY = ["--since", "--until", "--glob", "--exclude", "--disambiguate", "--sq"]
@@ -412,10 +410,7 @@ _REV_PARSE_ATTACHED_ONLY = ["--since", "--until", "--glob", "--exclude", "--disa
 )
 @pytest.mark.parametrize(
     "option",
-    [
-        pytest.param(option, marks=GREEN_AFTER_W4_FOLLOWUP, id=option.strip("-"))
-        for option in _REV_PARSE_ATTACHED_ONLY
-    ],
+    [pytest.param(option, id=option.strip("-")) for option in _REV_PARSE_ATTACHED_ONLY],
 )
 def test_rev_parse_attached_only_option_does_not_hide_a_path_option(
     option: str, suffix: list[str], match: str, tmp_path: Path
@@ -430,7 +425,7 @@ def test_rev_parse_attached_only_option_does_not_hide_a_path_option(
 @pytest.mark.parametrize(
     "option",
     [
-        pytest.param(option, marks=GREEN_AFTER_W4_FOLLOWUP, id=option.strip("-"))
+        pytest.param(option, id=option.strip("-"))
         for option in ("--format", "--min-parents", "--max-parents")
     ],
 )
@@ -460,7 +455,7 @@ def test_log_family_attached_only_option_does_not_hide_an_order_file(
         pytest.param("rev-parse", ["--glob=refs/heads/*"], id="glob"),
         pytest.param("rev-parse", ["--exclude=v1"], id="exclude"),
         pytest.param("rev-parse", ["--disambiguate=abc"], id="disambiguate"),
-        pytest.param("rev-parse", ["--sq"], marks=GREEN_AFTER_W4_FOLLOWUP, id="sq-is-a-flag"),
+        pytest.param("rev-parse", ["--sq"], id="sq-is-a-flag"),
         pytest.param("log", ["--format=%H"], id="log-format"),
         pytest.param("show", ["--format=oneline"], id="show-format"),
         pytest.param("rev-list", ["--min-parents=1"], id="min-parents"),
@@ -469,7 +464,6 @@ def test_log_family_attached_only_option_does_not_hide_an_order_file(
         pytest.param(
             "describe",
             ["--abbrev"],
-            marks=GREEN_AFTER_W4_FOLLOWUP,
             id="describe-abbrev-alone",
         ),
     ],
