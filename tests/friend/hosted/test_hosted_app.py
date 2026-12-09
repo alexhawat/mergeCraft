@@ -233,23 +233,21 @@ def test_contract_json_equals_the_constant() -> None:
     )
 
 
-def test_my_ci_copy_was_recorded_under_the_same_contract_number() -> None:
+def test_my_ci_copy_is_my_ci_s_own_and_speaks_the_same_contract() -> None:
     from mergecraft.friend.hosted import CONTRACT_VERSION
     from tests.friend.hosted.contract_cases import CONTRACT_DIR
 
+    expected = {
+        "effective.json",
+        "index.json",
+        "key-audit.json",
+        "repo.json",
+        "repos.json",
+        "review.json",
+    }
     documents = sorted((CONTRACT_DIR / "my-ci").glob("*.json"))
-    assert documents
-    bad = [
-        path.name
-        for path in documents
-        if json.loads(path.read_text(encoding="utf-8")).get("contract") != CONTRACT_VERSION
-    ]
-    assert bad == []
-    # No my-ci checkout was available when these were written; the marker is what
-    # tells the release notes to replace them with my-ci's own copies.
-    provisional = [
-        path.name
-        for path in documents
-        if json.loads(path.read_text(encoding="utf-8")).get("provisional") is not True
-    ]
+    assert {path.name for path in documents} == expected
+    parsed = {path.name: json.loads(path.read_text(encoding="utf-8")) for path in documents}
+    provisional = [name for name, body in parsed.items() if "provisional" in body]
     assert provisional == []
+    assert parsed["index.json"]["contract"] == CONTRACT_VERSION

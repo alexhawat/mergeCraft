@@ -344,3 +344,14 @@ def test_save_page_collects_the_library_name_and_overwrite() -> None:
     assert "Pipeline name" in page
     assert "body.name" in page
     assert "body.overwrite" in page
+
+
+def test_index_html_does_not_load_hosted_files() -> None:
+    html = (STATIC / "index.html").read_text(encoding="utf-8")
+    for name in ("hosted.js", "hosted.css", "bridge.js"):
+        assert name not in html
+
+
+def test_laptop_route_table_has_no_hosted_page() -> None:
+    routes = (STATIC / "routes.js").read_text(encoding="utf-8")
+    assert "hosted" not in routes.lower()
