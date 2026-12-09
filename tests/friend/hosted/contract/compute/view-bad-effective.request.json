@@ -1,0 +1,43 @@
+{
+  "body": {
+    "baseIssues": [],
+    "effective": {
+      "base": {
+        "branch": "main",
+        "commit": "0000000000000000000000000000000000000000",
+        "present": true
+      },
+      "blockers": [],
+      "config": {
+        "agents": {
+          "reviewer": {
+            "modelChain": [
+              "openai/gpt-5"
+            ],
+            "role": "reviewer"
+          }
+        }
+      },
+      "fixed": [],
+      "origins": {
+        "agents": {
+          "ghost": "base"
+        },
+        "keys": {}
+      },
+      "secretNames": []
+    },
+    "pipeline": [],
+    "settings": {
+      "ciRequiresReview": true,
+      "failureThreshold": "major",
+      "publishWorkflowReview": false,
+      "review": true,
+      "runBotPrs": false,
+      "timeoutSeconds": 600,
+      "tokenCeiling": null
+    }
+  },
+  "method": "POST",
+  "path": "/api/hosted/view"
+}
