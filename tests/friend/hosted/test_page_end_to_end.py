@@ -17,8 +17,6 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import pytest
-
 from tests.friend.hosted.contract_cases import CONFIG_TEXT
 
 if TYPE_CHECKING:
@@ -208,7 +206,6 @@ def _play(client: Any, auth: Mapping[str, str]) -> tuple[Session, dict[str, Any]
     return session, expected
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_the_hosted_page_plays_the_recorded_session_end_to_end(
     hosted_client: Any, hosted_auth: dict[str, str], tmp_path: Path
 ) -> None:

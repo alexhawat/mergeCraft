@@ -185,7 +185,6 @@ def test_hosted_files_are_served_with_the_hosted_headers(tmp_path: Path) -> None
             assert FRAME_ANCESTOR in response.headers["content-security-policy"], name
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_hosted_css_theme_blocks_equal_the_app_css_values() -> None:
     app_css = _parse_theme_blocks((STATIC / "app.css").read_text(encoding="utf-8"))
     light = app_css[":root"]
@@ -207,7 +206,6 @@ def test_hosted_css_theme_blocks_equal_the_app_css_values() -> None:
     assert hosted_dark == dark
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_hosted_css_uses_no_colour_literal_outside_the_theme_blocks() -> None:
     hosted = STATIC / "hosted.css"
     assert hosted.is_file(), "hosted.css must exist"
