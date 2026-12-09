@@ -57,11 +57,12 @@ ordering.
 
 ## A credential per model slot
 
-An agent entry may carry `credentialEnv`, one environment variable name per
+A reviewer entry may carry `credentialEnv`, one environment variable name per
 `modelChain` position. Position *i* runs with its provider's API-key variable
 taken from the variable named at *i*, for that attempt only. The lists must have
 the same length and `credentialEnv` is only accepted beside an explicit
-`modelChain` (not beside `model:`).
+`modelChain` (not beside `model:`). Only reviewer bindings dispatch a bound
+chain, so the key is refused on a verifier, recall, judge or classifier entry.
 
 Because the key belongs to the position, one chain may name the same model twice
 with two different keys:

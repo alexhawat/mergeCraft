@@ -284,6 +284,12 @@ def _apply_override(
         if override.model_chain is not None
         else base.credential_env
     )
+    if credential_env and role is not AgentRole.reviewer:
+        msg = (
+            f"agent {agent_key!r} sets credentialEnv but role {role.value!r} "
+            "does not dispatch a bound model chain"
+        )
+        raise RegistryValidationError(msg)
     return AgentBinding(
         agent_id=agent_key if agent_key not in {r.value for r in AgentRole} else base.agent_id,
         role=role,

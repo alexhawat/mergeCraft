@@ -83,18 +83,26 @@ def validate_credential_env(
     credential_env: object,
     model_chain: object,
     model: object,
+    *,
+    role: object = None,
 ) -> None:
     """Validate one ``credentialEnv`` list against its ``modelChain`` (D1, D10).
 
     A name must match ``^[A-Z][A-Z0-9_]{0,100}$``, must not be a runner
     credential or a safe passthrough, and the list must be present only beside
-    a ``modelChain`` of the same length. Names may repeat.
+    a ``modelChain`` of the same length. Names may repeat. Only a reviewer
+    binding dispatches a slot-bound chain, so any other role is refused.
 
     Raises:
         CredentialEnvError: The list is malformed, refused, or does not match.
     """
     if credential_env is None:
         return
+    if role is not None and str(role).strip().lower() != "reviewer":
+        raise CredentialEnvError(
+            "credentialEnv is only supported on a reviewer binding: "
+            f"role {str(role)!r} does not dispatch a bound model chain"
+        )
     if model is not None:
         raise CredentialEnvError("credentialEnv cannot be combined with model: — remove one")
     if model_chain is None:
@@ -413,7 +421,12 @@ class AgentBindingOverride(BaseModel):
 
     @model_validator(mode="after")
     def _check_credential_env(self) -> AgentBindingOverride:
-        validate_credential_env(self.credential_env, self.model_chain, self.model)
+        validate_credential_env(
+            self.credential_env,
+            self.model_chain,
+            self.model,
+            role=self.role,
+        )
         return self
 
 

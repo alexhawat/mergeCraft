@@ -340,6 +340,7 @@ def _validate_credential_env_entry(
             raw_entry[_CREDENTIAL_ENV_KEY],
             list(chain) if _MODEL_CHAIN_KEY in raw_entry else None,
             raw_entry.get("model"),
+            role=effective_roster_role(agent_name, raw_entry),
         )
     except CredentialEnvError as exc:
         raise AgentRosterError(f"agents.{agent_name}: {exc}") from exc
