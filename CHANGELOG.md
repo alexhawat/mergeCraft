@@ -209,8 +209,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reviewed.
 - Commands that write an environment file now make sure git ignores it, and refuse when it cannot
   be ignored.
-- The local diff is no longer affected by user git configuration (colour, path prefixes, relative
-  paths); a `--diff` file that is not a unified diff is refused with exit `2`.
+- The local diff is no longer affected by user git configuration (colour, path prefixes,
+  relative paths, rename detection, hunk shape or file order); a `--diff` file that is not a
+  unified diff is refused with exit `2`.
 - Revision arguments that start with `-` are refused with exit `2` before git runs.
 
 ## 0.1.0a7
