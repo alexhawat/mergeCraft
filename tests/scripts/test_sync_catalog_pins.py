@@ -17,9 +17,12 @@ from scripts.sync_catalog_pins import (
     LOCAL_ANALYZERS_DOC,
     UV_LOCK,
     PinSyncError,
+    entrypoint,
     lock_versions,
     main,
 )
+
+from scripts import sync_catalog_pins
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -92,8 +95,9 @@ def _tree(
 
 
 def _snapshot(root: Path) -> dict[str, str]:
+    """Every file under *root*; undecodable bytes survive so a broken input still compares."""
     return {
-        str(path.relative_to(root)): path.read_text(encoding="utf-8")
+        str(path.relative_to(root)): path.read_bytes().decode("utf-8", "surrogateescape")
         for path in sorted(root.rglob("*"))
         if path.is_file()
     }
@@ -236,3 +240,85 @@ def test_a_doc_without_the_tool_row_fails_closed(
     assert f"{LOCAL_ANALYZERS_DOC}: expected one `typos` table row, found 0" in (
         capsys.readouterr().err
     )
+
+
+def _break_lock_missing(root: Path) -> None:
+    (root / UV_LOCK).unlink()
+
+
+def _break_lock_unreadable(root: Path) -> None:
+    (root / UV_LOCK).unlink()
+    (root / UV_LOCK).mkdir()
+
+
+def _break_lock_toml(root: Path) -> None:
+    (root / UV_LOCK).write_text("garbage = [\n", encoding="utf-8")
+
+
+def _break_lock_encoding(root: Path) -> None:
+    (root / UV_LOCK).write_bytes(b'version = 1\nname = "\xff\xfe"\n')
+
+
+def _break_manifest_missing(root: Path) -> None:
+    (root / CATALOG_DIR / "vulture.yaml").unlink()
+
+
+def _break_manifest_unreadable(root: Path) -> None:
+    (root / CATALOG_DIR / "vulture.yaml").unlink()
+    (root / CATALOG_DIR / "vulture.yaml").mkdir()
+
+
+def _break_doc_missing(root: Path) -> None:
+    (root / LOCAL_ANALYZERS_DOC).unlink()
+
+
+_BROKEN_INPUTS = {
+    "missing lock": (_break_lock_missing, f"{UV_LOCK}: cannot read"),
+    "unreadable lock": (_break_lock_unreadable, f"{UV_LOCK}: cannot read"),
+    "invalid TOML lock": (_break_lock_toml, f"{UV_LOCK}: invalid TOML"),
+    "non-UTF-8 lock": (_break_lock_encoding, f"{UV_LOCK}: not UTF-8"),
+    "missing manifest": (_break_manifest_missing, f"{CATALOG_DIR / 'vulture.yaml'}: cannot read"),
+    "unreadable manifest": (
+        _break_manifest_unreadable,
+        f"{CATALOG_DIR / 'vulture.yaml'}: cannot read",
+    ),
+    "missing doc": (_break_doc_missing, f"{LOCAL_ANALYZERS_DOC}: cannot read"),
+}
+
+
+@pytest.mark.parametrize("mode", [["--check"], []], ids=["check", "write"])
+@pytest.mark.parametrize("case", list(_BROKEN_INPUTS))
+def test_a_missing_or_unreadable_input_exits_2_and_writes_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], case: str, mode: list[str]
+) -> None:
+    """Exit 1 means "stale" to catalog-pins.yml; a broken input must never look like that."""
+    breaker, message = _BROKEN_INPUTS[case]
+    root = _tree(tmp_path, lock=_bumped(typos="1.53.0"))
+    breaker(root)
+    before = _snapshot(root)
+
+    assert main([*mode, "--root", str(root)]) == 2
+
+    err = capsys.readouterr().err
+    assert err.startswith(f"sync_catalog_pins: {message}"), err
+    assert len(err.strip().splitlines()) == 1, err
+    assert _snapshot(root) == before
+
+
+def test_an_unexpected_error_never_exits_with_the_stale_code(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bug in the planner surfaces as a traceback and exit 3, never as exit 1 ("stale")."""
+
+    def _boom(_root: Path) -> list[object]:
+        msg = "planner bug"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(sync_catalog_pins, "plan_updates", _boom)
+    root = _tree(tmp_path)
+
+    assert entrypoint(["--check", "--root", str(root)]) == 3
+
+    err = capsys.readouterr().err
+    assert "Traceback" in err
+    assert "RuntimeError: planner bug" in err
