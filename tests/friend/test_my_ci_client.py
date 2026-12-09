@@ -10,8 +10,6 @@ import pytest
 
 from tests.friend.support_my_ci import ORIGIN, TOKEN, Stub, answer, client
 
-pytestmark = pytest.mark.xfail(reason="green after W2", strict=True)
-
 REPO = Path(__file__).resolve().parents[2]
 MARK = "DO-NOT-LEAK"
 

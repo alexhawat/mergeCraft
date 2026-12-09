@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import re
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,8 +14,6 @@ from tests.support.cli_text import compact_cli_text
 from typer.testing import CliRunner
 
 from mergecraft.cli.app import app
-
-pytestmark = pytest.mark.xfail(reason="green after W2", strict=True)
 
 ENV = {"COLUMNS": "200", "NO_COLOR": "1", "TERM": "dumb"}
 ADDRESS = re.compile(r"http://127\.0\.0\.1:(?P<port>\d+)/#token=(?P<token>\S{40,})")
@@ -121,7 +118,9 @@ def test_token_is_prompted_without_echo_on_a_terminal(
         return TOKEN
 
     monkeypatch.setattr(friend_cmd.getpass, "getpass", fake_getpass)
-    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(
+        friend_cmd, "sys", SimpleNamespace(stdin=SimpleNamespace(isatty=lambda: True))
+    )
     result, captured = _invoke(monkeypatch, ["--my-ci", "https://my-ci.example", "--no-open"])
     assert result.exit_code == 0, result.stderr
     assert prompts == ["my-ci agent token: "]
@@ -131,8 +130,11 @@ def test_token_is_prompted_without_echo_on_a_terminal(
 def test_no_token_and_no_terminal_exits_2_naming_the_variable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from mergecraft.cli import friend_cmd
 
-    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    monkeypatch.setattr(
+        friend_cmd, "sys", SimpleNamespace(stdin=SimpleNamespace(isatty=lambda: False))
+    )
     result, _captured = _invoke(monkeypatch, ["--my-ci", "https://my-ci.example", "--no-open"])
     assert result.exit_code == 2
     assert "MERGECRAFT_MY_CI_TOKEN" in compact_cli_text(result.stderr)
@@ -140,8 +142,11 @@ def test_no_token_and_no_terminal_exits_2_naming_the_variable(
 
 @pytest.mark.parametrize("value", ["", "   "])
 def test_empty_token_exits_2(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    from mergecraft.cli import friend_cmd
 
-    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    monkeypatch.setattr(
+        friend_cmd, "sys", SimpleNamespace(stdin=SimpleNamespace(isatty=lambda: False))
+    )
     result, _captured = _invoke(
         monkeypatch,
         ["--my-ci", "https://my-ci.example", "--no-open"],
