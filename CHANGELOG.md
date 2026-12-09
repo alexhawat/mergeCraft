@@ -42,6 +42,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are saved in my-ci; base-config changes are handed to the host as a pull request. A key is
   entered in my-ci and never reaches the page.
 
+- `mergecraft friend --my-ci URL`: connects the local editor to a my-ci installation with an
+  agent token, read from `MERGECRAFT_MY_CI_TOKEN` or a prompt and kept in memory only.
+  Repositories my-ci reviews are marked **runs on my-ci** and open with the pipeline my-ci will
+  run; my-ci settings and reviewers are saved through my-ci's agent API, base-config changes
+  through the existing save targets. Keys are shown as stored or missing and are set in my-ci's
+  own tab.
+
 - Evaluation campaign tooling for published review quality: campaign cases record their
   pull request, commits, permissive licence and sampling slot (validated before any run);
   the label receipt names two independent raters, pins both label sets and a written
@@ -271,6 +278,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inline comments are capped with a visible truncation note.
 
 ### Internal
+
+- A Dependabot bump of `typos`, `vulture`, `bandit`, `pytest`, `pytest-asyncio` or an agent
+  CLI no longer needs a hand edit to pass CI. The tests compare the installed tools with
+  `uv.lock`, `pyproject.toml` and `docker/agent-clis/package.json` instead of literal copies,
+  and the in-image test scripts read their pytest pins from `pyproject.toml`. The catalog
+  `version:` of `typos`, `vulture` and `bandit` and the matching rows in
+  `docs/dev/local-analyzers.md` are now generated from `uv.lock` by `make catalog-pins`;
+  `make catalog-pins-check` runs on `main` from `.github/workflows/catalog-pins.yml`, which
+  keeps a tracking issue open while a copy is stale. `ruff` bumps arrive in their own
+  Dependabot group, because its pre-commit hook SHA still has to be moved by hand.
 
 - Dependabot pull requests no longer wait for a human code-owner review.
   `.github/workflows/dependabot-approve.yml` runs

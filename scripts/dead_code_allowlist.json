@@ -583,5 +583,17 @@
       "src/mergecraft/friend/hosted/models.py:method:_bound_paths",
       "src/mergecraft/friend/hosted/models.py:method:_strip_label"
     ]
+  },
+  {
+    "reason": "FastAPI dispatches this async loopback route handler from its route decorator, which vulture does not follow for async handlers.",
+    "symbols": [
+      "src/mergecraft/friend/api/my_ci.py:function:compute"
+    ]
+  },
+  {
+    "reason": "Pydantic runs this field validator during model validation, which vulture cannot follow; tests/config/test_env_reads_inventory.py exercises the model.",
+    "symbols": [
+      "src/mergecraft/config/env/runtime.py:method:_blank_token_is_absent"
+    ]
   }
 ]

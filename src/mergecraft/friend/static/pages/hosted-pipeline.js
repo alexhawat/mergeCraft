@@ -22,6 +22,11 @@ import {
   renderReviewerForm,
 } from "../my-ci.js";
 
+/** Return the save page's hash: the host supplies its own, hosted keeps `#/save`. */
+export function saveTarget(context) {
+  return (context && context.saveHref) || "#/save";
+}
+
 function button(label, onClick, disabledReason) {
   const node = element("button", "toolbar-item", label);
   node.type = "button";
@@ -193,7 +198,7 @@ function toolbar(state, context) {
   bar.appendChild(button("Redo", () => context.redo(), null));
   if (!state.readOnly) {
     const save = element("a", "toolbar-item", "Review and save");
-    save.setAttribute("href", "#/save");
+    save.setAttribute("href", saveTarget(context));
     bar.appendChild(save);
   }
   return bar;

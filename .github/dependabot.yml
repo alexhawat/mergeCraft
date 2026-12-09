@@ -7,7 +7,8 @@ version: 2
 # a `mergecraft review` run — for changes that are, individually, a version
 # string. Every group below therefore batches **patch + minor** into one PR per
 # ecosystem, so the weekly cost is one review per ecosystem instead of one per
-# package.
+# package. The Python ecosystem splits two small groups out ahead of its
+# catch-all (`python-tracing`, `python-ruff`); the comment on each says why.
 #
 # Majors are deliberately left OUT of every group (`update-types` omits
 # `version-update:semver-major`): they still arrive as their own PR, because a
@@ -21,8 +22,9 @@ version: 2
 #
 # Since 2026-12-07 every ecosystem targets `dep_test`, the staging branch for
 # dependency and refactor changes. Version-update PRs there get CI but no
-# `mergecraft review`, and reach `main` together through one promotion PR that
-# gets the full checks, the review and a code-owner approval. Two limits:
+# `mergecraft review`. They reach `main` through `test`: a promotion PR from
+# `dep_test` into `test` gets the review, and the next promotion of `test` into
+# `main` runs the full checks. Two limits:
 #
 # - `target-branch` only applies to version updates. Security updates always
 #   open against the default branch (`main`), and with a non-default target the
@@ -69,12 +71,28 @@ updates:
         update-types:
           - patch
           - minor
+      # `ruff` has a copy of its version that `uv.lock` cannot fill: the
+      # ruff-pre-commit hook in .pre-commit-config.yaml is frozen to a commit
+      # SHA with a `# v<version>` comment, and `make hook-pins-check` (in
+      # `make lint`) and tests/ci/test_pre_commit_hardening.py fail until that
+      # SHA moves with the pin. Finding the SHA takes a person or a network
+      # lookup, so a ruff bump arrives as its own PR and never holds the rest
+      # of the Python batch red. Like `python-tracing`, it stays above the
+      # catch-all.
+      python-ruff:
+        applies-to: version-updates
+        patterns:
+          - "ruff"
+        update-types:
+          - patch
+          - minor
       python-patch-minor:
         applies-to: version-updates
         patterns: ["*"]
         exclude-patterns:
           - "logfire"
           - "opentelemetry-*"
+          - "ruff"
         update-types:
           - patch
           - minor

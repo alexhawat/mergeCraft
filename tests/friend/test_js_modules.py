@@ -122,6 +122,14 @@ def test_hosted_save_under_node() -> None:
     _run("hosted-save.test.js")
 
 
+def test_my_ci_laptop_modules_under_node() -> None:
+    _run("my-ci-laptop.test.js")
+
+
+def test_my_ci_transport_under_node() -> None:
+    _run("my-ci-transport.test.js")
+
+
 def test_hosted_model_v2_under_node() -> None:
     _run("hosted-model-v2.test.js")
 
