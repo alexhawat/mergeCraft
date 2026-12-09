@@ -2,7 +2,11 @@
 
 Rules (D8), applied in this order: an account id keyed by name, tokens,
 provider request ids, email addresses, repository slugs, local paths, private
-IPv4 addresses and URLs whose host is not a public API. A placeholder is stable
+IPv4 addresses and URLs whose host is not a public API. GitHub web URLs
+(``github.com/<owner>/<repo>``, ``github.com/<login>``), API account paths
+(``users/<login>``, ``orgs/<org>``) and avatar paths
+(``avatars.githubusercontent.com/u/<id>``) are rewritten to the same
+placeholders as the fields they repeat. A placeholder is stable
 inside one capture: the same input value always maps to the same output value.
 
 ``verify_clean`` re-runs every rule's detection pattern and every forbidden
@@ -67,6 +71,7 @@ _ACCOUNT_KEYS: Final[frozenset[str]] = frozenset(
         "installation_id",
         "sender_id",
         "owner_id",
+        "gravatar_id",
     }
 )
 
@@ -150,6 +155,16 @@ _GITHUB_WEB_URL_PATTERN: Final[re.Pattern[str]] = re.compile(
 #: A GitHub API path that names an account: ``users/<login>`` or ``orgs/<org>``.
 _GITHUB_ACCOUNT_PATH_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"(?P<kind>users|orgs)/(?P<name>[A-Za-z0-9-]+)"
+)
+
+#: An avatar URL repeats the account id in its path.
+_AVATAR_PATH_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"avatars\.githubusercontent\.com/u/(?P<id>\d+)"
+)
+
+#: A JSON ``gravatar_id`` value that still looks like a real hash.
+_GRAVATAR_VALUE_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r'"gravatar_id"\s*:\s*"(?P<id>[0-9a-f]{8,})"'
 )
 
 #: A review permalink carries the review's numeric id in its fragment. The
@@ -277,6 +292,15 @@ def _replace_review_fragments(text: str, state: _State) -> str:
     return _REVIEW_FRAGMENT_PATTERN.sub(_sub, text)
 
 
+def _replace_avatar_paths(text: str, state: _State) -> str:
+    def _sub(match: re.Match[str]) -> str:
+        value = match.group("id")
+        placeholder = state.placeholder("account_id", value, "id-placeholder-{n}")
+        return f"avatars.githubusercontent.com/u/{placeholder}"
+
+    return _AVATAR_PATH_PATTERN.sub(_sub, text)
+
+
 def _replace_github_account_paths(text: str, state: _State) -> str:
     def _sub(match: re.Match[str]) -> str:
         kind, name = match.group("kind"), match.group("name")
@@ -349,6 +373,7 @@ def _apply_rules(text: str, state: _State) -> str:
     # secret and would replace the whole URL, losing the shape a capture records.
     text = _replace_review_fragments(text, state)
     text = _replace_github_web_urls(text, state)
+    text = _replace_avatar_paths(text, state)
     text = _replace_github_account_paths(text, state)
     text = _replace_tokens(text, state)
     text = _replace_provider_ids(text, state)
@@ -365,7 +390,12 @@ def _rewrite_value(value: Any, state: _State, key: str | None = None) -> Any:
         return {name: _rewrite_value(item, state, key=name) for name, item in value.items()}
     if isinstance(value, list):
         return [_rewrite_value(item, state, key=key) for item in value]
-    if key in _ACCOUNT_KEYS and isinstance(value, (str, int)) and not isinstance(value, bool):
+    if (
+        key in _ACCOUNT_KEYS
+        and isinstance(value, (str, int))
+        and not isinstance(value, bool)
+        and value != ""
+    ):
         prefix = "id" if isinstance(value, int) else "acct"
         return state.placeholder("account_id", str(value), prefix + "-placeholder-{n}")
     if isinstance(value, str):
@@ -449,6 +479,8 @@ def verify_clean(content: str, *, forbid_literals: Iterable[str] = ()) -> None:
         "-placeholder" not in match.group("name")
         for match in _GITHUB_ACCOUNT_PATH_PATTERN.finditer(content)
     ):
+        residue.append("account_id")
+    if re.search(r"/u/\d+", content) or _GRAVATAR_VALUE_PATTERN.search(content):
         residue.append("account_id")
     if _HOME_PATH_PATTERN.search(content):
         residue.append("path")

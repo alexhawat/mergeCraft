@@ -380,7 +380,11 @@ def _run_truncated(
             os.killpg(os.getpgid(process.pid), signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             process.kill()
-        process.wait(timeout=30)
+        try:
+            process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=30)
     stderr = process.stderr.read() if process.stderr is not None else ""
     return lines, stderr, int(process.returncode or 0)
 
@@ -488,6 +492,9 @@ def _capture_provider_with_argv(
         return
 
     if scenario == "ok":
+        if exit_code != 0:
+            index.skipped(source, "ok", f"the ok run exited {exit_code}")
+            return
         lines = stdout.splitlines()
         kept, truncated = _size_capped(lines)
         _write_provider_capture(
@@ -782,12 +789,22 @@ def _probe_secondary_limit(client: httpx.Client, repo: str, pull: int) -> httpx.
     return response
 
 
+_EXPECTED_REVIEW_STATUS: Final[dict[str, int]] = {
+    "review_created_201": 201,
+    "review_422_unanchorable": 422,
+    "review_422_mixed": 422,
+    "review_422_approve_own_pr": 422,
+    "review_stale_commit": 422,
+    "review_422_commit_not_in_pr": 422,
+}
+
+
 def _matches_expected_status(scenario: str, status: int) -> bool:
-    if scenario == "review_created_201":
-        return status == 201
+    """Return True when ``status`` is the one ``scenario`` names."""
     if scenario == "server_error_5xx":
         return status >= 500
-    return status >= 400
+    expected = _EXPECTED_REVIEW_STATUS.get(scenario)
+    return expected is not None and status == expected
 
 
 def _b64(text: str) -> str:
