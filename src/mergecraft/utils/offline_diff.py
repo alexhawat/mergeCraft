@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 from loguru import logger
 
-from mergecraft.diff import diff_lines, parse_diff
+from mergecraft.diff import DiffFile, diff_lines, parse_diff
+from mergecraft.diff.quoting import unquote_git_path_bytes
 from mergecraft.utils.credential_files import is_credential_file
 from mergecraft.utils.git_hardening import git_argv
 from mergecraft.utils.runtime_artifacts import is_untracked_runtime_artifact
@@ -173,6 +175,8 @@ def withhold_new_credential_files(
     staged. Its whole section leaves the diff and the path is reported as a
     coverage limitation. A credential-named file that the base already has is
     left in: it is in history already, and the secret analyzers judge it.
+    A section whose file cannot be named (its path is not UTF-8, so the name
+    rules cannot be applied) is withheld as well; a deletion is kept.
 
     Args:
         text (str): The unified diff git produced.
@@ -183,12 +187,16 @@ def withhold_new_credential_files(
 
     Returns:
         tuple[str, tuple[str, ...]]: The diff without those sections, and one
-            ``credential file not reviewed: <path>`` line per withheld path.
+            ``credential file not reviewed: <path>`` or
+            ``undecodable path not reviewed: <path>`` line per withheld path.
     """
     parsed = parse_diff(text)
     kept = [parsed.preamble]
     withheld: list[str] = []
     for section in parsed.files:
+        if _path_unknown(section):
+            withheld.append(_undecodable_section_notice(section))
+            continue
         rel = section.new_path
         if (
             rel is not None
@@ -199,6 +207,42 @@ def withhold_new_credential_files(
             continue
         kept.append(section.text)
     return "".join(kept), tuple(dict.fromkeys(withheld))
+
+
+def _run_git_raw(args: list[str], *, cwd: Path) -> subprocess.CompletedProcess[bytes]:
+    """Run git and keep its output as bytes (path listings need not be UTF-8)."""
+    from mergecraft.utils.run_bounds import timeout_for_external_operation
+
+    return subprocess.run(
+        git_argv(args),
+        cwd=cwd,
+        check=False,
+        capture_output=True,
+        timeout=timeout_for_external_operation("git_diff"),
+    )
+
+
+def _undecodable_notice(raw: bytes) -> str:
+    """Name a path whose bytes are not UTF-8 as left out of the review."""
+    return f"undecodable path not reviewed: {raw.decode('utf-8', 'backslashreplace')}"
+
+
+def _path_unknown(section: DiffFile) -> bool:
+    """Return whether a section's file cannot be named (a deletion can be)."""
+    if section.new_path is not None:
+        return False
+    return not (section.status == "deleted" and section.old_path is not None)
+
+
+def _undecodable_section_notice(section: DiffFile) -> str:
+    """Name a section whose path is not UTF-8, from its header's post-image token."""
+    header = section.text.split("\n", 1)[0].rstrip("\r")
+    body = header.removeprefix("diff --git ")
+    start = body.rfind(' "')
+    raw = unquote_git_path_bytes(body[start + 1 :]) if start >= 0 else None
+    if raw is not None and raw.startswith(b"b/"):
+        return _undecodable_notice(raw[2:])
+    return f"undecodable path not reviewed: {body}"
 
 
 def _head_commit(cwd: Path) -> str | None:
@@ -323,9 +367,22 @@ def git_staged_diff_with_limitations(*, cwd: Path) -> tuple[str, tuple[str, ...]
     return withhold_new_credential_files(result.stdout, cwd=cwd, base_commit=_head_commit(cwd))
 
 
-def _nul_paths(data: str) -> list[str]:
-    """Split a NUL-delimited ``git ls-files -z`` listing into paths."""
-    return [item for item in data.split("\0") if item]
+def _nul_paths(data: bytes) -> list[str]:
+    """Split a NUL-delimited ``-z`` listing into paths.
+
+    A name that is not UTF-8 keeps its bytes as surrogate escapes, so it can
+    still be passed back to git and to the file system.
+    """
+    return [os.fsdecode(item) for item in data.split(b"\0") if item]
+
+
+def _is_undecodable(rel: str) -> bool:
+    """Return whether *rel* (from :func:`_nul_paths`) holds bytes that are not UTF-8."""
+    try:
+        rel.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
 
 
 def _discover_untracked_additions(
@@ -342,7 +399,7 @@ def _discover_untracked_additions(
     diff even when an ignore pattern matches them. Paths in ``skip`` are
     already covered by the caller's patch and are left out.
     """
-    listing = _run_git(["ls-files", "--others", "--exclude-standard", "-z"], cwd=cwd)
+    listing = _run_git_raw(["ls-files", "--others", "--exclude-standard", "-z"], cwd=cwd)
     patches: list[str] = []
     limitations: list[str] = []
     if listing.returncode == 0:
@@ -350,6 +407,11 @@ def _discover_untracked_additions(
             # Runtime output must not become input to the next review. Tracked
             # paths at these locations still arrive through the ordinary diff.
             if is_untracked_runtime_artifact(rel) or rel in skip:
+                continue
+            # A name that is not UTF-8 cannot be checked against the name rules
+            # (nor written into a diff the review can read): fail closed.
+            if _is_undecodable(rel):
+                limitations.append(_undecodable_notice(os.fsencode(rel)))
                 continue
             # Credential files are named as a coverage limitation and never
             # opened: their bytes must not reach the review input (D1/D2).
@@ -412,9 +474,9 @@ def git_unstaged_diff_with_limitations(*, cwd: Path) -> tuple[str, tuple[str, ..
 
 def _git_names(args: list[str], *, cwd: Path, what: str) -> set[str]:
     """Return the NUL-separated path list of one ``git diff --name-only -z`` call."""
-    result = _run_git(["diff", "--no-renames", "--name-only", "-z", *args], cwd=cwd)
+    result = _run_git_raw(["diff", "--no-renames", "--name-only", "-z", *args], cwd=cwd)
     if result.returncode != 0:
-        msg = f"failed to list {what} paths: {result.stderr.strip()}"
+        msg = f"failed to list {what} paths: {os.fsdecode(result.stderr).strip()}"
         raise RuntimeError(msg)
     return set(_nul_paths(result.stdout))
 

@@ -9,6 +9,7 @@ already tracked at the base is ordinary input: it is already in history.
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -192,3 +193,84 @@ def test_ordinary_staged_file_is_still_reviewed(
 
     assert SENTINEL in captured.text
     assert captured.limitations == ()
+
+
+# File names git cannot decode as UTF-8: one credential-named, one not. Their
+# diff headers carry C-quoted bytes, so the name table cannot be applied.
+UNDECODABLE_NAMES = [b"caf\xe9.pem", b".npmr\xe9"]
+
+
+def _undecodable_notice(raw: bytes) -> str:
+    return f"undecodable path not reviewed: {raw.decode('utf-8', 'backslashreplace')}"
+
+
+def _write_bytes_name(repo: Path, raw: bytes, text: str = f"{SENTINEL}\n") -> None:
+    (repo / os.fsdecode(raw)).write_bytes(text.encode())
+
+
+@pytest.mark.parametrize("mode", list(WORKING_TREE_MODES))
+@pytest.mark.parametrize("raw", UNDECODABLE_NAMES)
+def test_untracked_file_with_undecodable_name_is_withheld(
+    tmp_path: Path, captured: _Captured, raw: bytes, mode: str
+) -> None:
+    repo = _repo(tmp_path)
+    _write(repo, "a.py", "value = 2\n")
+    _write_bytes_name(repo, raw)
+
+    _review(repo, WORKING_TREE_MODES[mode])
+
+    assert SENTINEL not in captured.text
+    assert _undecodable_notice(raw) in captured.limitations
+
+
+@pytest.mark.parametrize("mode", list(STAGED_MODES))
+@pytest.mark.parametrize("raw", UNDECODABLE_NAMES)
+def test_staged_file_with_undecodable_name_is_withheld(
+    tmp_path: Path, captured: _Captured, raw: bytes, mode: str
+) -> None:
+    repo = _repo(tmp_path)
+    _write(repo, "a.py", "value = 2\n")
+    _write_bytes_name(repo, raw)
+    _git(repo, "add", "-A", "-f")
+    # An edit after staging puts the file in the unstaged diff too.
+    _write_bytes_name(repo, raw, f"{SENTINEL}\n{SENTINEL}-second\n")
+
+    _review(repo, STAGED_MODES[mode])
+
+    assert SENTINEL not in captured.text
+    assert _undecodable_notice(raw) in captured.limitations
+
+
+@pytest.mark.parametrize("mode", list(BRANCH_MODES))
+@pytest.mark.parametrize("raw", UNDECODABLE_NAMES)
+def test_committed_file_with_undecodable_name_is_withheld(
+    tmp_path: Path, captured: _Captured, raw: bytes, mode: str
+) -> None:
+    repo = _repo(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _write(repo, "a.py", "value = 2\n")
+    _write_bytes_name(repo, raw)
+    _git(repo, "add", "-A", "-f")
+    _git(repo, "commit", "-q", "-m", "feature")
+
+    _review(repo, BRANCH_MODES[mode])
+
+    assert "+++ b/a.py" in captured.text
+    assert SENTINEL not in captured.text
+    assert _undecodable_notice(raw) in captured.limitations
+
+
+@pytest.mark.parametrize("mode", list(BRANCH_MODES))
+def test_deleted_file_is_still_listed_as_a_deletion(
+    tmp_path: Path, captured: _Captured, mode: str
+) -> None:
+    """A deletion has no post-image path; it is not an undecodable path."""
+    repo = _repo(tmp_path, tracked={"old.py": f"OLD = '{SENTINEL}'\n"})
+    _git(repo, "checkout", "-q", "-b", "feature")
+    _git(repo, "rm", "-q", "--", "old.py")
+    _git(repo, "commit", "-q", "-m", "feature")
+
+    _review(repo, BRANCH_MODES[mode])
+
+    assert "--- a/old.py" in captured.text
+    assert not any("undecodable" in item for item in captured.limitations)

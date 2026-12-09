@@ -91,6 +91,10 @@ Credential files are recognised by name, at any depth and in any letter case:
   `secrets.toml` or `secrets.env`;
 - `.mergecraft/config.local.yaml` and the file `MERGECRAFT_ENV` names.
 
+A changed file whose name is not valid UTF-8 cannot be checked against these
+names, so it is left out the same way and reported as
+`undecodable path not reviewed: <path>`; a deleted file is not affected.
+
 The commands that write a credential to `.env` (`mergecraft auth`, `provider`,
 `tracing logfire`) refuse to write when `.env` is a symbolic link or not a
 regular file, and refuse to add the ignore rule when `.gitignore` is one; the

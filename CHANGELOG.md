@@ -54,7 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`.pem`, `.key`, `.p12`, ...), cloud and container credential files, `service-account*.json`
   and `secrets.*` data files. A file with such a name is withheld when it is untracked, staged
   or added on the branch under review; one already present at the comparison base is reviewed
-  as before. The review names each withheld path. `mergecraft auth` refuses to write a `.env`
+  as before. A file whose name is not valid UTF-8 is withheld too, since its name cannot be
+  checked. The review names each withheld path. `mergecraft auth` refuses to write a `.env`
   or a `.gitignore` that is a symbolic link.
 - A pull request whose every changed file is ignored by `review.ignorePaths` is still judged by
   the repository's policy. The agent review is skipped as before; a blocking policy rule is
