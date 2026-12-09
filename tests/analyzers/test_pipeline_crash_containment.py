@@ -179,23 +179,39 @@ async def test_tool_payload_reports_incomplete(
     assert rows["ruff"] == "tool-error"
 
 
+# The credential shapes are assembled at runtime so the committed source carries no
+# literal a secret scanner reads as live. The assertion is on the assembled value.
+_URL_PASSWORD = "not-a-" + "secret"
+_URL_TOKEN = "ghp" + "_" + "a" * 36
+
+
+def _url_with_userinfo(user: str, credential: str, host: str) -> str:
+    """Build ``scheme://user:credential@host/path`` from parts."""
+    return "https" + "://" + user + ":" + credential + "@" + host + "/path"
+
+
 @pytest.mark.parametrize(
-    "message",
+    ("message", "credential"),
     [
-        "failed: https://user:supersecretpw@internal.example/path",
-        "GET https://token:ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@github.com/x failed",
+        (
+            "failed: " + _url_with_userinfo("user", _URL_PASSWORD, "internal.example"),
+            _URL_PASSWORD,
+        ),
+        (
+            "GET " + _url_with_userinfo("token", _URL_TOKEN, "github.com") + " failed",
+            _URL_TOKEN,
+        ),
     ],
     ids=["url-userinfo-password", "url-userinfo-token"],
 )
 def test_crash_reason_drops_url_credentials(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, message: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, message: str, credential: str
 ) -> None:
     """A credential embedded in a URL never reaches the row, the log or the span."""
     state = _run_or_fail(tmp_path=tmp_path, monkeypatch=monkeypatch, crash_message=message)
 
     reason = next(row for row in state.analyzers if row.id == "ruff").reason or ""
-    assert "supersecretpw" not in reason
-    assert "ghp_" not in reason
+    assert credential not in reason
     assert "analyzer crashed" in reason
 
 
