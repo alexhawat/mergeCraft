@@ -138,6 +138,8 @@
       "src/mergecraft/evals/trajectory_scoring.py:method:_validate_set",
       "src/mergecraft/evidence/trajectory.py:method:_derive_failure_class",
       "src/mergecraft/findings/fix_brief.py:method:_unique_findings",
+      "src/mergecraft/policy/exceptions.py:method:_warn_about_a_directory_spelling",
+      "src/mergecraft/policy/schema.py:method:_normalise_directory_spelling",
       "src/mergecraft/policy/schema.py:method:_severity_must_be_taxonomy_member",
       "src/mergecraft/review/snapshot.py:method:_enforce_canonical_contract",
       "src/mergecraft/utils/payload.py:method:_empty_to_none",
