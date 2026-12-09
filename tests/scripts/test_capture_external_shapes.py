@@ -703,7 +703,7 @@ def test_each_run_creates_and_deletes_only_its_own_branch(
     created = fake.created_refs[0]
     assert created != "refs/heads/mergecraft-capture"
     deleted = [path for method, path in fake.seen if method == "DELETE"]
-    assert deleted == [f"/repos/example/scratch/git/{created.removeprefix('refs/')}"]
+    assert deleted == [f"/repos/example/scratch/git/{created}"]
 
 
 def test_the_stale_commit_scenario_advances_the_head_and_records_the_refusal(

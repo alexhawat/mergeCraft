@@ -56,6 +56,7 @@ import contextlib
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import subprocess
@@ -74,6 +75,8 @@ from mergecraft.agents.claude import CLAUDE_DISALLOWED_TOOLS, build_agents_json
 _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
+# E402: ``capture_sanitiser`` is a sibling script, not an installed module, so it
+# is importable only after the ``sys.path`` insert above.
 from capture_sanitiser import SanitisationError, sanitise_capture  # noqa: E402
 
 if TYPE_CHECKING:
@@ -604,12 +607,20 @@ def _review_body(scenario: str, *, commit_id: str) -> dict[str, Any]:
     return {"commit_id": commit_id, "event": event, "body": "capture review", "comments": comments}
 
 
-def _cleanup(client: httpx.Client, repo: str, *, pull: int | None, branch: str) -> None:
+def _cleanup(client: httpx.Client, repo: str, *, pull: int | None, branch: str | None) -> None:
+    """Close this run's pull request and delete its branch; ``branch`` is None when none was made."""
     if pull is not None:
         with contextlib.suppress(httpx.HTTPError):
             client.patch(f"/repos/{repo}/pulls/{pull}", json={"state": "closed"})
-    with contextlib.suppress(httpx.HTTPError):
-        client.delete(f"/repos/{repo}/git/refs/heads/{branch}")
+    if branch is not None:
+        with contextlib.suppress(httpx.HTTPError):
+            client.delete(f"/repos/{repo}/git/refs/heads/{branch}")
+
+
+def _capture_branch_name() -> str:
+    """Return a branch name unique to this run, so runs never share (or delete) a branch."""
+    stamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
+    return f"mergecraft-capture-{stamp}-{secrets.token_hex(4)}"
 
 
 def _write_github_capture(
@@ -660,7 +671,8 @@ def _capture_github(
     token = os.environ.get("GH_TOKEN")
     if not token:
         raise CaptureError("GH_TOKEN is not set; the GitHub captures need it")
-    branch = "mergecraft-capture"
+    branch = _capture_branch_name()
+    created_branch: str | None = None
     pull: int | None = None
     with _make_client(token) as client:
         try:
@@ -670,12 +682,18 @@ def _capture_github(
             )
             ref = client.get(f"/repos/{repo}/git/ref/heads/{default_branch}").json()
             base_sha = (ref.get("object") or {}).get("sha") if isinstance(ref, dict) else None
-            client.post(
+            ref_response = client.post(
                 f"/repos/{repo}/git/refs",
                 json={"ref": f"refs/heads/{branch}", "sha": base_sha or "0" * 40},
             )
-            first_commit = _commit_capture_file(
-                client, repo, branch=branch, content="capture one\n"
+            if ref_response.status_code != 201:
+                raise CaptureError(
+                    f"creating the capture branch {branch} failed "
+                    f"with HTTP {ref_response.status_code}"
+                )
+            created_branch = branch
+            first_commit, blob_sha = _commit_capture_file(
+                client, repo, branch=branch, content="capture one\n", sha=None
             )
             created = client.post(
                 f"/repos/{repo}/pulls",
@@ -719,9 +737,17 @@ def _capture_github(
                     )
                     index.captured(GITHUB_SOURCE, scenario)
                     continue
+                stale_head: str | None = None
                 if scenario == "review_stale_commit":
                     # The PR moves on; the review below still names the first commit.
-                    _commit_capture_file(client, repo, branch=branch, content="capture two\n")
+                    # The second write updates capture.txt, so it carries the blob sha.
+                    try:
+                        stale_head, blob_sha = _commit_capture_file(
+                            client, repo, branch=branch, content="capture two\n", sha=blob_sha
+                        )
+                    except CaptureError as exc:
+                        index.skipped(GITHUB_SOURCE, scenario, str(exc))
+                        continue
                     commit_id = pr_head
                 elif scenario == "review_422_commit_not_in_pr":
                     commit_id = "0" * 40
@@ -731,6 +757,9 @@ def _capture_github(
                     f"/repos/{repo}/pulls/{pull}/reviews",
                     json=_review_body(scenario, commit_id=commit_id),
                 )
+                if stale_head is not None:
+                    # Later scenarios review the head the pull request now has.
+                    pr_head = stale_head
                 if not _matches_expected_status(scenario, response.status_code):
                     index.skipped(
                         GITHUB_SOURCE,
@@ -748,7 +777,7 @@ def _capture_github(
                 )
                 index.captured(GITHUB_SOURCE, scenario)
         finally:
-            _cleanup(client, repo, pull=pull, branch=branch)
+            _cleanup(client, repo, pull=pull, branch=created_branch)
 
 
 def _pull_number(created: Any) -> int | None:
@@ -759,22 +788,31 @@ def _pull_number(created: Any) -> int | None:
 
 
 def _commit_capture_file(
-    client: httpx.Client, repo: str, *, branch: str, content: str
-) -> str | None:
-    response = client.put(
-        f"/repos/{repo}/contents/capture.txt",
-        json={
-            "message": "mergecraft capture",
-            "content": _b64(content),
-            "branch": branch,
-        },
-    )
+    client: httpx.Client, repo: str, *, branch: str, content: str, sha: str | None
+) -> tuple[str | None, str | None]:
+    """Write ``capture.txt`` on ``branch``; return the new (commit sha, blob sha).
+
+    ``sha`` is the current blob sha: GitHub refuses to update an existing file
+    without it, and refuses a create that carries one. A refusal raises.
+    """
+    body: dict[str, Any] = {
+        "message": "mergecraft capture",
+        "content": _b64(content),
+        "branch": branch,
+    }
+    if sha is not None:
+        body["sha"] = sha
+    response = client.put(f"/repos/{repo}/contents/capture.txt", json=body)
+    if response.status_code not in {200, 201}:
+        raise CaptureError(f"writing capture.txt failed with HTTP {response.status_code}")
     payload = response.json()
-    if isinstance(payload, dict):
-        commit = payload.get("commit") or {}
-        sha = commit.get("sha") if isinstance(commit, dict) else None
-        return str(sha) if sha else None
-    return None
+    if not isinstance(payload, dict):
+        return None, None
+    commit = payload.get("commit") or {}
+    blob = payload.get("content") or {}
+    commit_sha = commit.get("sha") if isinstance(commit, dict) else None
+    blob_sha = blob.get("sha") if isinstance(blob, dict) else None
+    return (str(commit_sha) if commit_sha else None, str(blob_sha) if blob_sha else None)
 
 
 def _probe_secondary_limit(client: httpx.Client, repo: str, pull: int) -> httpx.Response | None:
