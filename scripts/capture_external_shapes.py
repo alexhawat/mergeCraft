@@ -36,7 +36,10 @@ plus ``<out>/index.json`` naming every (source, scenario) as ``captured`` or
 What it never does
 ------------------
 It never reads a credential from a file, never prints one, never targets
-``alexhawat/mergeCraft``, and never writes outside ``--out``.
+``alexhawat/mergeCraft``, and never writes outside ``--out``. It is an
+operator tool run by hand outside CI, so ``CAPTURE_INVOCATIONS`` carries the
+non-CI argv: the CI-only ``-y`` and ``--dangerously-skip-permissions`` flags are
+not part of a capture.
 
 Module: scripts.capture_external_shapes
 Depends: argparse, json, os, re, shutil, signal, subprocess, httpx, mergecraft.agents

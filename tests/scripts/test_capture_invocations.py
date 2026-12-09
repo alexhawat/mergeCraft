@@ -142,6 +142,12 @@ def test_the_capture_invocation_matches_the_product(
     bin_dir = tmp_path / "bin"
     _write_fake(bin_dir, driver.binary, driver.source)
     log = tmp_path / "argv.log"
+    # The operator runs the capture by hand, never inside CI, so the table is the
+    # non-CI argv. Pin CI off: claude otherwise adds --dangerously-skip-permissions
+    # and gemini adds -y, and the assertion would depend on the runner's environment.
+    monkeypatch.delenv("CI", raising=False)
+    assert "-y" not in module.CAPTURE_INVOCATIONS[driver.source]
+    assert "--dangerously-skip-permissions" not in module.CAPTURE_INVOCATIONS[driver.source]
     monkeypatch.setenv("CAPTURE_ARGV_LOG", str(log))
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
 
