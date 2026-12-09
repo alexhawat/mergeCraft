@@ -17,7 +17,7 @@ pass CI unedited); ``.github/workflows/catalog-pins.yml`` runs it on ``main``
 and keeps a tracking issue open while a copy is stale.
 
 Module: scripts.sync_catalog_pins
-Depends: argparse, re, sys, tomllib, traceback, dataclasses, pathlib
+Depends: argparse, os, re, stat, sys, tempfile, tomllib, traceback, dataclasses, pathlib
 
 Exports:
     main — rewrite (default) or ``--check`` the generated copies.
@@ -28,13 +28,18 @@ Exports:
     StaleCopy — one generated file that differs from ``uv.lock``, with its rewrite.
     lock_versions — ``{package: version}`` for the requested packages in ``uv.lock``.
     plan_updates — every generated file whose copy differs from ``uv.lock``.
+    write_all — rewrite every stale copy or none of them.
+    STALE_SENTINEL — the line ``--check`` prints when, and only when, a copy is stale.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 import re
+import stat
 import sys
+import tempfile
 import tomllib
 import traceback
 from dataclasses import dataclass
@@ -45,6 +50,10 @@ REPO_ROOT: Final = Path(__file__).resolve().parents[1]
 CATALOG_DIR: Final = Path("src") / "mergecraft" / "analyzers" / "catalog"
 UV_LOCK: Final = Path("uv.lock")
 LOCAL_ANALYZERS_DOC: Final = Path("docs") / "dev" / "local-analyzers.md"
+
+# Printed on the stale path of ``--check`` only. catalog-pins.yml accepts exit 1
+# as "stale" only together with this line: an import-time crash also exits 1.
+STALE_SENTINEL: Final = "sync_catalog_pins: STALE"
 
 _MANIFEST_VERSION_RE: Final = re.compile(r'^version:[ \t]*"?([^"\s]*)"?[ \t]*$', re.MULTILINE)
 
@@ -157,13 +166,20 @@ def _render_doc(text: str, *, path: Path, versions: dict[str, str]) -> tuple[str
 def _read(root: Path, relative: Path) -> str:
     """Read one input, turning a missing, unreadable or non-UTF-8 file into PinSyncError."""
     try:
-        return (root / relative).read_text(encoding="utf-8")
+        with (root / relative).open(encoding="utf-8", newline="") as handle:
+            return handle.read()
     except UnicodeDecodeError as exc:
         msg = f"{relative}: not UTF-8 ({exc.reason} at byte {exc.start})"
         raise PinSyncError(msg) from exc
     except OSError as exc:
         msg = f"{relative}: cannot read ({exc.strerror or exc})"
         raise PinSyncError(msg) from exc
+
+
+def _split_newlines(raw: str) -> tuple[str, str]:
+    """``(text with LF line endings, the file's own line ending)``."""
+    newline = "\r\n" if "\r\n" in raw else "\n"
+    return raw.replace("\r\n", "\n"), newline
 
 
 def plan_updates(root: Path, pins: tuple[CatalogPin, ...] = SYNCED_PINS) -> list[StaleCopy]:
@@ -185,18 +201,70 @@ def plan_updates(root: Path, pins: tuple[CatalogPin, ...] = SYNCED_PINS) -> list
     stale: list[StaleCopy] = []
     for pin in pins:
         relative = CATALOG_DIR / f"{pin.manifest_id}.yaml"
-        current = _read(root, relative)
+        current, newline = _split_newlines(_read(root, relative))
         version = locked[pin.package]
         rendered, was = _render_manifest(current, path=relative, version=version)
         if rendered != current:
-            stale.append(StaleCopy(relative, rendered, (f"version {was!r} -> {version!r}",)))
+            text = rendered.replace("\n", newline)
+            stale.append(StaleCopy(relative, text, (f"version {was!r} -> {version!r}",)))
     doc_versions = {pin.manifest_id: locked[pin.package] for pin in pins if pin.doc_row}
     if doc_versions:
-        current = _read(root, LOCAL_ANALYZERS_DOC)
+        current, newline = _split_newlines(_read(root, LOCAL_ANALYZERS_DOC))
         rendered, changes = _render_doc(current, path=LOCAL_ANALYZERS_DOC, versions=doc_versions)
         if rendered != current:
-            stale.append(StaleCopy(LOCAL_ANALYZERS_DOC, rendered, changes))
+            text = rendered.replace("\n", newline)
+            stale.append(StaleCopy(LOCAL_ANALYZERS_DOC, text, changes))
     return stale
+
+
+def _discard(temps: dict[Path, Path]) -> None:
+    for temp in temps.values():
+        temp.unlink(missing_ok=True)
+
+
+def write_all(root: Path, stale: list[StaleCopy]) -> None:
+    """Rewrite every stale copy, or none of them.
+
+    Each new text is written to a temporary file beside its target, with the
+    target's mode, and the targets are replaced (``os.replace``) only after every
+    temporary write succeeded. A target that is not writable stops the run
+    before anything is written. Temporary files are removed on any failure.
+
+    Raises:
+        PinSyncError: A target is read-only or a temporary write failed (nothing
+            was rewritten), or a replace failed part-way (the message names the
+            files already rewritten).
+    """
+    for copy in stale:
+        if not os.access(root / copy.path, os.W_OK):
+            msg = f"{copy.path}: cannot write (read-only); nothing was rewritten"
+            raise PinSyncError(msg)
+    temps: dict[Path, Path] = {}
+    try:
+        for copy in stale:
+            target = root / copy.path
+            descriptor, name = tempfile.mkstemp(
+                prefix=f".{target.name}.", suffix=".tmp", dir=target.parent
+            )
+            temps[copy.path] = Path(name)
+            with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
+                handle.write(copy.text)
+            os.chmod(name, stat.S_IMODE(target.stat().st_mode))
+    except OSError as exc:
+        _discard(temps)
+        msg = f"cannot write a temporary copy ({exc.strerror or exc}); nothing was rewritten"
+        raise PinSyncError(msg) from exc
+    replaced: list[Path] = []
+    for copy in stale:
+        try:
+            os.replace(temps[copy.path], root / copy.path)
+        except OSError as exc:
+            _discard(temps)
+            done = ", ".join(str(path) for path in replaced) or "none"
+            msg = f"{copy.path}: cannot replace ({exc.strerror or exc}); already rewritten: {done}"
+            raise PinSyncError(msg) from exc
+        del temps[copy.path]
+        replaced.append(copy.path)
 
 
 EXIT_STALE: Final = 1
@@ -208,8 +276,10 @@ def main(argv: list[str] | None = None) -> int:
     """Rewrite (default) or ``--check`` the catalog and doc copies of the locked pins.
 
     Exit codes: 0 in step (or rewritten); 1 only when ``--check`` finds a stale
-    copy; 2 when an input is missing, unreadable or malformed, or a rewrite
-    fails. Nothing is written unless every input was read and rendered.
+    copy, together with the :data:`STALE_SENTINEL` line; 2 when an input is
+    missing, unreadable or malformed, or a rewrite fails. Nothing is written
+    unless every input was read and rendered, and :func:`write_all` rewrites all
+    the stale copies or none (see it for a replace that fails part-way).
     """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -232,18 +302,16 @@ def main(argv: list[str] | None = None) -> int:
             print(f"stale {copy.path}: {'; '.join(copy.changes)} (uv.lock)", file=sys.stderr)
         if stale:
             print("run `make catalog-pins` to regenerate the copies from uv.lock", file=sys.stderr)
+            print(STALE_SENTINEL, file=sys.stderr)
             return EXIT_STALE
         return 0
 
+    try:
+        write_all(root, stale)
+    except PinSyncError as exc:
+        print(f"sync_catalog_pins: {exc}", file=sys.stderr)
+        return EXIT_INPUT_ERROR
     for copy in stale:
-        try:
-            (root / copy.path).write_text(copy.text, encoding="utf-8")
-        except OSError as exc:
-            print(
-                f"sync_catalog_pins: {copy.path}: cannot write ({exc.strerror or exc})",
-                file=sys.stderr,
-            )
-            return EXIT_INPUT_ERROR
         print(f"updated {copy.path}: {'; '.join(copy.changes)}")
     return 0
 
