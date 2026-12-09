@@ -1677,14 +1677,18 @@ def _workspace_root(explicit: Path | None = None) -> Path:
 
 
 def _read_text(path: Path) -> str | None:
+    """Read one learnings-adjacent text file, replacing undecodable bytes.
+
+    The learnings files inform a review; a bad byte costs that byte, not the run.
+    ``config.yaml`` is not read here and still fails closed on undecodable input.
+    """
     if not path.is_file():
         return None
     try:
-        text = path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         logger.warning("failed to read {}: {}", path, exc)
         return None
-    return text
 
 
 def _known_analyzer_ids_from_catalog() -> frozenset[str]:
@@ -1761,9 +1765,11 @@ def load_learnings(
     learnings_path: Path | str | None = None,
 ) -> tuple[str | None, list[LearningsHeading]]:
     """Load ``.mergecraft/learnings.md`` (or ``learnings_path``) and parse TOC."""
+    from mergecraft.utils.learnings import load_learnings_text
+
     base = _workspace_root(root)
     path = Path(learnings_path) if learnings_path is not None else base / _LEARNINGS_REL
-    body = _read_text(path)
+    body = load_learnings_text(path)
     if body is None:
         return None, []
     return body, parse_learnings_headings(body)

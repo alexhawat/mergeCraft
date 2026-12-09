@@ -1,0 +1,41 @@
+{
+  "contract": 1,
+  "effective": {
+    "base": {
+      "branch": "main",
+      "commit": "0000000000000000000000000000000000000000",
+      "present": true
+    },
+    "blockers": [],
+    "config": {
+      "agents": {
+        "reviewer": {
+          "modelChain": [
+            "openai/gpt-5"
+          ],
+          "role": "reviewer"
+        },
+        "reviewer-2": {
+          "after": "reviewer",
+          "modelChain": [
+            "anthropic/claude-sonnet",
+            "anthropic/claude-haiku"
+          ],
+          "role": "reviewer"
+        }
+      }
+    },
+    "fixed": [],
+    "origins": {
+      "agents": {
+        "reviewer": "my-ci",
+        "reviewer-2": "my-ci"
+      },
+      "keys": {}
+    },
+    "secretNames": [
+      "OPENAI_API_KEY"
+    ]
+  },
+  "provisional": true
+}

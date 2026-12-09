@@ -38,13 +38,20 @@ class ParseRequest(BaseModel):
     text: str
 
 
+#: A decoded document may expand to at most this many units once aliases are
+#: expanded, where a scalar costs one plus its length. The limit keeps an
+#: anchored document from turning a small text into a huge answer:
+#: ``safe_load_unique`` shares anchored nodes, so the expanded size -- not the
+#: text's -- decides the cost of every later serialisation.
+MAX_EXPANDED_UNITS = 4 * MAX_BODY_BYTES
+
 #: Collections may nest this deep in YAML typed into a text area. Settings
 #: values are a few levels deep; the bound keeps the recursive loader and the
 #: JSON encoder far from the interpreter's recursion limit.
 MAX_YAML_DEPTH = 64
 
 
-def _nests_too_deep(text: str) -> bool:
+def nests_too_deep(text: str) -> bool:
     """Return True when *text* nests more than ``MAX_YAML_DEPTH`` collections.
 
     Depth is read from parser events, which the parser produces iteratively, so
@@ -82,6 +89,42 @@ def _nests_too_deep(text: str) -> bool:
     return False
 
 
+def _expanded_units(value: Any, limit: int = MAX_EXPANDED_UNITS) -> int | None:
+    """Return the expanded size of *value*, or ``None`` when it contains a cycle."""
+    memo: dict[int, int] = {}
+    visiting: set[int] = set()
+
+    def count(node: Any) -> int:
+        if isinstance(node, str):
+            return 1 + len(node)
+        if not isinstance(node, (dict, list)):
+            return 1
+        identity = id(node)
+        if identity in visiting:
+            return -1
+        if identity in memo:
+            return memo[identity]
+        visiting.add(identity)
+        total = 1
+        if isinstance(node, dict):
+            children = [item for pair in node.items() for item in pair]
+        else:
+            children = list(node)
+        for child in children:
+            child_total = count(child)
+            if child_total < 0:
+                return -1
+            total += child_total
+            if total > limit:
+                break
+        visiting.discard(identity)
+        memo[identity] = total
+        return total
+
+    total = count(value)
+    return None if total < 0 else total
+
+
 def _error(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
 
@@ -115,7 +158,7 @@ def parse_yaml(body: ParseRequest) -> Any:
     deeper than ``MAX_YAML_DEPTH`` is refused before the loader runs, so the
     answer does not depend on how much stack the caller has left.
     """
-    if _nests_too_deep(body.text):
+    if nests_too_deep(body.text):
         return _error(422, "yaml-parse", "the document nests too deeply")
     try:
         value = safe_load_unique(body.text)
@@ -123,6 +166,11 @@ def parse_yaml(body: ParseRequest) -> Any:
         return _error(422, "yaml-parse", "a mapping repeats a key")
     except (yaml.YAMLError, RecursionError):
         return _error(422, "yaml-parse", "the document is not valid YAML")
+    expanded = _expanded_units(value)
+    if expanded is None:
+        return _error(422, "yaml-parse", "the value is not a JSON document")
+    if expanded > MAX_EXPANDED_UNITS:
+        return _error(422, "yaml-parse", "the value is too large")
     try:
         encoded = json.dumps(value, allow_nan=False)
     except (TypeError, ValueError, RecursionError):
@@ -132,4 +180,11 @@ def parse_yaml(body: ParseRequest) -> Any:
     return {"value": value}
 
 
-__all__ = ["get_stage_schema", "parse_yaml", "render_yaml", "router"]
+__all__ = [
+    "MAX_EXPANDED_UNITS",
+    "get_stage_schema",
+    "nests_too_deep",
+    "parse_yaml",
+    "render_yaml",
+    "router",
+]
