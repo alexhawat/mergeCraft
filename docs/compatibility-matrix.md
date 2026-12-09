@@ -59,7 +59,7 @@ fake provider CLI shims under `docker/e2e/fake-provider-cli/`.
 |------|----------|
 | Build production image from the PR | `docker/build-push-action` → local tag `mergecraft:e2e` |
 | `pull_request` × `claude` shim × `shell=restricted` × `push=restricted` | `docker/e2e/run_action_e2e.sh` — assert `result` + check-run shape |
-| `pull_request` × `claude` shim in each failing mode (no submission, request changes, crash, malformed) | `E2E_PROVIDER_MODE=<mode>` `docker/e2e/run_action_e2e.sh` — no `success` approval, no APPROVE review |
+| `pull_request` × `claude` shim in each failing mode (no submission, request changes, crash, malformed, approve in Plan mode) | `E2E_PROVIDER_MODE=<mode>` `docker/e2e/run_action_e2e.sh` — no `success` approval, no APPROVE review |
 | `pull_request_target` × `claude` shim × `shell=restricted` × `push=restricted` | same harness, untrusted-tier path |
 | Full `shell × push` adversarial suite **in-image** | `docker/e2e/run_in_image_adversarial.sh` (W4 suite inside the built Action image) |
 

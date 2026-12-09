@@ -133,7 +133,7 @@ jobs:
         env:
           E2E_GITHUB_API_URL: http://host.docker.internal:${{ env.E2E_MOCK_PORT }}
         run: |
-          for mode in no-submission request-changes crash malformed; do
+          for mode in no-submission request-changes crash malformed plan-approve; do
             rm -f "${E2E_CHECK_RUNS_DIR}"/*.json
             E2E_PROVIDER_MODE="${mode}" docker/e2e/run_action_e2e.sh "${E2E_IMAGE}" pull_request
           done

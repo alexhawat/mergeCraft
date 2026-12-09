@@ -20,7 +20,14 @@ REQUIRED_TOOLS = {
     "submit_review_verdict",
     "set_output",
 }
-PROVIDER_MODES = ("approve", "no-submission", "request-changes", "crash", "malformed")
+PROVIDER_MODES = (
+    "approve",
+    "no-submission",
+    "request-changes",
+    "crash",
+    "malformed",
+    "plan-approve",
+)
 OUTPUT_SCHEMA = {
     "type": "object",
     "properties": {
@@ -65,7 +72,7 @@ def expand_env(value: str) -> str:
 
 
 def review(config_path: Path, mode: str = "approve") -> dict[str, Any]:
-    """Run one provider behaviour: approve, no-submission, request-changes, crash, malformed."""
+    """Run one provider behaviour: approve, no-submission, request-changes, crash, malformed, plan-approve."""
     if mode not in PROVIDER_MODES:
         raise RuntimeError(f"unknown E2E provider mode: {mode!r}")
     config = json.loads(config_path.read_text())
@@ -127,7 +134,9 @@ def review(config_path: Path, mode: str = "approve") -> dict[str, Any]:
             raise RuntimeError("fixture checkout must provide the full local diff")
         call("git", {"command": "show", "args": ["HEAD:README.md"]})
         return {"outcome": "passed", "head_sha": checkout["headSha"]}
-    call("select_mode", {"mode": "Review", "issue_number": 42})
+    call(
+        "select_mode", {"mode": "Plan" if mode == "plan-approve" else "Review", "issue_number": 42}
+    )
     if mode == "crash":
         call("checkout_pr", {"pull_number": 42})
         sys.stdout.write('{"type":"assistant","message":{"content":[')
