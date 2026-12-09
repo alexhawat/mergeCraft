@@ -198,3 +198,67 @@ def test_verify_clean_refuses_residue_and_accepts_placeholders() -> None:
         module.verify_clean(f"residual {_GH_TOKEN}")
 
     module.verify_clean("committer user-1@example.invalid at host-1.example.invalid")
+
+
+_GITHUB_REVIEW_HTML_URL = (
+    "https://github.com/octo-org/secret-name/pull/7#pullrequestreview-1234567890"
+)
+_GITHUB_PROFILE_URL = "https://github.com/alice"
+
+
+def test_a_github_web_repository_url_becomes_acme_demo() -> None:
+    """A review body's html_url carries the real owner and repo (round 3 finding)."""
+    module = _sanitiser()
+    payload = {
+        "html_url": _GITHUB_REVIEW_HTML_URL,
+        "repository_url": "https://api.github.com/repos/octo-org/secret-name",
+    }
+
+    rendered = json.loads(_content(module, payload))
+
+    assert "octo-org" not in rendered["html_url"]
+    assert "secret-name" not in rendered["html_url"]
+    assert rendered["html_url"] == (
+        "https://github.com/acme/demo/pull/7#pullrequestreview-id-placeholder-1"
+    )
+    assert rendered["repository_url"] == "https://api.github.com/repos/acme/demo"
+
+
+def test_a_github_profile_url_uses_the_login_placeholder() -> None:
+    """The login placeholder and the profile URL must name the same person."""
+    module = _sanitiser()
+    payload = {
+        "user": {"login": "alice", "html_url": _GITHUB_PROFILE_URL},
+        "author": {"login": "alice", "html_url": _GITHUB_PROFILE_URL},
+    }
+
+    rendered = json.loads(_content(module, payload))
+
+    login = rendered["user"]["login"]
+    assert rendered["user"]["html_url"] == f"https://github.com/{login}"
+    assert rendered["author"]["html_url"] == rendered["user"]["html_url"]
+    assert "alice" not in json.dumps(rendered)
+
+
+@pytest.mark.parametrize(
+    "residue",
+    [
+        "see https://github.com/octo-org/secret-name/pull/1 for the review",
+        "the reviewer is https://github.com/alice",
+    ],
+    ids=["repository", "profile"],
+)
+def test_verify_clean_rejects_a_residual_github_owner_or_login(residue: str) -> None:
+    """A real slug or login left in a URL path is a leak, not a clean capture."""
+    module = _sanitiser()
+
+    with pytest.raises(module.SanitisationError, match=r"repository|account_id"):
+        module.verify_clean(residue)
+
+
+def test_verify_clean_accepts_the_github_placeholders() -> None:
+    module = _sanitiser()
+
+    module.verify_clean(
+        "review https://github.com/acme/demo/pull/7 and profile https://github.com/acct-placeholder-1"
+    )
