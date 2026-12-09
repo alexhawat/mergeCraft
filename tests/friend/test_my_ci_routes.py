@@ -33,7 +33,6 @@ def _app(root: Path, stub: Stub, **kwargs: Any) -> Any:
 
 def _connection_with(handler: Any) -> Any:
     from mergecraft.friend.hosted.client import MyCiClient
-
     from mergecraft.friend.state import MyCiConnection
 
     return MyCiConnection(
@@ -94,9 +93,9 @@ def test_a_repository_my_ci_does_not_list_is_404_and_my_ci_is_not_called(
 ) -> None:
     stub = Stub()
     client = _app(friend_repo, stub)
-    response = client.get("/api/my-ci/repos/o/other", headers=auth())
+    response = client.get("/api/my-ci/repos/o/absent", headers=auth())
     assert response.status_code == 404
-    assert not [path for path in stub.paths() if path.endswith("/repos/o/other")]
+    assert not [path for path in stub.paths() if path.endswith("/repos/o/absent")]
 
 
 def test_owner_and_name_must_match_the_pattern(friend_repo: Path) -> None:
@@ -143,6 +142,8 @@ def test_not_loaded_triggers_one_load_and_one_retry(friend_repo: Path) -> None:
         if request.url.path.endswith("/effective"):
             seen["effective"] += 1
             recorded = answer("effective", "not-loaded" if seen["effective"] == 1 else "success")
+        elif request.url.path.endswith("/repos"):
+            recorded = answer("repos", "success")
         else:
             recorded = answer("repo", "success")
         return httpx.Response(recorded["status"], json=recorded["body"])
@@ -182,7 +183,10 @@ def test_read_only_and_invalid_pass_my_ci_s_code_and_sentence(friend_repo: Path)
     assert response.status_code == 409
     assert response.json()["detail"] == answer("review", "read-only")["body"]["detail"]
 
-    def invalid(_request: httpx.Request) -> httpx.Response:
+    def invalid(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/repos"):
+            recorded = answer("repos", "success")
+            return httpx.Response(recorded["status"], json=recorded["body"])
         return httpx.Response(422, json={"detail": "not valid", "code": "invalid"})
 
     invalid_app = laptop_client(state_with_my_ci(friend_repo, _connection_with(invalid)))
