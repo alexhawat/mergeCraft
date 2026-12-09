@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 import typer
 import uvicorn
+from loguru import logger
 from pydantic import SecretStr
 
 from mergecraft.cli.consoles import err_console as console
@@ -280,7 +281,14 @@ def _run_hosted(
     finally:
         for signum, handler in previous_handlers.items():
             signal.signal(signum, handler)
+        # uvicorn only closes a socket handed to it; the path is removed here so
+        # a normal stop never depends on the app's lifespan being cancelled.
+        # The app's lifespan removes both paths too; that call is idempotent.
         bound.close()
+        try:
+            socket_path.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("could not remove the hosted socket: {}", type(exc).__name__)
 
 
 def _stop_on_signal(_signum: int, _frame: Any) -> None:
