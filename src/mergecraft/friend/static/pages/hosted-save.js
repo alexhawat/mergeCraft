@@ -248,8 +248,8 @@ function previewPanel(state, context) {
     card.appendChild(run);
   }
   if (state.runId !== null && state.runId !== undefined) {
-    const link = element("a", "run-link", `Run ${state.runId}`);
-    link.setAttribute("href", "#/pipeline");
+    const link = element("button", "small run-link", `Open run ${state.runId}`);
+    link.type = "button";
     link.addEventListener("click", () => context.openRun(state.runId));
     card.appendChild(link);
     card.appendChild(element("p", "muted", "my-ci queued the saved pipeline for this pull request."));

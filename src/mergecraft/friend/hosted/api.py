@@ -353,6 +353,13 @@ def _template_pipeline(pipeline: Mapping[str, Any]) -> list[dict[str, Any]]:
                 ],
             }
         )
+    # A reviewer left out (the verifier, or one with no model) cannot be an
+    # ``after`` target: drop that edge rather than hand the page a pipeline the
+    # contract would refuse.
+    kept = {reviewer["name"] for reviewer in reviewers}
+    for reviewer in reviewers:
+        if reviewer["after"] is not None and reviewer["after"] not in kept:
+            reviewer["after"] = None
     return reviewers
 
 
