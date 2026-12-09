@@ -3570,14 +3570,24 @@ single probe — `credential_status_for_slug` in
 | `source` | Which route won, or `None` when absent |
 | `looked_for` | Env var names consulted, for operator-facing skip messages |
 
-Four detection routes are consulted in order (first match wins):
+A bound reviewer slot answers before these four provider routes; otherwise the
+four detection routes are consulted in order (first match wins):
 
 | `source` | When it applies |
 |----------|-----------------|
+| the bound variable's name (for example `REVIEW_KEY_0`) | A reviewer binding's `credentialEnv` names a variable for this position; its own variable is the only credential consulted |
 | `registry-indexed` | `providers:` registry entry with a populated indexed credential env pair |
 | `gateway-singleton` | Singleton or indexed `MERGECRAFT_CUSTOM_PROVIDER_*` gateway env vars |
 | `cli-auth` | Subscription auth state for built-in providers (`claude`, `codex`, `gemini`, …) |
 | `legacy-env` | Flat per-provider secrets (`TOKENHUB_API_KEY`, preset gateway env aliases) |
+
+A reviewer binding with `credentialEnv` answers before these four routes: the
+position's own named variable is the only credential consulted for it, so a
+provider's default key never satisfies a bound slot. The probe's `source` is
+that variable's name, and the looked-for name in a skip message is the same
+variable. Only a reviewer binding may set `credentialEnv`; a verifier, recall,
+judge or classifier entry that carries it is refused, because those roles do
+not dispatch a slot-bound model chain.
 
 When a roster slot is skipped for missing credentials, the run record and PR
 summary name the agent, slot, provider, and the env vars from `looked_for`.

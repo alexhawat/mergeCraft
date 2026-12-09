@@ -1,23 +1,32 @@
 # Decision-module mutation harness — module path → pytest targets (evaluation §2.6).
-# Omit modules with zero eligible mutants (checked at runtime).
+# Targets are test packages (directories) or top-level test files, so a new test
+# file in the package is scored without editing this map. Omit modules with zero
+# eligible mutants (checked at runtime).
 
 [modules]
 "classify/change_classifier.py" = ["tests/classify"]
-"classify/blast_radius.py" = ["tests/classify", "tests/evidence/test_blast_radius.py"]
+"classify/blast_radius.py" = ["tests/classify", "tests/evidence"]
 "evidence/shadow.py" = ["tests/evidence"]
 "scripts/check_coverage_delta.py" = ["tests/ci"]
-"agents/gates.py" = [
-    "tests/agents/test_gate_rule_selection.py",
-    "tests/evidence/test_gate_actions.py",
-    "tests/agents/test_gates_decision_contract.py",
-]
+"agents/gates.py" = ["tests/agents", "tests/evidence"]
 "policy/scoping.py" = ["tests/policy"]
-"policy/enforcement.py" = ["tests/policy/test_enforcement.py"]
-"utils/status_checks.py" = ["tests/utils/test_status_checks.py", "tests/status_checks"]
-"findings/dedup.py" = ["tests/findings/test_dedup.py"]
+"policy/enforcement.py" = ["tests/policy"]
+"utils/status_checks.py" = ["tests/utils", "tests/status_checks"]
+"findings/dedup.py" = ["tests/findings"]
+"action/review_verdict.py" = ["tests/action", "tests/review", "tests/mcp"]
+"action/review_finalize.py" = ["tests/action", "tests/review", "tests/mcp"]
+"main_outcome.py" = [
+    "tests/review",
+    "tests/action",
+    "tests/test_main.py",
+    "tests/test_main_ignore_paths_gate.py",
+    "tests/test_main_phases.py",
+    "tests/test_main_review_timing.py",
+    "tests/test_run_outcome.py",
+]
 
 # Per-module ceiling on the escape rate (percent of sampled mutants that survive).
 # A module listed here fails the run on its own, so a strong module cannot average
-# away a weak one. Start with the approval gate and widen as survivors are killed.
+# away a weak one. The approval gate is the module the blocking gate job scores.
 [thresholds]
 "agents/gates.py" = 25

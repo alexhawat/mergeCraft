@@ -55,6 +55,52 @@ Within one agent, fallback on credential miss or retryable failure still walks
 `modelChain` left to right — that is independent of multi-agent `after:`
 ordering.
 
+## A credential per model slot
+
+A reviewer entry may carry `credentialEnv`, one environment variable name per
+`modelChain` position. Position *i* runs with its provider's API-key variable
+taken from the variable named at *i*, for that attempt only. The lists must have
+the same length and `credentialEnv` is only accepted beside an explicit
+`modelChain` (not beside `model:`). Only reviewer bindings dispatch a bound
+chain, so the key is refused on a verifier, recall, judge or classifier entry.
+
+Because the key belongs to the position, one chain may name the same model twice
+with two different keys:
+
+```yaml
+agents:
+  reviewer:
+    role: reviewer
+    modelChain:
+      - google/gemini-3.1-pro-preview
+      - google/gemini-3.1-pro-preview
+      - google/gemini-3.5-flash
+    credentialEnv:
+      - REVIEW_KEY_A
+      - REVIEW_KEY_B
+      - REVIEW_KEY_C
+```
+
+Position 0 reads `REVIEW_KEY_A`, position 1 reads `REVIEW_KEY_B`, and position 2
+reads `REVIEW_KEY_C`; the provider variable is restored after each attempt, so
+the process environment is the same before and after the run. A secondary
+reviewer with `credentialEnv` walks its own chain after an eligible provider
+failure, under the reviewer's one deadline, and is dispatched with the key of the
+position it is running. Positions that share a provider variable run one after
+another, because a provider variable can only hold one key at a time.
+
+A provider bound this way must authenticate with an API key: a `providers:` row
+whose `authKind` is not `api_key` (or a built-in provider with no API-key
+variable, such as Bedrock or Vertex) is refused when the roster is validated,
+naming the agent, position and provider.
+
+A missing variable is reported exactly like any other missing credential: the
+slot is named with the variable that was looked for. Names are refused when they
+are runner credentials (`GITHUB_*`, `ACTIONS_*`, `RUNNER_*`, `INPUT_*`,
+`MERGECRAFT_*`, the always-stripped set) or non-secret passthroughs such as
+`PATH`. The workflow must pass the named variables in `env:` so the run can read
+them; without `credentialEnv` nothing about the chain or the roster changes.
+
 ## Named agents
 
 Agent names match `^[a-z][a-z0-9_-]{0,31}$`. Use `agent create` to add

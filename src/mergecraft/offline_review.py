@@ -1039,8 +1039,12 @@ async def _execute_offline_lifecycle(
             )
     with bind_run_budget(provider_budget):
         jev_client, jev_skip_reason = _construct_review_jev(settings)
+        from mergecraft.agents.resolution.credentials import bound_credential_env_names
+        from mergecraft.utils.secrets import bound_credential_env_scope
+
         try:
-            staged = await runner.run(driver)
+            with bound_credential_env_scope(bound_credential_env_names(settings)):
+                staged = await runner.run(driver)
             published = staged.published_or(
                 _offline_failure(
                     error="review engine returned no result",
