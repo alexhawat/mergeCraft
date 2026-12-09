@@ -265,7 +265,6 @@ def _closure_from(root: Path, entry: str) -> dict[Path, str]:
     return seen
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_the_preview_module_is_pure_and_only_the_hosted_page_reaches_it() -> None:
     preview = STATIC / "preview.js"
     assert preview.is_file(), "preview.js must exist"
