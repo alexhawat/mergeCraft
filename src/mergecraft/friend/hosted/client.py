@@ -1,4 +1,4 @@
-"""The my-ci agent client (D3, D12).
+"""The my-ci agent client.
 
 Every call is one request to ``<origin>/api/agent/v1/editor`` with the agent
 token in the ``Authorization`` header and nowhere else. The token is a

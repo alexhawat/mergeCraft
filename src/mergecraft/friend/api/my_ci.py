@@ -1,4 +1,4 @@
-"""The laptop routes that talk to my-ci (D4, D8).
+"""The laptop routes that talk to my-ci.
 
 The router is mounted only when ``state.my_ci`` is set, so an unconnected app
 serves the base's routes and feature list. Every route is under the session
