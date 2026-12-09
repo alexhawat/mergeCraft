@@ -274,11 +274,16 @@ _DIFF_SHORTS: dict[str, OptionSpec] = {
             "S": "pattern",
             "G": "pattern",
             "I": "pattern",
-            "U": "count",
             "O": "path",
             "L": "range_path",
         },
-        optional={"M": "count", "C": "count", "B": "count", "l": "count"},
+        optional={
+            "U": "count",
+            "M": "count",
+            "C": "count",
+            "B": "count",
+            "l": "count",
+        },
     ),
 }
 
@@ -383,12 +388,17 @@ _LOG_SHORTS: dict[str, OptionSpec] = {
             "S": "pattern",
             "G": "pattern",
             "I": "pattern",
-            "U": "count",
             "O": "path",
             "L": "range_path",
             "n": "count",
         },
-        optional={"M": "count", "C": "count", "B": "count", "l": "count"},
+        optional={
+            "U": "count",
+            "M": "count",
+            "C": "count",
+            "B": "count",
+            "l": "count",
+        },
     ),
 }
 
