@@ -219,7 +219,6 @@ def test_hosted_css_uses_no_colour_literal_outside_the_theme_blocks() -> None:
     assert COLOUR.search(remainder) is None, COLOUR.findall(remainder)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_pipeline_limits_match_plan_0001_models() -> None:
     from pydantic import ValidationError
 

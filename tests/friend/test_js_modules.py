@@ -100,27 +100,22 @@ def test_hosted_start_under_node() -> None:
     _run("hosted-start.test.js")
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_hosted_model_under_node() -> None:
     _run("hosted-model.test.js")
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_graph_origins_under_node() -> None:
     _run("graph-origins.test.js")
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_forms_locked_under_node() -> None:
     _run("forms-locked.test.js")
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_my_ci_panel_under_node() -> None:
     _run("my-ci-panel.test.js")
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_hosted_pipeline_under_node() -> None:
     _run("hosted-pipeline.test.js")
 
