@@ -82,26 +82,22 @@ NEAR_MISSES = [
 ]
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 @pytest.mark.parametrize("rel", EXACT_NAMES)
 def test_exact_names_are_credential_files(tmp_path: Path, rel: str) -> None:
     assert is_credential_file(rel, root=tmp_path) is True
     assert is_credential_file(f"nested/dir/{rel}", root=tmp_path) is True
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 @pytest.mark.parametrize("rel", SUFFIXES)
 def test_key_and_keystore_suffixes_are_credential_files(tmp_path: Path, rel: str) -> None:
     assert is_credential_file(rel, root=tmp_path) is True
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 @pytest.mark.parametrize("rel", DIRECTORY_RULES)
 def test_tool_directory_files_are_credential_files(tmp_path: Path, rel: str) -> None:
     assert is_credential_file(rel, root=tmp_path) is True
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 @pytest.mark.parametrize("rel", PATTERNS)
 def test_patterned_names_are_credential_files(tmp_path: Path, rel: str) -> None:
     assert is_credential_file(rel, root=tmp_path) is True

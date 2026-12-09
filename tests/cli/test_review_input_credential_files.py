@@ -97,7 +97,6 @@ def _review(repo: Path, mode: list[str]) -> str:
     return output
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 @pytest.mark.parametrize("mode", list(WORKING_TREE_MODES))
 @pytest.mark.parametrize("rel", UNTRACKED_NAMES)
 def test_untracked_credential_file_is_withheld(
@@ -114,7 +113,6 @@ def test_untracked_credential_file_is_withheld(
     assert f"- {rel}" not in output
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 @pytest.mark.parametrize("mode", list(STAGED_MODES))
 @pytest.mark.parametrize("rel", [".env", ".npmrc", "deploy/id_rsa"])
 def test_staged_credential_file_is_withheld(
@@ -133,7 +131,6 @@ def test_staged_credential_file_is_withheld(
     assert f"credential file not reviewed: {rel}" in captured.limitations
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 @pytest.mark.parametrize("mode", list(BRANCH_MODES))
 def test_credential_file_committed_on_the_branch_is_withheld(
     tmp_path: Path, captured: _Captured, mode: str

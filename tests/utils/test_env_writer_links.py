@@ -61,7 +61,6 @@ def _no_operator_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("MERGECRAFT_ENV", raising=False)
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 def test_linked_gitignore_is_refused_and_its_target_untouched(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -79,7 +78,6 @@ def test_linked_gitignore_is_refused_and_its_target_untouched(
     assert not (repo / ".env").exists()
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 @pytest.mark.parametrize("where", ["outside", "inside"])
 def test_linked_env_is_refused_and_its_target_untouched(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], where: str
@@ -104,7 +102,6 @@ def test_linked_env_is_refused_and_its_target_untouched(
     assert (repo / ".gitignore").read_bytes() == gitignore_before
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 def test_env_that_is_not_a_regular_file_is_refused(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -119,7 +116,6 @@ def test_env_that_is_not_a_regular_file_is_refused(
     assert (repo / ".env").is_dir()
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 def test_ignore_appender_refuses_a_linked_gitignore(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     outside = _outside(tmp_path, "gitignore")
