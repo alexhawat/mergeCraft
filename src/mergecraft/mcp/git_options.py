@@ -288,7 +288,6 @@ _DIFF_SHORTS: dict[str, OptionSpec] = {
 }
 
 _LOG_REQUIRED: dict[str, ValueClass] = {
-    "--format": "opaque",
     "--date": "opaque",
     "--author": "pattern",
     "--committer": "pattern",
@@ -306,11 +305,10 @@ _LOG_REQUIRED: dict[str, ValueClass] = {
     "--glob": "pattern",
     "--exclude": "pattern",
     "--exclude-hidden": "opaque",
-    "--min-parents": "count",
-    "--max-parents": "count",
 }
 
 _LOG_OPTIONAL: dict[str, ValueClass] = {
+    "--format": "opaque",
     "--pretty": "opaque",
     "--decorate": "opaque",
     "--notes": "opaque",
@@ -319,6 +317,8 @@ _LOG_OPTIONAL: dict[str, ValueClass] = {
     "--branches": "pattern",
     "--tags": "pattern",
     "--remotes": "pattern",
+    "--min-parents": "count",
+    "--max-parents": "count",
 }
 
 _LOG_FLAGS: tuple[str, ...] = (
@@ -618,6 +618,7 @@ _REV_PARSE_LONGS: dict[str, OptionSpec] = {
             "--parseopt",
             "--stuck-long",
             "--end-of-options",
+            "--sq",
         )
     ),
     **_value_specs(
@@ -626,13 +627,7 @@ _REV_PARSE_LONGS: dict[str, OptionSpec] = {
             "--resolve-git-dir": "path",
             "--prefix": "path",
             "--default": "rev",
-            "--since": "opaque",
-            "--until": "opaque",
-            "--glob": "pattern",
-            "--exclude": "pattern",
-            "--disambiguate": "pattern",
             "--sq-quote": "opaque",
-            "--sq": "opaque",
         },
         optional={
             "--short": "count",
@@ -640,6 +635,11 @@ _REV_PARSE_LONGS: dict[str, OptionSpec] = {
             "--branches": "pattern",
             "--tags": "pattern",
             "--remotes": "pattern",
+            "--since": "opaque",
+            "--until": "opaque",
+            "--glob": "pattern",
+            "--exclude": "pattern",
+            "--disambiguate": "pattern",
         },
     ),
 }
@@ -724,10 +724,13 @@ _DESCRIBE_LONGS: dict[str, OptionSpec] = {
         required={
             "--match": "pattern",
             "--exclude": "pattern",
-            "--abbrev": "count",
             "--candidates": "count",
         },
-        optional={"--dirty": "opaque", "--broken": "opaque"},
+        optional={
+            "--dirty": "opaque",
+            "--broken": "opaque",
+            "--abbrev": "count",
+        },
     ),
 }
 
