@@ -165,6 +165,29 @@ def _stop(hosted: _Hosted) -> int:
     return code
 
 
+def test_the_socket_is_bound_at_its_final_mode(socket_dir: Path) -> None:
+    """The socket the process serves is ``0660`` from the moment it exists.
+
+    uvicorn would create the path under the process umask and chmod it after it
+    starts listening, so a reader could observe a wider mode; the socket is
+    bound here and handed to uvicorn instead.
+    """
+    from mergecraft.cli.friend_cmd import _bind_socket
+
+    path = socket_dir / "bound.sock"
+    previous = os.umask(0o022)
+    try:
+        bound = _bind_socket(path)
+    finally:
+        os.umask(previous)
+    try:
+        assert stat.S_ISSOCK(path.stat().st_mode)
+        assert stat.S_IMODE(path.stat().st_mode) == 0o660
+    finally:
+        bound.close()
+        path.unlink()
+
+
 def test_hosted_process_serves_the_socket_and_stops_cleanly(socket_dir: Path) -> None:
     import httpx
 

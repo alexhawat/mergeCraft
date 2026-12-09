@@ -51,8 +51,9 @@ def _invoke(
         captured["kwargs"] = kwargs
         return real_config(*call_args, **kwargs)
 
-    def fake_run(self: Any) -> None:
+    def fake_run(self: Any, sockets: Any = None) -> None:
         captured["config"] = self.config
+        captured["sockets"] = sockets
 
     monkeypatch.setattr(uvicorn, "Config", fake_config)
     monkeypatch.setattr(uvicorn.Server, "run", fake_run)

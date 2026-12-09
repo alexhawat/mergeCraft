@@ -259,7 +259,7 @@ def _run_hosted(
 
     token = secrets.token_urlsafe(32)
     _write_token(token_file, token)
-    _bind_placeholder(socket_path)
+    bound = _bind_socket(socket_path)
     settings = HostedSettings(
         token=token,
         frame_ancestor=origin,
@@ -276,10 +276,11 @@ def _run_hosted(
         signum: signal.signal(signum, _stop_on_signal) for signum in (signal.SIGTERM, signal.SIGINT)
     }
     try:
-        uvicorn.Server(config).run()
+        uvicorn.Server(config).run(sockets=[bound])
     finally:
         for signum, handler in previous_handlers.items():
             signal.signal(signum, handler)
+        bound.close()
 
 
 def _stop_on_signal(_signum: int, _frame: Any) -> None:
@@ -312,25 +313,30 @@ def _write_token(path: Path, token: str) -> None:
         raise
 
 
-def _bind_placeholder(socket_path: Path) -> None:
-    """Bind a ``0660`` socket at *socket_path* so uvicorn keeps that mode.
+def _bind_socket(socket_path: Path) -> socket.socket:
+    """Bind a ``0660`` socket at *socket_path* and return it for uvicorn.
 
-    A Unix socket is created as ``0777 & ~umask``, so ``0o117`` gives ``0660``;
-    uvicorn reads that mode from the existing path and re-applies it after its
-    own bind. The umask applies only while the placeholder is bound: holding it
-    for the whole process would strip the owner's execute bit from every
-    directory a compute request creates in its temporary workspace (``0o117``
-    removes ``0o100``), and nothing could be written there.
+    A Unix socket is created as ``0777 & ~umask``, so ``0o117`` gives ``0660``.
+    The socket is bound here and handed to uvicorn as an open socket: when
+    uvicorn creates the path itself it does so under the process umask and
+    only chmods it afterwards, which leaves a window in which the socket exists
+    with a wider mode than the contract allows. The umask applies only to the
+    bind; holding it for the whole process would strip the owner's execute bit
+    from the directories a compute request creates (``0o117`` removes
+    ``0o100``) and nothing could be written there.
     """
+    bound = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     previous = os.umask(0o117)
     try:
-        placeholder = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            placeholder.bind(str(socket_path))
-        finally:
-            placeholder.close()
+        bound.bind(str(socket_path))
     finally:
         os.umask(previous)
+    try:
+        os.chmod(socket_path, 0o660)
+    except BaseException:
+        bound.close()
+        raise
+    return bound
 
 
 def _open_browser(address: str) -> None:
