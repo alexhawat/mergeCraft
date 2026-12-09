@@ -17,6 +17,7 @@ from tests.friend.support_my_ci import (
     auth,
     connection,
     laptop_client,
+    refusing_answer,
     state_with_my_ci,
 )
 
@@ -185,7 +186,7 @@ def test_read_only_and_invalid_pass_my_ci_s_code_and_sentence(friend_repo: Path)
         if request.url.path.endswith("/repos"):
             recorded = answer("repos", "success")
             return httpx.Response(recorded["status"], json=recorded["body"])
-        return httpx.Response(422, json={"detail": "not valid", "code": "invalid"})
+        return refusing_answer()
 
     invalid_app = laptop_client(state_with_my_ci(friend_repo, _connection_with(invalid)))
     response = invalid_app.put("/api/my-ci/repos/o/r/review", json=body, headers=auth())
@@ -439,7 +440,7 @@ def test_the_route_error_bodies_match_the_transport_fixture(friend_repo: Path) -
         if request.url.path.endswith("/repos"):
             recorded = answer("repos", "success")
             return httpx.Response(recorded["status"], json=recorded["body"])
-        return httpx.Response(422, json={"detail": "not valid", "code": "invalid"})
+        return refusing_answer()
 
     broken = laptop_client(state_with_my_ci(friend_repo, _connection_with(invalid)))
     response = broken.put(

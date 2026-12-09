@@ -23,6 +23,19 @@ PORT = 43117
 #: The route name of each recorded answer file.
 ROUTES = ("editor", "repos", "repo", "effective", "review")
 
+#: The refusal my-ci sends for a body it cannot read: ``detail`` and ``code``.
+MY_CI_INVALID_STATUS = 422
+MY_CI_INVALID_BODY: dict[str, str] = {"detail": "not valid", "code": "invalid"}
+
+
+def refusing_answer() -> httpx.Response:
+    """Return my-ci's own refusal for an unreadable body.
+
+    It is my-ci's shape, not a provider's or GitHub's, so it is named here once
+    instead of being written inline in a test.
+    """
+    return httpx.Response(MY_CI_INVALID_STATUS, json=MY_CI_INVALID_BODY)
+
 
 def answer(route: str, scenario: str = "success") -> dict[str, Any]:
     """Return one recorded scenario of *route*."""
