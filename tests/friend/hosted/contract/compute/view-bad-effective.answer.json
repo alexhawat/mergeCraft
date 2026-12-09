@@ -1,0 +1,9 @@
+{
+  "body": {
+    "error": {
+      "code": "bad-effective",
+      "message": "origins.agents and config.agents must name the same agents"
+    }
+  },
+  "status": 400
+}

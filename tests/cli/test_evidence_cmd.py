@@ -10,9 +10,9 @@ from tests.support.cc_batch import invoke, plain, require_registered
 from mergecraft.cli.exits import CLI_SUCCESS_EXIT_CODE
 
 
-def test_root_help_lists_evidence() -> None:
-    """Happy: root help advertises ``evidence``."""
-    result = invoke("--help")
+def test_help_all_lists_evidence() -> None:
+    """Happy: ``--help-all`` advertises ``evidence`` (experimental)."""
+    result = invoke("--help-all")
     help_text = plain(result.stdout + result.stderr).casefold()
     assert result.exit_code == CLI_SUCCESS_EXIT_CODE, help_text
     assert "evidence" in help_text

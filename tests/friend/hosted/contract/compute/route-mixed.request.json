@@ -1,0 +1,79 @@
+{
+  "body": {
+    "operations": [
+      {
+        "chain": [
+          {
+            "credential": "ANTHROPIC_API_KEY",
+            "label": "Backup",
+            "model": "anthropic/claude-sonnet"
+          }
+        ],
+        "index": 1,
+        "kind": "pipeline.add"
+      },
+      {
+        "field": "required",
+        "kind": "agent.set",
+        "name": "security",
+        "value": true
+      },
+      {
+        "index": 0,
+        "kind": "slot.set",
+        "reviewer": "reviewer",
+        "slot": {
+          "credential": "OPENAI_API_KEY",
+          "label": "Primary",
+          "model": "openai/gpt-5"
+        }
+      },
+      {
+        "kind": "stage.set",
+        "path": "push",
+        "value": "disabled"
+      },
+      {
+        "chain": [
+          {
+            "credential": "OPENAI_API_KEY",
+            "label": "Primary",
+            "model": "openai/gpt-5"
+          }
+        ],
+        "kind": "agent.convert",
+        "name": "security"
+      },
+      {
+        "field": "required",
+        "kind": "agent.set",
+        "name": "ghost",
+        "value": true
+      },
+      {
+        "kind": "skipPaths.set",
+        "value": [
+          "docs/**"
+        ]
+      },
+      {
+        "kind": "mystery.op"
+      }
+    ],
+    "origins": {
+      "agents": {
+        "ghost": "fixed",
+        "reviewer": "my-ci",
+        "reviewer-2": "my-ci",
+        "security": "base"
+      },
+      "keys": {
+        "push": "fixed",
+        "review": "base",
+        "runBounds.tokenBudget": "my-ci"
+      }
+    }
+  },
+  "method": "POST",
+  "path": "/api/hosted/route"
+}

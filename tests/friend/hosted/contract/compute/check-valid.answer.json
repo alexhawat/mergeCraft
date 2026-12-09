@@ -1,0 +1,50 @@
+{
+  "body": {
+    "document": {
+      "agents": {
+        "reviewer": {
+          "modelChain": [
+            "openai/gpt-5"
+          ],
+          "role": "reviewer"
+        },
+        "verifier": {
+          "modelChain": [
+            "anthropic/claude-sonnet"
+          ],
+          "role": "verifier"
+        }
+      },
+      "models": [
+        "openai/gpt-5",
+        "anthropic/claude-sonnet"
+      ],
+      "providers": [
+        {
+          "envIndex": 1,
+          "harness": "opencode",
+          "label": "openai",
+          "models": [
+            {
+              "id": "gpt-5",
+              "modelIndex": 1
+            }
+          ]
+        },
+        {
+          "envIndex": 2,
+          "harness": "opencode",
+          "label": "anthropic",
+          "models": [
+            {
+              "id": "claude-sonnet",
+              "modelIndex": 1
+            }
+          ]
+        }
+      ]
+    },
+    "issues": []
+  },
+  "status": 200
+}
