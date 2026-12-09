@@ -22,8 +22,6 @@ from scripts.sync_catalog_pins import (
     main,
 )
 
-from scripts import sync_catalog_pins
-
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -314,7 +312,7 @@ def test_an_unexpected_error_never_exits_with_the_stale_code(
         msg = "planner bug"
         raise RuntimeError(msg)
 
-    monkeypatch.setattr(sync_catalog_pins, "plan_updates", _boom)
+    monkeypatch.setattr("scripts.sync_catalog_pins.plan_updates", _boom)
     root = _tree(tmp_path)
 
     assert entrypoint(["--check", "--root", str(root)]) == 3
