@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Agent roster: a reviewer entry may set `credentialEnv`, one environment variable name per
+  `modelChain` position. Each position then runs with its provider key taken from that
+  variable for that attempt only, so one chain can name the same model twice with different
+  keys, and a secondary reviewer with `credentialEnv` moves to its next position after a
+  provider failure. Without `credentialEnv` nothing changes.
+
 - `mergecraft friend --hosted`: a separate mode for a host such as my-ci. It serves a Unix
   socket only (`--socket`, `--token-file`, `--frame-ancestor`), holds no repository and no
   credential, and answers stateless routes that check a config text, apply edits through the
