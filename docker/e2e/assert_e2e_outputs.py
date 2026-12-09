@@ -19,6 +19,9 @@ PROVIDER_MODE_EXPECTATIONS: dict[str, tuple[str, frozenset[str]]] = {
     "request-changes": ("passed", frozenset({"failure"})),
     "crash": ("failed", frozenset({"neutral"})),
     "malformed": ("inconclusive", frozenset({"neutral"})),
+    # The provider approves in Plan mode: the verdict is recorded, but it is not
+    # accepted for a review, so the approval must stay neutral (never success).
+    "plan-approve": ("passed", frozenset({"neutral"})),
 }
 
 
