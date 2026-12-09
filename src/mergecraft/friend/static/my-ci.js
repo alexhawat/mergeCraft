@@ -265,7 +265,9 @@ function backupForm(name, index, handlers) {
     return section;
   }
   const reviewer = reviewers[index];
-  const chain = reviewer.chain || [];
+  // A contract 1 my-ci stores chains and a contract 2 one stores reviewers; the
+  // form draws the same models for both.
+  const chain = Array.isArray(reviewer) ? reviewer : reviewer.chain || [];
   const list = element("ul", "slots");
   chain.forEach((slot, slotIndex) => {
     list.appendChild(slotRow(slot, slotIndex, agent, state, handlers));
