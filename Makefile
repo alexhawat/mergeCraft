@@ -448,7 +448,7 @@ eval-publish-benchmark: ## Validate and publish two saved provider benchmark res
 	  --output "$(BENCHMARK_CAMPAIGN_OUTPUT)"
 
 eval-gate: eval-cases-sync-check ## Check eval-bank integrity (structural; see 'mergecraft eval gate --help')
-	$(UV) run mergecraft eval gate
+	$(UV) run mergecraft eval gate $(if $(EVAL_REQUIRE_DETECTION),--require-published-detection "$(EVAL_REQUIRE_DETECTION)" $(if $(EVAL_REQUIRE_DETECTION_ROOT),--published-manifest-root "$(EVAL_REQUIRE_DETECTION_ROOT)",),)
 
 eval-replay: ## Replay structural eval-bank integrity; keyless, not live detection scores
 	$(UV) run mergecraft eval replay-bank

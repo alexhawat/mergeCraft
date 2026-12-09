@@ -25,6 +25,13 @@ jobs:
     # advisory because it is not in `require-ci-on-main`'s required contexts.
     # Pins: the reusable workflow is getsentry/craft v3.9.0 (SHA below) and the
     # Craft binary it installs is 2.30.1 (`craft-version`); dependabot owns bumps.
+    #
+    # A pull request into `test` runs the mergeCraft review and nothing else.
+    # The trigger keeps no branch filter (the `dep_test` guard in
+    # tests/ci/test_staging_branch_triggers.py pins it unfiltered), so the job
+    # is skipped for that base instead; the preview runs on the promotion pull
+    # request into `main`.
+    if: github.event.pull_request.base.ref != 'test'
     uses: getsentry/craft/.github/workflows/changelog-preview.yml@e5409592f80c355d192d13124cf2f4359d8fe27f # v3.15.0
     # Pin the craft binary too: the upstream default ("latest") queries
     # api.github.com unauthenticated, which 403s on rate-limit and fails the job.

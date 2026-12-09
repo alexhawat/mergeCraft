@@ -8,6 +8,8 @@ from pathlib import Path
 
 from loguru import logger
 
+from mergecraft.diff import diff_lines
+from mergecraft.utils.credential_files import is_credential_file
 from mergecraft.utils.git_hardening import git_argv
 from mergecraft.utils.runtime_artifacts import is_untracked_runtime_artifact
 
@@ -80,6 +82,63 @@ def detect_default_base(cwd: Path, *, git_dir: Path | None = None) -> str:
     raise RuntimeError(msg)
 
 
+def _split_range_parts(value: str) -> tuple[str, ...]:
+    """Split a ``left..right`` / ``left...right`` range into its two sides."""
+    for separator in ("...", ".."):
+        if separator in value:
+            return tuple(value.split(separator, 1))
+    return (value,)
+
+
+def _refuse_one_revision(value: str, *, option: str) -> None:
+    if not value or "\0" in value or "\n" in value:
+        msg = f"{option} must not be empty or contain a NUL or newline: {value!r}"
+        raise ValueError(msg)
+    if value.startswith("-"):
+        msg = f"{option} must not start with '-': {value!r}"
+        raise ValueError(msg)
+    if value.startswith("origin/"):
+        branch = value.removeprefix("origin/")
+        if branch.startswith(("-", "+")) or ":" in branch:
+            msg = f"{option} must not name an option-like branch: {value!r}"
+            raise ValueError(msg)
+
+
+def refuse_option_like_revision(value: str, *, option: str) -> None:
+    """Refuse a revision git could read as an option (D7).
+
+    A value that starts with ``-`` reaches git as an option: ``--base`` was
+    shown to truncate a file through ``--output=…``, and a fetch refspec to run
+    a command through ``--upload-pack=…``. Values are checked before any git
+    process starts. An ``origin/`` prefix is inspected as well, because the
+    branch part becomes a refspec positional.
+
+    Args:
+        value (str): The operator-supplied revision.
+        option (str): The CLI option that carried it (``--base``, ``--head``,
+            ``--range``). For ``--range`` both sides of ``..``/``...`` are
+            checked.
+
+    Raises:
+        ValueError: When the value is empty, contains a NUL or newline, starts
+            with ``-``, or names an option-like ``origin/`` branch.
+    """
+    if option == "--range":
+        for part in _split_range_parts(value):
+            _refuse_one_revision(part, option=option)
+        return
+    _refuse_one_revision(value, option=option)
+
+
+def _revision_exists(cwd: Path, revision: str) -> bool:
+    """Return whether *revision* resolves to a commit (D10)."""
+    probe = _run_git(
+        ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{revision}^{{commit}}"],
+        cwd=cwd,
+    )
+    return probe.returncode == 0
+
+
 def git_merge_base_diff(
     *,
     cwd: Path,
@@ -91,6 +150,7 @@ def git_merge_base_diff(
     Uses ``git diff --merge-base <base>`` so uncommitted edits are included and
     base-branch noise is excluded (same form mergecraft-reviewer expects).
     """
+    refuse_option_like_revision(base, option="--base")
     # Ensure base ref exists locally when it looks like origin/<name>.
     if base.startswith("origin/"):
         branch = base.removeprefix("origin/")
@@ -100,6 +160,7 @@ def git_merge_base_diff(
                 "--no-tags",
                 "--depth",
                 "200",
+                "--end-of-options",
                 "origin",
                 f"{branch}:refs/remotes/origin/{branch}",
             ],
@@ -108,13 +169,10 @@ def git_merge_base_diff(
         if fetch.returncode != 0:
             logger.warning("git fetch of {} failed (continuing): {}", base, fetch.stderr.strip())
 
-    result = _run_git(["diff", "--merge-base", base], cwd=cwd)
+    if not _revision_exists(cwd, base):
+        raise ValueError(f"unknown base revision {base!r}")
+    result = _run_git(["diff", "--merge-base", "--end-of-options", base], cwd=cwd)
     if result.returncode != 0:
-        probe = _run_git(
-            ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{base}^{{commit}}"], cwd=cwd
-        )
-        if probe.returncode == 1:
-            raise ValueError(f"unknown base revision {base!r}")
         msg = f"failed to compute diff against {base!r}: {result.stderr.strip()}"
         raise RuntimeError(msg)
     return result.stdout
@@ -129,14 +187,18 @@ def git_ref_diff(
 ) -> str:
     """Return unified diff between ``base`` and ``head``."""
     _ = git_dir
+    refuse_option_like_revision(base, option="--base")
+    refuse_option_like_revision(head, option="--head")
     resolved_base = base
-    probe = _run_git(["rev-parse", "--verify", base], cwd=cwd)
-    if probe.returncode != 0 and not base.startswith("origin/"):
+    if not _revision_exists(cwd, base) and not base.startswith("origin/"):
         candidate = f"origin/{base}"
-        origin_probe = _run_git(["rev-parse", "--verify", candidate], cwd=cwd)
-        if origin_probe.returncode == 0:
+        if _revision_exists(cwd, candidate):
             resolved_base = candidate
-    result = _run_git(["diff", f"{resolved_base}...{head}"], cwd=cwd)
+    if not _revision_exists(cwd, resolved_base):
+        raise ValueError(f"unknown base revision {base!r}")
+    if not _revision_exists(cwd, head):
+        raise ValueError(f"unknown head revision {head!r}")
+    result = _run_git(["diff", "--end-of-options", f"{resolved_base}...{head}"], cwd=cwd)
     if result.returncode != 0:
         msg = (
             f"failed to compute diff {base!r}...{head!r}: {result.stderr.strip()}. "
@@ -167,8 +229,8 @@ def _discover_untracked_additions(
 
     This is the discovery half of :func:`git_unstaged_diff`, reused by the
     default ``--merge-base`` materialization (D11). A file that is skipped —
-    symlink, oversized, binary, non-UTF-8 — is returned as a coverage
-    limitation as well as logged. Gitignored untracked paths are outside the
+    credential file, symlink, oversized, binary, non-UTF-8 — is returned as a
+    coverage limitation as well as logged. Gitignored untracked paths are outside the
     source scope, not omitted changes: their existence must not make an
     otherwise clean checkout incomplete. Tracked paths still enter via Git's
     diff even when an ignore pattern matches them. Paths in ``skip`` are
@@ -182,6 +244,11 @@ def _discover_untracked_additions(
             # Runtime output must not become input to the next review. Tracked
             # paths at these locations still arrive through the ordinary diff.
             if is_untracked_runtime_artifact(rel) or rel in skip:
+                continue
+            # Credential files are named as a coverage limitation and never
+            # opened: their bytes must not reach the review input (D1/D2).
+            if is_credential_file(rel, root=cwd):
+                limitations.append(f"credential file not reviewed: {rel}")
                 continue
             path = cwd / rel
             if path.is_symlink():
@@ -299,11 +366,51 @@ def git_uncommitted_diff_with_limitations(*, cwd: Path) -> tuple[str, tuple[str,
 
 def git_range_diff(*, cwd: Path, range_spec: str) -> str:
     """Return unified diff for an explicit ``left..right`` range."""
-    result = _run_git(["diff", range_spec], cwd=cwd)
+    refuse_option_like_revision(range_spec, option="--range")
+    for part in _split_range_parts(range_spec):
+        if not _revision_exists(cwd, part):
+            raise ValueError(f"unknown range revision {part!r}")
+    result = _run_git(["diff", "--end-of-options", range_spec], cwd=cwd)
     if result.returncode != 0:
         msg = f"failed to compute diff for range {range_spec!r}: {result.stderr.strip()}"
         raise RuntimeError(msg)
     return result.stdout
+
+
+def refuse_non_diff_text(text: str, *, source: str) -> None:
+    """Raise ``ValueError`` when *text* is not a unified diff (D6).
+
+    ``--diff`` takes an operator-supplied file. A file full of ANSI escapes
+    (``git -c color.ui=always diff``) or an ordinary text file used to
+    materialize as an empty review and pass. An empty or whitespace-only file
+    keeps today's empty-diff behaviour, and plain ``diff -u`` output is accepted.
+
+    Args:
+        text (str): The file's text, already decoded.
+        source (str): How to name the file in the error message (e.g. the
+            ``--diff`` path).
+
+    Raises:
+        ValueError: When the text is coloured or has no diff header.
+    """
+    if "\x1b" in text:
+        msg = f"{source} contains ANSI escape sequences; pass an uncoloured diff"
+        raise ValueError(msg)
+    if not text.strip():
+        return
+    lines = diff_lines(text, strip_cr=True)
+    if any(line.startswith("diff --git ") for line in lines):
+        return
+    for index, line in enumerate(lines):
+        if line.startswith("--- ") and any(
+            later.startswith("+++ ") for later in lines[index + 1 :]
+        ):
+            return
+    msg = (
+        f"{source} is not a unified diff: no 'diff --git' header and no "
+        "'--- ' line followed by a '+++ ' line"
+    )
+    raise ValueError(msg)
 
 
 def materialize_diff(
@@ -322,6 +429,7 @@ def materialize_diff(
 
     if diff_file is not None:
         text = diff_file.read_text(encoding="utf-8")
+        refuse_non_diff_text(text, source=f"--diff file {diff_file}")
         base_ref = None
     else:
         base_ref = base or detect_default_base(cwd, git_dir=git_dir)
@@ -357,7 +465,6 @@ def materialize_diff(
 
 def summarize_diff(text: str) -> str:
     """Return a short TOC-like summary of changed paths in a unified diff."""
-    from mergecraft.diff import diff_lines
     from mergecraft.utils.diff_paths import post_image_path_from_header
 
     paths: list[str] = []
@@ -375,3 +482,20 @@ def summarize_diff(text: str) -> str:
         return "(empty diff)"
     listed = "\n".join(f"- {p}" for p in paths)
     return f"{len(paths)} file(s) changed:\n{listed}"
+
+
+__all__ = [
+    "DiffMaterialization",
+    "detect_default_base",
+    "git_merge_base_diff",
+    "git_range_diff",
+    "git_ref_diff",
+    "git_staged_diff",
+    "git_uncommitted_diff_with_limitations",
+    "git_unstaged_diff",
+    "git_unstaged_diff_with_limitations",
+    "materialize_diff",
+    "refuse_non_diff_text",
+    "refuse_option_like_revision",
+    "summarize_diff",
+]

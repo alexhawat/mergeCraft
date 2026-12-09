@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Action-image test now runs a provider that never submits a verdict, one that requests
+  changes, one that crashes mid-stream, one that prints malformed output and one that approves
+  in a non-review mode, and checks that none of them yields a successful approval check or an
+  APPROVE review.
+
 - Agent roster: a reviewer entry may set `credentialEnv`, one environment variable name per
   `modelChain` position. Each position then runs with its provider key taken from that
   variable for that attempt only, so one chain can name the same model twice with different
@@ -21,6 +26,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   config writer, and draw the pipeline the host computed. This release speaks editor contract
   1 (`mergecraft friend --hosted --print-contract`). `mergecraft friend` without `--hosted` is
   unchanged.
+
+- Evaluation campaign tooling for published review quality: campaign cases record their
+  pull request, commits, permissive licence and sampling slot (validated before any run);
+  the label receipt names two independent raters, pins both label sets and a written
+  resolution of every disagreement, and records their agreement; each review's terminal
+  verdict is stored on its execution receipt, and the repeated-campaign summary reports
+  unsafe-approval and false-block rates with case-clustered intervals; a generated results
+  page renders the committed summary; and `mergecraft eval gate
+  --require-published-detection` refuses a release without a valid, non-synthetic published
+  detection result. No result is published yet — the live campaign is an operator step.
 
 - `mergecraft friend`: shows for each model whether CI can authenticate it, can add the
   missing workflow wiring to a save, and accepts an API key once, passing it to
@@ -100,6 +115,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checks the labels against the Action's import graph. The audit log and support bundle are
   documented as CLI-only and experimental, and `telemetry: opt-out` is documented as the same
   behaviour as `off`.
+
+- A `test` integration branch. Every pull request now targets `test`, where it gets the
+  mergeCraft review and no CI; the full CI runs once, on the promotion pull request from `test`
+  into `main`. A new required check, `Merge source (test only)`, fails any pull request into
+  `main` whose head is not `test`, so `test` is the only branch that can merge into `main`
+  ([workflows docs](docs/workflows.md#the-test-integration-branch),
+  [Integration branch](.github/CONTRIBUTING.md#integration-branch)).
 
 - Pull requests into the `dep_test` staging branch, and pushes to it, now run the same CI,
   integration, CodeQL and CI-matrix checks as `main`, so pushes to `dep_test` also publish the
@@ -239,6 +261,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the human merge are unchanged. The token is an environment secret limited
   to `main`; operator setup is in `.github/CONTRIBUTING.md`.
 
+### Security
+
+- `mergecraft review` keeps credential files out of the review input and reports them as not
+  reviewed.
+- Commands that write an environment file now make sure git ignores it, and refuse when it cannot
+  be ignored.
+- The local diff is no longer affected by user git configuration (colour, path prefixes,
+  relative paths, rename detection, hunk shape or file order); a `--diff` file that is not a
+  unified diff is refused with exit `2`.
+- Revision arguments that start with `-` are refused with exit `2` before git runs.
+
 ## 0.1.0a7
 ### Breaking — action required
 
@@ -287,6 +320,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   state. Recorded withdrawals are recognised wherever the section sits in the file, a learnings
   file that is not valid UTF-8 or is larger than the review limit no longer stops a run, and an
   instruction file a pull request adds or changes is shown as fenced evidence on every tier.
+- The reviewer `git` tool now checks option values in every form git accepts
+  (separate, `=`, attached to a short letter, bundled, abbreviated), refuses
+  options outside each subcommand's table, and runs the spelling it checked.
 - OpenTelemetry is pinned past CVE-2026-126360, a denial of service in trace
   context parsing (#1469).
 - Both images build GitHub CLI from a checksum-verified archive, and the Trivy
