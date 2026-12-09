@@ -369,7 +369,6 @@ def _heuristic_changes(path: str, hunks: list[DiffHunk]) -> list[ConfigChange]:
 
 
 _LEARNINGS_PATH = ".mergecraft/learnings.md"
-_HEADING_LINE = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
 
 
 def _added_file_text(path: str, hunks: list[DiffHunk], diff_text: str) -> str | None:
@@ -390,29 +389,23 @@ def _added_file_text(path: str, hunks: list[DiffHunk], diff_text: str) -> str | 
     return "".join(f"{line[1:]}\n" for hunk in hunks for line in hunk.lines if line[:1] == "+")
 
 
-def _learnings_without_entries(text: str) -> bool:
-    """Whether a learnings file holds nothing a review would read as an entry.
+def _scaffold_lines(text: str) -> list[str]:
+    """Return the non-blank lines of ``text``, CRLF normalised, trailing blanks dropped."""
+    lines = (line.rstrip(" \t") for line in text.replace("\r\n", "\n").split("\n"))
+    return [line for line in lines if line]
 
-    Uses the parsers the review loads learnings with: no active or staging
-    entry, no heading but the title and the two section headings, and no text
-    outside those headings that the flat-layout parser reads as an entry (only
-    the title, the placeholder ``init`` writes and provenance comments remain).
+
+def _is_learnings_init_scaffold(text: str) -> bool:
+    """Whether ``text`` is the learnings file ``mergecraft init`` writes, and nothing else.
+
+    The reviewing model reads the raw file, not only what the entry parsers
+    keep, so the test is an allow-list: every non-blank line must be the
+    scaffold's line at that place, in the scaffold's order. A comment, an
+    extra heading, an indented ``#`` line or any other text is reported.
     """
-    from mergecraft.config.settings import parse_learnings_headings
-    from mergecraft.utils.learnings import (
-        ACTIVE_SECTION_HEADING,
-        STAGING_SECTION_HEADING,
-        list_active_entries,
-        list_staging_entries,
-    )
+    from mergecraft.utils.learnings import LEARNINGS_SCAFFOLD
 
-    if list_active_entries(text) or list_staging_entries(text):
-        return False
-    structural = {"learnings", ACTIVE_SECTION_HEADING.lower(), STAGING_SECTION_HEADING.lower()}
-    if any(heading.title.lower() not in structural for heading in parse_learnings_headings(text)):
-        return False
-    remainder = "\n".join(line for line in text.splitlines() if not _HEADING_LINE.match(line))
-    return not list_active_entries(remainder)
+    return _scaffold_lines(text) == _scaffold_lines(LEARNINGS_SCAFFOLD)
 
 
 def scan_config_changes(*, repo_root: Path, diff_text: str) -> list[ConfigChange]:
@@ -438,9 +431,9 @@ def scan_config_changes(*, repo_root: Path, diff_text: str) -> list[ConfigChange
         kind = _kind(path)
         if path == _LEARNINGS_PATH:
             added = _added_file_text(path, hunks, diff_text)
-            if added is not None and _learnings_without_entries(added):
-                # ``mergecraft init`` scaffolds this file with no entry; adding
-                # it changes nothing a later review reads.
+            if added is not None and _is_learnings_init_scaffold(added):
+                # Exactly the file ``mergecraft init`` scaffolds: adding it
+                # gives a later review nothing to read.
                 continue
         if kind == "review_memory":
             # Review memory changes what later reviews suppress; one change per
