@@ -399,7 +399,6 @@ def _connect_my_ci(origin: str, token: SecretStr) -> MyCiConnection:
             detail=exc.message,
             reason=exc.message,
         )
-    detail = meta.get("editor", {}).get("detail")
     if meta["contract"] != CONTRACT_VERSION:
         return MyCiConnection(
             origin=origin,
@@ -415,5 +414,4 @@ def _connect_my_ci(origin: str, token: SecretStr) -> MyCiConnection:
         client=client,
         contract=meta["contract"],
         state="ok",
-        detail=detail,
     )
