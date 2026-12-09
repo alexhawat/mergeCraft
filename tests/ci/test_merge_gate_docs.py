@@ -1,10 +1,11 @@
 """The documentation names what really gates a merge to ``main``.
 
-`protect-main` asks for one approving review and a code-owner review, but the
-admin role may bypass it (`bypass_mode: always`) and none of the last 18 merged
-pull requests carried an approving review. `require-ci-on-main` is what actually
-gates, and the docs must say so. These tests tie the prose to the committed
-ruleset expectation, so editing one without the other fails.
+`protect-main` requires a pull request and resolved review threads, and no
+approving review is required. The admin role can still bypass that pull-request
+requirement (`bypass_mode: always`). `require-ci-on-main` has no bypass, so its
+required checks are what actually gate a merge, and the docs must say so. These
+tests tie the prose to the committed ruleset expectation, so editing one without
+the other fails.
 """
 
 from __future__ import annotations
@@ -44,10 +45,14 @@ def test_every_required_context_is_named_in_the_merge_gate_section() -> None:
 
 def test_the_merge_gate_section_names_the_admin_bypass() -> None:
     section = _section(read_text("docs/ci-tiers.md"), "## What gates a merge")
-    assert _approval_requirement() >= 1, (
-        "protect-main no longer requires approvals; rewrite the bypass sentence"
+    # Tie: the expectation file is the source of truth for the live review rule.
+    assert _approval_requirement() == 0, (
+        "protect-main requires approvals again; rewrite the review sentence and this test"
     )
     lowered = section.lower()
+    assert "no approving review" in lowered
+    assert "pull request" in lowered
+    assert "thread" in lowered
     assert "bypass" in lowered
     assert "admin" in lowered
 
@@ -56,4 +61,10 @@ def test_self_review_does_not_claim_an_approval_that_is_bypassed() -> None:
     text = read_text("docs/dev/self-review.md")
     assert "code-owner review stays a human decision" not in text
     section = _section(text, "## Self-review App token and approval lifecycle")
-    assert ("bypass" in section.lower()) == (_approval_requirement() >= 1)
+    lowered = section.lower()
+    assert _approval_requirement() == 0, (
+        "protect-main requires approvals again; rewrite the self-review sentence"
+    )
+    assert "no approving review" in lowered
+    assert "thread" in lowered
+    assert "bypass" in lowered
