@@ -9,6 +9,7 @@ from typing import Any, Final
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from mergecraft.evals.finding_rows import normalize_finding_path
 from mergecraft.review_taxonomy import FINDING_CATEGORIES, FINDING_SEVERITIES
 
 SCHEMA_VERSION: Final[int] = 1
@@ -25,7 +26,7 @@ class FileContext(BaseModel):
     @field_validator("path")
     @classmethod
     def _path_non_empty(cls, value: str) -> str:
-        normalized = value.strip().lstrip("./")
+        normalized = normalize_finding_path(value)
         if not normalized:
             raise ValueError("path must be non-empty")
         if ".." in Path(normalized).parts:
@@ -49,7 +50,7 @@ class GroundTruthFinding(BaseModel):
     @field_validator("path")
     @classmethod
     def _path_non_empty(cls, value: str) -> str:
-        normalized = value.strip().lstrip("./")
+        normalized = normalize_finding_path(value)
         if not normalized:
             raise ValueError("path must be non-empty")
         if ".." in Path(normalized).parts:

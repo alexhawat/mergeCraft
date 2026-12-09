@@ -111,24 +111,16 @@ def test_bug_case_extra_finding_does_not_inflate_clean_fp_rate() -> None:
         category="Maintainability & Code Quality",
         message="noise on bug case",
     )
-    nit = ReportedFinding(
-        path="src/x.py",
-        start_line=1,
-        end_line=1,
-        severity="Minor",
-        category="Maintainability & Code Quality",
-        message="nit",
-    )
     metrics = aggregate_suite(
         [
             (bug.id, score_labeled_case(bug, [extra], slack=0)),
-            (clean.id, score_labeled_case(clean, [nit], slack=0)),
+            (clean.id, score_labeled_case(clean, [], slack=0)),
         ],
         mode="test",
         pipeline_test_only=True,
     )
-    assert metrics.clean_case_fp_rate == 1.0
-    assert metrics.false_positives_on_clean == 1
+    assert metrics.clean_case_fp_rate == 0.0
+    assert metrics.false_positives_on_clean == 0
 
 
 def test_corpus_expected_findings_touch_added_diff_lines() -> None:

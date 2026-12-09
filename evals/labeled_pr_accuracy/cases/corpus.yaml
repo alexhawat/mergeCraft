@@ -162,7 +162,7 @@ cases:
     content: "def credit(store, user, amount):\n    balance = store.get(user, 0)\n\
       \    store[user] = balance + amount\n"
   diff: "diff --git a/pkg/ledger.py b/pkg/ledger.py\n--- a/pkg/ledger.py\n+++ b/pkg/ledger.py\n\
-    @@ -1,3 +1,3 @@\n def credit(store, user, amount):\n-    balance = store.get(user,\
+    @@ -1,3 +1,2 @@\n def credit(store, user, amount):\n-    balance = store.get(user,\
     \ 0)\n-    store[user] = balance + amount\n+    store[user] = store.get(user,\
     \ 0) + amount\n"
   expected_findings:
@@ -201,7 +201,7 @@ cases:
   - path: pkg/flow.py
     content: "def normalize(x):\n    if x is None:\n        return 0\n    return x\n"
   diff: "diff --git a/pkg/flow.py b/pkg/flow.py\n--- a/pkg/flow.py\n+++ b/pkg/flow.py\n\
-    @@ -1,5 +1,6 @@\n def normalize(x):\n     if x is None:\n         return 0\n+\
+    @@ -1,4 +1,6 @@\n def normalize(x):\n     if x is None:\n         return 0\n+\
     \    if x is None:\n+        return 1\n     return x\n"
   expected_findings:
   - id: acc-011-1
@@ -228,7 +228,7 @@ cases:
   - path: pkg/clean.py
     content: "def compute(a, b):\n    return a + b\n"
   diff: "diff --git a/pkg/clean.py b/pkg/clean.py\n--- a/pkg/clean.py\n+++ b/pkg/clean.py\n\
-    @@ -1,2 +4,6 @@\n def compute(a, b):\n-    return a + b\n+    return _add(a, b)\n\
+    @@ -1,2 +1,5 @@\n def compute(a, b):\n-    return a + b\n+    return _add(a, b)\n\
     +\n+def _add(a, b):\n+    return a + b\n"
   expected_findings: []
 - id: acc-014-clean-refactor
