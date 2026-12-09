@@ -1,0 +1,74 @@
+{
+  "body": {
+    "baseIssues": [],
+    "effective": {
+      "base": {
+        "branch": "main",
+        "commit": "0000000000000000000000000000000000000000",
+        "present": true
+      },
+      "blockers": [],
+      "config": {
+        "agents": {
+          "reviewer": {
+            "modelChain": [
+              "openai/gpt-5"
+            ],
+            "role": "reviewer"
+          },
+          "reviewer-2": {
+            "after": "reviewer",
+            "modelChain": [
+              "anthropic/claude-sonnet",
+              "anthropic/claude-haiku"
+            ],
+            "role": "reviewer"
+          }
+        }
+      },
+      "fixed": [],
+      "origins": {
+        "agents": {
+          "reviewer": "my-ci",
+          "reviewer-2": "my-ci"
+        },
+        "keys": {}
+      },
+      "secretNames": [
+        "OPENAI_API_KEY"
+      ]
+    },
+    "pipeline": [
+      [
+        {
+          "credential": "OPENAI_API_KEY",
+          "label": "Primary",
+          "model": "openai/gpt-5"
+        }
+      ],
+      [
+        {
+          "credential": "ANTHROPIC_API_KEY",
+          "label": "Backup",
+          "model": "anthropic/claude-sonnet"
+        },
+        {
+          "credential": "TEAM_B_API_KEY",
+          "label": "Backup 2",
+          "model": "anthropic/claude-haiku"
+        }
+      ]
+    ],
+    "settings": {
+      "ciRequiresReview": true,
+      "failureThreshold": "major",
+      "publishWorkflowReview": false,
+      "review": true,
+      "runBotPrs": false,
+      "timeoutSeconds": 600,
+      "tokenCeiling": null
+    }
+  },
+  "method": "POST",
+  "path": "/api/hosted/view"
+}

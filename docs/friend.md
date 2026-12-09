@@ -4,6 +4,9 @@
 review pipeline in the current checkout, reports what is wrong with it, and
 saves a corrected configuration through the same writer the CLI uses. It is a
 local, single-user tool: it binds `127.0.0.1` and never reaches another host.
+It can also run as the hosted compute service that a host such as my-ci embeds
+in its own page; that mode serves one Unix socket and nothing else, and is
+described in [Hosted by my-ci](#hosted-by-my-ci).
 
 ## Start and stop
 
@@ -26,12 +29,64 @@ directory.
 |--------|---------|
 | `--port N` | Loopback port. `0` (the default) asks the operating system for a free one. |
 | `--no-open` | Print the address and do not open a browser. |
-| `--cwd DIR` | Checkout to open as the local workspace. Defaults to the git root of the current directory. |
+| `--cwd DIR` | Checkout to open as the local workspace. Defaults to the current directory; it must be inside a git checkout. |
 | `--repos-dir DIR` | A directory whose direct children are local clones. Repeatable. A value that is not a directory exits `30`. |
 | `--library-dir DIR` | Where saved pipelines are kept. Defaults to `~/.config/mergecraft/pipelines`; it does not follow `XDG_CONFIG_HOME`. A value that exists and is not a directory exits `30`. |
 
 There is no `--host` option: the bind address is always the literal loopback
 address. Outside a git checkout the page starts with no workspace and says so.
+
+## Hosted by my-ci
+
+`mergecraft friend --hosted` runs a second, separate mode for a host: my-ci's
+dashboard embeds the same editor page in a sandboxed frame, proxies its static
+files and forwards a small set of stateless compute calls to this process over a
+Unix socket. The process is given documents and returns documents. It holds no
+repository, no GitHub token, no model key and nothing between requests; my-ci
+owns identity, the repository, the stored settings, every credential and every
+write. It is not a second way to run the laptop editor.
+
+| Option | Meaning |
+|--------|---------|
+| `--hosted` | Serve the compute API on a Unix socket instead of the loopback editor. Requires `--socket`, `--token-file` and `--frame-ancestor`; refuses `--port`, `--cwd`, `--repos-dir` and `--library-dir`; opens no browser and resolves no workspace. |
+| `--socket PATH` | The Unix socket to serve. Its parent directory must exist and be writable; an existing socket there is replaced and any other file is refused. The socket's mode is `0660`. |
+| `--token-file PATH` | Where the process writes a fresh 256-bit token before it listens, with mode `0640`, replacing any previous content. The host's proxy reads it from there. |
+| `--frame-ancestor ORIGIN` | Exactly one `https://host[:port]` or `http://host[:port]` origin allowed to frame the page. A value with a path, a wildcard or more than one origin is refused. |
+| `--print-contract` | With `--hosted` and nothing else, print the editor contract number and exit `0`. |
+
+This release speaks editor contract `1`. A host that speaks another number must
+not use the process, and `mergecraft friend --hosted --print-contract` prints
+`1` so a build can check it.
+
+The hosted routes are stateless: `GET /api/hosted/meta` and the `POST` routes
+`check`, `edit`, `view`, `route`, `stages/schema`, `stages/render` and
+`stages/parse`. `check` and `edit` parse and write the configuration text with
+the same functions the CLI uses; `view` draws the pipeline my-ci computed and
+labels each agent and key with where it came from; `route` splits a list of
+edits by owner. Every call is bounded (1 MiB of request, 512 KiB of config text,
+5 seconds of work) and works in a temporary directory the process creates for
+that request.
+
+What the hosted process never does:
+
+- serve anything but the socket named by `--socket`: there is no TCP listener;
+- start a subprocess, open an outbound connection, or read a credential from
+  the environment;
+- read or write a repository, or keep a file between requests;
+- hold the host's token anywhere but the file it wrote and its own memory;
+- accept a request under `/api/` without the bearer token, or a request that is
+  not JSON.
+
+The recorded compute answers both repositories test against live in
+`tests/friend/hosted/contract/`: `contract.json` names the number, `compute/`
+holds one request/answer pair per case, and `my-ci/` holds my-ci's recorded
+documents. Regenerate the answers with `make hosted-contract`; the test fails
+when the files and the running API disagree byte for byte. While no my-ci
+checkout is available, its files are provisional copies marked `"provisional":
+true`, to be replaced by my-ci's own records.
+
+The hosted security model is in
+[THREAT-MODEL.md](THREAT-MODEL.md#hosted-editor-mergecraft-friend---hosted).
 
 ## What the page shows
 

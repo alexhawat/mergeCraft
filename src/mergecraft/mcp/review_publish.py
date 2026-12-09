@@ -26,6 +26,8 @@ Exports:
 
 from __future__ import annotations
 
+import asyncio
+import re
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -52,6 +54,7 @@ from mergecraft.mcp.inline_anchors import (
     format_demoted_inline_comment,
     is_comments_anchor_422_response,
     parse_comment_422_index,
+    valid_finding_line,
 )
 from mergecraft.mcp.review_body import (
     comment_fingerprint,
@@ -69,7 +72,7 @@ from mergecraft.review_policy.ignore_paths import merge_ignored_paths_into_revie
 from mergecraft.review_resolution import finding_fingerprints_in
 from mergecraft.review_taxonomy import finding_fingerprint, stamp_finding_fingerprint
 from mergecraft.types import INCREMENTAL_REVIEW_MODE
-from mergecraft.utils.github import github_review_request
+from mergecraft.utils.github import github_review_request, is_rate_limited_response
 from mergecraft.utils.learnings import (
     ensure_learnings_review_delta,
     merge_learnings_delta_into_review_body,
@@ -267,6 +270,8 @@ def _bound_receipt(
     *,
     posted: dict[str, Any],
     verdict: str | None,
+    requested_event: str | None = None,
+    published_event: str | None = None,
 ) -> ReviewRecord:
     """Build the receipt for one accepted review from the payload GitHub accepted."""
     inline = _inline_marker_fingerprints(list(posted.get("comments") or []))
@@ -278,6 +283,8 @@ def _bound_receipt(
         verdict=verdict,
         payload_hash=_receipt_payload_hash(verdict, published) if verdict else None,
         inline_fingerprints=tuple(sorted(inline)),
+        requested_event=requested_event,
+        published_event=published_event,
     )
 
 
@@ -537,16 +544,34 @@ def _inline_anchor_index_for_diff(diff_text: str) -> InlineAnchorIndex | None:
 ANCHOR_RECOVERY_RETRY_CEILING = 8
 
 
-def _payload_signature(payload: dict[str, Any]) -> tuple[str, int, int, int]:
-    """Cheap structural signature for anchor-recovery progress checks (D1)."""
+def _payload_signature(
+    payload: dict[str, Any],
+) -> tuple[str, int, int, int, tuple[tuple[str, str, str, str, str], ...]]:
+    """Cheap structural signature for anchor-recovery progress checks (D1).
+
+    Anchor fields are part of the signature. A re-anchor that only moves a
+    comment's line, or drops an out-of-range start line, is progress: treating
+    it as a no-op would strip the comments instead of retrying them.
+    """
     comments = payload.get("comments") or []
     body = str(payload.get("body") or "")
     comment_body_len = sum(len(str(comment.get("body") or "")) for comment in comments)
+    anchors: tuple[tuple[str, str, str, str, str], ...] = tuple(
+        (
+            str(comment.get("path") or ""),
+            str(comment.get("line")),
+            str(comment.get("side") or ""),
+            str(comment.get("start_line")),
+            str(comment.get("start_side") or ""),
+        )
+        for comment in comments
+    )
     return (
         str(payload.get("event") or ""),
         len(body),
         len(comments),
         comment_body_len,
+        anchors,
     )
 
 
@@ -585,6 +610,49 @@ def _demote_all_inline_comments(payload: dict[str, Any]) -> dict[str, Any]:
 # and an over-cap body is itself a 422 — the same failure mode this whole
 # recovery ladder exists to avoid.
 REVIEW_BODY_MAX_CHARS = 65536
+_INLINE_COMMENT_TRUNCATION_MARKER_TEMPLATE = (
+    "\n\n… truncated ({removed} characters) — the full finding is in the evidence packet"
+)
+# The durable finding marker `stamp_finding_fingerprint` appends, kept whole when
+# a body is shortened.
+_INLINE_FINDING_MARKER_RE = re.compile(r"\n\n<!-- mergecraft-finding:v1:[^>]*-->\s*$")
+# GitHub caps a review comment body at 65536 characters. A finding whose body is
+# longer is posted truncated with a visible pointer to the evidence packet
+# instead of being refused outright.
+INLINE_COMMENT_MAX_CHARS = 65_000
+
+
+def truncate_inline_comment_body(body: str) -> str:
+    """Cap one inline comment body at ``INLINE_COMMENT_MAX_CHARS`` with a marker.
+
+    The finding's ``mergecraft-finding:v1`` marker is durable state: receipt
+    binding, the publication gap and thread resolution all read it back from the
+    published body. When the body is over the cap the marker is kept whole and
+    only the prose in front of it is shortened.
+    """
+    if len(body) <= INLINE_COMMENT_MAX_CHARS:
+        return body
+    match = _INLINE_FINDING_MARKER_RE.search(body)
+    tail = match.group(0) if match else ""
+    head = body[: match.start()] if match else body
+    # Binary search the longest prefix whose prefix plus marker still fits; the
+    # marker's digit count depends on how much is dropped, so recompute it per
+    # candidate rather than assuming a fixed suffix length.
+    low, high = 0, len(head)
+    best = ""
+    while low <= high:
+        middle = (low + high) // 2
+        removed = len(head) - middle
+        marker = _INLINE_COMMENT_TRUNCATION_MARKER_TEMPLATE.format(removed=removed)
+        candidate = head[:middle].rstrip() + marker + tail
+        if len(candidate) <= INLINE_COMMENT_MAX_CHARS:
+            best = candidate
+            low = middle + 1
+        else:
+            high = middle - 1
+    return best
+
+
 _REVIEW_BODY_TRUNCATION_MARKER = (
     "\n\n> _[mergeCraft] review body truncated — exceeded GitHub's "
     f"{REVIEW_BODY_MAX_CHARS}-character review body cap._"
@@ -674,34 +742,220 @@ def _log_review_422_payload(
     )
 
 
-def _last_resort_comment_payload(
+def _last_resort_payload(
     ctx: ToolContext,
     current: dict[str, Any],
     *,
     pull_number: int,
 ) -> dict[str, Any]:
-    """Build the final COMMENT-only retry payload once normal 422 recovery is exhausted.
+    """Build the final retry payload once normal 422 recovery is exhausted.
 
     #619 Task 4b — before this, an unrecovered 422 simply re-raised and the
     review was lost: the terminal verdict stayed recorded on ``ToolState``
     but never reached the Reviews tab. This is the single extra attempt
-    callers make before giving up — every inline comment is dropped and
-    ``event`` is forced to ``COMMENT`` (accepted unconditionally, unlike
-    ``APPROVE``/``REQUEST_CHANGES``), so an unresolvable inline anchor or a
-    refused review event cannot make the whole review vanish. The terminal
-    submission's body is left otherwise intact.
+    callers make before giving up — every inline comment is dropped, but the
+    requested event is kept, so an unresolvable inline anchor cannot turn a
+    REQUEST_CHANGES into a COMMENT without that change being recorded. The
+    terminal submission's body is left otherwise intact.
     """
     logger.warning(
-        "review publication on PR #{} exhausted normal 422 recovery; retrying once as a "
-        "bare COMMENT review with no inline comments (dropping {} pending comment(s))",
+        "review publication on PR #{} exhausted normal 422 recovery; retrying once with "
+        "event {} and no inline comments (dropping {} pending comment(s))",
         pull_number,
+        str(current.get("event") or "COMMENT"),
         len(current.get("comments") or []),
     )
     fallback = dict(current)
-    fallback["event"] = "COMMENT"
     fallback.pop("comments", None)
     ctx.tool_state.review_comment_fallback_applied = True
     return fallback
+
+
+async def _reanchor_inline_comments_against_pull_files(
+    ctx: ToolContext,
+    current: dict[str, Any],
+    *,
+    pull_number: int,
+) -> dict[str, Any] | None:
+    """Re-anchor every inline comment against the PR's own file patches (D6).
+
+    GitHub rejected an anchor without naming the comment. The diff this run read
+    may not be the diff GitHub validates against (a stale checkout, a truncated
+    patch), so ask GitHub for the pull's files, build one anchor index per file
+    patch, and demote only the comments that patch cannot anchor. Keeps the
+    event. Returns ``None`` when the file listing cannot be read or is
+    incomplete, so the caller demotes every comment and still keeps the event.
+    """
+    from mergecraft.scm.pull_files import list_pull_files
+
+    try:
+        listing = await list_pull_files(
+            ctx.scm,
+            ctx.repo.owner,
+            ctx.repo.name,
+            pull_number,
+            page_size=100,
+            max_pages=30,
+        )
+    except Exception as exc:  # a failed fetch falls back to demote-all, same event
+        logger.warning(
+            "could not list the files of PR #{} to re-anchor inline comments: {}",
+            pull_number,
+            exc,
+        )
+        return None
+    if listing.incomplete:
+        logger.warning(
+            "the file listing for PR #{} is incomplete; demoting every inline comment",
+            pull_number,
+        )
+        return None
+
+    indexes: dict[str, InlineAnchorIndex] = {}
+    for row in listing.items:
+        filename = str(row.get("filename") or "")
+        patch = str(row.get("patch") or "")
+        if not filename or not patch:
+            continue
+        diff_text = (
+            f"diff --git a/{filename} b/{filename}\n--- a/{filename}\n+++ b/{filename}\n{patch}"
+        )
+        index = _inline_anchor_index_for_diff(diff_text)
+        if index is not None:
+            indexes[filename] = index
+
+    kept: list[dict[str, Any]] = []
+    demoted: list[str] = []
+    for comment in list(current.get("comments") or []):
+        index = indexes.get(str(comment.get("path") or ""))
+        if index is None:
+            demoted.append(format_demoted_inline_comment(comment))
+            continue
+        adjustment = adjust_inline_comment_anchor(dict(comment), index=index)
+        if adjustment.comment is None:
+            if adjustment.demoted_body:
+                demoted.append(adjustment.demoted_body)
+            continue
+        kept.append(adjustment.comment)
+
+    updated = dict(current)
+    if demoted:
+        updated["body"] = append_demoted_inline_comments(str(current.get("body") or ""), demoted)
+    if kept:
+        updated["comments"] = kept
+    else:
+        updated.pop("comments", None)
+    logger.warning(
+        "re-anchored {} inline comment(s) of PR #{} against GitHub's file patches; demoted {}",
+        len(kept),
+        pull_number,
+        len(demoted),
+    )
+    return updated
+
+
+async def _sleep_publication_retry(seconds: float) -> None:
+    """Wait before re-sending a review write.
+
+    One module-level seam so a test can assert the requested wait instead of
+    sleeping it; production awaits the real delay.
+    """
+    await asyncio.sleep(seconds)
+
+
+# A review write is idempotent per (pull, commit, verdict) now that publication
+# requires a bound commit, so a refused write is safe to re-send. Bounded:
+# at most two re-sends, and no more than the rate-limit cap of waiting in total.
+REVIEW_WRITE_RETRY_MAX_RESENDS = 2
+REVIEW_WRITE_RETRY_WAIT_BUDGET_S = 60.0
+
+
+def _retry_after_hint(exc: httpx.HTTPStatusError) -> float | None:
+    """Return the raw ``Retry-After`` seconds GitHub asked for, before the cap."""
+    value = exc.response.headers.get("retry-after")
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
+async def _post_review_with_write_retry(
+    ctx: ToolContext,
+    *,
+    pull_number: int,
+    payload: dict[str, Any],
+    posted: list[dict[str, Any]] | None = None,
+    recovered: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """POST one review, re-sending only refusals that provably did not land (D11).
+
+    A rate-limit 403/429 is refused before GitHub reads the body, so the write
+    did not happen: wait what GitHub asked (up to the cap) and re-send. A 5xx
+    may have landed, so re-send only when the run has an Actions URL and no
+    review this run already posted carries it; a found review is returned so
+    the caller binds the receipt to it. Every other status (including a 422,
+    which belongs to the anchor-recovery loop) propagates immediately.
+    """
+    from mergecraft.utils.github import rate_limit_wait_s
+    from mergecraft.utils.status_checks import github_run_url
+
+    resends = 0
+    waited = 0.0
+    while True:
+        try:
+            result = await ctx.scm.create_review(
+                ctx.repo.owner,
+                ctx.repo.name,
+                pull_number,
+                **github_review_request(payload),
+            )
+            if posted is not None:
+                posted.append(dict(payload))
+            return result
+        except httpx.HTTPStatusError as exc:
+            if is_rate_limited_response(exc):
+                wait = rate_limit_wait_s(exc)
+                raw = _retry_after_hint(exc)
+                if (
+                    wait is None
+                    or resends >= REVIEW_WRITE_RETRY_MAX_RESENDS
+                    or waited + wait > REVIEW_WRITE_RETRY_WAIT_BUDGET_S
+                    or (raw is not None and raw > REVIEW_WRITE_RETRY_WAIT_BUDGET_S - waited)
+                ):
+                    raise
+                await _sleep_publication_retry(wait)
+                waited += wait
+                resends += 1
+                continue
+            if exc.response.status_code >= 500:
+                found = (
+                    await recover_review_after_lost_receipt(
+                        ctx, pull_number=pull_number, commit_id=payload.get("commit_id")
+                    )
+                    if github_run_url(ctx) is not None
+                    else None
+                )
+                if found is not None:
+                    # GitHub already holds a review this run posted; the caller
+                    # must bind its receipt from what GitHub shows, not from the
+                    # payload that never got a response.
+                    if recovered is not None:
+                        recovered.append(found)
+                    return found
+                wait = min(2.0**resends, 8.0)
+                if (
+                    github_run_url(ctx) is None
+                    or resends >= REVIEW_WRITE_RETRY_MAX_RESENDS
+                    or waited + wait > REVIEW_WRITE_RETRY_WAIT_BUDGET_S
+                ):
+                    raise
+                await _sleep_publication_retry(wait)
+                waited += wait
+                resends += 1
+                continue
+            raise
 
 
 async def create_github_review_with_anchor_recovery(
@@ -711,6 +965,7 @@ async def create_github_review_with_anchor_recovery(
     payload: dict[str, Any],
     packet: Any | None = None,
     posted: list[dict[str, Any]] | None = None,
+    recovered: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], bool]:
     """Post a review, recovering APPROVE and inline-anchor 422 rejections (D8, #530).
 
@@ -718,23 +973,22 @@ async def create_github_review_with_anchor_recovery(
     truncation) is appended to it, so the caller can bind its receipt to what
     was actually published rather than to what it first asked for.
     """
-    scm = ctx.scm
     current = dict(payload)
     approve_fallback = False
     attempt = 0
     last_resort_attempted = False
+    reanchored_against_files = False
 
     while True:
         current = truncate_review_body_for_github(ctx, current, pull_number=pull_number)
         try:
-            result = await scm.create_review(
-                ctx.repo.owner,
-                ctx.repo.name,
-                pull_number,
-                **github_review_request(current),
+            result = await _post_review_with_write_retry(
+                ctx,
+                pull_number=pull_number,
+                payload=current,
+                posted=posted,
+                recovered=recovered,
             )
-            if posted is not None:
-                posted.append(dict(current))
             return result, approve_fallback
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code != 422:
@@ -747,7 +1001,7 @@ async def create_github_review_with_anchor_recovery(
             if attempt > ANCHOR_RECOVERY_RETRY_CEILING:
                 if last_resort_attempted:
                     raise
-                current = _last_resort_comment_payload(ctx, current, pull_number=pull_number)
+                current = _last_resort_payload(ctx, current, pull_number=pull_number)
                 last_resort_attempted = True
                 continue
 
@@ -757,12 +1011,27 @@ async def create_github_review_with_anchor_recovery(
                 comments = list(current.get("comments") or [])
 
                 if index is None:
-                    logger.warning(
-                        "review comment 422 on PR #{} without index; demoting all inline comments",
-                        pull_number,
-                    )
-                    current = _demote_all_inline_comments(current)
-                    ctx.tool_state.review_inline_comments_demoted = True
+                    if reanchored_against_files:
+                        logger.warning(
+                            "review comment 422 on PR #{} without index after re-anchoring; "
+                            "demoting all inline comments",
+                            pull_number,
+                        )
+                        current = _demote_all_inline_comments(current)
+                        ctx.tool_state.review_inline_comments_demoted = True
+                    else:
+                        # The index is unknown. Ask GitHub for the pull's own
+                        # file patches and demote only what those cannot
+                        # anchor; one attempt, the event stays as requested.
+                        reanchored_against_files = True
+                        reanchored = await _reanchor_inline_comments_against_pull_files(
+                            ctx, current, pull_number=pull_number
+                        )
+                        if reanchored is None:
+                            current = _demote_all_inline_comments(current)
+                        else:
+                            current = reanchored
+                        ctx.tool_state.review_inline_comments_demoted = True
                 elif index < 0 or index >= len(comments):
                     logger.warning(
                         "review comment 422 on PR #{} at out-of-range index {} "
@@ -806,7 +1075,7 @@ async def create_github_review_with_anchor_recovery(
                     )
                     if last_resort_attempted:
                         raise exc
-                    current = _last_resort_comment_payload(ctx, current, pull_number=pull_number)
+                    current = _last_resort_payload(ctx, current, pull_number=pull_number)
                     last_resort_attempted = True
                 continue
 
@@ -830,7 +1099,7 @@ async def create_github_review_with_anchor_recovery(
                     )
                     if last_resort_attempted:
                         raise exc
-                    current = _last_resort_comment_payload(ctx, current, pull_number=pull_number)
+                    current = _last_resort_payload(ctx, current, pull_number=pull_number)
                     last_resort_attempted = True
                 continue
 
@@ -839,7 +1108,7 @@ async def create_github_review_with_anchor_recovery(
             # (bare COMMENT, no inline comments) before giving up entirely.
             if last_resort_attempted:
                 raise
-            current = _last_resort_comment_payload(ctx, current, pull_number=pull_number)
+            current = _last_resort_payload(ctx, current, pull_number=pull_number)
             last_resort_attempted = True
 
 
@@ -878,6 +1147,12 @@ async def recover_review_after_lost_receipt(
 _REVIEW_STATE_VERDICTS: dict[str, str] = {
     "APPROVED": "approve",
     "CHANGES_REQUESTED": "request_changes",
+}
+
+# What a published review event proves about the verdict. COMMENT proves none.
+_REVIEW_EVENT_VERDICTS: dict[str, str] = {
+    "APPROVE": "approve",
+    "REQUEST_CHANGES": "request_changes",
 }
 
 
@@ -1048,6 +1323,26 @@ async def publish_github_review(
     primary = primary_repo_state(ctx.tool_state)
     pull_number = resolve_bound_pull_number(ctx, params)
     commit_id = resolve_bound_commit_id(ctx, params)
+    if commit_id is None:
+        # A review published without a commit id is attached by GitHub to
+        # whatever the pull request head is when the POST lands, which may not be
+        # the tree this run read. Publication fails closed instead: record the
+        # failure, post nothing, and let the run classify as inconclusive.
+        from mergecraft.review.terminal_publication import (
+            TerminalPublicationState,
+            apply_terminal_publication_flags,
+        )
+
+        apply_terminal_publication_flags(ctx.tool_state, TerminalPublicationState.publish_failed)
+        logger.error(
+            "no reviewed commit is bound to this run; refusing to publish the review on PR #{}",
+            pull_number,
+        )
+        return {
+            "success": False,
+            "published": False,
+            "reason": "no reviewed commit is bound to this run; the review was not published",
+        }
     assert_publication_scope(ctx, pull_number=pull_number, commit_id=commit_id)
 
     existing = existing_publication_response(
@@ -1096,6 +1391,7 @@ async def publish_github_review(
         event = "APPROVE"
     elif request_changes:
         event = "REQUEST_CHANGES"
+    requested_event = event
 
     publish_sets = recall_publish_sets(ctx)
     enforce_recall_deferred_lane_at_publish(ctx, publish_sets=publish_sets)
@@ -1202,7 +1498,14 @@ async def publish_github_review(
     inline: list[dict[str, Any]] = []
     for c in comments:
         path = str(c["path"])
-        line = int(c["line"]) if "line" in c else None
+        raw_line = c.get("line") if "line" in c else None
+        line = valid_finding_line(raw_line) if "line" in c else None
+        if "line" in c and line is None:
+            logger.warning(
+                "inline comment on {} carries an invalid line {!r}; publishing it file-level",
+                path,
+                raw_line,
+            )
         collateral = c.get("collateral")
         collateral_list = (
             [str(item) for item in collateral if str(item).strip()]
@@ -1248,13 +1551,21 @@ async def publish_github_review(
         )
         if short_id:
             item["body"] = prepend_short_id(item["body"], short_id)
-        if "line" in c:
-            item["line"] = int(c["line"])
+        if line is None:
+            # A finding with no line (or an unusable one) is file-level: it
+            # belongs in the review body, never as an unanchored inline comment.
+            demoted_bodies.append(format_demoted_inline_comment(item))
+            continue
+        item["body"] = truncate_inline_comment_body(item["body"])
+        if line is not None:
+            item["line"] = line
         if "side" in c:
             item["side"] = c["side"]
         if "start_line" in c:
-            item["start_line"] = int(c["start_line"])
-            item["start_side"] = c.get("start_side") or c.get("side") or "RIGHT"
+            start_line = valid_finding_line(c["start_line"])
+            if start_line is not None:
+                item["start_line"] = start_line
+                item["start_side"] = c.get("start_side") or c.get("side") or "RIGHT"
         if anchor_index is not None:
             adjustment = adjust_inline_comment_anchor(item, index=anchor_index)
             if adjustment.comment is None:
@@ -1310,6 +1621,8 @@ async def publish_github_review(
         payload.pop("comments", None)
 
     accepted_payloads: list[dict[str, Any]] = []
+    recovered_from_retry: list[dict[str, Any]] = []
+    event_downgraded: dict[str, str] | None = None
     try:
         recovered = (
             await recover_review_after_lost_receipt(
@@ -1327,7 +1640,10 @@ async def publish_github_review(
                 payload=payload,
                 packet=packet,
                 posted=accepted_payloads,
+                recovered=recovered_from_retry,
             )
+        if recovered is None and recovered_from_retry:
+            recovered = recovered_from_retry[0]
     except Exception:
         # #619 Task 3a — the terminal submission is already recorded on
         # ``ToolState`` (that happened before this function ran), but the
@@ -1366,12 +1682,23 @@ async def publish_github_review(
             if submission is not None
             else _requested_publication_verdict(params)
         )
+        posted_payload = accepted_payloads[-1] if accepted_payloads else payload
+        published_event = str(posted_payload.get("event") or requested_event)
+        downgraded = published_event != requested_event
+        proven_verdict = _REVIEW_EVENT_VERDICTS.get(published_event)
         receipt = _bound_receipt(
             result,
-            posted=accepted_payloads[-1] if accepted_payloads else payload,
-            verdict=published_verdict,
+            posted=posted_payload,
+            # A downgraded event proves whatever the published event proves, not
+            # the verdict that was requested: a review posted as COMMENT proves
+            # none. The mismatch flag below makes the run inconclusive either way.
+            verdict=proven_verdict if downgraded else published_verdict,
+            requested_event=requested_event,
+            published_event=published_event,
         )
         ctx.tool_state.review = receipt
+        if downgraded:
+            event_downgraded = {"requested": requested_event, "published": published_event}
     # Clear only after the response has yielded a parseable id and the local
     # receipt has been stored. Failed or malformed retry responses remain
     # unresolved and continue to fail closed in final outcome classification.
@@ -1386,11 +1713,16 @@ async def publish_github_review(
         if publication_gap
         else TerminalPublicationState.published_ok
     )
-    apply_terminal_publication_flags(
-        ctx.tool_state,
-        pub_state,
-        publication_incomplete=tuple(ctx.tool_state.publication_incomplete),
-    )
+    if event_downgraded is not None:
+        # GitHub changed the event this run requested. That is not the recorded
+        # verdict's publication, so it must never read as a clean run.
+        apply_terminal_publication_flags(ctx.tool_state, TerminalPublicationState.verdict_mismatch)
+    else:
+        apply_terminal_publication_flags(
+            ctx.tool_state,
+            pub_state,
+            publication_incomplete=tuple(ctx.tool_state.publication_incomplete),
+        )
     _maybe_suggest_eval_add(ctx)
     ctx.tool_state.approval = ApprovalRecord(
         would_approve=approved,
@@ -1408,6 +1740,8 @@ async def publish_github_review(
     if approve_fallback:
         response["approveFallbackDueTo422"] = True
         response["requestedReviewState"] = "APPROVE"
+    if event_downgraded is not None:
+        response["eventDowngraded"] = event_downgraded
     if ctx.tool_state.review_comment_fallback_applied:
         response["commentFallbackDueTo422"] = True
     if ctx.tool_state.review_body_truncated:
@@ -1466,9 +1800,9 @@ def _comments_from_submission_findings(submission: Any) -> list[dict[str, Any]]:
         fingerprint = _finding_identity(item)
         if fingerprint:
             comment["fingerprint"] = fingerprint
-        line = row.get("line")
+        line = valid_finding_line(row.get("line"))
         if line is not None:
-            comment["line"] = int(line)
+            comment["line"] = line
         comments.append(comment)
     return comments
 
