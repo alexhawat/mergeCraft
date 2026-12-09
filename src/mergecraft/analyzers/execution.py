@@ -373,9 +373,6 @@ def scanner_config_change_findings(
     return findings
 
 
-#: TruffleHog ships a self-updater that rewrites its own binary in place, which
-#: would silently replace the sha-pinned binary mergeCraft provisioned. ``--no-update``
-#: ("Don't check for updates") disables it; confirmed on the pinned 3.96.0 binary.
 #: Manifest ids mergeCraft installs from PyPI at the pinned version, with no
 #: lock hash recorded. ``provision_managed_argv`` routes these through
 #: ``provision_pip_script``; every other managed manifest uses a pinned download.
