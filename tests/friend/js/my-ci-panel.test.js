@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import { installDom, allElements, textOf } from "./dom-stub.js";
 import { createFakeHost, flush, prepareHostedPage } from "./fake-host.js";
@@ -185,7 +186,7 @@ const STAGE_SCHEMAS = {
   },
 };
 
-function answersFor({ pipeline = [[SLOT]], readOnly = false, state } = {}) {
+function answersFor({ pipeline = [[SLOT]], readOnly = false, state, view = VIEW } = {}) {
   const status = state || { refuseParse: null };
   return {
     ready: { contract: 1, theme: "light", repo: "o/r", readOnly },
@@ -203,7 +204,7 @@ function answersFor({ pipeline = [[SLOT]], readOnly = false, state } = {}) {
         return { issues: [ISSUE], document: { review: { skipWhenOnly: ["docs/**"] } } };
       }
       if (name === "view") {
-        return VIEW;
+        return view;
       }
       if (name === "edit") {
         return { configText: body.configText, diff: "", issues: [], commentWarnings: [] };
@@ -549,4 +550,80 @@ test("with readOnly the page has no save or Set key control and says why", async
   } finally {
     running.done();
   }
+});
+
+/** Return the recorded body of one contract document under tests/friend/hosted. */
+function recordedBody(name) {
+  const url = new URL(`../hosted/contract/compute/${name}.json`, import.meta.url);
+  return JSON.parse(readFileSync(url, "utf8")).body;
+}
+
+async function pageModule() {
+  const copy = prepareHostedPage({ origin: ORIGIN });
+  try {
+    return await copy.import("pages/hosted-pipeline.js");
+  } finally {
+    copy.cleanup();
+  }
+}
+
+function nodeLines(root) {
+  return root.querySelectorAll(".node-line").map(textOf);
+}
+
+test("the graph names the key a my-ci chain entry is missing from the draft slot", async () => {
+  const view = recordedBody("view-two-my-ci-reviewers.answer");
+  const pipeline = recordedBody("view-two-my-ci-reviewers.request").pipeline;
+  const running = await start({ pipeline, view });
+  try {
+    const node = running.dom.app.querySelector('[data-node="reviewer-2"]');
+    assert.ok(node, textOf(running.dom.app));
+    const lines = nodeLines(running.dom.app);
+    assert.ok(
+      lines.every((line) => !/^key missing:\s*$/.test(line)),
+      lines.join(" | "),
+    );
+    assert.ok(lines.includes("key missing: ANTHROPIC_API_KEY"), lines.join(" | "));
+    assert.ok(lines.includes("key missing: TEAM_B_API_KEY"), lines.join(" | "));
+    assert.ok(
+      String(node.getAttribute("aria-label")).includes("key missing: TEAM_B_API_KEY"),
+      String(node.getAttribute("aria-label")),
+    );
+  } finally {
+    running.done();
+  }
+});
+
+test("withCredentialNames names the missing key from the draft slot and leaves the other agents alone", async () => {
+  const view = recordedBody("view-two-my-ci-reviewers.answer");
+  const pipeline = recordedBody("view-two-my-ci-reviewers.request").pipeline;
+  const { withCredentialNames } = await pageModule();
+  const filled = withCredentialNames(view, pipeline);
+  const reviewer = filled.agents.find((agent) => agent.name === "reviewer-2");
+  assert.deepEqual(
+    reviewer.modelChain.map((entry) => entry.credentialName),
+    ["ANTHROPIC_API_KEY", "TEAM_B_API_KEY"],
+  );
+  for (const name of ["reviewer", "verifier"]) {
+    assert.deepEqual(
+      filled.agents.find((agent) => agent.name === name),
+      view.agents.find((agent) => agent.name === name),
+    );
+  }
+});
+
+test("withCredentialNames keeps a name the view already carries and does not mutate its input", async () => {
+  const view = recordedBody("view-two-my-ci-reviewers.answer");
+  const pipeline = recordedBody("view-two-my-ci-reviewers.request").pipeline;
+  view.agents.find((agent) => agent.name === "reviewer-2").modelChain[0].credentialName =
+    "RECORDED_NAME";
+  const before = JSON.parse(JSON.stringify(view));
+  const { withCredentialNames } = await pageModule();
+  const filled = withCredentialNames(view, pipeline);
+  assert.notEqual(filled, view);
+  assert.notEqual(filled.agents, view.agents);
+  const chain = filled.agents.find((agent) => agent.name === "reviewer-2").modelChain;
+  assert.equal(chain[0].credentialName, "RECORDED_NAME");
+  assert.equal(chain[1].credentialName, "TEAM_B_API_KEY");
+  assert.deepEqual(view, before);
 });
