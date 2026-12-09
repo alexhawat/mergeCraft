@@ -37,7 +37,35 @@ const CATALOG = {
     { slug: "openai/gpt-5", provider: "openai", freeTier: false },
     { slug: "anthropic/claude-sonnet", provider: "anthropic", freeTier: false },
   ],
-  templates: [],
+  templates: [
+    {
+      id: "two-reviewers",
+      title: "Two reviewers in parallel",
+      summary: "Two reviewers read the same diff at once.",
+      shape: ["reviewer", "reviewer", "verifier"],
+      pipeline: [
+        {
+          name: "reviewer",
+          label: "Primary",
+          after: null,
+          lens: null,
+          required: true,
+          timeoutSeconds: null,
+          chain: [{ label: "Primary", model: "openai/gpt-5", credential: "" }],
+        },
+        {
+          name: "reviewer-2",
+          label: "Primary",
+          after: null,
+          lens: null,
+          required: true,
+          timeoutSeconds: null,
+          chain: [{ label: "Primary", model: "anthropic/claude-sonnet", credential: "" }],
+        },
+      ],
+      notes: ["the verifier stays as the base config has it"],
+    },
+  ],
   notes: [],
 };
 
@@ -598,6 +626,121 @@ test("after a base pull request the save page no longer offers the base group", 
     assert.ok(!text.includes("Pull request to the host"), text);
     assert.ok(!text.includes(BASE_EFFECT), text);
     assert.ok(saveButton(running.dom.app, "my-ci"), text);
+  } finally {
+    running.done();
+  }
+});
+
+test("applying a template replaces the pipeline and is logged for a later reload", async () => {
+  const running = await start();
+  try {
+    const template = allElements(running.dom.app).find(
+      (element) => element.getAttribute("aria-label") === "Starter template",
+    );
+    assert.ok(template, "the pipeline page offers the starter templates");
+    template.value = "two-reviewers";
+    template.fire("change");
+    await flush();
+
+    const names = allElements(running.dom.app).filter((element) =>
+      String(element.getAttribute("aria-label") || "").startsWith("Credential for"),
+    );
+    assert.equal(names.length, 2);
+    names[0].value = "OPENAI_API_KEY";
+    names[0].fire("change");
+    await flush();
+    names[1] = allElements(running.dom.app).filter((element) =>
+      String(element.getAttribute("aria-label") || "").startsWith("Credential for"),
+    )[1];
+    names[1].value = "TEAM_B_API_KEY";
+    names[1].fire("change");
+    await flush();
+
+    const apply = allElements(running.dom.app).find(
+      (element) => element.tagName === "BUTTON" && textOf(element) === "Apply template",
+    );
+    assert.ok(apply, "the template entry has its Apply button");
+    assert.equal(apply.disabled, false, "every slot has a name");
+    apply.fire("click");
+    await flush();
+
+    const applied = running.page.sent("effective").at(-1).payload.pipeline;
+    assert.equal(applied.length, 2);
+    assert.deepEqual(
+      applied.map((reviewer) => reviewer.name),
+      ["reviewer", "reviewer-2"],
+    );
+    assert.deepEqual(
+      applied.map((reviewer) => reviewer.chain[0].credential),
+      ["OPENAI_API_KEY", "TEAM_B_API_KEY"],
+    );
+    assert.deepEqual(running.page.sent("effective").at(-1).payload.settings, SETTINGS);
+  } finally {
+    running.done();
+  }
+});
+
+test("an applied template survives a base save", async () => {
+  const running = await start();
+  try {
+    const template = allElements(running.dom.app).find(
+      (element) => element.getAttribute("aria-label") === "Starter template",
+    );
+    template.value = "two-reviewers";
+    template.fire("change");
+    await flush();
+    let names = allElements(running.dom.app).filter((element) =>
+      String(element.getAttribute("aria-label") || "").startsWith("Credential for"),
+    );
+    for (const [index, name] of ["OPENAI_API_KEY", "TEAM_B_API_KEY"].entries()) {
+      names[index].value = name;
+      names[index].fire("change");
+      await flush();
+      names = allElements(running.dom.app).filter((element) =>
+        String(element.getAttribute("aria-label") || "").startsWith("Credential for"),
+      );
+    }
+    allElements(running.dom.app)
+      .find((element) => element.tagName === "BUTTON" && textOf(element) === "Apply template")
+      .fire("click");
+    await flush();
+
+    // One base-owned edit, so the pull-request group exists.
+    running.dom.app.querySelector('[data-node="verifier"]').fire("click");
+    await flush();
+    const required = control(running.dom.app, "Required");
+    required.checked = true;
+    required.fire("change");
+    await flush();
+
+    await goToSave(running);
+    const route = computeMessages(running.page, "route").at(-1);
+    assert.ok(
+      route.payload.body.operations.every((operation) => operation.kind !== "template.apply"),
+      "a page-only entry never reaches the host",
+    );
+    running.page.withhold();
+    saveButton(running.dom.app, "pull request").fire("click");
+    await flush();
+    const sent = running.page.sent("save-base").at(-1);
+    assert.ok(sent, "save-base was sent");
+    running.page.resume();
+    running.page.deliver({
+      data: {
+        friend: 1,
+        id: sent.id,
+        ok: true,
+        payload: { url: "https://example.invalid/pull/9", number: 9 },
+      },
+    });
+    await flush();
+
+    const after = running.page.sent("effective").at(-1).payload.pipeline;
+    assert.equal(after.length, 2, "the template pipeline is still the draft");
+    assert.deepEqual(
+      after.map((reviewer) => reviewer.chain[0].credential),
+      ["OPENAI_API_KEY", "TEAM_B_API_KEY"],
+    );
   } finally {
     running.done();
   }

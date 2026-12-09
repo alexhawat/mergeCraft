@@ -588,6 +588,137 @@ function nodeLines(root) {
   return root.querySelectorAll(".node-line").map(textOf);
 }
 
+test("a my-ci reviewer named security is edited by name in a reordered pipeline", async () => {
+  const securityPipeline = [
+    {
+      name: "security",
+      label: "Security",
+      after: null,
+      lens: "security",
+      required: true,
+      timeoutSeconds: null,
+      chain: [{ label: "Primary", model: "anthropic/claude-sonnet", credential: "ANTHROPIC_API_KEY" }],
+    },
+    {
+      name: "reviewer",
+      label: "Primary",
+      after: null,
+      lens: null,
+      required: true,
+      timeoutSeconds: null,
+      chain: [{ ...SLOT }],
+    },
+  ];
+  const securityView = {
+    ...VIEW,
+    agents: [
+      {
+        name: "security",
+        role: "reviewer",
+        lens: "security",
+        after: null,
+        level: 0,
+        required: true,
+        explicit: true,
+        origin: "my-ci",
+        locked: false,
+        modelChain: [
+          { slot: "p0", slug: "anthropic/claude-sonnet", provider: "anthropic", credential: "stored" },
+        ],
+      },
+      {
+        name: "reviewer",
+        role: "reviewer",
+        lens: null,
+        after: null,
+        level: 0,
+        required: true,
+        explicit: true,
+        origin: "my-ci",
+        locked: false,
+        modelChain: [
+          { slot: "p0", slug: "openai/gpt-5", provider: "openai", credential: "stored" },
+        ],
+      },
+      VIEW.agents.find((agent) => agent.name === "verifier"),
+    ],
+    issues: [],
+    layout: boxes(["security", "reviewer", "verifier"]),
+  };
+  const running = await start({ pipeline: securityPipeline, view: securityView });
+  try {
+    running.dom.app.querySelector('[data-node="security"]').fire("click");
+    await flush();
+    const inspector = running.dom.app.querySelector(".inspector-pane");
+    const model = allElements(inspector).find(
+      (element) =>
+        (element.tagName === "INPUT" || element.tagName === "SELECT") &&
+        element.value === "anthropic/claude-sonnet",
+    );
+    assert.ok(model, textOf(inspector));
+    model.value = "anthropic/claude-haiku";
+    model.fire("change");
+    await flush();
+
+    const effective = running.page.sent("effective").at(-1);
+    assert.equal(effective.payload.pipeline[0].name, "security");
+    assert.equal(effective.payload.pipeline[0].chain[0].model, "anthropic/claude-haiku");
+    assert.equal(effective.payload.pipeline[1].chain[0].model, "openai/gpt-5");
+
+    const inspectorAfter = running.dom.app.querySelector(".inspector-pane");
+    const required = control(inspectorAfter, "Required");
+    assert.ok(required, "the security reviewer draws its own controls");
+    required.checked = false;
+    required.fire("change");
+    await flush();
+    const edited = running.page.sent("effective").at(-1);
+    assert.equal(edited.payload.pipeline[0].required, false);
+    assert.equal(edited.payload.pipeline[1].required, true);
+  } finally {
+    running.done();
+  }
+});
+
+test("a reviewer the view names but the draft does not is drawn as a notice, not as another reviewer's form", async () => {
+  const staleView = {
+    ...VIEW,
+    agents: [
+      {
+        name: "reviewer-2",
+        role: "reviewer",
+        lens: null,
+        after: null,
+        level: 0,
+        required: true,
+        explicit: true,
+        origin: "my-ci",
+        locked: false,
+        modelChain: [
+          { slot: "p0", slug: "openai/gpt-5", provider: "openai", credential: "stored" },
+        ],
+      },
+      VIEW.agents.find((agent) => agent.name === "verifier"),
+    ],
+    issues: [],
+    layout: boxes(["reviewer-2", "verifier"]),
+  };
+  const running = await start({ pipeline: [[SLOT]], view: staleView });
+  try {
+    // The view names reviewer-2 (my-ci's stored pipeline); the draft only has reviewer.
+    running.dom.app.querySelector('[data-node="reviewer-2"]').fire("click");
+    await flush();
+    const inspector = running.dom.app.querySelector(".inspector-pane");
+    const text = textOf(inspector);
+    assert.ok(text.includes("not in the draft pipeline"), text);
+    const model = allElements(inspector).find(
+      (element) => element.tagName === "INPUT" || element.tagName === "SELECT",
+    );
+    assert.equal(model, undefined, "no control edits another reviewer's chain");
+  } finally {
+    running.done();
+  }
+});
+
 test("the graph names the key a my-ci chain entry is missing from the draft slot", async () => {
   const view = recordedBody("view-two-my-ci-reviewers.answer");
   const pipeline = recordedBody("view-two-my-ci-reviewers.request").pipeline;

@@ -282,7 +282,10 @@ export async function render(state, context) {
   let refused = [];
   let routeError = null;
   try {
-    const route = await context.route(log, origins);
+    const route = await context.route(
+      log.filter((operation) => !operation.local),
+      origins,
+    );
     refused = Array.isArray(route.refused) ? route.refused : [];
   } catch (error) {
     routeError = error.message;

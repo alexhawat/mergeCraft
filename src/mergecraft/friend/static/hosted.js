@@ -445,7 +445,10 @@ const context = {
   applyTemplate: (pipeline) => {
     state.templateId = "";
     state.templateNames = {};
-    commit({ pipeline: toShape2(pipeline) }, []);
+    const next = toShape2(pipeline);
+    // The replacement is logged like any other my-ci edit, so a later reload
+    // replays it; `local` keeps it off the wire (the host has no such operation).
+    commit({ pipeline: next }, [{ kind: "template.apply", local: true, pipeline: next }]);
   },
   addLensAgent: (lens, after) => {
     const operation = { kind: "agent.create", role: "reviewer", lens };
@@ -625,7 +628,7 @@ async function afterSave(keep) {
     try {
       for (const operation of myCiOps) {
         if (
-          ["pipeline.add", "pipeline.remove", "pipeline.move", "pipeline.set", "slot.set", "slot.remove", "slot.move", "agent.convert"].includes(
+          ["pipeline.add", "pipeline.remove", "pipeline.move", "pipeline.set", "template.apply", "slot.set", "slot.remove", "slot.move", "agent.convert"].includes(
             operation.kind,
           )
         ) {

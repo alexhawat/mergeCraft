@@ -6,9 +6,9 @@
  */
 
 import {
-  chainIndexFor,
   lockFields,
   PIPELINE_LIMITS,
+  reviewerIndex,
   templateCanApply,
 } from "../hosted-model.js";
 import { renderGraph } from "../graph.js";
@@ -336,7 +336,7 @@ export function withCredentialNames(view, pipeline) {
       if (!Array.isArray(agent.modelChain)) {
         return agent;
       }
-      const index = chainIndexFor(agent.name);
+      const index = reviewerIndex(pipeline, agent.name);
       const reviewer = index >= 0 ? (pipeline || [])[index] : undefined;
       const chain = Array.isArray(reviewer)
         ? reviewer

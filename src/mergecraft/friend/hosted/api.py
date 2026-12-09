@@ -50,6 +50,7 @@ from mergecraft.friend.hosted.models import (
     StageRenderRequest,
     StageSchemaRequest,
     ViewRequest,
+    positional_name,
     to_v2,
 )
 from mergecraft.friend.hosted.plan import plan as compute_plan
@@ -319,10 +320,16 @@ def _template_pipeline(pipeline: Mapping[str, Any]) -> list[dict[str, Any]]:
     Plain reviewers and lens agents become reviewers, in the template's order;
     the verifier is left out, because the base config keeps it. Every slot's
     credential is empty: the page asks the operator for a name per slot.
+
+    my-ci names the reviewers its pipeline creates ``reviewer``, ``reviewer-2``,
+    … in order (design spec §3.2), so each reviewer is renamed to its position
+    here and every ``after:`` edge follows the rename. A template's own agent
+    key (``reviewer2``, ``security``) is a roster name, not a my-ci pipeline
+    name.
     """
     raw_agents = pipeline.get("agents")
     agents = raw_agents if isinstance(raw_agents, Mapping) else {}
-    reviewers: list[dict[str, Any]] = []
+    kept: list[tuple[str, Mapping[str, Any]]] = []
     for name, entry in agents.items():
         if not isinstance(entry, Mapping):
             continue
@@ -333,13 +340,19 @@ def _template_pipeline(pipeline: Mapping[str, Any]) -> list[dict[str, Any]]:
         slugs = [str(slug) for slug in chain_raw] if isinstance(chain_raw, list) else []
         if not slugs:
             continue
+        kept.append((str(name), entry))
+    renamed = {name: positional_name(index) for index, (name, _entry) in enumerate(kept)}
+    reviewers: list[dict[str, Any]] = []
+    for name, entry in kept:
+        chain_raw = entry.get("modelChain")
+        slugs = [str(slug) for slug in chain_raw] if isinstance(chain_raw, list) else []
         after = entry.get("after")
         lens = entry.get("lens")
         reviewers.append(
             {
-                "name": str(name),
+                "name": renamed[name],
                 "label": "Primary",
-                "after": None if after is None else str(after),
+                "after": renamed.get(str(after)) if after is not None else None,
                 "lens": None if lens is None else str(lens),
                 "required": True,
                 "timeoutSeconds": None,
@@ -353,13 +366,6 @@ def _template_pipeline(pipeline: Mapping[str, Any]) -> list[dict[str, Any]]:
                 ],
             }
         )
-    # A reviewer left out (the verifier, or one with no model) cannot be an
-    # ``after`` target: drop that edge rather than hand the page a pipeline the
-    # contract would refuse.
-    kept = {reviewer["name"] for reviewer in reviewers}
-    for reviewer in reviewers:
-        if reviewer["after"] is not None and reviewer["after"] not in kept:
-            reviewer["after"] = None
     return reviewers
 
 

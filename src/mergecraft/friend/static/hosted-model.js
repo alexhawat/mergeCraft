@@ -556,6 +556,23 @@ function clone(value) {
 }
 
 /** Return the index a my-ci agent name has in the draft's pipeline. */
+/**
+ * Return the index of the reviewer named *name* in *pipeline*, or -1.
+ *
+ * A contract 2 pipeline names its reviewers, and my-ci pairs an agent with its
+ * reviewer by that name, so a page edit must resolve the same way. A pipeline
+ * the page has not normalised yet (contract 1 chains, or an empty list) falls
+ * back to the positional name.
+ */
+export function reviewerIndex(pipeline, name) {
+  const list = Array.isArray(pipeline) ? pipeline : [];
+  const named = list.some((item) => item && !Array.isArray(item) && item.name);
+  if (named) {
+    return list.findIndex((item) => item && !Array.isArray(item) && item.name === name);
+  }
+  return chainIndexFor(name);
+}
+
 export function chainIndexFor(name) {
   if (name === "reviewer") {
     return 0;
@@ -568,7 +585,7 @@ export function chainIndexFor(name) {
 }
 
 function chainFor(pipeline, name) {
-  const index = chainIndexFor(name);
+  const index = reviewerIndex(pipeline, name);
   if (index < 0 || index >= pipeline.length) {
     throw badOperation(`no reviewer named ${name}`);
   }
@@ -803,6 +820,10 @@ export function applyPipelineOperation(pipeline, operation) {
     }
     return moved;
   }
+  if (kind === "template.apply") {
+    // A page-only entry: it replaces the whole pipeline, never reaches the host.
+    return toShape2(operation.pipeline || []);
+  }
   if (kind === "pipeline.set") {
     if (!two) {
       throw badOperation("pipeline.set needs the reviewer shape");
@@ -904,6 +925,9 @@ export function ownerOf(operation, origins) {
     return "my-ci";
   }
   if (kind === "slot.set" || kind === "slot.remove" || kind === "slot.move") {
+    return "my-ci";
+  }
+  if (kind === "template.apply") {
     return "my-ci";
   }
   if (kind === "pipeline.set") {

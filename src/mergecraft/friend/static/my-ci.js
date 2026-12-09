@@ -6,7 +6,7 @@
  */
 
 import { fieldModels, renderForm } from "./forms.js";
-import { chainIndexFor, PIPELINE_LIMITS } from "./hosted-model.js";
+import { PIPELINE_LIMITS, reviewerIndex } from "./hosted-model.js";
 import { element } from "./widgets.js";
 
 const SKIP_SENTENCE =
@@ -252,14 +252,19 @@ function backupForm(name, index, handlers) {
   section.appendChild(element("h2", null, agent.name));
   section.appendChild(element("p", "muted", "A reviewer my-ci runs its pipeline with."));
 
-  const index = chainIndexFor(agent.name);
+  const index = reviewerIndex(state.draft.pipeline, agent.name);
   const reviewers = state.draft.pipeline || [];
-  const reviewer = reviewers[index] || {
-    after: null,
-    lens: null,
-    required: true,
-    timeoutSeconds: null,
-  };
+  if (index < 0 || !reviewers[index]) {
+    section.appendChild(
+      element(
+        "p",
+        "warning-line",
+        "This reviewer is not in the draft pipeline. Reload the page to draw it again.",
+      ),
+    );
+    return section;
+  }
+  const reviewer = reviewers[index];
   const chain = reviewer.chain || [];
   const list = element("ul", "slots");
   chain.forEach((slot, slotIndex) => {

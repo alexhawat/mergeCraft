@@ -140,6 +140,53 @@ test("removing the middle reviewer re-points its follower", async () => {
   assert.equal(next[0].after, null);
 });
 
+test("a reviewer is resolved by its name, not only by its position", async () => {
+  const { applyPipelineOperation, reviewerIndex } = await import(MODEL);
+  const sonnet = { label: "Primary", model: "anthropic/claude-sonnet", credential: "ANTHROPIC_API_KEY" };
+  const haiku = { label: "Primary", model: "anthropic/claude-haiku", credential: "TEAM_B_API_KEY" };
+  const reordered = [
+    {
+      name: "security",
+      label: "Security",
+      after: null,
+      lens: "security",
+      required: true,
+      timeoutSeconds: null,
+      chain: [{ ...sonnet }],
+    },
+    {
+      name: "reviewer",
+      label: "Primary",
+      after: null,
+      lens: null,
+      required: true,
+      timeoutSeconds: null,
+      chain: [{ ...SLOT }],
+    },
+  ];
+  assert.equal(reviewerIndex(reordered, "security"), 0);
+  assert.equal(reviewerIndex(reordered, "reviewer"), 1);
+  assert.equal(reviewerIndex(reordered, "reviewer-2"), -1);
+
+  const next = applyPipelineOperation(reordered, {
+    kind: "slot.set",
+    reviewer: "security",
+    index: 0,
+    slot: { ...haiku },
+  });
+  assert.deepEqual(next[0].chain, [{ ...haiku }]);
+  assert.deepEqual(next[1].chain, [{ ...SLOT }]);
+  const unknown = expectBadOp(() =>
+    applyPipelineOperation(reordered, {
+      kind: "slot.set",
+      reviewer: "reviewer-3",
+      index: 0,
+      slot: { ...haiku },
+    }),
+  );
+  assert.match(unknown.message, /no reviewer named/);
+});
+
 test("a move that would put a reviewer before its predecessor is refused", async () => {
   const { applyPipelineOperation } = await import(MODEL);
   expectBadOp(() => applyPipelineOperation(reviewers(), { kind: "pipeline.move", from: 1, to: 0 }));

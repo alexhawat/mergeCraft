@@ -566,7 +566,7 @@
             ],
             "label": "Primary",
             "lens": null,
-            "name": "reviewer2",
+            "name": "reviewer-2",
             "required": true,
             "timeoutSeconds": null
           }
@@ -611,7 +611,7 @@
             ],
             "label": "Primary",
             "lens": "security",
-            "name": "security",
+            "name": "reviewer-2",
             "required": true,
             "timeoutSeconds": null
           }
