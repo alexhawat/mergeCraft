@@ -336,8 +336,8 @@ does CI work for it:
 | `bump-action-pin.yml` | on close | Nothing, unless the merged head branch is `chore/action-manifest-*` |
 
 **What gates a merge into `test`** is the `protect-test` ruleset: a pull
-request, and the `mergecraft review` check from GitHub Actions. It requires no
-`Verify (…)` check and no approving review, and it does not require the branch
+request, and a passing `mergecraft review` job from GitHub Actions. It requires
+none of the `Verify (…)` jobs and no approving review, and it does not require the branch
 to be up to date, so a pull request is not reviewed again each time another one
 merges. The admin role can bypass the pull-request requirement, which is how
 `test` is brought level with `main` after a promotion.

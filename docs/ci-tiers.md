@@ -110,8 +110,8 @@ above, which have no bypass, are what actually gate a merge.
 the pull request's head is the `test` branch of this repository, so `test` is
 the only branch that can merge into `main`: a pull request from any other
 branch, or from a fork, has to change its base to `test`. Merges into `test`
-are gated by `protect-test`, which requires a pull request and the
-`mergecraft review` check and no `Verify (…)` check. Read a ruleset's
+are gated by `protect-test`, which requires a pull request and a passing
+`mergecraft review` job, and none of the `Verify (…)` jobs. Read a ruleset's
 bypass actors with `gh api repos/<owner>/<repo>/rulesets/<id>`; the API only
 returns them to a caller with write access.
 
