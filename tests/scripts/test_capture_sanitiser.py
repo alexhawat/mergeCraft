@@ -117,9 +117,11 @@ def test_a_private_hostname_is_replaced_and_public_api_hosts_are_kept() -> None:
         f"https://{_PRIVATE_HOST}/v1/chat and https://api.github.com/repos/acme/demo",
     )
 
-    assert _PRIVATE_HOST not in content
-    assert "example.invalid" in content
-    assert "https://api.github.com/" in content
+    # Exact output: the private host becomes host-1.example.invalid, the public API
+    # host and its repository path are untouched.
+    assert content == (
+        "https://host-1.example.invalid/v1/chat and https://api.github.com/repos/acme/demo"
+    )
 
 
 def test_a_private_hostname_in_free_text_is_replaced() -> None:
