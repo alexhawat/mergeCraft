@@ -132,9 +132,13 @@ _LOG_PATCH_FLAGS: Final[frozenset[str]] = frozenset(
 _LOG_PATCH_SHORT_LETTERS: Final[frozenset[str]] = frozenset("puUWLc")
 # Every flag is a diff-output pin: no external driver or textconv, no colour
 # escapes, standard ``a/``/``b/`` prefixes (which beat ``diff.noprefix``,
-# ``diff.mnemonicPrefix`` and ``diff.srcPrefix``/``dstPrefix``) and no
-# cwd-relative paths (``diff.relative``). User configuration must never change
-# the bytes of the diff mergeCraft reviews.
+# ``diff.mnemonicPrefix`` and ``diff.srcPrefix``/``dstPrefix``), no cwd-relative
+# paths (``diff.relative``), no rename or copy pairing (``diff.renames``),
+# fixed hunk context and separation (``diff.context``,
+# ``diff.interHunkContext``), a fixed algorithm (``diff.algorithm``), explicit
+# submodule changes (``diff.ignoreSubmodules``) and no order file
+# (``diff.orderFile``). User configuration must never change the bytes of the
+# diff mergeCraft reviews.
 _DIFF_HARDENING_FLAGS: Final[tuple[str, ...]] = (
     "--no-ext-diff",
     "--no-textconv",
@@ -142,6 +146,12 @@ _DIFF_HARDENING_FLAGS: Final[tuple[str, ...]] = (
     "--src-prefix=a/",
     "--dst-prefix=b/",
     "--no-relative",
+    "--no-renames",
+    "-U3",
+    "--inter-hunk-context=0",
+    "--diff-algorithm=myers",
+    "--ignore-submodules=none",
+    "-O/dev/null",
 )
 # ``log`` pickaxe searches (``-S`` / ``-G``) compare text-converted blobs.
 _LOG_PICKAXE_PREFIXES: Final[tuple[str, ...]] = ("-S", "-G", "--pickaxe")
