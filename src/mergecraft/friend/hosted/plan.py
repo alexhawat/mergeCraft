@@ -1,4 +1,4 @@
-"""The run plan: which reviewers my-ci would dispatch, in which order (D6).
+"""The run plan: which reviewers my-ci would dispatch, in which order.
 
 The plan is a pure reading of the effective config my-ci handed over: the
 dispatch levels come from the roster's own ``after:`` graph, the first model is

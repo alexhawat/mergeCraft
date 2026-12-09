@@ -116,26 +116,31 @@ class MyCiPipeline(RootModel[list[MyCiReviewer] | list[list[MyCiSlot]]]):
         if len(root) > MAX_REVIEWERS:
             msg = f"a pipeline carries at most {MAX_REVIEWERS} reviewers"
             raise ValueError(msg)
-        if isinstance(root[0], MyCiReviewer):
+        reviewers = [item for item in root if isinstance(item, MyCiReviewer)]
+        if len(reviewers) == len(root):
             names = [
                 reviewer.name if reviewer.name is not None else positional_name(index)
-                for index, reviewer in enumerate(root)
+                for index, reviewer in enumerate(reviewers)
             ]
             if len(set(names)) != len(names):
                 msg = "reviewer names must be unique"
                 raise ValueError(msg)
             seen: set[str] = set()
-            for name, reviewer in zip(names, root, strict=True):
+            for name, reviewer in zip(names, reviewers, strict=True):
                 if reviewer.after is not None and reviewer.after not in seen:
                     msg = f"after must name an earlier reviewer, got {reviewer.after!r}"
                     raise ValueError(msg)
                 seen.add(name)
             return self
-        for chain in root:
-            if not 1 <= len(chain) <= MAX_CHAIN_SLOTS:
-                msg = f"a chain carries between 1 and {MAX_CHAIN_SLOTS} slots"
-                raise ValueError(msg)
-        return self
+        chains = [item for item in root if isinstance(item, list)]
+        if len(chains) == len(root):
+            for chain in chains:
+                if not 1 <= len(chain) <= MAX_CHAIN_SLOTS:
+                    msg = f"a chain carries between 1 and {MAX_CHAIN_SLOTS} slots"
+                    raise ValueError(msg)
+            return self
+        msg = "a pipeline is all reviewers or all chains, never both"
+        raise ValueError(msg)
 
 
 def positional_name(index: int) -> str:
@@ -255,7 +260,7 @@ def _bounded_items(value: list[str], limit: int) -> list[str]:
 
 
 class Pull(BaseModel):
-    """What my-ci stores about the pull request a preview or plan is about (D6).
+    """What my-ci stores about the pull request a preview or plan is about.
 
     my-ci stores no list of changed paths, so ``paths`` is empty and the plan is
     not narrowed by path; the shape is the spec's so the field stays usable when
