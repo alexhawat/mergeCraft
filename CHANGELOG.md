@@ -36,6 +36,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   keeps a tracking issue open while a copy is stale. `ruff` bumps arrive in their own
   Dependabot group, because its pre-commit hook SHA still has to be moved by hand.
 
+### Security
+
+- An instruction or skill file reached through a symbolic link is treated as changed by the
+  pull request when the link, any link on the way or the file it points to is changed. Its text
+  is then shown to the reviewer as evidence, never as an instruction. A link that leaves the
+  checkout or does not resolve is not read.
+- A model-chain attempt that fails no longer leaves its secondary reviewers' findings and runs
+  behind. The next attempt publishes only what it produced, and a required reviewer must run in
+  the attempt whose verdict is published.
+- An analyzer that fails while the base commit is analysed no longer stops the analyzer
+  pipeline. Only that analyzer loses the comparison with the base, the run says the comparison
+  is incomplete, and every analyzer's findings on the pull request are still reported.
+  Analyzer output that cannot be parsed is reported as a tool error, not as a clean scan.
+- `mergecraft review` withholds more credential files from the diff it sends to the provider:
+  `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, SSH private keys, key and keystore files
+  (`.pem`, `.key`, `.p12`, ...), cloud and container credential files, `service-account*.json`
+  and `secrets.*` data files. A file with such a name is withheld when it is untracked, staged
+  or added on the branch under review; one already present at the comparison base is reviewed
+  as before. The review names each withheld path. `mergecraft auth` refuses to write a `.env`
+  or a `.gitignore` that is a symbolic link.
+- A pull request whose every changed file is ignored by `review.ignorePaths` is still judged by
+  the repository's policy. The agent review is skipped as before; a blocking policy rule is
+  reported and fails the `mergecraft-approval` check.
+
 ## 0.1.0a8
 ### Security
 
