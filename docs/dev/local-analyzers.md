@@ -22,7 +22,11 @@ The Python tools are locked in `uv.lock`, which is their only source: the
 and `bandit` are generated from it by `make catalog-pins` (do not edit them by
 hand). A Dependabot bump moves only `pyproject.toml` and the lock, so the copies
 can lag until the regeneration lands; `.github/workflows/catalog-pins.yml` runs
-`make catalog-pins-check` on `main` and keeps a tracking issue open meanwhile.
+the check on `main` and keeps a tracking issue open meanwhile.
+`scripts/sync_catalog_pins.py --check` exits 1 only for a stale copy, 2 when
+`uv.lock`, a manifest or this page is missing, unreadable or malformed (nothing
+is written), and 3 on an unexpected error; the workflow fails on 2 and 3
+instead of filing them as staleness.
 The tests compare the installed binary with `uv.lock`, not with the copy. The npm
 pins match the `version:` fields in `src/mergecraft/analyzers/catalog/*.yaml` and
 are locked via `scripts/package-lock.json`. `make setup`
