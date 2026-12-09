@@ -8,11 +8,14 @@
 import { HOST_ORIGIN } from "./host-origin.js";
 import { createBridge } from "./bridge.js";
 import {
+  absentControls,
   applyPipelineOperation,
   applySettingsOperation,
   checkReply,
   createRefresher,
+  hideAfterRefusal,
   ownerOf,
+  toShape2,
 } from "./hosted-model.js";
 import { createStore } from "./store.js";
 import { matchRoute } from "./router.js";
@@ -24,6 +27,7 @@ const ROUTES = [
   { path: "/pipeline", render: renderPipeline },
   { path: "/save", render: renderSave },
 ];
+const CONTRACT = 2;
 const OUTSIDE_FRAME = "This page works only inside my-ci";
 const READ_ONLY = "my-ci does not run this repository; nothing can be saved from here";
 const THEMES = ["light", "dark"];
@@ -54,6 +58,17 @@ const state = {
   loadBaseText: null,
   loadSettings: null,
   loadPipeline: null,
+  catalog: null,
+  absent: absentControls(),
+  templateId: "",
+  templateNames: {},
+  pulls: [],
+  pullsLoaded: false,
+  previewPull: null,
+  previewSkip: null,
+  plan: null,
+  pullError: null,
+  runId: null,
 };
 
 function drawText(tag, className, text) {
@@ -202,7 +217,7 @@ async function editBase(operations) {
 function commitPipeline(operation) {
   const draft = draftNow();
   try {
-    const pipeline = applyPipelineOperation(draft.pipeline, operation);
+    const pipeline = toShape2(applyPipelineOperation(draft.pipeline, operation));
     commit({ pipeline }, [operation]);
   } catch (error) {
     state.message = error.message;
@@ -246,6 +261,113 @@ function setStageValue(path, value, unset) {
     return;
   }
   editBase([operation]);
+}
+
+async function loadCatalog() {
+  try {
+    const catalog = checkReply(
+      "catalog",
+      await bridge.request("compute", {
+        name: "catalog",
+        body: { configText: state.draft.baseText },
+      }),
+    );
+    state.catalog = catalog;
+  } catch (error) {
+    state.catalog = null;
+    if (error.code !== "unknown-type") {
+      state.message = error.message;
+    }
+  }
+}
+
+async function loadPulls() {
+  if (state.pullsLoaded) {
+    return;
+  }
+  state.pullsLoaded = true;
+  if (state.absent.preview) {
+    return;
+  }
+  const draft = draftNow();
+  try {
+    const answer = checkReply(
+      "preview",
+      await bridge.request("preview", {
+        pull: null,
+        settings: draft.settings,
+        pipeline: draft.pipeline,
+        baseText: draft.baseText,
+      }),
+    );
+    state.pulls = answer.pulls;
+    state.pullError = null;
+  } catch (error) {
+    state.absent = hideAfterRefusal(state.absent, "preview", error);
+    if (error.code !== "unknown-type") {
+      state.pullError = error.message;
+    }
+  }
+}
+
+async function previewPull(number) {
+  const draft = draftNow();
+  try {
+    const answer = checkReply(
+      "preview",
+      await bridge.request("preview", {
+        pull: number,
+        settings: draft.settings,
+        pipeline: draft.pipeline,
+        baseText: draft.baseText,
+      }),
+    );
+    state.previewPull = number;
+    state.previewSkip = answer.skip;
+    state.runId = null;
+    state.pullError = null;
+    const pull = answer.pull || {};
+    state.plan = checkReply(
+      "plan",
+      await bridge.request("compute", {
+        name: "plan",
+        body: {
+          effective: state.effective,
+          pull: {
+            author: pull.author || "",
+            labels: pull.labels || [],
+            paths: [],
+            bot: Boolean(pull.bot),
+          },
+        },
+      }),
+    );
+  } catch (error) {
+    state.absent = hideAfterRefusal(state.absent, "preview", error);
+    state.plan = null;
+    if (error.code !== "unknown-type") {
+      state.pullError = error.message;
+    }
+  }
+  await draw();
+}
+
+async function tryRun() {
+  const number = state.previewPull;
+  if (number === null) {
+    return;
+  }
+  try {
+    const answer = checkReply("try", await bridge.request("try", { pull: number }));
+    state.runId = answer.run;
+    await bridge.request("open", { target: "run", id: String(answer.run) });
+  } catch (error) {
+    state.absent = hideAfterRefusal(state.absent, "try", error);
+    if (error.code !== "unknown-type") {
+      state.message = error.message;
+    }
+  }
+  await draw();
 }
 
 function redraw() {
@@ -299,6 +421,46 @@ const context = {
   setConvert: (name) => {
     state.convertTo = name;
     redraw();
+  },
+  setReviewer: (index, key, value) => {
+    const reviewers = state.draft.pipeline || [];
+    const reviewer = reviewers[index];
+    commitPipeline({
+      kind: "pipeline.set",
+      reviewer: reviewer ? reviewer.name : undefined,
+      index,
+      key,
+      value,
+    });
+  },
+  chooseTemplate: (id) => {
+    state.templateId = id;
+    state.templateNames = {};
+    redraw();
+  },
+  nameTemplateSlot: (reviewerIndex, slotIndex, name) => {
+    state.templateNames[`${reviewerIndex}:${slotIndex}`] = name;
+    redraw();
+  },
+  applyTemplate: (pipeline) => {
+    state.templateId = "";
+    state.templateNames = {};
+    const next = toShape2(pipeline);
+    // The replacement is logged like any other my-ci edit, so a later reload
+    // replays it; `local` keeps it off the wire (the host has no such operation).
+    commit({ pipeline: next }, [{ kind: "template.apply", local: true, pipeline: next }]);
+  },
+  addLensAgent: (lens, after) => {
+    const operation = { kind: "agent.create", role: "reviewer", lens };
+    if (after) {
+      operation.after = after;
+    }
+    editBase([operation]);
+  },
+  previewPull,
+  tryRun,
+  openRun: (id) => {
+    bridge.request("open", { target: "run", id: String(id) }).catch(() => {});
   },
   setSetting,
   setStageValue,
@@ -394,6 +556,9 @@ async function draw() {
     shell.content.replaceChildren(notice("Unknown page."));
     return;
   }
+  if (matched.route === ROUTES[1]) {
+    await loadPulls();
+  }
   try {
     const page = await matched.route.render(state, context);
     shell.content.replaceChildren(page);
@@ -416,11 +581,11 @@ function applyLoad(load) {
   state.secretNames = load.secretNames;
   state.loadBaseText = load.baseText;
   state.loadSettings = load.settings;
-  state.loadPipeline = load.pipeline;
+  state.loadPipeline = toShape2(load.pipeline);
   state.draft = {
     baseText: load.baseText,
     settings: load.settings,
-    pipeline: load.pipeline,
+    pipeline: toShape2(load.pipeline),
     log: [],
   };
   state.store = createStore(state.draft);
@@ -463,7 +628,7 @@ async function afterSave(keep) {
     try {
       for (const operation of myCiOps) {
         if (
-          ["pipeline.add", "pipeline.remove", "pipeline.move", "slot.set", "slot.remove", "slot.move", "agent.convert"].includes(
+          ["pipeline.add", "pipeline.remove", "pipeline.move", "pipeline.set", "template.apply", "slot.set", "slot.remove", "slot.move", "agent.convert"].includes(
             operation.kind,
           )
         ) {
@@ -472,7 +637,7 @@ async function afterSave(keep) {
           settings = applySettingsOperation(settings, operation);
         }
       }
-      state.store.push({ ...state.draft, pipeline, settings, log: myCiOps });
+      state.store.push({ ...state.draft, pipeline: toShape2(pipeline), settings, log: myCiOps });
       state.draft = state.store.current();
     } catch (error) {
       state.message = error.message;
@@ -509,14 +674,14 @@ async function start() {
   }
   let ready;
   try {
-    ready = checkReply("ready", await bridge.request("ready", { contract: 1 }));
+    ready = checkReply("ready", await bridge.request("ready", { contract: CONTRACT }));
   } catch (error) {
     main.replaceChildren(notice(error.message));
     return;
   }
-  if (ready.contract !== 1) {
+  if (ready.contract !== CONTRACT) {
     main.replaceChildren(
-      notice(`This page speaks contract 1; my-ci speaks contract ${ready.contract}.`),
+      notice(`This page speaks contract ${CONTRACT}; my-ci speaks contract ${ready.contract}.`),
     );
     return;
   }
@@ -563,6 +728,7 @@ async function start() {
     main.replaceChildren(notice(error.message));
     return;
   }
+  await loadCatalog();
   await refresh();
   window.addEventListener("hashchange", () => {
     draw().catch(() => {});

@@ -209,3 +209,42 @@ def test_a_numeric_kind_is_named_in_the_refusal(
     assert response.status_code == 200
     refused = response.json()["refused"][0]
     assert "123" in refused["reason"]
+
+
+@pytest.mark.parametrize("key", ["label", "after", "lens", "required", "timeoutSeconds"])
+def test_pipeline_set_routes_to_my_ci(
+    hosted_client: Any, hosted_auth: dict[str, str], key: str
+) -> None:
+    operation = {"kind": "pipeline.set", "index": 0, "key": key, "value": None}
+    owner, body = _split(hosted_client, hosted_auth, operation)
+    assert owner == "myCi"
+    assert body["myCi"] == [operation]
+
+
+def test_pipeline_set_on_a_fixed_reviewer_is_refused(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    operation = {
+        "kind": "pipeline.set",
+        "reviewer": "ghost",
+        "index": 0,
+        "key": "required",
+        "value": False,
+    }
+    owner, body = _split(hosted_client, hosted_auth, operation)
+    assert owner == "refused"
+    assert "fixed" in body["refused"][0]["reason"]
+
+
+def test_pipeline_set_naming_a_my_ci_reviewer_is_my_ci(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    operation = {
+        "kind": "pipeline.set",
+        "reviewer": "reviewer",
+        "index": 0,
+        "key": "required",
+        "value": False,
+    }
+    owner, _body = _split(hosted_client, hosted_auth, operation)
+    assert owner == "myCi"

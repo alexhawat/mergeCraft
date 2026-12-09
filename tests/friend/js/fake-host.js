@@ -18,7 +18,7 @@
  * time rather than shipping. Tests import the page from the copy.
  */
 
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -26,6 +26,29 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = join(HERE, "..", "..", "..");
 const STATIC = join(REPO, "src", "mergecraft", "friend", "static");
+const HOSTED_INIT = join(REPO, "src", "mergecraft", "friend", "hosted", "__init__.py");
+
+/**
+ * The contract number the page speaks, read from the product so a test says
+ * nothing the product does not. A fixture answers `ready` with this number.
+ */
+export const PAGE_CONTRACT = Number(
+  /CONTRACT_VERSION\s*=\s*(\d+)/.exec(readFileSync(HOSTED_INIT, "utf8"))[1],
+);
+
+/** Return the chain of reviewer *index*, in either pipeline shape. */
+export function chainAt(pipeline, index) {
+  const reviewer = (pipeline || [])[index];
+  if (!reviewer) {
+    return [];
+  }
+  return Array.isArray(reviewer) ? reviewer : reviewer.chain || [];
+}
+
+/** Return slot *slotIndex* of reviewer *index*, in either pipeline shape. */
+export function slotAt(pipeline, index, slotIndex = 0) {
+  return chainAt(pipeline, index)[slotIndex];
+}
 
 const COMPUTE_PATHS = {
   check: "/api/hosted/check",
@@ -258,7 +281,7 @@ export function createFakeHost({ origin, answers = {}, hash = "#/pipeline" } = {
     if (message.type === "ready") {
       return {
         ok: true,
-        payload: { contract: 1, theme: "light", repo: "o/r", readOnly: false },
+        payload: { contract: PAGE_CONTRACT, theme: "light", repo: "o/r", readOnly: false },
       };
     }
     if (message.type === "load") {

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Hosted editor, contract 2: a my-ci pipeline can hold reviewers in parallel as well as in
+  sequence, each with a lens, a "required" flag and a timeout; pipelines stored in the earlier
+  shape are read unchanged. The page gets a catalog of models, lenses and starter templates; a
+  template applied to a my-ci repository asks for a credential name per slot. A preview shows
+  whether my-ci would skip a pull request and which reviewers would run, in which order and with
+  which model first, without a model call, and my-ci can be asked to run the saved pipeline. A
+  pipeline that starts with a free-tier model shows a warning. A host must speak contract 2.
+
 - `mergecraft friend --my-ci URL`: connects the local editor to a my-ci installation with an
   agent token, read from `MERGECRAFT_MY_CI_TOKEN` or a prompt and kept in memory only.
   Repositories my-ci reviews are marked **runs on my-ci** and open with the pipeline my-ci will
