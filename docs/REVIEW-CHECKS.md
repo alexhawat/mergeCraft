@@ -317,7 +317,9 @@ reviewed by the agent, but they are still subject to policy: before the skip,
 the repository's policy rules are evaluated on the complete changed-path list,
 exactly as on a reviewed pull request, and a blocking rule (one scoped over
 `**/*.lock`, say) fails `mergecraft-approval` instead of leaving it neutral. If
-policy cannot be evaluated there, the agent runs. The listing that proves every
+policy cannot be evaluated there, the agent runs; that includes a checkout that
+does not hold the pull request's base commit (a shallow checkout of the default
+branch), unless the policy is the operator's own base-side snapshot. The listing that proves every
 path is ignored is read for the run's own head and base commits; a run whose
 event does not name both, a pull request that moved meanwhile, or a truncated
 listing is not proof, and the agent runs. A run the gate does not

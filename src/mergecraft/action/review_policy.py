@@ -475,7 +475,9 @@ def _policy_on_ignored_paths(ctx: RunContext, paths: list[str], *, base_sha: str
 
     The rows are cached on the run, where the evidence packet and the approval
     check read them. A failure here is doubt, and doubt reviews: the caller
-    then runs the agent, whose review path evaluates policy again.
+    then runs the agent, whose review path evaluates policy again. A base
+    commit missing from the checkout is such a failure: nothing on the skip
+    path fetched it, and the review path's checkout does.
     """
     from mergecraft.policy.review import evaluate_policy_without_review_diff
 

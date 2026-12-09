@@ -22,6 +22,7 @@ Depends: hashlib, subprocess, mergecraft.policy.{enforcement,evidence,evidence_p
 Exports:
     Classes:
         PolicyEvaluation — One run's policy rows, keyed by the diff they judge.
+        PolicyBaseUnavailableError — The base commit policy needs is not in the checkout.
         PolicyLoadError — A policy document that could not be read, with its reason.
         PolicySnapshot — The policy documents read for one run, plus provenance.
     Functions:
@@ -1523,6 +1524,10 @@ def _evaluate_change_set(
 _NO_REVIEW_DIFF = "(no review diff: every changed path is ignored)"
 
 
+class PolicyBaseUnavailableError(RuntimeError):
+    """The base commit whose policy judges the change is not in this checkout."""
+
+
 def evaluate_policy_without_review_diff(
     ctx: Any, *, changed_paths: list[str], base_sha: str | None
 ) -> list[Finding]:
@@ -1534,6 +1539,12 @@ def evaluate_policy_without_review_diff(
     the evidence packet and the approval check read them as they read any policy
     row.
 
+    Nothing on such a run has fetched the base commit. Unless the policy is the
+    operator's own snapshot, the rules are read from ``base_sha``; when that
+    commit is not in the checkout the loader would fall back to the workspace
+    copy, which need not be the pull request's base branch. That is refused
+    rather than evaluated, so the caller can run the review instead.
+
     Args:
         ctx (Any): The run's ``ToolContext``.
         changed_paths (list[str]): Every path the pull request changes, from a
@@ -1543,7 +1554,17 @@ def evaluate_policy_without_review_diff(
     Returns:
         list[Finding]: The policy rows for the change set; empty when the
             repository has no policy that judges it.
+
+    Raises:
+        PolicyBaseUnavailableError: The policy is not operator-owned and
+            ``base_sha`` names no commit in the checkout.
     """
+    repo_root = _primary_repo_dir(ctx)
+    if not _run_policy_snapshot(ctx, repo_root).operator_owned and not _commit_exists(
+        repo_root, (base_sha or "").strip()
+    ):
+        msg = "the pull request's base commit is not in the checkout"
+        raise PolicyBaseUnavailableError(msg)
     rows, evidence = _evaluate_change_set(
         ctx,
         changed=list(changed_paths),
@@ -1613,6 +1634,7 @@ __all__ = [
     "RULE_UNEVALUATED",
     "RULE_UNREADABLE",
     "RULE_UNVERIFIABLE_SOURCE",
+    "PolicyBaseUnavailableError",
     "PolicyEvaluation",
     "PolicyLoadError",
     "PolicySnapshot",

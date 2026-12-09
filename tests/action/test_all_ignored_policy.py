@@ -100,8 +100,10 @@ def _run(
     event_head: str | None = HEAD_SHA,
     live_head_sha: str | None = None,
     full_pages: bool = False,
+    event_base: str | None = None,
 ) -> tuple[RunContext, _PullGitHub]:
     repo, base_sha = _base_repo(tmp_path, rules=rules)
+    base_sha = event_base or base_sha
     github = _PullGitHub(
         files if files is not None else ALL_IGNORED,
         head_sha=HEAD_SHA,
@@ -227,3 +229,65 @@ async def test_a_pull_request_with_one_reviewed_path_still_reviews(tmp_path: Pat
     assert await _ignore_paths_gate(run) is None
     assert run.tool_state is not None
     assert run.tool_state.triage is None
+
+
+#: A base commit this checkout does not have, as after a shallow checkout of the
+#: default branch: nothing on the skip path fetches the pull request's base.
+ABSENT_BASE_SHA = "b" * 40
+
+
+@pytest.mark.asyncio
+async def test_an_absent_base_commit_reviews(tmp_path: Path) -> None:
+    """Without the base commit, policy would be read from the workspace copy: doubt."""
+    run, _github = _run(
+        tmp_path,
+        rules=[rule(LOCK_RULE, scope={"path": "**/*.lock"})],
+        event_base=ABSENT_BASE_SHA,
+    )
+
+    assert await _ignore_paths_gate(run) is None
+    assert run.tool_state is not None
+    assert run.tool_state.triage is None
+    assert run.tool_state.ignored_review_paths == []
+
+
+@pytest.mark.asyncio
+async def test_a_present_base_commit_still_skips(tmp_path: Path) -> None:
+    """The base commit is in the checkout: its policy judges the skip, as before."""
+    run, _github = _run(tmp_path, rules=[rule("src.owner", scope={"path": "src/**"})])
+
+    out = await _ignore_paths_gate(run)
+
+    assert isinstance(out, SkipAgentReview)
+    assert run.tool_state is not None
+    assert run.tool_state.triage is not None
+    assert run.tool_state.triage.recognizer == "ignorePaths"
+
+
+@pytest.mark.asyncio
+async def test_an_operator_owned_policy_skips_without_the_base_commit(tmp_path: Path) -> None:
+    """An operator-owned policy snapshot does not read the base, so its absence is no doubt."""
+    from mergecraft.config.settings_snapshot import capture_repo_settings_snapshot
+    from mergecraft.mcp.tool_state import primary_repo_state
+    from mergecraft.policy.review import load_repo_policy
+
+    run, _github = _run(
+        tmp_path,
+        rules=[rule(LOCK_RULE, scope={"path": "**/*.lock"})],
+        event_base=ABSENT_BASE_SHA,
+    )
+    assert run.tool_context is not None
+    repo = Path(str(primary_repo_state(run.tool_context.tool_state).dir))
+    run.tool_context.repo_settings_snapshot = capture_repo_settings_snapshot(
+        root=repo,
+        operator_owned=True,
+        policy=load_repo_policy(repo, operator_owned=True),
+    )
+
+    out = await _ignore_paths_gate(run)
+
+    assert isinstance(out, SkipAgentReview)
+    _skip_without_review_diff(run, out)
+    packet = resolve_prepared_run_packet(run.tool_context, run_succeeded=True)
+    assert packet is not None
+    assert LOCK_RULE in _rule_ids(packet), packet.findings

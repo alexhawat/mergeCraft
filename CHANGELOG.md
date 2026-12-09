@@ -60,7 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or a `.gitignore` that is a symbolic link.
 - A pull request whose every changed file is ignored by `review.ignorePaths` is still judged by
   the repository's policy. The agent review is skipped as before; a blocking policy rule is
-  reported and fails the `mergecraft-approval` check.
+  reported and fails the `mergecraft-approval` check. When the policy cannot be read from the
+  pull request's base commit there, the review runs instead.
 
 ## 0.1.0a8
 ### Security
