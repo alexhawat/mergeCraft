@@ -11,8 +11,6 @@ from __future__ import annotations
 import re
 from typing import Any, Final
 
-import pytest
-
 from tests.ci.workflow_support import WORKFLOWS, as_list, load_workflow, workflow_on
 
 TIER_WORKFLOW: Final = "ci-test.yml"
@@ -62,7 +60,6 @@ def _steps(job_spec: dict[str, Any]) -> list[dict[str, Any]]:
     return [step for step in job_spec.get("steps") or [] if isinstance(step, dict)]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_tier_runs_for_pull_requests_into_test_only() -> None:
     on_block = workflow_on(_tier())
     assert isinstance(on_block, dict)
@@ -70,7 +67,6 @@ def test_the_tier_runs_for_pull_requests_into_test_only() -> None:
     assert as_list(on_block["pull_request"].get("branches")) == ["test"]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_tier_reads_contents_only_and_holds_no_secret() -> None:
     doc = _tier()
     assert doc.get("permissions") == {"contents": "read"}
@@ -84,7 +80,6 @@ def test_the_tier_reads_contents_only_and_holds_no_secret() -> None:
     assert "secrets." not in text
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_new_push_cancels_the_superseded_run() -> None:
     concurrency = _tier().get("concurrency")
     assert isinstance(concurrency, dict), f"no concurrency block: {concurrency!r}"
@@ -92,7 +87,6 @@ def test_a_new_push_cancels_the_superseded_run() -> None:
     assert concurrency.get("cancel-in-progress") is True
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_tier_runs_lint_typecheck_and_the_unit_suite_once() -> None:
     steps = _steps(_tier_job(_tier()))
     runs = "\n".join(str(step.get("run", "")) for step in steps)
@@ -105,7 +99,6 @@ def test_the_tier_runs_lint_typecheck_and_the_unit_suite_once() -> None:
     assert unpinned == [], f"actions not pinned by SHA: {unpinned}"
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_tier_skips_documentation_only_changes_as_ci_does() -> None:
     """The ``ci.yml`` classifier decides, and the job still reports when it skips."""
     doc = _tier()

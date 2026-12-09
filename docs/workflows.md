@@ -315,15 +315,27 @@ running with secrets in scope rather than treating it as decisive.
 Every change to this repository lands on the long-lived `test` branch first.
 `test` is the only branch that can merge into `main`.
 
-**A pull request into `test` runs the mergeCraft review and no CI.**
+**A pull request into `test` runs the mergeCraft review and one CI tier.**
 `mergecraft.yml` lists `test` in its `pull_request_target` branch list, so the
-pull request gets `mergecraft review` and the `mergecraft-approval` check. No
-workflow with a `pull_request` or `push` trigger selects `test`: `ci.yml`,
-`integration.yml`, `codeql.yml` and `ci-matrix.yml` do not list it, and
-`agents-sdk-smoke.yml` ignores it. The review normally waits for the
-`Verify (…)` jobs so it can read their results; for a `test` base it does not
-wait when none exist on the head commit. A test in `tests/ci/` fails if a
-workflow starts selecting `test`.
+pull request gets `mergecraft review` and the `mergecraft-approval` check.
+`ci-test.yml` runs one job, `Verify (test tier)`: `make lint`, `make typecheck`
+and `make test` on the bootstrap action's default Python, with read-only
+permissions and no secret. A new push to the pull request cancels the run for
+the previous head. A documentation-only change is classified the way `ci.yml`
+classifies it, and the job then reports success without running the steps.
+No other workflow with a `pull_request` or `push` trigger selects `test`:
+`ci.yml`, `integration.yml`, `codeql.yml` and `ci-matrix.yml` do not list it,
+and `agents-sdk-smoke.yml` ignores it, so the full matrix still runs once, on
+the promotion pull request. The review normally waits for the required
+`Verify (…)` jobs of `main` so it can read their results; for a `test` base it
+does not wait when none exist on the head commit. A test in `tests/ci/` fails
+if another workflow starts selecting `test`.
+
+`Verify (test tier)` is advisory: `protect-test` does not require it yet, and
+the admin bypass described below can merge a pull request whose tier failed.
+Making it a gate is a ruleset change for a maintainer: add
+`Verify (test tier)` to the required checks of `protect-test`, and narrow that
+ruleset's admin bypass from `always` to pull requests only, or remove it.
 
 Four other workflows still start for a `test` pull request, and none of them
 does CI work for it:
@@ -337,7 +349,7 @@ does CI work for it:
 
 **What gates a merge into `test`** is the `protect-test` ruleset: a pull
 request, and a passing `mergecraft review` job from GitHub Actions. It requires
-none of the `Verify (…)` jobs and no approving review, and it does not require the branch
+none of the `Verify (…)` jobs, `Verify (test tier)` included, and no approving review, and it does not require the branch
 to be up to date, so a pull request is not reviewed again each time another one
 merges. The admin role can bypass the pull-request requirement, which is how
 `test` is brought level with `main` after a promotion.
