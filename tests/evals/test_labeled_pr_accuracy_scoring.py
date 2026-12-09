@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from evals.labeled_pr_accuracy.schema import GroundTruthFinding, LabeledCase, load_corpus, validate_corpus_anchors
+from evals.labeled_pr_accuracy.schema import (
+    GroundTruthFinding,
+    LabeledCase,
+    load_corpus,
+    validate_corpus_anchors,
+)
 from evals.labeled_pr_accuracy.scoring import aggregate_suite, score_labeled_case
 
 from mergecraft.evals.scoring import ReportedFinding
