@@ -50,7 +50,8 @@ craft prepare <version>          # explicit version, not `auto`
 Then dispatch **Release** (`.github/workflows/release.yml`) with `version: <version>`
 and approve the `pypi` deployment. The workflow publishes PyPI via Trusted
 Publishing, creates the GitHub release, retags the signed GHCR digests to
-`:<version>` / `:analyzers-<version>`, and opens the merge-back PR.
+`:<version>` / `:analyzers-<version>`, and opens the merge-back PR against
+`test` ([Merge-back](release-process.md#merge-back)).
 
 Post-publish smoke — the version you just published:
 

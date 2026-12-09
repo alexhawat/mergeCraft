@@ -3,11 +3,20 @@
 #
 #   stage=manifest  Resolve main's tip as source S, verify the published image D
 #                   against GHCR, run `make action-manifest-prepare`, push the
-#                   one-line action.yml branch and open the manifest PR (C).
-#   stage=pin       Given the merged manifest commit C, run `make
-#                   action-pin-prepare`, push the consumer pin branch and open
-#                   the pin PR (P). This stage fires automatically when the
-#                   manifest PR merges, or by `workflow_dispatch`.
+#                   one-line action.yml branch and open the manifest PR (C)
+#                   against `test`.
+#   stage=pin       Given the manifest commit C merged into `test`, check out
+#                   `test`, run `make action-pin-prepare`, push the consumer pin
+#                   branch and open the pin PR (P) against `test`. This stage
+#                   fires automatically when the manifest PR merges, or by
+#                   `workflow_dispatch`.
+#
+# Only `test` merges into `main` (merge-source.yml), so both PRs target `test`
+# and C and P reach `main` with a promotion of `test`. S is still `main`'s tip:
+# CI/CD publishes images for `main` commits, never for `test`. C does not have
+# to be on `main` before P is prepared. It has to be on `test`, the branch P is
+# cut from and merges into: P then descends from C, so no promotion can carry P
+# to `main` without C.
 #
 # Both stages push and open PRs with a GitHub App token rather than the job
 # token. A `GITHUB_TOKEN` push cannot touch `.github/workflows/` (the pin
@@ -19,11 +28,13 @@
 # What stays human: merging. The workflow never merges, never enables
 # auto-merge and never uses `--admin`. Manifest and pin PRs must be merged with
 # a merge commit, never a squash: a squashed manifest orphans C and leaves
-# nothing for P to name (#684).
+# nothing for P to name (#684). The promotion of `test` into `main` is a merge
+# commit for the same reason.
 #
 # The automatic stage only listens for a merged manifest PR from this
 # repository; it never checks out or executes pull-request code (the checkout is
-# `main`), so a fork cannot drive it.
+# `main` for the manifest stage and `test` for the pin stage, both protected
+# branches), so a fork cannot drive it.
 name: Bump action pin
 
 on:
@@ -39,7 +50,8 @@ on:
           - pin
       manifest_commit:
         description: >-
-          stage=pin only. The 40-hex SHA that the manifest PR landed as on main.
+          stage=pin only. The 40-hex head commit of the manifest PR, already
+          merged into test.
         required: false
         default: ""
   pull_request:
@@ -47,6 +59,11 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # Where both PRs are opened, and the branch the pin stage is cut from: the
+  # only branch that merges into `main`.
+  LANDING_BRANCH: test
 
 concurrency:
   group: bump-action-pin
@@ -68,39 +85,11 @@ jobs:
       packages: read
       id-token: write
     steps:
-      # The App token is the only identity that can push a workflow file and
-      # whose opened PRs still run required checks.
-      - name: Mint the App token
-        id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          app-id: ${{ secrets.MERGECRAFT_APP_ID }}
-          private-key: ${{ secrets.MERGECRAFT_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: write
-          permission-packages: read
-          permission-pull-requests: write
-          permission-workflows: write
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          ref: main
-          token: ${{ steps.app-token.outputs.token }}
-          persist-credentials: true
-
-      - uses: ./.github/actions/bootstrap
-        with:
-          python-version: "3.14"
-
-      - name: Install cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-
-      # The manifest PR's head commit is C: its diff from the image source is
-      # only action.yml. The merge commit is not C — it also carries whatever
-      # main gained while the manifest PR was open, which verify_manifest
-      # rejects (and a squash would orphan C entirely).
+      # Runs first because it decides which branch is checked out. The
+      # manifest PR's head commit is C: its diff from the image source is only
+      # action.yml. The merge commit is not C — it also carries whatever the
+      # base branch gained while the manifest PR was open, which
+      # verify_manifest rejects (and a squash would orphan C entirely).
       - name: Resolve the stage and its inputs
         id: mode
         env:
@@ -124,10 +113,43 @@ jobs:
           echo "stage=$stage" >> "$GITHUB_OUTPUT"
           echo "manifest_commit=$manifest_commit" >> "$GITHUB_OUTPUT"
 
-      # stage=manifest only. The pin stage must not resolve from main's tip: by
-      # then main has advanced to the manifest PR's own merge commit, which is
-      # never the source the image was built from. `action-pin-prepare` verifies
-      # the manifest/digest pair internally there.
+      # The App token is the only identity that can push a workflow file and
+      # whose opened PRs still run required checks.
+      - name: Mint the App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.MERGECRAFT_APP_ID }}
+          private-key: ${{ secrets.MERGECRAFT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-packages: read
+          permission-pull-requests: write
+          permission-workflows: write
+
+      # The manifest stage reads `main`, whose tip is the source the image was
+      # built from. The pin stage reads the landing branch: C was merged there
+      # and is not on `main` until the next promotion, and the pin branch has
+      # to descend from C. Any stage value other than `pin` checks out `main`.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ steps.mode.outputs.stage == 'pin' && env.LANDING_BRANCH || 'main' }}
+          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: true
+
+      - uses: ./.github/actions/bootstrap
+        with:
+          python-version: "3.14"
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # stage=manifest only. The pin stage must not resolve from HEAD: its
+      # checkout is the landing branch's tip, which holds the manifest PR's own
+      # merge commit and is never the source the image was built from.
+      # `action-pin-prepare` verifies the manifest/digest pair internally there.
       - name: Resolve and verify the published image
         id: image
         if: steps.mode.outputs.stage == 'manifest'
@@ -162,6 +184,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$STAGE" = "manifest" ]; then
+            checked_out=main
             branch="chore/action-manifest-$SHORT"
             make action-manifest-prepare
             # Keep the Conventional-Commit subject inside the 72-character cap;
@@ -169,12 +192,14 @@ jobs:
             digest_short="${IMAGE_DIGEST#sha256:}"
             title="chore(action): prepare verified image manifest ${digest_short:0:8}"
           else
+            checked_out="$LANDING_BRANCH"
             branch="chore/action-pin-${MANIFEST_COMMIT:0:8}"
-            RELEASE_BASE_BRANCH=main make action-pin-prepare
+            # Fails unless C is in the landing branch and in this checkout.
+            RELEASE_BASE_BRANCH="$LANDING_BRANCH" make action-pin-prepare
             title="chore(action): pin self-review to verified manifest ${MANIFEST_COMMIT:0:8}"
           fi
           if git diff --quiet; then
-            echo "::error::nothing to commit — the change is already present on main"
+            echo "::error::nothing to commit — the change is already present on $checked_out"
             exit 1
           fi
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
@@ -219,19 +244,20 @@ jobs:
             if [ "$STAGE" = "manifest" ]; then
               echo "Points \`action.yml\` at the signed slim image built from \`$SOURCE_REVISION\` (\`$IMAGE_DIGEST\`). Only \`action.yml\` changes. This is the manifest commit (C) the consumer pin will reference."
             else
-              echo "Pins the self-review Action to \`$MANIFEST_COMMIT\`, the merged manifest commit. \`MERGECRAFT_ACTION_SHA\` and the three \`uses:\` review rungs move together."
+              echo "Pins the self-review Action to \`$MANIFEST_COMMIT\`, the manifest commit merged into \`$LANDING_BRANCH\`. \`MERGECRAFT_ACTION_SHA\` and the three \`uses:\` review rungs move together."
             fi
             echo
             echo "## Merge"
             echo
             echo "Merge with a **merge commit**, not a squash."
+            echo "It reaches \`main\` with the next promotion of \`$LANDING_BRANCH\`, which is a merge commit too."
             if [ "$STAGE" = "manifest" ]; then
-              echo "Do not merge any product-side PR between this and the pin PR."
+              echo "Hold product-side merges into \`$LANDING_BRANCH\` until the pin PR has merged and \`$LANDING_BRANCH\` is promoted."
             fi
             echo
             echo "Opened by the pin-cycle workflow; the merge stays human."
           } > "$body_file"
-          url="$(gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$body_file")"
+          url="$(gh pr create --base "$LANDING_BRANCH" --head "$BRANCH" --title "$TITLE" --body-file "$body_file")"
           rm -f "$body_file"
           echo "url=$url" >> "$GITHUB_OUTPUT"
 
@@ -260,6 +286,9 @@ jobs:
             echo "**Merge it with a merge commit, not a squash.**"
             if [ "$STAGE" = "manifest" ]; then
               echo "When it merges, this workflow opens the pin PR automatically;"
-              echo "hold product-side merges until that pin PR lands."
+              echo "hold product-side merges into \`$LANDING_BRANCH\` until that pin PR has"
+              echo "merged and \`$LANDING_BRANCH\` is promoted."
+            else
+              echo "The pin takes effect once \`$LANDING_BRANCH\` is promoted into \`main\`."
             fi
           } >> "$GITHUB_STEP_SUMMARY"

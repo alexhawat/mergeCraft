@@ -113,13 +113,15 @@ jobs:
             echo "verified image digest, so this takes the documented two-commit"
             echo "flow (S -> D -> C -> P, #641):"
             echo
-            echo "1. Land manifest commit C — \`make action-manifest-prepare\`, which"
-            echo "   updates only \`action.yml\`'s \`runs.image\` digest."
-            echo "2. Land consumer pin P against the SHA C actually landed as:"
-            echo "   \`MANIFEST_COMMIT=<sha> RELEASE_BASE_BRANCH=main make action-pin-prepare\`."
+            echo "1. Land manifest commit C on \`test\` — \`make action-manifest-prepare\`,"
+            echo "   which updates only \`action.yml\`'s \`runs.image\` digest."
+            echo "2. Land consumer pin P on \`test\`, against the SHA C actually landed as:"
+            echo "   \`MANIFEST_COMMIT=<sha> RELEASE_BASE_BRANCH=test make action-pin-prepare\`."
+            echo "3. Promote \`test\` into \`main\` with a merge commit."
             echo
-            echo "Do not collapse the two into one PR — P has to reference a commit"
-            echo "that exists, and C's SHA is not known until it merges."
+            echo "The \`Bump action pin\` workflow opens both pull requests. Do not"
+            echo "collapse them into one — P has to reference a commit that exists,"
+            echo "and C's SHA is not known until it merges."
             echo
             echo "---"
             echo "_Filed and kept current by [\`action-pin-staleness.yml\`]($RUN_URL). It closes"

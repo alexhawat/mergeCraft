@@ -128,6 +128,39 @@ def _required_checks(ruleset: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# --- Automation opens its pull requests against test --------------------------------------
+
+
+def test_no_workflow_opens_a_pull_request_against_main() -> None:
+    """A workflow-opened pull request into ``main`` fails the guard and can never merge.
+
+    The release merge-back and both action-pin stages open theirs against
+    ``test``; the commits reach ``main`` with the next promotion.
+    """
+    offenders: list[str] = []
+    openers: list[str] = []
+    for path in sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")]):
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if not isinstance(doc, dict):
+            continue
+        for name, body in (doc.get("jobs") or {}).items():
+            for step in (body.get("steps") or []) if isinstance(body, dict) else []:
+                run = str(step.get("run", "")) if isinstance(step, dict) else ""
+                if "gh pr create" not in run:
+                    continue
+                openers.append(path.name)
+                landing = {**(doc.get("env") or {}), **(step.get("env") or {})}.get(
+                    "LANDING_BRANCH"
+                )
+                creates = [line for line in run.splitlines() if "gh pr create" in line]
+                if landing != INTEGRATION or any(
+                    '--base "$LANDING_BRANCH"' not in line for line in creates
+                ):
+                    offenders.append(f"{path.name}:{name}")
+    assert sorted(set(openers)) == ["bump-action-pin.yml", "release.yml"]
+    assert offenders == [], f"workflows that open a pull request against another base: {offenders}"
+
+
 # --- A pull request into test gets the review and no CI ----------------------------------
 
 

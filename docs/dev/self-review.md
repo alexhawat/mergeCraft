@@ -48,6 +48,15 @@ so it is the safety net rather than the primary trigger.
 Locally, plain `make action-pin-check` is the PR-scoped set; run
 `make action-pin-staleness-check` for the full picture.
 
+A bump is two pull requests into `test`, the manifest commit and then the pin
+that names it, followed by a promotion of `test` into `main`.
+`.github/workflows/bump-action-pin.yml` opens both pull requests. The pin stage
+is cut from `test`, where the manifest commit was merged, so the pin never
+reaches `main` without the commit it names. The new pin takes effect when the
+promotion merges, because GitHub reads `mergecraft.yml` from `main`.
+[Reaching `main` through `test`](../release-process.md#reaching-main-through-test)
+has the steps and the two checks that read the pin on the way.
+
 ## Self-review App token and approval lifecycle
 
 Each OpenCode Go, Codex or Claude attempt mints its own repository-scoped App token

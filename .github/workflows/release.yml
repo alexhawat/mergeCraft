@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 # Craft prepare + workflow publish (PyPI Trusted Publishing, GitHub release, GHCR
-# retag, merge-back PR). Image build / SBOM / scan / sign / promote live in
-# ci-cd.yml (build-once → digest → attest → retag). Dependabot (github-actions)
-# owns bumps of the pinned Craft / checkout SHAs below.
+# retag, merge-back PR into `test`). Image build / SBOM / scan / sign / promote
+# live in ci-cd.yml (build-once → digest → attest → retag). Dependabot
+# (github-actions) owns bumps of the pinned Craft / checkout SHAs below.
 name: Release
 
 on:
@@ -243,8 +243,8 @@ jobs:
       RELEASE_BRANCH: ${{ needs.prepare.outputs.branch }}
       RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
     steps:
-      # The merge-back PR and GitHub release use the App token, so the PR runs
-      # the required checks (a job-token PR triggers none).
+      # The merge-back PR and GitHub release use the App token, so the PR gets
+      # its mergeCraft review (a job-token PR starts no workflow).
       - name: Mint the App token
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -406,28 +406,36 @@ jobs:
           git push --force-with-lease origin "$branch"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
 
+      # The merge-back targets `test`, not `main`: only `test` merges into
+      # `main` (merge-source.yml), so a pull request from this branch into
+      # `main` could never merge. The release commits, the tagged one included,
+      # reach `main` with the next promotion of `test`. Both merges are merge
+      # commits, so the tagged commit keeps its SHA and ends up in `main`'s
+      # history.
       - name: Open the merge-back PR
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
           MERGE_BACK_BRANCH: ${{ steps.post.outputs.branch }}
+          LANDING_BRANCH: test
         run: |
           set -euo pipefail
-          existing="$(gh pr list --base main --head "$MERGE_BACK_BRANCH" --state open --json url -q '.[0].url // empty')"
+          existing="$(gh pr list --base "$LANDING_BRANCH" --head "$MERGE_BACK_BRANCH" --state open --json url -q '.[0].url // empty')"
           if [ -n "$existing" ]; then
             echo "merge-back PR already open: $existing" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           body="$(mktemp)"
           {
-            echo "Merges \`$RELEASE_VERSION\` back into \`main\`."
+            echo "Merges \`$RELEASE_VERSION\` back into \`$LANDING_BRANCH\`. It reaches \`main\` with the"
+            echo "next promotion of \`$LANDING_BRANCH\`; promote before the next release is cut."
             echo
             echo "Published by the release workflow: PyPI (Trusted Publishing), the GitHub"
             echo "release at \`$RELEASE_SHA\`, and the GHCR version tags."
             echo
             echo "Merge with a **merge commit**."
           } > "$body"
-          gh pr create --base main --head "$MERGE_BACK_BRANCH" \
+          gh pr create --base "$LANDING_BRANCH" --head "$MERGE_BACK_BRANCH" \
             --title "chore(release): merge $RELEASE_VERSION back" --body-file "$body"
 
       - name: Summarise the release
@@ -442,7 +450,8 @@ jobs:
             echo "| source | \`$RELEASE_SHA\` |"
             echo "| PyPI | published from the CI/CD dist artifact |"
             echo "| GitHub release | \`v$RELEASE_VERSION\` |"
-            echo "| merge-back | PR from \`$MERGE_BACK_BRANCH\` |"
+            echo "| merge-back | PR from \`$MERGE_BACK_BRANCH\` into \`test\` |"
             echo
-            echo "Merge the merge-back PR with a merge commit."
+            echo "Merge the merge-back PR with a merge commit, then promote \`test\`"
+            echo "into \`main\` before the next release is cut."
           } >> "$GITHUB_STEP_SUMMARY"

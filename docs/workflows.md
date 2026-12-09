@@ -333,7 +333,7 @@ does CI work for it:
 | `changelog-preview.yml` | opened, synchronized, edited, labelled | Nothing: its one job is skipped when the base is `test`. The preview is posted on the promotion pull request |
 | `auto-close-fixed-issues.yml` | on close | When the pull request is merged, closes the issues its body names with a closing keyword. This happens before the change reaches `main` |
 | `findings-carryover.yml` | on close | Files an issue for each mergeCraft review finding the pull request left unresolved |
-| `bump-action-pin.yml` | on close | Nothing, unless the merged head branch is `chore/action-manifest-*` |
+| `bump-action-pin.yml` | on close | Nothing, unless the merged head branch is `chore/action-manifest-*`. For that branch it checks out `test` and opens the action-pin pull request against it |
 
 **What gates a merge into `test`** is the `protect-test` ruleset: a pull
 request, and a passing `mergecraft review` job from GitHub Actions. It requires
@@ -359,10 +359,17 @@ use **Update branch** on the next promotion pull request). `require-ci-on-main`
 is strict, so the next promotion cannot merge until `test` contains the tip of
 `main`.
 
-Some automation still opens pull requests against `main`: the release
-workflow's merge-back pull request, the action-pin pull requests from
-`bump-action-pin.yml`, Dependabot security updates, and `dep_test` promotions.
-Each fails `Merge source (test only)` until its base is changed to `test`.
+The workflows in this repository that open pull requests open them against
+`test`: the release workflow's merge-back pull request, and the manifest and
+action-pin pull requests from `bump-action-pin.yml`. Their commits reach `main`
+with the next promotion; see [Merge-back](release-process.md#merge-back) and
+[Reaching `main` through `test`](release-process.md#reaching-main-through-test).
+A test in `tests/ci/` fails if a workflow opens a pull request against another
+base.
+
+Some automation still opens pull requests against `main`: Dependabot security
+updates, and `dep_test` promotions. Each fails `Merge source (test only)` until
+its base is changed to `test`.
 
 ## The `dep_test` staging branch
 

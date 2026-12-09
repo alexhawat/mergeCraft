@@ -108,6 +108,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ([workflows docs](docs/workflows.md#the-test-integration-branch),
   [Integration branch](.github/CONTRIBUTING.md#integration-branch)).
 
+- Release and action-pin automation now opens its pull requests against `test`. The release
+  merge-back, the action manifest and the self-review pin each land on `test` and reach `main`
+  with the next promotion; the pin stage is cut from `test`, where the manifest commit was
+  merged. `make action-pin-prepare` accepts `RELEASE_BASE_BRANCH=test`
+  ([Merge-back](docs/release-process.md#merge-back),
+  [Reaching `main` through `test`](docs/release-process.md#reaching-main-through-test)).
+
 - Pull requests into the `dep_test` staging branch, and pushes to it, now run the same CI,
   integration, CodeQL and CI-matrix checks as `main`, so pushes to `dep_test` also publish the
   coverage baseline its pull requests compare against. The mergeCraft review workflow still
