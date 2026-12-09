@@ -48,6 +48,11 @@ class MyCiConnection:
     reason: str | None = None
     _rows: tuple[float, list[dict[str, Any]], bool] | None = None
 
+    @property
+    def contract_one(self) -> bool:
+        """Whether my-ci speaks contract 1, whose shapes this laptop must send it."""
+        return self.contract == 1
+
     def rows(self) -> list[dict[str, Any]]:
         """Return my-ci's repository list, reused for :data:`MY_CI_ROWS_TTL_SECONDS`.
 

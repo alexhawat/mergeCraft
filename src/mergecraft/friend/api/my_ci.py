@@ -87,6 +87,29 @@ def _require_listed(connection: MyCiConnection, owner: str, name: str) -> JSONRe
     return None
 
 
+def _contract_pipeline(
+    connection: MyCiConnection, pipeline: Any
+) -> tuple[Any, JSONResponse | None]:
+    """Return the pipeline to send my-ci, in the shape its contract carries.
+
+    A contract 1 my-ci stores chains and nothing else, so a draft that carries a
+    reviewer option it cannot hold is refused here rather than silently losing
+    it. A contract 2 my-ci receives the reviewers as the editor holds them.
+    """
+    if not connection.contract_one:
+        return pipeline, None
+    from mergecraft.friend.hosted.models import ContractOneError, to_v1
+
+    try:
+        return to_v1([] if pipeline is None else pipeline), None
+    except ContractOneError as exc:
+        return None, _error(
+            409,
+            "contract",
+            f"my-ci speaks contract 1 and this pipeline cannot be written there: {exc}",
+        )
+
+
 def _draft(body: Any) -> dict[str, Any] | JSONResponse:
     keys = {"baseText", "settings", "pipeline"}
     if not isinstance(body, dict) or set(body) - keys:
@@ -135,6 +158,10 @@ def effective(request: Request, owner: str, name: str, body: Any = Body(default=
     draft = _draft(body)
     if isinstance(draft, JSONResponse):
         return draft
+    pipeline, refusal = _contract_pipeline(connection, draft.get("pipeline"))
+    if refusal is not None:
+        return refusal
+    draft["pipeline"] = pipeline
     return _call(lambda: connection.client.effective(owner, name, draft))
 
 
@@ -149,13 +176,16 @@ def save(request: Request, owner: str, name: str, body: Any = Body(default=None)
         return refusal
     if not isinstance(body, dict) or "revision" not in body:
         return _error(422, "invalid", "the save must carry a revision")
+    pipeline, refusal = _contract_pipeline(connection, body.get("pipeline"))
+    if refusal is not None:
+        return refusal
     try:
         return connection.client.save_review(
             owner,
             name,
             str(body["revision"]),
             body.get("settings") or {},
-            body.get("pipeline") or [],
+            pipeline,
         )
     except MyCiError as exc:
         if exc.code == "forbidden":

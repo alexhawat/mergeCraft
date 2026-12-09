@@ -488,6 +488,13 @@ at the first refused save: that save keeps the draft, the my-ci group becomes
 read-only for the rest of the process, and the page shows the reason. The editor
 never sends a write to find out a token's scope.
 
+The laptop accepts my-ci's agent contract `1` and contract `2`. Against a my-ci
+that speaks contract `1` it draws and saves contract `1` pipelines only:
+reviewers run in sequence, without a lens, a timeout or a "required" flag, and a
+draft that carries one is refused with the reason rather than written to a my-ci
+that cannot store it. Hosted mode is not widened: it accepts exactly the
+contract number it answers.
+
 If my-ci speaks another contract, cannot be reached, answers `404` because the
 mergeCraft add-on or agent access is off, or refuses the token, the editor works
 as it does without a connection, marks nothing, and the Repositories page shows

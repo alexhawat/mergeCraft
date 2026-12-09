@@ -10,4 +10,10 @@ from __future__ import annotations
 #: the reviewer shape, the catalog and the run plan.
 CONTRACT_VERSION = 2
 
-__all__ = ["CONTRACT_VERSION"]
+#: The my-ci agent-API contracts the **laptop** editor accepts. Hosted mode is
+#: not widened: it still requires exactly :data:`CONTRACT_VERSION`. A laptop
+#: connected to a my-ci that speaks contract 1 sends it contract 1's shapes
+#: only, and refuses a draft contract 1 cannot store rather than losing it.
+MY_CI_CONTRACTS = frozenset({1, 2})
+
+__all__ = ["CONTRACT_VERSION", "MY_CI_CONTRACTS"]

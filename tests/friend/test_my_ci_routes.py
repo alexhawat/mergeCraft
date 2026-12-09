@@ -207,6 +207,102 @@ def test_403_marks_the_connection_read_only_with_the_reason(friend_repo: Path) -
     assert state.my_ci.writable is False
 
 
+def _shape_two(*, lens: str | None = None, required: bool = True) -> list[dict[str, Any]]:
+    """A contract 2 pipeline: sequential by default, a lens when asked."""
+    slot = {"label": "Primary", "model": "openai/gpt-5", "credential": "OPENAI_API_KEY"}
+    return [
+        {
+            "name": "reviewer",
+            "label": "Primary",
+            "after": None,
+            "lens": None,
+            "required": True,
+            "timeoutSeconds": None,
+            "chain": [dict(slot)],
+        },
+        {
+            "name": "reviewer-2",
+            "label": "Second",
+            "after": "reviewer",
+            "lens": lens,
+            "required": required,
+            "timeoutSeconds": None,
+            "chain": [dict(slot, model="anthropic/claude-sonnet", credential="TEAM_B_API_KEY")],
+        },
+    ]
+
+
+def test_a_save_to_a_contract_one_my_ci_sends_chains(friend_repo: Path) -> None:
+    stub = Stub()
+    client = _app(friend_repo, stub)
+    body = {**answer("review")["request"]["body"], "pipeline": _shape_two()}
+    response = client.put("/api/my-ci/repos/o/r/review", json=body, headers=auth())
+    assert response.status_code == 200, response.text
+    sent = [item for item in stub.requests if item["method"] == "PUT"][-1]["body"]
+    assert sent["pipeline"] == [
+        [{"label": "Primary", "model": "openai/gpt-5", "credential": "OPENAI_API_KEY"}],
+        [
+            {
+                "label": "Primary",
+                "model": "anthropic/claude-sonnet",
+                "credential": "TEAM_B_API_KEY",
+            }
+        ],
+    ]
+    assert sent["settings"] == body["settings"]
+    assert sent["revision"] == body["revision"]
+
+
+def test_a_save_to_a_contract_one_my_ci_refuses_what_it_cannot_express(
+    friend_repo: Path,
+) -> None:
+    stub = Stub()
+    client = _app(friend_repo, stub)
+    for pipeline, word in (
+        (_shape_two(lens="security"), "lens"),
+        (_shape_two(required=False), "required"),
+    ):
+        body = {**answer("review")["request"]["body"], "pipeline": pipeline}
+        response = client.put("/api/my-ci/repos/o/r/review", json=body, headers=auth())
+        assert response.status_code == 409, response.text
+        payload = response.json()["error"]
+        assert payload["code"] == "contract"
+        assert "contract 1" in payload["message"]
+        assert word in payload["message"]
+    assert not [item for item in stub.requests if item["method"] == "PUT"]
+
+
+def test_a_save_to_a_contract_two_my_ci_sends_the_reviewers(friend_repo: Path) -> None:
+    stub = Stub()
+    connection_two = connection(stub, contract=2)
+    client = laptop_client(state_with_my_ci(friend_repo, connection_two))
+    pipeline = _shape_two(lens="security")
+    body = {**answer("review")["request"]["body"], "pipeline": pipeline}
+    response = client.put("/api/my-ci/repos/o/r/review", json=body, headers=auth())
+    assert response.status_code == 200, response.text
+    sent = [item for item in stub.requests if item["method"] == "PUT"][-1]["body"]
+    assert sent["pipeline"] == pipeline
+
+
+def test_an_effective_draft_to_a_contract_one_my_ci_carries_chains(friend_repo: Path) -> None:
+    stub = Stub()
+    client = _app(friend_repo, stub)
+    draft = {**answer("effective")["request"]["body"], "pipeline": _shape_two()}
+    response = client.post("/api/my-ci/repos/o/r/effective", json=draft, headers=auth())
+    assert response.status_code == 200, response.text
+    sent = [item for item in stub.requests if item["path"].endswith("/effective")][-1]["body"]
+    assert sent["pipeline"] == [
+        [{"label": "Primary", "model": "openai/gpt-5", "credential": "OPENAI_API_KEY"}],
+        [
+            {
+                "label": "Primary",
+                "model": "anthropic/claude-sonnet",
+                "credential": "TEAM_B_API_KEY",
+            }
+        ],
+    ]
+
+
 def test_no_write_is_sent_to_learn_the_scope(friend_repo: Path) -> None:
     stub = Stub()
     client = _app(friend_repo, stub)

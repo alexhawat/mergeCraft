@@ -301,6 +301,19 @@ function backupForm(name, index, handlers) {
   remove.type = "button";
   remove.addEventListener("click", () => handlers.removeReviewer(index));
   section.appendChild(remove);
+  if (Array.isArray(reviewers[index])) {
+    // A contract 1 my-ci stores chains: reviewers run in sequence, with no lens,
+    // timeout or required flag, so the four options are not offered for it.
+    section.appendChild(
+      element(
+        "p",
+        "muted",
+        "This my-ci speaks contract 1: its reviewers run in sequence, with no lens, " +
+          "timeout or required flag.",
+      ),
+    );
+    return section;
+  }
   section.appendChild(
     reviewerControls(agent, index, reviewer, state, handlers, reviewers),
   );
