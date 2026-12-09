@@ -1,0 +1,136 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import {
+  createFakeHost,
+  flush,
+  prepareHostedPage,
+} from "./fake-host.js";
+
+const ORIGIN = "http://localhost:8787";
+
+function listener(page) {
+  const events = [];
+  page.addEventListener("message", (event) => events.push(event));
+  return events;
+}
+
+test("a request is posted to the parent at the generated origin, never to star", async () => {
+  const page = createFakeHost({ origin: ORIGIN, answers: { load: { revision: "r1" } } });
+  const events = listener(page);
+
+  page.parent.postMessage({ friend: 1, id: 3, type: "load", payload: {} }, ORIGIN);
+  await flush();
+
+  assert.equal(page.posted.length, 1);
+  assert.equal(page.posted[0].targetOrigin, ORIGIN);
+  assert.notEqual(page.posted[0].targetOrigin, "*");
+  assert.equal(page.violations.length, 0);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].source, page.parent);
+  assert.equal(events[0].origin, ORIGIN);
+  assert.deepEqual(events[0].data, {
+    friend: 1,
+    id: 3,
+    ok: true,
+    payload: { revision: "r1" },
+  });
+});
+
+test("a withheld answer never reaches the listener", async () => {
+  const page = createFakeHost({ origin: ORIGIN, answers: { load: {} } });
+  const events = listener(page);
+  page.withhold();
+
+  page.parent.postMessage({ friend: 1, id: 1, type: "load", payload: {} }, ORIGIN);
+  await flush();
+
+  assert.equal(page.posted.length, 1);
+  assert.equal(events.length, 0);
+});
+
+test("a forged reply can come from another window, another origin, with an extra key", () => {
+  const page = createFakeHost({ origin: ORIGIN });
+  const events = listener(page);
+  const otherWindow = { name: "another frame" };
+
+  page.forge({ source: otherWindow });
+  page.forge({ origin: "https://evil.example" });
+  page.forge({ data: { friend: 1, id: 9, ok: true, payload: {}, extra: true } });
+  page.forge({ data: { friend: 1, id: 9, ok: true, payload: {} } });
+  page.forge({ data: { friend: 1, id: 9, ok: true, payload: {} } });
+
+  assert.equal(events.length, 5);
+  assert.equal(events[0].source, otherWindow);
+  assert.equal(events[1].origin, "https://evil.example");
+  assert.equal(events[2].data.extra, true);
+  assert.deepEqual(events[3].data, events[4].data);
+});
+
+test("a refusal names its code and message", async () => {
+  const page = createFakeHost({
+    origin: ORIGIN,
+    answers: { refuse: { ready: { code: "read-only", message: "no" } } },
+  });
+  const events = listener(page);
+
+  page.parent.postMessage({ friend: 1, id: 2, type: "ready", payload: { contract: 1 } }, ORIGIN);
+  await flush();
+
+  assert.equal(events.length, 1);
+  assert.equal(events[0].data.ok, false);
+  assert.deepEqual(events[0].data.error, { code: "read-only", message: "no" });
+});
+
+test("a transcript answers only an exactly equal request body", async () => {
+  const page = createFakeHost({
+    origin: ORIGIN,
+    answers: {
+      transcript: [
+        {
+          name: "check",
+          body: { configText: "agents: {}" },
+          status: 200,
+          answer: { issues: [], document: {} },
+        },
+      ],
+    },
+  });
+  const events = listener(page);
+
+  page.parent.postMessage(
+    { friend: 1, id: 1, type: "compute", payload: { name: "check", body: { configText: "agents: {}" } } },
+    ORIGIN,
+  );
+  await flush();
+  assert.deepEqual(events[0].data, {
+    friend: 1,
+    id: 1,
+    ok: true,
+    payload: { issues: [], document: {} },
+  });
+
+  page.parent.postMessage(
+    { friend: 1, id: 2, type: "compute", payload: { name: "check", body: { configText: "agents: {a: 1}" } } },
+    ORIGIN,
+  );
+  await flush();
+  assert.equal(events[1].data.ok, false);
+  assert.equal(events[1].data.error.code, "no-recorded-answer");
+  assert.equal(page.violations.length, 1);
+  assert.equal(page.violations[0].kind, "unrecorded-request");
+});
+
+test("the hosted copy holds the page modules and a generated origin module", () => {
+  const copy = prepareHostedPage({ origin: ORIGIN });
+  try {
+    assert.ok(existsSync(join(copy.directory, "app.js")));
+    assert.ok(existsSync(join(copy.directory, "pages")));
+    const generated = readFileSync(join(copy.directory, "host-origin.js"), "utf8");
+    assert.ok(generated.includes('export const HOST_ORIGIN = "http://localhost:8787";'));
+  } finally {
+    copy.cleanup();
+  }
+});

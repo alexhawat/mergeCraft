@@ -1,0 +1,583 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { installDom, allElements, textOf } from "./dom-stub.js";
+import { createFakeHost, flush, prepareHostedPage } from "./fake-host.js";
+
+const ORIGIN = "http://localhost:8787";
+const COMMIT = "abcdef1234567890abcdef1234567890abcdef12";
+const OTHER_COMMIT = "1234567890abcdef1234567890abcdef12345678";
+const BASE_TEXT = [
+  "agents:",
+  "  verifier: {role: verifier}",
+  "  security: {role: reviewer}",
+  "  tests: {role: reviewer}",
+  "providers:",
+  "  - {label: acme, envIndex: 3}",
+  "runBounds: {tokenBudget: 2000000, tokenBudgetTolerance: 0.1}",
+  "review:",
+  "  skipWhenOnly:",
+  "    - docs/**",
+  "",
+].join("\n");
+const MY_CI_EFFECT = "takes effect at the next run or retry; queued runs keep their settings";
+const BASE_EFFECT = "takes effect after the pull request merges, because my-ci reads the base branch";
+const READ_ONLY = "my-ci does not run this repository; nothing can be saved from here";
+const LEAK_MARKER = "sk-test-DO-NOT-LEAK-7f3a";
+
+const SLOT = { label: "Primary", model: "openai/gpt-5", credential: "OPENAI_API_KEY" };
+const MISSING_SLOT = { label: "Primary", model: "openai/gpt-5", credential: "TEAM_B_API_KEY" };
+
+const SETTINGS = {
+  review: true,
+  failureThreshold: "major",
+  ciRequiresReview: true,
+  timeoutSeconds: 600,
+  tokenCeiling: null,
+  publishWorkflowReview: false,
+  runBotPrs: false,
+};
+
+const EFFECTIVE = {
+  config: {
+    agents: {
+      reviewer: { role: "reviewer", modelChain: ["openai/gpt-5"] },
+      verifier: { role: "verifier", modelChain: ["anthropic/claude-sonnet"] },
+      security: { role: "reviewer", modelChain: ["openai/gpt-5"] },
+      tests: { role: "reviewer", lens: "tests", modelChain: ["anthropic/claude-sonnet"] },
+    },
+  },
+  origins: {
+    agents: { reviewer: "my-ci", verifier: "base", security: "base", tests: "base" },
+    keys: { push: "fixed" },
+  },
+  fixed: [{ key: "push", value: "disabled", reason: "my-ci reviews never push" }],
+  blockers: [],
+  secretNames: ["OPENAI_API_KEY"],
+  base: { branch: "main", commit: COMMIT, present: true },
+};
+
+function boxes(ids) {
+  const nodes = {};
+  ids.forEach((id, index) => {
+    nodes[id] = { x: 32 + index * 250, y: 88, w: 232, h: 96 };
+  });
+  return { width: 32 + ids.length * 250, height: 400, nodes, paths: [] };
+}
+
+const VIEW = {
+  stages: [
+    { id: "my-ci", title: "my-ci", summary: "Major or Critical · CI waits · 600 s", editable: true, keys: [], doc: "docs/friend.md" },
+    { id: "trust", title: "Trust tier", summary: "dispatch: off", editable: true, keys: ["trust"], doc: "docs/trust-policy.md" },
+  ],
+  agents: [
+    {
+      name: "reviewer", role: "reviewer", lens: null, after: null, level: 0, required: false, explicit: true,
+      origin: "my-ci", locked: false,
+      modelChain: [{ slot: "p0", slug: "openai/gpt-5", provider: "openai", credential: "stored", credentialName: "OPENAI_API_KEY" }],
+    },
+    {
+      name: "verifier", role: "verifier", lens: null, after: null, level: 1, required: false, explicit: true,
+      origin: "base", locked: false,
+      modelChain: [{ slot: "p0", slug: "anthropic/claude-sonnet", provider: "anthropic", credential: "not-applicable" }],
+    },
+    {
+      name: "security", role: "reviewer", lens: null, after: null, level: 1, required: false, explicit: true,
+      origin: "base", locked: false,
+      modelChain: [{ slot: "p0", slug: "openai/gpt-5", provider: "openai", credential: "not-applicable" }],
+    },
+    {
+      name: "tests", role: "reviewer", lens: "tests", after: null, level: 2, required: false, explicit: true,
+      origin: "base", locked: false,
+      modelChain: [{ slot: "p0", slug: "anthropic/claude-sonnet", provider: "anthropic", credential: "not-applicable" }],
+    },
+  ],
+  issues: [
+    {
+      severity: "error",
+      code: "provider-not-registered",
+      path: "agents.reviewer.modelChain.0",
+      message: `host text ${LEAK_MARKER}`,
+      source: "my-ci",
+    },
+  ],
+  layout: boxes(["my-ci", "trust", "reviewer", "verifier", "security", "tests"]),
+};
+
+function answersFor({ pipeline = [[SLOT]], readOnly = false, state, load } = {}) {
+  const status = state || {};
+  const loadAnswer =
+    load ||
+    ((_payload, call) => ({
+      settings: SETTINGS,
+      pipeline,
+      revision: "rev-1",
+      baseText: BASE_TEXT,
+      base: { branch: "main", commit: COMMIT, present: true, error: null },
+      secretNames: ["OPENAI_API_KEY"],
+      call,
+    }));
+  return {
+    ready: { contract: 1, theme: "light", repo: "o/r", readOnly },
+    load: loadAnswer,
+    effective: EFFECTIVE,
+    compute(name, body) {
+      if (name === "check") {
+        return { issues: status.checkIssues || [], document: {} };
+      }
+      if (name === "view") {
+        return VIEW;
+      }
+      if (name === "edit") {
+        return {
+          configText: status.editText === undefined ? body.configText : status.editText,
+          diff: status.diff || "--- a/.mergecraft/config.yaml\n+++ b/.mergecraft/config.yaml\n@@ -1 +1 @@\n-old\n+DIFF-SENTINEL\n",
+          issues: status.editIssues || [],
+          commentWarnings: [],
+        };
+      }
+      if (name === "route") {
+        return { base: [], myCi: [], refused: status.routeRefused || [] };
+      }
+      if (name === "stage-schema") {
+        return { stage: body.id, keys: [], schema: { type: "object", properties: {} } };
+      }
+      if (name === "stage-parse") {
+        return { value: JSON.parse(body.text) };
+      }
+      return {};
+    },
+    ...(status.refuse ? { refuse: status.refuse } : {}),
+  };
+}
+
+async function start(options = {}) {
+  const answers = answersFor(options);
+  const dom = installDom();
+  const page = createFakeHost({ origin: ORIGIN, answers, hash: "#/pipeline" });
+  globalThis.window = page;
+  const copy = prepareHostedPage({ origin: ORIGIN });
+  try {
+    await copy.import("hosted.js");
+    await flush();
+  } catch (error) {
+    copy.cleanup();
+    delete globalThis.window;
+    throw error;
+  }
+  return {
+    page,
+    dom,
+    copy,
+    state: answers,
+    done() {
+      copy.cleanup();
+      delete globalThis.window;
+    },
+  };
+}
+
+function all(root, tag) {
+  return allElements(root).filter((element) => element.tagName === tag);
+}
+
+function control(root, labelText) {
+  const label = allElements(root).find(
+    (element) => element.tagName === "LABEL" && textOf(element).includes(labelText),
+  );
+  if (label) {
+    const nested = label.querySelector("input, select, textarea");
+    if (nested) {
+      return nested;
+    }
+    const sibling = label.parentElement
+      ? label.parentElement.querySelector("input, select, textarea")
+      : null;
+    if (sibling) {
+      return sibling;
+    }
+  }
+  const field = allElements(root).find(
+    (element) => element.hasAttribute("data-field") && textOf(element).includes(labelText),
+  );
+  return field ? field.querySelector("input, select, textarea") : null;
+}
+
+function buttonByText(root, text) {
+  return allElements(root).find(
+    (element) => (element.tagName === "BUTTON" || element.tagName === "A") && textOf(element) === text,
+  );
+}
+
+function saveButton(root, needle) {
+  return allElements(root).find(
+    (element) =>
+      (element.tagName === "BUTTON" || element.tagName === "A") &&
+      textOf(element).toLowerCase().includes(needle.toLowerCase()),
+  );
+}
+
+async function makeEdits(running) {
+  running.dom.app.querySelector('[data-node="reviewer"]').fire("click");
+  await flush();
+  const model = allElements(running.dom.app).find(
+    (element) => element.tagName === "INPUT" && element.value === "openai/gpt-5",
+  );
+  model.value = "anthropic/claude-sonnet";
+  model.fire("change");
+  await flush();
+
+  running.dom.app.querySelector('[data-node="verifier"]').fire("click");
+  await flush();
+  const required = control(running.dom.app, "Required");
+  required.checked = true;
+  required.fire("change");
+  await flush();
+}
+
+async function goToSave(running) {
+  running.page.location.hash = "#/save";
+  await flush();
+}
+
+function computeMessages(page, name) {
+  return page
+    .messages()
+    .filter((message) => message.type === "compute" && message.payload.name === name);
+}
+
+test("only the groups with changes are drawn and both effect sentences are present", async () => {
+  const running = await start();
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    const text = textOf(running.dom.app);
+    assert.ok(text.includes(MY_CI_EFFECT), text);
+    assert.ok(text.includes(BASE_EFFECT), text);
+    assert.ok(saveButton(running.dom.app, "my-ci"));
+    assert.ok(saveButton(running.dom.app, "pull request"));
+  } finally {
+    running.done();
+  }
+});
+
+test("a my-ci-only draft draws no base pull-request group", async () => {
+  const running = await start();
+  try {
+    running.dom.app.querySelector('[data-node="reviewer"]').fire("click");
+    await flush();
+    const model = allElements(running.dom.app).find(
+      (element) => element.tagName === "INPUT" && element.value === "openai/gpt-5",
+    );
+    model.value = "anthropic/claude-sonnet";
+    model.fire("change");
+    await flush();
+    await goToSave(running);
+    assert.ok(saveButton(running.dom.app, "my-ci"));
+    assert.equal(saveButton(running.dom.app, "pull request"), undefined);
+  } finally {
+    running.done();
+  }
+});
+
+test("route receives the whole log and the last origins", async () => {
+  const running = await start();
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    const routes = computeMessages(running.page, "route");
+    assert.equal(routes.length, 1);
+    const operations = routes[0].payload.body.operations;
+    assert.ok(operations.some((operation) => operation.kind === "slot.set"));
+    assert.ok(operations.some((operation) => operation.kind === "agent.set"));
+    assert.deepEqual(routes[0].payload.body.origins, EFFECTIVE.origins);
+  } finally {
+    running.done();
+  }
+});
+
+test("save-my-ci carries revision, settings, pipeline and summary", async () => {
+  const running = await start();
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    running.page.withhold();
+    saveButton(running.dom.app, "my-ci").fire("click");
+    await flush();
+    const sent = running.page.sent("save-my-ci").at(-1);
+    assert.deepEqual(Object.keys(sent.payload).sort(), ["pipeline", "revision", "settings", "summary"]);
+    assert.equal(sent.payload.revision, "rev-1");
+    assert.deepEqual(sent.payload.settings, SETTINGS);
+    assert.equal(sent.payload.pipeline[0][0].model, "anthropic/claude-sonnet");
+    assert.ok(Array.isArray(sent.payload.summary));
+    assert.ok(sent.payload.summary.join(" ").toLowerCase().includes("reviewer"));
+    assert.ok(sent.payload.summary.every((line) => line.length <= 200));
+    assert.ok(sent.payload.summary.length <= 50);
+  } finally {
+    running.done();
+  }
+});
+
+test("save-base carries exactly baseCommit, configText and summary, and the diff stays in the page", async () => {
+  const running = await start();
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    assert.ok(textOf(running.dom.app).includes("DIFF-SENTINEL"));
+    running.page.withhold();
+    saveButton(running.dom.app, "pull request").fire("click");
+    await flush();
+    const sent = running.page.sent("save-base").at(-1);
+    assert.deepEqual(Object.keys(sent.payload).sort(), ["baseCommit", "configText", "summary"]);
+    assert.equal(sent.payload.baseCommit, COMMIT);
+    assert.equal(sent.payload.configText, BASE_TEXT);
+    assert.ok(Array.isArray(sent.payload.summary));
+    assert.ok(!JSON.stringify(running.page.messages()).includes("DIFF-SENTINEL"));
+  } finally {
+    running.done();
+  }
+});
+
+test("a refused route entry blocks both saves and is shown", async () => {
+  const running = await start({
+    state: { routeRefused: [{ operation: { kind: "agent.set" }, reason: "agent.set edits an item fixed by my-ci" }] },
+  });
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    assert.ok(textOf(running.dom.app).includes("agent.set edits an item fixed by my-ci"));
+    const myCi = saveButton(running.dom.app, "my-ci");
+    const base = saveButton(running.dom.app, "pull request");
+    assert.equal(myCi.disabled, true);
+    assert.equal(base.disabled, true);
+  } finally {
+    running.done();
+  }
+});
+
+test("a base error issue disables save-base with its message", async () => {
+  const running = await start({
+    state: {
+      editIssues: [
+        { severity: "error", code: "settings", path: "agents.verifier", message: "the base config has an error", fix: null },
+      ],
+    },
+  });
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    const base = saveButton(running.dom.app, "pull request");
+    assert.equal(base.disabled, true);
+    assert.ok(textOf(running.dom.app).includes("the base config has an error"));
+  } finally {
+    running.done();
+  }
+});
+
+test("a text that cannot be reproduced blocks the base group", async () => {
+  const running = await start({ state: { editText: "something else entirely\n" } });
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    const base = saveButton(running.dom.app, "pull request");
+    assert.equal(base.disabled, true);
+    assert.ok(textOf(running.dom.app).includes("the base changes could not be reproduced"));
+  } finally {
+    running.done();
+  }
+});
+
+test("each missing key has one Set key button and set-key carries only the name", async () => {
+  const running = await start({ pipeline: [[MISSING_SLOT]] });
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    const text = textOf(running.dom.app);
+    assert.ok(text.includes("TEAM_B_API_KEY"), text);
+    const setKey = allElements(running.dom.app).filter(
+      (element) => element.tagName === "BUTTON" && textOf(element) === "Set key",
+    );
+    assert.ok(setKey.length >= 1);
+    setKey[0].fire("click");
+    await flush();
+    const sent = running.page.sent("set-key");
+    assert.equal(sent.length, 1);
+    assert.deepEqual(sent[0].payload, { name: "TEAM_B_API_KEY" });
+  } finally {
+    running.done();
+  }
+});
+
+test("no message of any type carries the key-shaped marker", async () => {
+  const running = await start();
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    assert.ok(!JSON.stringify(running.page.messages()).includes(LEAK_MARKER));
+  } finally {
+    running.done();
+  }
+});
+
+test("cancelled changes nothing", async () => {
+  const running = await start({
+    state: { refuse: { "save-my-ci": { code: "cancelled", message: "cancelled" } } },
+  });
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    const loadsBefore = running.page.sent("load").length;
+    saveButton(running.dom.app, "my-ci").fire("click");
+    await flush();
+    assert.equal(running.page.sent("load").length, loadsBefore);
+    assert.ok(saveButton(running.dom.app, "my-ci"));
+  } finally {
+    running.done();
+  }
+});
+
+test("stale keeps the draft, names what moved and offers Reload", async () => {
+  const running = await start({
+    state: { refuse: { "save-my-ci": { code: "stale", message: "stale" } } },
+    load: (_payload, call) => ({
+      settings: SETTINGS,
+      pipeline: [[SLOT]],
+      revision: call <= 1 ? "rev-1" : "rev-2",
+      baseText: BASE_TEXT,
+      base: { branch: "main", commit: COMMIT, present: true, error: null },
+      secretNames: ["OPENAI_API_KEY"],
+    }),
+  });
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    saveButton(running.dom.app, "my-ci").fire("click");
+    await flush();
+    const text = textOf(running.dom.app);
+    assert.ok(text.includes("my-ci's stored settings changed"), text);
+    assert.ok(buttonByText(running.dom.app, "Reload"));
+  } finally {
+    running.done();
+  }
+});
+
+test("busy keeps the draft and shows the host's message as text", async () => {
+  const running = await start({
+    state: { refuse: { "save-my-ci": { code: "busy", message: "another write awaits confirmation" } } },
+  });
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    saveButton(running.dom.app, "my-ci").fire("click");
+    await flush();
+    assert.ok(textOf(running.dom.app).includes("another write awaits confirmation"));
+    assert.ok(saveButton(running.dom.app, "my-ci"));
+  } finally {
+    running.done();
+  }
+});
+
+test("a save answered long after the click is still accepted", async () => {
+  const running = await start();
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    const loadsBefore = running.page.sent("load").length;
+    running.page.withhold();
+    saveButton(running.dom.app, "my-ci").fire("click");
+    await flush();
+    const save = running.page.sent("save-my-ci").at(-1);
+    assert.ok(save, "the save was sent");
+    assert.equal(running.page.sent("load").length, loadsBefore);
+    running.page.resume();
+    running.page.deliver({
+      data: { friend: 1, id: save.id, ok: true, payload: { revision: "rev-2" } },
+    });
+    await flush();
+    assert.equal(running.page.sent("load").length, loadsBefore + 1);
+  } finally {
+    running.done();
+  }
+});
+
+test("after save-my-ci the page reloads and keeps the base edits", async () => {
+  const running = await start();
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    const loadsBefore = running.page.sent("load").length;
+    saveButton(running.dom.app, "my-ci").fire("click");
+    await flush();
+    assert.equal(running.page.sent("load").length, loadsBefore + 1);
+    assert.ok(saveButton(running.dom.app, "pull request"));
+  } finally {
+    running.done();
+  }
+});
+
+test("a moved default branch is warned about", async () => {
+  const running = await start({
+    load: (_payload, call) => ({
+      settings: SETTINGS,
+      pipeline: [[SLOT]],
+      revision: "rev-1",
+      baseText: BASE_TEXT,
+      base: {
+        branch: "main",
+        commit: call <= 1 ? COMMIT : OTHER_COMMIT,
+        present: true,
+        error: null,
+      },
+      secretNames: ["OPENAI_API_KEY"],
+    }),
+  });
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    saveButton(running.dom.app, "my-ci").fire("click");
+    await flush();
+    assert.ok(
+      textOf(running.dom.app).includes("The default branch has moved since this page read it"),
+      textOf(running.dom.app),
+    );
+  } finally {
+    running.done();
+  }
+});
+
+test("a reload event with a dirty draft shows a banner and does not reload", async () => {
+  const running = await start();
+  try {
+    running.dom.app.querySelector('[data-node="reviewer"]').fire("click");
+    await flush();
+    const model = allElements(running.dom.app).find(
+      (element) => element.tagName === "INPUT" && element.value === "openai/gpt-5",
+    );
+    model.value = "anthropic/claude-sonnet";
+    model.fire("change");
+    await flush();
+    const loadsBefore = running.page.sent("load").length;
+    running.page.forge({ data: { friend: 1, type: "reload", payload: {} } });
+    await flush();
+    assert.equal(running.page.sent("load").length, loadsBefore);
+    assert.ok(buttonByText(running.dom.app, "Reload"));
+  } finally {
+    running.done();
+  }
+});
+
+test("with readOnly the save page lists the groups and has no button", async () => {
+  const running = await start({ readOnly: true });
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    const text = textOf(running.dom.app);
+    assert.ok(text.includes(READ_ONLY) || text.includes(MY_CI_EFFECT), text);
+    assert.equal(saveButton(running.dom.app, "my-ci"), undefined);
+    assert.equal(saveButton(running.dom.app, "pull request"), undefined);
+    assert.equal(running.page.sent("save-my-ci").length, 0);
+    assert.equal(running.page.sent("save-base").length, 0);
+  } finally {
+    running.done();
+  }
+});

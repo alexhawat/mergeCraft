@@ -6,6 +6,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 REPO = Path(__file__).resolve().parents[2]
 JS_TESTS = REPO / "tests" / "friend" / "js"
 
@@ -72,3 +74,61 @@ def test_library_module_under_node() -> None:
 
 def test_save_library_page_under_node() -> None:
     _run("save-library.test.js")
+
+
+def test_laptop_requests_under_node() -> None:
+    _run("app-requests.test.js")
+
+
+def test_fake_host_under_node() -> None:
+    _run("fake-host.test.js")
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_transport_module_under_node() -> None:
+    _run("transport.test.js")
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_router_module_under_node() -> None:
+    _run("router.test.js")
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_bridge_module_under_node() -> None:
+    _run("bridge.test.js")
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_hosted_start_under_node() -> None:
+    _run("hosted-start.test.js")
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_hosted_model_under_node() -> None:
+    _run("hosted-model.test.js")
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_graph_origins_under_node() -> None:
+    _run("graph-origins.test.js")
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_forms_locked_under_node() -> None:
+    _run("forms-locked.test.js")
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_my_ci_panel_under_node() -> None:
+    _run("my-ci-panel.test.js")
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_hosted_pipeline_under_node() -> None:
+    _run("hosted-pipeline.test.js")
+
+
+@pytest.mark.xfail(reason="green after W4", strict=True)
+def test_hosted_save_under_node() -> None:
+    _run("hosted-save.test.js")

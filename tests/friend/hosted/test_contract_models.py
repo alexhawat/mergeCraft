@@ -241,16 +241,10 @@ def test_every_my_ci_document_validates_against_the_models() -> None:
         MyCiSettings,
     )
 
-    settings = json.loads((CONTRACT_DIR / "my-ci" / "settings.json").read_text())
-    MyCiSettings.model_validate(settings["settings"])
-
-    pipeline = json.loads((CONTRACT_DIR / "my-ci" / "pipeline.json").read_text())
-    MyCiPipeline.model_validate(pipeline["pipeline"])
+    repo = json.loads((CONTRACT_DIR / "my-ci" / "repo.json").read_text())
+    MyCiSettings.model_validate(repo["settings"])
+    MyCiPipeline.model_validate(repo["pipeline"])
+    assert isinstance(repo["baseText"], str)
 
     effective = json.loads((CONTRACT_DIR / "my-ci" / "effective.json").read_text())
-    Effective.model_validate(effective["effective"])
-
-    loaded = json.loads((CONTRACT_DIR / "my-ci" / "load.json").read_text())["load"]
-    MyCiSettings.model_validate(loaded["settings"])
-    MyCiPipeline.model_validate(loaded["pipeline"])
-    assert isinstance(loaded["baseText"], str)
+    Effective.model_validate(effective)
