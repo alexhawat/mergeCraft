@@ -1,0 +1,12 @@
+{
+  "findings": [
+    {
+      "path": "pkg/slice_util.py",
+      "start_line": 2,
+      "end_line": 2,
+      "severity": "Major",
+      "category": "Functional Correctness",
+      "message": "off-by-one slice before fix"
+    }
+  ]
+}

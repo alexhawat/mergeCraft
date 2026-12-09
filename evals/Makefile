@@ -5,10 +5,12 @@ export UV_PROJECT_ENVIRONMENT
 
 .PHONY: check test detection-run detection-summarize detection-context-sha256
 
+LABELED_EVAL := evals/labeled_pr_accuracy/harness.py evals/labeled_pr_accuracy/schema.py evals/labeled_pr_accuracy/scoring.py evals/labeled_pr_accuracy/evaluators.py
+
 check:
-	cd .. && $(UV) run --no-sync ruff check evals/repeated_detection.py evals/tests
-	cd .. && $(UV) run --no-sync ruff format --check evals/repeated_detection.py evals/tests
-	cd .. && $(UV) run --no-sync mypy evals/repeated_detection.py
+	cd .. && $(UV) run --no-sync ruff check evals/repeated_detection.py $(LABELED_EVAL) evals/tests
+	cd .. && $(UV) run --no-sync ruff format --check evals/repeated_detection.py $(LABELED_EVAL) evals/tests
+	cd .. && $(UV) run --no-sync mypy evals/repeated_detection.py evals/labeled_pr_accuracy
 	$(MAKE) test
 
 test:
