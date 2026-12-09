@@ -21,8 +21,6 @@ from tests.friend.support_my_ci import (
     state_with_my_ci,
 )
 
-pytestmark = pytest.mark.xfail(reason="green after W3", strict=True)
-
 MARK = "DO-NOT-LEAK"
 
 

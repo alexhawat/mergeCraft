@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-import pytest
 
 from tests.friend.support_my_ci import (
     ORIGIN,
@@ -19,8 +18,6 @@ from tests.friend.support_my_ci import (
     laptop_client,
     state_with_my_ci,
 )
-
-pytestmark = pytest.mark.xfail(reason="green after W3", strict=True)
 
 VIEW_REQUEST = Path(__file__).resolve().parent / "hosted" / "contract" / "compute"
 RECORDED_VIEW = VIEW_REQUEST / "view-two-my-ci-reviewers.request.json"
