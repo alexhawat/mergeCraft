@@ -46,7 +46,9 @@ _MY_CI_RULE = (
     "--my-ci must be https://, or http:// on loopback (127.0.0.1, ::1 or localhost); "
     "it carries no user, password, query, fragment or path"
 )
-_MY_CI_TOKEN_RULE = "MERGECRAFT_MY_CI_TOKEN is required with --my-ci"
+_MY_CI_TOKEN_RULE = (
+    f"{MyCiEnv.model_fields['my_ci_token'].validation_alias} is required with --my-ci"
+)
 _MY_CI_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
 
