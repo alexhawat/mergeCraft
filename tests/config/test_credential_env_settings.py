@@ -197,3 +197,74 @@ def test_load_roster_refuses_a_bad_credential_env_with_the_agent_prefix() -> Non
     with pytest.raises(AgentRosterError) as raised:
         load_roster(raw)
     assert str(raised.value).startswith("agents.reviewer:")
+
+
+def test_non_reviewer_role_is_refused(tmp_path: Path) -> None:
+    """A verifier entry that binds a credential is refused as a non-reviewer."""
+    write_config(
+        tmp_path,
+        yaml.safe_dump(
+            {
+                "models": [A, B],
+                "agents": {
+                    "verifier": {
+                        "role": "verifier",
+                        "modelChain": [A],
+                        "credentialEnv": ["REVIEW_KEY_0"],
+                    }
+                },
+            }
+        ),
+    )
+    with pytest.raises(ValidationError) as raised:
+        _load(tmp_path)
+    message = str(raised.value)
+    assert "credentialEnv" in message
+    assert "reviewer" in message
+    assert "Extra inputs are not permitted" not in message
+
+
+def test_load_roster_refuses_a_non_reviewer_entry() -> None:
+    """The roster listing path refuses a non-reviewer entry by its agent name."""
+    from mergecraft.config.agent_roster import AgentRosterError, load_roster
+
+    raw = {
+        "models": [A, B],
+        "agents": {
+            "verifier": {
+                "role": "verifier",
+                "modelChain": [A],
+                "credentialEnv": ["REVIEW_KEY_0"],
+            }
+        },
+    }
+    with pytest.raises(AgentRosterError) as raised:
+        load_roster(raw)
+    message = str(raised.value)
+    assert message.startswith("agents.verifier:")
+    assert "reviewer" in message
+
+
+def test_a_lens_reviewer_may_bind_a_credential(tmp_path: Path) -> None:
+    """A lens entry keeps the reviewer role, so the role check accepts it."""
+    from mergecraft.agents.lenses import load_lens_catalog
+
+    assert "security" in load_lens_catalog().all_lens_ids
+    write_config(
+        tmp_path,
+        yaml.safe_dump(
+            {
+                "models": [A, B],
+                "agents": {
+                    "lens-security": {
+                        "role": "reviewer",
+                        "lens": "security",
+                        "modelChain": [A],
+                        "credentialEnv": ["REVIEW_KEY_0"],
+                    }
+                },
+            }
+        ),
+    )
+    settings = _load(tmp_path)
+    assert settings.agents["lens-security"].credential_env == ["REVIEW_KEY_0"]
