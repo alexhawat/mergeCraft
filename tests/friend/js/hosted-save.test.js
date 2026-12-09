@@ -561,6 +561,45 @@ test("after save-my-ci the page reloads and keeps the base edits", async () => {
   }
 });
 
+test("after a base pull request the save page no longer offers the base group", async () => {
+  const running = await start();
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    assert.ok(saveButton(running.dom.app, "pull request"), "the base group is offered before the save");
+    saveButton(running.dom.app, "pull request").fire("click");
+    await flush();
+    const text = textOf(running.dom.app);
+    assert.equal(saveButton(running.dom.app, "pull request"), undefined, text);
+    assert.ok(!text.includes("Pull request to the host"), text);
+    assert.ok(!text.includes(BASE_EFFECT), text);
+    assert.ok(saveButton(running.dom.app, "my-ci"), text);
+  } finally {
+    running.done();
+  }
+});
+
+test("a later my-ci save does not bring the base edits back", async () => {
+  const running = await start();
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    assert.ok(saveButton(running.dom.app, "pull request"), "the base group is offered before the save");
+    saveButton(running.dom.app, "pull request").fire("click");
+    await flush();
+    saveButton(running.dom.app, "my-ci").fire("click");
+    await flush();
+    const text = textOf(running.dom.app);
+    assert.equal(saveButton(running.dom.app, "pull request"), undefined, text);
+    assert.ok(!text.includes("Pull request to the host"), text);
+    assert.ok(!text.includes(BASE_EFFECT), text);
+    assert.ok(!text.includes("DIFF-SENTINEL"), text);
+    assert.equal(saveButton(running.dom.app, "my-ci"), undefined, text);
+  } finally {
+    running.done();
+  }
+});
+
 test("a moved default branch is warned about", async () => {
   const running = await start({
     load: (_payload, call) => ({

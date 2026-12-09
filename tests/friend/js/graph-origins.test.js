@@ -112,6 +112,41 @@ test("a slot blocked as provider-not-api-key says so", async () => {
   assert.ok(models.reviewer.lines.includes("not usable with an API key"));
 });
 
+test("a missing entry with no credential name still says key missing", async () => {
+  const { nodeModels } = await import(GRAPH);
+  const keyless = {
+    stages: [],
+    agents: [
+      {
+        name: "reviewer",
+        role: "reviewer",
+        lens: null,
+        after: null,
+        level: 0,
+        required: false,
+        explicit: true,
+        origin: "my-ci",
+        modelChain: [
+          { slot: "p0", slug: "openai/gpt-5", provider: "openai", credential: "missing" },
+        ],
+      },
+    ],
+    issues: [],
+    layout: {
+      width: 400,
+      height: 300,
+      nodes: { reviewer: { x: 32, y: 88, w: 232, h: 96 } },
+      paths: [],
+    },
+  };
+  const models = byId(nodeModels(keyless));
+  assert.ok(models.reviewer.lines.includes("key missing"), models.reviewer.lines.join(" | "));
+  assert.ok(
+    models.reviewer.lines.every((line) => !/^key missing:\s*$/.test(line)),
+    models.reviewer.lines.join(" | "),
+  );
+});
+
 test("the accessible label carries the same origin and key words", async () => {
   const { nodeModels } = await import(GRAPH);
   const models = byId(nodeModels(view()));

@@ -120,6 +120,23 @@ test("checkReply refuses a load that breaks the settings, pipeline, keys or revi
   }
 });
 
+test("checkReply refuses a whitespace-only or non-contract credential name in a load", async () => {
+  const { checkReply } = await import(MODEL);
+  const blankCredential = {
+    ...LOAD,
+    pipeline: [[{ ...LOAD.pipeline[0][0], credential: "   " }]],
+  };
+  const hyphenatedCredential = {
+    ...LOAD,
+    pipeline: [[{ ...LOAD.pipeline[0][0], credential: "TEAM-B_API_KEY" }]],
+  };
+  for (const bad of [blankCredential, hyphenatedCredential]) {
+    const error = badReply(() => checkReply("load", bad));
+    assert.equal(error.code, "bad-reply");
+  }
+  assert.deepEqual(checkReply("load", LOAD), LOAD);
+});
+
 test("load.base is accepted with and without an error", async () => {
   const { checkReply } = await import(MODEL);
   const withError = { ...LOAD, base: { ...BASE_REVISION, error: "no config" } };
