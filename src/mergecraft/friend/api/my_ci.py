@@ -98,10 +98,20 @@ def _contract_pipeline(
     """
     if not connection.contract_one:
         return pipeline, None
+    from pydantic import ValidationError
+
     from mergecraft.friend.hosted.models import ContractOneError, to_v1
 
     try:
         return to_v1([] if pipeline is None else pipeline), None
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        location = ".".join(str(part) for part in first.get("loc", ()))
+        return None, _error(
+            422,
+            "invalid",
+            f"pipeline: {location}: {first.get('msg', 'invalid')}",
+        )
     except ContractOneError as exc:
         return None, _error(
             409,
@@ -176,7 +186,7 @@ def save(request: Request, owner: str, name: str, body: Any = Body(default=None)
         return refusal
     if not isinstance(body, dict) or "revision" not in body:
         return _error(422, "invalid", "the save must carry a revision")
-    pipeline, refusal = _contract_pipeline(connection, body.get("pipeline"))
+    pipeline, refusal = _contract_pipeline(connection, body.get("pipeline") or [])
     if refusal is not None:
         return refusal
     try:

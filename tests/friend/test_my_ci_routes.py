@@ -304,6 +304,32 @@ def test_an_effective_draft_to_a_contract_one_my_ci_carries_chains(friend_repo: 
     ]
 
 
+def test_a_save_without_a_pipeline_sends_an_empty_one(friend_repo: Path) -> None:
+    for contract in (1, 2):
+        stub = Stub()
+        connection_n = connection(stub, contract=contract)
+        client = laptop_client(state_with_my_ci(friend_repo, connection_n))
+        response = client.put("/api/my-ci/repos/o/r/review", json={"revision": "x"}, headers=auth())
+        assert response.status_code == 200, (contract, response.text)
+        sent = [item for item in stub.requests if item["method"] == "PUT"][-1]["body"]
+        assert sent["pipeline"] == [], contract
+
+
+def test_a_malformed_pipeline_to_a_contract_one_my_ci_is_422(friend_repo: Path) -> None:
+    stub = Stub()
+    client = _app(friend_repo, stub)
+    body = {
+        **answer("review")["request"]["body"],
+        "pipeline": [
+            [{"label": "Primary", "model": "not a model", "credential": "OPENAI_API_KEY"}]
+        ],
+    }
+    response = client.put("/api/my-ci/repos/o/r/review", json=body, headers=auth())
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "invalid"
+    assert not [item for item in stub.requests if item["method"] == "PUT"]
+
+
 def test_no_write_is_sent_to_learn_the_scope(friend_repo: Path) -> None:
     stub = Stub()
     client = _app(friend_repo, stub)
