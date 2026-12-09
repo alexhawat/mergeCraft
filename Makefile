@@ -28,7 +28,7 @@ SHELL := /bin/bash
 	bench-detect evals-check diagrams diagrams-check \
 	test-integration test-integration-live test-otlp-collector test-durations test-durations-check coverage-measure coverage-combine-gate coverage-gate npm-audit workflow-lint \
 	lint-ruff-advisory hook-pins-check pins-check action-pin-check action-pin-staleness-check action-image-digest-check action-image-structure-check action-candidate-check action-images-resolve action-images-verify action-images-publish-canonical action-manifest-prepare action-pin-prepare \
-	tracked-markdown-check dead-code-check import-layer-check
+	tracked-markdown-check dead-code-check import-layer-check hosted-contract
 
 PIPELINE_D2 := docs/diagrams/pipeline.d2
 PIPELINE_LIGHT := docs/assets/diagrams/pipeline-light.svg
@@ -318,6 +318,9 @@ cli-examples: ## Regenerate examples/cli expected-output fixtures
 
 cli-examples-check: ## Fail when examples/cli fixtures drift from run.sh output
 	$(UV) run python scripts/check_cli_examples.py --check
+
+hosted-contract: ## Regenerate the recorded hosted compute answers
+	$(UV) run python -m tests.friend.hosted.contract_cases --write
 
 docs: ## Regenerate generated doc pages (CLI, action ref, docs index, llms-full)
 	$(UV) run python scripts/gen_docs.py
