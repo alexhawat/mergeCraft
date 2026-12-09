@@ -154,6 +154,7 @@ def test_unprovisioned_managed_still_runs_ci_result(tmp_path: Path) -> None:
         if resolve_analyzer(
             manifest=get_manifest(tool_id),
             repo_root=repo,
+            repo_has_tool=False,
             ci_artifact_available=True,
             managed_available=True,
             tier="trusted",
