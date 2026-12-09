@@ -329,6 +329,74 @@ def test_optional_value_does_not_hide_a_path_option(
         _validate(verb, args, tmp_path)
 
 
+# --- an attached-only count option never swallows the next option -----------
+
+GREEN_AFTER_W4 = pytest.mark.xfail(reason="green after W4", strict=True)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param(
+            ["-U", "-O../outside.txt"],
+            marks=GREEN_AFTER_W4,
+            id="count-switch-before-order-file",
+        ),
+    ],
+)
+@pytest.mark.parametrize("verb", ["diff", "log", "show"])
+def test_attached_only_count_option_does_not_hide_an_order_file(
+    verb: str, args: list[str], tmp_path: Path
+) -> None:
+    """``-U`` takes an attached value only, so ``-O<file>`` after it is still an option."""
+    _checkout(tmp_path)
+
+    with pytest.raises(ToolRefusedError, match="must be within"):
+        _validate(verb, args, tmp_path)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        pytest.param(
+            ["-U", "-O.git/config"],
+            marks=GREEN_AFTER_W4,
+            id="count-switch-before-credential-file",
+        ),
+    ],
+)
+@pytest.mark.parametrize("verb", ["diff", "log", "show"])
+def test_attached_only_count_option_does_not_hide_a_credential_path(
+    verb: str, args: list[str], tmp_path: Path
+) -> None:
+    """The same attached-only rule keeps the credential deny-list in front of ``-O``."""
+    _checkout(tmp_path)
+
+    with pytest.raises(ToolRefusedError, match="credential material"):
+        _validate(verb, args, tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("verb", "args"),
+    [
+        pytest.param("diff", ["-U5", "HEAD"], id="diff-attached-value"),
+        pytest.param("diff", ["-U", "HEAD"], id="diff-followed-by-a-revision"),
+        pytest.param("diff", ["-U"], marks=GREEN_AFTER_W4, id="diff-alone-as-the-last-token"),
+        pytest.param("log", ["-U", "-1"], id="log-followed-by-a-count"),
+        pytest.param("log", ["-U5"], id="log-attached-value"),
+        pytest.param("show", ["-U"], marks=GREEN_AFTER_W4, id="show-alone-as-the-last-token"),
+        pytest.param("show", ["-U3", "HEAD"], id="show-attached-value"),
+    ],
+)
+def test_attached_only_count_option_still_accepts_its_own_forms(
+    verb: str, args: list[str], tmp_path: Path
+) -> None:
+    """The fix is arity, not a removal: an attached value and a bare ``-U`` stay usable."""
+    _checkout(tmp_path)
+
+    _validate(verb, args, tmp_path)
+
+
 # --- leak tests through the tool -------------------------------------------
 
 _LEAK_CASES: list[tuple[str, list[str]]] = [
