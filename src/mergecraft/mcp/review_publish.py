@@ -84,6 +84,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ANCHOR_RECOVERY_RETRY_CEILING",
+    "REFUSED_REQUEST_CHANGES_LINE",
     "REVIEW_BODY_MAX_CHARS",
     "PublicationScopeError",
     "assert_publication_scope",
@@ -101,6 +102,8 @@ __all__ = [
     "resolve_bound_pull_number",
     "should_publish_sticky_only",
     "truncate_review_body_for_github",
+    "with_refused_request_changes_line",
+    "without_refused_request_changes_line",
 ]
 
 
@@ -776,6 +779,23 @@ REFUSED_REQUEST_CHANGES_LINE = (
     "Changes requested. GitHub does not accept a change request from the account that "
     "opened this pull request, so this review is posted as a comment."
 )
+
+
+def without_refused_request_changes_line(body: str) -> str:
+    """Return ``body`` as it read before the refused-change-request line was added.
+
+    The publisher writes the line right after the deterministic record's hidden
+    marker, above the record heading. Readers that recognise a record by "marker
+    then heading" pass the body through this first, so a downgraded review's
+    record reads as it would without the line. The line anywhere else, or any
+    other text in its place, is left as is and the record is not recognised.
+    """
+    from mergecraft.findings.ledger import DETERMINISTIC_RECORD_MARKER
+
+    opening = f"{DETERMINISTIC_RECORD_MARKER}\n{REFUSED_REQUEST_CHANGES_LINE}\n\n"
+    if not body.startswith(opening):
+        return body
+    return f"{DETERMINISTIC_RECORD_MARKER}\n{body[len(opening) :]}"
 
 
 def _with_refused_request_changes_line(body: str) -> str:
