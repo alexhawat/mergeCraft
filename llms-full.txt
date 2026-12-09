@@ -560,9 +560,14 @@ with its own reason. Each fresh run still posts its own review.
 
 **Changed-line coverage.** A verdict is only worth reading if the whole change
 reached the reviewer. At the end of the run mergeCraft accounts for every
-changed hunk of the PR diff: a hunk is *covered* when it was in the diff the
-reviewer was handed, or when an observed read covered part of it. Absence of
-read evidence counts as uncovered, not unknown. Files GitHub sent line counts for but no patch (`no_inline_patch`)
+changed hunk of the PR diff: a hunk is *covered* only when an observed read
+returned lines inside it. Receiving the diff is not evidence that it was read, so
+reading another file covers nothing, and neither does a command whose printed
+lines cannot be told from the command line — `tail`, `grep`, `rg`, `awk`, `git diff`/
+`git log`/`git grep` and any pipeline. A whole-file read (`cat`, `bat`, `less`, `more`,
+`nl`, `git show HEAD:<path>`) or an explicit span (`sed -n 'A,Bp'`, `head -n N`) covers
+the lines it returned.
+Absence of read evidence counts as uncovered, not unknown. Files GitHub sent line counts for but no patch (`no_inline_patch`)
 and files beyond the files-API page cap (`diff_truncated`) are listed and can
 never be cleared, because there are no lines to hand back; generated, minified
 and vendored hunks removed by policy are listed as `excluded_generated` and do
@@ -576,10 +581,9 @@ even though a verdict was submitted; a Critical or Major finding still makes
 `mergecraft-approval` conclude `failure`. The checks and the run record state
 it (`Coverage: 41/44 hunks, 3 uncovered → inconclusive`) and the packet's
 `coverage` section carries the detail. Set `review.coverage.onIncomplete: warn`
-to keep the verdict and only report the gap. This proves delivery, not
-comprehension: given one observed read, a delivered hunk is covered however closely it
-was read. Claude's, Gemini's and Cursor's native reads are not observed, so a reviewer
-that reads only that way ends `not_observed` and `inconclusive`.
+to keep the verdict and only report the gap. Claude's, Gemini's and Cursor's
+native reads are not observed, so a reviewer that reads only that way ends
+`not_observed` and `inconclusive`.
 
 **Deterministic triage before dispatch (`review.fastPath`).** Off by default.
 When enabled in the operator's base-side config (a `pull_request_target`
@@ -1172,8 +1176,9 @@ review enforces them at the approval gate. This is **policy rules**
 (policy-as-code). It is not *gate policy* — what to do with a decision
 (`gates.gateAction`). The two share a word and nothing else.
 
-**What triggers a rule.** A rule applies when a changed file in the full pull
-request diff matches its `scope`. There is no content detector: the scope match
+**What triggers a rule.** A rule applies when any path the pull request changes
+matches its `scope` — including files left out of the review diff by the ignore
+globs or the diff-line budget. There is no content detector: the scope match
 *is* the trigger. A `blocking` rule scoped over `src/billing/**` therefore means
 "a pull request touching these paths needs a waiver or a policy change", not
 "the code contains a secret". Write scope tightly — a rule scoped `src/**` gates
@@ -1693,7 +1698,8 @@ rule id, severity, and `scope="run"` (advisory, never a gate) are unchanged; wha
 changed is what counts as read. Reads of the diff file itself count, via the
 `diff_read_path` / `diff_read` marker recorded from the raw command before the
 redactor can rewrite a run-temp path. Deletion-only and mode-only sections have
-no added lines but stay in scope until their path is read. Absent read evidence
+no added lines and their removed lines are visible only in the diff, so they stay
+in scope until an observed read shows their section of the diff. Absent read evidence
 is still *unknown*, not zero: a run whose reads never reach mergeCraft gets no
 nudge and no finding.
 
