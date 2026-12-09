@@ -226,11 +226,13 @@ issues-showcase-readiness follow-up. -->
   maintainer-associated authors promote to `## Active`, and active entries are
   nonce-fenced before the model reads them.
 - **The approval check is structural** — `success` requires a completed trusted
-  run with no Critical/Major findings; `failure` on any blocker; `neutral` for
-  crashes, timeouts, and untrusted tiers. The agent's narrative approval is
-  advisory only. This check is the merge gate; a formal APPROVE review needs
-  `trust.selfReview: full` plus `prApproveEnabled` — see
-  [trust policy](trust-policy.md).
+  run with no Critical/Major findings **and an accepted review verdict for the
+  reviewed commit**; `failure` on any blocker; `neutral` for crashes, timeouts,
+  untrusted tiers, and runs that accepted no verdict (including Plan mode, no
+  selected mode, a summary-only incremental review and the shadow protocol). The
+  agent's narrative approval is advisory only. This check is the merge gate; a
+  formal APPROVE review needs `trust.selfReview: full` plus `prApproveEnabled` —
+  see [trust policy](trust-policy.md).
 - **Analyzers under low trust run untrusted-only** — no secrets, no network, no
   PR-authored command construction; exclusions are reported as named skips.
 - **Agent subprocess env is an explicit name list, not a prefix allowlist** —

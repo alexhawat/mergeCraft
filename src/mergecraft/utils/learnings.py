@@ -76,6 +76,46 @@ def truncate_at_line_boundary(text: str, max_length: int = MAX_LEARNINGS_LENGTH)
     return truncated
 
 
+def load_learnings_text(path: Path) -> str | None:
+    """Read a learnings file leniently and cap it at the review limit.
+
+    A non-UTF-8 byte is replaced rather than raising: the file informs a review, so
+    an undecodable byte costs that byte, not the run. An oversized file is cut at a
+    line boundary and reported once, as a coverage limitation that names the file
+    and both sizes.
+
+    Args:
+        path: The learnings file to read.
+
+    Returns:
+        The capped text, or ``None`` when the file does not exist or cannot be read.
+    """
+    if not path.is_file():
+        return None
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        logger.warning("failed to read {}: {}", path, exc)
+        return None
+    text = raw.decode("utf-8", errors="replace")
+    capped = truncate_at_line_boundary(text, MAX_LEARNINGS_LENGTH)
+    if len(capped) < len(text):
+        _warn_truncated_learnings(path, original=len(text), kept=len(capped))
+    return capped
+
+
+def _warn_truncated_learnings(path: Path, *, original: int, kept: int) -> None:
+    """Report one truncated learnings file to the log and the workflow annotations."""
+    from mergecraft.utils import gha_log
+
+    message = (
+        f"{path} has {original} characters, more than the {MAX_LEARNINGS_LENGTH}-character "
+        f"review limit; using the first {kept} characters (truncated)"
+    )
+    logger.warning(message)
+    gha_log.warning(message)
+
+
 def learnings_file_path(tmpdir: str) -> str:
     return str(Path(tmpdir) / LEARNINGS_FILE_NAME)
 
@@ -842,8 +882,14 @@ def apply_repo_memory_to_findings(
     repo_root: Path,
     trust_tier: Literal["trusted", "untrusted"] = "trusted",
     ledger: DispositionLedger | None = None,
+    memory_root: Path | None = None,
 ) -> list[Finding]:
-    """Apply dismissed feedback and negative-memory rules before publication."""
+    """Apply dismissed feedback and negative-memory rules before publication.
+
+    ``memory_root`` names the run's pinned review memory (the base commit's copy on
+    a pull-request run). Without it the workspace's ``.mergecraft/`` store is read,
+    which is the CLI and offline path.
+    """
     from mergecraft.utils.memory import (
         FeedbackOutcome,
         NegativeMemoryStore,
@@ -859,7 +905,9 @@ def apply_repo_memory_to_findings(
             "PR-authored feedback.json/memory.json must not suppress findings (D5/D9)"
         )
         return list(findings)
-    feedback_path, memory_path = repo_memory_paths(repo_root)
+    feedback_path, memory_path = repo_memory_paths(
+        memory_root if memory_root is not None else repo_root
+    )
     try:
         feedback = load_feedback_store(feedback_path)
     except Exception as exc:
@@ -993,6 +1041,7 @@ __all__ = [
     "learnings_file_path",
     "list_active_entries",
     "list_staging_entries",
+    "load_learnings_text",
     "load_weighted_active_memories",
     "merge_learnings_delta_into_review_body",
     "parse_provenance_comment",

@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from mergecraft.agents.resolution import credentials, runtime
-from mergecraft.agents.shared import AgentResult
+from mergecraft.agents.shared import UNUSABLE_WINNER_KEY, AgentResult
 from mergecraft.config.env import AgentRuntimeEnv
 from mergecraft.errors import ModelFallbackPolicyError
 from mergecraft.models import MAX_FALLBACK_DEPTH, MODEL_ALIASES, ModelAlias
@@ -618,19 +618,22 @@ def promote_model_evidence(
 
 
 def prepare_chain_attempt(tool_state: ToolState | None, fallback_index: int) -> None:
-    """Stamp the active chain index and drop the prior attempt's submission and packet.
+    """Start a clean attempt: stamp the chain index, then reset per-attempt state.
 
     The prepared evidence packet is built from the attempt that submitted; a
     fallback attempt rebuilds it, so the run record describes the final attempt
-    rather than the one before it.
+    rather than the one before it. The same is true of the attempt's drafts,
+    confirmations, withdrawals, verification results, verdict and mode choice:
+    they belong to the attempt that wrote them, not to the run, so a second
+    model never inherits or publishes them (see
+    :func:`mergecraft.mcp.attempt_state.reset_attempt_review_state`).
     """
     if tool_state is None:
         return
+    from mergecraft.mcp.attempt_state import reset_attempt_review_state
+
     stamp_attempt_id(tool_state, attempt_id=fallback_index, fallback_index=fallback_index)
-    tool_state.terminal_submission = None
-    tool_state.terminal_submission_conflict = False
-    tool_state.prepared_run_packet = None
-    tool_state.driver_reports_reads = False
+    reset_attempt_review_state(tool_state)
 
 
 async def run_with_model_chain(
@@ -908,6 +911,13 @@ async def run_with_model_chain(
                         slug,
                         skip_reason.value,
                     )
+                    # Nothing follows this entry, so this attempt is the answer
+                    # even though it is not a usable review. Name why on the
+                    # result: a successful driver exit must not read as a pass
+                    # when the model never selected a mode to review in.
+                    meta = dict(result.metadata or {})
+                    meta[UNUSABLE_WINNER_KEY] = skip_reason.value
+                    result.metadata = meta
 
             # The ``agent.attempt`` span has now closed and emitted. Emit
             # "would-have-advanced" synthetic spans for any chain entries

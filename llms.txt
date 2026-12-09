@@ -28,7 +28,7 @@
 - docs/agents-sdk.md — OpenAI Agents SDK optional extra (review_agent, guardrails, example loop)
 - docs/mcp-tools.md — generated public MCP tool reference (six-tool profile)
 - docs/README.md — generated index from docs/manifest.yaml
-- docs/cli.md — full mergecraft CLI reference
+- docs/cli.md — core commands; experimental commands listed separately
 - docs/cli-examples.md — runnable offline CLI example trees (examples/cli/)
 - docs/verify-behavior.md — `verify-behavior` and `review --verification-report`: flags, trust rule, artifact layout
 - docs/action-reference.md — action.yml inputs and outputs
