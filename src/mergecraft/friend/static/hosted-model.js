@@ -257,7 +257,7 @@ function isSlot(value) {
     isText(value.model, 180) &&
     value.model.length > 0 &&
     isText(value.credential, 101) &&
-    value.credential.length > 0
+    /^(?:[A-Z][A-Z0-9_]*_)?API_KEY$/.test(value.credential)
   );
 }
 

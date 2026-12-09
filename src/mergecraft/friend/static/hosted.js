@@ -458,12 +458,10 @@ async function afterSave(keep) {
       state.message = error.message;
     }
   } else if (keep === "my-ci") {
+    const myCiOps = operationsFor(log, origins, "my-ci");
     let { pipeline, settings } = state.draft;
     try {
-      for (const operation of log) {
-        if (ownerOf(operation, origins) !== "my-ci") {
-          continue;
-        }
+      for (const operation of myCiOps) {
         if (
           ["pipeline.add", "pipeline.remove", "pipeline.move", "slot.set", "slot.remove", "slot.move", "agent.convert"].includes(
             operation.kind,
@@ -474,7 +472,7 @@ async function afterSave(keep) {
           settings = applySettingsOperation(settings, operation);
         }
       }
-      state.store.push({ ...state.draft, pipeline, settings, log });
+      state.store.push({ ...state.draft, pipeline, settings, log: myCiOps });
       state.draft = state.store.current();
     } catch (error) {
       state.message = error.message;
