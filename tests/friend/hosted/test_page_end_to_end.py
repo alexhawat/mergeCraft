@@ -59,7 +59,9 @@ def _effective(base: Mapping[str, Any]) -> dict[str, Any]:
         "fixed": [{"key": "push", "value": "disabled", "reason": "my-ci reviews never push"}],
         "blockers": [],
         "secretNames": ["OPENAI_API_KEY"],
-        "base": dict(base),
+        # ``Effective.base`` has exactly branch, commit and present; the load
+        # reply's ``base`` carries a fourth key, ``error``.
+        "base": {key: base[key] for key in ("branch", "commit", "present")},
     }
 
 

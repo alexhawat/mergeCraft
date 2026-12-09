@@ -239,7 +239,9 @@ async function makeEdits(running) {
   running.dom.app.querySelector('[data-node="reviewer"]').fire("click");
   await flush();
   const model = allElements(running.dom.app).find(
-    (element) => element.tagName === "INPUT" && element.value === "openai/gpt-5",
+    (element) =>
+      (element.tagName === "INPUT" || element.tagName === "SELECT") &&
+      element.value === "openai/gpt-5",
   );
   model.value = "anthropic/claude-sonnet";
   model.fire("change");

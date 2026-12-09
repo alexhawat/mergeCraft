@@ -125,6 +125,7 @@ test("the page plays the recorded session and sends the two saves", async () => 
       input.value = credentials[index];
       input.fire("change");
     });
+    await flush();
     const apply = buttonByText(app(), "Apply template");
     assert.ok(apply, "the template entry has its Apply button");
     assert.equal(apply.disabled, false, "every slot has a name");
@@ -143,10 +144,12 @@ test("the page plays the recorded session and sends the two saves", async () => 
     assert.ok(second, "the second reviewer is drawn");
     second.fire("click");
     await flush();
+    const inspector = app().querySelector(".inspector-pane");
+    assert.ok(inspector, "the inspector is drawn");
     for (const label of ["Runs after", "Lens", "Required", "Timeout"]) {
-      assert.ok(control(app(), label), `the inspector has a ${label} control`);
+      assert.ok(control(inspector, label), `the inspector has a ${label} control`);
     }
-    const after = control(app(), "Runs after");
+    const after = control(inspector, "Runs after");
     after.value = "reviewer";
     after.fire("change");
     await flush();
