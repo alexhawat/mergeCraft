@@ -39,8 +39,24 @@ from tests.support.slot_roster import (
 
 _POSITION_DELAY_S = 0.35
 _SHARED_DEADLINE_S = 0.5
+_QUEUED_DEADLINE_S = 0.2
+_QUEUED_LOCK_HOLD_S = 0.3
+_CONTENTION_WAIT_S = 5.0
 _PER_ATTEMPT_TOKENS = 15
 _PER_ATTEMPT_COST_USD = 0.01
+
+
+class _SignallingLock(asyncio.Lock):
+    """A target lock that signals when another attempt is queued behind it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.contended = asyncio.Event()
+
+    async def acquire(self) -> bool:
+        if self.locked():
+            self.contended.set()
+        return await super().acquire()
 
 
 def _usage() -> AgentUsage:
@@ -276,6 +292,57 @@ async def test_positions_share_one_deadline(
     await _run_roster(tmp_path, tool_context, settings, per_reviewer_timeout_s=_SHARED_DEADLINE_S)
 
     assert "timed out" in tool_context.tool_state.reviewer_dispatch_errors.get(SECONDARY_ID, "")
+
+
+@pytest.mark.asyncio
+async def test_a_contended_target_lock_counts_toward_the_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bound reviewer queued behind a held target lock times out, never runs.
+
+    The lock wait is part of the reviewer's one deadline: a peer that spends the
+    budget waiting for the target must not get the full pre-wait remainder once
+    it finally holds the lock.
+    """
+    write_config(
+        tmp_path,
+        slot_config(second_chain=(A,), second_sources=(SLOT_SOURCES[0],)),
+    )
+    monkeypatch.chdir(tmp_path)
+    _set_sources(monkeypatch)
+    settings = load_repo_settings(root=tmp_path, load_learnings_files=False)
+    tool_context = make_slot_tool_context(tmp_path)
+    target = slot_target(A, settings)
+    lock = _SignallingLock()
+    tool_context.tool_state.slot_credential_locks[target] = lock
+
+    agent = RecordingSlotAgent(settings)
+    install_slot_fakes(monkeypatch, agent)
+
+    await lock.acquire()
+    try:
+        task = asyncio.create_task(
+            _run_roster(
+                tmp_path,
+                tool_context,
+                settings,
+                per_reviewer_timeout_s=_QUEUED_DEADLINE_S,
+            )
+        )
+        # Release only after the reviewer has actually queued on the lock, so
+        # the hold below is spent entirely on its wait. A busy machine can
+        # delay its arrival but never shortens that measured wait.
+        await asyncio.wait_for(lock.contended.wait(), timeout=_CONTENTION_WAIT_S)
+        await asyncio.sleep(_QUEUED_LOCK_HOLD_S)
+    finally:
+        lock.release()
+    await task
+
+    reason = tool_context.tool_state.reviewer_dispatch_errors.get(SECONDARY_ID, "")
+    assert "timed out" in reason, "the lock wait was not counted toward the deadline"
+    slugs = [slug for slug, _value in agent.attempts]
+    assert A not in slugs, "the queued attempt ran after spending its budget on the lock"
+    assert slugs == [C], "the later reviewer should still run after the queued one timed out"
 
 
 @pytest.mark.asyncio
