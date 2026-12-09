@@ -37,7 +37,37 @@ function classListFor(element) {
   };
 }
 
-function matchesSelector(element, selector) {
+/** Split a selector list on the commas that are not inside brackets or quotes. */
+function splitSelectorList(selector) {
+  const parts = [];
+  let depth = 0;
+  let quote = "";
+  let start = 0;
+  const text = String(selector);
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+    if (quote) {
+      if (character === quote) {
+        quote = "";
+      }
+      continue;
+    }
+    if (character === '"' || character === "'") {
+      quote = character;
+    } else if (character === "[" || character === "(") {
+      depth += 1;
+    } else if (character === "]" || character === ")") {
+      depth = Math.max(0, depth - 1);
+    } else if (character === "," && depth === 0) {
+      parts.push(text.slice(start, index));
+      start = index + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts.map((part) => part.trim()).filter(Boolean);
+}
+
+function matchesOneSelector(element, selector) {
   const value = String(selector).trim();
   if (!value) {
     return false;
@@ -61,6 +91,14 @@ function matchesSelector(element, selector) {
     return actual !== undefined && String(actual) === expected;
   }
   return element.tagName === value.toUpperCase();
+}
+
+function matchesSelector(element, selector) {
+  const parts = splitSelectorList(selector);
+  if (parts.length === 0) {
+    return false;
+  }
+  return parts.some((part) => matchesOneSelector(element, part));
 }
 
 function makeElement(tag) {

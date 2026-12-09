@@ -8,6 +8,7 @@ import {
   flush,
   prepareHostedPage,
 } from "./fake-host.js";
+import { installDom } from "./dom-stub.js";
 
 const ORIGIN = "http://localhost:8787";
 
@@ -121,6 +122,20 @@ test("a transcript answers only an exactly equal request body", async () => {
   assert.equal(events[1].data.error.code, "no-recorded-answer");
   assert.equal(page.violations.length, 1);
   assert.equal(page.violations[0].kind, "unrecorded-request");
+});
+
+test("the DOM stub matches a comma-separated selector list", () => {
+  installDom();
+  const container = document.createElement("div");
+  const input = document.createElement("input");
+  container.appendChild(input);
+
+  assert.equal(container.querySelector("input, select, textarea"), input);
+  assert.equal(container.querySelector("select, textarea, input"), input);
+  assert.equal(container.querySelector("select, textarea"), null);
+  assert.equal(container.querySelector("input"), input);
+  assert.equal(input.matches("input, select"), true);
+  assert.equal(input.matches("select, textarea"), false);
 });
 
 test("the hosted copy holds the page modules and a generated origin module", () => {

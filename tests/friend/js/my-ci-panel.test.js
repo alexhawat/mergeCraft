@@ -164,7 +164,12 @@ const STAGE_SCHEMAS = {
     schema: {
       type: "object",
       properties: {
-        selfReview: { type: "string", enum: ["off", "on"], title: "Self review" },
+        trust: {
+          type: "object",
+          properties: {
+            selfReview: { type: "string", enum: ["off", "on"], title: "Self review" },
+          },
+        },
       },
     },
   },

@@ -81,7 +81,7 @@ test("checkReply refuses three malformed shapes for each reply type", async () =
   }
 
   const { baseText: _b, ...loadWithout } = LOAD;
-  const badBase = { ...LOAD.base, present: true };
+  const badBase = { branch: "main", present: true };
   for (const bad of [loadWithout, { ...LOAD, baseText: "x".repeat(512 * 1024 + 1) }, { ...LOAD, base: badBase }]) {
     const error = badReply(() => checkReply("load", bad));
     assert.equal(error.code, "bad-reply");
