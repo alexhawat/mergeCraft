@@ -220,7 +220,12 @@ def _secret_names(provider: str, entry: Any) -> tuple[str, ...]:
 def _wired_providers(workspace: Workspace) -> frozenset[str]:
     text = workspace.overlay.get("workflow_text")
     if text is None:
-        text = read_confined_text(workspace.root, workspace.workflow_relative_path.as_posix())
+        try:
+            text = read_confined_text(workspace.root, workspace.workflow_relative_path.as_posix())
+        except ValueError:
+            # A workflow that is not valid UTF-8 cannot name a provider; the manifest
+            # reader reports the same empty set, and the routes keep answering.
+            return frozenset()
     if not text:
         return frozenset()
     with tempfile.TemporaryDirectory() as tmp:
