@@ -1,0 +1,8 @@
+{
+  "body": {
+    "stage": "my-ci",
+    "text": "review: true\nfailureThreshold: major\nciRequiresReview: true\ntimeoutSeconds: 59\ntokenCeiling: null\npublishWorkflowReview: false\nrunBotPrs: false\n"
+  },
+  "method": "POST",
+  "path": "/api/hosted/stages/parse"
+}

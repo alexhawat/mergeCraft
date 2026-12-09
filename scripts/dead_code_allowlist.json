@@ -136,6 +136,8 @@
       "src/mergecraft/evals/trajectory_scoring.py:method:_validate_frozen_case",
       "src/mergecraft/evals/trajectory_scoring.py:method:_validate_set",
       "src/mergecraft/evidence/trajectory.py:method:_derive_failure_class",
+      "src/mergecraft/policy/exceptions.py:method:_warn_about_a_directory_spelling",
+      "src/mergecraft/policy/schema.py:method:_normalise_directory_spelling",
       "src/mergecraft/policy/schema.py:method:_severity_must_be_taxonomy_member",
       "src/mergecraft/review/snapshot.py:method:_enforce_canonical_contract",
       "src/mergecraft/utils/payload.py:method:_empty_to_none",
@@ -546,6 +548,16 @@
       "src/mergecraft/agents_sdk/harvest_budget.py:method:do_POST",
       "src/mergecraft/agents_sdk/harvest_budget.py:method:log_message",
       "src/mergecraft/agents_sdk/harvest_budget.py:attribute:daemon_threads"
+    ]
+  },
+  {
+    "reason": "Pydantic model fields and validators are reached through the model schema and validation, which vulture cannot see; the hosted contract models are exercised by tests/friend/hosted.",
+    "symbols": [
+      "src/mergecraft/friend/hosted/models.py:variable:publishWorkflowReview",
+      "src/mergecraft/friend/hosted/models.py:variable:runBotPrs",
+      "src/mergecraft/friend/hosted/models.py:variable:tokenCeiling",
+      "src/mergecraft/friend/hosted/models.py:method:_bound_chains",
+      "src/mergecraft/friend/hosted/models.py:method:_strip_label"
     ]
   }
 ]

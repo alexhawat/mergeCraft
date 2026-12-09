@@ -18,6 +18,7 @@ RESET_REPO_FIELDS = (
     "last_reviewed_sha",
     "incremental_diff_path",
     "incremental_changed_paths",
+    "full_changed_paths",
 )
 
 RESET_TOOL_FIELDS = (

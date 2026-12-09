@@ -44,23 +44,25 @@ def _invoke(*argv: str) -> Any:
 
 
 def _root_help() -> str:
-    result = _invoke("--help")
+    result = _invoke("--help-all")
     help_text = _plain(result.stdout + result.stderr)
     assert result.exit_code == CLI_SUCCESS_EXIT_CODE, help_text
     return help_text
 
 
 def _root_help_command_names(help_text: str) -> set[str]:
-    """First token of each row in the Typer Commands table (not description prose)."""
+    """First token of each row in the root Commands and Experimental panels."""
     names: set[str] = set()
-    in_commands = False
+    in_panel = False
     for line in help_text.splitlines():
-        if "Commands" in line and "─" in line:
-            in_commands = True
+        is_panel_header = "─" in line and ("Commands" in line or "Experimental" in line)
+        if is_panel_header and line.lstrip().startswith("╭"):
+            in_panel = True
             continue
-        if in_commands and line.startswith("╰"):
-            break
-        if not in_commands:
+        if in_panel and line.startswith("╰"):
+            in_panel = False
+            continue
+        if not in_panel:
             continue
         stripped = line.strip().lstrip("│").strip()
         if not stripped:

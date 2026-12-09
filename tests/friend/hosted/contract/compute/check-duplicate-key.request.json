@@ -1,0 +1,7 @@
+{
+  "body": {
+    "configText": "review:\n  mode: advisory\nreview:\n  mode: advisory\n"
+  },
+  "method": "POST",
+  "path": "/api/hosted/check"
+}
