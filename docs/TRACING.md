@@ -208,7 +208,7 @@ explicit purge). A bound `enterprise.retentionDays` overrides it.
 The `enterprise:` block's `telemetry`, `allowedRegions` and `retentionDays`
 apply to trace export:
 
-- `telemetry: off` / `opt-out` builds no `logfire` / `otel` sink.
+- `telemetry: opt-out` is an accepted spelling of `telemetry: off`: both build no `logfire` / `otel` sink and have the same behaviour.
 - A non-empty `allowedRegions` refuses a remote sink whose destination region
   is not allowed (the sink is skipped with a warning; the review continues).
   A `logfire` sink exports to its `region` (`us` by default), so the default
