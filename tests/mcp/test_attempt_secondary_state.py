@@ -36,7 +36,6 @@ if TYPE_CHECKING:
 FAILED_ATTEMPT_MARKER = "SECONDARY-FINDING-FROM-FAILED-ATTEMPT"
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 async def test_failed_attempt_secondary_finding_is_not_published(tmp_path: Path) -> None:
     from mergecraft.mcp.review import publish_pull_request_review
 
@@ -73,7 +72,6 @@ async def test_failed_attempt_secondary_finding_is_not_published(tmp_path: Path)
     assert all(FAILED_ATTEMPT_MARKER not in c["body"] for c in payload.get("comments") or [])
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_required_reviewer_that_ran_only_in_a_failed_attempt_has_not_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -96,7 +94,6 @@ def test_required_reviewer_that_ran_only_in_a_failed_attempt_has_not_run(
     assert "reviewer2" in roster_dispatch_gaps(registry, state)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_failed_attempt_dispatch_error_and_lens_ids_do_not_carry_over(tmp_path: Path) -> None:
     state = init_tool_state(owner="local", name="demo", dir=str(tmp_path))
     prepare_chain_attempt(state, 0)
