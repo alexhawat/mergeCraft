@@ -41,7 +41,7 @@ pages:
     audience: consumer
     template: generated-ref
     generator: reference-docs
-    purpose: Full mergecraft CLI command reference derived from the live Typer app.
+    purpose: Core mergecraft CLI commands; experimental commands listed separately.
 
   - path: docs/cli-examples.md
     audience: consumer

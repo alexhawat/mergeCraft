@@ -242,9 +242,13 @@ def _assert_typed_rejection(validation: Any, reason: str) -> None:
 
 def _assert_decide_approval_signature_unchanged() -> None:
     params = inspect.signature(decide_approval).parameters
-    assert tuple(params) == _DECIDE_APPROVAL_PARAMS
+    # The packet overload takes one more input — the accepted terminal verdict
+    # bound to the reviewed commit. No other parameter may appear: narrative
+    # inputs stay out of the gate.
+    assert tuple(params) == (*_DECIDE_APPROVAL_PARAMS, "accepted_verdict")
     assert params["run_succeeded"].kind is inspect.Parameter.KEYWORD_ONLY
     assert params["tier"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert params["accepted_verdict"].kind is inspect.Parameter.KEYWORD_ONLY
 
 
 def _assert_run_outcome_not_widened() -> None:

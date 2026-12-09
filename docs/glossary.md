@@ -96,8 +96,12 @@ Read more: [Terminal verdict vs structural verdict](REVIEW-CHECKS.md#terminal-ve
 
 ### Learnings
 
-**Learnings** are durable notes mergeCraft keeps in `.mergecraft/learnings.md` — for
-example withdrawn false positives — so later reviews do not repeat the same mistake.
+**Learnings** are notes mergeCraft keeps in `.mergecraft/learnings.md` — for example withdrawn
+false positives — so later reviews do not repeat the same mistake. A run that loads repo settings
+reads the file from the checkout at the start; in the Action that checkout belongs to the job, so
+the file is lost when the job ends unless a maintainer commits `.mergecraft/learnings.md`.
+`mergecraft memory` edits the same file in your local checkout; `mergecraft review` does not read
+or write it.
 
 Read more: [Eval bank — learnings](eval-bank.md).
 

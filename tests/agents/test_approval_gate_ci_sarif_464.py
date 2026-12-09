@@ -12,7 +12,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from mergecraft.agents.gates import decide_approval
+from tests.support.approval import packet_approval
+
 from mergecraft.ci.evidence import record_ci_findings, sarif_findings
 from mergecraft.evidence.run_packet import build_run_packet
 from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
@@ -92,7 +93,7 @@ def test_packet_from_ci_ruff_sarif_fails_decide_approval(tmp_path: Path) -> None
     assert any(item.severity in _BLOCKING for item in packet.findings), (
         "D8: ruff CI SARIF error must keep a blocking severity on the packet"
     )
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "failure", (
         f"D8: ruff CI SARIF must reach the gate as failure, not {decision.verdict!r}"
     )
@@ -117,7 +118,7 @@ def test_packet_request_changes_for_ci_ruff_sarif(tmp_path: Path) -> None:
 def test_empty_ci_evidence_stays_neutral(tmp_path: Path) -> None:
     ctx = _ctx(tmp_path)
     packet = build_run_packet(ctx, change_id="acme/demo#42", run_succeeded=True)
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "neutral"
 
 
@@ -128,5 +129,5 @@ def test_untrusted_never_succeeds_with_ci_ruff_sarif(tmp_path: Path) -> None:
         sarif_findings(_ruff_error_sarif(), artifact="ruff-sarif", repo_root=tmp_path),
     )
     packet = build_run_packet(ctx, change_id="acme/demo#42", run_succeeded=True)
-    decision = decide_approval(packet, run_succeeded=True, tier="untrusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="untrusted")
     assert decision.verdict != "success"
