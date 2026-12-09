@@ -1,0 +1,9 @@
+{
+  "body": {
+    "commentWarnings": [],
+    "configText": "providers:\n- label: openai\n  harness: opencode\n  envIndex: 1\n  models:\n  - id: gpt-5\n    modelIndex: 1\n- label: anthropic\n  harness: opencode\n  envIndex: 2\n  models:\n  - id: claude-sonnet\n    modelIndex: 1\nmodels:\n- openai/gpt-5\n- anthropic/claude-sonnet\nagents:\n  reviewer:\n    role: reviewer\n    modelChain:\n    - openai/gpt-5\n  verifier:\n    role: verifier\n    modelChain:\n    - anthropic/claude-sonnet\nreview:\n  skipWhenOnly:\n  - docs/**\n",
+    "diff": "--- .mergecraft/config.yaml (before)\n+++ .mergecraft/config.yaml (after)\n@@ -1,25 +1,28 @@\n providers:\n-  - label: openai\n-    harness: opencode\n-    envIndex: 1\n-    models:\n-      - id: gpt-5\n-        modelIndex: 1\n-  - label: anthropic\n-    harness: opencode\n-    envIndex: 2\n-    models:\n-      - id: claude-sonnet\n-        modelIndex: 1\n+- label: openai\n+  harness: opencode\n+  envIndex: 1\n+  models:\n+  - id: gpt-5\n+    modelIndex: 1\n+- label: anthropic\n+  harness: opencode\n+  envIndex: 2\n+  models:\n+  - id: claude-sonnet\n+    modelIndex: 1\n models:\n-  - openai/gpt-5\n-  - anthropic/claude-sonnet\n+- openai/gpt-5\n+- anthropic/claude-sonnet\n agents:\n   reviewer:\n     role: reviewer\n     modelChain:\n-      - openai/gpt-5\n+    - openai/gpt-5\n   verifier:\n     role: verifier\n     modelChain:\n-      - anthropic/claude-sonnet\n+    - anthropic/claude-sonnet\n+review:\n+  skipWhenOnly:\n+  - docs/**\n",
+    "issues": []
+  },
+  "status": 200
+}

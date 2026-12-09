@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `mergecraft friend --hosted`: a separate mode for a host such as my-ci. It serves a Unix
+  socket only (`--socket`, `--token-file`, `--frame-ancestor`), holds no repository and no
+  credential, and answers stateless routes that check a config text, apply edits through the
+  config writer, and draw the pipeline the host computed. This release speaks editor contract
+  1 (`mergecraft friend --hosted --print-contract`). `mergecraft friend` without `--hosted` is
+  unchanged.
+
 - `mergecraft friend`: shows for each model whether CI can authenticate it, can add the
   missing workflow wiring to a save, and accepts an API key once, passing it to
   `gh secret set` or the local `.env` without storing, showing or logging it.
@@ -56,6 +63,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `mergecraft --help` lists the core commands only (`init`, `auth`, `provider`, `doctor`,
+  `review`, `workflow`). Every experimental command keeps its name, flags, exit codes and shell
+  completion, and `mergecraft --help-all` lists them; `docs/cli.md` groups them in their own
+  table.
+
+- The architecture page labels each stage as run by the Action, CLI-only or deferred, and a test
+  checks the labels against the Action's import graph. The audit log and support bundle are
+  documented as CLI-only and experimental, and `telemetry: opt-out` is documented as the same
+  behaviour as `off`.
+
 - Pull requests into the `dep_test` staging branch, and pushes to it, now run the same CI,
   integration, CodeQL and CI-matrix checks as `main`, so pushes to `dep_test` also publish the
   coverage baseline its pull requests compare against. The mergeCraft review workflow still
@@ -69,6 +86,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [Staging branch](.github/CONTRIBUTING.md#staging-branch).
 
 ### Fixed
+
+- Policy rules are evaluated against every path the pull request changes, including files the
+  review diff leaves out through the ignore globs or the diff-line budget, so a rule scoped to a
+  lockfile or a generated bundle fires. A truncated files-API listing is reported as unevaluated
+  policy instead of being reviewed silently. The review diff itself is unchanged.
+
+- Changed-line coverage counts only lines an observed read returned. Reading an unrelated file,
+  running `tail`, `grep`, `rg`, `awk` or a pipeline, and reading a file's current content no longer
+  covers a change; `cat`, `bat`, `less`, `more`, `nl`, `git show HEAD:<path>` and an explicit
+  `sed`/`head` span still do, and a deletion is covered when the diff section that shows it was
+  read. Runs may now end `inconclusive` until the reviewer reads the named ranges.
+
+- Rule scopes accept the directory spellings operators write: a leading `/` is dropped and a
+  trailing `/` means the whole directory (`infra/` behaves like `infra/**`). Waivers are not
+  normalised, and a waiver written that way is named in the run log.
+
+- Each model-fallback attempt starts without the previous attempt's findings, withdrawals or
+  verification results, so a review that falls back to another model publishes only the winning
+  attempt's findings.
+
+- Codex starts its credential broker with the key the provider registry resolved, and no longer
+  falls back to an ambient `OPENAI_API_KEY` when the registry supplied one.
+
+- A provider result that reports an error fails the attempt on Claude, Gemini and OpenCode
+  whatever the exit code, and a rate-limit message is retried or falls back to the next model.
 
 - `mergecraft-approval` is `success` only when a review verdict was accepted for the reviewed
   commit. A run that wrote a summary, selected Plan, selected no mode, or ran under the shadow
@@ -141,6 +183,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose newest review passed is reviewed again, as in 0.1.0a6 (#1490).
 - The comments on this repository's advisory Sonnet review job no longer say
   the pinned Action ignores `review_event`.
+
+- A review is published only on the commit it reviewed and once per commit, and an
+  approval from a run that then failed is dismissed. GitHub's validation errors keep the
+  inline comments it accepts and never change the review event silently. Invalid finding
+  lines are refused at submission and published file-level instead of stopping
+  publication. Rate-limited review writes are retried within a bound. Check summaries and
+  inline comments are capped with a visible truncation note.
 
 ### Internal
 

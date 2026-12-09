@@ -1,0 +1,15 @@
+{
+  "body": {
+    "document": null,
+    "issues": [
+      {
+        "code": "document",
+        "fix": null,
+        "message": "a mapping repeats a key",
+        "path": "",
+        "severity": "error"
+      }
+    ]
+  },
+  "status": 200
+}

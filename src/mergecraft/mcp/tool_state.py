@@ -94,6 +94,13 @@ class RepoToolState:
     last_reviewed_sha: str | None = None
     incremental_diff_path: str | None = None
     incremental_changed_paths: list[str] | None = None
+    # Every path the pull request changes, recorded by ``checkout_pr`` before the
+    # review diff loses files to the ignore globs or the diff-line budget: both
+    # images of every ``diff --git`` header of the full merge-base diff, plus the
+    # paths the files API could not deliver. Policy rules judge this list; the
+    # reviewer's diff stays exactly as it was. ``None`` means the checkout did not
+    # record one (a caller-supplied scope, the CLI, an older state).
+    full_changed_paths: list[str] | None = None
 
 
 @dataclass(slots=True)
@@ -152,6 +159,12 @@ class ReviewRecord:
     state proves no verdict and leaves it unset), and ``inline_fingerprints`` from
     its listed inline comments, or ``None`` when that list could not be read (the
     inline set is unknown, so no publication gap is claimed from it).
+
+    ``requested_event`` and ``published_event`` name the review event this run
+    asked GitHub for and the one GitHub accepted. When they differ, the receipt
+    is not a receipt for the recorded verdict: ``verdict`` holds the verdict the
+    published event proves (``None`` for a ``COMMENT``), and the run reads
+    ``inconclusive``.
     """
 
     id: int
@@ -160,6 +173,8 @@ class ReviewRecord:
     verdict: str | None = None
     payload_hash: str | None = None
     inline_fingerprints: tuple[str, ...] | None = ()
+    requested_event: str | None = None
+    published_event: str | None = None
 
 
 @dataclass(slots=True)

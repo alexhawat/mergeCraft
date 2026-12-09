@@ -157,11 +157,25 @@ def _native_read(path: str, *, start: int = 1, end: int = 200) -> dict[str, obje
 _ANSWER = {"type": "text", "sessionID": "ses_1", "part": {"text": "done"}}
 
 
+def _set_delivered_diff(ctx: ToolContext, diff_text: str) -> None:
+    """Make ``diff_text`` both the delivered and the authoritative diff."""
+    from pathlib import Path
+
+    path = primary_repo_state(ctx.tool_state).diff_path
+    assert path is not None
+    Path(path).write_text(diff_text, encoding="utf-8")
+    ctx.tool_state.coverage.authoritative_diff = diff_text
+
+
 def _opencode_ctx(tmp_path: Path) -> ToolContext:
-    """A context whose only reads will be the ones its OpenCode stream reports."""
+    """A context whose only reads will be the ones its OpenCode stream reports.
+
+    The diff adds a line, so a native read of the changed source file is real
+    evidence: a hunk that adds nothing is visible only in the diff.
+    """
     ctx = publication_ctx(tmp_path, github=RecordingReviewGitHub(), trust_tier="trusted")
     ctx.tool_state.tool_calls.clear()
-    ctx.tool_state.coverage.authoritative_diff = APP_DIFF
+    _set_delivered_diff(ctx, unified_diff("src/app.py", start=1, count=2))
     return ctx
 
 

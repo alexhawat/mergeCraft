@@ -67,9 +67,9 @@ def test_xrepo_cli_is_a_new_cmd_module() -> None:
     assert "explain" in source
 
 
-def test_root_help_lists_xrepo() -> None:
-    """Happy: root help advertises ``xrepo``."""
-    result = _invoke("--help")
+def test_help_all_lists_xrepo() -> None:
+    """Happy: ``--help-all`` advertises ``xrepo`` (experimental)."""
+    result = _invoke("--help-all")
     help_text = _plain(result.stdout + result.stderr).casefold()
     assert result.exit_code == CLI_SUCCESS_EXIT_CODE, help_text
     assert "xrepo" in help_text
