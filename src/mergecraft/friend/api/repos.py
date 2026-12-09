@@ -67,7 +67,7 @@ def _row(state: FriendState, item: dict[str, Any]) -> dict[str, Any]:
     permissions = item.get("permissions")
     push = permissions.get("push") if isinstance(permissions, dict) else None
     archived = bool(item.get("archived"))
-    return {
+    row = {
         "repo": repo,
         "private": bool(item.get("private")),
         "archived": archived,
@@ -77,6 +77,10 @@ def _row(state: FriendState, item: dict[str, Any]) -> dict[str, Any]:
         "clone": {"workspace": clone.id} if clone is not None else None,
         "writable": bool(push) and not archived,
     }
+    mark = state.my_ci.mark(repo) if state.my_ci is not None else None
+    if mark is not None:
+        row["myCi"] = mark
+    return row
 
 
 @router.get("/repos")

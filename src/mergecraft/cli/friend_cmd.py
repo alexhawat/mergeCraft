@@ -390,7 +390,12 @@ def _connect_my_ci(origin: str, token: SecretStr) -> MyCiConnection:
             exc.code, "unreachable"
         )
         return MyCiConnection(
-            origin=origin, client=client, contract=None, state=state, detail=exc.message
+            origin=origin,
+            client=client,
+            contract=None,
+            state=state,
+            detail=exc.message,
+            reason=exc.message,
         )
     detail = meta.get("editor", {}).get("detail")
     if meta["contract"] != CONTRACT_VERSION:
