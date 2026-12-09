@@ -84,6 +84,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The analyzer catalog and the generated analyzer page show how every analyzer is provisioned: a
+  pinned download, a pinned PyPI version, a repository install or CI SARIF. The ten analyzers
+  mergeCraft cannot install and the container-only presidio are marked as not provisioned.
 - CI now runs each suite once per change. A pull request measures the coverage delta once, in
   the required coverage gate. A push to `main` reuses that commit's CI result for its image build
   instead of running the suite and the Action end-to-end again. The platform matrix runs on a
@@ -137,6 +140,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An analyzer whose parser raises an unexpected exception is reported as a tool error naming the
+  exception type, and the other analyzers still run and report. A run with a tool error is shown
+  as `incomplete`, never as a clean scan.
 - Policy rules are evaluated against every path the pull request changes, including files the
   review diff leaves out through the ignore globs or the diff-line budget, so a rule scoped to a
   lockfile or a generated bundle fires. A truncated files-API listing is reported as unevaluated
@@ -311,6 +317,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   credential branch could not report anything) (#1564).
 
 ### Security
+
+- Managed analyzer installs ignore repository and workflow package-manager configuration: the
+  pinned semgrep install runs from mergeCraft's analyzer cache with `--no-config` and an
+  allowlisted environment, and installs only the pinned version.
 
 - Learnings, cross-repo notes and review memory (`.mergecraft/learnings.md`,
   `xrepo-learnings.md`, `xrepo-brief.md`, `memory.json`, `feedback.json`) are read from the

@@ -28,6 +28,7 @@ from mergecraft.analyzers.cluster import cluster_findings
 from mergecraft.analyzers.dispositions import DispositionLedger
 from mergecraft.analyzers.finding import Finding
 from mergecraft.analyzers.lockfile import lock_digest
+from mergecraft.analyzers.redact import redacted_diagnostic_text
 from mergecraft.analyzers.registry import detect_enabled
 from mergecraft.analyzers.review_gate import filter_for_review
 from mergecraft.analyzers.scope import (
@@ -72,6 +73,7 @@ class CatalogScanStatus(StrEnum):
     """Glanceable catalog-level scan label (D6 / #459)."""
 
     UNAVAILABLE = "unavailable"
+    INCOMPLETE = "incomplete"
     CLEAN = "clean"
     FINDINGS = "findings"
 
@@ -96,8 +98,16 @@ def _adapter_pool() -> Iterator[ThreadPoolExecutor]:
 
 
 @dataclass(frozen=True, slots=True)
+class _AdapterCrash:
+    """An adapter raised an unexpected exception; the run reports a tool error."""
+
+    type_name: str
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
 class _AdapterExecution:
-    outcome: AdapterRunResult | KeyError | OSError | ValueError
+    outcome: AdapterRunResult | KeyError | OSError | ValueError | _AdapterCrash
     started_ns: int
     ended_ns: int
     duration_ms: int
@@ -106,22 +116,46 @@ class _AdapterExecution:
 def _timed_adapter(
     run: Callable[[], AdapterRunResult],
 ) -> _AdapterExecution:
-    """Measure the actual adapter work, including named unavailable outcomes."""
+    """Measure the actual adapter work, including named unavailable outcomes.
+
+    ``Exception`` is contained here so one analyzer whose parser raises cannot
+    abort every other analyzer's rows and findings: it becomes an
+    :class:`_AdapterCrash` the pipeline reports as a ``tool-error`` row.
+    ``BaseException`` (cancellation, interpreter shutdown) still propagates.
+    """
     check_process_cancelled()
     started = time.perf_counter()
     started_ns = time.time_ns()
-    outcome: AdapterRunResult | KeyError | OSError | ValueError
+    outcome: AdapterRunResult | KeyError | OSError | ValueError | _AdapterCrash
     try:
         outcome = run()
         check_process_cancelled()
     except (KeyError, OSError, ValueError) as exc:
         outcome = exc
+    except Exception as exc:  # contained as a reported tool error, never swallowed
+        outcome = _AdapterCrash(type(exc).__name__, str(exc))
     return _AdapterExecution(
         outcome=outcome,
         started_ns=started_ns,
         ended_ns=time.time_ns(),
         duration_ms=round((time.perf_counter() - started) * 1000),
     )
+
+
+# Run evidence names the exception type and the first line of its message; the
+# text is untrusted (it can echo a file the analyzer read) so it is redacted and
+# bounded before it reaches a row, a summary or a trace.
+_CRASH_REASON_LIMIT = 200
+
+
+def _crash_reason(crash: _AdapterCrash) -> str:
+    """Redacted, first-line, bounded reason for one crashed adapter."""
+    detail = redacted_diagnostic_text(
+        crash.message,
+        limit=_CRASH_REASON_LIMIT,
+        first_line_only=True,
+    )
+    return f"analyzer crashed: {crash.type_name}: {detail}"
 
 
 def _serialize_finding(finding: Finding) -> dict[str, Any]:
@@ -222,13 +256,19 @@ def catalog_scan_status(state: AnalyzerRunState) -> CatalogScanStatus:
 
     ``ran=False`` is always ``unavailable`` — including disabled catalogs,
     no-match diffs, and empty tool rows — even when ``findings`` is empty.
-    A catalog that executed and produced no findings is ``clean``. Mixed
-    passed + skipped rows with ``ran=True`` are not catalog-unavailable.
+    Findings always win: a catalog that ran and produced findings is
+    ``findings``. A catalog that ran, produced no findings and has a
+    ``tool-error`` row is ``incomplete`` — an analyzer that crashed is a
+    coverage gap, never a clean scan. Only a run with no findings and no tool
+    error is ``clean``. Mixed passed + skipped rows with ``ran=True`` are not
+    catalog-unavailable.
     """
     if not state.ran:
         return CatalogScanStatus.UNAVAILABLE
     if state.findings:
         return CatalogScanStatus.FINDINGS
+    if any(row.status == "tool-error" for row in state.analyzers):
+        return CatalogScanStatus.INCOMPLETE
     return CatalogScanStatus.CLEAN
 
 
@@ -487,7 +527,17 @@ def run_analyzer_pipeline(
                     "analyzer.duration_ms": execution.duration_ms,
                 }
                 span = tracer.start_span("analyzer.run", attrs_source=_snapshot_attrs(run_attrs))
-                if isinstance(result, (KeyError, OSError, ValueError)):
+                if isinstance(result, _AdapterCrash):
+                    reason = _crash_reason(result)
+                    logger.warning("analyzer {} crashed: {}", manifest.id, reason)
+                    rows.append(
+                        AnalyzerStatusRow(id=manifest.id, status="tool-error", reason=reason)
+                    )
+                    run_attrs["analyzer.exit_code"] = 1
+                    run_attrs["analyzer.findings_count"] = 0
+                    run_attrs["error"] = reason
+                    span.set_status("error", reason)
+                elif isinstance(result, (KeyError, OSError, ValueError)):
                     logger.info("analyzer {} unavailable: {}", manifest.id, result)
                     rows.append(
                         AnalyzerStatusRow(id=manifest.id, status="unavailable", reason=str(result))
