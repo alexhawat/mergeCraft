@@ -8,7 +8,7 @@ The bounds are my-ci's own (my-ci ``localci/review_pipeline.py`` and
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, Literal
+from typing import Any, Literal, LiteralString
 
 from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator, model_validator
 
@@ -185,6 +185,11 @@ def to_v2(pipeline: MyCiPipeline | list[Any]) -> list[MyCiReviewer]:
 class ContractOneError(ValueError):
     """Raised when a pipeline cannot be expressed in contract 1's shape."""
 
+    def __init__(self, reviewer_name: str, reason: LiteralString) -> None:
+        super().__init__(f"{reviewer_name} {reason}")
+        self.reviewer_name = reviewer_name
+        self.reason = reason
+
 
 def to_v1(pipeline: MyCiPipeline | list[Any]) -> list[list[dict[str, Any]]]:
     """Return *pipeline* as contract 1 chains, or raise :class:`ContractOneError`.
@@ -197,15 +202,16 @@ def to_v1(pipeline: MyCiPipeline | list[Any]) -> list[list[dict[str, Any]]]:
     """
     reviewers = to_v2(pipeline)
     for index, reviewer in enumerate(reviewers):
+        reviewer_name = reviewer.name or positional_name(index)
         expected_after = positional_name(index - 1) if index else None
         if reviewer.lens is not None:
-            raise ContractOneError(f"{reviewer.name} carries a lens")
+            raise ContractOneError(reviewer_name, "carries a lens")
         if reviewer.timeoutSeconds is not None:
-            raise ContractOneError(f"{reviewer.name} carries a timeout")
+            raise ContractOneError(reviewer_name, "carries a timeout")
         if reviewer.required is not True:
-            raise ContractOneError(f"{reviewer.name} is not required")
+            raise ContractOneError(reviewer_name, "is not required")
         if reviewer.after != expected_after:
-            raise ContractOneError(f"{reviewer.name} does not run after the reviewer before it")
+            raise ContractOneError(reviewer_name, "does not run after the reviewer before it")
     return [[slot.model_dump(mode="json") for slot in reviewer.chain] for reviewer in reviewers]
 
 

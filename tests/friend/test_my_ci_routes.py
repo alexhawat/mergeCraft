@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 
 from tests.friend.support_my_ci import (
     FIXTURES,
@@ -254,22 +255,37 @@ def test_a_save_to_a_contract_one_my_ci_sends_chains(friend_repo: Path) -> None:
     assert sent["revision"] == body["revision"]
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "reason"),
+    [
+        ("lens", "security", "carries a lens"),
+        ("timeoutSeconds", 90, "carries a timeout"),
+        ("required", False, "is not required"),
+        ("after", None, "does not run after the reviewer before it"),
+    ],
+)
 def test_a_save_to_a_contract_one_my_ci_refuses_what_it_cannot_express(
     friend_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    field: str,
+    value: str | int | None,
+    reason: str,
 ) -> None:
+    from mergecraft.friend.hosted.models import ContractOneError
+
+    # Internal diagnostics must never become part of the HTTP response.
+    monkeypatch.setattr(ContractOneError, "__str__", lambda self: "private diagnostic")
     stub = Stub()
     client = _app(friend_repo, stub)
-    for pipeline, word in (
-        (_shape_two(lens="security"), "lens"),
-        (_shape_two(required=False), "required"),
-    ):
-        body = {**answer("review")["request"]["body"], "pipeline": pipeline}
-        response = client.put("/api/my-ci/repos/o/r/review", json=body, headers=auth())
-        assert response.status_code == 409, response.text
-        payload = response.json()["error"]
-        assert payload["code"] == "contract"
-        assert "contract 1" in payload["message"]
-        assert word in payload["message"]
+    pipeline = _shape_two()
+    pipeline[1][field] = value
+    body = {**answer("review")["request"]["body"], "pipeline": pipeline}
+    response = client.put("/api/my-ci/repos/o/r/review", json=body, headers=auth())
+    assert response.status_code == 409, response.text
+    assert response.json()["error"] == {
+        "code": "contract",
+        "message": f"my-ci speaks contract 1 and this pipeline cannot be written there: reviewer-2 {reason}",
+    }
     assert not [item for item in stub.requests if item["method"] == "PUT"]
 
 

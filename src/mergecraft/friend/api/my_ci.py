@@ -117,7 +117,8 @@ def _contract_pipeline(
         return None, _error(
             409,
             "contract",
-            f"my-ci speaks contract 1 and this pipeline cannot be written there: {exc}",
+            "my-ci speaks contract 1 and this pipeline cannot be written there: "
+            f"{exc.reviewer_name} {exc.reason}",
         )
 
 
