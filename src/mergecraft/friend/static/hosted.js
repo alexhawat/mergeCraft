@@ -305,6 +305,9 @@ const context = {
   editBase,
   setSkipPaths: (lines) => editBase([{ kind: "skipPaths.set", value: lines }]),
   setKey: async (name) => {
+    if (state.readOnly) {
+      return;
+    }
     try {
       await bridge.request("set-key", { name });
       await reloadBase();

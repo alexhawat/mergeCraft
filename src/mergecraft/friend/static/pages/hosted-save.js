@@ -134,7 +134,6 @@ export async function render(state, context) {
   const origins = state.effective.origins;
   const log = draft.log || [];
   const baseOps = log.filter((operation) => ownerOf(operation, origins) === "base");
-  const myCiOps = log.filter((operation) => ownerOf(operation, origins) !== "base");
   const summary = describeMyCiChanges(state);
 
   const section = element("section", "hosted-save");
@@ -149,7 +148,7 @@ export async function render(state, context) {
     routeError = error.message;
   }
 
-  const missing = missingKeys(draft);
+  const missing = missingKeys({ ...draft, secretNames: state.secretNames });
   if (missing.length) {
     const keys = element("section", "missing-keys");
     keys.appendChild(element("h2", null, "Missing keys"));
@@ -186,7 +185,7 @@ export async function render(state, context) {
     ? refused.map((entry) => entry.reason).join("; ")
     : routeError;
 
-  if (summary.length || myCiOps.length) {
+  if (summary.length) {
     const myCi = group("Saved in my-ci");
     const list = element("ul", "changes");
     for (const line of summary) {
@@ -206,25 +205,33 @@ export async function render(state, context) {
     section.appendChild(myCi);
   }
 
+  let baseAnswer = null;
+  let baseFailure = null;
   if (baseOps.length) {
-    const base = group("Pull request to the host");
-    let answer = null;
-    let failure = null;
     try {
-      answer = await context.recomputeBase(baseOps);
+      baseAnswer = await context.recomputeBase(baseOps);
     } catch (error) {
-      failure = error.message;
+      baseFailure = error.message;
     }
+  }
+  const baseChanged =
+    baseOps.length > 0 &&
+    (baseAnswer === null ||
+      baseAnswer.configText !== state.loadBaseText ||
+      (baseAnswer.diff || "").trim() !== "");
+
+  if (baseChanged) {
+    const base = group("Pull request to the host");
     let reproducible = true;
     let baseIssue = null;
-    if (answer) {
-      reproducible = answer.configText === draft.baseText;
-      const issues = Array.isArray(answer.issues) ? answer.issues : [];
+    if (baseAnswer) {
+      reproducible = baseAnswer.configText === draft.baseText;
+      const issues = Array.isArray(baseAnswer.issues) ? baseAnswer.issues : [];
       baseIssue = issues.find((issue) => issue.severity === "error") || null;
       const diff = element("div", "base-diff");
-      renderDiff(diff, { diff: answer.diff || "" });
+      renderDiff(diff, { diff: baseAnswer.diff || "" });
       base.appendChild(diff);
-      for (const warning of answer.commentWarnings || []) {
+      for (const warning of baseAnswer.commentWarnings || []) {
         base.appendChild(element("p", "warning-line", warning.message));
       }
     }
@@ -233,8 +240,8 @@ export async function render(state, context) {
     }
     base.appendChild(element("p", "muted", BASE_EFFECT));
     let reason = blocked ? blockedReason : null;
-    if (!reason && failure) {
-      reason = failure;
+    if (!reason && baseFailure) {
+      reason = baseFailure;
     }
     if (!reason && !reproducible) {
       reason = "the base changes could not be reproduced";
@@ -257,7 +264,7 @@ export async function render(state, context) {
     section.appendChild(base);
   }
 
-  if (!summary.length && !baseOps.length) {
+  if (!summary.length && !baseChanged) {
     section.appendChild(notice("Nothing has changed yet."));
   }
   return section;

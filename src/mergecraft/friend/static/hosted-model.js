@@ -11,6 +11,16 @@ const BASE_TEXT_MAX = 512 * 1024;
 export const PIPELINE_LIMITS = { reviewers: 16, slots: 3 };
 //: Where an item of the effective config comes from.
 const ORIGINS = ["base", "my-ci", "fixed"];
+//: The my-ci settings keys contract 1 carries.
+const SETTINGS_KEYS = [
+  "ciRequiresReview",
+  "failureThreshold",
+  "publishWorkflowReview",
+  "review",
+  "runBotPrs",
+  "timeoutSeconds",
+  "tokenCeiling",
+];
 
 function badReply(what) {
   const error = new Error(`my-ci's ${what} reply does not have the shape this page expects`);
@@ -207,7 +217,61 @@ function checkLoad(payload) {
   if (!isBaseRevision(payload.base)) {
     throw badReply("load");
   }
+  if (!isSettings(payload.settings) || !isPipeline(payload.pipeline)) {
+    throw badReply("load");
+  }
+  if (!isSecretNames(payload.secretNames) || !isText(payload.revision, 2000)) {
+    throw badReply("load");
+  }
   return payload;
+}
+
+function isSettings(value) {
+  if (!hasExactKeys(value, SETTINGS_KEYS)) {
+    return false;
+  }
+  return (
+    typeof value.review === "boolean" &&
+    ["major", "minor", "trivial"].includes(value.failureThreshold) &&
+    typeof value.ciRequiresReview === "boolean" &&
+    Number.isInteger(value.timeoutSeconds) &&
+    value.timeoutSeconds >= 60 &&
+    value.timeoutSeconds <= 3000 &&
+    (value.tokenCeiling === null ||
+      (Number.isInteger(value.tokenCeiling) &&
+        value.tokenCeiling >= 1 &&
+        value.tokenCeiling <= 100000000)) &&
+    typeof value.publishWorkflowReview === "boolean" &&
+    typeof value.runBotPrs === "boolean"
+  );
+}
+
+function isSlot(value) {
+  if (!hasExactKeys(value, ["credential", "label", "model"])) {
+    return false;
+  }
+  const label = typeof value.label === "string" ? value.label.trim() : "";
+  return (
+    label.length >= 1 &&
+    label.length <= 80 &&
+    isText(value.model, 180) &&
+    value.model.length > 0 &&
+    isText(value.credential, 101) &&
+    value.credential.length > 0
+  );
+}
+
+function isPipeline(value) {
+  if (!Array.isArray(value) || value.length > PIPELINE_LIMITS.reviewers) {
+    return false;
+  }
+  return value.every(
+    (chain) =>
+      Array.isArray(chain) &&
+      chain.length >= 1 &&
+      chain.length <= PIPELINE_LIMITS.slots &&
+      chain.every(isSlot),
+  );
 }
 
 /**
