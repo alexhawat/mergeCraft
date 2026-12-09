@@ -119,7 +119,6 @@ def _run_pipeline(
     )
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 @pytest.mark.parametrize(
     "crash_type",
     [TypeError, AttributeError, RuntimeError, json.JSONDecodeError],
@@ -190,7 +189,6 @@ def _apply_with_real_base_run(
     return head, reported
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_a_base_run_crash_costs_only_that_analyzers_suppression(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -241,7 +239,6 @@ def _stub_unparsable_ruff(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> No
     )
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_unparsable_output_is_not_clean(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from mergecraft.analyzers import adapters, pipeline
     from mergecraft.analyzers.registry import get_manifest
@@ -273,7 +270,6 @@ def test_unparsable_output_is_not_clean(tmp_path: Path, monkeypatch: pytest.Monk
     assert str(pipeline.catalog_scan_status(state)) == "incomplete"
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_unparsable_contract_tool_output_is_a_tool_error() -> None:
     from mergecraft.analyzers.contracts import _unparsable_result
 
