@@ -73,6 +73,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Contributor tooling can record a sanitised corpus of provider CLI streams and GitHub
+  error bodies: `scripts/capture_external_shapes.py` runs each CLI with the argv the product
+  uses (pinned by a test) and writes a manifest with the CLI or API version and capture date;
+  `scripts/capture_sanitiser.py` rewrites tokens, account ids, email addresses, private
+  hostnames, local paths and private IPs before anything is written and refuses a capture that
+  still carries a forbidden literal; `tests/support/recorded.py` loads a capture, and a guard
+  rejects a new hand-written provider or GitHub shape in a test.
 - `mergecraft --help` lists the core commands only (`init`, `auth`, `provider`, `doctor`,
   `review`, `workflow`). Every experimental command keeps its name, flags, exit codes and shell
   completion, and `mergecraft --help-all` lists them; `docs/cli.md` groups them in their own

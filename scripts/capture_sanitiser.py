@@ -1,0 +1,537 @@
+"""Sanitise one captured provider stream or GitHub response before it is written.
+
+Rules (D8), applied in this order: an account id keyed by name, tokens,
+provider request ids, email addresses, repository slugs, local paths, private
+IPv4 addresses and URLs whose host is not a public API. GitHub web URLs
+(``github.com/<owner>/<repo>``, ``github.com/<login>``), API account paths
+(``users/<login>``, ``orgs/<org>``) and avatar paths
+(``avatars.githubusercontent.com/u/<id>``) are rewritten to the same
+placeholders as the fields they repeat. A placeholder is stable
+inside one capture: the same input value always maps to the same output value.
+
+``verify_clean`` re-runs every rule's detection pattern and every forbidden
+literal (also JSON-escaped, URL-encoded and base64 forms) over the result and
+raises ``SanitisationError`` on the first residue. ``sanitise_capture`` calls it
+before returning, so a capture that still carries a secret is never written.
+
+Module: scripts.capture_sanitiser
+Depends: base64, dataclasses, json, re, urllib.parse, mergecraft.analyzers.redact
+
+Exports:
+    PUBLIC_HOSTS — hosts a capture may keep.
+    SanitisationError — a residue survives, or a forbidden literal is present.
+    SanitisedCapture — the rewritten text and the rule counts.
+    sanitise_capture — rewrite one capture and verify the result.
+    verify_clean — raise when a secret shape or a forbidden literal survives.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+import urllib.parse
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Final
+
+from mergecraft.analyzers.redact import redact_secrets
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Sequence
+
+#: Hosts a capture keeps: the public APIs the product talks to and the public
+#: documentation sites a stream may cite.
+PUBLIC_HOSTS: Final[frozenset[str]] = frozenset(
+    {
+        "api.github.com",
+        "github.com",
+        "raw.githubusercontent.com",
+        "ghcr.io",
+        "objects.githubusercontent.com",
+        "api.anthropic.com",
+        "api.openai.com",
+        "generativelanguage.googleapis.com",
+        "api.opencode.ai",
+        "registry.npmjs.org",
+        "pypi.org",
+        "files.pythonhosted.org",
+        "docs.anthropic.com",
+        "platform.openai.com",
+    }
+)
+
+#: JSON keys whose value is an account identifier.
+_ACCOUNT_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "id",
+        "node_id",
+        "login",
+        "actor_id",
+        "user_id",
+        "installation_id",
+        "sender_id",
+        "owner_id",
+        "gravatar_id",
+    }
+)
+
+_TOKEN_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
+    re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
+    re.compile(r"gh[pso]_[A-Za-z0-9]{20,}"),
+    re.compile(r"sk-ant-[A-Za-z0-9._-]{10,}"),
+    re.compile(r"sk-[A-Za-z0-9]{20,}"),
+    re.compile(r"AIza[A-Za-z0-9_-]{30,}"),
+    re.compile(r"eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]{5,}"),
+    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._-]{10,}"),
+)
+
+_PROVIDER_ID_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"\b(?P<prefix>org|user|req|sess|thr|msg)(?:-|_)[A-Za-z0-9]{4,}"
+)
+
+_EMAIL_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"
+)
+
+_REPOSITORY_PATTERN: Final[re.Pattern[str]] = re.compile(r"repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
+
+#: ``github.com`` path segments that are not an owner, a repository or a login.
+_GITHUB_RESERVED_SEGMENTS: Final[frozenset[str]] = frozenset(
+    {
+        "about",
+        "actions",
+        "app",
+        "contents",
+        "deployments",
+        "git",
+        "hooks",
+        "installations",
+        "marketplace",
+        "packages",
+        "projects",
+        "rate_limit",
+        "reactions",
+        "repos",
+        "teams",
+        "apps",
+        "codespaces",
+        "collections",
+        "contact",
+        "customer-stories",
+        "dashboard",
+        "discussions",
+        "enterprise",
+        "events",
+        "explore",
+        "features",
+        "issues",
+        "join",
+        "login",
+        "new",
+        "notifications",
+        "orgs",
+        "organizations",
+        "pricing",
+        "pulls",
+        "readme",
+        "search",
+        "security",
+        "settings",
+        "site",
+        "sponsors",
+        "star",
+        "team",
+        "topics",
+        "trending",
+        "users",
+    }
+)
+
+#: A web URL names the owner and repository (or a login) in its path.
+_GITHUB_WEB_URL_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"github\.com/(?P<first>[A-Za-z0-9_.-]+)(?P<second>/[A-Za-z0-9_.-]+)?"
+)
+
+#: A GitHub API path that names an account: ``users/<login>`` or ``orgs/<org>``.
+_GITHUB_ACCOUNT_PATH_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"(?P<kind>users|orgs)/(?P<name>[A-Za-z0-9-]+)"
+)
+
+#: An avatar URL repeats the account id in its path.
+_AVATAR_PATH_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"avatars\.githubusercontent\.com/u/(?P<id>\d+)"
+)
+
+#: A JSON ``gravatar_id`` value that still looks like a real hash.
+_GRAVATAR_VALUE_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r'"gravatar_id"\s*:\s*"(?P<id>[0-9a-f]{8,})"'
+)
+
+#: A review permalink carries the review's numeric id in its fragment. The
+#: fragment is rewritten to ``#review-<n>`` because ``redact_secrets`` treats the
+#: original word-plus-number token as a secret and replaces the whole URL.
+_REVIEW_FRAGMENT_PATTERN: Final[re.Pattern[str]] = re.compile(r"#pullrequestreview-(?P<id>\d+)")
+
+_HOME_PATH_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"(?:/(?:home|Users)/[^\s\"'<>]+|/tmp/[^\s\"'<>]+)"
+)
+
+_PRIVATE_IP_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
+    r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
+    r"|192\.168\.\d{1,3}\.\d{1,3})\b"
+)
+
+#: Private suffixes a hostname carries even when it appears in prose, not a URL.
+_PRIVATE_HOST_SUFFIXES: Final[str] = "corp|internal|local|lan|home|intranet|localdomain|svc"
+
+_PRIVATE_BARE_HOST_PATTERN: Final[re.Pattern[str]] = re.compile(
+    rf"\b(?P<host>[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?"
+    rf"(?:\.[A-Za-z0-9-]+)*\.(?:{_PRIVATE_HOST_SUFFIXES}))\b"
+)
+
+_URL_HOST_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"(?<=https://)(?P<host>[A-Za-z0-9.-]+)|(?<=http://)(?P<plain_host>[A-Za-z0-9.-]+)"
+)
+
+_PLACEHOLDER_HOST = "example.invalid"
+_DOCUMENTATION_IP = "192.0.2."
+
+
+class SanitisationError(RuntimeError):
+    """A capture cannot be written: a secret shape or a forbidden literal survives."""
+
+
+@dataclass(frozen=True, slots=True)
+class SanitisedCapture:
+    """The rewritten capture text and the rule counts applied to it."""
+
+    content: str
+    rules: tuple[dict[str, Any], ...]
+
+
+class _State:
+    """Per-capture counters and the value -> placeholder map."""
+
+    def __init__(self) -> None:
+        self._counts: dict[str, int] = {}
+        self._placeholders: dict[tuple[str, str], str] = {}
+        self._next: dict[str, int] = {}
+
+    def bump(self, rule: str, count: int = 1) -> None:
+        if count:
+            self._counts[rule] = self._counts.get(rule, 0) + count
+
+    def placeholder(self, rule: str, value: str, template: str) -> str:
+        key = (rule, value)
+        existing = self._placeholders.get(key)
+        if existing is not None:
+            return existing
+        self._next[rule] = self._next.get(rule, 0) + 1
+        rendered = template.format(n=self._next[rule])
+        self._placeholders[key] = rendered
+        self.bump(rule)
+        return rendered
+
+    def rules(self) -> tuple[dict[str, Any], ...]:
+        return tuple(
+            {"rule": rule, "count": count} for rule, count in self._counts.items() if count
+        )
+
+
+def _replace_tokens(text: str, state: _State) -> str:
+    if not text:
+        return text
+    redacted = redact_secrets(text)
+    if redacted != text:
+        state.bump("token")
+        text = redacted
+    for pattern in _TOKEN_PATTERNS:
+        text = pattern.sub(
+            lambda match: state.placeholder("token", match.group(), "<TOKEN-{n}>"), text
+        )
+    return text
+
+
+def _replace_provider_ids(text: str, state: _State) -> str:
+    def _sub(match: re.Match[str]) -> str:
+        if "-placeholder" in match.group():
+            return match.group()
+        return state.placeholder(
+            "account_id", match.group(), match.group("prefix") + "-placeholder-{n}"
+        )
+
+    return _PROVIDER_ID_PATTERN.sub(_sub, text)
+
+
+def _replace_emails(text: str, state: _State) -> str:
+    def _sub(match: re.Match[str]) -> str:
+        value = match.group()
+        if value.endswith("@" + _PLACEHOLDER_HOST):
+            return value
+        return state.placeholder("email", value, "user-{n}@" + _PLACEHOLDER_HOST)
+
+    return _EMAIL_PATTERN.sub(_sub, text)
+
+
+def _replace_repositories(text: str, state: _State) -> str:
+    def _sub(match: re.Match[str]) -> str:
+        value = match.group()
+        if value == "repos/acme/demo":
+            return value
+        state.bump("repository")
+        return "repos/acme/demo"
+
+    return _REPOSITORY_PATTERN.sub(_sub, text)
+
+
+def _replace_review_fragments(text: str, state: _State) -> str:
+    def _sub(match: re.Match[str]) -> str:
+        return "#review-" + state.placeholder("account_id", match.group("id"), "{n}")
+
+    return _REVIEW_FRAGMENT_PATTERN.sub(_sub, text)
+
+
+def _replace_avatar_paths(text: str, state: _State) -> str:
+    def _sub(match: re.Match[str]) -> str:
+        value = match.group("id")
+        placeholder = state.placeholder("account_id", value, "id-placeholder-{n}")
+        return f"avatars.githubusercontent.com/u/{placeholder}"
+
+    return _AVATAR_PATH_PATTERN.sub(_sub, text)
+
+
+def _replace_github_account_paths(text: str, state: _State) -> str:
+    def _sub(match: re.Match[str]) -> str:
+        kind, name = match.group("kind"), match.group("name")
+        if "-placeholder" in name:
+            return match.group()
+        template = "acct-placeholder-{n}" if kind == "users" else "org-placeholder-{n}"
+        return f"{kind}/" + state.placeholder("account_id", name, template)
+
+    return _GITHUB_ACCOUNT_PATH_PATTERN.sub(_sub, text)
+
+
+def _replace_github_web_urls(text: str, state: _State) -> str:
+    def _sub(match: re.Match[str]) -> str:
+        first = match.group("first")
+        second = match.group("second")
+        if first in _GITHUB_RESERVED_SEGMENTS:
+            return match.group()
+        if second is None:
+            if "-placeholder" in first:
+                return match.group()
+            return "github.com/" + state.placeholder("account_id", first, "acct-placeholder-{n}")
+        if first == "acme" and second == "/demo":
+            return match.group()
+        state.bump("repository")
+        return "github.com/acme/demo"
+
+    return _GITHUB_WEB_URL_PATTERN.sub(_sub, text)
+
+
+def _replace_paths(text: str, state: _State) -> str:
+    def _sub(match: re.Match[str]) -> str:
+        value = match.group()
+        if value.startswith("<WORKDIR>"):
+            return value
+        state.bump("path")
+        return "<WORKDIR>"
+
+    return _HOME_PATH_PATTERN.sub(_sub, text)
+
+
+def _replace_ips(text: str, state: _State) -> str:
+    def _sub(match: re.Match[str]) -> str:
+        return state.placeholder("ip", match.group(), _DOCUMENTATION_IP + "{n}")
+
+    return _PRIVATE_IP_PATTERN.sub(_sub, text)
+
+
+def _replace_hosts(text: str, state: _State) -> str:
+    def _sub(match: re.Match[str]) -> str:
+        host = match.group("host") or match.group("plain_host")
+        if host in PUBLIC_HOSTS or host.endswith("." + _PLACEHOLDER_HOST):
+            return host
+        return state.placeholder("hostname", host, "host-{n}." + _PLACEHOLDER_HOST)
+
+    return _URL_HOST_PATTERN.sub(_sub, text)
+
+
+def _replace_bare_hosts(text: str, state: _State) -> str:
+    def _sub(match: re.Match[str]) -> str:
+        host = match.group("host")
+        if host in PUBLIC_HOSTS or host.endswith("." + _PLACEHOLDER_HOST):
+            return host
+        return state.placeholder("hostname", host, "host-{n}." + _PLACEHOLDER_HOST)
+
+    return _PRIVATE_BARE_HOST_PATTERN.sub(_sub, text)
+
+
+def _apply_rules(text: str, state: _State) -> str:
+    # Web URLs go first: redact_secrets treats a numeric review fragment as a
+    # secret and would replace the whole URL, losing the shape a capture records.
+    text = _replace_review_fragments(text, state)
+    text = _replace_github_web_urls(text, state)
+    text = _replace_avatar_paths(text, state)
+    text = _replace_github_account_paths(text, state)
+    text = _replace_tokens(text, state)
+    text = _replace_provider_ids(text, state)
+    text = _replace_emails(text, state)
+    text = _replace_repositories(text, state)
+    text = _replace_paths(text, state)
+    text = _replace_ips(text, state)
+    text = _replace_hosts(text, state)
+    return _replace_bare_hosts(text, state)
+
+
+def _rewrite_value(value: Any, state: _State, key: str | None = None) -> Any:
+    if isinstance(value, dict):
+        return {name: _rewrite_value(item, state, key=name) for name, item in value.items()}
+    if isinstance(value, list):
+        return [_rewrite_value(item, state, key=key) for item in value]
+    if (
+        key in _ACCOUNT_KEYS
+        and isinstance(value, (str, int))
+        and not isinstance(value, bool)
+        and value != ""
+    ):
+        prefix = "id" if isinstance(value, int) else "acct"
+        return state.placeholder("account_id", str(value), prefix + "-placeholder-{n}")
+    if isinstance(value, str):
+        return _apply_rules(value, state)
+    return value
+
+
+def _rewrite_line(line: str, state: _State) -> str:
+    if not line.strip():
+        return line
+    try:
+        parsed = json.loads(line)
+    except json.JSONDecodeError:
+        return _apply_rules(line, state)
+    rewritten = _rewrite_value(parsed, state)
+    if rewritten == parsed:
+        return line
+    return json.dumps(rewritten, ensure_ascii=False)
+
+
+def _rewrite_text(text: str, state: _State) -> str:
+    return "\n".join(_rewrite_line(line, state) for line in text.split("\n"))
+
+
+def _encoded_forms(literal: str) -> tuple[str, ...]:
+    raw = literal.encode("utf-8")
+    forms = {
+        literal,
+        json.dumps(literal)[1:-1],
+        urllib.parse.quote(literal, safe=""),
+        base64.b64encode(raw).decode("ascii"),
+        base64.urlsafe_b64encode(raw).decode("ascii").rstrip("="),
+    }
+    return tuple(form for form in forms if form)
+
+
+def _refuse_forbidden_literals(text: str, forbid_literals: Iterable[str]) -> None:
+    for literal in forbid_literals:
+        if not literal:
+            continue
+        if any(form in text for form in _encoded_forms(literal)):
+            raise SanitisationError(
+                "forbidden literal is present in the captured output; "
+                "re-run the capture with a clean value"
+            )
+
+
+def verify_clean(content: str, *, forbid_literals: Iterable[str] = ()) -> None:
+    """Raise ``SanitisationError`` when a secret shape or a forbidden literal survives."""
+    _refuse_forbidden_literals(content, forbid_literals)
+    residue: list[str] = []
+    for pattern in _TOKEN_PATTERNS:
+        if pattern.search(content):
+            residue.append("token")
+    if any("-placeholder" not in match.group() for match in _PROVIDER_ID_PATTERN.finditer(content)):
+        residue.append("account_id")
+    if any(
+        not match.group().endswith("@" + _PLACEHOLDER_HOST)
+        for match in _EMAIL_PATTERN.finditer(content)
+    ):
+        residue.append("email")
+    if any(match.group() != "repos/acme/demo" for match in _REPOSITORY_PATTERN.finditer(content)):
+        residue.append("repository")
+    if _REVIEW_FRAGMENT_PATTERN.search(content):
+        residue.append("account_id")
+    for match in _GITHUB_WEB_URL_PATTERN.finditer(content):
+        first = match.group("first")
+        second = match.group("second")
+        if first in _GITHUB_RESERVED_SEGMENTS:
+            continue
+        if second is None:
+            if "-placeholder" in first:
+                continue
+            residue.append("account_id")
+            break
+        if first == "acme" and second == "/demo":
+            continue
+        residue.append("repository")
+        break
+    if any(
+        "-placeholder" not in match.group("name")
+        for match in _GITHUB_ACCOUNT_PATH_PATTERN.finditer(content)
+    ):
+        residue.append("account_id")
+    if re.search(r"/u/\d+", content) or _GRAVATAR_VALUE_PATTERN.search(content):
+        residue.append("account_id")
+    if _HOME_PATH_PATTERN.search(content):
+        residue.append("path")
+    if any(
+        not match.group().startswith(_DOCUMENTATION_IP)
+        for match in _PRIVATE_IP_PATTERN.finditer(content)
+    ):
+        residue.append("ip")
+    for match in _URL_HOST_PATTERN.finditer(content):
+        host = match.group("host") or match.group("plain_host")
+        if host in PUBLIC_HOSTS or host.endswith("." + _PLACEHOLDER_HOST):
+            continue
+        residue.append("hostname")
+        break
+    if _PRIVATE_BARE_HOST_PATTERN.search(content):
+        residue.append("hostname")
+    if residue:
+        raise SanitisationError(
+            "sanitised capture still matches: " + ", ".join(sorted(set(residue)))
+        )
+
+
+def sanitise_capture(
+    text_or_json: str | dict[str, Any] | list[Any],
+    *,
+    forbid_literals: Sequence[str] = (),
+) -> SanitisedCapture:
+    """Rewrite one capture and verify the result; raise when it is not clean.
+
+    ``text_or_json`` may be a whole document (a string or parsed JSON) or the
+    text of one capture file; every JSON line is rewritten structurally, every
+    other line through the text rules.
+    """
+    state = _State()
+    if isinstance(text_or_json, str):
+        raw = text_or_json
+    else:
+        raw = json.dumps(text_or_json, indent=2, ensure_ascii=False)
+    _refuse_forbidden_literals(raw, forbid_literals)
+    if isinstance(text_or_json, str):
+        content = _rewrite_text(text_or_json, state)
+    else:
+        content = json.dumps(_rewrite_value(text_or_json, state), indent=2, ensure_ascii=False)
+    verify_clean(content, forbid_literals=forbid_literals)
+    return SanitisedCapture(content=content, rules=state.rules())
+
+
+__all__ = [
+    "PUBLIC_HOSTS",
+    "SanitisationError",
+    "SanitisedCapture",
+    "sanitise_capture",
+    "verify_clean",
+]
