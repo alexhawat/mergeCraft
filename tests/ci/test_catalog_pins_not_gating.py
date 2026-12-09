@@ -16,7 +16,7 @@ import json
 import re
 from typing import Any, Final
 
-from tests.ci.workflow_support import REPO_ROOT, WORKFLOWS, load_workflow, read_text
+from tests.ci.workflow_support import REPO_ROOT, WORKFLOWS, load_workflow, read_text, workflow_on
 
 _CHECK: Final = "catalog-pins-check"
 _GENERATOR_TARGETS: Final = frozenset({"catalog-pins", _CHECK})
@@ -44,9 +44,9 @@ def _makefile() -> tuple[dict[str, tuple[list[str], str]], dict[str, str]]:
             continue
         header = _TARGET_HEADER.match(line)
         if header and not header.group(1).startswith("."):
-            current = header.group(1)
-            prereqs = header.group(2).split("##", 1)[0].split()
-            targets[current] = (prereqs, "")
+            name = header.group(1)
+            targets[name] = (header.group(2).split("##", 1)[0].split(), "")
+            current = name
     return targets, variables
 
 
@@ -123,7 +123,8 @@ def test_only_the_catalog_pins_workflow_runs_the_check() -> None:
 
 def test_the_catalog_pins_workflow_reports_no_required_context() -> None:
     doc = load_workflow(_OWN_WORKFLOW)
-    on_block = doc.get("on", doc.get(True))
+    on_block = workflow_on(doc)
+    assert isinstance(on_block, dict), on_block
     names = {str(doc.get("name", ""))}
     for job_id, job in doc["jobs"].items():
         names |= {str(job_id), str(job.get("name", job_id))}
