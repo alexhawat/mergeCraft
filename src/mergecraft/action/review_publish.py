@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -35,7 +34,7 @@ if TYPE_CHECKING:
     from mergecraft.mcp.context import ToolContext
     from mergecraft.memory.feedback import FeedbackReport
 
-from mergecraft.action.review_policy import _lite_completion_conclusion
+from mergecraft.action.review_policy import _lite_completion_conclusion, bind_skip_head
 from mergecraft.action.review_record import (
     _cost_summary,
     _token_summary,
@@ -169,19 +168,14 @@ async def _publish_policy_skip(ctx: RunContext, reason: str) -> MainResult:
     """Publish a head-bound record of a deliberate no-op and neutral checks."""
     tool_context = ctx.tool_context
     assert tool_context is not None
-    from mergecraft.config.trust_policy import bound_head_sha
-    from mergecraft.mcp.tool_state import primary_repo_state
 
-    head_sha = bound_head_sha(
-        ctx.gh_event or {}, event_name=os.environ.get("GITHUB_EVENT_NAME", "")
-    )
-    if not head_sha:
+    head_sha = bind_skip_head(tool_context, ctx.gh_event)
+    if head_sha is None:
         return MainResult(
             success=False,
             error="Cannot record a review policy skip without a bound PR head.",
             outcome=RunOutcome.inconclusive,
         )
-    primary_repo_state(tool_context.tool_state).checkout_sha = head_sha
     # Unavailable draft-lite work stays inconclusive and cannot use the
     # workflow exception for an explicit policy decision to run no review.
     triage = (

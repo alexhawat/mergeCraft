@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from tests.support.approval import packet_approval
 
 from mergecraft.analyzers.finding import make_finding
 from mergecraft.evidence.gate_policy import GateAction
@@ -69,7 +70,6 @@ def _auto_merge_action(packet: MergeEvidencePacket) -> GateAction:
     ],
 )
 def test_never_auto_merge(case: str) -> None:
-    from mergecraft.agents.gates import decide_approval
 
     packet = _low_blast_packet()
     run_succeeded = True
@@ -116,7 +116,7 @@ def test_never_auto_merge(case: str) -> None:
             deterministic_checks=[{"name": "ci", "status": "unavailable", "command": "make ci"}]
         )
 
-    decision = decide_approval(packet, run_succeeded=run_succeeded, tier=tier)
+    decision = packet_approval(packet, run_succeeded=run_succeeded, tier=tier)
     packet_with_decision = packet.model_copy(update={"decision": decision})
     action = _auto_merge_action(packet_with_decision)
     assert action != GateAction.AUTO_MERGE
@@ -137,7 +137,7 @@ def test_minor_findings_are_auto_merge_eligible_on_a_low_risk_change() -> None:
     lets it act. Any ``Critical`` or ``Major`` finding still denies it, as
     ``never_auto_merge[blocker_present]`` pins above.
     """
-    from mergecraft.agents.gates import _is_low_risk_passing, decide_approval
+    from mergecraft.agents.gates import _is_low_risk_passing
 
     minor = make_finding(
         tool="ruff",
@@ -156,7 +156,7 @@ def test_minor_findings_are_auto_merge_eligible_on_a_low_risk_change() -> None:
         blast_radius=_low_blast_packet().blast_radius,
         files_changed=["src/x.py"],
     )
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     decided = packet.model_copy(update={"decision": decision})
 
     assert decision.verdict == "success"
@@ -191,11 +191,11 @@ def test_forged_decided_by_cannot_trigger_auto_merge() -> None:
 
 
 def test_low_risk_passing_actually_checks_run_succeeded() -> None:
-    from mergecraft.agents.gates import _is_low_risk_passing, decide_action, decide_approval
+    from mergecraft.agents.gates import _is_low_risk_passing, decide_action
     from mergecraft.evidence.gate_policy import DEFAULT_GATE_POLICIES
 
     packet = _low_blast_packet()
-    decision = decide_approval(packet, run_succeeded=False, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=False, tier="trusted")
     packet_with = packet.model_copy(update={"decision": decision})
     assert decide_action(packet_with, policy=DEFAULT_GATE_POLICIES) != GateAction.AUTO_MERGE
     assert not _is_low_risk_passing(packet_with)

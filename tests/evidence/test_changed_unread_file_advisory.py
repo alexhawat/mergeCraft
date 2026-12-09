@@ -12,10 +12,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from mergecraft.agents.gates import BLOCKING_SEVERITIES, blocking_findings, decide_approval
+from mergecraft.agents.gates import BLOCKING_SEVERITIES, blocking_findings
 from mergecraft.evidence.build import build_packet
 from mergecraft.evidence.trajectory import ToolCallRecord, TrajectoryRecord
 from mergecraft.evidence.trajectory_audit import TRAJECTORY_CHECKS, audit_trajectory
+from tests.support.approval import packet_approval
 
 
 def _record(**overrides: Any) -> TrajectoryRecord:
@@ -95,7 +96,7 @@ def test_the_unread_findings_do_not_block_the_approval_decision() -> None:
         deterministic_checks=[],
         self_assessment={"would_approve": True, "sha": "cafe"},
     )
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
 
     assert decision.verdict == "success"
     assert packet.run_health is not None

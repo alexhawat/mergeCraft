@@ -80,6 +80,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `mergecraft-approval` is `success` only when a review verdict was accepted for the reviewed
+  commit. A run that wrote a summary, selected Plan, selected no mode, or ran under the shadow
+  protocol ends `neutral`, so a maintainer can require the check as the merge gate it claims
+  to be.
+
+- A required secondary reviewer that records no run now fails the roster, however many
+  reviewers are required. With exactly one required reviewer, a silent one used to count as
+  clean.
+
+- Re-finalising a prepared evidence packet reaches the same conclusion as its first assembly.
+  A packet whose diff could not be parsed no longer turns `neutral` into `success` when it is
+  finalised a second time.
+
+- A skipped run publishes its checks on the commit it evaluated, or not at all. The same-head,
+  superseded-head, ignore-paths, triage-skip and lite skip gates used to publish on whatever
+  head the pull request had at publish time.
+
+- A run whose model chain ends without a usable review — for example, the model selected no
+  mode — is `inconclusive` (exit `20`, previously `0`).
+
 - Documentation now tells the truth about the product's state: the landing page states the alpha
   status, the unmeasured review quality, the fork-secret posture and the CLI-only features before
   the quickstart; consumer docs name the `mergecraft-approval` check as the gate and the
@@ -131,6 +151,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whose newest review passed is reviewed again, as in 0.1.0a6 (#1490).
 - The comments on this repository's advisory Sonnet review job no longer say
   the pinned Action ignores `review_event`.
+
+- A review is published only on the commit it reviewed and once per commit, and an
+  approval from a run that then failed is dismissed. GitHub's validation errors keep the
+  inline comments it accepts and never change the review event silently. Invalid finding
+  lines are refused at submission and published file-level instead of stopping
+  publication. Rate-limited review writes are retried within a bound. Check summaries and
+  inline comments are capped with a visible truncation note.
 
 ### Internal
 
@@ -184,6 +211,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Learnings, cross-repo notes and review memory (`.mergecraft/learnings.md`,
+  `xrepo-learnings.md`, `xrepo-brief.md`, `memory.json`, `feedback.json`) are read from the
+  base commit on a pull-request event, on every trust tier, so a pull request can no longer
+  suppress its own analyzer findings, steer its own reviewer prompt or brief, or seed its own
+  reviewer memory. Editing those files is now a review configuration change rather than run
+  state. Recorded withdrawals are recognised wherever the section sits in the file, a learnings
+  file that is not valid UTF-8 or is larger than the review limit no longer stops a run, and an
+  instruction file a pull request adds or changes is shown as fenced evidence on every tier.
 - OpenTelemetry is pinned past CVE-2026-126360, a denial of service in trace
   context parsing (#1469).
 - Both images build GitHub CLI from a checksum-verified archive, and the Trivy
