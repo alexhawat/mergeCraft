@@ -246,7 +246,6 @@
       "src/mergecraft/security/egress.py:function:pinned_request_metadata",
       "src/mergecraft/tracing/tracer.py:function:reset_process_tracer_cache",
       "src/mergecraft/utils/git_ref.py:function:git_ref_exists",
-      "src/mergecraft/utils/offline_diff.py:function:git_unstaged_diff",
       "src/mergecraft/utils/secrets.py:function:clear_env_allowlist",
       "src/mergecraft/verify/artifacts.py:function:resolve_artifacts_dir"
     ]
