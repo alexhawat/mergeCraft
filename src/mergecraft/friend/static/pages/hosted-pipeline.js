@@ -174,7 +174,7 @@ function drawInspector(container, state, context) {
 /**
  * Return *view* with each my-ci chain entry carrying the credential name of the
  * draft slot it belongs to. The host's `view` answer names the status only; the
- * name is the draft's own data (D10).
+ * name is the draft's own data.
  */
 export function withCredentialNames(view, pipeline) {
   return {

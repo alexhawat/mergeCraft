@@ -46,7 +46,7 @@ function originLines(agent) {
     if (entry.credential === "stored") {
       lines.push("key stored");
     } else if (entry.credential === "missing") {
-      lines.push(`key missing: ${entry.credentialName || ""}`.trim());
+      lines.push(entry.credentialName ? `key missing: ${entry.credentialName}` : "key missing");
     }
   }
   return lines;
