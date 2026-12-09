@@ -6,8 +6,6 @@ import shutil
 import subprocess
 from pathlib import Path
 
-import pytest
-
 REPO = Path(__file__).resolve().parents[2]
 JS_TESTS = REPO / "tests" / "friend" / "js"
 
@@ -124,6 +122,5 @@ def test_hosted_save_under_node() -> None:
     _run("hosted-save.test.js")
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_my_ci_laptop_modules_under_node() -> None:
     _run("my-ci-laptop.test.js")

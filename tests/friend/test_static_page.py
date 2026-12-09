@@ -5,8 +5,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
-
 STATIC = Path(__file__).resolve().parents[2] / "src" / "mergecraft" / "friend" / "static"
 NEW_MODULES = ("store.js", "graph.js", "inspector.js", "diff.js", "extensions.js")
 STAGE_MODULES = ("doc.js", "forms.js", "stages.js")
@@ -365,7 +363,6 @@ MY_CI_LAPTOP_MODULES = ("my-ci-laptop.js", "pages/my-ci.js")
 NETWORK_APIS = ("fetch(", "XMLHttpRequest", "WebSocket", "EventSource", "sendBeacon", "postMessage")
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_the_my_ci_laptop_modules_exist_and_have_no_injection_sinks() -> None:
     missing = [name for name in MY_CI_LAPTOP_MODULES if not (STATIC / name).is_file()]
     assert missing == []
@@ -378,7 +375,6 @@ def test_the_my_ci_laptop_modules_exist_and_have_no_injection_sinks() -> None:
     assert violations == []
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_the_my_ci_laptop_modules_hold_no_storage_console_or_literal_url() -> None:
     missing = [name for name in MY_CI_LAPTOP_MODULES if not (STATIC / name).is_file()]
     assert missing == []
@@ -399,7 +395,6 @@ def test_the_my_ci_laptop_modules_hold_no_storage_console_or_literal_url() -> No
     assert external == []
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_the_my_ci_laptop_modules_name_no_network_api() -> None:
     missing = [name for name in MY_CI_LAPTOP_MODULES if not (STATIC / name).is_file()]
     assert missing == []
@@ -412,14 +407,12 @@ def test_the_my_ci_laptop_modules_name_no_network_api() -> None:
     assert leaks == []
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_routes_registry_lists_the_my_ci_page() -> None:
     routes = (STATIC / "routes.js").read_text(encoding="utf-8")
     assert "pages/my-ci.js" in routes
     assert "/my-ci/:owner/:name" in routes
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_hosted_entry_does_not_import_the_laptop_page() -> None:
     assert (STATIC / "my-ci-laptop.js").is_file()
     assert (STATIC / "pages" / "my-ci.js").is_file()
@@ -432,7 +425,6 @@ def test_hosted_entry_does_not_import_the_laptop_page() -> None:
         assert "pages/my-ci" not in text, name
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_every_my_ci_control_is_a_native_element_with_a_label() -> None:
     text = (STATIC / "pages" / "repos.js").read_text(encoding="utf-8")
     assert 'role="button"' not in text.lower()
