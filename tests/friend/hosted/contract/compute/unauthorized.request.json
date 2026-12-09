@@ -1,0 +1,5 @@
+{
+  "body": null,
+  "method": "GET",
+  "path": "/api/hosted/meta"
+}
