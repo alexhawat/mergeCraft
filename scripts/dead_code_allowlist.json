@@ -574,10 +574,13 @@
   {
     "reason": "Pydantic model fields and validators are reached through the model schema and validation, which vulture cannot see; the hosted contract models are exercised by tests/friend/hosted.",
     "symbols": [
+      "src/mergecraft/friend/hosted/models.py:variable:bot",
       "src/mergecraft/friend/hosted/models.py:variable:publishWorkflowReview",
       "src/mergecraft/friend/hosted/models.py:variable:runBotPrs",
       "src/mergecraft/friend/hosted/models.py:variable:tokenCeiling",
-      "src/mergecraft/friend/hosted/models.py:method:_bound_chains",
+      "src/mergecraft/friend/hosted/models.py:method:_bound_and_check",
+      "src/mergecraft/friend/hosted/models.py:method:_bound_labels",
+      "src/mergecraft/friend/hosted/models.py:method:_bound_paths",
       "src/mergecraft/friend/hosted/models.py:method:_strip_label"
     ]
   },

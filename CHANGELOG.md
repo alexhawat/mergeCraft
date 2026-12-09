@@ -9,6 +9,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Hosted editor, contract 2: a my-ci pipeline can hold reviewers in parallel as well as in
+  sequence, each with a lens, a "required" flag and a timeout; pipelines stored in the earlier
+  shape are read unchanged. The page gets a catalog of models, lenses and starter templates; a
+  template applied to a my-ci repository asks for a credential name per slot. A preview shows
+  whether my-ci would skip a pull request and which reviewers would run, in which order and with
+  which model first, without a model call, and my-ci can be asked to run the saved pipeline. A
+  pipeline that starts with a free-tier model shows a warning. A host must speak contract 2.
+
+- `mergecraft friend --my-ci URL`: connects the local editor to a my-ci installation with an
+  agent token, read from `MERGECRAFT_MY_CI_TOKEN` or a prompt and kept in memory only.
+  Repositories my-ci reviews are marked **runs on my-ci** and open with the pipeline my-ci will
+  run; my-ci settings and reviewers are saved through my-ci's agent API, base-config changes
+  through the existing save targets. Keys are shown as stored or missing and are set in my-ci's
+  own tab.
+
+### Internal
+
+- A Dependabot bump of `typos`, `vulture`, `bandit`, `pytest`, `pytest-asyncio` or an agent
+  CLI no longer needs a hand edit to pass CI. The tests compare the installed tools with
+  `uv.lock`, `pyproject.toml` and `docker/agent-clis/package.json` instead of literal copies,
+  and the in-image test scripts read their pytest pins from `pyproject.toml`. The catalog
+  `version:` of `typos`, `vulture` and `bandit` and the matching rows in
+  `docs/dev/local-analyzers.md` are now generated from `uv.lock` by `make catalog-pins`;
+  `make catalog-pins-check` runs on `main` from `.github/workflows/catalog-pins.yml`, which
+  keeps a tracking issue open while a copy is stale. `ruff` bumps arrive in their own
+  Dependabot group, because its pre-commit hook SHA still has to be moved by hand.
+
+## 0.1.0a8
+### Security
+
+- `mergecraft review` keeps credential files out of the review input and reports them as not
+  reviewed.
+- Commands that write an environment file now make sure git ignores it, and refuse when it cannot
+  be ignored.
+- The local diff is no longer affected by user git configuration (colour, path prefixes,
+  relative paths, rename detection, hunk shape or file order); a `--diff` file that is not a
+  unified diff is refused with exit `2`.
+- Revision arguments that start with `-` are refused with exit `2` before git runs.
+
+### Added
+
+#### CLI
+
+- Mark non-core commands experimental and label pipeline stages by @alexhawat in [#1674](https://github.com/alexhawat/mergeCraft/pull/1674)
+- Mergecraft friend — local pipeline editor server and shell by @alexhawat in [#1637](https://github.com/alexhawat/mergeCraft/pull/1637)
+
+#### Friend
+
+- Hosted page with a message bridge, origins and routed saves by @alexhawat in [#1690](https://github.com/alexhawat/mergeCraft/pull/1690)
+- Hosted mode on a unix socket and the stateless compute api by @alexhawat in [#1669](https://github.com/alexhawat/mergeCraft/pull/1669)
+- Credential status, workflow wiring, write-only keys by @alexhawat in [#1644](https://github.com/alexhawat/mergeCraft/pull/1644)
+- Pipeline library and starter templates by @alexhawat in [#1643](https://github.com/alexhawat/mergeCraft/pull/1643)
+- Dry-run the edited pipeline from the page by @alexhawat in [#1642](https://github.com/alexhawat/mergeCraft/pull/1642)
+- GitHub repositories and per-save targets by @alexhawat in [#1640](https://github.com/alexhawat/mergeCraft/pull/1640)
+- Stage settings panels by @alexhawat in [#1641](https://github.com/alexhawat/mergeCraft/pull/1641)
+- Edit the agent roster as a graph by @alexhawat in [#1638](https://github.com/alexhawat/mergeCraft/pull/1638)
+
+#### Review
+
+- Render judge verdicts and Jev shadow advisory in reviews by @alexhawat and @codex in [#1657](https://github.com/alexhawat/mergeCraft/pull/1657)
+- Merge-attention grade (issues #1609–#1612) by @alexhawat in [#1613](https://github.com/alexhawat/mergeCraft/pull/1613)
+
+#### Other
+
+- Add a versioned review report document by @alexhawat with @claude in [#1615](https://github.com/alexhawat/mergeCraft/pull/1615)
+- Tooling for a two-rater, two-provider review-quality campaign by @alexhawat in [#1678](https://github.com/alexhawat/mergeCraft/pull/1678)
+- Bind a credential variable to each model chain position by @alexhawat in [#1682](https://github.com/alexhawat/mergeCraft/pull/1682)
+
 - The Action-image test now runs a provider that never submits a verdict, one that requests
   changes, one that crashes mid-stream, one that prints malformed output and one that approves
   in a non-review mode, and checks that none of them yields a successful approval check or an
@@ -32,13 +100,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with every item marked as base config, my-ci or fixed by my-ci. my-ci's settings and reviewers
   are saved in my-ci; base-config changes are handed to the host as a pull request. A key is
   entered in my-ci and never reaches the page.
-
-- `mergecraft friend --my-ci URL`: connects the local editor to a my-ci installation with an
-  agent token, read from `MERGECRAFT_MY_CI_TOKEN` or a prompt and kept in memory only.
-  Repositories my-ci reviews are marked **runs on my-ci** and open with the pipeline my-ci will
-  run; my-ci settings and reviewers are saved through my-ci's agent API, base-config changes
-  through the existing save targets. Keys are shown as stored or missing and are set in my-ci's
-  own tab.
 
 - Evaluation campaign tooling for published review quality: campaign cases record their
   pull request, commits, permissive licence and sampling slot (validated before any run);
@@ -95,63 +156,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `mergecraft-agents-sdk-review` artifact and a publisher that holds the login
   posts it ([Agents SDK docs](docs/agents-sdk.md)).
 
-### Changed
-
-- The analyzer catalog and the generated analyzer page show how every analyzer is provisioned: a
-  pinned download, a pinned PyPI version, a repository install or CI SARIF. The ten analyzers
-  mergeCraft cannot install and the container-only presidio are marked as not provisioned.
-- CI now runs each suite once per change. A pull request measures the coverage delta once, in
-  the required coverage gate. A push to `main` reuses that commit's CI result for its image build
-  instead of running the suite and the Action end-to-end again. The platform matrix runs on a
-  push only when platform files change, and stays nightly.
-
-- A pull request's dependency audit runs only when it changes a dependency input; the daily
-  security sweep now covers `npm audit` too and files what it finds in the same tracking issue.
-
-- Mutation testing maps the outcome and publication modules, blocks a pull request that changes
-  the approval gate through the required static check, and lowers the advisory escape threshold
-  to 30%.
-
-- The CI documentation states what gates a merge to `main`: `require-ci-on-main`'s checks, which
-  have no bypass, and a review rule that requires no approving review.
-
-- Contributor tooling can record a sanitised corpus of provider CLI streams and GitHub
-  error bodies: `scripts/capture_external_shapes.py` runs each CLI with the argv the product
-  uses (pinned by a test) and writes a manifest with the CLI or API version and capture date;
-  `scripts/capture_sanitiser.py` rewrites tokens, account ids, email addresses, private
-  hostnames, local paths and private IPs before anything is written and refuses a capture that
-  still carries a forbidden literal; `tests/support/recorded.py` loads a capture, and a guard
-  rejects a new hand-written provider or GitHub shape in a test.
-- `mergecraft --help` lists the core commands only (`init`, `auth`, `provider`, `doctor`,
-  `review`, `workflow`). Every experimental command keeps its name, flags, exit codes and shell
-  completion, and `mergecraft --help-all` lists them; `docs/cli.md` groups them in their own
-  table.
-
-- The architecture page labels each stage as run by the Action, CLI-only or deferred, and a test
-  checks the labels against the Action's import graph. The audit log and support bundle are
-  documented as CLI-only and experimental, and `telemetry: opt-out` is documented as the same
-  behaviour as `off`.
-
-- A `test` integration branch. Every pull request now targets `test`, where it gets the
-  mergeCraft review and no CI; the full CI runs once, on the promotion pull request from `test`
-  into `main`. A new required check, `Merge source (test only)`, fails any pull request into
-  `main` whose head is not `test`, so `test` is the only branch that can merge into `main`
-  ([workflows docs](docs/workflows.md#the-test-integration-branch),
-  [Integration branch](.github/CONTRIBUTING.md#integration-branch)).
-
-- Pull requests into the `dep_test` staging branch, and pushes to it, now run the same CI,
-  integration, CodeQL and CI-matrix checks as `main`, so pushes to `dep_test` also publish the
-  coverage baseline its pull requests compare against. The mergeCraft review workflow still
-  does not run for `dep_test`; promotion pull requests into `main` are reviewed as before
-  ([workflows docs](docs/workflows.md#the-dep_test-staging-branch)).
-
-- Dependabot version updates for all four ecosystems (uv, GitHub Actions, Docker and the agent
-  CLI lockfile) now open against the `dep_test` staging branch instead of `main`. Security
-  updates still open against `main`, as GitHub always targets the default branch for them.
-  Contributors can read what the branch is for, who merges into it and how it reaches `main` in
-  [Staging branch](.github/CONTRIBUTING.md#staging-branch).
-
 ### Fixed
+
+#### Friend
+
+- Keep editor saves inside the workspace and atomic by @alexhawat in [#1680](https://github.com/alexhawat/mergeCraft/pull/1680)
+- Keep the implicit reviewer's chain, bound YAML nesting by @alexhawat with @claude in [#1650](https://github.com/alexhawat/mergeCraft/pull/1650)
+
+#### Security
+
+- Isolate analyzer installs and contain crashes by @alexhawat in [#1670](https://github.com/alexhawat/mergeCraft/pull/1670)
+- Judge policy on the full change set and read coverage by @alexhawat in [#1673](https://github.com/alexhawat/mergeCraft/pull/1673)
+- Read review memory and instructions from the base commit by @alexhawat in [#1668](https://github.com/alexhawat/mergeCraft/pull/1668)
+
+#### Other
+
+- Isolate fallback attempts and fail on provider errors by @alexhawat in [#1671](https://github.com/alexhawat/mergeCraft/pull/1671)
+- Harden local review inputs against credential files, git config and option-like revisions by @alexhawat in [#1677](https://github.com/alexhawat/mergeCraft/pull/1677)
+- Pin libpam to 1.5.2-6+deb12u3 for CVE-2025-6020 by @alexhawat with @claude in [#1614](https://github.com/alexhawat/mergeCraft/pull/1614)
+- Approval requires an accepted verdict for the reviewed commit by @alexhawat in [#1664](https://github.com/alexhawat/mergeCraft/pull/1664)
+- Check git tool option values in every form git accepts by @alexhawat in [#1676](https://github.com/alexhawat/mergeCraft/pull/1676)
+- Bind reviews to the commit and handle GitHub's real errors by @alexhawat in [#1662](https://github.com/alexhawat/mergeCraft/pull/1662)
+- Reuse only requested changes on a same-head skip by @alexhawat with @claude in [#1606](https://github.com/alexhawat/mergeCraft/pull/1606)
+- Own the capture branch and send the blob sha on update by @alexhawat with @claude in [#1687](https://github.com/alexhawat/mergeCraft/pull/1687)
+- Skip superseded review runs; friend graph, credentials and save-page fixes by @alexhawat with @claude in [#1653](https://github.com/alexhawat/mergeCraft/pull/1653)
 
 - An analyzer whose parser raises an unexpected exception is reported as a tool error naming the
   exception type, and the other analyzers still run and report. A run with a tool error is shown
@@ -268,17 +296,107 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   publication. Rate-limited review writes are retried within a bound. Check summaries and
   inline comments are capped with a visible truncation note.
 
+### Changed
+
+- Drop unused package re-exports by @alexhawat in [#1607](https://github.com/alexhawat/mergeCraft/pull/1607)
+- Drop unused package re-exports by @alexhawat in [#1634](https://github.com/alexhawat/mergeCraft/pull/1634)
+- Drop unused package re-exports by @alexhawat in [#1633](https://github.com/alexhawat/mergeCraft/pull/1633)
+- Drop dead codex_broker_run_record fallback by @alexhawat in [#1684](https://github.com/alexhawat/mergeCraft/pull/1684)
+- Drop unused package re-exports by @alexhawat in [#1639](https://github.com/alexhawat/mergeCraft/pull/1639)
+- Drop unused package re-exports by @alexhawat in [#1617](https://github.com/alexhawat/mergeCraft/pull/1617)
+
+- The analyzer catalog and the generated analyzer page show how every analyzer is provisioned: a
+  pinned download, a pinned PyPI version, a repository install or CI SARIF. The ten analyzers
+  mergeCraft cannot install and the container-only presidio are marked as not provisioned.
+- CI now runs each suite once per change. A pull request measures the coverage delta once, in
+  the required coverage gate. A push to `main` reuses that commit's CI result for its image build
+  instead of running the suite and the Action end-to-end again. The platform matrix runs on a
+  push only when platform files change, and stays nightly.
+
+- A pull request's dependency audit runs only when it changes a dependency input; the daily
+  security sweep now covers `npm audit` too and files what it finds in the same tracking issue.
+
+- Mutation testing maps the outcome and publication modules, blocks a pull request that changes
+  the approval gate through the required static check, and lowers the advisory escape threshold
+  to 30%.
+
+- The CI documentation states what gates a merge to `main`: `require-ci-on-main`'s checks, which
+  have no bypass, and a review rule that requires no approving review.
+
+- Contributor tooling can record a sanitised corpus of provider CLI streams and GitHub
+  error bodies: `scripts/capture_external_shapes.py` runs each CLI with the argv the product
+  uses (pinned by a test) and writes a manifest with the CLI or API version and capture date;
+  `scripts/capture_sanitiser.py` rewrites tokens, account ids, email addresses, private
+  hostnames, local paths and private IPs before anything is written and refuses a capture that
+  still carries a forbidden literal; `tests/support/recorded.py` loads a capture, and a guard
+  rejects a new hand-written provider or GitHub shape in a test.
+- `mergecraft --help` lists the core commands only (`init`, `auth`, `provider`, `doctor`,
+  `review`, `workflow`). Every experimental command keeps its name, flags, exit codes and shell
+  completion, and `mergecraft --help-all` lists them; `docs/cli.md` groups them in their own
+  table.
+
+- The architecture page labels each stage as run by the Action, CLI-only or deferred, and a test
+  checks the labels against the Action's import graph. The audit log and support bundle are
+  documented as CLI-only and experimental, and `telemetry: opt-out` is documented as the same
+  behaviour as `off`.
+
+- A `test` integration branch. Every pull request now targets `test`, where it gets the
+  mergeCraft review and no CI; the full CI runs once, on the promotion pull request from `test`
+  into `main`. A new required check, `Merge source (test only)`, fails any pull request into
+  `main` whose head is not `test`, so `test` is the only branch that can merge into `main`
+  ([workflows docs](docs/workflows.md#the-test-integration-branch),
+  [Integration branch](.github/CONTRIBUTING.md#integration-branch)).
+
+- Pull requests into the `dep_test` staging branch, and pushes to it, now run the same CI,
+  integration, CodeQL and CI-matrix checks as `main`, so pushes to `dep_test` also publish the
+  coverage baseline its pull requests compare against. The mergeCraft review workflow still
+  does not run for `dep_test`; promotion pull requests into `main` are reviewed as before
+  ([workflows docs](docs/workflows.md#the-dep_test-staging-branch)).
+
+- Dependabot version updates for all four ecosystems (uv, GitHub Actions, Docker and the agent
+  CLI lockfile) now open against the `dep_test` staging branch instead of `main`. Security
+  updates still open against `main`, as GitHub always targets the default branch for them.
+  Contributors can read what the branch is for, who merges into it and how it reaches `main` in
+  [Staging branch](.github/CONTRIBUTING.md#staging-branch).
+
+### Docs
+
+- Bisect main with --first-parent by @alexhawat with @claude in [#1667](https://github.com/alexhawat/mergeCraft/pull/1667)
+- Tell the truth about status, gate name, learnings and gaps by @alexhawat in [#1663](https://github.com/alexhawat/mergeCraft/pull/1663)
+- Add a taste canvas and token gate for the friend UI by @alexhawat in [#1647](https://github.com/alexhawat/mergeCraft/pull/1647)
+
 ### Internal
 
-- A Dependabot bump of `typos`, `vulture`, `bandit`, `pytest`, `pytest-asyncio` or an agent
-  CLI no longer needs a hand edit to pass CI. The tests compare the installed tools with
-  `uv.lock`, `pyproject.toml` and `docker/agent-clis/package.json` instead of literal copies,
-  and the in-image test scripts read their pytest pins from `pyproject.toml`. The catalog
-  `version:` of `typos`, `vulture` and `bandit` and the matching rows in
-  `docs/dev/local-analyzers.md` are now generated from `uv.lock` by `make catalog-pins`;
-  `make catalog-pins-check` runs on `main` from `.github/workflows/catalog-pins.yml`, which
-  keeps a tracking issue open while a copy is stale. `ruff` bumps arrive in their own
-  Dependabot group, because its pre-commit hook SHA still has to be moved by hand.
+#### Action
+
+- Pin self-review to verified manifest f27774e6 by @mergecraft-reviewer and @github-actions in [#1656](https://github.com/alexhawat/mergeCraft/pull/1656)
+- Prepare verified image manifest 6c2e52b4 by @mergecraft-reviewer and @github-actions in [#1654](https://github.com/alexhawat/mergeCraft/pull/1654)
+- Pin self-review to verified manifest ca65b4c9 by @mergecraft-reviewer and @github-actions in [#1604](https://github.com/alexhawat/mergeCraft/pull/1604)
+
+#### Dependabot
+
+- Open version updates against dep_test by @alexhawat with @claude in [#1661](https://github.com/alexhawat/mergeCraft/pull/1661)
+- Approve Dependabot PRs as a code owner by @sevn-one and @alexhawat with @claude in [#1572](https://github.com/alexhawat/mergeCraft/pull/1572)
+
+#### Deps
+
+- Bump the github-actions-patch-minor group across 1 directory with 6 updates by @dependabot in [#1652](https://github.com/alexhawat/mergeCraft/pull/1652)
+- Bump logfire from 6.0.0 to 6.1.0 in the python-tracing group across 1 directory by @alexhawat with @dependabot in [#1625](https://github.com/alexhawat/mergeCraft/pull/1625)
+- Bump golang from `4fa7c96` to `ce59b41` in /docker by @alexhawat with @dependabot in [#1626](https://github.com/alexhawat/mergeCraft/pull/1626)
+- Bump python from `3fe1a0b` to `e60ad02` in /docker by @alexhawat with @dependabot in [#1627](https://github.com/alexhawat/mergeCraft/pull/1627)
+- Bump the python-patch-minor group with 9 updates by @dependabot in [#1629](https://github.com/alexhawat/mergeCraft/pull/1629)
+
+#### Other
+
+- Expect protect-dep-test ruleset by @alexhawat with @claude in [#1658](https://github.com/alexhawat/mergeCraft/pull/1658)
+- Bump cross-spawn from 7.0.6 to 7.1.2 in /scripts by @dependabot in [#1621](https://github.com/alexhawat/mergeCraft/pull/1621)
+- Cover failing providers in the Action-image test by @alexhawat in [#1679](https://github.com/alexhawat/mergeCraft/pull/1679)
+- Publish child record files atomically by @alexhawat with @claude in [#1681](https://github.com/alexhawat/mergeCraft/pull/1681)
+- Merge 0.1.0a7 back by @alexhawat with @mergecraft-reviewer and @github-actions in [#1603](https://github.com/alexhawat/mergeCraft/pull/1603)
+- Add the test integration branch as the only way into main by @alexhawat with @claude in [#1688](https://github.com/alexhawat/mergeCraft/pull/1688)
+- Run each suite once per change and gate on what the change touches by @alexhawat in [#1672](https://github.com/alexhawat/mergeCraft/pull/1672)
+- Recorded provider streams and GitHub error bodies by @alexhawat in [#1685](https://github.com/alexhawat/mergeCraft/pull/1685)
+- Run CI for the dep_test staging branch by @alexhawat with @claude in [#1651](https://github.com/alexhawat/mergeCraft/pull/1651)
 
 - Dependabot pull requests no longer wait for a human code-owner review.
   `.github/workflows/dependabot-approve.yml` runs
@@ -290,16 +408,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and the human merge are unchanged. The token is an environment secret limited
   to `main`; operator setup is in `.github/CONTRIBUTING.md`.
 
-### Security
+### Other
 
-- `mergecraft review` keeps credential files out of the review input and reports them as not
-  reviewed.
-- Commands that write an environment file now make sure git ignores it, and refuse when it cannot
-  be ignored.
-- The local diff is no longer affected by user git configuration (colour, path prefixes,
-  relative paths, rename detection, hunk shape or file order); a `--diff` file that is not a
-  unified diff is refused with exit `2`.
-- Revision arguments that start with `-` are refused with exit `2` before git runs.
+- analyzers: keep draining past undecodable bytes by @alexhawat in [#1635](https://github.com/alexhawat/mergeCraft/pull/1635)
+- Try GPT-5.6 Terra for the $10 failure harvest by @alexhawat in [#1620](https://github.com/alexhawat/mergeCraft/pull/1620)
+- Run full reviews with the Agents SDK and fix CLI, CI tiers and evaluation fixtures by @alexhawat in [#1619](https://github.com/alexhawat/mergeCraft/pull/1619)
+- Add revert-proof CI evidence for weak changed tests by @alexhawat in [#1618](https://github.com/alexhawat/mergeCraft/pull/1618)
 
 ## 0.1.0a7
 ### Breaking — action required

@@ -16,7 +16,11 @@ import {
 import { matchRoute } from "../router.js";
 import { createStore } from "../store.js";
 import { element, notice } from "../widgets.js";
-import { createLaptopHost } from "../my-ci-laptop.js";
+import {
+  contractAccepted,
+  createLaptopHost,
+  MY_CI_CONTRACTS,
+} from "../my-ci-laptop.js";
 import { render as renderPipeline } from "./hosted-pipeline.js";
 import { render as renderSave } from "./hosted-save.js";
 
@@ -559,9 +563,12 @@ export async function render({ api, session, reload }) {
     content.appendChild(notice(error.message));
     return shell;
   }
-  if (ready.contract !== 1) {
+  if (!contractAccepted(ready.contract)) {
     content.appendChild(
-      notice(`This page speaks contract 1; my-ci speaks contract ${ready.contract}.`),
+      notice(
+        `This page accepts my-ci contracts ${MY_CI_CONTRACTS.join(" and ")}; ` +
+          `my-ci speaks contract ${ready.contract}.`,
+      ),
     );
     return shell;
   }
