@@ -18,7 +18,7 @@ from mergecraft.enterprise.audit import (
 
 app = mergecraft_typer(
     name="audit",
-    help="Audit-log and usage/cost export.",
+    help="Experimental, CLI-only: Audit-log and usage/cost export.",
     no_args_is_help=True,
 )
 

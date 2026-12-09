@@ -36,9 +36,9 @@ No SaaS account. No dashboard. Your repo, your keys, your reviewers.
 > `pull_request_target` template's same-repo guard withholds them — so no review runs and the
 > workflow must not report a passing check. See the [trust policy](docs/trust-policy.md).
 >
-> **Some features are CLI-only.** The repository map and call graph (`mergecraft context`),
-> behaviour verification (`mergecraft verify-behavior`), and the `friend` editor
-> (`mergecraft friend`) run from the CLI, not in the Action.
+> **Some features are experimental and CLI-only.** The repository map and call graph
+> (`mergecraft context`), behaviour verification (`mergecraft verify-behavior`), and the `friend`
+> editor (`mergecraft friend`) are experimental and run from the CLI, not in the Action.
 <!-- /mergecraft-status -->
 
 ## Quickstart
@@ -155,6 +155,10 @@ mergecraft review --agent --diff changes.patch   # orchestrator mode: JSONL on s
 
 Runnable trees: [`examples/cli/`](examples/cli/), tour in [`docs/cli-examples.md`](docs/cli-examples.md).
 
+Every experimental command keeps its name, flags, exit codes, and shell
+completion; `mergecraft --help-all` lists them, and the
+[CLI reference](docs/cli.md#experimental-commands) groups them separately.
+
 ## Features
 
 | | |
@@ -164,7 +168,7 @@ Runnable trees: [`examples/cli/`](examples/cli/), tour in [`docs/cli-examples.md
 | 🛡️ **Trust tiers** | Fork PRs degrade to untrusted: no secrets, read-only analyzers; `mergecraft review` also works offline |
 | 🤖 **Agent-native** | `--agent` JSONL protocol, contractual exit codes, MCP server, shipped skill + plugin |
 | 🌐 **Opt-in extras** | SARIF upload, tracing ([`docs/TRACING.md`](docs/TRACING.md)) |
-| 💻 **CLI only** | The repository map and call graph (`mergecraft context`), behaviour verification ([`docs/verify-behavior.md`](docs/verify-behavior.md)), and the `friend` editor ([`docs/friend.md`](docs/friend.md)) — not available in the Action |
+| 💻 **CLI only** | The repository map and call graph (`mergecraft context`), behaviour verification ([`docs/verify-behavior.md`](docs/verify-behavior.md)), and the `friend` editor ([`docs/friend.md`](docs/friend.md)) are experimental and not available in the Action |
 
 ## Authentication
 
