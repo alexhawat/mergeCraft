@@ -67,9 +67,12 @@ jobs:
       - name: Compare the catalog copies with uv.lock
         id: measure
         # The script (what `make catalog-pins-check` runs) exits 1 for a stale
-        # copy and 2 when the lock, a manifest or the doc is malformed. Only 1
-        # is staleness; any other failure fails this job instead of being filed
-        # as "lags uv.lock". It is called directly because make reports every
+        # copy and then prints the line `sync_catalog_pins: STALE`; it exits 2
+        # when the lock, a manifest or the doc is missing, unreadable or
+        # malformed, and 3 on an unexpected error. Only exit 1 together with
+        # that line is staleness: an import-time crash also exits 1, without
+        # it. Any other result fails this job instead of being filed as "lags
+        # uv.lock". The script is called directly because make reports every
         # failing recipe as 2.
         run: |
           rc=0
@@ -77,7 +80,13 @@ jobs:
           cat catalog-pins.log
           case "$rc" in
             0) echo "stale=false" >> "$GITHUB_OUTPUT" ;;
-            1) echo "stale=true" >> "$GITHUB_OUTPUT" ;;
+            1)
+              if ! grep -qx 'sync_catalog_pins: STALE' catalog-pins.log; then
+                echo "::error::sync_catalog_pins.py --check exited 1 without reporting a stale copy"
+                exit 1
+              fi
+              echo "stale=true" >> "$GITHUB_OUTPUT"
+              ;;
             *) echo "::error::sync_catalog_pins.py --check failed with exit $rc"; exit "$rc" ;;
           esac
 
