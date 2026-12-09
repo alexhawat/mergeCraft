@@ -251,6 +251,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Internal
 
+- A Dependabot bump of `typos`, `vulture`, `bandit`, `pytest`, `pytest-asyncio` or an agent
+  CLI no longer needs a hand edit to pass CI. The tests compare the installed tools with
+  `uv.lock`, `pyproject.toml` and `docker/agent-clis/package.json` instead of literal copies,
+  and the in-image test scripts read their pytest pins from `pyproject.toml`. The catalog
+  `version:` of `typos`, `vulture` and `bandit` and the matching rows in
+  `docs/dev/local-analyzers.md` are now generated from `uv.lock` by `make catalog-pins`;
+  `make catalog-pins-check` runs on `main` from `.github/workflows/catalog-pins.yml`, which
+  keeps a tracking issue open while a copy is stale. `ruff` bumps arrive in their own
+  Dependabot group, because its pre-commit hook SHA still has to be moved by hand.
+
 - Dependabot pull requests no longer wait for a human code-owner review.
   `.github/workflows/dependabot-approve.yml` runs
   `scripts/approve_dependabot_prs.py` hourly and approves them with a
