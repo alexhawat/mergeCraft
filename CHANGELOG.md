@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Action-image test now runs a provider that never submits a verdict, one that requests
+  changes, one that crashes mid-stream, one that prints malformed output and one that approves
+  in a non-review mode, and checks that none of them yields a successful approval check or an
+  APPROVE review.
+
 - Agent roster: a reviewer entry may set `credentialEnv`, one environment variable name per
   `modelChain` position. Each position then runs with its provider key taken from that
   variable for that attempt only, so one chain can name the same model twice with different
