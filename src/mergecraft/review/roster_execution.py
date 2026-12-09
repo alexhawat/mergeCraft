@@ -754,16 +754,19 @@ async def _dispatch_attempt(
 
     token = tool_context.reviewer_sessions.issue() if base_ctx.mcp_auth_token else ""
     run_ctx.mcp_auth_token = token
-    lock_started = asyncio.get_running_loop().time()
+    lock_started = asyncio.get_running_loop().time() if lock is not None else None
     try:
         async with _attempt_lock(lock):
             if timeout_s is not None and timeout_s > 0:
-                # The shared target lock is part of this attempt's deadline: a
-                # reviewer queued behind another bound attempt must not get the
-                # full budget again once it finally holds the lock.
-                remaining = timeout_s - (asyncio.get_running_loop().time() - lock_started)
-                if remaining <= 0:
-                    raise TimeoutError
+                # Only a shared target lock adds wait time to this attempt's
+                # deadline: a reviewer queued behind another bound attempt must
+                # not get the full budget again once it finally holds the lock.
+                # An unbound dispatch has no lock and keeps the exact budget.
+                remaining = timeout_s
+                if lock_started is not None:
+                    remaining = timeout_s - (asyncio.get_running_loop().time() - lock_started)
+                    if remaining <= 0:
+                        raise TimeoutError
                 result = await asyncio.wait_for(_invoke_under_slot(), timeout=remaining)
             else:
                 result = await _invoke_under_slot()
