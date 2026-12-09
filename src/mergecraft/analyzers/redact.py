@@ -8,6 +8,7 @@ import math
 import re
 from re import Pattern
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
 from mergecraft.redaction_sentinel import REDACTION_SENTINEL
 from mergecraft.redaction_structured import redact_structured_value
@@ -750,6 +751,37 @@ def redact_secrets(text: str) -> str:
     return _maybe_redact_entire_string(text, redacted)
 
 
+_UNTRUSTED_URL_RE = re.compile(r"https?://[^\s'\"]+")
+
+
+def _safe_url_origin(match: re.Match[str]) -> str:
+    """Keep only a safe origin class: URL userinfo can carry a password."""
+    try:
+        parsed = urlparse(match.group(0).rstrip(".,);]"))
+    except ValueError:
+        return "<redacted-url>"
+    if parsed.hostname == "github.com" and "/releases/" in parsed.path:
+        return "<github-release-url>"
+    return "<redacted-url>"
+
+
+def redacted_diagnostic_text(text: str, *, limit: int, first_line_only: bool = False) -> str:
+    """Redact secrets and URL origins in untrusted diagnostic text, then bound it.
+
+    Exception text can echo a file the tool read. ``redact_secrets`` covers the
+    named credential shapes, but a password in a URL's userinfo is not one of
+    them, so every URL is reduced to an origin class first. ``first_line_only``
+    keeps a multi-line exception to its first line; ``limit`` caps the result so
+    a runaway message cannot grow a row, a log line or a trace.
+    """
+    raw = text.strip() or "unspecified error"
+    without_urls = _UNTRUSTED_URL_RE.sub(_safe_url_origin, raw)
+    if first_line_only:
+        without_urls = without_urls.split("\n", 1)[0]
+    redacted = " ".join(redact_secrets(without_urls).split()) or "unspecified error"
+    return redacted[:limit]
+
+
 def _redact_json_value(value: Any) -> Any:
     return redact_structured_value(value, redact_string=redact_secrets)
 
@@ -982,4 +1014,5 @@ __all__ = [
     "redact_known_secret_patterns",
     "redact_log_message",
     "redact_secrets",
+    "redacted_diagnostic_text",
 ]

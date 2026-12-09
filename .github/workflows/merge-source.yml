@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: MIT
+# Only the `test` branch may merge into `main`.
+#
+# Every change lands on `test` first (a pull request there gets the mergeCraft
+# review and no CI) and reaches `main` through a promotion pull request whose
+# head is `test`, which gets the full checks. GitHub rulesets cannot restrict
+# which head branch a pull request merges from, so this job reports the check
+# `Merge source (test only)` and `require-ci-on-main` requires it. A pull
+# request into `main` from any other branch, or from a fork, fails it.
+#
+# Trigger: pull_request_target, on purpose. Its definition is read from the
+# default branch, so a pull request cannot edit this file to pass its own
+# check; a `pull_request` workflow would run the pull request's copy. The job
+# never checks out code, receives no secret and holds no permission. The head
+# branch name is attacker-chosen text, so it reaches the script through `env:`
+# and never through a `run:` interpolation.
+#
+# `edited` is in the types because changing a pull request's base fires it: a
+# pull request moved from `test` to `main` is checked at that moment, not at
+# its next push. The check is never skipped for a pull request into `main` (a
+# skipped job would satisfy the required context), and the workflow does not
+# run at all for another base, so a commit reviewed on `test` carries no result
+# of this check when its pull request is retargeted.
+name: Merge source
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited]
+
+permissions: {}
+
+concurrency:
+  group: merge-source-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  merge-source:
+    name: Merge source (test only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require the head branch to be test in this repository
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+          ALLOWED_HEAD: test
+        run: |
+          set -euo pipefail
+          if [ "$HEAD_REPO" = "$BASE_REPO" ] && [ "$HEAD_REF" = "$ALLOWED_HEAD" ]; then
+            echo "Head is ${BASE_REPO}:${ALLOWED_HEAD}; this pull request may merge into main."
+            exit 0
+          fi
+          {
+            echo "### Only \`${ALLOWED_HEAD}\` merges into \`main\`"
+            echo
+            echo "This pull request's head is not \`${BASE_REPO}:${ALLOWED_HEAD}\`."
+            echo "Change its base branch to \`${ALLOWED_HEAD}\`; it reaches \`main\` with the next promotion pull request."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error title=Merge source::Only ${BASE_REPO}:${ALLOWED_HEAD} may merge into main. Change this pull request's base branch to ${ALLOWED_HEAD}."
+          exit 1

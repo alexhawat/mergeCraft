@@ -162,7 +162,7 @@ permissions:
 jobs:
   review:
     steps:
-      - uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+      - uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
         with:
           sarif_upload: enabled
 ```
@@ -180,7 +180,7 @@ Every run can emit a per-request span tree — to local JSONL, to
 default:
 
 ```yaml
-- uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
   with:
     tracing: enabled
     tracing-to: logfire
@@ -310,6 +310,60 @@ head branch — the base moved, say — because nothing then re-triggers the run
 A conflicted PR is unmergeable on its own account anyway, so weigh this against
 running with secrets in scope rather than treating it as decisive.
 
+## The `test` integration branch
+
+Every change to this repository lands on the long-lived `test` branch first.
+`test` is the only branch that can merge into `main`.
+
+**A pull request into `test` runs the mergeCraft review and no CI.**
+`mergecraft.yml` lists `test` in its `pull_request_target` branch list, so the
+pull request gets `mergecraft review` and the `mergecraft-approval` check. No
+workflow with a `pull_request` or `push` trigger selects `test`: `ci.yml`,
+`integration.yml`, `codeql.yml` and `ci-matrix.yml` do not list it, and
+`agents-sdk-smoke.yml` ignores it. The review normally waits for the
+`Verify (…)` jobs so it can read their results; for a `test` base it does not
+wait when none exist on the head commit. A test in `tests/ci/` fails if a
+workflow starts selecting `test`.
+
+Four other workflows still start for a `test` pull request, and none of them
+does CI work for it:
+
+| Workflow | When it runs | What it does for a `test` pull request |
+|---|---|---|
+| `changelog-preview.yml` | opened, synchronized, edited, labelled | Nothing: its one job is skipped when the base is `test`. The preview is posted on the promotion pull request |
+| `auto-close-fixed-issues.yml` | on close | When the pull request is merged, closes the issues its body names with a closing keyword. This happens before the change reaches `main` |
+| `findings-carryover.yml` | on close | Files an issue for each mergeCraft review finding the pull request left unresolved |
+| `bump-action-pin.yml` | on close | Nothing, unless the merged head branch is `chore/action-manifest-*` |
+
+**What gates a merge into `test`** is the `protect-test` ruleset: a pull
+request, and a passing `mergecraft review` job from GitHub Actions. It requires
+none of the `Verify (…)` jobs and no approving review, and it does not require the branch
+to be up to date, so a pull request is not reviewed again each time another one
+merges. The admin role can bypass the pull-request requirement, which is how
+`test` is brought level with `main` after a promotion.
+
+**Promotion into `main` is a pull request whose head is `test`.** It runs every
+workflow a pull request into `main` runs: the full CI, the review, and
+`merge-source.yml`. That last workflow reports `Merge source (test only)`, which
+`require-ci-on-main` requires. It passes only when the head is the `test` branch
+of this repository, so a pull request into `main` from any other branch, or from
+a fork, cannot merge; change its base to `test` instead. GitHub rulesets cannot
+restrict the head branch of a pull request, which is why a required check does
+it. The workflow uses `pull_request_target` so that its definition is read from
+`main`: a pull request cannot edit the file to pass its own check. It checks out
+nothing, holds no permission and receives no secret.
+
+Merge a promotion with a **merge commit**, then bring `test` level with `main`
+(`git push origin origin/main:test` is a fast-forward after a merge commit, or
+use **Update branch** on the next promotion pull request). `require-ci-on-main`
+is strict, so the next promotion cannot merge until `test` contains the tip of
+`main`.
+
+Some automation still opens pull requests against `main`: the release
+workflow's merge-back pull request, the action-pin pull requests from
+`bump-action-pin.yml`, Dependabot security updates, and `dep_test` promotions.
+Each fails `Merge source (test only)` until its base is changed to `test`.
+
 ## The `dep_test` staging branch
 
 This repository stages dependency updates and mechanical refactors on a
@@ -348,9 +402,14 @@ code:
 | `auto-close-fixed-issues.yml` | on close | When the pull request is merged, it closes every issue its body references with a closing keyword (`Closes #N`, `Fixes #N`) and comments that the fix was merged into `dep_test`. This happens before the change reaches `main`, so leave closing keywords out of `dep_test` pull requests that should not close an issue yet |
 | `findings-carryover.yml` | on close | Files an issue for each mergeCraft review finding the pull request left unresolved. A `dep_test` pull request is not reviewed, so it has no findings and the sweep files nothing |
 
-**Promotion into `main` is an ordinary pull request.** It runs every workflow a
-pull request into `main` runs, including the mergeCraft review, and needs the
-approval and required checks the `main` rulesets ask for.
+**Promotion goes through `test`.** Only `test` can merge into `main`
+([The `test` integration branch](#the-test-integration-branch)), so a
+`dep_test` promotion is a pull request from `dep_test` into `test`, which gets
+the mergeCraft review, and it reaches `main` with the next promotion of `test`.
+What gates that one is `require-ci-on-main`: ten `Verify (…)` checks,
+`mergecraft review` and `Merge source (test only)`, strict and without a bypass. `protect-main` requires a pull request and resolved review
+threads; no approving review is required, and the admin role can still bypass
+that requirement; see [What gates a merge](ci-tiers.md#what-gates-a-merge).
 
 ## Action pin and evidence artifacts
 
@@ -425,7 +484,7 @@ on:
       - "host/evals/**/*.jsonl"
       - "CHANGELOG.md"
 # ...
-      - uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+      - uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
         with:
           # Leave these out of the diff the reviewer sees on a mixed PR.
           # Newline- or comma-separated globs; `**` crosses directories.

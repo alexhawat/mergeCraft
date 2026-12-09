@@ -40,9 +40,9 @@ No SaaS account. No dashboard. Your repo, your keys, your reviewers.
 > `pull_request_target` template's same-repo guard withholds them — so no review runs and the
 > workflow must not report a passing check. See the [trust policy](docs/trust-policy.md).
 >
-> **Some features are CLI-only.** The repository map and call graph (`mergecraft context`),
-> behaviour verification (`mergecraft verify-behavior`), and the `friend` editor
-> (`mergecraft friend`) run from the CLI, not in the Action.
+> **Some features are experimental and CLI-only.** The repository map and call graph
+> (`mergecraft context`), behaviour verification (`mergecraft verify-behavior`), and the `friend`
+> editor (`mergecraft friend`) are experimental and run from the CLI, not in the Action.
 <!-- /mergecraft-status -->
 
 ## Quickstart
@@ -64,7 +64,7 @@ and Claude Code for `anthropic`
 1. **Install the CLI and scaffold the repo:**
 
 ```bash
-uv tool install mergecraft-action==0.1.0a7
+uv tool install mergecraft-action==0.1.0a8
 mergecraft init   # writes .mergecraft/config.yaml + .github/workflows/mergecraft.yml, no secrets
 ```
 
@@ -101,7 +101,7 @@ mergecraft doctor   # git, providers, analyzers, auth, config, workflow auth, MC
    `@mergecraft review` comments.
 
 Docs on `main` may describe unreleased behavior; the
-[Release documentation](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a7/docs) match
+[Release documentation](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a8/docs) match
 this install. Offline first: `mergecraft review --dry-run` prints the review prompt
 with no credential. Something wrong? [`docs/troubleshooting.md`](docs/troubleshooting.md).
 
@@ -119,7 +119,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+      - uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
 ```
 
 For ignore paths, comment triggers and hardened workflows, see the [workflow guide](docs/workflows.md).
@@ -159,6 +159,10 @@ mergecraft review --agent --diff changes.patch   # orchestrator mode: JSONL on s
 
 Runnable trees: [`examples/cli/`](examples/cli/), tour in [`docs/cli-examples.md`](docs/cli-examples.md).
 
+Every experimental command keeps its name, flags, exit codes, and shell
+completion; `mergecraft --help-all` lists them, and the
+[CLI reference](docs/cli.md#experimental-commands) groups them separately.
+
 ## Features
 
 | | |
@@ -168,7 +172,7 @@ Runnable trees: [`examples/cli/`](examples/cli/), tour in [`docs/cli-examples.md
 | 🛡️ **Trust tiers** | Fork PRs degrade to untrusted: no secrets, read-only analyzers; `mergecraft review` also works offline |
 | 🤖 **Agent-native** | `--agent` JSONL protocol, contractual exit codes, MCP server, shipped skill + plugin |
 | 🌐 **Opt-in extras** | SARIF upload, tracing ([`docs/TRACING.md`](docs/TRACING.md)) |
-| 💻 **CLI only** | The repository map and call graph (`mergecraft context`), behaviour verification ([`docs/verify-behavior.md`](docs/verify-behavior.md)), and the `friend` editor ([`docs/friend.md`](docs/friend.md)) — not available in the Action |
+| 💻 **CLI only** | The repository map and call graph (`mergecraft context`), behaviour verification ([`docs/verify-behavior.md`](docs/verify-behavior.md)), and the `friend` editor ([`docs/friend.md`](docs/friend.md)) are experimental and not available in the Action |
 
 ## Authentication
 
@@ -270,12 +274,12 @@ Use this when asked to add AI PR review to another repository.
    CLI binary is still `mergecraft`:
 
    ```bash
-   uv tool install mergecraft-action==0.1.0a7
+   uv tool install mergecraft-action==0.1.0a8
    mergecraft --install-completion   # optional shell completion
    ```
 
    Docs on `main` may describe unreleased behavior. Use the
-   [matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a7/docs)
+   [matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a8/docs)
    for this install; do not assume newer CLI flags or fixes are included.
 
    To run an unreleased commit instead, pin the distribution to the repository:
@@ -556,9 +560,14 @@ with its own reason. Each fresh run still posts its own review.
 
 **Changed-line coverage.** A verdict is only worth reading if the whole change
 reached the reviewer. At the end of the run mergeCraft accounts for every
-changed hunk of the PR diff: a hunk is *covered* when it was in the diff the
-reviewer was handed, or when an observed read covered part of it. Absence of
-read evidence counts as uncovered, not unknown. Files GitHub sent line counts for but no patch (`no_inline_patch`)
+changed hunk of the PR diff: a hunk is *covered* only when an observed read
+returned lines inside it. Receiving the diff is not evidence that it was read, so
+reading another file covers nothing, and neither does a command whose printed
+lines cannot be told from the command line — `tail`, `grep`, `rg`, `awk`, `git diff`/
+`git log`/`git grep` and any pipeline. A whole-file read (`cat`, `bat`, `less`, `more`,
+`nl`, `git show HEAD:<path>`) or an explicit span (`sed -n 'A,Bp'`, `head -n N`) covers
+the lines it returned.
+Absence of read evidence counts as uncovered, not unknown. Files GitHub sent line counts for but no patch (`no_inline_patch`)
 and files beyond the files-API page cap (`diff_truncated`) are listed and can
 never be cleared, because there are no lines to hand back; generated, minified
 and vendored hunks removed by policy are listed as `excluded_generated` and do
@@ -572,10 +581,9 @@ even though a verdict was submitted; a Critical or Major finding still makes
 `mergecraft-approval` conclude `failure`. The checks and the run record state
 it (`Coverage: 41/44 hunks, 3 uncovered → inconclusive`) and the packet's
 `coverage` section carries the detail. Set `review.coverage.onIncomplete: warn`
-to keep the verdict and only report the gap. This proves delivery, not
-comprehension: given one observed read, a delivered hunk is covered however closely it
-was read. Claude's, Gemini's and Cursor's native reads are not observed, so a reviewer
-that reads only that way ends `not_observed` and `inconclusive`.
+to keep the verdict and only report the gap. Claude's, Gemini's and Cursor's
+native reads are not observed, so a reviewer that reads only that way ends
+`not_observed` and `inconclusive`.
 
 **Deterministic triage before dispatch (`review.fastPath`).** Off by default.
 When enabled in the operator's base-side config (a `pull_request_target`
@@ -1168,8 +1176,9 @@ review enforces them at the approval gate. This is **policy rules**
 (policy-as-code). It is not *gate policy* — what to do with a decision
 (`gates.gateAction`). The two share a word and nothing else.
 
-**What triggers a rule.** A rule applies when a changed file in the full pull
-request diff matches its `scope`. There is no content detector: the scope match
+**What triggers a rule.** A rule applies when any path the pull request changes
+matches its `scope` — including files left out of the review diff by the ignore
+globs or the diff-line budget. There is no content detector: the scope match
 *is* the trigger. A `blocking` rule scoped over `src/billing/**` therefore means
 "a pull request touching these paths needs a waiver or a policy change", not
 "the code contains a secret". Write scope tightly — a rule scoped `src/**` gates
@@ -1256,78 +1265,78 @@ Shipped mergeCraft catalog analyzers. Rows are generated from manifests — run 
 
 > **Provider configuration (catalog slugs, credential detection, `mergecraft auth <provider>`) is documented in [Authentication](../docs/authentication.md).** This page is the *analyzer* catalog — the rows below are deterministic, manifest-driven tools (`actionlint`, `zizmor`, `ShellCheck`, `Hadolint`, …) the reviewer runs mechanically. Model providers are not analyzers; they live in the [Authentication table](../docs/authentication.md).
 
-| id | category | languages | default | runtime | trust | exclusive group | notes |
-|----|----------|-----------|---------|---------|-------|-----------------|-------|
-| `actionlint` | ci | — | auto | managed | untrusted | — | — |
-| `agentsec` | security | — | enabled | repo-native | untrusted | — | — |
-| `antislop` | quality | python, javascript, typescript | disabled | repo-native | trusted | — | — |
-| `ast-grep` | security | python, javascript, typescript, go, java, rust, c, cpp, yaml | auto | managed | untrusted | pattern-scanner | Substrate for a future native policy engine — not built in C3. |
-| `bandit` | security | python | auto | repo-native | trusted | — | — |
-| `basedpyright` | lint | python | auto | repo-native | trusted | python-typecheck | — |
-| `biome` | lint | javascript, typescript | auto | repo-native | trusted | js-lint | — |
-| `blinter` | lint | batch | auto | managed | trusted | — | requires non-Linux runner — Windows batch lint not supported on Linux (C6) |
-| `brakeman` | security | ruby | auto | repo-native | trusted | — | — |
-| `buf` | contract | — | auto | managed | untrusted | — | — |
-| `bundler-audit` | vuln | ruby | auto | repo-native | trusted | — | — |
-| `cargo-audit` | vuln | rust | auto | repo-native | trusted | — | — |
-| `cargo-deny` | license | rust | auto | repo-native | trusted | — | — |
-| `checkmake` | lint | make | auto | managed | trusted | — | — |
-| `checkov` | security | terraform, cloudformation | auto | managed | untrusted | — | manifest-only — checkov binary not bundled for linux-amd64 (provisioning gap; use repo-native install or wait for pinned provenance) |
-| `circleci` | lint | yaml | disabled | managed | untrusted | — | — |
-| `clang-tidy` | lint | c, cpp | disabled | container | trusted | — | requires compile_commands.json — mergeCraft never guesses compiler flags (C4) |
-| `clippy` | lint | rust | auto | repo-native | trusted | rust-lint | — |
-| `cppcheck` | lint | c, cpp | auto | managed | trusted | — | — |
-| `detekt` | lint | kotlin | auto | repo-native | trusted | — | — |
-| `dotenv-linter` | lint | — | disabled | managed | trusted | — | Values never printed in findings. |
-| `ember-template-lint` | lint | ember | auto | repo-native | trusted | — | — |
-| `eslint` | lint | javascript, typescript | auto | repo-native | trusted | js-lint | — |
-| `flake8` | lint | python | disabled | repo-native | trusted | python-lint | Legacy opt-in — disabled by default; enable via config override. |
-| `fortitude` | lint | fortran | auto | managed | trusted | — | manifest-only — Fortitude not bundled on Linux runners (C6 out of scope) |
-| `gherkin-lint` | lint | gherkin | disabled | repo-native | trusted | — | Syntax/structure only — never runs scenarios or step definitions. Opt-in: runs the repo's own pinned gherkin-lint (no managed npm runtime). No .gherkin-lintrc → structure-only fallback config. |
-| `golangci-lint` | lint | go | auto | managed | trusted | go-lint | — |
-| `govulncheck` | vuln | go | auto | repo-native | trusted | — | — |
-| `hadolint` | lint | docker | auto | managed | untrusted | — | — |
-| `htmlhint` | lint | html | auto | repo-native | trusted | — | — |
-| `infer` | security | java, c, cpp | disabled | container | trusted | — | requires compilation database and build — container-only heavyweight (C4) |
-| `jscpd` | quality | javascript, typescript, python | auto | repo-native | trusted | — | — |
-| `knip` | quality | javascript, typescript | auto | repo-native | trusted | — | — |
-| `languagetool` | lint | text | disabled | container | trusted | — | manifest-only — LanguageTool runtime not bundled on Linux runners (C6 out of scope) |
-| `luacheck` | lint | lua | auto | repo-native | trusted | — | — |
-| `markdownlint` | lint | markdown | auto | repo-native | trusted | — | No markdownlint config → shipped fallback disables MD060 (table-column-style) only. |
-| `mypy` | lint | python | auto | repo-native | trusted | python-typecheck | — |
-| `oasdiff` | contract | — | auto | managed | untrusted | — | — |
-| `opengrep` | security | python, javascript, typescript, go, java, ruby, rust, yaml | disabled | managed | untrusted | pattern-scanner | — |
-| `osv-scanner` | vuln | — | auto | managed | untrusted | dependency-vuln | — |
-| `oxlint` | lint | javascript, typescript | auto | repo-native | trusted | js-lint | — |
-| `phpcs` | lint | php | disabled | repo-native | trusted | php-lint | Legacy opt-in — disabled by default; phpstan is the default PHP signal. |
-| `phpmd` | lint | php | disabled | repo-native | trusted | — | Legacy opt-in — disabled by default; phpstan is the default PHP signal. |
-| `phpstan` | lint | php | auto | repo-native | trusted | — | No phpstan.neon/neon.dist → runs at --level=0. |
-| `pmd` | lint | java | auto | managed | trusted | — | — |
-| `presidio` | security | — | disabled | container | trusted | — | Container-only; high-confidence entity types only. |
-| `prisma-lint` | lint | prisma | auto | repo-native | trusted | — | — |
-| `psscriptanalyzer` | lint | powershell | auto | managed | trusted | — | requires non-Linux runner — Windows/macOS only (C6 out of scope) |
-| `pylint` | lint | python | disabled | managed | trusted | python-lint | Legacy opt-in — disabled by default; enable via config override. |
-| `pyright` | lint | python | auto | repo-native | trusted | python-typecheck | — |
-| `regal` | lint | rego | auto | managed | trusted | — | — |
-| `rubocop` | lint | ruby | auto | repo-native | trusted | ruby-lint | — |
-| `ruff` | lint | python | auto | repo-native | trusted | python-lint | — |
-| `self-silencing` | security | — | enabled | repo-native | untrusted | — | In-process, diff-only: reports added suppression markers and loosened analyzer/linter config; a PR's own analyzer config is never applied to its own review. |
-| `semgrep` | security | python, javascript, typescript, go, java, ruby, rust, yaml | enabled | managed | untrusted | pattern-scanner | — |
-| `shellcheck` | lint | shell | auto | managed | untrusted | — | — |
-| `shopify-theme-check` | lint | liquid | auto | repo-native | trusted | — | manifest-only — Shopify Theme Check not bundled on Linux runners (C6 out of scope) |
-| `smarty-lint` | lint | smarty | auto | repo-native | trusted | — | manifest-only — Smarty Lint not bundled on Linux runners (C6 out of scope) *.tpl extension is ambiguous (Go templates, Terraform, Smarty) — enable only when .smarty-lint.json confirms Smarty intent. |
-| `sqlfluff` | lint | sql | auto | managed | trusted | — | Dialect is mandatory — skip when repo declares none. |
-| `squawk` | migration | — | auto | managed | untrusted | — | — |
-| `stylelint` | lint | css | auto | repo-native | trusted | — | — |
-| `swiftlint` | lint | swift | auto | managed | trusted | — | requires non-Linux runner — SwiftLint needs macOS (C6 out of scope) |
-| `tflint` | lint | terraform | auto | managed | untrusted | — | — |
-| `trivy` | vuln | — | auto | managed | untrusted | dependency-vuln | — |
-| `trufflehog` | secrets | — | auto | managed | untrusted | — | verify off by default; impossible on fork PRs (C2). |
-| `tsc` | lint | typescript | auto | repo-native | trusted | — | — |
-| `typos` | lint | python, javascript, typescript, rust, go, markdown | auto | repo-native | trusted | — | — |
-| `vulture` | quality | python | auto | repo-native | trusted | — | — |
-| `yamllint` | lint | yaml | auto | managed | untrusted | — | manifest-only — yamllint binary not bundled for linux-amd64 (provisioning gap; use repo-native install or wait for pinned provenance) |
-| `zizmor` | ci | — | auto | managed | untrusted | — | — |
+| id | category | languages | default | runtime | provisioning | trust | exclusive group | notes |
+|----|----------|-----------|---------|---------|--------------|-------|-----------------|-------|
+| `actionlint` | ci | — | auto | managed | pinned download | untrusted | — | — |
+| `agentsec` | security | — | enabled | repo-native | repo-native | untrusted | — | — |
+| `antislop` | quality | python, javascript, typescript | disabled | repo-native | repo-native | trusted | — | — |
+| `ast-grep` | security | python, javascript, typescript, go, java, rust, c, cpp, yaml | auto | managed | pinned download | untrusted | pattern-scanner | Substrate for a future native policy engine — not built in C3. |
+| `bandit` | security | python | auto | repo-native | repo-native | trusted | — | — |
+| `basedpyright` | lint | python | auto | repo-native | repo-native | trusted | python-typecheck | — |
+| `biome` | lint | javascript, typescript | auto | repo-native | repo-native | trusted | js-lint | — |
+| `blinter` | lint | batch | auto | managed | declared unavailable | trusted | — | requires non-Linux runner — Windows batch lint not supported on Linux (C6) |
+| `brakeman` | security | ruby | auto | repo-native | repo-native | trusted | — | — |
+| `buf` | contract | — | auto | managed | pinned download | untrusted | — | — |
+| `bundler-audit` | vuln | ruby | auto | repo-native | repo-native | trusted | — | — |
+| `cargo-audit` | vuln | rust | auto | repo-native | repo-native | trusted | — | — |
+| `cargo-deny` | license | rust | auto | repo-native | repo-native | trusted | — | — |
+| `checkmake` | lint | make | auto | managed | not provisioned — repo install (trusted tier) or CI SARIF only | trusted | — | — |
+| `checkov` | security | terraform, cloudformation | auto | managed | declared unavailable | untrusted | — | manifest-only — checkov binary not bundled for linux-amd64 (provisioning gap; use repo-native install or wait for pinned provenance) |
+| `circleci` | lint | yaml | disabled | managed | not provisioned — repo install (trusted tier) or CI SARIF only | untrusted | — | — |
+| `clang-tidy` | lint | c, cpp | disabled | container | declared unavailable | trusted | — | requires compile_commands.json — mergeCraft never guesses compiler flags (C4) |
+| `clippy` | lint | rust | auto | repo-native | repo-native | trusted | rust-lint | — |
+| `cppcheck` | lint | c, cpp | auto | managed | not provisioned — repo install (trusted tier) or CI SARIF only | trusted | — | — |
+| `detekt` | lint | kotlin | auto | repo-native | repo-native | trusted | — | — |
+| `dotenv-linter` | lint | — | disabled | managed | not provisioned — repo install (trusted tier) or CI SARIF only | trusted | — | Values never printed in findings. |
+| `ember-template-lint` | lint | ember | auto | repo-native | repo-native | trusted | — | — |
+| `eslint` | lint | javascript, typescript | auto | repo-native | repo-native | trusted | js-lint | — |
+| `flake8` | lint | python | disabled | repo-native | repo-native | trusted | python-lint | Legacy opt-in — disabled by default; enable via config override. |
+| `fortitude` | lint | fortran | auto | managed | declared unavailable | trusted | — | manifest-only — Fortitude not bundled on Linux runners (C6 out of scope) |
+| `gherkin-lint` | lint | gherkin | disabled | repo-native | repo-native | trusted | — | Syntax/structure only — never runs scenarios or step definitions. Opt-in: runs the repo's own pinned gherkin-lint (no managed npm runtime). No .gherkin-lintrc → structure-only fallback config. |
+| `golangci-lint` | lint | go | auto | managed | not provisioned — repo install (trusted tier) or CI SARIF only | trusted | go-lint | — |
+| `govulncheck` | vuln | go | auto | repo-native | repo-native | trusted | — | — |
+| `hadolint` | lint | docker | auto | managed | pinned download | untrusted | — | — |
+| `htmlhint` | lint | html | auto | repo-native | repo-native | trusted | — | — |
+| `infer` | security | java, c, cpp | disabled | container | declared unavailable | trusted | — | requires compilation database and build — container-only heavyweight (C4) |
+| `jscpd` | quality | javascript, typescript, python | auto | repo-native | repo-native | trusted | — | — |
+| `knip` | quality | javascript, typescript | auto | repo-native | repo-native | trusted | — | — |
+| `languagetool` | lint | text | disabled | container | declared unavailable | trusted | — | manifest-only — LanguageTool runtime not bundled on Linux runners (C6 out of scope) |
+| `luacheck` | lint | lua | auto | repo-native | repo-native | trusted | — | — |
+| `markdownlint` | lint | markdown | auto | repo-native | repo-native | trusted | — | No markdownlint config → shipped fallback disables MD060 (table-column-style) only. |
+| `mypy` | lint | python | auto | repo-native | repo-native | trusted | python-typecheck | — |
+| `oasdiff` | contract | — | auto | managed | pinned download | untrusted | — | — |
+| `opengrep` | security | python, javascript, typescript, go, java, ruby, rust, yaml | disabled | managed | pinned download | untrusted | pattern-scanner | — |
+| `osv-scanner` | vuln | — | auto | managed | pinned download | untrusted | dependency-vuln | — |
+| `oxlint` | lint | javascript, typescript | auto | repo-native | repo-native | trusted | js-lint | — |
+| `phpcs` | lint | php | disabled | repo-native | repo-native | trusted | php-lint | Legacy opt-in — disabled by default; phpstan is the default PHP signal. |
+| `phpmd` | lint | php | disabled | repo-native | repo-native | trusted | — | Legacy opt-in — disabled by default; phpstan is the default PHP signal. |
+| `phpstan` | lint | php | auto | repo-native | repo-native | trusted | — | No phpstan.neon/neon.dist → runs at --level=0. |
+| `pmd` | lint | java | auto | managed | not provisioned — repo install (trusted tier) or CI SARIF only | trusted | — | — |
+| `presidio` | security | — | disabled | container | not provisioned — repo install (trusted tier) or CI SARIF only | trusted | — | Container-only; high-confidence entity types only. |
+| `prisma-lint` | lint | prisma | auto | repo-native | repo-native | trusted | — | — |
+| `psscriptanalyzer` | lint | powershell | auto | managed | declared unavailable | trusted | — | requires non-Linux runner — Windows/macOS only (C6 out of scope) |
+| `pylint` | lint | python | disabled | managed | not provisioned — repo install (trusted tier) or CI SARIF only | trusted | python-lint | Legacy opt-in — disabled by default; enable via config override. |
+| `pyright` | lint | python | auto | repo-native | repo-native | trusted | python-typecheck | — |
+| `regal` | lint | rego | auto | managed | not provisioned — repo install (trusted tier) or CI SARIF only | trusted | — | — |
+| `rubocop` | lint | ruby | auto | repo-native | repo-native | trusted | ruby-lint | — |
+| `ruff` | lint | python | auto | repo-native | repo-native | trusted | python-lint | — |
+| `self-silencing` | security | — | enabled | repo-native | repo-native | untrusted | — | In-process, diff-only: reports added suppression markers and loosened analyzer/linter config; a PR's own analyzer config is never applied to its own review. |
+| `semgrep` | security | python, javascript, typescript, go, java, ruby, rust, yaml | enabled | managed | pinned PyPI version, no hash | untrusted | pattern-scanner | — |
+| `shellcheck` | lint | shell | auto | managed | pinned download | untrusted | — | — |
+| `shopify-theme-check` | lint | liquid | auto | repo-native | declared unavailable | trusted | — | manifest-only — Shopify Theme Check not bundled on Linux runners (C6 out of scope) |
+| `smarty-lint` | lint | smarty | auto | repo-native | declared unavailable | trusted | — | manifest-only — Smarty Lint not bundled on Linux runners (C6 out of scope) *.tpl extension is ambiguous (Go templates, Terraform, Smarty) — enable only when .smarty-lint.json confirms Smarty intent. |
+| `sqlfluff` | lint | sql | auto | managed | not provisioned — repo install (trusted tier) or CI SARIF only | trusted | — | Dialect is mandatory — skip when repo declares none. |
+| `squawk` | migration | — | auto | managed | pinned download | untrusted | — | — |
+| `stylelint` | lint | css | auto | repo-native | repo-native | trusted | — | — |
+| `swiftlint` | lint | swift | auto | managed | declared unavailable | trusted | — | requires non-Linux runner — SwiftLint needs macOS (C6 out of scope) |
+| `tflint` | lint | terraform | auto | managed | not provisioned — repo install (trusted tier) or CI SARIF only | untrusted | — | — |
+| `trivy` | vuln | — | auto | managed | pinned download | untrusted | dependency-vuln | — |
+| `trufflehog` | secrets | — | auto | managed | pinned download | untrusted | — | verify off by default; impossible on fork PRs (C2). |
+| `tsc` | lint | typescript | auto | repo-native | repo-native | trusted | — | — |
+| `typos` | lint | python, javascript, typescript, rust, go, markdown | auto | repo-native | repo-native | trusted | — | — |
+| `vulture` | quality | python | auto | repo-native | repo-native | trusted | — | — |
+| `yamllint` | lint | yaml | auto | managed | declared unavailable | untrusted | — | manifest-only — yamllint binary not bundled for linux-amd64 (provisioning gap; use repo-native install or wait for pinned provenance) |
+| `zizmor` | ci | — | auto | managed | pinned download | untrusted | — | — |
 
 ## Runtime x shell x trust x mode
 
@@ -1482,9 +1491,7 @@ Counts below are analyzers passing selection, out of 70 shipped, with
 
 Passing these axes is necessary, not sufficient: a `container` manifest
 is eligible but still reports `unavailable` wherever no container runtime is
-present, and the seven `declared_unavailable` manifests keep their own skip
-reason. In the shipped Action image that leaves the `managed` rows as the
-analyzers a `shell: disabled` run actually executes.
+present, and the 11 `declared_unavailable` manifests keep their own skip reason. In the shipped Action image that leaves the `pinned download` and `pinned PyPI version` rows as the analyzers a `shell: disabled` run actually executes.
 
 Repo-declared `staticChecks` are a third thing and are **always** withheld
 under `shell: disabled`, on every event: they run command strings the PR
@@ -1689,7 +1696,8 @@ rule id, severity, and `scope="run"` (advisory, never a gate) are unchanged; wha
 changed is what counts as read. Reads of the diff file itself count, via the
 `diff_read_path` / `diff_read` marker recorded from the raw command before the
 redactor can rewrite a run-temp path. Deletion-only and mode-only sections have
-no added lines but stay in scope until their path is read. Absent read evidence
+no added lines and their removed lines are visible only in the diff, so they stay
+in scope until an observed read shows their section of the diff. Absent read evidence
 is still *unknown*, not zero: a run whose reads never reach mergeCraft gets no
 nudge and no finding.
 
@@ -2520,7 +2528,7 @@ explicit purge). A bound `enterprise.retentionDays` overrides it.
 The `enterprise:` block's `telemetry`, `allowedRegions` and `retentionDays`
 apply to trace export:
 
-- `telemetry: off` / `opt-out` builds no `logfire` / `otel` sink.
+- `telemetry: opt-out` is an accepted spelling of `telemetry: off`: both build no `logfire` / `otel` sink and have the same behaviour.
 - A non-empty `allowedRegions` refuses a remote sink whose destination region
   is not allowed (the sink is skipped with a warning; the review continues).
   A `logfire` sink exports to its `region` (`us` by default), so the default
@@ -3326,7 +3334,7 @@ PyPI carries the pre-release `mergecraft-action` (the CLI binary stays
 `mergecraft`):
 
 ```bash
-uv tool install mergecraft-action==0.1.0a7
+uv tool install mergecraft-action==0.1.0a8
 mergecraft --install-completion   # bash/zsh/fish — see --show-completion
 mergecraft init   # writes .mergecraft/config.yaml + .github/workflows/mergecraft.yml
 ```
@@ -3336,7 +3344,7 @@ interpreter paths where the console script is not on `PATH`.
 
 Docs on `main` may describe unreleased behavior, including CLI selection rules
 and review fixes that this alpha does not contain. Use the
-[matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a7/docs)
+[matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a8/docs)
 for the installed version.
 
 For intentional development testing, replace `<full-commit-sha>` below with
@@ -3560,14 +3568,24 @@ single probe — `credential_status_for_slug` in
 | `source` | Which route won, or `None` when absent |
 | `looked_for` | Env var names consulted, for operator-facing skip messages |
 
-Four detection routes are consulted in order (first match wins):
+A bound reviewer slot answers before these four provider routes; otherwise the
+four detection routes are consulted in order (first match wins):
 
 | `source` | When it applies |
 |----------|-----------------|
+| the bound variable's name (for example `REVIEW_KEY_0`) | A reviewer binding's `credentialEnv` names a variable for this position; its own variable is the only credential consulted |
 | `registry-indexed` | `providers:` registry entry with a populated indexed credential env pair |
 | `gateway-singleton` | Singleton or indexed `MERGECRAFT_CUSTOM_PROVIDER_*` gateway env vars |
 | `cli-auth` | Subscription auth state for built-in providers (`claude`, `codex`, `gemini`, …) |
 | `legacy-env` | Flat per-provider secrets (`TOKENHUB_API_KEY`, preset gateway env aliases) |
+
+A reviewer binding with `credentialEnv` answers before these four routes: the
+position's own named variable is the only credential consulted for it, so a
+provider's default key never satisfies a bound slot. The probe's `source` is
+that variable's name, and the looked-for name in a skip message is the same
+variable. Only a reviewer binding may set `credentialEnv`; a verifier, recall,
+judge or classifier entry that carries it is refused, because those roles do
+not dispatch a slot-bound model chain.
 
 When a roster slot is skipped for missing credentials, the run record and PR
 summary name the agent, slot, provider, and the env vars from `looked_for`.
@@ -3604,7 +3622,7 @@ For the common single-provider case, two top-level `with:` inputs map
 onto the singleton env vars — no need to name them in `env:`:
 
 ```yaml
-- uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
   with:
     model: default/your-model-id
     provider_base_url: https://api.example.com/v1
@@ -3671,7 +3689,7 @@ Two distinct OpenAI-compatible providers in one workflow (e.g. MiniMax
 and Nous alongside OpenAI):
 
 ```yaml
-- uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
   with:
     model: provider_1/deepseek-v4-flash           # active provider_1
   env:
@@ -3751,7 +3769,7 @@ modelFallbacks:
 ```yaml
 # .github/workflows/mergecraft.yml — a single ``uses:`` step walks the
 # chain. ``model:`` is the head; the configured tail follows.
-- uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
   with:
     model: anthropic/claude-sonnet        # ← chain head (your pick)
     # model_pin: enabled                 # ← uncomment to collapse to one model
@@ -3782,7 +3800,7 @@ semantics, set `model_pin: enabled` on the `with:` block, or
 `modelPin: true` in `.mergecraft/config.yaml` (the action input wins):
 
 ```yaml
-- uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
   with:
     model: anthropic/claude-sonnet
     model_pin: enabled                 # ← chain collapses to [claude-sonnet]

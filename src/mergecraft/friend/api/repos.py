@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 
 from mergecraft.friend.api.session import workspace_payload
 from mergecraft.friend.github import check_owner_name, contents_entry
+from mergecraft.friend.safe_files import PipelineWriteFailed
 from mergecraft.friend.workspaces import (
     CONFIG_RELATIVE_PATH,
     WORKFLOW_RELATIVE_PATH,
@@ -66,7 +67,7 @@ def _row(state: FriendState, item: dict[str, Any]) -> dict[str, Any]:
     permissions = item.get("permissions")
     push = permissions.get("push") if isinstance(permissions, dict) else None
     archived = bool(item.get("archived"))
-    return {
+    row = {
         "repo": repo,
         "private": bool(item.get("private")),
         "archived": archived,
@@ -76,6 +77,10 @@ def _row(state: FriendState, item: dict[str, Any]) -> dict[str, Any]:
         "clone": {"workspace": clone.id} if clone is not None else None,
         "writable": bool(push) and not archived,
     }
+    mark = state.my_ci.mark(repo) if state.my_ci is not None else None
+    if mark is not None:
+        row["myCi"] = mark
+    return row
 
 
 @router.get("/repos")
@@ -178,6 +183,11 @@ def open_repo(request: Request, owner: str, name: str, refresh: bool = False) ->
         check_owner_name(owner, name)
     except ValueError as exc:
         return _error(400, "invalid-repo", str(exc))
+    clone = state.clone_for(f"{owner}/{name}")
+    if clone is not None and clone.base_commit:
+        payload = workspace_payload(clone)
+        payload["baseCommit"] = clone.base_commit
+        return payload
     try:
         workspace = open_remote_workspace(state, owner, name, refresh=refresh)
     except UnknownRepository as exc:
@@ -186,7 +196,11 @@ def open_repo(request: Request, owner: str, name: str, refresh: bool = False) ->
         return _error(413, "file-too-large", str(exc))
     except GitHubRequestFailed as exc:
         return _error(502, "github-error", exc.message)
-    return workspace_payload(workspace)
+    except PipelineWriteFailed:
+        return _error(500, "write-failed", "the workspace copy could not be written")
+    payload = workspace_payload(workspace)
+    payload["baseCommit"] = workspace.base_commit
+    return payload
 
 
 __all__ = ["list_repos", "open_repo", "repo_status", "router"]

@@ -17,12 +17,20 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from pydantic import AliasChoices, BeforeValidator, Field, SecretStr
+from pydantic import AliasChoices, BeforeValidator, Field, SecretStr, field_validator
 from pydantic_settings import SettingsConfigDict
 
 from mergecraft.config.env._base import EnvSettings, register_env_model
 
-__all__ = ["CliSessionEnv", "LoggingEnv", "McpEnv", "PathsEnv", "ReviewEnv", "RunInputsEnv"]
+__all__ = [
+    "CliSessionEnv",
+    "LoggingEnv",
+    "McpEnv",
+    "MyCiEnv",
+    "PathsEnv",
+    "ReviewEnv",
+    "RunInputsEnv",
+]
 
 
 def _strip_or_none(value: Any) -> Any:
@@ -94,6 +102,28 @@ class McpEnv(EnvSettings):
     mcp_port: str | None = Field(default=None, validation_alias="MERGECRAFT_MCP_PORT")
     mcp_token: SecretStr | None = Field(default=None, validation_alias="MERGECRAFT_MCP_TOKEN")
     api_url: str | None = Field(default=None, validation_alias="MERGECRAFT_API_URL")
+
+
+@register_env_model
+class MyCiEnv(EnvSettings):
+    """The my-ci agent token, read only when ``friend --my-ci`` is used."""
+
+    model_config = SettingsConfigDict(
+        case_sensitive=True,
+        extra="ignore",
+        env_ignore_empty=True,
+    )
+
+    my_ci_token: SecretStr | None = Field(default=None, validation_alias="MERGECRAFT_MY_CI_TOKEN")
+
+    @field_validator("my_ci_token", mode="before")
+    @classmethod
+    def _blank_token_is_absent(cls, value: Any) -> Any:
+        """Treat an empty or whitespace-only token as absent, and strip a real one."""
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return value
 
 
 @register_env_model

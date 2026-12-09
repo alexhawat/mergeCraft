@@ -1,0 +1,68 @@
+{
+  "body": {
+    "keys": [],
+    "schema": {
+      "additionalProperties": false,
+      "description": "my-ci's stored review fields for one repository (spec §3.2).",
+      "properties": {
+        "ciRequiresReview": {
+          "title": "CI waits for the review",
+          "type": "boolean"
+        },
+        "failureThreshold": {
+          "enum": [
+            "major",
+            "minor",
+            "trivial"
+          ],
+          "title": "Failure threshold",
+          "type": "string"
+        },
+        "publishWorkflowReview": {
+          "title": "Publish the workflow review",
+          "type": "boolean"
+        },
+        "review": {
+          "title": "Run review on pull requests",
+          "type": "boolean"
+        },
+        "runBotPrs": {
+          "title": "Run on bot pull requests",
+          "type": "boolean"
+        },
+        "timeoutSeconds": {
+          "maximum": 3000,
+          "minimum": 60,
+          "title": "Review timeout (seconds)",
+          "type": "integer"
+        },
+        "tokenCeiling": {
+          "anyOf": [
+            {
+              "maximum": 100000000,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Token ceiling (or none)"
+        }
+      },
+      "required": [
+        "review",
+        "failureThreshold",
+        "ciRequiresReview",
+        "timeoutSeconds",
+        "publishWorkflowReview",
+        "runBotPrs"
+      ],
+      "title": "MyCiSettings",
+      "type": "object"
+    },
+    "stage": "my-ci"
+  },
+  "status": 200
+}
