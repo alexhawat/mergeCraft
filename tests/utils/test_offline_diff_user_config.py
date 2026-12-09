@@ -239,3 +239,166 @@ def test_quoted_unicode_path_still_parsed(tmp_path: Path, monkeypatch: MonkeyPat
     result = materialize_diff(cwd=repo, out_dir=tmp_path / "out", base="main")
 
     assert "café.py" in summarize_diff(result.path.read_text(encoding="utf-8"))
+
+
+# --- Output-affecting diff settings (round-3 review) ------------------------
+
+
+def _identical_under(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    pairs: tuple[tuple[str, str], ...],
+) -> tuple[bytes, bytes]:
+    """Materialize with an empty global config, then with *pairs*, and return both."""
+    config = _empty_config(tmp_path, monkeypatch)
+    clean = _materialize(repo, tmp_path / "clean", "default")
+    _set(config, pairs)
+    changed = _materialize(repo, tmp_path / "hostile", "default")
+    return clean, changed
+
+
+def test_diff_is_identical_under_diff_renames_false(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """``diff.renames=false`` cannot turn a rename into a delete plus an add."""
+    repo = _init_repo(tmp_path)
+    (repo / "old.py").write_text("line\n", encoding="utf-8")
+    _git(repo, "add", "old.py")
+    _git(repo, "commit", "-q", "-m", "old")
+    _git(repo, "mv", "old.py", "renamed.py")
+
+    clean, changed = _identical_under(repo, tmp_path, monkeypatch, (("diff.renames", "false"),))
+
+    assert changed == clean
+
+
+def test_diff_is_identical_under_diff_renames_copies(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """``diff.renames=copies`` cannot pair an addition with another file."""
+    repo = _init_repo(tmp_path)
+    lines = [f"line{index}" for index in range(1, 41)]
+    (repo / "source.py").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _git(repo, "add", "source.py")
+    _git(repo, "commit", "-q", "-m", "source")
+    lines[20] = "changed"
+    (repo / "source.py").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (repo / "copy.py").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _git(repo, "add", "source.py", "copy.py")
+
+    clean, changed = _identical_under(repo, tmp_path, monkeypatch, (("diff.renames", "copies"),))
+
+    assert changed == clean
+
+
+def test_diff_is_identical_under_diff_context(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    """``diff.context`` cannot widen the hunks."""
+    repo = _init_repo(tmp_path)
+    lines = [f"line{index}" for index in range(1, 61)]
+    (repo / "ctx.py").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _git(repo, "add", "ctx.py")
+    _git(repo, "commit", "-q", "-m", "ctx")
+    lines[9] = "changed9"
+    lines[19] = "changed19"
+    (repo / "ctx.py").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    clean, changed = _identical_under(repo, tmp_path, monkeypatch, (("diff.context", "8"),))
+
+    assert changed == clean
+
+
+def test_diff_is_identical_under_diff_algorithm(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    """``diff.algorithm`` cannot redraw the hunks."""
+    repo = _init_repo(tmp_path)
+    old = "e\ne\ne\na\nc\ne\nc\ne\nb\nd\ne\nc\n"
+    new = "e\ne\ne\na\nc\ne\nc\nc\ne\nb\nb\ne\nb\nd\nc\n"
+    (repo / "algo.py").write_text(old, encoding="utf-8")
+    _git(repo, "add", "algo.py")
+    _git(repo, "commit", "-q", "-m", "algo")
+    (repo / "algo.py").write_text(new, encoding="utf-8")
+
+    clean, changed = _identical_under(
+        repo, tmp_path, monkeypatch, (("diff.algorithm", "patience"),)
+    )
+
+    assert changed == clean
+
+
+def test_diff_is_identical_under_diff_inter_hunk_context(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """``diff.interHunkContext`` cannot merge nearby hunks."""
+    repo = _init_repo(tmp_path)
+    lines = [f"line{index}" for index in range(1, 61)]
+    (repo / "hunk.py").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _git(repo, "add", "hunk.py")
+    _git(repo, "commit", "-q", "-m", "hunk")
+    lines[9] = "changed9"
+    lines[19] = "changed19"
+    (repo / "hunk.py").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    clean, changed = _identical_under(
+        repo, tmp_path, monkeypatch, (("diff.interHunkContext", "10"),)
+    )
+
+    assert changed == clean
+
+
+def _git_allow_file(cwd: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-c", "protocol.file.allow=always", *args],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+    )
+
+
+def test_diff_is_identical_under_diff_ignore_submodules(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """``diff.ignoreSubmodules=all`` cannot drop a submodule bump."""
+    source = tmp_path / "subsource"
+    source.mkdir()
+    _git(source, "init", "-q", "-b", "main")
+    _git(source, "config", "user.email", "test@example.invalid")
+    _git(source, "config", "user.name", "Test")
+    (source / "data.txt").write_text("one\n", encoding="utf-8")
+    _git(source, "add", ".")
+    _git(source, "commit", "-q", "-m", "one")
+
+    repo = _init_repo(tmp_path)
+    _git_allow_file(repo, "submodule", "add", str(source), "sub")
+    _git(repo, "commit", "-q", "-m", "submodule")
+
+    (source / "data.txt").write_text("two\n", encoding="utf-8")
+    _git(source, "commit", "-q", "-am", "two")
+    bumped = _git(source, "rev-parse", "HEAD").stdout.strip()
+    _git_allow_file(repo / "sub", "fetch", "-q", "origin")
+    _git(repo / "sub", "checkout", "-q", bumped)
+
+    clean, changed = _identical_under(
+        repo, tmp_path, monkeypatch, (("diff.ignoreSubmodules", "all"),)
+    )
+
+    assert b"Subproject commit" in clean
+    assert changed == clean
+
+
+def test_diff_is_identical_under_diff_order_file(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    """``diff.orderFile`` cannot reorder the files in the diff."""
+    repo = _init_repo(tmp_path)
+    (repo / "a.py").write_text("a\n", encoding="utf-8")
+    (repo / "b.py").write_text("b\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "files")
+    (repo / "a.py").write_text("a2\n", encoding="utf-8")
+    (repo / "b.py").write_text("b2\n", encoding="utf-8")
+    order = tmp_path / "order.txt"
+    order.write_text("b.py\na.py\n", encoding="utf-8")
+
+    clean, changed = _identical_under(
+        repo, tmp_path, monkeypatch, (("diff.orderFile", str(order)),)
+    )
+
+    assert changed == clean
