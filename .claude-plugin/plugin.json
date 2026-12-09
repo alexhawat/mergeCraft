@@ -1,6 +1,6 @@
 {
   "name": "mergecraft",
-  "version": "0.1.0a8.dev0",
+  "version": "0.1.0a8",
   "description": "Set up, run, and troubleshoot mergeCraft AI PR review (BYOK GitHub Action + CLI).",
   "author": {
     "name": "alexhawat"

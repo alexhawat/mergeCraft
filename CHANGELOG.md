@@ -5,6 +5,117 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.1.0a8
+
+### Added
+
+#### CLI
+
+- Mark non-core commands experimental and label pipeline stages by @alexhawat in [#1674](https://github.com/alexhawat/mergeCraft/pull/1674)
+- Mergecraft friend — local pipeline editor server and shell by @alexhawat in [#1637](https://github.com/alexhawat/mergeCraft/pull/1637)
+
+#### Friend
+
+- Hosted page with a message bridge, origins and routed saves by @alexhawat in [#1690](https://github.com/alexhawat/mergeCraft/pull/1690)
+- Hosted mode on a unix socket and the stateless compute api by @alexhawat in [#1669](https://github.com/alexhawat/mergeCraft/pull/1669)
+- Credential status, workflow wiring, write-only keys by @alexhawat in [#1644](https://github.com/alexhawat/mergeCraft/pull/1644)
+- Pipeline library and starter templates by @alexhawat in [#1643](https://github.com/alexhawat/mergeCraft/pull/1643)
+- Dry-run the edited pipeline from the page by @alexhawat in [#1642](https://github.com/alexhawat/mergeCraft/pull/1642)
+- GitHub repositories and per-save targets by @alexhawat in [#1640](https://github.com/alexhawat/mergeCraft/pull/1640)
+- Stage settings panels by @alexhawat in [#1641](https://github.com/alexhawat/mergeCraft/pull/1641)
+- Edit the agent roster as a graph by @alexhawat in [#1638](https://github.com/alexhawat/mergeCraft/pull/1638)
+
+#### Review
+
+- Render judge verdicts and Jev shadow advisory in reviews by @alexhawat and @codex in [#1657](https://github.com/alexhawat/mergeCraft/pull/1657)
+- Merge-attention grade (issues #1609–#1612) by @alexhawat in [#1613](https://github.com/alexhawat/mergeCraft/pull/1613)
+
+#### Other
+
+- Add a versioned review report document by @alexhawat with @claude in [#1615](https://github.com/alexhawat/mergeCraft/pull/1615)
+- Tooling for a two-rater, two-provider review-quality campaign by @alexhawat in [#1678](https://github.com/alexhawat/mergeCraft/pull/1678)
+- Bind a credential variable to each model chain position by @alexhawat in [#1682](https://github.com/alexhawat/mergeCraft/pull/1682)
+
+### Fixed
+
+#### Friend
+
+- Keep editor saves inside the workspace and atomic by @alexhawat in [#1680](https://github.com/alexhawat/mergeCraft/pull/1680)
+- Keep the implicit reviewer's chain, bound YAML nesting by @alexhawat with @claude in [#1650](https://github.com/alexhawat/mergeCraft/pull/1650)
+
+#### Security
+
+- Isolate analyzer installs and contain crashes by @alexhawat in [#1670](https://github.com/alexhawat/mergeCraft/pull/1670)
+- Judge policy on the full change set and read coverage by @alexhawat in [#1673](https://github.com/alexhawat/mergeCraft/pull/1673)
+- Read review memory and instructions from the base commit by @alexhawat in [#1668](https://github.com/alexhawat/mergeCraft/pull/1668)
+
+#### Other
+
+- Isolate fallback attempts and fail on provider errors by @alexhawat in [#1671](https://github.com/alexhawat/mergeCraft/pull/1671)
+- Harden local review inputs against credential files, git config and option-like revisions by @alexhawat in [#1677](https://github.com/alexhawat/mergeCraft/pull/1677)
+- Pin libpam to 1.5.2-6+deb12u3 for CVE-2025-6020 by @alexhawat with @claude in [#1614](https://github.com/alexhawat/mergeCraft/pull/1614)
+- Approval requires an accepted verdict for the reviewed commit by @alexhawat in [#1664](https://github.com/alexhawat/mergeCraft/pull/1664)
+- Check git tool option values in every form git accepts by @alexhawat in [#1676](https://github.com/alexhawat/mergeCraft/pull/1676)
+- Bind reviews to the commit and handle GitHub's real errors by @alexhawat in [#1662](https://github.com/alexhawat/mergeCraft/pull/1662)
+- Reuse only requested changes on a same-head skip by @alexhawat with @claude in [#1606](https://github.com/alexhawat/mergeCraft/pull/1606)
+- Own the capture branch and send the blob sha on update by @alexhawat with @claude in [#1687](https://github.com/alexhawat/mergeCraft/pull/1687)
+- Skip superseded review runs; friend graph, credentials and save-page fixes by @alexhawat with @claude in [#1653](https://github.com/alexhawat/mergeCraft/pull/1653)
+
+### Changed
+
+- Drop unused package re-exports by @alexhawat in [#1607](https://github.com/alexhawat/mergeCraft/pull/1607)
+- Drop unused package re-exports by @alexhawat in [#1634](https://github.com/alexhawat/mergeCraft/pull/1634)
+- Drop unused package re-exports by @alexhawat in [#1633](https://github.com/alexhawat/mergeCraft/pull/1633)
+- Drop dead codex_broker_run_record fallback by @alexhawat in [#1684](https://github.com/alexhawat/mergeCraft/pull/1684)
+- Drop unused package re-exports by @alexhawat in [#1639](https://github.com/alexhawat/mergeCraft/pull/1639)
+- Drop unused package re-exports by @alexhawat in [#1617](https://github.com/alexhawat/mergeCraft/pull/1617)
+
+### Docs
+
+- Bisect main with --first-parent by @alexhawat with @claude in [#1667](https://github.com/alexhawat/mergeCraft/pull/1667)
+- Tell the truth about status, gate name, learnings and gaps by @alexhawat in [#1663](https://github.com/alexhawat/mergeCraft/pull/1663)
+- Add a taste canvas and token gate for the friend UI by @alexhawat in [#1647](https://github.com/alexhawat/mergeCraft/pull/1647)
+
+### Internal
+
+#### Action
+
+- Pin self-review to verified manifest f27774e6 by @mergecraft-reviewer and @github-actions in [#1656](https://github.com/alexhawat/mergeCraft/pull/1656)
+- Prepare verified image manifest 6c2e52b4 by @mergecraft-reviewer and @github-actions in [#1654](https://github.com/alexhawat/mergeCraft/pull/1654)
+- Pin self-review to verified manifest ca65b4c9 by @mergecraft-reviewer and @github-actions in [#1604](https://github.com/alexhawat/mergeCraft/pull/1604)
+
+#### Dependabot
+
+- Open version updates against dep_test by @alexhawat with @claude in [#1661](https://github.com/alexhawat/mergeCraft/pull/1661)
+- Approve Dependabot PRs as a code owner by @sevn-one and @alexhawat with @claude in [#1572](https://github.com/alexhawat/mergeCraft/pull/1572)
+
+#### Deps
+
+- Bump the github-actions-patch-minor group across 1 directory with 6 updates by @dependabot in [#1652](https://github.com/alexhawat/mergeCraft/pull/1652)
+- Bump logfire from 6.0.0 to 6.1.0 in the python-tracing group across 1 directory by @alexhawat with @dependabot in [#1625](https://github.com/alexhawat/mergeCraft/pull/1625)
+- Bump golang from `4fa7c96` to `ce59b41` in /docker by @alexhawat with @dependabot in [#1626](https://github.com/alexhawat/mergeCraft/pull/1626)
+- Bump python from `3fe1a0b` to `e60ad02` in /docker by @alexhawat with @dependabot in [#1627](https://github.com/alexhawat/mergeCraft/pull/1627)
+- Bump the python-patch-minor group with 9 updates by @dependabot in [#1629](https://github.com/alexhawat/mergeCraft/pull/1629)
+
+#### Other
+
+- Expect protect-dep-test ruleset by @alexhawat with @claude in [#1658](https://github.com/alexhawat/mergeCraft/pull/1658)
+- Bump cross-spawn from 7.0.6 to 7.1.2 in /scripts by @dependabot in [#1621](https://github.com/alexhawat/mergeCraft/pull/1621)
+- Cover failing providers in the Action-image test by @alexhawat in [#1679](https://github.com/alexhawat/mergeCraft/pull/1679)
+- Publish child record files atomically by @alexhawat with @claude in [#1681](https://github.com/alexhawat/mergeCraft/pull/1681)
+- Merge 0.1.0a7 back by @alexhawat with @mergecraft-reviewer and @github-actions in [#1603](https://github.com/alexhawat/mergeCraft/pull/1603)
+- Add the test integration branch as the only way into main by @alexhawat with @claude in [#1688](https://github.com/alexhawat/mergeCraft/pull/1688)
+- Run each suite once per change and gate on what the change touches by @alexhawat in [#1672](https://github.com/alexhawat/mergeCraft/pull/1672)
+- Recorded provider streams and GitHub error bodies by @alexhawat in [#1685](https://github.com/alexhawat/mergeCraft/pull/1685)
+- Run CI for the dep_test staging branch by @alexhawat with @claude in [#1651](https://github.com/alexhawat/mergeCraft/pull/1651)
+
+### Other
+
+- analyzers: keep draining past undecodable bytes by @alexhawat in [#1635](https://github.com/alexhawat/mergeCraft/pull/1635)
+- Try GPT-5.6 Terra for the $10 failure harvest by @alexhawat in [#1620](https://github.com/alexhawat/mergeCraft/pull/1620)
+- Run full reviews with the Agents SDK and fix CLI, CI tiers and evaluation fixtures by @alexhawat in [#1619](https://github.com/alexhawat/mergeCraft/pull/1619)
+- Add revert-proof CI evidence for weak changed tests by @alexhawat in [#1618](https://github.com/alexhawat/mergeCraft/pull/1618)
+
 ## [Unreleased]
 
 ### Added

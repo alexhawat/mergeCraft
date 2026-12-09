@@ -10,10 +10,10 @@ This optional skill mirrors the Action's merge-attention rubric (`docs/merge-att
 
 ## Prerequisites
 
-Install the mergeCraft CLI from the [matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a7/docs):
+Install the mergeCraft CLI from the [matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a8/docs):
 
 ```bash
-uv tool install mergecraft-action==0.1.0a7
+uv tool install mergecraft-action==0.1.0a8
 ```
 
 ## Install
