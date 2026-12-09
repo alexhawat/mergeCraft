@@ -581,7 +581,7 @@ jobs:
 
   static:
     name: Verify (static + build py${{ matrix.python }})
-    needs: [changes, verify-rules, static-checks, test, security, coverage-gate, toolchain, deployment-candidate, eval-gate, privilege-root, privileged-proofs, deterministic-integration, action-e2e, image-scan-slim, image-scan-analyzers]
+    needs: [changes, verify-rules, static-checks, test, security, coverage-gate, toolchain, deployment-candidate, eval-gate, privilege-root, privileged-proofs, deterministic-integration, action-e2e, image-scan-slim, image-scan-analyzers, mutation-gate]
     # Preserve the required check names as final gates, including after failed
     # or skipped dependencies. Static work runs in parallel in static-checks.
     if: always()
@@ -649,6 +649,25 @@ jobs:
           key: analyzer-cache-${{ runner.os }}-py${{ matrix.python }}-${{ hashFiles('uv.lock') }}
           restore-keys: |
             analyzer-cache-${{ runner.os }}-py${{ matrix.python }}-
+      - name: Does this pull request change a dependency input?
+        id: deps
+        # PR only. Read the classifier from the base blob, as the privileged
+        # proofs do: a PR that edits the classifier must not classify itself.
+        if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git show "$BASE_SHA:scripts/ci_pr_touches_dependencies.py" \
+            > "$RUNNER_TEMP/ci-pr-touches-dependencies.py"; then
+            python3 -I "$RUNNER_TEMP/ci-pr-touches-dependencies.py" \
+              --event "${{ github.event_name }}" --base "${BASE_REF:-main}"
+          else
+            echo "deps=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Dependency audit skipped (no dependency change)
+        if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true' && steps.deps.outputs.deps == 'false'
+        run: echo "::notice title=Dependency audit skipped::This pull request changes no dependency input; the live advisory database is checked by security-sweep.yml, which files an issue for advisories on main."
       - name: Scanner waivers are well-formed and unexpired
         if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14'
         run: python3 scripts/scanner_waivers.py
@@ -659,15 +678,20 @@ jobs:
       # Blocking: high/critical advisories in the agent-CLI lockfile with no
       # unexpired waiver in .github/scanner-waivers.toml.
       - name: npm audit (agent-clis lockfile)
-        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14'
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14' && (github.event_name != 'pull_request' || steps.deps.outputs.deps == 'true')
         run: make npm-audit
-      - name: bandit + pip-audit (OSV.dev)
+      - name: bandit
         if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
         env:
           BANDIT_JSON: .sarif/bandit.json
         run: |
           mkdir -p .sarif
-          make security
+          make security-bandit
+      - name: pip-audit (OSV.dev)
+        # Advisory freshness is the daily sweep's job on main; on a pull request
+        # this blocks only on a dependency the pull request changes.
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && (github.event_name != 'pull_request' || steps.deps.outputs.deps == 'true')
+        run: make security-deps
       - name: Convert bandit SARIF
         if: always() && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14'
         env:
@@ -741,12 +765,55 @@ jobs:
           chmod +x docker/e2e/run_in_image_privilege.sh
           docker/e2e/run_in_image_privilege.sh mergecraft:lane-a
 
+  # The approval gate is the one decision module a pull request must not weaken
+  # without proving its tests still kill the mutants. This job is a prerequisite
+  # of the required `Verify (static + build ...)` checks, so a failing run blocks
+  # the merge without adding a new required context. It always runs and passes
+  # cheaply when the diff touches nothing the gate's test packages cover; the
+  # classifier is read from the base blob, so a PR cannot classify itself out.
+  mutation-gate:
+    name: Mutation (approval gate py3.14)
+    needs: [changes, verify-rules]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Does the diff touch the approval gate?
+        id: gate
+        if: github.event_name == 'pull_request'
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git show "$BASE_SHA:scripts/ci_touches_mutation_gate.py" > "$RUNNER_TEMP/ci-touches-mutation-gate.py"; then
+            python3 -I "$RUNNER_TEMP/ci-touches-mutation-gate.py" --event "$EVENT" --base "${BASE_REF:-main}"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Skipped (no approval-gate surface touched)
+        if: github.event_name == 'pull_request' && steps.gate.outputs.run != 'true'
+        run: echo "::notice title=Mutation gate skipped::No approval-gate module or mapped test package changed."
+      - uses: ./.github/actions/bootstrap
+        if: github.event_name != 'pull_request' || steps.gate.outputs.run == 'true'
+        with:
+          python-version: "3.14"
+      - name: Approval-gate mutation run
+        if: github.event_name != 'pull_request' || steps.gate.outputs.run == 'true'
+        run: make mutation-test-gates
+
   mutation-advisory:
     name: Verify (mutation advisory py3.14)
     # Nightly, as its comment says: it ran for 45 minutes on every push before.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # The map now includes the outcome and publication modules, whose mapped
+    # test packages take about two minutes per mutant; 45 minutes could not
+    # finish the wider map.
+    timeout-minutes: 120
     continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -758,7 +825,7 @@ jobs:
           python-version: "3.14"
       - name: Decision-module mutation harness (advisory)
         env:
-          MUTATION_ESCAPE_THRESHOLD_PCT: "45"
+          MUTATION_ESCAPE_THRESHOLD_PCT: "30"
         run: make mutation-test-decisions
 
   # E2 / E-D2 / E-D3 — keyless structural replay + regression gate.
