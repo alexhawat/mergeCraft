@@ -10,8 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The Action-image test now runs a provider that never submits a verdict, one that requests
-  changes, one that crashes mid-stream and one that prints malformed output, and checks that
-  none of them yields a successful approval check or an APPROVE review.
+  changes, one that crashes mid-stream, one that prints malformed output and one that approves
+  in a non-review mode, and checks that none of them yields a successful approval check or an
+  APPROVE review.
 
 - `mergecraft friend --hosted`: a separate mode for a host such as my-ci. It serves a Unix
   socket only (`--socket`, `--token-file`, `--frame-ancestor`), holds no repository and no
