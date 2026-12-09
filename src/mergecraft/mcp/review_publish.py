@@ -97,6 +97,7 @@ __all__ = [
     "recovered_receipt",
     "recovered_review_inline_comments",
     "recovered_review_verdict",
+    "refused_request_changes_receipt",
     "reject_mismatched_publication",
     "resolve_bound_commit_id",
     "resolve_bound_pull_number",
@@ -796,6 +797,31 @@ def without_refused_request_changes_line(body: str) -> str:
     if not body.startswith(opening):
         return body
     return f"{DETERMINISTIC_RECORD_MARKER}\n{body[len(opening) :]}"
+
+
+def refused_request_changes_receipt(
+    receipt: ReviewRecord, review: dict[str, Any], *, requested_event: str | None
+) -> ReviewRecord:
+    """Name the events of a recovered receipt for a change request posted as a comment.
+
+    A review recovered after its create response was lost is bound from what
+    GitHub shows, so its receipt carries no events. When this run asked for
+    ``REQUEST_CHANGES``, the recovered review proves no verdict, and its body
+    opens with the refused-change-request line where the publisher writes it,
+    the receipt records ``REQUEST_CHANGES`` requested and ``COMMENT`` published,
+    so the record written onto it keeps the line. The verdict stays unproven:
+    the run is not read as clean.
+    """
+    body = str(review.get("body") or "").lstrip()
+    if (
+        requested_event != "REQUEST_CHANGES"
+        or receipt.verdict is not None
+        or without_refused_request_changes_line(body) == body
+    ):
+        return receipt
+    receipt.requested_event = "REQUEST_CHANGES"
+    receipt.published_event = "COMMENT"
+    return receipt
 
 
 def _with_refused_request_changes_line(body: str) -> str:
@@ -1761,8 +1787,12 @@ async def publish_github_review(
     if recovered is not None:
         # The create response was lost, so what this run sent is not proof of
         # what GitHub accepted: bind the receipt from the recovered review.
-        receipt = await recovered_receipt(
-            ctx, recovered, pull_number=pull_number, commit_id=payload.get("commit_id")
+        receipt = refused_request_changes_receipt(
+            await recovered_receipt(
+                ctx, recovered, pull_number=pull_number, commit_id=payload.get("commit_id")
+            ),
+            recovered,
+            requested_event=requested_event,
         )
         ctx.tool_state.review = receipt
         ctx.tool_state.terminal_publication_failed = False

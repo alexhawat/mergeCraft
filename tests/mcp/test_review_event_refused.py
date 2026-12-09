@@ -329,3 +329,110 @@ async def test_a_refusal_after_many_anchor_422s_still_publishes_the_comment(
     first_comment = events.index("COMMENT")
     assert set(events[:first_comment]) == {"REQUEST_CHANGES"}
     assert set(events[first_comment:]) == {"COMMENT"}
+
+
+class _RefusedThenLostGitHub(_RefusesEventGitHub):
+    """Refuses the change request, then accepts the COMMENT but loses its response.
+
+    ``lost`` is the error the run sees instead of the create response. GitHub
+    lists the accepted review afterwards, as the trusted publisher's.
+    """
+
+    def __init__(self, *, lost: Exception | None) -> None:
+        super().__init__(refused_event="REQUEST_CHANGES", kind="review_422_own_pr_request_changes")
+        self._lost: Exception | None = lost
+
+    async def create_review(
+        self, owner: str, repo: str, pull_number: int, **payload: Any
+    ) -> dict[str, Any]:
+        result = await super().create_review(owner, repo, pull_number, **payload)
+        if self._lost is not None:
+            lost, self._lost = self._lost, None
+            raise lost
+        return result
+
+    async def list_reviews(
+        self, owner: str, repo: str, pull_number: int, **kwargs: Any
+    ) -> list[dict[str, Any]]:
+        del owner, repo, pull_number, kwargs
+        return [
+            {
+                "id": review_id,
+                "node_id": f"n{review_id}",
+                "state": "COMMENTED",
+                "commit_id": self.review_payloads[review_id - 1].get("commit_id"),
+                "user": {"login": "github-actions[bot]", "type": "Bot"},
+                "body": body,
+            }
+            for review_id, body in self.review_bodies.items()
+        ]
+
+
+@pytest.fixture
+def finalize_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.support import publication
+
+    monkeypatch.setattr(publication, "HEAD_SHA", "a" * 40)
+    monkeypatch.setenv("MERGECRAFT_EVIDENCE_DIR", str(tmp_path / "artifacts"))
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+
+
+@pytest.mark.usefixtures("finalize_env")
+async def test_a_lost_comment_response_keeps_the_line_and_stays_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GitHub accepted the downgraded review, but its create response was lost."""
+    lost = github_http_error(
+        "server_error_502",
+        method="POST",
+        url="https://api.github.com/repos/acme/demo/pulls/7/reviews",
+    )
+    github = _RefusedThenLostGitHub(lost=lost)
+    ctx = await _request_changes_ctx(tmp_path, github)
+    ctx.run_id = 42
+
+    record = await run_finalize(ctx, monkeypatch=monkeypatch, real_publish=True)
+
+    created = [post["event"] for post in github.review_payloads]
+    assert created == ["REQUEST_CHANGES", "COMMENT"], "no second review is posted"
+    (final_body,) = github.review_bodies.values()
+    assert github.review_updates, "the record is written onto the accepted review"
+    assert _first_visible_line(final_body) == _DOWNGRADE_LINE
+    assert final_body.count(_DOWNGRADE_LINE) == 1
+    receipt = ctx.tool_state.review
+    assert receipt is not None
+    assert (receipt.requested_event, receipt.published_event) == ("REQUEST_CHANGES", "COMMENT")
+    # GitHub shows a COMMENT, which proves no verdict: the run stays fail-closed.
+    assert receipt.verdict is None
+    assert record.outcome is not None
+    assert record.outcome.value == "inconclusive"
+
+
+@pytest.mark.usefixtures("finalize_env")
+async def test_a_record_found_again_after_a_lost_receipt_keeps_the_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record is rewritten onto this attempt's review found by its markers."""
+    from mergecraft.action.review_record import publish_deterministic_record
+
+    github = _RefusedThenLostGitHub(lost=None)
+    ctx = await _request_changes_ctx(tmp_path, github)
+    ctx.run_id = 42
+    record = await run_finalize(ctx, monkeypatch=monkeypatch, real_publish=True)
+    (review_id,) = github.review_bodies
+    assert _first_visible_line(github.review_bodies[review_id]) == _DOWNGRADE_LINE
+    ctx.tool_state.review = None  # the receipt of the record's own write was lost
+
+    await publish_deterministic_record(
+        pull_number=7, packet=record.publish_calls[-1]["packet"], ctx=ctx
+    )
+
+    assert [post["event"] for post in github.review_payloads] == ["REQUEST_CHANGES", "COMMENT"]
+    assert github.review_updates[-1][0] == review_id
+    final_body = github.review_bodies[review_id]
+    assert _first_visible_line(final_body) == _DOWNGRADE_LINE
+    assert final_body.count(_DOWNGRADE_LINE) == 1
+    receipt = ctx.tool_state.review
+    assert receipt is not None
+    assert (receipt.requested_event, receipt.published_event) == ("REQUEST_CHANGES", "COMMENT")
+    assert receipt.verdict is None
