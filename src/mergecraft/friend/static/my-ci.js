@@ -64,15 +64,125 @@ function textInput(label, value, onInput) {
   return wrapper;
 }
 
+function modelControl(slot, index, agent, state, handlers) {
+  const models = (state.catalog && state.catalog.models) || [];
+  if (!models.length) {
+    return textInput("Model", slot.model, (value) =>
+      handlers.setSlot(agent.name, index, { ...slot, model: value }),
+    );
+  }
+  const wrapper = element("div", "field");
+  const label = element("label", "field-label", "Model");
+  const select = element("select");
+  select.setAttribute("aria-label", "Model");
+  const slugs = models.map((model) => model.slug);
+  if (!slugs.includes(slot.model)) {
+    slugs.unshift(slot.model);
+  }
+  for (const slug of slugs) {
+    const option = element("option", null, slug);
+    option.value = slug;
+    if (slug === slot.model) {
+      option.setAttribute("selected", "selected");
+    }
+    select.appendChild(option);
+  }
+  select.value = slot.model;
+  select.addEventListener("change", () =>
+    handlers.setSlot(agent.name, index, { ...slot, model: select.value }),
+  );
+  label.appendChild(select);
+  wrapper.appendChild(label);
+  return wrapper;
+}
+
+function reviewSelect(labelText, ariaLabel, options, value, onChange) {
+  const wrapper = element("label", "field-label", labelText);
+  const select = element("select");
+  select.setAttribute("aria-label", ariaLabel);
+  for (const [optionValue, optionLabel] of options) {
+    const option = element("option", null, optionLabel);
+    option.value = optionValue;
+    if (optionValue === value) {
+      option.setAttribute("selected", "selected");
+    }
+    select.appendChild(option);
+  }
+  select.value = value;
+  select.addEventListener("change", () => onChange(select.value));
+  wrapper.appendChild(select);
+  return wrapper;
+}
+
+function reviewerControls(agent, index, reviewer, state, handlers, pipeline) {
+  const block = element("div", "reviewer-controls");
+  const earlier = [["", "nothing"]];
+  pipeline.forEach((other, position) => {
+    if (position < index && other && other.name) {
+      earlier.push([other.name, other.name]);
+    }
+  });
+  block.appendChild(
+    reviewSelect("Runs after", "Runs after", earlier, reviewer.after || "", (value) =>
+      handlers.setReviewer(index, "after", value === "" ? null : value),
+    ),
+  );
+  const lenses = [["", "none"]];
+  for (const lens of (state.catalog && state.catalog.lenses) || []) {
+    lenses.push([lens.id, lens.title || lens.id]);
+  }
+  block.appendChild(
+    reviewSelect("Lens", "Lens", lenses, reviewer.lens || "", (value) =>
+      handlers.setReviewer(index, "lens", value === "" ? null : value),
+    ),
+  );
+  const requiredLabel = element("label", "field-label", "Required");
+  const required = element("input");
+  required.type = "checkbox";
+  required.setAttribute("aria-label", "Required");
+  required.checked = Boolean(reviewer.required);
+  required.addEventListener("change", () =>
+    handlers.setReviewer(index, "required", required.checked),
+  );
+  requiredLabel.appendChild(required);
+  block.appendChild(requiredLabel);
+
+  const timeoutLabel = element("label", "field-label", "Timeout (seconds)");
+  const timeout = element("input");
+  timeout.type = "number";
+  timeout.setAttribute("aria-label", "Timeout");
+  timeout.setAttribute("min", "60");
+  timeout.setAttribute("max", "900");
+  timeout.value =
+    reviewer.timeoutSeconds === null || reviewer.timeoutSeconds === undefined
+      ? ""
+      : String(reviewer.timeoutSeconds);
+  timeout.addEventListener("change", () =>
+    handlers.setReviewer(
+      index,
+      "timeoutSeconds",
+      timeout.value === "" ? null : Number(timeout.value),
+    ),
+  );
+  timeoutLabel.appendChild(timeout);
+  block.appendChild(timeoutLabel);
+  return block;
+}
+
 function slotRow(slot, index, agent, state, handlers) {
   const row = element("li", "slot-row");
   row.setAttribute("data-slot", String(index));
   row.appendChild(textInput("Label", slot.label, (value) =>
     handlers.setSlot(agent.name, index, { ...slot, label: value }),
   ));
-  row.appendChild(textInput("Model", slot.model, (value) =>
-    handlers.setSlot(agent.name, index, { ...slot, model: value }),
-  ));
+  row.appendChild(modelControl(slot, index, agent, state, handlers));
+  if (state.catalog && (state.catalog.models || []).length) {
+    row.appendChild(textInput("Other model", "", (value) => {
+      if (value.trim()) {
+        handlers.setSlot(agent.name, index, { ...slot, model: value.trim() });
+      }
+    }));
+  }
   row.appendChild(textInput("Credential", slot.credential, (value) =>
     handlers.setSlot(agent.name, index, { ...slot, credential: value }),
   ));
@@ -143,7 +253,14 @@ function backupForm(name, index, handlers) {
   section.appendChild(element("p", "muted", "A reviewer my-ci runs its pipeline with."));
 
   const index = chainIndexFor(agent.name);
-  const chain = (state.draft.pipeline || [])[index] || [];
+  const reviewers = state.draft.pipeline || [];
+  const reviewer = reviewers[index] || {
+    after: null,
+    lens: null,
+    required: true,
+    timeoutSeconds: null,
+  };
+  const chain = reviewer.chain || [];
   const list = element("ul", "slots");
   chain.forEach((slot, slotIndex) => {
     list.appendChild(slotRow(slot, slotIndex, agent, state, handlers));
@@ -179,6 +296,9 @@ function backupForm(name, index, handlers) {
   remove.type = "button";
   remove.addEventListener("click", () => handlers.removeReviewer(index));
   section.appendChild(remove);
+  section.appendChild(
+    reviewerControls(agent, index, reviewer, state, handlers, reviewers),
+  );
   return section;
 }
 
