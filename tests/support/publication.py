@@ -215,6 +215,14 @@ def publication_ctx(
         arguments={"command": "cat src/app.py"},
         ok=True,
     )
+    # The diff itself is read too: APP_DIFF has a hunk with no added line, and a
+    # hunk that adds nothing is evidenced only by its section of the diff.
+    record_tool_call(
+        ctx.tool_state,
+        tool="shell",
+        arguments={"command": f"cat {primary.diff_path}"},
+        ok=True,
+    )
     return ctx
 
 

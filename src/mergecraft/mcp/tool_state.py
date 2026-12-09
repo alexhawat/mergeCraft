@@ -94,6 +94,13 @@ class RepoToolState:
     last_reviewed_sha: str | None = None
     incremental_diff_path: str | None = None
     incremental_changed_paths: list[str] | None = None
+    # Every path the pull request changes, recorded by ``checkout_pr`` before the
+    # review diff loses files to the ignore globs or the diff-line budget: both
+    # images of every ``diff --git`` header of the full merge-base diff, plus the
+    # paths the files API could not deliver. Policy rules judge this list; the
+    # reviewer's diff stays exactly as it was. ``None`` means the checkout did not
+    # record one (a caller-supplied scope, the CLI, an older state).
+    full_changed_paths: list[str] | None = None
 
 
 @dataclass(slots=True)

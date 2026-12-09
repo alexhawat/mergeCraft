@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `mergecraft friend --hosted`: a separate mode for a host such as my-ci. It serves a Unix
+  socket only (`--socket`, `--token-file`, `--frame-ancestor`), holds no repository and no
+  credential, and answers stateless routes that check a config text, apply edits through the
+  config writer, and draw the pipeline the host computed. This release speaks editor contract
+  1 (`mergecraft friend --hosted --print-contract`). `mergecraft friend` without `--hosted` is
+  unchanged.
+
 - `mergecraft friend`: shows for each model whether CI can authenticate it, can add the
   missing workflow wiring to a save, and accepts an API key once, passing it to
   `gh secret set` or the local `.env` without storing, showing or logging it.
@@ -94,6 +101,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   [Staging branch](.github/CONTRIBUTING.md#staging-branch).
 
 ### Fixed
+
+- Policy rules are evaluated against every path the pull request changes, including files the
+  review diff leaves out through the ignore globs or the diff-line budget, so a rule scoped to a
+  lockfile or a generated bundle fires. A truncated files-API listing is reported as unevaluated
+  policy instead of being reviewed silently. The review diff itself is unchanged.
+
+- Changed-line coverage counts only lines an observed read returned. Reading an unrelated file,
+  running `tail`, `grep`, `rg`, `awk` or a pipeline, and reading a file's current content no longer
+  covers a change; `cat`, `bat`, `less`, `more`, `nl`, `git show HEAD:<path>` and an explicit
+  `sed`/`head` span still do, and a deletion is covered when the diff section that shows it was
+  read. Runs may now end `inconclusive` until the reviewer reads the named ranges.
+
+- Rule scopes accept the directory spellings operators write: a leading `/` is dropped and a
+  trailing `/` means the whole directory (`infra/` behaves like `infra/**`). Waivers are not
+  normalised, and a waiver written that way is named in the run log.
 
 - Each model-fallback attempt starts without the previous attempt's findings, withdrawals or
   verification results, so a review that falls back to another model publishes only the winning
