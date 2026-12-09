@@ -17,6 +17,8 @@ import ast
 from pathlib import Path
 from typing import Final
 
+import pytest
+
 TESTS_ROOT: Final[Path] = Path(__file__).resolve().parent
 
 #: Provider stream events the harnesses parse.
@@ -254,3 +256,110 @@ def test_guard_flags_a_new_inline_github_error() -> None:
 
     assert len(findings) == 2, findings
     assert findings[0].startswith("tests/mcp/test_new_body.py:")
+
+
+#: Shapes the parsers under ``src/mergecraft`` match on that a test may not invent.
+_PARSER_SHAPES: Final[dict[str, tuple[str, str]]] = {
+    "claude assistant": (
+        "tests/agents/test_new_parser.py",
+        'E = {"type": "assistant", "message": {"content": []}}\n',
+    ),
+    "claude user": ("tests/agents/test_new_parser.py", 'E = {"type": "user", "message": {}}\n'),
+    "claude message_start": (
+        "tests/agents/test_new_parser.py",
+        'E = {"type": "message_start", "message": {}}\n',
+    ),
+    "claude message_delta": (
+        "tests/agents/test_new_parser.py",
+        'E = {"type": "message_delta", "usage": {}}\n',
+    ),
+    "claude message_stop": ("tests/agents/test_new_parser.py", 'E = {"type": "message_stop"}\n'),
+    "claude content_block_start": (
+        "tests/agents/test_new_parser.py",
+        'E = {"type": "content_block_start", "content_block": {}}\n',
+    ),
+    "claude content_block_delta": (
+        "tests/agents/test_new_parser.py",
+        'E = {"type": "content_block_delta", "delta": {}}\n',
+    ),
+    "claude content_block_stop": (
+        "tests/agents/test_new_parser.py",
+        'E = {"type": "content_block_stop", "index": 0}\n',
+    ),
+    "codex item.started": (
+        "tests/agents/test_new_parser.py",
+        'E = {"type": "item.started", "item": {}}\n',
+    ),
+    "codex message.completed": (
+        "tests/agents/test_new_parser.py",
+        'E = {"type": "message.completed", "message": {}}\n',
+    ),
+    "codex turn.failed": (
+        "tests/agents/test_new_parser.py",
+        'E = {"type": "turn.failed", "error": {"message": "x"}}\n',
+    ),
+    "opencode text": (
+        "tests/agents/test_new_parser.py",
+        'E = {"type": "text", "part": {"type": "text", "text": "x"}}\n',
+    ),
+    "event as a JSON string": (
+        "tests/agents/test_new_parser.py",
+        'LINE = \'{"type": "result", "is_error": true}\'\n',
+    ),
+    "events as JSON lines": (
+        "tests/tracing/streaming/test_new_stream.py",
+        'LINES = \'{"type": "init"}\\n{"type": "turn.failed", "error": {}}\\n\'\n',
+    ),
+    "event built with dict()": (
+        "tests/agents/test_new_parser.py",
+        'E = dict(type="result", is_error=True)\n',
+    ),
+    "status as a keyword": (
+        "tests/mcp/test_new_body.py",
+        "import httpx\nr = httpx.Response(status_code=422, json={'message': 'no'})\n",
+    ),
+    "status in a constant": (
+        "tests/mcp/test_new_body.py",
+        "import httpx\nSTATUS = 403\nr = httpx.Response(STATUS, json={'message': 'no'})\n",
+    ),
+    "secondary rate limit body": (
+        "tests/mcp/test_new_body.py",
+        "B = {'message': 'You have exceeded a secondary rate limit.'}\n",
+    ),
+    "error body with documentation_url": (
+        "tests/mcp/test_new_body.py",
+        "B = {'message': 'Validation Failed', 'documentation_url': 'https://docs.github.com/rest'}\n",
+    ),
+    "error body as a JSON string": (
+        "tests/mcp/test_new_body.py",
+        'B = \'{"message": "Validation Failed", "errors": ["nope"]}\'\n',
+    ),
+}
+
+
+@pytest.mark.xfail(reason="green after W6", strict=True)
+@pytest.mark.parametrize("shape", sorted(_PARSER_SHAPES))
+def test_guard_flags_every_shape_the_parsers_match(shape: str) -> None:
+    """Each event type and error body a parser dispatches on is caught when invented."""
+    relative, source = _PARSER_SHAPES[shape]
+
+    findings = scan_source(relative, source)
+
+    assert findings, f"the guard missed an inline {shape}"
+
+
+@pytest.mark.parametrize(
+    ("relative", "source"),
+    [
+        ("tests/agents/test_new_parser.py", 'BLOCK = {"type": "text", "text": "hi"}\n'),
+        (
+            "tests/friend/support_new.py",
+            "import httpx\nSTATUS = 422\nBODY = {'detail': 'x', 'code': 'y'}\n"
+            "r = httpx.Response(STATUS, json=BODY)\n",
+        ),
+    ],
+    ids=["request-content-block", "non-github-refusal"],
+)
+def test_guard_leaves_shapes_no_parser_reads(relative: str, source: str) -> None:
+    """A request content block and a non-GitHub service's refusal are not external shapes."""
+    assert scan_source(relative, source) == []

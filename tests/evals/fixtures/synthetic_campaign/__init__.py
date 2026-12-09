@@ -8,6 +8,10 @@ by a stub ``ReviewFn``. No provider is called and no credential is read.
 Every document carries ``"synthetic": true`` where its schema allows it. The
 result-set schema is closed, so run outputs are marked through the campaign's
 manifest and summary; the release gate refuses either marker.
+
+``build(..., synthetic=False)`` drops the markers and the ``synthetic-`` id
+prefix so a gate test can reach the gate's final verdict. Such a tree is only
+ever written below a test's ``tmp_path``; nothing it holds is a result.
 """
 
 from __future__ import annotations
@@ -69,13 +73,13 @@ def _module(index: int) -> str:
     )[index % 8]
 
 
-def case_specs(clean: int, defective: int) -> tuple[CaseSpec, ...]:
+def case_specs(clean: int, defective: int, *, prefix: str = "synthetic-") -> tuple[CaseSpec, ...]:
     """Invent ``clean`` clean cases and ``defective`` defect-bearing cases."""
     specs: list[CaseSpec] = []
     for index in range(1, defective + 1):
         specs.append(
             CaseSpec(
-                case_id=f"synthetic-case-{index:03d}",
+                case_id=f"{prefix}case-{index:03d}",
                 case_class="defective",
                 repo=f"example-org/example-{index:03d}",
                 path=_module(index),
@@ -86,7 +90,7 @@ def case_specs(clean: int, defective: int) -> tuple[CaseSpec, ...]:
         index = defective + offset
         specs.append(
             CaseSpec(
-                case_id=f"synthetic-case-{index:03d}",
+                case_id=f"{prefix}case-{index:03d}",
                 case_class="clean",
                 repo=f"voorbeeld-org/voorbeeld-{index:03d}",
                 path=_module(index),
@@ -105,6 +109,14 @@ DISAGREEMENTS: dict[str, list[str]] = {
 }
 
 
+def _disagreement(case_id: str) -> list[str] | None:
+    """Rater B's reading of the two disputed cases, whatever the id prefix."""
+    for disputed, locations in DISAGREEMENTS.items():
+        if case_id.endswith(disputed.removeprefix("synthetic-")):
+            return locations
+    return None
+
+
 @dataclass(frozen=True)
 class SyntheticCampaign:
     """Paths to a campaign tree that a test can read and mutate."""
@@ -117,6 +129,7 @@ class SyntheticCampaign:
     label_paths: tuple[Path, Path]
     resolution_path: Path
     results_dir: Path
+    synthetic: bool = True
 
     @property
     def summary_path(self) -> Path:
@@ -144,12 +157,15 @@ def case_locations(spec: CaseSpec) -> list[str]:
 
 
 def _rater_locations(rater: str, spec: CaseSpec) -> list[str]:
-    if rater == RATER_B and spec.case_id in DISAGREEMENTS:
-        return list(DISAGREEMENTS[spec.case_id])
+    disputed = _disagreement(spec.case_id)
+    if rater == RATER_B and disputed is not None:
+        return list(disputed)
     return case_locations(spec)
 
 
-def _label_payload(rater: str, specs: tuple[CaseSpec, ...]) -> dict[str, Any]:
+def _label_payload(
+    rater: str, specs: tuple[CaseSpec, ...], *, synthetic: bool = True
+) -> dict[str, Any]:
     labels: dict[str, Any] = {}
     for spec in specs:
         locations = _rater_locations(rater, spec)
@@ -157,7 +173,7 @@ def _label_payload(rater: str, specs: tuple[CaseSpec, ...]) -> dict[str, Any]:
             "class": spec.case_class if locations else "clean",
             "locations": locations,
         }
-    return {"synthetic": True, "rater": rater, "labeled_at": LABELED_AT, "cases": labels}
+    return {"synthetic": synthetic, "rater": rater, "labeled_at": LABELED_AT, "cases": labels}
 
 
 def cohen_kappa(left: dict[str, str], right: dict[str, str]) -> float:
@@ -229,10 +245,18 @@ def _case_payload(spec: CaseSpec, *, selected_index: int) -> dict[str, Any]:
     }
 
 
-def build(root: Path, *, clean: int = 4, defective: int = 4) -> SyntheticCampaign:
-    """Write a synthetic campaign with ``clean`` and ``defective`` cases below ``root``."""
+def build(
+    root: Path, *, clean: int = 4, defective: int = 4, synthetic: bool = True
+) -> SyntheticCampaign:
+    """Write a campaign with ``clean`` and ``defective`` cases below ``root``.
+
+    ``synthetic=False`` drops the markers and the id prefix (see the module
+    docstring); pass it only for a tree under a test's ``tmp_path``.
+    """
     root.mkdir(parents=True, exist_ok=True)
-    specs = case_specs(clean, defective)
+    prefix = "synthetic-" if synthetic else ""
+    campaign_id = CAMPAIGN_ID if synthetic else CAMPAIGN_ID.removeprefix("synthetic-")
+    specs = case_specs(clean, defective, prefix=prefix)
     cases: list[dict[str, Any]] = []
     case_hashes: dict[str, dict[str, Any]] = {}
     contexts: dict[str, str] = {}
@@ -259,7 +283,7 @@ def build(root: Path, *, clean: int = 4, defective: int = 4) -> SyntheticCampaig
             }
             for path, line in (location.split(":") for location in case_locations(spec))
         ]
-        _write_json(baseline_path, {"synthetic": True, "closed_world": True, "issues": issues})
+        _write_json(baseline_path, {"synthetic": synthetic, "closed_world": True, "issues": issues})
         patch_sha = _sha256(patch)
         baseline_sha = _sha256(baseline_path)
         case_hashes[spec.case_id] = {
@@ -281,11 +305,17 @@ def build(root: Path, *, clean: int = 4, defective: int = 4) -> SyntheticCampaig
             }
         )
 
-    excluded = CaseSpec(EXCLUDED_CASE_ID, "clean", "voorbeeld-org/docs", "docs/readme.md", 1)
+    excluded = CaseSpec(
+        EXCLUDED_CASE_ID.replace("synthetic-", prefix),
+        "clean",
+        "voorbeeld-org/docs",
+        "docs/readme.md",
+        1,
+    )
     case_list = {
         "schema_version": "1.0.0",
-        "synthetic": True,
-        "campaign_id": CAMPAIGN_ID,
+        "synthetic": synthetic,
+        "campaign_id": campaign_id,
         "cases": [{"case_id": row["case_id"], "provenance": row["provenance"]} for row in cases]
         + [
             {
@@ -300,13 +330,16 @@ def build(root: Path, *, clean: int = 4, defective: int = 4) -> SyntheticCampaig
     case_list_path = root / "cases.json"
     _write_json(case_list_path, case_list)
 
-    labels = [_label_payload(RATER_A, specs), _label_payload(RATER_B, specs)]
+    labels = [
+        _label_payload(RATER_A, specs, synthetic=synthetic),
+        _label_payload(RATER_B, specs, synthetic=synthetic),
+    ]
     label_paths = (root / "labels" / "rater-a.json", root / "labels" / "rater-b.json")
     label_hashes = [
         _write_json(path, payload) for path, payload in zip(label_paths, labels, strict=True)
     ]
     resolution = {
-        "synthetic": True,
+        "synthetic": synthetic,
         "resolved_by": RATER_A,
         "resolved_at": RESOLVED_AT,
         "cases": {
@@ -318,9 +351,9 @@ def build(root: Path, *, clean: int = 4, defective: int = 4) -> SyntheticCampaig
                 "final": {"class": spec.case_class, "locations": case_locations(spec)},
                 "discussion": (
                     "Rater B missed the off-by-one in the parsing branch."
-                    if spec.case_id == "synthetic-case-002"
+                    if spec.case_id.endswith("case-002")
                     else "Rater B pointed at an unchanged line; the changed guard is case 004."
-                    if spec.case_id == "synthetic-case-004"
+                    if spec.case_id.endswith("case-004")
                     else None
                 ),
                 "agreed_by": [RATER_A, RATER_B],
@@ -334,7 +367,7 @@ def build(root: Path, *, clean: int = 4, defective: int = 4) -> SyntheticCampaig
 
     receipt = {
         "schema_version": "1.1.0",
-        "synthetic": True,
+        "synthetic": synthetic,
         "corpus_commit": CORPUS_COMMIT,
         "case_hashes": case_hashes,
         "label_status": "independently_adjudicated",
@@ -357,8 +390,8 @@ def build(root: Path, *, clean: int = 4, defective: int = 4) -> SyntheticCampaig
 
     manifest = {
         "schema_version": "1.0.0",
-        "synthetic": True,
-        "campaign_id": CAMPAIGN_ID,
+        "synthetic": synthetic,
+        "campaign_id": campaign_id,
         "corpus_commit": CORPUS_COMMIT,
         "cases": cases,
         "detection_label_receipt_path": "receipts/labels.json",
@@ -394,6 +427,7 @@ def build(root: Path, *, clean: int = 4, defective: int = 4) -> SyntheticCampaig
         label_paths=label_paths,
         resolution_path=resolution_path,
         results_dir=root / "runs",
+        synthetic=synthetic,
     )
 
 
@@ -414,7 +448,7 @@ def default_verdict(case_id: str) -> ReviewVerdict:
     """Defective cases 001-003 approve, 004 requests changes; clean 008 blocks."""
     if case_id.endswith("004"):
         return "request_changes"
-    if case_id == "synthetic-case-008":
+    if case_id.endswith("case-008"):
         return "request_changes"
     return "approve"
 
@@ -480,7 +514,7 @@ def write_runs(
             )
             result = template.model_copy(update={"pins": pins, "detection": detection})
             result = BenchmarkResultSet.model_validate(
-                {**result.model_dump(mode="json"), "synthetic": True}
+                {**result.model_dump(mode="json"), "synthetic": campaign.synthetic}
             )
             path = write_result_set(
                 result,
@@ -503,6 +537,6 @@ def write_runs(
             )
 
     summary = summarize_campaign(campaign.protocol_path, results_dir)
-    summary["synthetic"] = True
+    summary["synthetic"] = campaign.synthetic
     _write_json(campaign.summary_path, summary)
     return summary
