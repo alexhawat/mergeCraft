@@ -34,6 +34,9 @@ jobs:
       contents: read
       packages: read
       attestations: read
+      # Lists the ci.yml run for this commit: a branch push reuses it instead
+      # of re-running the suite.
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,7 +63,18 @@ jobs:
           CANDIDATE_BASE: ${{ github.event.before || github.sha }}
           CANDIDATE_HEAD: ${{ github.sha }}
         run: make action-candidate-check
+      - name: Wait for the CI run of this commit
+        # A push to a branch already started ci.yml for the same commit. Wait
+        # for that result instead of paying for the suite a second time.
+        if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci_wait_for_ci_run.sh
       - name: make ci
+        # Tags and dispatches have no ci.yml push run to reuse (release.yml
+        # dispatches this workflow on the prepared branch), so they run the
+        # full gate here.
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
         env:
           MERGECRAFT_TEST_SPLITS: "2"
         run: make ci
@@ -73,14 +87,16 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
       - name: Upload main coverage for PR delta reuse
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/pre-0.0.1')
+        # Only when `make ci` ran above; a branch push reuses ci.yml's result
+        # (and ci.yml's coverage-gate already publishes this artifact).
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: mergecraft-coverage-json
           path: coverage.json
           if-no-files-found: error
       - name: Cache main coverage.json by commit SHA
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/pre-0.0.1')
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: coverage.json
@@ -88,6 +104,10 @@ jobs:
 
   e2e-gate:
     name: Action-image E2E (release gate)
+    # Tags and dispatches only: a branch push reuses ci.yml's action-e2e
+    # through the `verify` wait above. build-images still requires this gate
+    # (success on a tag/dispatch, skipped on a branch push).
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
     # Independent checks overlap; build-images still requires both gates.
     # Required: the top-level `permissions: {}` grants this job nothing, and a
     # called workflow may not request more than its caller holds. `e2e.yml`
@@ -136,7 +156,10 @@ jobs:
   build-images:
     name: Build GHCR images (once)
     needs: [verify, e2e-gate]
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/pre-0.0.1' || startsWith(github.ref, 'refs/heads/release/'))
+    if: >-
+      !cancelled() && needs.verify.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.e2e-gate.result) &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/pre-0.0.1' || startsWith(github.ref, 'refs/heads/release/'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # No concurrency group: builds are keyed on the commit (staging tag per run),

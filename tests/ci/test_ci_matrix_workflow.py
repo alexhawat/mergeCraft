@@ -157,14 +157,25 @@ def test_the_addopts_helper_emits_one_quoted_deselect_per_node(tmp_path: Path) -
 # -- the cache a PR seeds must never hold head coverage under the base key (CIR-F7) ----
 
 
-def test_integration_never_saves_workspace_coverage_under_the_base_sha_key() -> None:
-    steps = job(load_workflow("integration.yml"), "integration-pr")["steps"]
-    for step in steps:
-        uses = str(step.get("uses", ""))
-        key = str((step.get("with") or {}).get("key", ""))
-        saves = uses.startswith("actions/cache/save") or (
-            uses.startswith("actions/cache@") and "path" in (step.get("with") or {})
-        )
-        assert not (saves and "coverage-main" in key), (
-            "a PR run must not seed mergecraft-coverage-main-<base sha> from its own coverage.json"
-        )
+def test_no_workflow_seeds_the_base_coverage_cache_from_a_pull_request() -> None:
+    """A PR run must never write mergecraft-coverage-main-<sha> from its own coverage."""
+    offenders: list[tuple[str, str]] = []
+    for path in sorted((REPO_ROOT / ".github" / "workflows").glob("*.yml")):
+        doc = load_workflow(path.name)
+        on_block = workflow_on(doc)
+        if not isinstance(on_block, dict) or "pull_request" not in on_block:
+            continue
+        for name, spec in (doc.get("jobs") or {}).items():
+            if not isinstance(spec, dict):
+                continue
+            for step in spec.get("steps") or []:
+                if not isinstance(step, dict):
+                    continue
+                uses = str(step.get("uses", ""))
+                key = str((step.get("with") or {}).get("key", ""))
+                saves = uses.startswith("actions/cache/save") or (
+                    uses.startswith("actions/cache@") and "path" in (step.get("with") or {})
+                )
+                if saves and "coverage-main" in key:
+                    offenders.append((path.name, str(name)))
+    assert offenders == []

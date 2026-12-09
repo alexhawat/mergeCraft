@@ -1,5 +1,5 @@
 {
-  "violation_count": 1331,
+  "violation_count": 1325,
   "fingerprints": [
     "tests/action/test_action_yml_contract.py:conditional_assert:test_default_string_is_accepted:assert:assert DiscussActionEnv().discuss == \"disabled\"#1",
     "tests/action/test_action_yml_contract.py:conditional_assert:test_default_string_is_accepted:assert:assert _allow_pr_target_comments_optin() is False#1",
@@ -318,7 +318,6 @@
     "tests/ci/test_ci_cost_and_gates.py:conditional_assert:test_py314_shards_do_not_repeat_the_suite_the_coverage_gate_runs:assert:assert \"matrix.python != '3.14'\" in step[\"if\"], step.get(\"name\")#1",
     "tests/ci/test_ci_cost_and_gates.py:conditional_assert:test_semgrep_and_trufflehog_steps_pass_fail_on_findings:assert:assert \"always()\" in step[\"if\"]#1",
     "tests/ci/test_ci_matrix_workflow.py:conditional_assert:test_every_matrix_job_is_bounded_and_does_not_persist_credentials:assert:assert step[\"with\"][\"persist-credentials\"] is False#1",
-    "tests/ci/test_ci_matrix_workflow.py:conditional_assert:test_integration_never_saves_workspace_coverage_under_the_base_sha_key:assert:assert not (saves and \"coverage-main\" in key), (#1",
     "tests/ci/test_ci_matrix_workflow.py:conditional_assert:test_the_macos_debt_list_names_only_tests_that_still_exist:assert:assert re.search(rf\"def {re.escape(test.split('[')[0])}\\b\", source.read_text(\"utf-8\")), (#1",
     "tests/ci/test_ci_matrix_workflow.py:conditional_assert:test_the_macos_debt_list_names_only_tests_that_still_exist:assert:assert source.is_file(), f\"{node}: file is gone, delete the line\"#1",
     "tests/ci/test_ci_sarif_evidence_464.py:conditional_assert:test_ci_yml_uploads_first_wave_sarif:assert:assert artifact in names or artifact in text, (#1",
@@ -344,11 +343,6 @@
     "tests/ci/test_declared_dependencies.py:conditional_assert:test_every_runtime_dependency_is_used_or_allowlisted:assert:assert reason.strip(), f\"allowlisted dependency {name} needs a written reason\"#1",
     "tests/ci/test_declared_dependencies.py:conditional_assert:test_runtime_specifiers_are_exact_pins:assert:assert match is not None, f\"cannot parse requirement {requirement!r}\"#1",
     "tests/ci/test_e2e_release_gate.py:conditional_assert:_condition:assert:assert match is not None, f\"unsupported release expression: {text!r}\"#1",
-    "tests/ci/test_e2e_release_gate.py:conditional_assert:atom:assert:assert tokens[index] == \"(\"#1",
-    "tests/ci/test_e2e_release_gate.py:conditional_assert:atom:assert:assert tokens[index] == \")\"#1",
-    "tests/ci/test_e2e_release_gate.py:conditional_assert:atom:assert:assert tokens[index] == \")\"#2",
-    "tests/ci/test_e2e_release_gate.py:conditional_assert:atom:assert:assert tokens[index] == \",\"#1",
-    "tests/ci/test_e2e_release_gate.py:conditional_assert:test_release_graph_never_promotes_after_unsuccessful_prerequisite:assert:assert \"always(\" not in str(spec.get(\"if\", \"\")), (#1",
     "tests/ci/test_eval_pr_gate.py:conditional_assert:test_ci_yml_has_blocking_eval_gate_job:assert:assert \"needs.changes.outputs.code == 'true'\" in lowered or \"pull_request\" not in lowered#1",
     "tests/ci/test_eval_pr_gate.py:conditional_assert:test_eval_gate_pr_job_is_keyless:assert:assert name not in text#1",
     "tests/ci/test_eval_pr_gate.py:conditional_assert:test_eval_gate_pr_job_permissions_are_read_only:assert:assert value in (\"read\", \"none\", None)#1",
