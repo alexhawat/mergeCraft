@@ -66,20 +66,23 @@ when Actions still has the PR checkout as the outer workspace.
 
 ### Coverage gate contract (#432 / #536)
 
-On ``pull_request``, ``scripts/ci_coverage_delta_gate.sh``:
+On ``pull_request``, ``ci.yml`` ``Verify (coverage gate py3.14)`` is the one
+coverage-delta check:
 
-1. measures coverage on the merge-base worktree (signal only)
-2. runs ``make coverage-gate`` on the **PR checkout** (hard gate — always)
-3. compares head vs base when ``coverage-base.json`` exists
+1. ``make coverage-gate`` runs on the **PR checkout** (hard gate — always)
+2. ``Patch coverage`` bounds the changed ``src`` lines
+3. ``Coverage delta vs main`` compares against the base branch's published
+   artifact when the base run produced one
 
 | Step | On failure |
 |------|------------|
-| Base measurement | **No** ``coverage-base.json``; delta **skipped** with an Actions ``::warning::`` and a job-summary line naming ``GITHUB_BASE_REF`` and the reason |
-| Head ``make coverage-gate`` | Run **fails** — the ratchet stays on |
-| Delta comparison | Runs only when base measurement succeeded |
+| ``make coverage-gate`` | Run **fails** — the floors and the ratchet stay on |
+| Patch coverage | Run **fails** on an unexercised changed line |
+| Coverage delta | A missing base artifact is a **warning** (floors, ratchet and patch coverage still gate); a regression fails |
 
-On ``push`` / ``workflow_dispatch`` the script runs the head gate only (no
-merge-base worktree).
+No workflow calls ``scripts/ci_coverage_delta_gate.sh`` any more; it is kept only
+because its wrapper tests pin the non-PR ``make coverage-gate`` path, and the PR
+merge-base worktree measurement it used to orchestrate is gone.
 
 ### Coverage shards
 
@@ -237,6 +240,14 @@ Live-provider and mutation advisory jobs remain outside this required graph.
 They provide different evidence and are not a substitute for deterministic
 acceptance. Keep the existing required static check names in branch protection.
 
+What gates a merge to ``main`` today is ``require-ci-on-main``: ten ``Verify (…)``
+checks and ``mergecraft review``, strict and without a bypass. ``protect-main``
+requires a pull request and resolved review threads, but no approving review is
+required (``required_approving_review_count: 0``, ``require_code_owner_review:
+false``); the repository's admin role can still bypass that pull-request
+requirement (``bypass_mode: always``). See ``docs/ci-tiers.md`` § What gates a
+merge.
+
 A workflow that fails at startup (`startup_failure`) may produce no check
 runs, for example when reusable-workflow permissions are incompatible. Missing
 required contexts must block merges too. Workflow changes do not install or
@@ -251,7 +262,9 @@ target, ref include/exclude, and every rule with its parameters (required
 status-check contexts, the strict up-to-date policy, pull-request review
 settings, `deletion`, `non_fast_forward`). Lists are sorted, so ordering never
 counts as drift; ids, timestamps, links and bypass actors are left out
-(bypass actors are only returned to callers with write access).
+(bypass actors are only returned to callers with write access, and they are not a
+rule a pull request can fix). Read them with
+``gh api repos/<owner>/<repo>/rulesets/<id>``.
 
 `.github/workflows/ruleset-drift.yml` runs
 `scripts/check_ruleset_drift.py --check` on push to `main`, daily, and on
@@ -281,12 +294,12 @@ the permissions mismatch at authoring time.
 
 ### Dependabot code-owner approval
 
-`protect-main` requires a code-owner approval on every pull request. Neither
-rulesets nor CODEOWNERS can exempt a particular author, and an App review never
-counts as a code-owner approval (`.github/CODEOWNERS`).
-`.github/workflows/dependabot-approve.yml` therefore approves Dependabot pull
-requests with a code-owner user account's token, hourly and on demand, so they
-no longer wait on a human code owner.
+`protect-main` no longer requires a code-owner approval on a pull request: the
+review rule needs a pull request and resolved threads, with no approving review
+required. `.github/workflows/dependabot-approve.yml` is retained for branches
+that still require one; it approves Dependabot pull requests with a code-owner
+user account's token, hourly and on demand, and an App review never counts as a
+code-owner approval (`.github/CODEOWNERS`).
 
 It approves only a pull request whose net diff is exactly Dependabot's own signed
 commit. A maintainer's "Update branch" merge is fine; any other commit is not.
@@ -377,8 +390,8 @@ refactors. It is `main` plus the changes of that kind not yet promoted.
 - **How it reaches `main`.** A few times a day the automation opens a
   promotion pull request from `dep_test` into `main`. It is an ordinary pull
   request: it runs every check, gets the mergeCraft review, and needs the
-  code-owner approval the `main` rulesets ask for. A maintainer merges it with a
-  merge commit, and `main` is then merged back into `dep_test` so the two stay
+  required checks; no approving review is required. A maintainer merges it with
+  a merge commit, and `main` is then merged back into `dep_test` so the two stay
   level.
 
 Dependabot **security** updates ignore its target branch and still open against
