@@ -11,7 +11,7 @@
 #   E2E_GITHUB_CONTROL_URL (optional host-side URL; Docker host maps to loopback)
 #   E2E_CHECK_RUNS_DIR   (host path; default docker/e2e/fixtures/check-runs/<event>)
 #   E2E_WORK_DIR         (scratch dir for GITHUB_OUTPUT / workspace copy)
-#   E2E_PROVIDER_MODE    (approve [default] | no-submission | request-changes | crash | malformed)
+#   E2E_PROVIDER_MODE    (approve [default] | no-submission | request-changes | crash | malformed | plan-approve)
 #
 # Local Linux runs retain root-owned fixture/output files in E2E_WORK_DIR for
 # debugging (the controller must own the local Git origin). After inspection,
@@ -136,7 +136,7 @@ python3 "${E2E_DIR}/assert_e2e_outputs.py" \
   --check-runs-dir "${CHECK_RUNS_DIR}" \
   --expect-outcome "${EXPECT_OUTCOME}" \
   --expected-head-sha "${HEAD_SHA}" \
-  "${REQUIRE_CHECK_RUNS_ARG[@]}" \
-  "${MODE_ASSERTION_ARG[@]}"
+  ${REQUIRE_CHECK_RUNS_ARG[@]+"${REQUIRE_CHECK_RUNS_ARG[@]}"} \
+  ${MODE_ASSERTION_ARG[@]+"${MODE_ASSERTION_ARG[@]}"}
 
 echo "» E2E OK: ${EVENT_NAME} (provider mode: ${PROVIDER_MODE})"

@@ -161,6 +161,25 @@ def validate_failure_mode(
         error = result.get("error")
         if not isinstance(error, dict) or error.get("code") != f"mergecraft.{expected_outcome}":
             raise ValueError("failed result must identify its mergecraft error code")
+    if mode == "plan-approve":
+        # The proof of power depends on this run really carrying a terminal
+        # approve and read coverage: only the missing accepted verdict may keep
+        # the approval neutral. Without them the mode would be neutral for the
+        # wrong reason and the reverted-rule check would stop proving anything.
+        try:
+            packet = json.loads(outputs.get("evidence_packet", ""))
+        except json.JSONDecodeError as exc:
+            raise ValueError("plan-approve must carry an evidence packet") from exc
+        trajectory = packet.get("trajectory") if isinstance(packet, dict) else None
+        if (
+            not isinstance(packet, dict)
+            or packet.get("agent_terminal_verdict") != "approve"
+            or not isinstance(trajectory, dict)
+            or not trajectory.get("read_coverage")
+        ):
+            raise ValueError(
+                "plan-approve must record a terminal approve with observed read coverage"
+            )
     approvals = [
         (run.get("body") or {})
         for run in runs
