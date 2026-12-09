@@ -49,7 +49,7 @@ def test_the_merge_gate_section_names_the_admin_bypass() -> None:
     assert _approval_requirement() == 0, (
         "protect-main requires approvals again; rewrite the review sentence and this test"
     )
-    lowered = section.lower()
+    lowered = " ".join(section.lower().split())
     assert "no approving review" in lowered
     assert "pull request" in lowered
     assert "thread" in lowered
@@ -61,7 +61,7 @@ def test_self_review_does_not_claim_an_approval_that_is_bypassed() -> None:
     text = read_text("docs/dev/self-review.md")
     assert "code-owner review stays a human decision" not in text
     section = _section(text, "## Self-review App token and approval lifecycle")
-    lowered = section.lower()
+    lowered = " ".join(section.lower().split())
     assert _approval_requirement() == 0, (
         "protect-main requires approvals again; rewrite the self-review sentence"
     )
