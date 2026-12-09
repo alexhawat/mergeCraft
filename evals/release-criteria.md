@@ -42,3 +42,15 @@ adjudication batch, was closed as not planned on 2026-11-23. Batch 002's
 nine candidates were confirmed by one human rater on 2026-11-25
 ([#1551](https://github.com/alexhawat/mergeCraft/issues/1551)); they supply no
 judge calibration. No qualifying detection result has been produced.
+
+## Release workflow check
+
+The release workflow's `Eval regression gate` job runs
+`mergecraft eval gate --require-published-detection` against the published
+result at `evals/results/campaigns/published`, with its sealed campaign inputs
+at `evals/campaigns/published`. Neither path exists yet: no published result
+has been produced, so the check fails today. What it does with that failure
+depends on the version being released. A prerelease (a PEP 440 `a`, `b`, `rc`
+or `dev` version) is published with a warning annotation. Any other version,
+or a version that cannot be read, is refused until a campaign run by the
+operator publishes a result that passes the check at those paths.

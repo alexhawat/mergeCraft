@@ -51,7 +51,9 @@ def _tier() -> dict[str, Any]:
 
 def _tier_job(doc: dict[str, Any]) -> dict[str, Any]:
     jobs = doc.get("jobs") or {}
-    named = [spec for spec in jobs.values() if spec.get("name") == TIER_JOB_NAME]
+    named: list[dict[str, Any]] = [
+        spec for spec in jobs.values() if spec.get("name") == TIER_JOB_NAME
+    ]
     assert len(named) == 1, f"expected one {TIER_JOB_NAME!r} job: {list(jobs)}"
     return named[0]
 

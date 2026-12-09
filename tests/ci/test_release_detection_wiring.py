@@ -33,7 +33,6 @@ def _gate(version: str, command: tuple[str, ...]) -> subprocess.CompletedProcess
     )
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 @pytest.mark.parametrize(
     "version", ["0.1.0a9", "0.1.0rc1", "0.1.0.dev3", "v1.0.0b2", "0.1.0a9.dev0"]
 )
@@ -44,7 +43,6 @@ def test_a_prerelease_without_a_result_warns(version: str) -> None:
     assert "::error" not in result.stdout
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 @pytest.mark.parametrize("version", ["0.1.0", "1.2.3.post1", "v2.0.0"])
 def test_a_final_release_without_a_result_is_refused(version: str) -> None:
     result = _gate(version, _FAIL)
@@ -52,7 +50,6 @@ def test_a_final_release_without_a_result_is_refused(version: str) -> None:
     assert "::error title=Published detection result::" in result.stdout
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 @pytest.mark.parametrize("version", ["", "auto", "1.0.0-banana", "latest"])
 def test_an_unreadable_version_is_treated_as_a_final_release(version: str) -> None:
     result = _gate(version, _FAIL)
@@ -60,7 +57,6 @@ def test_an_unreadable_version_is_treated_as_a_final_release(version: str) -> No
     assert "::error title=Published detection result::" in result.stdout
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 @pytest.mark.parametrize("version", ["0.1.0a9", "0.1.0"])
 def test_a_passing_result_passes_without_annotation(version: str) -> None:
     result = _gate(version, _PASS)
@@ -69,7 +65,6 @@ def test_a_passing_result_passes_without_annotation(version: str) -> None:
     assert "::error" not in result.stdout
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_a_command_that_cannot_start_is_a_failed_check() -> None:
     result = _gate("0.1.0", ("/nonexistent/mergecraft-gate",))
     assert result.returncode == 1, result.stdout + result.stderr
@@ -87,7 +82,6 @@ def _published_step() -> dict[str, Any]:
     return found[0]
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_release_workflow_requires_the_published_result_through_the_script() -> None:
     step = _published_step()
     run = str(step["run"])
@@ -99,7 +93,6 @@ def test_release_workflow_requires_the_published_result_through_the_script() -> 
     assert "eval-gate" in publish["needs"]
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_release_workflow_checks_the_path_the_release_criteria_name() -> None:
     env = _published_step().get("env") or {}
     named = set(_PUBLISHED_DIRS.findall(read_text("evals/release-criteria.md")))

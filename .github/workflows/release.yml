@@ -197,6 +197,21 @@ jobs:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
       - uses: ./.github/actions/bootstrap
+      # The live detection result evals/release-criteria.md asks for, at the
+      # paths it names. The script decides from the prepared version, not
+      # continue-on-error: without a passing result a prerelease continues with
+      # a warning annotation and any other release fails here.
+      - name: Published detection result
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          PUBLISHED_DETECTION: evals/results/campaigns/published
+          PUBLISHED_DETECTION_INPUTS: evals/campaigns/published
+        run: |
+          set -euo pipefail
+          uv run python scripts/release_detection_gate.py --version "$RELEASE_VERSION" -- \
+            uv run mergecraft eval gate \
+              --require-published-detection "$PUBLISHED_DETECTION" \
+              --published-manifest-root "$PUBLISHED_DETECTION_INPUTS"
       - name: Replay eval bank (candidate)
         run: |
           set -euo pipefail
