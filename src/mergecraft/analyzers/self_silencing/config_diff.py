@@ -368,6 +368,53 @@ def _heuristic_changes(path: str, hunks: list[DiffHunk]) -> list[ConfigChange]:
     return changes
 
 
+_LEARNINGS_PATH = ".mergecraft/learnings.md"
+_HEADING_LINE = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
+
+
+def _added_file_text(path: str, hunks: list[DiffHunk], diff_text: str) -> str | None:
+    """Return the whole text of ``path`` when the diff creates it, else ``None``.
+
+    Creation needs git's ``new file mode`` header for the path and hunks that
+    start from nothing; a file that existed, even empty, is an edit.
+    """
+    header = re.compile(
+        rf"^diff --git a/{re.escape(path)} b/{re.escape(path)}\n(?:[^\n]*\n)*?new file mode ",
+        re.MULTILINE,
+    )
+    match = header.search(diff_text)
+    if match is None or "\ndiff --git " in diff_text[match.start() : match.end()]:
+        return None
+    if not all(hunk.old_start == 0 and hunk.old_count == 0 for hunk in hunks):
+        return None
+    return "".join(f"{line[1:]}\n" for hunk in hunks for line in hunk.lines if line[:1] == "+")
+
+
+def _learnings_without_entries(text: str) -> bool:
+    """Whether a learnings file holds nothing a review would read as an entry.
+
+    Uses the parsers the review loads learnings with: no active or staging
+    entry, no heading but the title and the two section headings, and no text
+    outside those headings that the flat-layout parser reads as an entry (only
+    the title, the placeholder ``init`` writes and provenance comments remain).
+    """
+    from mergecraft.config.settings import parse_learnings_headings
+    from mergecraft.utils.learnings import (
+        ACTIVE_SECTION_HEADING,
+        STAGING_SECTION_HEADING,
+        list_active_entries,
+        list_staging_entries,
+    )
+
+    if list_active_entries(text) or list_staging_entries(text):
+        return False
+    structural = {"learnings", ACTIVE_SECTION_HEADING.lower(), STAGING_SECTION_HEADING.lower()}
+    if any(heading.title.lower() not in structural for heading in parse_learnings_headings(text)):
+        return False
+    remainder = "\n".join(line for line in text.splitlines() if not _HEADING_LINE.match(line))
+    return not list_active_entries(remainder)
+
+
 def scan_config_changes(*, repo_root: Path, diff_text: str) -> list[ConfigChange]:
     """Report loosening edits to analyzer, linter and mergeCraft config in ``diff_text``."""
     by_path: dict[str, list[DiffHunk]] = {}
@@ -389,6 +436,12 @@ def scan_config_changes(*, repo_root: Path, diff_text: str) -> list[ConfigChange
             )
             continue
         kind = _kind(path)
+        if path == _LEARNINGS_PATH:
+            added = _added_file_text(path, hunks, diff_text)
+            if added is not None and _learnings_without_entries(added):
+                # ``mergecraft init`` scaffolds this file with no entry; adding
+                # it changes nothing a later review reads.
+                continue
         if kind == "review_memory":
             # Review memory changes what later reviews suppress; one change per
             # file is the honest report, not one row per edited line.
