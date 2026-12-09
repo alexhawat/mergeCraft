@@ -33,6 +33,19 @@ plus ``<out>/index.json`` naming every (source, scenario) as ``captured`` or
 ``docker/agent-clis/package.json``; a different CLI version is refused unless
 ``--allow-version-drift`` is passed and recorded in ``notes``.
 
+Private values
+--------------
+Before any request the run registers its private values as forbidden
+literals, each under a label: ``github-token``, every provider key
+(``<source>-key``, ``<source>-rate-limited-key``), ``repository-owner`` and
+``repository-name`` of ``--github-repo``, ``api-host`` when ``GITHUB_API_URL``
+is not api.github.com, ``user-name``, ``home-directory``, ``host-name`` and
+each ``--forbid-literal`` value. A value shorter than four characters is
+skipped with a notice naming its label. A capture whose sanitised text still
+holds a registered value is refused, and the refusal names the label only.
+Pick a scratch owner and repository name that do not occur in the placeholder
+vocabulary (``acme``, ``demo``, ``example``, ``invalid``, ``placeholder``).
+
 What it never does
 ------------------
 It never reads a credential from a file, never prints one, never targets
@@ -42,7 +55,8 @@ non-CI argv: the CI-only ``-y`` and ``--dangerously-skip-permissions`` flags are
 not part of a capture.
 
 Module: scripts.capture_external_shapes
-Depends: argparse, json, os, re, shutil, signal, subprocess, httpx, mergecraft.agents
+Depends: argparse, getpass, json, os, re, shutil, signal, socket, subprocess, urllib.parse,
+    httpx, mergecraft.agents
 
 Exports:
     CAPTURE_INVOCATIONS — the argv each CLI is captured with (D5).
@@ -53,15 +67,18 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import getpass
 import json
 import os
 import re
 import secrets
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -80,7 +97,7 @@ if str(_SCRIPTS_DIR) not in sys.path:
 from capture_sanitiser import SanitisationError, sanitise_capture  # noqa: E402
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Mapping, Sequence
 
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[1]
 PINS_FILE: Final[Path] = REPO_ROOT / "docker" / "agent-clis" / "package.json"
@@ -147,6 +164,14 @@ PACKAGE_BY_SOURCE: Final[dict[str, str]] = {
     "gemini-cli": "@google/gemini-cli",
     "opencode": "@opencode/cli",
 }
+
+#: The GitHub API the captures call; a host other than api.github.com is private
+#: to the operator and is registered as a forbidden literal.
+GITHUB_API_URL = "https://api.github.com"
+
+#: A registered private value shorter than this is skipped with a notice: a
+#: short value matches too much unrelated text to be a useful check.
+MIN_PRIVATE_LITERAL_LENGTH: Final[int] = 4
 
 KEY_ENV_BY_SOURCE: Final[dict[str, str]] = {
     "claude-code": "ANTHROPIC_API_KEY",
@@ -298,7 +323,7 @@ def _write_provider_capture(
     truncated: bool,
     kept_lines: int | None,
     notes: str,
-    forbid_literals: Iterable[str],
+    forbid_literals: Mapping[str, str],
 ) -> None:
     stream = sanitise_capture(stdout, forbid_literals=forbid_literals)
     errors = sanitise_capture(stderr, forbid_literals=forbid_literals)
@@ -404,7 +429,7 @@ def _capture_provider(
     pin: str,
     notes: str,
     allow_version_drift: bool,
-    forbid_literals: Sequence[str],
+    forbid_literals: Mapping[str, str],
     index: _Index,
 ) -> None:
     binary = CAPTURE_INVOCATIONS[source][0]
@@ -467,7 +492,7 @@ def _capture_provider_with_argv(
     version: str,
     out: Path,
     notes: str,
-    forbid_literals: Sequence[str],
+    forbid_literals: Mapping[str, str],
     index: _Index,
 ) -> None:
     try:
@@ -583,7 +608,7 @@ def _capture_provider_with_argv(
 
 def _make_client(token: str) -> httpx.Client:
     return httpx.Client(
-        base_url="https://api.github.com",
+        base_url=GITHUB_API_URL,
         headers={
             "Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github+json",
@@ -630,7 +655,7 @@ def _write_github_capture(
     version: str,
     response: httpx.Response,
     notes: str,
-    forbid_literals: Sequence[str],
+    forbid_literals: Mapping[str, str],
 ) -> None:
     raw_headers = {
         name.lower(): value
@@ -664,7 +689,7 @@ def _capture_github(
     *,
     out: Path,
     allow_secondary_limit_probe: bool,
-    forbid_literals: Sequence[str],
+    forbid_literals: Mapping[str, str],
     index: _Index,
     notes: str,
 ) -> None:
@@ -857,6 +882,45 @@ def _parse_list(value: str | None, *, everything: Sequence[str]) -> list[str]:
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
+def _private_literals(github_repo: str | None, extra: Sequence[str]) -> dict[str, str]:
+    """Collect the run's private values by label; print a skip notice by label only.
+
+    Registered before any request: the GitHub token, every provider key, the
+    scratch repository's owner and name, a non-default API host, the local user
+    name, home directory and host name, and each ``--forbid-literal`` value.
+    """
+    candidates: list[tuple[str, str]] = [("github-token", os.environ.get("GH_TOKEN", ""))]
+    for source, env_name in KEY_ENV_BY_SOURCE.items():
+        candidates.append((f"{source}-key", os.environ.get(env_name, "")))
+        rate_env = f"CAPTURE_RATE_LIMITED_KEY_{source.upper().replace('-', '_')}"
+        candidates.append((f"{source}-rate-limited-key", os.environ.get(rate_env, "")))
+    if github_repo:
+        owner, _, name = github_repo.partition("/")
+        candidates += [("repository-owner", owner), ("repository-name", name)]
+    api_host = urllib.parse.urlsplit(GITHUB_API_URL).hostname or ""
+    if api_host != "api.github.com":
+        candidates.append(("api-host", api_host))
+    with contextlib.suppress(Exception):
+        candidates.append(("user-name", getpass.getuser()))
+    candidates.append(("home-directory", str(Path.home())))
+    candidates.append(("host-name", socket.gethostname()))
+    candidates += [
+        (f"forbidden-literal-{index}", value) for index, value in enumerate(extra, start=1)
+    ]
+    literals: dict[str, str] = {}
+    for label, value in candidates:
+        if not value:
+            continue
+        if len(value) < MIN_PRIVATE_LITERAL_LENGTH:
+            print(
+                f"not registering {label}: shorter than {MIN_PRIVATE_LITERAL_LENGTH} characters",
+                file=sys.stderr,
+            )
+            continue
+        literals[label] = value
+    return literals
+
+
 def _print_dry_run(providers: Sequence[str], github_repo: str | None) -> None:
     for source in providers:
         stdin_note = f" stdin={PROMPT_PLACEHOLDER}" if source in STDIN_SOURCES else ""
@@ -894,7 +958,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     out = Path(args.out)
-    forbid_literals = tuple(args.forbid_literal)
+    forbid_literals = _private_literals(args.github_repo, args.forbid_literal)
     index = _Index()
     try:
         pins = _pins()

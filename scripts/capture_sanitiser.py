@@ -11,7 +11,9 @@ inside one capture: the same input value always maps to the same output value.
 
 ``verify_clean`` re-runs every rule's detection pattern and every forbidden
 literal (also JSON-escaped, URL-encoded and base64 forms) over the result and
-raises ``SanitisationError`` on the first residue. ``sanitise_capture`` calls it
+raises ``SanitisationError`` on the first residue. Forbidden literals are
+checked on the rewritten text only, and a refusal names the literal's label,
+never its value. ``sanitise_capture`` calls it
 before returning, so a capture that still carries a secret is never written.
 
 Module: scripts.capture_sanitiser
@@ -31,13 +33,11 @@ import base64
 import json
 import re
 import urllib.parse
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final
+from typing import Any, Final
 
 from mergecraft.analyzers.redact import redact_secrets
-
-if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
 
 #: Hosts a capture keeps: the public APIs the product talks to and the public
 #: documentation sites a stream may cite.
@@ -432,18 +432,30 @@ def _encoded_forms(literal: str) -> tuple[str, ...]:
     return tuple(form for form in forms if form)
 
 
-def _refuse_forbidden_literals(text: str, forbid_literals: Iterable[str]) -> None:
-    for literal in forbid_literals:
+ForbiddenLiterals = Mapping[str, str] | Iterable[str]
+
+
+def _labelled(forbid_literals: ForbiddenLiterals) -> tuple[tuple[str, str], ...]:
+    if isinstance(forbid_literals, Mapping):
+        return tuple((str(label), str(value)) for label, value in forbid_literals.items())
+    return tuple(
+        (f"forbidden-literal-{index}", value)
+        for index, value in enumerate(forbid_literals, start=1)
+    )
+
+
+def _refuse_forbidden_literals(text: str, forbid_literals: ForbiddenLiterals) -> None:
+    for label, literal in _labelled(forbid_literals):
         if not literal:
             continue
         if any(form in text for form in _encoded_forms(literal)):
             raise SanitisationError(
-                "forbidden literal is present in the captured output; "
+                f"forbidden literal {label} is present in the text about to be written; "
                 "re-run the capture with a clean value"
             )
 
 
-def verify_clean(content: str, *, forbid_literals: Iterable[str] = ()) -> None:
+def verify_clean(content: str, *, forbid_literals: ForbiddenLiterals = ()) -> None:
     """Raise ``SanitisationError`` when a secret shape or a forbidden literal survives."""
     _refuse_forbidden_literals(content, forbid_literals)
     residue: list[str] = []
@@ -506,20 +518,18 @@ def verify_clean(content: str, *, forbid_literals: Iterable[str] = ()) -> None:
 def sanitise_capture(
     text_or_json: str | dict[str, Any] | list[Any],
     *,
-    forbid_literals: Sequence[str] = (),
+    forbid_literals: ForbiddenLiterals = (),
 ) -> SanitisedCapture:
     """Rewrite one capture and verify the result; raise when it is not clean.
 
     ``text_or_json`` may be a whole document (a string or parsed JSON) or the
     text of one capture file; every JSON line is rewritten structurally, every
-    other line through the text rules.
+    other line through the text rules. ``forbid_literals`` maps a label to a
+    private value (a plain sequence is labelled by position); each value is
+    checked on the rewritten text only, so a value the rewrite removes passes
+    and a refusal names the label, never the value.
     """
     state = _State()
-    if isinstance(text_or_json, str):
-        raw = text_or_json
-    else:
-        raw = json.dumps(text_or_json, indent=2, ensure_ascii=False)
-    _refuse_forbidden_literals(raw, forbid_literals)
     if isinstance(text_or_json, str):
         content = _rewrite_text(text_or_json, state)
     else:

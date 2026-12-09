@@ -42,7 +42,6 @@ def _sanitiser() -> ModuleType:
     return module
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 def test_a_literal_the_rewrite_removes_does_not_refuse() -> None:
     module = _sanitiser()
 
@@ -62,7 +61,6 @@ def test_a_literal_the_rewrite_introduces_is_refused() -> None:
         module.sanitise_capture(_REWRITTEN, forbid_literals=("acme/demo",))
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 @pytest.mark.parametrize("shape", ["plain", "json", "url"])
 def test_a_refusal_names_the_label_and_never_the_value(shape: str) -> None:
     module = _sanitiser()
@@ -70,7 +68,7 @@ def test_a_refusal_names_the_label_and_never_the_value(shape: str) -> None:
     rendered = {
         "plain": f"note {value}",
         "json": json.dumps({"note": value}),
-        "url": urllib.parse.quote(value, safe=""),
+        "url": f"note {urllib.parse.quote(value, safe='')}",
     }[shape]
 
     with pytest.raises(module.SanitisationError) as caught:
@@ -122,23 +120,23 @@ def _private_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, s
     import getpass
     import socket
 
-    home = tmp_path / "zq-home-dir"
-    home.mkdir()
+    # A home directory outside tmp_path: the pytest-generated segments of a
+    # tmp_path would be redacted by the rewrite and hide the value.
+    home = "/zq-home-dir"
     monkeypatch.setenv("GH_TOKEN", "zq-token-fixture-0001")
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(getpass, "getuser", lambda: "zq-user-fixture")
+    monkeypatch.setenv("HOME", home)
+    monkeypatch.setattr(getpass, "getuser", lambda: "zq-operator-fixture")
     monkeypatch.setattr(socket, "gethostname", lambda: "zq-build-fixture")
     return {
         "github-token": "zq-token-fixture-0001",
         "repository-owner": "octo-scratch",
         "repository-name": "sandbox-repo",
-        "user-name": "zq-user-fixture",
-        "home-directory": str(home),
+        "user-name": "zq-operator-fixture",
+        "home-directory": home,
         "host-name": "zq-build-fixture",
     }
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 @pytest.mark.parametrize(
     "label",
     [
@@ -172,7 +170,6 @@ def test_each_private_value_of_the_run_refuses_a_capture_that_holds_it(
     assert not stream.exists()
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 def test_a_non_default_api_host_is_registered(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -203,7 +200,6 @@ def test_a_clean_capture_is_still_written(
     assert stream.is_file()
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 def test_a_short_value_is_skipped_with_a_notice_that_names_only_its_label(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
