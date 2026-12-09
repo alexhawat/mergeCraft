@@ -19,6 +19,7 @@ from tests.evals.test_benchmark_publication_contract import (
 )
 
 from mergecraft.evals.benchmark import run_structural_replay
+from mergecraft.evals.campaign import population_sha256
 from mergecraft.evidence.packet import PACKET_SCHEMA_VERSION
 from mergecraft.review.offline_result import OfflineReviewResult
 from mergecraft.run_outcome import RunOutcome
@@ -85,6 +86,13 @@ def _protocol(tmp_path: Path) -> tuple[Path, list[str]]:
         tmp_path, case_hashes, label_map
     )
     manifest["expected_case_count"] = 3
+    # The three cases are the whole recorded draw; each case may be attempted once.
+    population = sorted(case["provenance"]["pull_url"] for case in cases)
+    selector = f"sample:1:{population_sha256(population)}:{len(population)}"
+    for case in cases:
+        case["provenance"]["selected_by"] = selector
+    manifest["samples"] = [{"seed": 1, "population": population, "size": len(population)}]
+    manifest["max_attempts_per_case"] = 1
     manifest["total_campaign_spend_ceiling_usd"] = 18
     replay = run_structural_replay()
     judge_pin = replay.pins.judge_pins["claude"]

@@ -40,8 +40,6 @@ from typer.testing import CliRunner
 
 from mergecraft.cli.app import app
 
-pytestmark = pytest.mark.xfail(reason="green after W4", strict=True)
-
 _LATE = "2026-12-09T06:00:00Z"
 
 
@@ -78,7 +76,8 @@ def _gate(campaign: SyntheticCampaign) -> tuple[int, str]:
 def _refused(campaign: SyntheticCampaign, phrase: str) -> None:
     code, output = _gate(campaign)
     assert code != 0
-    assert phrase in output, output
+    # The CLI wraps its output to the terminal; compare the words.
+    assert " ".join(phrase.split()) in " ".join(output.split()), output
 
 
 def _seals_path(campaign: SyntheticCampaign) -> Path:

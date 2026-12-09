@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+import random
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -31,6 +32,12 @@ from mergecraft.evals.benchmark import (
     run_structural_replay,
     write_result_set,
 )
+from mergecraft.evals.campaign import (
+    CampaignAttemptEvent,
+    append_attempt_event,
+    population_sha256,
+)
+from mergecraft.evals.labelling import seal_labels
 from mergecraft.evals.live_run import ReviewOutcome, ReviewVerdict, run_live_detection
 from mergecraft.evals.publication import BenchmarkCampaignManifest
 
@@ -47,6 +54,9 @@ RATER_B = "synthetic-rater-b"
 LABELED_AT = "2026-12-08T10:00:00Z"
 RESOLVED_AT = "2026-12-08T12:00:00Z"
 EXCLUDED_CASE_ID = "synthetic-case-900"
+SAMPLE_SEED = 20261208
+SEALED_AT = "2026-12-08T12:30:00Z"
+MAX_ATTEMPTS_PER_CASE = 2
 
 
 @dataclass(frozen=True)
@@ -219,10 +229,36 @@ def _location_map(labels: dict[str, Any]) -> dict[str, list[str]]:
     return {case_id: list(row["locations"]) for case_id, row in labels["cases"].items()}
 
 
-def _case_payload(spec: CaseSpec, *, selected_index: int) -> dict[str, Any]:
+def _pull_url(repo: str) -> str:
+    return f"https://github.com/{repo}/pull/1"
+
+
+def _draw(
+    specs: list[CaseSpec], *, org: str, name: str, extra: int
+) -> tuple[list[CaseSpec], dict[str, Any], list[str]]:
+    """Draw ``len(specs) + extra`` candidates from twice as many; give the specs the first."""
+    population = [
+        _pull_url(f"{org}/{name}-{index:03d}") for index in range(1, 2 * len(specs) + extra + 1)
+    ]
+    size = len(specs) + extra
+    drawn = sorted(random.Random(SAMPLE_SEED).sample(sorted(population), size))
+    repos = [url.removeprefix("https://github.com/").removesuffix("/pull/1") for url in drawn]
+    sample = {"seed": SAMPLE_SEED, "population": population, "size": size, "excluded": {}}
+    return (
+        [replace(spec, repo=repo) for spec, repo in zip(specs, repos, strict=False)],
+        sample,
+        repos[len(specs) :],
+    )
+
+
+def _selector(sample: dict[str, Any]) -> str:
+    return f"sample:{sample['seed']}:{population_sha256(sample['population'])}:{sample['size']}"
+
+
+def _case_payload(spec: CaseSpec, *, selector: str) -> dict[str, Any]:
     return {
         "source_repo": spec.repo,
-        "pull_url": f"https://github.com/{spec.repo}/pull/1",
+        "pull_url": _pull_url(spec.repo),
         "base_sha": _commit(f"{spec.case_id}-base"),
         "head_sha": _commit(f"{spec.case_id}-head"),
         "fix_commit_url": (
@@ -232,7 +268,7 @@ def _case_payload(spec: CaseSpec, *, selected_index: int) -> dict[str, Any]:
         ),
         "licence_spdx": "MIT",
         "licence_url": f"https://github.com/{spec.repo}/blob/{_commit(f'{spec.case_id}-head')}/LICENSE",
-        "selected_by": f"sample:20261208:{selected_index}",
+        "selected_by": selector,
         "class": spec.case_class,
         "language": {
             ".py": "Python",
@@ -256,11 +292,29 @@ def build(
     root.mkdir(parents=True, exist_ok=True)
     prefix = "synthetic-" if synthetic else ""
     campaign_id = CAMPAIGN_ID if synthetic else CAMPAIGN_ID.removeprefix("synthetic-")
-    specs = case_specs(clean, defective, prefix=prefix)
+    invented = case_specs(clean, defective, prefix=prefix)
+    # Each class is drawn from its own population; one drawn clean candidate is
+    # excluded with a reason, as a documentation-only change would be.
+    defect_specs, defect_sample, _ = _draw(
+        [spec for spec in invented if spec.case_class == "defective"],
+        org="example-org",
+        name="example",
+        extra=0,
+    )
+    clean_specs, clean_sample, excluded_repos = _draw(
+        [spec for spec in invented if spec.case_class == "clean"],
+        org="voorbeeld-org",
+        name="voorbeeld",
+        extra=1,
+    )
+    excluded_repo = excluded_repos[0]
+    clean_sample["excluded"] = {_pull_url(excluded_repo): "documentation-only change"}
+    selectors = {"defective": _selector(defect_sample), "clean": _selector(clean_sample)}
+    specs = tuple(defect_specs + clean_specs)
     cases: list[dict[str, Any]] = []
     case_hashes: dict[str, dict[str, Any]] = {}
     contexts: dict[str, str] = {}
-    for selected_index, spec in enumerate(specs):
+    for spec in specs:
         case_dir = root / "cases" / spec.case_id
         repo = case_dir / "repo"
         repo.mkdir(parents=True)
@@ -301,14 +355,14 @@ def build(
                 "baseline_sha256": baseline_sha,
                 "closed_world": True,
                 "label_status": "independently_adjudicated",
-                "provenance": _case_payload(spec, selected_index=selected_index),
+                "provenance": _case_payload(spec, selector=selectors[spec.case_class]),
             }
         )
 
     excluded = CaseSpec(
         EXCLUDED_CASE_ID.replace("synthetic-", prefix),
         "clean",
-        "voorbeeld-org/docs",
+        excluded_repo,
         "docs/readme.md",
         1,
     )
@@ -321,7 +375,7 @@ def build(
             {
                 "case_id": excluded.case_id,
                 "provenance": {
-                    **_case_payload(excluded, selected_index=len(specs)),
+                    **_case_payload(excluded, selector=selectors["clean"]),
                     "excluded_reason": "documentation-only change",
                 },
             }
@@ -405,6 +459,8 @@ def build(
         "retry_limit": 0,
         "expected_case_count": len(cases),
         "total_campaign_spend_ceiling_usd": 10.0 + 3.0 * len(cases),
+        "samples": [defect_sample, clean_sample],
+        "max_attempts_per_case": MAX_ATTEMPTS_PER_CASE,
     }
     manifest_path = root / "manifest.json"
     manifest_hash = _write_json(manifest_path, manifest)
@@ -480,6 +536,18 @@ def write_runs(
     protocol_sha = _sha256(campaign.protocol_path)
     context = json.loads(campaign.protocol_path.read_text(encoding="utf-8"))["context_sha256"]
     template = run_structural_replay(campaign.root / "missing-bank")
+    manifest = BenchmarkCampaignManifest.model_validate_json(campaign.manifest_path.read_bytes())
+    # The campaign seals the labels before its first attempt and logs every
+    # attempt, as ``evals.repeated_detection.run_campaign`` does.
+    seals = seal_labels(
+        manifest,
+        manifest_root=campaign.root,
+        sealed_at=datetime.fromisoformat(SEALED_AT),
+    )
+    (campaign.root / "seals.json").write_text(
+        seals.model_dump_json(indent=2) + "\n", encoding="utf-8"
+    )
+    log_path = campaign.root / "attempts.jsonl"
 
     def review(case: DetectionCase) -> ReviewOutcome:
         return ReviewOutcome(
@@ -490,6 +558,30 @@ def write_runs(
     for repetition in range(1, REPETITIONS + 1):
         for model in MODELS:
             provider = model.split("/", 1)[0]
+            started = datetime(2026, 12, 9, tzinfo=UTC) + timedelta(minutes=repetition)
+
+            def logged(
+                case: DetectionCase,
+                *,
+                model: str = model,
+                repetition: int = repetition,
+                started: datetime = started,
+            ) -> ReviewOutcome:
+                start = CampaignAttemptEvent(
+                    model=model,
+                    repetition=repetition,
+                    case_id=case.case_id,
+                    attempt=1,
+                    event="start",
+                    at=started,
+                )
+                append_attempt_event(log_path, start)
+                outcome = review(case)
+                append_attempt_event(
+                    log_path, start.model_copy(update={"event": "end", "outcome": "completed"})
+                )
+                return outcome
+
             pins = template.pins.model_copy(
                 update={
                     "corpus_commit": CORPUS_COMMIT,
@@ -499,15 +591,14 @@ def write_runs(
                     "rubric_version": "1.0.0",
                     "mode_prompt_versions": {"review": "synthetic-1"},
                     "judge_pins": {},
-                    "recorded_at": datetime(2026, 12, 9, tzinfo=UTC)
-                    + timedelta(minutes=repetition),
+                    "recorded_at": started,
                 }
             )
             detection = run_live_detection(
                 cases,
                 provider=provider,
                 model=model,
-                review_fn=review,
+                review_fn=logged,
                 results_dir=results_dir,
                 slack=LINE_SLACK,
                 immutable_model_pin=model,
@@ -530,6 +621,7 @@ def write_runs(
                 context_sha256=context,
                 single_attempt_cases=sorted(case.case_id for case in cases),
                 recorded_costs={},
+                case_attempts={case.case_id: 1 for case in cases},
             )
             _write_json(
                 path.with_suffix(".receipt.json"),

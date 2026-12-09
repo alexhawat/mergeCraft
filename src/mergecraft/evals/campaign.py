@@ -7,17 +7,30 @@ Exports:
     Classes:
         CampaignCaseProvenance — Where a case came from and why it was selected.
         CampaignCase — One patch-bearing campaign case.
-        DetectionLabelCasePin — The exact patch/baseline pair a receipt pins.
+        CampaignSample — One recorded draw: seed, population, size, exclusions.
+        CampaignAttemptEvent — One line of the campaign's attempt log.
         BenchmarkCampaignManifest — Frozen inputs and budget for one campaign.
+    Functions:
+        population_sha256 — The canonical hash of a sample population.
+        case_draw_error — Why the manifest's cases are not its recorded draws.
+        append_attempt_event — Append one event to the attempt log, durably.
+        read_attempt_log — Parse the attempt log.
+        attempt_history — Group the log into attempts per run and case.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+import random
 import re
+from collections import Counter
+from datetime import datetime  # noqa: TC003 — pydantic reads the annotation at runtime
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 _SHA256_PATTERN = r"^[0-9a-f]{64}$"
 _COMMIT_PATTERN = r"^[0-9a-f]{40}$"
@@ -104,6 +117,51 @@ class CampaignCaseProvenance(BaseModel):
         return self
 
 
+#: ``sample:<seed>:<population-sha256>:<n>`` — the one form a recorded draw takes.
+SAMPLE_SELECTOR_RE = re.compile(
+    r"sample:(?P<seed>-?[0-9]+):(?P<population>[0-9a-f]{64}):(?P<size>[0-9]+)\Z"
+)
+
+
+def population_sha256(population: list[str]) -> str:
+    """Return the SHA-256 of the sorted population as compact JSON."""
+    text = json.dumps(sorted(population), separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+class CampaignSample(BaseModel):
+    """One recorded draw of campaign cases from a population of pull requests.
+
+    The cases are ``random.Random(seed).sample(sorted(population), size)``,
+    identified by their pull-request URL, minus the drawn candidates listed in
+    ``excluded`` with a written reason.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    seed: int
+    population: list[str] = Field(min_length=1)
+    size: int = Field(gt=0)
+    excluded: dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _valid_draw(self) -> Self:
+        if len(set(self.population)) != len(self.population):
+            raise ValueError("a sample population must not repeat a candidate")
+        if self.size > len(self.population):
+            raise ValueError("a sample cannot draw more candidates than its population holds")
+        return self
+
+    @property
+    def selector(self) -> str:
+        """The ``selected_by`` value every case of this draw carries."""
+        return f"sample:{self.seed}:{population_sha256(self.population)}:{self.size}"
+
+    def draw(self) -> list[str]:
+        """Re-draw the sample with the documented algorithm."""
+        return random.Random(self.seed).sample(sorted(self.population), self.size)
+
+
 class CampaignCase(BaseModel):
     """One independently adjudicated patch-bearing case."""
 
@@ -155,6 +213,10 @@ class BenchmarkCampaignManifest(BaseModel):
     retry_limit: Literal[0]
     expected_case_count: int = Field(gt=0)
     total_campaign_spend_ceiling_usd: float = Field(gt=0.0, allow_inf_nan=False)
+    # The draws the cases come from, and how often one case may be attempted
+    # per run; the release gate refuses a manifest without either.
+    samples: list[CampaignSample] = Field(default_factory=list)
+    max_attempts_per_case: int | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def _validate_campaign(self) -> Self:
@@ -212,3 +274,131 @@ class BenchmarkCampaignManifest(BaseModel):
     def reserved_spend_usd(self) -> float:
         """Worst-case reservation for exactly two no-retry provider runs."""
         return len(self.models) * self.expected_case_count * self.per_review_cost_budget_usd
+
+
+def case_draw_error(manifest: BenchmarkCampaignManifest) -> str | None:
+    """Return why the manifest's cases are not exactly its recorded draws, else ``None``.
+
+    Every case's ``selected_by`` must be ``sample:<seed>:<population-sha256>:<n>``
+    naming one of ``manifest.samples``; the cases carrying a selector must be
+    that sample's draw minus its listed exclusions, each with a reason.
+    """
+    by_selector = {sample.selector: sample for sample in manifest.samples}
+    drawn_cases: dict[str, list[str]] = {}
+    for case in manifest.cases:
+        selector = case.provenance.selected_by
+        if SAMPLE_SELECTOR_RE.fullmatch(selector) is None:
+            return f"campaign case selected_by is not a recorded draw: {case.case_id}"
+        if selector not in by_selector:
+            return f"campaign case names no recorded population: {case.case_id}"
+        drawn_cases.setdefault(selector, []).append(case.provenance.pull_url)
+    for selector, sample in by_selector.items():
+        drawn = sample.draw()
+        if not set(sample.excluded) <= set(drawn):
+            return f"sample {selector} excludes a candidate it did not draw"
+        if any(not reason.strip() for reason in sample.excluded.values()):
+            return f"sample {selector} excludes a candidate without a reason"
+        listed = Counter(drawn_cases.get(selector, []))
+        expected = Counter(url for url in drawn if url not in sample.excluded)
+        if listed != expected:
+            return f"campaign case list does not match the recorded draw: {selector}"
+    return None
+
+
+AttemptOutcome = Literal["completed", "failed", "discarded"]
+
+
+class CampaignAttemptEvent(BaseModel):
+    """One line of the campaign's append-only attempt log.
+
+    A ``start`` line is written before a case's review begins; an ``end`` line
+    records its outcome. A later ``end`` line with ``discarded`` and a reason
+    supersedes an earlier outcome when the operator re-runs.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    model: str
+    repetition: int = Field(gt=0)
+    case_id: str
+    attempt: int = Field(gt=0)
+    event: Literal["start", "end"]
+    at: AwareDatetime
+    outcome: AttemptOutcome | None = None
+    reason: str | None = None
+
+    @model_validator(mode="after")
+    def _outcome_on_end(self) -> Self:
+        if (self.event == "end") != (self.outcome is not None):
+            raise ValueError("an attempt's end, and only its end, records an outcome")
+        return self
+
+
+class AttemptRecord(BaseModel):
+    """One attempt as the log tells it: when it started and how it ended."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    attempt: int
+    started_at: datetime
+    outcome: AttemptOutcome | None = None
+    reason: str | None = None
+
+
+AttemptKey = tuple[str, int, str]
+
+
+def append_attempt_event(path: Path, event: CampaignAttemptEvent) -> None:
+    """Append one event to the attempt log and flush it to disk before returning."""
+    line = event.model_dump_json() + "\n"
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(line)
+        handle.flush()
+        os.fsync(handle.fileno())
+
+
+def read_attempt_log(path: Path) -> list[CampaignAttemptEvent]:
+    """Parse the attempt log, one JSON event per non-blank line.
+
+    Raises:
+        ValueError: A line is not a valid attempt event.
+    """
+    events: list[CampaignAttemptEvent] = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            events.append(CampaignAttemptEvent.model_validate_json(line))
+        except ValueError as exc:
+            raise ValueError(f"attempt log line {number} is invalid") from exc
+    return events
+
+
+def attempt_history(events: list[CampaignAttemptEvent]) -> dict[AttemptKey, list[AttemptRecord]]:
+    """Group the log into ``(model, repetition, case id)`` → attempts in number order.
+
+    Raises:
+        ValueError: An attempt ends without a start, starts twice, or the
+            numbers of one case are not ``1..n``.
+    """
+    history: dict[AttemptKey, dict[int, AttemptRecord]] = {}
+    for event in events:
+        key = (event.model, event.repetition, event.case_id)
+        attempts = history.setdefault(key, {})
+        if event.event == "start":
+            if event.attempt in attempts:
+                raise ValueError(f"attempt {event.attempt} of {event.case_id} starts twice")
+            attempts[event.attempt] = AttemptRecord(attempt=event.attempt, started_at=event.at)
+            continue
+        record = attempts.get(event.attempt)
+        if record is None:
+            raise ValueError(f"attempt {event.attempt} of {event.case_id} ends without a start")
+        record.outcome = event.outcome
+        record.reason = event.reason
+    ordered: dict[AttemptKey, list[AttemptRecord]] = {}
+    for key, attempts in history.items():
+        numbers = sorted(attempts)
+        if numbers != list(range(1, len(numbers) + 1)):
+            raise ValueError(f"attempts of {key[2]} are not numbered from 1 without gaps")
+        ordered[key] = [attempts[number] for number in numbers]
+    return ordered

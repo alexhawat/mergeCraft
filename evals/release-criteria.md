@@ -43,6 +43,49 @@ nine candidates were confirmed by one human rater on 2026-11-25
 ([#1551](https://github.com/alexhawat/mergeCraft/issues/1551)); they supply no
 judge calibration. No qualifying detection result has been produced.
 
+## What the published-detection gate checks
+
+`mergecraft eval gate --require-published-detection <campaign dir>` reads the
+campaign directory (`summary.json`, `runs/`, `seals.json`, `attempts.jsonl`)
+and the sealed inputs beside the manifest. Besides the artifact hashes, the
+pinned execution identity, three complete runs per provider and the 30 clean and
+30 defect-bearing cases, it refuses a campaign on any of these four rules:
+
+1. **Recomputed numbers.** The gate rescores every case of every kept run from
+   its raw-findings record and the frozen baseline, and recomputes every number
+   the summary states for each provider: the counts, precision, recall, F1, the
+   two verdict rates, the case-clustered intervals, the per-run values and their
+   spread, latency and cost. A count that differs at all, or a ratio that
+   differs by more than 1e-9, is refused. Each record is listed in its run's
+   result set with its SHA-256 (the result set is itself pinned by the summary
+   and the run receipt); a missing record or one whose hash differs is refused.
+2. **Sealed labels and resolution.** Before its first review attempt the
+   campaign records a seal for each rater's label set and for the written
+   resolution in `seals.json`: the SHA-256 of the file's canonical content
+   (JSON with sorted keys and compact separators) and `sealed_at`. The gate
+   refuses a seal that does not match the file, a `sealed_at` that is not
+   before the first attempt and the first run, and a resolution for a case that
+   is not under the seal. A disagreement settled after sealing is accepted only
+   from one second sealed file whose `amends` names the sealed resolution's
+   hash and which settles only cases where the two sealed label sets differ
+   (`python -m evals.repeated_detection seal-addendum`).
+3. **The recorded draw.** Every case's `selected_by` is
+   `sample:<seed>:<population-sha256>:<n>`, naming one of the manifest's
+   `samples`. Each sample holds its population (pull-request URLs), the seed,
+   the size and any drawn candidate excluded with a written reason. The gate
+   re-draws `random.Random(seed).sample(sorted(population), n)` and refuses a
+   case list that is not that draw minus the listed exclusions. The population
+   hash is the SHA-256 of the sorted population as compact JSON.
+4. **Every attempt.** The campaign appends a line to `attempts.jsonl` before
+   each case's review starts and another when it ends (`completed`, `failed`,
+   or `discarded` with a reason when the operator re-runs). The manifest
+   declares `max_attempts_per_case`. The gate refuses a missing log, a case
+   whose kept run is not its last logged attempt, an earlier attempt dropped
+   without a reason, and a case attempted more often than the maximum.
+
+The operator runbook for the campaign is
+[`docs/dev/live-captures-and-campaign.md`](../docs/dev/live-captures-and-campaign.md).
+
 ## Release workflow check
 
 The release workflow's `Eval regression gate` job runs
