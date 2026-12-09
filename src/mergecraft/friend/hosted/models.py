@@ -246,6 +246,40 @@ class Effective(BaseModel):
         return value
 
 
+def _bounded_items(value: list[str], limit: int) -> list[str]:
+    for item in value:
+        if len(item) > limit:
+            msg = f"an item is at most {limit} characters"
+            raise ValueError(msg)
+    return value
+
+
+class Pull(BaseModel):
+    """What my-ci stores about the pull request a preview or plan is about (D6).
+
+    my-ci stores no list of changed paths, so ``paths`` is empty and the plan is
+    not narrowed by path; the shape is the spec's so the field stays usable when
+    my-ci starts storing one.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    author: str = Field(max_length=200)
+    labels: list[str] = Field(default_factory=list, max_length=100)
+    paths: list[str] = Field(default_factory=list, max_length=5000)
+    bot: bool = False
+
+    @field_validator("labels")
+    @classmethod
+    def _bound_labels(cls, value: list[str]) -> list[str]:
+        return _bounded_items(value, 200)
+
+    @field_validator("paths")
+    @classmethod
+    def _bound_paths(cls, value: list[str]) -> list[str]:
+        return _bounded_items(value, 500)
+
+
 class BaseIssue(BaseModel):
     """One issue the base text already carries, in the laptop editor's shape."""
 
@@ -295,6 +329,23 @@ class RouteRequest(BaseModel):
     origins: Origins
 
 
+class PlanRequest(BaseModel):
+    """The body of ``POST /api/hosted/plan``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    effective: Effective
+    pull: Pull
+
+
+class CatalogRequest(BaseModel):
+    """The body of ``POST /api/hosted/catalog``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    configText: str | None
+
+
 class StageSchemaRequest(BaseModel):
     """The body of ``POST /api/hosted/stages/schema``."""
 
@@ -332,6 +383,7 @@ __all__ = [
     "BaseIssue",
     "BaseRevision",
     "Blocker",
+    "CatalogRequest",
     "CheckRequest",
     "EditRequest",
     "Effective",
@@ -341,6 +393,8 @@ __all__ = [
     "MyCiSettings",
     "MyCiSlot",
     "Origins",
+    "PlanRequest",
+    "Pull",
     "RouteRequest",
     "StageParseRequest",
     "StageRenderRequest",

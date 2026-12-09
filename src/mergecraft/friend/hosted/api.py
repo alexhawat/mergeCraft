@@ -25,6 +25,7 @@ from pydantic import ValidationError
 
 import mergecraft
 from mergecraft.config.io import save_config_dict
+from mergecraft.friend.api.catalog import catalog as laptop_catalog
 from mergecraft.friend.api.stages import ParseRequest, RenderRequest, parse_yaml, render_yaml
 from mergecraft.friend.document import check as document_check
 from mergecraft.friend.document import view as document_view
@@ -39,9 +40,11 @@ from mergecraft.friend.hosted.effective import (
     split_skip_paths,
 )
 from mergecraft.friend.hosted.models import (
+    CatalogRequest,
     CheckRequest,
     EditRequest,
     MyCiSettings,
+    PlanRequest,
     RouteRequest,
     StageParseRequest,
     StageRenderRequest,
@@ -49,6 +52,7 @@ from mergecraft.friend.hosted.models import (
     ViewRequest,
     to_v2,
 )
+from mergecraft.friend.hosted.plan import plan as compute_plan
 from mergecraft.friend.operations import OperationRefused
 from mergecraft.friend.stages import get_stage, inline_schema, stage_schema
 from mergecraft.friend.workspaces import Workspace
@@ -62,7 +66,7 @@ router = APIRouter()
 COMPUTE_DEADLINE_SECONDS = 5.0
 
 #: The compute features this contract answers, in the host's order.
-FEATURES: tuple[str, ...] = ("check", "edit", "view", "route", "stages")
+FEATURES: tuple[str, ...] = ("check", "edit", "view", "route", "stages", "plan", "catalog")
 
 #: A config text over this size is refused before it is parsed.
 MAX_CONFIG_BYTES = 512 * 1024
@@ -71,6 +75,9 @@ _CONFIG_LABEL = ".mergecraft/config.yaml"
 
 #: The stage id the host's own review settings are edited under.
 MY_CI_STAGE = "my-ci"
+
+#: The note every template carries: the verifier is the base config's.
+VERIFIER_NOTE = "the verifier stays as the base config has it"
 
 _T = TypeVar("_T")
 
@@ -117,6 +124,18 @@ async def view(body: ViewRequest) -> Any:
 async def route(body: RouteRequest) -> Any:
     """Split operations by the owner of the thing each one edits."""
     return await _in_worker(partial(route_operations, body.operations, body.origins))
+
+
+@router.post("/plan")
+async def plan_route(body: PlanRequest) -> Any:
+    """Return the dispatch levels and first model per agent for one pull request."""
+    return await _in_worker(partial(_plan, body))
+
+
+@router.post("/catalog")
+async def catalog_route(body: CatalogRequest) -> Any:
+    """Return the model and lens catalog and the starter templates."""
+    return await _in_worker(partial(_catalog, body.configText))
 
 
 @router.post("/stages/schema")
@@ -242,6 +261,99 @@ def _view(body: ViewRequest) -> Any:
         payload = document_view(workspace, body.effective.config)
     base_issues = [item.model_dump(mode="json") for item in body.baseIssues]
     return label_view(payload, body.effective, reviewers, body.settings, base_issues)
+
+
+def _plan(body: PlanRequest) -> Any:
+    try:
+        return compute_plan(body.effective, body.pull)
+    except BadEffective as exc:
+        raise ComputeError(400, "bad-effective", str(exc)) from None
+
+
+def _catalog(config_text: str | None) -> Any:
+    """Return the laptop catalog, the model list and the templates as pipelines."""
+    document: Mapping[str, Any] = {}
+    if config_text is not None:
+        _refuse_a_large_text(config_text)
+        parsed, issue = _parse_document(config_text)
+        if issue is None:
+            document = parsed
+    return {
+        **laptop_catalog(document),
+        "models": _model_rows(),
+        "templates": _template_rows(document),
+        "notes": [],
+    }
+
+
+def _model_rows() -> list[dict[str, Any]]:
+    """Return every visible model alias once, with its free-tier fact."""
+    from mergecraft import models as model_catalog
+
+    return [
+        {"slug": alias.slug, "provider": alias.provider, "freeTier": alias.is_free}
+        for alias in model_catalog.MODEL_ALIASES
+        if not alias.hidden
+    ]
+
+
+def _template_rows(document: Mapping[str, Any]) -> list[dict[str, Any]]:
+    from mergecraft.friend.templates import list_templates, resolve_for_document
+
+    rows: list[dict[str, Any]] = []
+    for card in list_templates():
+        resolved = resolve_for_document(card["id"], document)
+        rows.append(
+            {
+                **card,
+                "pipeline": _template_pipeline(resolved["pipeline"]),
+                "notes": [*resolved["notes"], VERIFIER_NOTE],
+            }
+        )
+    return rows
+
+
+def _template_pipeline(pipeline: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Return a template's mergeCraft agents as a shape 2 my-ci pipeline.
+
+    Plain reviewers and lens agents become reviewers, in the template's order;
+    the verifier is left out, because the base config keeps it. Every slot's
+    credential is empty: the page asks the operator for a name per slot.
+    """
+    raw_agents = pipeline.get("agents")
+    agents = raw_agents if isinstance(raw_agents, Mapping) else {}
+    reviewers: list[dict[str, Any]] = []
+    for name, entry in agents.items():
+        if not isinstance(entry, Mapping):
+            continue
+        role = str(entry.get("role") or "").lower()
+        if role and role != "reviewer":
+            continue
+        chain_raw = entry.get("modelChain")
+        slugs = [str(slug) for slug in chain_raw] if isinstance(chain_raw, list) else []
+        if not slugs:
+            continue
+        after = entry.get("after")
+        lens = entry.get("lens")
+        reviewers.append(
+            {
+                "name": str(name),
+                "label": "Primary",
+                "after": None if after is None else str(after),
+                "lens": None if lens is None else str(lens),
+                "required": True,
+                "timeoutSeconds": None,
+                "chain": [
+                    {
+                        "label": "Primary" if index == 0 else f"Backup {index}",
+                        "model": slug,
+                        "credential": "",
+                    }
+                    for index, slug in enumerate(slugs)
+                ],
+            }
+        )
+    return reviewers
 
 
 def _stage_schema(stage_id: str) -> Any:
@@ -385,11 +497,14 @@ __all__ = [
     "COMPUTE_DEADLINE_SECONDS",
     "FEATURES",
     "MAX_CONFIG_BYTES",
+    "VERIFIER_NOTE",
     "ComputeError",
+    "catalog_route",
     "check",
     "edit",
     "hosted_workspace",
     "meta",
+    "plan_route",
     "route",
     "router",
     "stages_parse",
