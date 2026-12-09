@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in a non-review mode, and checks that none of them yields a successful approval check or an
   APPROVE review.
 
+- Agent roster: a reviewer entry may set `credentialEnv`, one environment variable name per
+  `modelChain` position. Each position then runs with its provider key taken from that
+  variable for that attempt only, so one chain can name the same model twice with different
+  keys, and a secondary reviewer with `credentialEnv` moves to its next position after a
+  provider failure. Without `credentialEnv` nothing changes.
+
 - `mergecraft friend --hosted`: a separate mode for a host such as my-ci. It serves a Unix
   socket only (`--socket`, `--token-file`, `--frame-ancestor`), holds no repository and no
   credential, and answers stateless routes that check a config text, apply edits through the
@@ -67,6 +73,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   posts it ([Agents SDK docs](docs/agents-sdk.md)).
 
 ### Changed
+
+- CI now runs each suite once per change. A pull request measures the coverage delta once, in
+  the required coverage gate. A push to `main` reuses that commit's CI result for its image build
+  instead of running the suite and the Action end-to-end again. The platform matrix runs on a
+  push only when platform files change, and stays nightly.
+
+- A pull request's dependency audit runs only when it changes a dependency input; the daily
+  security sweep now covers `npm audit` too and files what it finds in the same tracking issue.
+
+- Mutation testing maps the outcome and publication modules, blocks a pull request that changes
+  the approval gate through the required static check, and lowers the advisory escape threshold
+  to 30%.
+
+- The CI documentation states what gates a merge to `main`: `require-ci-on-main`'s checks, which
+  have no bypass, and a review rule that requires no approving review.
 
 - Contributor tooling can record a sanitised corpus of provider CLI streams and GitHub
   error bodies: `scripts/capture_external_shapes.py` runs each CLI with the argv the product
@@ -182,6 +203,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   64 collections deep, before the loader runs. Depth includes block sequences written at
   their key's indentation and collections reached through an alias. The refusal used to depend on reaching the
   interpreter's recursion limit, which made one test fail under coverage on `main`.
+
+- `mergecraft friend` refuses to read or write `.mergecraft/config.yaml` or
+  `.github/workflows/mergecraft.yml` through a symbolic link and never writes
+  outside the workspace: a linked directory or file on either path answers `409`
+  with the workspace-relative path and changes nothing. A failed save leaves
+  both files as they were, removes the files and directories the attempt
+  created, and answers a structured error instead of a bare `500`; a workspace
+  `.env` that is a symbolic link is refused too.
 
 - Local CLI repository flags accept `--cwd`, and credential flags require stdin for secret values.
   Expensive CI checks wait for the rules job. Release publication verifies full CI on
