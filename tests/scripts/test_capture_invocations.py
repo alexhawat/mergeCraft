@@ -61,13 +61,6 @@ sys.stdout.flush()
 raise SystemExit(0)
 """
 
-_PINNED_VERSIONS = {
-    "claude": "2.1.330",
-    "codex": "0.171.0",
-    "gemini": "0.70.0",
-    "opencode": "2.3.2",
-}
-
 
 def _flags(argv: list[str]) -> tuple[str, ...]:
     return tuple(sorted({arg for arg in argv if arg.startswith("-") and arg != "-"}))
@@ -85,15 +78,23 @@ def _script() -> ModuleType:
     return module
 
 
-def _write_fake(bin_dir: Path, name: str, source: str) -> Path:
+def _pinned_version(module: ModuleType, source: str) -> str:
+    """The version the script requires for *source*, read through its own ``_pins()``.
+
+    The pin lives in ``docker/agent-clis/package.json``, which Dependabot moves;
+    a literal here would fail every agent-CLI bump until hand-edited.
+    """
+    pins: dict[str, str] = module._pins()
+    return pins[module.PACKAGE_BY_SOURCE[source]]
+
+
+def _write_fake(bin_dir: Path, name: str, source: str, *, version: str) -> Path:
     bin_dir.mkdir(parents=True, exist_ok=True)
     script = (
         "#!"
         + sys.executable
         + "\n"
-        + _FAKE.replace("STREAM", repr(_STREAMS[source])).replace(
-            "VERSION", repr(_PINNED_VERSIONS[name])
-        )
+        + _FAKE.replace("STREAM", repr(_STREAMS[source])).replace("VERSION", repr(version))
     )
     path = bin_dir / name
     path.write_text(script, encoding="utf-8")
@@ -140,7 +141,9 @@ def test_the_capture_invocation_matches_the_product(
 ) -> None:
     module = _script()
     bin_dir = tmp_path / "bin"
-    _write_fake(bin_dir, driver.binary, driver.source)
+    _write_fake(
+        bin_dir, driver.binary, driver.source, version=_pinned_version(module, driver.source)
+    )
     log = tmp_path / "argv.log"
     # The operator runs the capture by hand, never inside CI, so the table is the
     # non-CI argv. Pin CI off: claude otherwise adds --dangerously-skip-permissions
