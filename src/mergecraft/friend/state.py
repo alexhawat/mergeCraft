@@ -46,21 +46,32 @@ class MyCiConnection:
     detail: str | None = None
     writable: bool | None = None
     reason: str | None = None
-    _rows: tuple[float, list[dict[str, Any]]] | None = None
+    _rows: tuple[float, list[dict[str, Any]], bool] | None = None
 
     def rows(self) -> list[dict[str, Any]]:
-        """Return my-ci's repository list, reused for :data:`MY_CI_ROWS_TTL_SECONDS`."""
+        """Return my-ci's repository list, reused for :data:`MY_CI_ROWS_TTL_SECONDS`.
+
+        A failed fetch is cached as an empty list for the same window, so one
+        page load makes at most one my-ci attempt instead of one per row.
+        """
         cached = self._rows
         if cached is not None and time.monotonic() - cached[0] < MY_CI_ROWS_TTL_SECONDS:
             return cached[1]
         from mergecraft.friend.hosted.client import MyCiError
 
+        ok = True
         try:
             rows: list[dict[str, Any]] = list(self.client.repos())
         except MyCiError:
-            return []
-        self._rows = (time.monotonic(), rows)
+            rows = []
+            ok = False
+        self._rows = (time.monotonic(), rows, ok)
         return rows
+
+    def rows_ok(self) -> bool:
+        """Return whether the last repository-list attempt succeeded."""
+        self.rows()
+        return self._rows is not None and self._rows[2]
 
     def mark(self, repo: str | None) -> dict[str, Any] | None:
         """Return the ``myCi`` mark for *repo* when my-ci reviews it, else ``None``."""

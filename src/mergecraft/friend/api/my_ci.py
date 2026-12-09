@@ -78,6 +78,8 @@ def _require_listed(connection: MyCiConnection, owner: str, name: str) -> JSONRe
         check_owner_name(owner, name)
     except ValueError:
         return _error(404, "unknown-repository", "my-ci does not list this repository")
+    if not connection.rows_ok():
+        return _error(502, "unreachable", "my-ci did not answer the repository list")
     key = f"{owner}/{name}".lower()
     listed = [str(row.get("repo", "")).lower() for row in connection.rows()]
     if key not in listed:

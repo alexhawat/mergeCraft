@@ -353,3 +353,27 @@ def test_the_route_error_bodies_match_the_transport_fixture(friend_repo: Path) -
     )
     assert response.status_code == fixture["invalid"]["status"]
     assert response.json() == fixture["invalid"]["body"]
+
+
+def test_a_stalled_my_ci_is_asked_once_per_page(friend_repo: Path, github: Any) -> None:
+    """A my-ci that answered `meta` and then stalls costs one call, not one per row."""
+    github.add_repo("o/r")
+    github.add_repo("o/other")
+    calls = {"repos": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/repos"):
+            calls["repos"] += 1
+            raise httpx.ConnectError("stalled", request=request)
+        recorded = answer("repo", "success")
+        return httpx.Response(recorded["status"], json=recorded["body"])
+
+    client = laptop_client(state_with_my_ci(friend_repo, _connection_with(handler), github=github))
+    response = client.get("/api/repos", headers=auth())
+    assert response.status_code == 200
+    assert calls["repos"] == 1
+    assert all("myCi" not in row for row in response.json()["repos"])
+
+    response = client.get("/api/my-ci/repos/o/r", headers=auth())
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "unreachable"

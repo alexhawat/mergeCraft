@@ -125,3 +125,20 @@ test("a stale refusal keeps the draft and its undo log and asks for a reload", a
   assert.notEqual(state.draft, draft);
   assert.deepEqual(state.draft.log, []);
 });
+
+test("the laptop my-ci save link targets the ?save view", async () => {
+  const { myCiSaveHref } = await import(PAGE);
+  const { saveTarget } = await import(
+    "../../../src/mergecraft/friend/static/pages/hosted-pipeline.js"
+  );
+  assert.equal(myCiSaveHref("o", "r"), "#/my-ci/o/r?save");
+  assert.equal(saveTarget({ saveHref: myCiSaveHref("o", "r") }), "#/my-ci/o/r?save");
+});
+
+test("the hosted save link is still #/save", async () => {
+  const { saveTarget } = await import(
+    "../../../src/mergecraft/friend/static/pages/hosted-pipeline.js"
+  );
+  assert.equal(saveTarget({}), "#/save");
+  assert.equal(saveTarget({ mode: "hosted" }), "#/save");
+});

@@ -51,6 +51,11 @@ function themeName() {
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
+/** Return the laptop save view for one my-ci repository. */
+export function myCiSaveHref(owner, name) {
+  return `#/my-ci/${encodeURIComponent(owner)}/${encodeURIComponent(name)}?save`;
+}
+
 /**
  * Take one `load` answer as the new baseline and draft. Reload is the only
  * caller that applies a fresh load; a stale refusal must not.
@@ -420,6 +425,7 @@ export async function render({ api, session, reload }) {
     mode: "hosted",
     host,
     api,
+    saveHref: myCiSaveHref(route.owner, route.name),
     readOnly: state.readOnly,
     reload: () => draw().catch(() => {}),
     select: (id) => {
