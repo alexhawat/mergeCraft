@@ -263,3 +263,45 @@ def test_the_route_returns_names_only_and_needs_the_token(
     assert row["secretNames"]
     assert "placeholder-value" not in response.text
     assert TOKEN not in response.text
+
+
+def _quiet_client(state: Any) -> Any:
+    """A client that turns an unhandled server exception into a response."""
+    from fastapi.testclient import TestClient
+
+    from mergecraft.friend.server import create_friend_app
+    from tests.friend.conftest import PORT
+
+    return TestClient(
+        create_friend_app(state),
+        base_url=f"http://127.0.0.1:{PORT}",
+        raise_server_exceptions=False,
+    )
+
+
+def test_a_non_utf8_workflow_leaves_the_status_routes_answering(
+    friend_state: Any, auth: dict[str, str], friend_repo: Path
+) -> None:
+    """A workflow the reader cannot decode reports no wired providers, as before.
+
+    The whole file used to be read through the confined reader, which decodes
+    UTF-8, so an undecodable workflow turned the pipeline and credential routes
+    into a bare 500 instead of the warning and the empty wiring they gave before.
+    """
+    workflow = friend_repo / ".github" / "workflows" / "mergecraft.yml"
+    workflow.write_bytes(b"\xff\xfe\x00not utf-8 \xc3\x28\n")
+    client = _quiet_client(friend_state)
+
+    pipeline = client.get("/api/workspaces/local/pipeline", headers=auth)
+
+    assert pipeline.status_code == 200, pipeline.text
+    issues = pipeline.json()["issues"]
+    assert any(item["code"] == "workflow" and item["severity"] == "warning" for item in issues), (
+        issues
+    )
+
+    credentials = client.get("/api/workspaces/local/credentials", headers=auth)
+
+    assert credentials.status_code == 200, credentials.text
+    rows = {row["provider"]: row for row in credentials.json()}
+    assert rows["anthropic"]["workflow"] == "missing"
