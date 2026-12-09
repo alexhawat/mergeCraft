@@ -1057,23 +1057,27 @@ async def create_github_review_with_anchor_recovery(
             event_attempted = str(current.get("event") or "COMMENT")
             _log_review_422_payload(exc, pull_number=pull_number, event=event_attempted)
 
+            if (
+                not request_changes_refused
+                and event_attempted == "REQUEST_CHANGES"
+                and refused_review_event_422(exc.response) == "REQUEST_CHANGES"
+            ):
+                # Only this refusal may change a REQUEST_CHANGES event: every
+                # other 422 keeps the event and fails rather than publish a
+                # change request as something else. It is answered before the
+                # retry ceiling, at most once, so anchor 422s that came first
+                # cannot turn it into a lost review; a later last resort copies
+                # the COMMENT event and the line.
+                current = _refused_request_changes_payload(current, pull_number=pull_number)
+                request_changes_refused = True
+                continue
+
             attempt += 1
             if attempt > ANCHOR_RECOVERY_RETRY_CEILING:
                 if last_resort_attempted:
                     raise
                 current = _last_resort_payload(ctx, current, pull_number=pull_number)
                 last_resort_attempted = True
-                continue
-
-            if (
-                event_attempted == "REQUEST_CHANGES"
-                and refused_review_event_422(exc.response) == "REQUEST_CHANGES"
-            ):
-                # Only this refusal may change a REQUEST_CHANGES event: every
-                # other 422 keeps the event and fails rather than publish a
-                # change request as something else.
-                current = _refused_request_changes_payload(current, pull_number=pull_number)
-                request_changes_refused = True
                 continue
 
             if current.get("comments") and is_comments_anchor_422_response(exc.response):

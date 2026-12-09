@@ -263,3 +263,69 @@ async def test_accepted_request_changes_is_unchanged(tmp_path: Path) -> None:
     assert _DOWNGRADE_LINE not in str(posted["body"])
     assert "eventDowngraded" not in result
     assert review_outcome(ctx).value == "passed"
+
+
+class _AnchorsThenRefusalGitHub(RecordingReviewGitHub):
+    """Refuses inline comments by index, and ``REQUEST_CHANGES`` for the PR's author.
+
+    ``refusal_first`` decides which check GitHub answers first when a POST
+    would fail both.
+    """
+
+    def __init__(self, *, refusal_first: bool) -> None:
+        super().__init__()
+        self._refusal_first = refusal_first
+
+    async def create_review(
+        self, owner: str, repo: str, pull_number: int, **payload: Any
+    ) -> dict[str, Any]:
+        refused = payload.get("event") == "REQUEST_CHANGES"
+        unanchored = bool(payload.get("comments"))
+        if refused and (self._refusal_first or not unanchored):
+            self.review_payloads.append(dict(payload))
+            raise _github_422("review_422_own_pr_request_changes")
+        if unanchored:
+            self.review_payloads.append(dict(payload))
+            raise _github_422("review_422_comments_object_index")
+        return await super().create_review(owner, repo, pull_number, **payload)
+
+
+@pytest.mark.parametrize("comment_count", [7, 8, 9, 12])
+@pytest.mark.parametrize("refusal_first", [False, True], ids=["anchors-first", "refusal-first"])
+async def test_a_refusal_after_many_anchor_422s_still_publishes_the_comment(
+    tmp_path: Path, comment_count: int, refusal_first: bool
+) -> None:
+    """The retry ceiling never turns the own-pull-request refusal into a lost review."""
+    from mergecraft.mcp.review_publish import create_github_review_with_anchor_recovery
+
+    github = _AnchorsThenRefusalGitHub(refusal_first=refusal_first)
+    ctx = publication_ctx(tmp_path, github=github, trust_tier="trusted")
+    payload = {
+        "event": "REQUEST_CHANGES",
+        "body": _FINDING_BODY,
+        "commit_id": "abc123",
+        "comments": [
+            {"path": "src/app.py", "line": 12, "body": f"finding {index}"}
+            for index in range(comment_count)
+        ],
+    }
+    posted: list[dict[str, Any]] = []
+
+    try:
+        await create_github_review_with_anchor_recovery(
+            ctx, pull_number=7, payload=payload, posted=posted
+        )
+    except httpx.HTTPStatusError:
+        events = [post["event"] for post in github.review_payloads]
+        pytest.fail(f"the refused change request published nothing (POSTs: {events})")
+
+    (published,) = posted
+    assert published["event"] == "COMMENT"
+    assert _first_visible_line(published["body"]) == _DOWNGRADE_LINE
+    assert str(published["body"]).count(_DOWNGRADE_LINE) == 1
+    assert _FINDING_BODY in str(published["body"])
+    # The refusal is answered once; every later attempt keeps the COMMENT event.
+    events = [post["event"] for post in github.review_payloads] + [published["event"]]
+    first_comment = events.index("COMMENT")
+    assert set(events[:first_comment]) == {"REQUEST_CHANGES"}
+    assert set(events[first_comment:]) == {"COMMENT"}
