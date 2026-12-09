@@ -52,6 +52,47 @@ function themeName() {
 }
 
 /**
+ * Take one `load` answer as the new baseline and draft. Reload is the only
+ * caller that applies a fresh load; a stale refusal must not.
+ */
+export function applyLoadState(state, load) {
+  state.base = load.base;
+  state.revision = load.revision;
+  state.secretNames = load.secretNames;
+  state.loadBaseText = load.baseText;
+  state.loadSettings = load.settings;
+  state.loadPipeline = load.pipeline;
+  state.draft = {
+    baseText: load.baseText,
+    settings: load.settings,
+    pipeline: load.pipeline,
+    log: [],
+  };
+  state.store = createStore(state.draft);
+  state.lastDirty = false;
+  return state;
+}
+
+/**
+ * Record a stale refusal without touching the draft or its undo history; the
+ * Reload button applies the fresh load through `applyLoadState`.
+ */
+export function staleState(state, fresh) {
+  const moved = [];
+  if (fresh.revision !== state.revision) {
+    moved.push("my-ci's stored settings changed");
+  }
+  if (state.base && fresh.base.commit !== state.base.commit) {
+    moved.push(
+      `the default branch moved from ${state.base.commit.slice(0, 7)} to ${fresh.base.commit.slice(0, 7)}`,
+    );
+  }
+  state.message = moved.join("; ") || "my-ci's stored data changed";
+  state.needsReload = true;
+  return state;
+}
+
+/**
  * Render the page for one my-ci repository and return its element.
  */
 export async function render({ api, session, reload }) {
@@ -168,20 +209,7 @@ export async function render({ api, session, reload }) {
 
   function applyLoad(load) {
     const previous = state.base;
-    state.base = load.base;
-    state.revision = load.revision;
-    state.secretNames = load.secretNames;
-    state.loadBaseText = load.baseText;
-    state.loadSettings = load.settings;
-    state.loadPipeline = load.pipeline;
-    state.draft = {
-      baseText: load.baseText,
-      settings: load.settings,
-      pipeline: load.pipeline,
-      log: [],
-    };
-    state.store = createStore(state.draft);
-    state.lastDirty = false;
+    applyLoadState(state, load);
     if (previous && previous.commit !== load.base.commit) {
       state.banner = "The default branch has moved since this page read it";
     }
@@ -346,18 +374,7 @@ export async function render({ api, session, reload }) {
       host
         .request("load", {})
         .then((load) => {
-          const fresh = checkReply("load", load);
-          const moved = [];
-          if (fresh.revision !== state.revision) {
-            moved.push("my-ci's stored settings changed");
-          }
-          if (state.base && fresh.base.commit !== state.base.commit) {
-            moved.push(
-              `the default branch moved from ${state.base.commit.slice(0, 7)} to ${fresh.base.commit.slice(0, 7)}`,
-            );
-          }
-          state.message = moved.join("; ") || "my-ci's stored data changed";
-          state.needsReload = true;
+          staleState(state, checkReply("load", load));
           return draw();
         })
         .catch((failure) => {

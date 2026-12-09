@@ -9,6 +9,7 @@ from typing import Any
 import httpx
 
 from tests.friend.support_my_ci import (
+    FIXTURES,
     ORIGIN,
     TOKEN,
     Stub,
@@ -312,3 +313,43 @@ def test_no_answer_has_a_field_for_a_secret_value(friend_repo: Path) -> None:
     ]
     assert [body for body in bodies if TOKEN in json.dumps(body)] == []
     assert bodies[3]["secretNames"] == ["OPENAI_API_KEY"]
+
+
+def test_the_route_error_bodies_match_the_transport_fixture(friend_repo: Path) -> None:
+    """The bodies the page's transport sees are the route's real answers."""
+    import json as _json
+
+    fixture = _json.loads((FIXTURES / "route-errors.json").read_text(encoding="utf-8"))
+
+    stale = _app(friend_repo, Stub({"review": "stale"}))
+    response = stale.put(
+        "/api/my-ci/repos/o/r/review",
+        json=answer("review")["request"]["body"],
+        headers=auth(),
+    )
+    assert response.status_code == fixture["stale"]["status"]
+    assert response.json() == fixture["stale"]["body"]
+
+    read_only = _app(friend_repo, Stub({"review": "read-only"}))
+    response = read_only.put(
+        "/api/my-ci/repos/o/r/review",
+        json=answer("review")["request"]["body"],
+        headers=auth(),
+    )
+    assert response.status_code == fixture["read-only"]["status"]
+    assert response.json() == fixture["read-only"]["body"]
+
+    def invalid(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/repos"):
+            recorded = answer("repos", "success")
+            return httpx.Response(recorded["status"], json=recorded["body"])
+        return httpx.Response(422, json={"detail": "not valid", "code": "invalid"})
+
+    broken = laptop_client(state_with_my_ci(friend_repo, _connection_with(invalid)))
+    response = broken.put(
+        "/api/my-ci/repos/o/r/review",
+        json=answer("review")["request"]["body"],
+        headers=auth(),
+    )
+    assert response.status_code == fixture["invalid"]["status"]
+    assert response.json() == fixture["invalid"]["body"]
