@@ -27,6 +27,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1 (`mergecraft friend --hosted --print-contract`). `mergecraft friend` without `--hosted` is
   unchanged.
 
+- Evaluation campaign tooling for published review quality: campaign cases record their
+  pull request, commits, permissive licence and sampling slot (validated before any run);
+  the label receipt names two independent raters, pins both label sets and a written
+  resolution of every disagreement, and records their agreement; each review's terminal
+  verdict is stored on its execution receipt, and the repeated-campaign summary reports
+  unsafe-approval and false-block rates with case-clustered intervals; a generated results
+  page renders the committed summary; and `mergecraft eval gate
+  --require-published-detection` refuses a release without a valid, non-synthetic published
+  detection result. No result is published yet — the live campaign is an operator step.
+
 - `mergecraft friend`: shows for each model whether CI can authenticate it, can add the
   missing workflow wiring to a save, and accepts an API key once, passing it to
   `gh secret set` or the local `.env` without storing, showing or logging it.
