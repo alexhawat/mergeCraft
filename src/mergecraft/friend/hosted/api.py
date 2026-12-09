@@ -47,6 +47,7 @@ from mergecraft.friend.hosted.models import (
     StageRenderRequest,
     StageSchemaRequest,
     ViewRequest,
+    to_v2,
 )
 from mergecraft.friend.operations import OperationRefused
 from mergecraft.friend.stages import get_stage, inline_schema, stage_schema
@@ -232,15 +233,15 @@ _EDIT_ONLY_CODES = frozenset({"writer", "comments-removed"})
 
 
 def _view(body: ViewRequest) -> Any:
-    pipeline = body.pipeline.root
+    reviewers = to_v2(body.pipeline)
     try:
-        check_effective(body.effective, pipeline)
+        check_effective(body.effective, reviewers)
     except BadEffective as exc:
         raise ComputeError(400, "bad-effective", str(exc)) from None
     with hosted_workspace(None) as workspace:
         payload = document_view(workspace, body.effective.config)
     base_issues = [item.model_dump(mode="json") for item in body.baseIssues]
-    return label_view(payload, body.effective, pipeline, body.settings, base_issues)
+    return label_view(payload, body.effective, reviewers, body.settings, base_issues)
 
 
 def _stage_schema(stage_id: str) -> Any:

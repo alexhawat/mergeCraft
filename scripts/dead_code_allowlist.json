@@ -577,7 +577,7 @@
       "src/mergecraft/friend/hosted/models.py:variable:publishWorkflowReview",
       "src/mergecraft/friend/hosted/models.py:variable:runBotPrs",
       "src/mergecraft/friend/hosted/models.py:variable:tokenCeiling",
-      "src/mergecraft/friend/hosted/models.py:method:_bound_chains",
+      "src/mergecraft/friend/hosted/models.py:method:_bound_and_check",
       "src/mergecraft/friend/hosted/models.py:method:_strip_label"
     ]
   }

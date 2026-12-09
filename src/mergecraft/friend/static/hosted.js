@@ -24,6 +24,7 @@ const ROUTES = [
   { path: "/pipeline", render: renderPipeline },
   { path: "/save", render: renderSave },
 ];
+const CONTRACT = 2;
 const OUTSIDE_FRAME = "This page works only inside my-ci";
 const READ_ONLY = "my-ci does not run this repository; nothing can be saved from here";
 const THEMES = ["light", "dark"];
@@ -509,14 +510,14 @@ async function start() {
   }
   let ready;
   try {
-    ready = checkReply("ready", await bridge.request("ready", { contract: 1 }));
+    ready = checkReply("ready", await bridge.request("ready", { contract: CONTRACT }));
   } catch (error) {
     main.replaceChildren(notice(error.message));
     return;
   }
-  if (ready.contract !== 1) {
+  if (ready.contract !== CONTRACT) {
     main.replaceChildren(
-      notice(`This page speaks contract 1; my-ci speaks contract ${ready.contract}.`),
+      notice(`This page speaks contract ${CONTRACT}; my-ci speaks contract ${ready.contract}.`),
     );
     return;
   }
