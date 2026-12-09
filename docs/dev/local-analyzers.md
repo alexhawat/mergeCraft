@@ -17,8 +17,15 @@ can run them offline.
 | `oxlint` | `1.81.0` | same npm tooling package (landmines opt-in only) |
 | `@interfere/landmines` | `0.3.1` | same npm tooling package (landmines opt-in only) |
 
-Pins match the `version:` fields in `src/mergecraft/analyzers/catalog/*.yaml` and
-are locked via `uv.lock` (Python) and `scripts/package-lock.json` (npm). `make setup`
+The Python tools are locked in `uv.lock`, which is their only source: the
+`vulture` and `typos` rows above and the catalog `version:` of `vulture`, `typos`
+and `bandit` are generated from it by `make catalog-pins` (do not edit them by
+hand). A Dependabot bump moves only `pyproject.toml` and the lock, so the copies
+can lag until the regeneration lands; `.github/workflows/catalog-pins.yml` runs
+`make catalog-pins-check` on `main` and keeps a tracking issue open meanwhile.
+The tests compare the installed binary with `uv.lock`, not with the copy. The npm
+pins match the `version:` fields in `src/mergecraft/analyzers/catalog/*.yaml` and
+are locked via `scripts/package-lock.json`. `make setup`
 runs `uv sync --extra dev` and a **soft** npm install via `make setup-local-analyzers`:
 when `npm` is missing or `npm ci` fails, setup prints a warning and continues —
 `markdownlint` and `jscpd` are skipped locally until `scripts/node_modules` exists.

@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: MIT
+# The analyzer catalog's copies of locked tool versions are a property of
+# `main`, not of any one pull request.
+#
+# `typos`, `vulture` and `bandit` take their version from `uv.lock`, which
+# Dependabot moves. Their catalog `version:` lines and the rows in
+# docs/dev/local-analyzers.md are generated copies (`make catalog-pins`). No
+# review-time code path depends on those copies for these three repo-native
+# tools: a review runs the repository's own binary and reports that binary's
+# version, or skips the analyzer when there is none. A stale copy is therefore
+# wrong metadata (the run manifest's tool list, the doc), not a broken review.
+#
+# As a required PR check, `make catalog-pins-check` would fail every lock-only
+# Dependabot bump until someone pushed a regeneration onto the bot's branch, and
+# Dependabot drops such a commit whenever it supersedes the PR. So the check
+# runs here instead: on every push to main, when a promoted bump lands, with a
+# daily cron as the backstop. It keeps one tracking issue current and closes it
+# once a `make catalog-pins` pull request has landed.
+#
+# Safety: this workflow never checks out or executes PR code. It is reachable
+# from `push` (main only), `schedule`, and `workflow_dispatch`; the job carries
+# an explicit `if: github.ref == 'refs/heads/main'` guard so a dispatch from
+# another branch cannot close an issue that is still true of main. Its sole
+# write scope is `issues`.
+name: Catalog pins
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Backstop for the push path. GitHub's cron is best-effort, so it is the
+    # safety net, not the primary trigger.
+    - cron: "30 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-pins
+  cancel-in-progress: false
+
+env:
+  # One tracking issue, matched by exact title, edited in place rather than
+  # re-filed.
+  ISSUE_TITLE: "Analyzer catalog pins on main lag uv.lock"
+
+jobs:
+  catalog-pins:
+    # workflow_dispatch accepts any branch, and this job reads the tree it
+    # checks out. It only ever speaks for main, so it only ever runs on main.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/bootstrap
+        with:
+          python-version: "3.14"
+
+      - name: Compare the catalog copies with uv.lock
+        id: measure
+        # The script (what `make catalog-pins-check` runs) exits 1 for a stale
+        # copy and 2 when the lock, a manifest or the doc is malformed. Only 1
+        # is staleness; any other failure fails this job instead of being filed
+        # as "lags uv.lock". It is called directly because make reports every
+        # failing recipe as 2.
+        run: |
+          rc=0
+          .venv-dev/bin/python scripts/sync_catalog_pins.py --check > catalog-pins.log 2>&1 || rc=$?
+          cat catalog-pins.log
+          case "$rc" in
+            0) echo "stale=false" >> "$GITHUB_OUTPUT" ;;
+            1) echo "stale=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::sync_catalog_pins.py --check failed with exit $rc"; exit "$rc" ;;
+          esac
+
+      - name: File or refresh the tracking issue
+        if: steps.measure.outputs.stale == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          {
+            echo "\`make catalog-pins-check\` is failing on \`main\`:"
+            echo
+            echo '```'
+            cat catalog-pins.log
+            echo '```'
+            echo
+            echo "A Dependabot bump moved a tool in \`uv.lock\`, and the analyzer"
+            echo "catalog's generated copy of its version has not followed yet."
+            echo "Reviews are unaffected: these repo-native analyzers run the"
+            echo "reviewed repository's own binary. Run manifests and"
+            echo "\`docs/dev/local-analyzers.md\` show the old version until it is fixed."
+            echo
+            echo "### How to clear it"
+            echo
+            echo "On a branch from \`test\`, run \`make catalog-pins\` and open a pull"
+            echo "request into \`test\` with the files it rewrites. This issue closes"
+            echo "itself once that change reaches \`main\`."
+            echo
+            echo "---"
+            echo "_Filed and kept current by [\`catalog-pins.yml\`]($RUN_URL)._"
+          } > issue-body.md
+
+          existing=$(gh issue list --state open --search "$ISSUE_TITLE in:title" \
+            --json number,title \
+            --jq 'map(select(.title == env.ISSUE_TITLE)) | .[0].number // empty')
+
+          if [ -n "$existing" ]; then
+            gh issue edit "$existing" --body-file issue-body.md
+            echo "refreshed issue #$existing"
+          else
+            gh issue create --title "$ISSUE_TITLE" --body-file issue-body.md
+          fi
+
+      - name: Close the tracking issue once the copies match
+        if: steps.measure.outputs.stale == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          existing=$(gh issue list --state open --search "$ISSUE_TITLE in:title" \
+            --json number,title \
+            --jq 'map(select(.title == env.ISSUE_TITLE)) | .[0].number // empty')
+
+          if [ -n "$existing" ]; then
+            gh issue close "$existing" \
+              --comment "The catalog copies match \`uv.lock\` again ([run]($RUN_URL))."
+            echo "closed issue #$existing"
+          else
+            echo "catalog copies match uv.lock and no tracking issue is open; nothing to do"
+          fi
