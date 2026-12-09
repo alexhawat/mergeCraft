@@ -283,6 +283,75 @@ def test_a_second_provider_records_its_own_error_exit0_reason(
     assert "error event" in rows[("codex", "error_exit0")]["reason"]
 
 
+def test_the_github_201_review_body_leaks_no_owner_or_login(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A created review's URL fields carry the real owner and login (round 3 finding)."""
+    module = _script()
+    created: dict[str, Any] = {
+        "id": 4242,
+        "html_url": "https://github.com/octo-org/secret-name/pull/7#pullrequestreview-1234567890",
+        "user": {"login": "alice", "html_url": "https://github.com/alice"},
+        "state": "COMMENTED",
+    }
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/git/ref/heads/main"):
+            return httpx.Response(200, request=request, json={"object": {"sha": "a" * 40}})
+        if path.endswith("/git/refs") and request.method == "POST":
+            return httpx.Response(201, request=request, json={"ref": "refs/heads/capture"})
+        if "/contents/" in path:
+            return httpx.Response(201, request=request, json={"commit": {"sha": "b" * 40}})
+        if path.endswith("/pulls") and request.method == "POST":
+            return httpx.Response(
+                201, request=request, json={"number": 7, "head": {"sha": "c" * 40}}
+            )
+        if path.endswith("/reviews"):
+            return httpx.Response(201, request=request, json=created)
+        if request.method == "DELETE":
+            return httpx.Response(204, request=request)
+        return httpx.Response(200, request=request, json={"default_branch": "main"})
+
+    monkeypatch.setattr(
+        module,
+        "_make_client",
+        lambda token: httpx.Client(
+            base_url="https://api.github.com", transport=httpx.MockTransport(_handler)
+        ),
+    )
+    monkeypatch.setenv("GH_TOKEN", "public-parser-fixture")
+    _env(tmp_path / "bin", monkeypatch, tmp_path)
+    out = tmp_path / "recorded"
+
+    code = module.main(
+        [
+            "--github-repo",
+            "example/scratch",
+            "--scenarios",
+            "review_created_201",
+            "--out",
+            str(out),
+        ]
+    )
+
+    assert code == 0
+    body = json.loads(
+        (_capture(out, "github-rest", "review_created_201") / "response.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    before_fragment, fragment = body["html_url"].split("#", 1)
+    assert before_fragment == "https://github.com/acme/demo/pull/7"
+    assert fragment.startswith("review-")
+    assert body["user"]["html_url"] == f"https://github.com/{body['user']['login']}"
+    rendered = json.dumps(body)
+    assert "octo-org" not in rendered
+    assert "secret-name" not in rendered
+    assert "alice" not in rendered
+    assert "1234567890" not in rendered
+
+
 def test_the_mergecraft_repository_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

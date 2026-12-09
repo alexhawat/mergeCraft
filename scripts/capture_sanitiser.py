@@ -90,6 +90,73 @@ _EMAIL_PATTERN: Final[re.Pattern[str]] = re.compile(
 
 _REPOSITORY_PATTERN: Final[re.Pattern[str]] = re.compile(r"repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
+#: ``github.com`` path segments that are not an owner, a repository or a login.
+_GITHUB_RESERVED_SEGMENTS: Final[frozenset[str]] = frozenset(
+    {
+        "about",
+        "actions",
+        "app",
+        "contents",
+        "deployments",
+        "git",
+        "hooks",
+        "installations",
+        "marketplace",
+        "packages",
+        "projects",
+        "rate_limit",
+        "reactions",
+        "repos",
+        "teams",
+        "apps",
+        "codespaces",
+        "collections",
+        "contact",
+        "customer-stories",
+        "dashboard",
+        "discussions",
+        "enterprise",
+        "events",
+        "explore",
+        "features",
+        "issues",
+        "join",
+        "login",
+        "new",
+        "notifications",
+        "orgs",
+        "organizations",
+        "pricing",
+        "pulls",
+        "readme",
+        "search",
+        "security",
+        "settings",
+        "site",
+        "sponsors",
+        "star",
+        "team",
+        "topics",
+        "trending",
+        "users",
+    }
+)
+
+#: A web URL names the owner and repository (or a login) in its path.
+_GITHUB_WEB_URL_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"github\.com/(?P<first>[A-Za-z0-9_.-]+)(?P<second>/[A-Za-z0-9_.-]+)?"
+)
+
+#: A GitHub API path that names an account: ``users/<login>`` or ``orgs/<org>``.
+_GITHUB_ACCOUNT_PATH_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"(?P<kind>users|orgs)/(?P<name>[A-Za-z0-9-]+)"
+)
+
+#: A review permalink carries the review's numeric id in its fragment. The
+#: fragment is rewritten to ``#review-<n>`` because ``redact_secrets`` treats the
+#: original word-plus-number token as a secret and replaces the whole URL.
+_REVIEW_FRAGMENT_PATTERN: Final[re.Pattern[str]] = re.compile(r"#pullrequestreview-(?P<id>\d+)")
+
 _HOME_PATH_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"(?:/(?:home|Users)/[^\s\"'<>]+|/tmp/[^\s\"'<>]+)"
 )
@@ -203,6 +270,42 @@ def _replace_repositories(text: str, state: _State) -> str:
     return _REPOSITORY_PATTERN.sub(_sub, text)
 
 
+def _replace_review_fragments(text: str, state: _State) -> str:
+    def _sub(match: re.Match[str]) -> str:
+        return "#review-" + state.placeholder("account_id", match.group("id"), "{n}")
+
+    return _REVIEW_FRAGMENT_PATTERN.sub(_sub, text)
+
+
+def _replace_github_account_paths(text: str, state: _State) -> str:
+    def _sub(match: re.Match[str]) -> str:
+        kind, name = match.group("kind"), match.group("name")
+        if "-placeholder" in name:
+            return match.group()
+        template = "acct-placeholder-{n}" if kind == "users" else "org-placeholder-{n}"
+        return f"{kind}/" + state.placeholder("account_id", name, template)
+
+    return _GITHUB_ACCOUNT_PATH_PATTERN.sub(_sub, text)
+
+
+def _replace_github_web_urls(text: str, state: _State) -> str:
+    def _sub(match: re.Match[str]) -> str:
+        first = match.group("first")
+        second = match.group("second")
+        if first in _GITHUB_RESERVED_SEGMENTS:
+            return match.group()
+        if second is None:
+            if "-placeholder" in first:
+                return match.group()
+            return "github.com/" + state.placeholder("account_id", first, "acct-placeholder-{n}")
+        if first == "acme" and second == "/demo":
+            return match.group()
+        state.bump("repository")
+        return "github.com/acme/demo"
+
+    return _GITHUB_WEB_URL_PATTERN.sub(_sub, text)
+
+
 def _replace_paths(text: str, state: _State) -> str:
     def _sub(match: re.Match[str]) -> str:
         value = match.group()
@@ -242,6 +345,11 @@ def _replace_bare_hosts(text: str, state: _State) -> str:
 
 
 def _apply_rules(text: str, state: _State) -> str:
+    # Web URLs go first: redact_secrets treats a numeric review fragment as a
+    # secret and would replace the whole URL, losing the shape a capture records.
+    text = _replace_review_fragments(text, state)
+    text = _replace_github_web_urls(text, state)
+    text = _replace_github_account_paths(text, state)
     text = _replace_tokens(text, state)
     text = _replace_provider_ids(text, state)
     text = _replace_emails(text, state)
@@ -321,6 +429,27 @@ def verify_clean(content: str, *, forbid_literals: Iterable[str] = ()) -> None:
         residue.append("email")
     if any(match.group() != "repos/acme/demo" for match in _REPOSITORY_PATTERN.finditer(content)):
         residue.append("repository")
+    if _REVIEW_FRAGMENT_PATTERN.search(content):
+        residue.append("account_id")
+    for match in _GITHUB_WEB_URL_PATTERN.finditer(content):
+        first = match.group("first")
+        second = match.group("second")
+        if first in _GITHUB_RESERVED_SEGMENTS:
+            continue
+        if second is None:
+            if "-placeholder" in first:
+                continue
+            residue.append("account_id")
+            break
+        if first == "acme" and second == "/demo":
+            continue
+        residue.append("repository")
+        break
+    if any(
+        "-placeholder" not in match.group("name")
+        for match in _GITHUB_ACCOUNT_PATH_PATTERN.finditer(content)
+    ):
+        residue.append("account_id")
     if _HOME_PATH_PATTERN.search(content):
         residue.append("path")
     if any(

@@ -212,16 +212,29 @@ def test_a_github_web_repository_url_becomes_acme_demo() -> None:
     payload = {
         "html_url": _GITHUB_REVIEW_HTML_URL,
         "repository_url": "https://api.github.com/repos/octo-org/secret-name",
+        "user": {
+            "login": "alice",
+            "html_url": _GITHUB_PROFILE_URL,
+            "url": "https://api.github.com/users/alice",
+        },
+        "organization": {"url": "https://api.github.com/orgs/octo-org"},
     }
 
     rendered = json.loads(_content(module, payload))
 
-    assert "octo-org" not in rendered["html_url"]
-    assert "secret-name" not in rendered["html_url"]
-    assert rendered["html_url"] == (
-        "https://github.com/acme/demo/pull/7#pullrequestreview-id-placeholder-1"
-    )
+    assert rendered["html_url"] == "https://github.com/acme/demo/pull/7#review-1"
     assert rendered["repository_url"] == "https://api.github.com/repos/acme/demo"
+    login = rendered["user"]["login"]
+    assert login.startswith("acct-placeholder-")
+    assert rendered["user"]["html_url"] == f"https://github.com/{login}"
+    assert rendered["user"]["url"] == f"https://api.github.com/users/{login}"
+    org = rendered["organization"]["url"].rsplit("/", 1)[-1]
+    assert org.startswith("org-placeholder-")
+    rendered_text = json.dumps(rendered)
+    assert "octo-org" not in rendered_text
+    assert "secret-name" not in rendered_text
+    assert "alice" not in rendered_text
+    assert "1234567890" not in rendered_text
 
 
 def test_a_github_profile_url_uses_the_login_placeholder() -> None:
