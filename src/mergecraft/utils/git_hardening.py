@@ -130,7 +130,39 @@ _LOG_PATCH_FLAGS: Final[frozenset[str]] = frozenset(
 # context), ``-L`` (line-log, always a patch) and ``-c`` (combined diff). A
 # false positive (``-Sfoo`` containing one of these) only adds the safe flags.
 _LOG_PATCH_SHORT_LETTERS: Final[frozenset[str]] = frozenset("puUWLc")
-_DIFF_HARDENING_FLAGS: Final[tuple[str, ...]] = ("--no-ext-diff", "--no-textconv")
+# Every flag is a diff-output pin: no external driver or textconv, no colour
+# escapes, standard ``a/``/``b/`` prefixes (which beat ``diff.noprefix``,
+# ``diff.mnemonicPrefix`` and ``diff.srcPrefix``/``dstPrefix``) and no
+# cwd-relative paths (``diff.relative``). The remaining output-affecting
+# settings are pinned with command-line config in :data:`GIT_DIFF_OUTPUT_CONFIG`.
+_DIFF_HARDENING_FLAGS: Final[tuple[str, ...]] = (
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--no-relative",
+)
+# Command-line config pins for diff output. ``-c`` outranks every config file,
+# so an operator's global ``diff.*`` setting cannot change the render. Renames
+# stay on at their default (``copies`` off); hunk context, algorithm, inter-hunk
+# separation, submodule handling and file order are fixed. A caller's own
+# command-line flag still wins, and ``-c`` works on every subcommand that accepts
+# the diff options.
+GIT_DIFF_OUTPUT_CONFIG: Final[tuple[str, ...]] = (
+    "-c",
+    "diff.renames=true",
+    "-c",
+    "diff.context=3",
+    "-c",
+    "diff.algorithm=myers",
+    "-c",
+    "diff.interHunkContext=0",
+    "-c",
+    "diff.ignoreSubmodules=none",
+    "-c",
+    "diff.orderFile=/dev/null",
+)
 # ``log`` pickaxe searches (``-S`` / ``-G``) compare text-converted blobs.
 _LOG_PICKAXE_PREFIXES: Final[tuple[str, ...]] = ("-S", "-G", "--pickaxe")
 # Verbs that run textconv by default and accept only ``--no-textconv``.
@@ -269,7 +301,7 @@ def _git_argv_with_prefixes(
     *,
     extra_config: Sequence[str] = (),
 ) -> list[str]:
-    argv: list[str] = ["git", *GIT_SAFE_CONFIG, *extra_config]
+    argv: list[str] = ["git", *GIT_SAFE_CONFIG, *GIT_DIFF_OUTPUT_CONFIG, *extra_config]
     insertion = _diff_hardening_insertion(args)
     if insertion is None:
         argv.extend(args)
@@ -412,6 +444,7 @@ def git_global_config_argv(args: Sequence[str]) -> list[str]:
 
 
 __all__ = [
+    "GIT_DIFF_OUTPUT_CONFIG",
     "GIT_HARDENED_CONFIG",
     "GIT_HARDENED_ENV",
     "GIT_SAFE_CONFIG",
