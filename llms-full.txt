@@ -1022,6 +1022,14 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   is shown in a nonce-fenced evidence block, never as an instruction, on every trust
   tier. Unchanged files keep their normal rendering. When the run cannot prove which
   files changed, every instruction file is shown as evidence.
+- **Instruction files behind symbolic links** — a file read through a symbolic link counts
+  as changed when the pull request changed the path it is read at, any link on the way
+  (a linked directory included), or the file the links end at: `CLAUDE.md -> AGENTS.md`
+  is evidence when the pull request edits `AGENTS.md`. Links are followed one at a time
+  inside the checkout, at most eight of them. A link that leaves the checkout, does not
+  end at a file or needs more links than that is not read at all, and the run records a
+  notice naming its repository-relative path. A link inside the checkout whose whole
+  chain the pull request left alone is read as an instruction, as before.
 
 ## 8. Output shape
 

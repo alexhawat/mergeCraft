@@ -95,7 +95,6 @@ def _assert_not_read(
     assert str(tmp_path) not in rendered
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_link_to_a_changed_file_is_evidence(tmp_path: Path) -> None:
     root = _checkout(tmp_path)
     _write(root, "AGENTS.md", f"LINKED_MARKER {PAYLOAD}\n")
@@ -106,7 +105,6 @@ def test_link_to_a_changed_file_is_evidence(tmp_path: Path) -> None:
     _assert_evidence_only(rendered, "LINKED_MARKER")
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_two_hop_chain_to_a_changed_file_is_evidence(tmp_path: Path) -> None:
     root = _checkout(tmp_path)
     _write(root, "docs/b.md", f"TWO_HOP_MARKER {PAYLOAD}\n")
@@ -118,7 +116,6 @@ def test_two_hop_chain_to_a_changed_file_is_evidence(tmp_path: Path) -> None:
     _assert_evidence_only(rendered, "TWO_HOP_MARKER")
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_changed_intermediate_link_is_evidence(tmp_path: Path) -> None:
     root = _checkout(tmp_path)
     _write(root, "docs/b.md", f"RETARGET_MARKER {PAYLOAD}\n")
@@ -130,7 +127,6 @@ def test_changed_intermediate_link_is_evidence(tmp_path: Path) -> None:
     _assert_evidence_only(rendered, "RETARGET_MARKER")
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_link_into_a_subdirectory_is_evidence(tmp_path: Path) -> None:
     root = _checkout(tmp_path)
     _write(root, "docs/guide.md", f"SUBDIR_MARKER {PAYLOAD}\n")
@@ -141,7 +137,6 @@ def test_link_into_a_subdirectory_is_evidence(tmp_path: Path) -> None:
     _assert_evidence_only(rendered, "SUBDIR_MARKER")
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize("changed", ["guides", "docs/main.md"])
 def test_link_through_a_linked_directory_is_evidence(tmp_path: Path, changed: str) -> None:
     root = _checkout(tmp_path)
@@ -154,7 +149,6 @@ def test_link_through_a_linked_directory_is_evidence(tmp_path: Path, changed: st
     _assert_evidence_only(rendered, "DIR_LINK_MARKER")
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_linked_skill_reference_fences_the_skill(tmp_path: Path) -> None:
     root = _checkout(tmp_path)
     _write(
@@ -171,7 +165,6 @@ def test_linked_skill_reference_fences_the_skill(tmp_path: Path) -> None:
     _assert_evidence_only(rendered, "SKILL_BODY_MARKER")
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_linked_skill_file_with_a_changed_target_is_evidence(tmp_path: Path) -> None:
     root = _checkout(tmp_path)
     _write(
@@ -186,7 +179,6 @@ def test_linked_skill_file_with_a_changed_target_is_evidence(tmp_path: Path) -> 
     _assert_evidence_only(rendered, "LINKED_SKILL_MARKER")
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_dangling_link_is_not_read_and_is_noted(tmp_path: Path) -> None:
     root = _checkout(tmp_path)
     _write(root, "src/x.py", "x = 1\n")
@@ -197,7 +189,6 @@ def test_dangling_link_is_not_read_and_is_noted(tmp_path: Path) -> None:
     _assert_not_read(rendered, record, "DANGLING", "CLAUDE.md", tmp_path)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_chain_longer_than_eight_hops_is_not_read(tmp_path: Path) -> None:
     root = _checkout(tmp_path)
     _write(root, "docs/final.md", f"LONG_CHAIN_MARKER {PAYLOAD}\n")
@@ -211,7 +202,6 @@ def test_chain_longer_than_eight_hops_is_not_read(tmp_path: Path) -> None:
     _assert_not_read(rendered, record, "LONG_CHAIN_MARKER", "CLAUDE.md", tmp_path)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_link_that_leaves_and_reenters_the_checkout_is_not_read(tmp_path: Path) -> None:
     root = _checkout(tmp_path)
     _write(root, "notes/re.md", f"REENTER_MARKER {PAYLOAD}\n")
@@ -222,7 +212,6 @@ def test_link_that_leaves_and_reenters_the_checkout_is_not_read(tmp_path: Path) 
     _assert_not_read(rendered, record, "REENTER_MARKER", "docs/CLAUDE.md", tmp_path)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 async def test_run_start_fences_a_link_to_a_changed_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
