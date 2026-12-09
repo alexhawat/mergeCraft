@@ -30,11 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   GitHub refuses a change request from that account; the review is now posted as a comment
   with the same body and inline comments, under a first line saying that changes were
   requested. The tool result reports the changed event as `eventDowngraded`, and the
-  `mergecraft-approval` check blocks exactly as it does for a published change request. Every
-  other refused review still publishes nothing.
+  `mergecraft-approval` check blocks exactly as it does for a published change request. No
+  other 422 changes a change request's event.
 - The first pull request after `mergecraft init` is no longer blocked by a self-silencing
-  finding on the empty `.mergecraft/learnings.md` that `init` wrote. Adding the file with any
-  entry, editing it or deleting it is reported as before.
+  finding on the empty `.mergecraft/learnings.md` that `init` wrote. Adding the file with
+  anything but the lines `init` writes, editing it or deleting it is reported as before.
 - `SECURITY.md`, `docs/workflows.md` and `docs/jev-gate-patterns.md` said the Action's PR
   review does not call Jev. It does when `jev.enabled` is on: after the review it sends the
   diff, the findings and the review's claims. The pages now say so.
