@@ -1,0 +1,47 @@
+{
+  "body": {
+    "levels": [
+      [
+        {
+          "agent": "reviewer",
+          "credential": "stored",
+          "firstModel": "openai/gpt-5",
+          "lens": null,
+          "origin": "my-ci",
+          "required": true,
+          "runs": "yes"
+        },
+        {
+          "agent": "reviewer-2",
+          "credential": "missing",
+          "firstModel": "anthropic/claude-haiku",
+          "lens": null,
+          "origin": "my-ci",
+          "required": true,
+          "runs": "yes"
+        }
+      ],
+      [
+        {
+          "agent": "security",
+          "credential": "missing",
+          "firstModel": "anthropic/claude-sonnet",
+          "lens": "security",
+          "origin": "my-ci",
+          "required": false,
+          "runs": "decided-at-run-time"
+        }
+      ]
+    ],
+    "verifier": {
+      "agent": "verifier",
+      "credential": "not-applicable",
+      "firstModel": "anthropic/claude-sonnet",
+      "lens": null,
+      "origin": "base",
+      "required": false,
+      "runs": "yes"
+    }
+  },
+  "status": 200
+}

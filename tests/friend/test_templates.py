@@ -149,3 +149,77 @@ def test_a_custom_provider_uses_its_registered_models(tmp_path: Path) -> None:
     resolved = resolve("primary-backup", workspace)
     chain = resolved["pipeline"]["agents"]["reviewer"]["modelChain"]
     assert chain == ["acme/only", "acme/backup"]
+
+
+def test_resolve_answers_are_unchanged_for_every_template(tmp_path: Path) -> None:
+    """The four answers on a workspace with no config, compared with literals.
+
+    ``resolve`` keeps answering exactly this once it delegates to the
+    document-taking function hosted mode needs.
+    """
+    from mergecraft.friend.templates import resolve
+
+    workspace = _workspace(tmp_path)
+    expected = {
+        "single-reviewer": {
+            "title": "Single reviewer",
+            "shape": ["reviewer", "verifier"],
+            "agents": {
+                "reviewer": {"role": "reviewer", "modelChain": ["anthropic/claude-sonnet"]},
+                "verifier": {"role": "verifier", "modelChain": ["anthropic/claude-sonnet"]},
+            },
+            "models": ["anthropic/claude-sonnet"],
+            "notes": [],
+        },
+        "primary-backup": {
+            "title": "Primary and backup model",
+            "shape": ["reviewer", "verifier"],
+            "agents": {
+                "reviewer": {
+                    "role": "reviewer",
+                    "modelChain": ["anthropic/claude-sonnet", "anthropic/claude-haiku"],
+                },
+                "verifier": {"role": "verifier", "modelChain": ["anthropic/claude-sonnet"]},
+            },
+            "models": ["anthropic/claude-sonnet", "anthropic/claude-haiku"],
+            "notes": [],
+        },
+        "two-reviewers": {
+            "title": "Two reviewers in parallel",
+            "shape": ["reviewer", "reviewer", "verifier"],
+            "agents": {
+                "reviewer": {"role": "reviewer", "modelChain": ["anthropic/claude-sonnet"]},
+                "reviewer2": {"role": "reviewer", "modelChain": ["anthropic/claude-sonnet"]},
+                "verifier": {"role": "verifier", "modelChain": ["anthropic/claude-sonnet"]},
+            },
+            "models": ["anthropic/claude-sonnet"],
+            "notes": [],
+        },
+        "reviewer-security-lens": {
+            "title": "Reviewer and security lens",
+            "shape": ["reviewer", "lens", "verifier"],
+            "agents": {
+                "reviewer": {"role": "reviewer", "modelChain": ["anthropic/claude-sonnet"]},
+                "security": {
+                    "role": "reviewer",
+                    "lens": "security",
+                    "after": "reviewer",
+                    "modelChain": ["anthropic/claude-sonnet"],
+                },
+                "verifier": {"role": "verifier", "modelChain": ["anthropic/claude-sonnet"]},
+            },
+            "models": ["anthropic/claude-sonnet"],
+            "notes": [],
+        },
+    }
+    answers = {template_id: resolve(template_id, workspace) for template_id in IDS}
+    assert {
+        template_id: {
+            "title": answer["title"],
+            "shape": answer["shape"],
+            "agents": answer["pipeline"]["agents"],
+            "models": answer["pipeline"]["models"],
+            "notes": answer["notes"],
+        }
+        for template_id, answer in answers.items()
+    } == expected

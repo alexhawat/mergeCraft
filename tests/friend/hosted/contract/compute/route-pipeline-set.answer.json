@@ -1,0 +1,26 @@
+{
+  "body": {
+    "base": [],
+    "myCi": [
+      {
+        "index": 0,
+        "key": "required",
+        "kind": "pipeline.set",
+        "value": false
+      }
+    ],
+    "refused": [
+      {
+        "operation": {
+          "index": 0,
+          "key": "label",
+          "kind": "pipeline.set",
+          "reviewer": "ghost",
+          "value": "Ghost"
+        },
+        "reason": "pipeline.set edits an item fixed by my-ci"
+      }
+    ]
+  },
+  "status": 200
+}

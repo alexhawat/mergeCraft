@@ -1,4 +1,4 @@
-"""D11: the copied agent recordings are the source's and carry contract 1."""
+"""D11: the copied agent recordings are the source's and carry the contract it spoke."""
 
 from __future__ import annotations
 
@@ -17,15 +17,17 @@ def test_the_copy_names_its_source_and_carries_no_marker() -> None:
     assert [text for text in texts if "DO-NOT-LEAK" in text] == []
 
 
-def test_every_route_has_a_success_answer_and_the_contract_is_one() -> None:
-    from mergecraft.friend.hosted import CONTRACT_VERSION
-
+def test_every_route_has_a_success_answer_and_the_recorded_contract() -> None:
     recorded = {
         route: json.loads((FIXTURES / f"{route}.json").read_text(encoding="utf-8"))
         for route in ROUTES
     }
     assert [route for route in ROUTES if "success" not in recorded[route]] == []
-    assert recorded["editor"]["success"]["body"]["contract"] == CONTRACT_VERSION
+    # The copy is my-ci's answer at the commit SOURCE names, where my-ci spoke
+    # contract 1. It is not this editor's number: the editor raised it to 2 and
+    # my-ci's own contract 2 answers replace this copy once it has shipped them.
+    assert recorded["editor"]["success"]["body"]["contract"] == 1
+    assert "contract: 1" in (FIXTURES / "SOURCE").read_text(encoding="utf-8")
 
 
 def test_the_error_scenarios_d11_names_are_present() -> None:
@@ -40,11 +42,16 @@ def test_the_error_scenarios_d11_names_are_present() -> None:
     assert review["read-only"]["body"]["code"] == "read-only"
 
 
-def test_the_recorded_contract_equals_the_editor_contract() -> None:
+def test_the_recorded_contract_is_the_copy_s_until_my_ci_ships_contract_two() -> None:
     from mergecraft.friend.hosted import CONTRACT_VERSION
 
     editor = json.loads((FIXTURES / "editor.json").read_text(encoding="utf-8"))
-    assert editor["success"]["body"]["contract"] == CONTRACT_VERSION
+    recorded = editor["success"]["body"]["contract"]
+    assert recorded == 1
+    assert CONTRACT_VERSION == 2
+    # The pair is deliberately out of step until my-ci's contract 2 answers are
+    # copied in: a copy that silently moved to 2 without them must fail here.
+    assert recorded != CONTRACT_VERSION
 
 
 def test_importing_the_hosted_app_does_not_import_the_client() -> None:
