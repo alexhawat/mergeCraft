@@ -4,8 +4,10 @@ import assert from "node:assert/strict";
 import { checkReply } from "../../../src/mergecraft/friend/static/hosted-model.js";
 import {
   badge,
+  contractAccepted,
   createLaptopHost,
   keyLink,
+  MY_CI_CONTRACTS,
 } from "../../../src/mergecraft/friend/static/my-ci-laptop.js";
 
 const REPO = "o/r";
@@ -95,6 +97,15 @@ function host(options = {}) {
   });
   return { instance, calls, stored, went, opened, dirty };
 }
+
+test("the laptop page accepts my-ci's agent contracts 1 and 2", () => {
+  assert.deepEqual(MY_CI_CONTRACTS, [1, 2]);
+  assert.equal(contractAccepted(1), true);
+  assert.equal(contractAccepted(2), true);
+  for (const value of [0, 3, null, "1", undefined]) {
+    assert.equal(contractAccepted(value), false, String(value));
+  }
+});
 
 test("ready answers the shape checkReply accepts", async () => {
   const { instance } = host();

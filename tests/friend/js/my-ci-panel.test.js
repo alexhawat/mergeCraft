@@ -679,6 +679,72 @@ test("a my-ci reviewer named security is edited by name in a reordered pipeline"
   }
 });
 
+test("a contract 1 chain reviewer draws its models and adds a backup after them", async () => {
+  installDom();
+  const { renderReviewerForm } = await import(
+    "../../../src/mergecraft/friend/static/my-ci.js"
+  );
+  const calls = [];
+  const handlers = {
+    schema: () => Promise.resolve({ schema: { properties: {} } }),
+    setSetting: () => {},
+    setSkipPaths: () => {},
+    setKey: () => {},
+    setSlot: (name, index, slot) => calls.push(["setSlot", name, index, slot]),
+    moveSlot: () => {},
+    removeSlot: () => {},
+    addBackup: (name) => calls.push(["addBackup", name]),
+    addBackupSlot: (name, index, slot) => calls.push(["addBackupSlot", name, index, slot]),
+    moveReviewer: () => {},
+    removeReviewer: () => {},
+    setReviewer: (index, key, value) => calls.push(["setReviewer", index, key, value]),
+  };
+  const agent = {
+    name: "reviewer",
+    modelChain: [
+      { slot: "p0", slug: "openai/gpt-5", provider: "openai", credential: "stored" },
+    ],
+  };
+  const state = {
+    draft: { pipeline: [[SLOT]], settings: {}, baseText: "" },
+    effective: EFFECTIVE,
+    catalog: null,
+    secretNames: [],
+    readOnly: false,
+    addingBackup: null,
+  };
+  const section = renderReviewerForm(agent, state, handlers);
+  const rows = allElements(section).filter((element) =>
+    String(element.className).includes("slot-row"),
+  );
+  assert.equal(rows.length, 1, "the chain's one model is drawn");
+  const model = allElements(section).find(
+    (element) =>
+      (element.tagName === "INPUT" || element.tagName === "SELECT") &&
+      element.value === "openai/gpt-5",
+  );
+  assert.ok(model, "the chain's model is editable");
+  assert.equal(control(section, "Runs after"), null, "no contract 2 controls");
+
+  buttonByText(section, "Add backup").fire("click");
+  assert.deepEqual(calls.find((call) => call[0] === "addBackup"), ["addBackup", "reviewer"]);
+
+  state.addingBackup = "reviewer";
+  const withForm = renderReviewerForm(agent, state, handlers);
+  const backup = allElements(withForm).find((element) =>
+    String(element.className).includes("add-slot"),
+  );
+  assert.ok(backup, "the backup form is drawn");
+  inputByAria(backup, "Label").value = "Backup";
+  inputByAria(backup, "Model").value = "anthropic/claude-sonnet";
+  inputByAria(backup, "Credential").value = "TEAM_B_API_KEY";
+  buttonByText(backup, "Add backup model").fire("click");
+  const added = calls.find((call) => call[0] === "addBackupSlot");
+  assert.ok(added, "the backup slot was requested");
+  assert.equal(added[2], 1, "it is appended after the chain, not over the primary");
+  assert.equal(added[3].model, "anthropic/claude-sonnet");
+});
+
 test("a reviewer the view names but the draft does not is drawn as a notice, not as another reviewer's form", async () => {
   const staleView = {
     ...VIEW,

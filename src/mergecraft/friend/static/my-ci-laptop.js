@@ -6,6 +6,14 @@
  * no network API and never decides validity; the server and my-ci do.
  */
 
+//: The my-ci agent-API contracts this laptop editor accepts.
+export const MY_CI_CONTRACTS = [1, 2];
+
+/** Return whether *contract* is a my-ci agent-API contract this laptop accepts. */
+export function contractAccepted(contract) {
+  return MY_CI_CONTRACTS.includes(contract);
+}
+
 const BADGE = "runs on my-ci";
 const WRITE_CONFIG = "this token cannot change my-ci settings (it lacks `write-config`)";
 const NO_WORKSPACE = "Open this repository in the laptop page before changing its base config";

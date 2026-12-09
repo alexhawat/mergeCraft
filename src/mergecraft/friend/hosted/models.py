@@ -182,6 +182,33 @@ def to_v2(pipeline: MyCiPipeline | list[Any]) -> list[MyCiReviewer]:
     return reviewers
 
 
+class ContractOneError(ValueError):
+    """Raised when a pipeline cannot be expressed in contract 1's shape."""
+
+
+def to_v1(pipeline: MyCiPipeline | list[Any]) -> list[list[dict[str, Any]]]:
+    """Return *pipeline* as contract 1 chains, or raise :class:`ContractOneError`.
+
+    Contract 1 carries a list of chains and nothing else: every reviewer runs
+    after the one before it, with no lens, no timeout and ``required`` true.
+    A pipeline that carries any other reviewer option is refused rather than
+    written to a contract 1 my-ci, which would silently drop what it cannot
+    store.
+    """
+    reviewers = to_v2(pipeline)
+    for index, reviewer in enumerate(reviewers):
+        expected_after = positional_name(index - 1) if index else None
+        if reviewer.lens is not None:
+            raise ContractOneError(f"{reviewer.name} carries a lens")
+        if reviewer.timeoutSeconds is not None:
+            raise ContractOneError(f"{reviewer.name} carries a timeout")
+        if reviewer.required is not True:
+            raise ContractOneError(f"{reviewer.name} is not required")
+        if reviewer.after != expected_after:
+            raise ContractOneError(f"{reviewer.name} does not run after the reviewer before it")
+    return [[slot.model_dump(mode="json") for slot in reviewer.chain] for reviewer in reviewers]
+
+
 #: Where an item of the effective config comes from.
 AgentOrigin = Literal["base", "my-ci", "fixed"]
 
@@ -390,6 +417,7 @@ __all__ = [
     "Blocker",
     "CatalogRequest",
     "CheckRequest",
+    "ContractOneError",
     "EditRequest",
     "Effective",
     "FixedSetting",
@@ -406,5 +434,6 @@ __all__ = [
     "StageSchemaRequest",
     "ViewRequest",
     "positional_name",
+    "to_v1",
     "to_v2",
 ]

@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 
 import typer
 import uvicorn
+from loguru import logger
 from pydantic import SecretStr
 
 from mergecraft.cli.consoles import err_console as console
@@ -27,7 +28,7 @@ from mergecraft.cli.consoles import out_console
 from mergecraft.cli.exits import CLI_CONFIGURATION_EXIT_CODE
 from mergecraft.config.env import MyCiEnv
 from mergecraft.friend.clones import scan_clones
-from mergecraft.friend.hosted import CONTRACT_VERSION
+from mergecraft.friend.hosted import MY_CI_CONTRACTS
 from mergecraft.friend.hosted.client import MyCiClient, MyCiError
 from mergecraft.friend.hosted.server import (
     HostedSettings,
@@ -280,7 +281,14 @@ def _run_hosted(
     finally:
         for signum, handler in previous_handlers.items():
             signal.signal(signum, handler)
+        # uvicorn only closes a socket handed to it; the path is removed here so
+        # a normal stop never depends on the app's lifespan being cancelled.
+        # The app's lifespan removes both paths too; that call is idempotent.
         bound.close()
+        try:
+            socket_path.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("could not remove the hosted socket: {}", type(exc).__name__)
 
 
 def _stop_on_signal(_signum: int, _frame: Any) -> None:
@@ -405,14 +413,16 @@ def _connect_my_ci(origin: str, token: SecretStr) -> MyCiConnection:
             detail=exc.message,
             reason=exc.message,
         )
-    if meta["contract"] != CONTRACT_VERSION:
+    if meta["contract"] not in MY_CI_CONTRACTS:
+        accepted = ", ".join(str(value) for value in sorted(MY_CI_CONTRACTS))
         return MyCiConnection(
             origin=origin,
             client=client,
             contract=meta["contract"],
             state="contract-mismatch",
             detail=(
-                f"my-ci speaks contract {meta['contract']}; this editor speaks {CONTRACT_VERSION}"
+                f"my-ci speaks contract {meta['contract']}; "
+                f"this editor accepts my-ci contracts {accepted}"
             ),
         )
     return MyCiConnection(

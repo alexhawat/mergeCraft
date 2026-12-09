@@ -25,6 +25,7 @@ def _invoke(
     args: list[str],
     *,
     env: dict[str, str] | None = None,
+    meta: dict[str, Any] | None = None,
 ) -> tuple[Any, dict[str, Any]]:
     """Invoke the command with uvicorn, the browser and my-ci's meta patched out."""
     import uvicorn
@@ -33,8 +34,9 @@ def _invoke(
     from mergecraft.friend.hosted import client as my_ci_client
 
     captured: dict[str, Any] = {}
+    answer = META if meta is None else meta
 
-    def fake_run(self: Any) -> None:
+    def fake_run(self: Any, sockets: Any = None) -> None:
         captured["config"] = self.config
         captured["state"] = self.config.app.state.friend
         captured["token_in_env"] = "MERGECRAFT_MY_CI_TOKEN" in os.environ
@@ -42,9 +44,54 @@ def _invoke(
     monkeypatch.setattr(uvicorn.Server, "run", fake_run)
     monkeypatch.setattr(friend_cmd, "select_port", lambda: 43117)
     monkeypatch.setattr(friend_cmd.webbrowser, "open", lambda _url: True)
-    monkeypatch.setattr(my_ci_client.MyCiClient, "meta", lambda _self: META)
+    monkeypatch.setattr(my_ci_client.MyCiClient, "meta", lambda _self: answer)
     result = CliRunner().invoke(app, ["friend", *args], env=env or ENV)
     return result, captured
+
+
+@pytest.mark.parametrize("contract", [1, 2])
+def test_the_laptop_accepts_the_my_ci_contracts_it_speaks(
+    monkeypatch: pytest.MonkeyPatch, contract: int
+) -> None:
+    result, captured = _invoke(
+        monkeypatch,
+        ["--my-ci", "https://my-ci.example", "--no-open"],
+        env={**ENV, "MERGECRAFT_MY_CI_TOKEN": TOKEN},
+        meta={**META, "contract": contract},
+    )
+    assert result.exit_code == 0, result.stderr
+    connection = captured["state"].my_ci
+    assert connection.state == "ok"
+    assert connection.contract == contract
+
+
+@pytest.mark.parametrize("contract", [0, 3])
+def test_another_my_ci_contract_is_a_mismatch_that_names_it(
+    monkeypatch: pytest.MonkeyPatch, contract: int
+) -> None:
+    result, captured = _invoke(
+        monkeypatch,
+        ["--my-ci", "https://my-ci.example", "--no-open"],
+        env={**ENV, "MERGECRAFT_MY_CI_TOKEN": TOKEN},
+        meta={**META, "contract": contract},
+    )
+    assert result.exit_code == 0, result.stderr
+    connection = captured["state"].my_ci
+    assert connection.state == "contract-mismatch"
+    assert str(contract) in (connection.detail or "")
+
+
+def test_the_laptop_contract_set_is_exactly_one_and_two() -> None:
+    """The laptop accepts my-ci's agent contracts 1 and 2 and nothing else.
+
+    Hosted mode is not widened: it still answers and accepts exactly
+    ``CONTRACT_VERSION`` (see the hosted start-up test and the hosted page's
+    mismatch test).
+    """
+    from mergecraft.friend.hosted import CONTRACT_VERSION, MY_CI_CONTRACTS
+
+    assert frozenset({1, 2}) == MY_CI_CONTRACTS
+    assert CONTRACT_VERSION in MY_CI_CONTRACTS
 
 
 def test_https_address_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
