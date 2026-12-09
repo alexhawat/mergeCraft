@@ -17,10 +17,11 @@ pass CI unedited); ``.github/workflows/catalog-pins.yml`` runs it on ``main``
 and keeps a tracking issue open while a copy is stale.
 
 Module: scripts.sync_catalog_pins
-Depends: argparse, re, sys, tomllib, dataclasses, pathlib
+Depends: argparse, re, sys, tomllib, traceback, dataclasses, pathlib
 
 Exports:
     main — rewrite (default) or ``--check`` the generated copies.
+    entrypoint — :func:`main` with any unexpected exception mapped to exit 3.
     CatalogPin — one catalog manifest whose ``version:`` tracks a locked package.
     SYNCED_PINS — the manifests this script owns.
     PinSyncError — the lock, a manifest or the doc is not in the expected shape.
@@ -35,6 +36,7 @@ import argparse
 import re
 import sys
 import tomllib
+import traceback
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -83,10 +85,15 @@ def lock_versions(lock_text: str, packages: tuple[str, ...]) -> dict[str, str]:
         The single locked version of each package.
 
     Raises:
-        PinSyncError: A package is absent, or locked at more than one version
-            (a forked resolution has no single version to copy).
+        PinSyncError: The text is not TOML, or a package is absent or locked
+            at more than one version (a forked resolution has no single version
+            to copy).
     """
-    data = tomllib.loads(lock_text)
+    try:
+        data = tomllib.loads(lock_text)
+    except tomllib.TOMLDecodeError as exc:
+        msg = f"{UV_LOCK}: invalid TOML ({exc})"
+        raise PinSyncError(msg) from exc
     found: dict[str, set[str]] = {name: set() for name in packages}
     for entry in data.get("package") or []:
         if not isinstance(entry, dict):
@@ -147,6 +154,18 @@ def _render_doc(text: str, *, path: Path, versions: dict[str, str]) -> tuple[str
     return rendered, tuple(changes)
 
 
+def _read(root: Path, relative: Path) -> str:
+    """Read one input, turning a missing, unreadable or non-UTF-8 file into PinSyncError."""
+    try:
+        return (root / relative).read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        msg = f"{relative}: not UTF-8 ({exc.reason} at byte {exc.start})"
+        raise PinSyncError(msg) from exc
+    except OSError as exc:
+        msg = f"{relative}: cannot read ({exc.strerror or exc})"
+        raise PinSyncError(msg) from exc
+
+
 def plan_updates(root: Path, pins: tuple[CatalogPin, ...] = SYNCED_PINS) -> list[StaleCopy]:
     """Return every generated file whose copy differs from ``uv.lock``.
 
@@ -159,31 +178,39 @@ def plan_updates(root: Path, pins: tuple[CatalogPin, ...] = SYNCED_PINS) -> list
         when every copy matches ``uv.lock``.
 
     Raises:
-        PinSyncError: See :func:`lock_versions`, or a file lacks the line or row
-            this script owns.
+        PinSyncError: See :func:`lock_versions`; an input is missing, unreadable
+            or not UTF-8; or a file lacks the line or row this script owns.
     """
-    locked = lock_versions(
-        (root / UV_LOCK).read_text(encoding="utf-8"), tuple(pin.package for pin in pins)
-    )
+    locked = lock_versions(_read(root, UV_LOCK), tuple(pin.package for pin in pins))
     stale: list[StaleCopy] = []
     for pin in pins:
         relative = CATALOG_DIR / f"{pin.manifest_id}.yaml"
-        current = (root / relative).read_text(encoding="utf-8")
+        current = _read(root, relative)
         version = locked[pin.package]
         rendered, was = _render_manifest(current, path=relative, version=version)
         if rendered != current:
             stale.append(StaleCopy(relative, rendered, (f"version {was!r} -> {version!r}",)))
     doc_versions = {pin.manifest_id: locked[pin.package] for pin in pins if pin.doc_row}
     if doc_versions:
-        current = (root / LOCAL_ANALYZERS_DOC).read_text(encoding="utf-8")
+        current = _read(root, LOCAL_ANALYZERS_DOC)
         rendered, changes = _render_doc(current, path=LOCAL_ANALYZERS_DOC, versions=doc_versions)
         if rendered != current:
             stale.append(StaleCopy(LOCAL_ANALYZERS_DOC, rendered, changes))
     return stale
 
 
+EXIT_STALE: Final = 1
+EXIT_INPUT_ERROR: Final = 2
+EXIT_INTERNAL_ERROR: Final = 3
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Rewrite (default) or ``--check`` the catalog and doc copies of the locked pins."""
+    """Rewrite (default) or ``--check`` the catalog and doc copies of the locked pins.
+
+    Exit codes: 0 in step (or rewritten); 1 only when ``--check`` finds a stale
+    copy; 2 when an input is missing, unreadable or malformed, or a rewrite
+    fails. Nothing is written unless every input was read and rendered.
+    """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--check",
@@ -198,21 +225,41 @@ def main(argv: list[str] | None = None) -> int:
         stale = plan_updates(root)
     except PinSyncError as exc:
         print(f"sync_catalog_pins: {exc}", file=sys.stderr)
-        return 2
+        return EXIT_INPUT_ERROR
 
     if args.check:
         for copy in stale:
             print(f"stale {copy.path}: {'; '.join(copy.changes)} (uv.lock)", file=sys.stderr)
         if stale:
             print("run `make catalog-pins` to regenerate the copies from uv.lock", file=sys.stderr)
-            return 1
+            return EXIT_STALE
         return 0
 
     for copy in stale:
-        (root / copy.path).write_text(copy.text, encoding="utf-8")
+        try:
+            (root / copy.path).write_text(copy.text, encoding="utf-8")
+        except OSError as exc:
+            print(
+                f"sync_catalog_pins: {copy.path}: cannot write ({exc.strerror or exc})",
+                file=sys.stderr,
+            )
+            return EXIT_INPUT_ERROR
         print(f"updated {copy.path}: {'; '.join(copy.changes)}")
     return 0
 
 
+def entrypoint(argv: list[str] | None = None) -> int:
+    """Run :func:`main`; an unexpected exception exits 3 with its traceback, never 1.
+
+    ``catalog-pins.yml`` reads exit 1 as "stale" and files a tracking issue, and
+    an uncaught exception would otherwise exit 1 too.
+    """
+    try:
+        return main(argv)
+    except Exception:  # reported with its traceback and mapped off the stale code
+        traceback.print_exc()
+        return EXIT_INTERNAL_ERROR
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(entrypoint())

@@ -66,10 +66,11 @@ jobs:
 
       - name: Compare the catalog copies with uv.lock
         id: measure
-        # The script (what `make catalog-pins-check` runs) exits 1 for a stale
-        # copy and 2 when the lock, a manifest or the doc is malformed. Only 1
-        # is staleness; any other failure fails this job instead of being filed
-        # as "lags uv.lock". It is called directly because make reports every
+        # The script (what `make catalog-pins-check` runs) exits 1 only for a
+        # stale copy, 2 when the lock, a manifest or the doc is missing,
+        # unreadable or malformed, and 3 on an unexpected error. Only 1 is
+        # staleness; any other failure fails this job instead of being filed as
+        # "lags uv.lock". It is called directly because make reports every
         # failing recipe as 2.
         run: |
           rc=0
