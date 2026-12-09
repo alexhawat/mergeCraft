@@ -72,9 +72,12 @@ export function createLaptopHost(options) {
         },
       });
     } catch (error) {
-      if (error.status === 403 || error.code === "forbidden" || error.code === "read-only") {
+      if (error.status === 403 || error.code === "forbidden") {
         readOnly = true;
         throw refusal("read-only", WRITE_CONFIG);
+      }
+      if (error.code === "read-only") {
+        readOnly = true;
       }
       throw error;
     }
