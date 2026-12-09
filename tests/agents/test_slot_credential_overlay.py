@@ -11,12 +11,16 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 import yaml
 from tests.cli.support_agent_roster import write_config
 
 from mergecraft.config.settings import RepoSettings, load_repo_settings
+
+if TYPE_CHECKING:
+    from mergecraft.agents.registry import Registry
 
 A = "anthropic/claude-sonnet"
 B = "openai/gpt-5.3-codex"
@@ -30,7 +34,7 @@ def _settings() -> RepoSettings:
     return RepoSettings.model_validate({"models": [A]})
 
 
-def _registry(tmp_path: Path, config: dict[str, object]) -> object:
+def _registry(tmp_path: Path, config: dict[str, object]) -> Registry:
     from mergecraft.agents.registry import load_registry
 
     write_config(tmp_path, yaml.safe_dump(config))

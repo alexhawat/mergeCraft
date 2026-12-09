@@ -14,27 +14,35 @@ from typing import Any
 
 import pytest
 
+from mergecraft.review.engine import ReviewEngine, ReviewEngineResult
+from mergecraft.review.offline_result import OfflineReviewResult
+
 A = "anthropic/claude-sonnet"
 SOURCE = "REVIEW_KEY_0"
 VALUE = "slot-key-0-DO-NOT-LEAK"
 
 
-class _RecordingRunner:
+class _RecordingRunner(ReviewEngine[OfflineReviewResult]):
     """Record the filtered environment the engine sees, then publish a minimal result."""
 
     def __init__(self) -> None:
+        super().__init__()
         self.filtered: dict[str, str] | None = None
 
-    async def run(self, _driver: Any) -> Any:
-        from mergecraft.review.engine import ReviewEngine, ReviewEngineResult
-        from mergecraft.review.offline_result import OfflineReviewResult
+    async def run(
+        self,
+        driver: Any,
+        /,
+        *,
+        timeouts: Any = None,
+        on_timeout: Any = None,
+    ) -> ReviewEngineResult[OfflineReviewResult]:
         from mergecraft.utils.secrets import filter_env
 
         self.filtered = filter_env()
-        engine = ReviewEngine()
         return ReviewEngineResult(
-            snapshot=engine.snapshot,
-            stages=engine.stages,
+            snapshot=self.snapshot,
+            stages=self.stages,
             stages_ran=(),
             output=OfflineReviewResult(success=True),
         )

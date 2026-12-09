@@ -21,7 +21,7 @@ from tests.support.publication import RecordingReviewGitHub, publication_ctx, ru
 
 import mergecraft.main as main_mod
 from mergecraft.action import review_dispatch
-from mergecraft.agents.shared import AgentResult, ResolvedInstructions
+from mergecraft.agents.shared import AgentResult, AgentRunContext, ResolvedInstructions
 from mergecraft.config.settings import (
     RepoInfo,
     RepoSettings,
@@ -29,6 +29,7 @@ from mergecraft.config.settings import (
     load_repo_settings,
 )
 from mergecraft.review.pipeline import dispatch as pipeline_dispatch
+from mergecraft.types import AgentId
 from mergecraft.utils.run_bounds import BudgetTracker, resolve_run_bounds
 
 if TYPE_CHECKING:
@@ -53,15 +54,15 @@ def _config(chain: tuple[str, ...], sources: tuple[str, ...] | None) -> str:
 class _Reviewer:
     """Record the model every attempt runs as; never touch a provider."""
 
-    name = "claude"
+    name: AgentId = "claude"
 
     def __init__(self) -> None:
         self.models: list[str | None] = []
 
-    async def install(self) -> None:
-        return None
+    async def install(self, token: str | None = None) -> str:
+        return ""
 
-    async def run(self, ctx: Any) -> AgentResult:
+    async def run(self, ctx: AgentRunContext) -> AgentResult:
         self.models.append(ctx.resolved_model)
         return AgentResult(success=True, terminal_submission_received=True)
 

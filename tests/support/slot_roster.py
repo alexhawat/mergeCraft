@@ -128,7 +128,7 @@ def make_slot_tool_context(
         github_installation_token="",
         git_token="",
         api_token="",
-        modes=(),
+        modes=[],
         tool_state=state,
         mcp_server_url="",
         tmpdir=str(tmp_path),
