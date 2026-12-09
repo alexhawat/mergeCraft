@@ -8,6 +8,11 @@ Full `mergecraft` command reference derived from the live Typer application.
 
 Pass `--help` to any invocation below for its full flag set.
 
+`mergecraft --help` lists the core commands: `init`, `auth`, `provider`, `doctor`,
+`review`, and `workflow`. Experimental commands keep their name, flags, exit
+codes, and shell completion; `mergecraft --help-all` lists them under one
+Experimental panel, and the experimental table below mirrors that list.
+
 Use long options in scripts. For local repository directory options, `--cwd`
 is the common spelling. Existing `--repo-root`, directory-valued `--repo`, and
 command-scoped short options remain available. For example, `-p` means
@@ -72,36 +77,6 @@ needs a new review.
 <!-- BEGIN:cli-commands -->
 | Command | Description |
 |---------|-------------|
-| `mergecraft agent add-model <name> <slug>` | Append a registered model to an agent's chain (no-op when duplicate). |
-| `mergecraft agent assign-model <name> <slot> <slug>` | Register the model when needed, assign the slot, wire harness providers into `mergecraft.yml`, and set `with.model` on p0 for the `reviewer` agent (idempotent). |
-| `mergecraft agent create <name>` | Create a new roster entry with role defaults. |
-| `mergecraft agent delete <name>` | Remove an agent binding (refuses the last required reviewer or verifier). |
-| `mergecraft agent list` | List every agent, role, model chain, and dispatch level. |
-| `mergecraft agent remove-model <name> <token>` | Remove a model slot and compact the chain. |
-| `mergecraft agent set-after <name> <after>` | Change dispatch ordering after agent creation. |
-| `mergecraft agent show <name>` | Show one agent's chain, resolved model, and effective limits. |
-| `mergecraft agent-local add-model <name> <slug>` | Append a registered model to an agent's chain (no-op when duplicate). |
-| `mergecraft agent-local assign-model <name> <slot> <slug>` | Register the model when needed and assign the slot in `.mergecraft/config.local.yaml` (local-only; does not change CI workflow). |
-| `mergecraft agent-local create <name>` | Create a new roster entry with role defaults. |
-| `mergecraft agent-local delete <name>` | Remove an agent binding (refuses the last required reviewer or verifier). |
-| `mergecraft agent-local list` | List every agent, role, model chain, and dispatch level. |
-| `mergecraft agent-local remove-model <name> <token>` | Remove a model slot and compact the chain. |
-| `mergecraft agent-local set-after <name> <after>` | Change dispatch ordering after agent creation. |
-| `mergecraft agent-local show <name>` | Show one agent's chain, resolved model, and effective limits. |
-| `mergecraft agents addbackupmodel` | Append a registered model to an agent's backup chain. |
-| `mergecraft agents list` | List agent bindings with model chain, prompt id, and tool count. |
-| `mergecraft agents set <role>` | Write a single agent binding override into `.mergecraft/config.yaml`. |
-| `mergecraft agents setmodel` | Replace the primary model for an agent role; backups are preserved. |
-| `mergecraft agents show <role>` | Show resolved prompt text and MCP tool names for one role. |
-| `mergecraft analyzers detect` | Show analyzers that would run for changed paths in this repo. |
-| `mergecraft analyzers explain <analyzer-id>` | Print manifest fields and notes for one analyzer. |
-| `mergecraft analyzers export <analyzer-id>` | Run one analyzer and export findings as SARIF. |
-| `mergecraft analyzers list` | List catalog analyzers and whether they would enable here. |
-| `mergecraft analyzers lock` | Write or refresh `.mergecraft/analyzers.lock` for managed tools. |
-| `mergecraft analyzers run <analyzer-id>` | Execute one analyzer against the working tree. |
-| `mergecraft ask` | Show a file-line excerpt or canned text; does not call a model. |
-| `mergecraft audit export` | Export the audit log as a versioned JSON object with an events array. |
-| `mergecraft audit verify` | Verify the audit hash chain and print any broken line numbers. |
 | `mergecraft auth claude` | Save a Claude Code OAuth token as CLAUDE_CODE_OAUTH_TOKEN. |
 | `mergecraft auth codex` | Mint a Codex subscription credential and save it as CODEX_AUTH_JSON. |
 | `mergecraft auth cursor` | Save a Cursor API key as CURSOR_API_KEY. |
@@ -110,67 +85,8 @@ needs a new review.
 | `mergecraft auth minimax` | Save a MiniMax API key as MERGECRAFT_CUSTOM_PROVIDER_API_KEY. |
 | `mergecraft auth opencode` | Save OpenCode Zen credentials as OPENCODE_AUTH_JSON. |
 | `mergecraft auth tokenhub` | Save a Tencent TokenHub API key as TOKENHUB_API_KEY. |
-| `mergecraft cache clear` | Remove every entry from the run cache. |
-| `mergecraft cache info` | Show cache location, byte ceiling, and current usage. |
-| `mergecraft cache prune` | Evict oldest entries until usage is within the byte ceiling. |
-| `mergecraft capabilities` | Print the review-only capability manifest. |
-| `mergecraft config explain <key>` | Explain which precedence layer wins for a config key. |
-| `mergecraft config set <key> <value>` | Write a supported config key into `.mergecraft/config.yaml`. |
-| `mergecraft config show <key>` | Show a resolved config value and the precedence layer that supplied it. |
-| `mergecraft config tracing` | Render the resolved tracing config — sinks, retention, redaction, token redacted. |
-| `mergecraft config validate` | Strictly parse contributing files and validate their merged configuration. |
-| `mergecraft context explain` | Explain why retrieved context was selected for a review. |
-| `mergecraft context inspect` | Report sources, scope, provenance citations, and token totals. |
-| `mergecraft context search <query>` | Search retrieved review context for a query. |
-| `mergecraft describe` | Print a PR title, summary, walkthrough, risk areas, and testing notes. |
 | `mergecraft doctor` | Diagnose git, providers, analyzers, auth, config, workflow auth, and MCP wiring. |
-| `mergecraft evidence show <finding-id>` | Show the evidence packet for a finding. |
-| `mergecraft evidence verify <finding-id>` | Replay verification for a finding's evidence packet (not an approval). |
-| `mergecraft explain` | Explain a stored finding or the current working-tree change. |
-| `mergecraft findings brief <source>` | Validate and export a fix brief. Never invokes an agent or writes files. |
-| `mergecraft findings brief-schema` | Print the machine-readable schema for a fix brief. |
-| `mergecraft findings carryover --pr N` | File one issue per unresolved mergeCraft finding. Dry run unless `--apply`. |
-| `mergecraft findings export --pr N` | Print the findings a merge would bury. Never writes anything. |
-| `mergecraft findings ledger --pr N` | Print the open-PR finding ledger from formal reviews. Never writes. |
-| `mergecraft findings outcomes --pr N` | Advisory human outcomes for published mergeCraft findings. |
-| `mergecraft friend` | Open the local visual editor for review pipelines. |
-| `mergecraft gha token` | Acquire a GitHub App installation token, or revoke it with `--post`. |
-| `mergecraft health run` | Emit JSON health status for the running mergeCraft installation. |
 | `mergecraft init` | Scaffold `.mergecraft/config.yaml` and an example workflow (local, no API). |
-| `mergecraft jev disable` | Write `jev.enabled: false` to the committed config. |
-| `mergecraft jev enable` | Write `jev.enabled: true`. Prompt for and save `TYPESAFE_API_KEY` when unset. |
-| `mergecraft jev set <key> <value>` | Write one Jev parameter, validated through `JevSettings` before writing. |
-| `mergecraft jev status` | Show config, credential presence, and effective Jev values. |
-| `mergecraft learnings active` | List only the active (promoted) learning entries. |
-| `mergecraft learnings influence` | List active + staging learning entries with their provenance. |
-| `mergecraft learnings staging` | List only the staging (quarantined) learning entries. |
-| `mergecraft lens list` | List bundled lens ids and display titles. |
-| `mergecraft lens show <lens-id>` | Show rubric, triggers, evidence, and tool classes for one lens. |
-| `mergecraft lens test <lens-id>` | Preview one lens dispatch (rubric + routing context) for a diff fixture. |
-| `mergecraft mcp list` | Print the resolved MCP tool names for a role. |
-| `mergecraft mcp serve` | Start the MCP server over HTTP or stdio (public role only) for a workspace and role. |
-| `mergecraft memory export --output OUTPUT` | Export repo memory to a JSON bundle. |
-| `mergecraft memory feedback` | Record accepted / dismissed / disputed feedback for a finding fingerprint. |
-| `mergecraft memory forget` | Remove one active memory entry. |
-| `mergecraft memory import <bundle-path>` | Import a memory export bundle into a repository. |
-| `mergecraft memory list` | List active memory entries for a repository. |
-| `mergecraft memory show` | Show one memory entry by id. |
-| `mergecraft memory validate` | Validate the repo memory document for structure, staleness, and conflicts. |
-| `mergecraft model add <model-id>` | Register a model on a provider in config (env override optional). |
-| `mergecraft model delete <provider> <model-id>` | Remove a model from a provider (model index gap is preserved). |
-| `mergecraft model list` | List models registered on each provider. |
-| `mergecraft models list` | List curated model slugs and whether credentials are detected locally. |
-| `mergecraft models set <slugs>` | Write an ordered `models:` list to `.mergecraft/config.yaml`. |
-| `mergecraft models show` | Show effective model order, env override, and the slug that would win now. |
-| `mergecraft opencode doctor` | Report whether the OpenCode integration is fully wired. |
-| `mergecraft opencode install` | Install OpenCode commands, subagents, plugin, and MCP config. |
-| `mergecraft plan` | Preview model chain, toolset, analyzers, and token estimate without provider calls. |
-| `mergecraft policy effective` | Show the effective policy set and the source of every rule. |
-| `mergecraft policy explain --path PATH` | List effective rules for a path and name each rule's source layer. |
-| `mergecraft policy lint` | Validate policy rule YAML under `.mergecraft/policy/`. |
-| `mergecraft policy simulate` | Simulate a proposed rule against past PRs. |
-| `mergecraft policy test --fixtures FIXTURES` | Run should-trigger and should-not policy fixtures. |
-| `mergecraft profile recommend --risk RISK` | Print the review profile auto-selected from `--risk`. |
 | `mergecraft provider add --label LABEL` | Register a provider in config and allocate an indexed `.env` slot. |
 | `mergecraft provider auth` | Authenticate one registered provider into indexed `LLM_PROVIDER_*` secrets. |
 | `mergecraft provider delete <label>` | Remove a provider label from config (env index gap is preserved). |
@@ -181,26 +97,7 @@ needs a new review.
 | `mergecraft provider list` | List registered provider labels. |
 | `mergecraft provider migrate` | Migrate legacy `*_API_KEY` env vars into indexed provider registry layout. |
 | `mergecraft provider status` | Show the reviewer roster, credentials, wiring, and dispatch order. |
-| `mergecraft replay` | Replay a stored review run from local traces (read-only). |
-| `mergecraft report <packets>` | Write review metrics from stored evidence packets. |
-| `mergecraft requirements explain <requirement-id>` | Explain one requirement by id; unknown ids are an error. |
-| `mergecraft requirements inspect` | List ingested requirements and their states. |
 | `mergecraft review` | Review a local git diff offline (no GitHub Action / PR posting). |
-| `mergecraft run diff` | Compare two stored review runs by event kind. |
-| `mergecraft run inspect` | Inspect a stored review run (or list known run ids). |
-| `mergecraft support-bundle write` | Write a support bundle archive to OUTPUT. |
-| `mergecraft traces show <run-id>` | Read back the local JSONL traces for the given run id (re-redacts on render). |
-| `mergecraft tracing logfire disable` | Disable Logfire tracing by removing the token + project locally and on GitHub. |
-| `mergecraft tracing logfire enable` | Enable Logfire tracing by writing the token + project locally and on GitHub. |
-| `mergecraft tracing logfire unwire-workflow` | Remove Logfire tracing wiring from the consumer workflow. |
-| `mergecraft tracing logfire wire-workflow` | Wire Logfire tracing into the consumer workflow. |
-| `mergecraft trust set-agent-sandbox <tier>` | Write `trust.agentSandbox` to the committed config at `--cwd`. |
-| `mergecraft trust set-self-review <level>` | Write `trust.selfReview` to the committed config at `--cwd`. |
-| `mergecraft trust show` | Show the effective trust policy, level, and resolution source. |
-| `mergecraft update` | Reinstall mergecraft at the latest release, keeping installed extras. |
-| `mergecraft verify-behavior` | Reproduce a bug or verify acceptance criteria in a running app. |
-| `mergecraft version` | Show the mergeCraft package version. |
-| `mergecraft watch --pr N` | Stream a PR/issue timeline as one JSON line per new event. |
 | `mergecraft workflow agents setmodel --agent AGENT` | Wire an agent's primary model into a mergeCraft workflow step. |
 | `mergecraft workflow list` | List provider/model wiring present in mergeCraft workflow steps. |
 | `mergecraft workflow model add <model>` | Wire a registered model into `with.model` on a mergeCraft workflow step. |
@@ -208,7 +105,118 @@ needs a new review.
 | `mergecraft workflow provider add --label LABEL` | Register a provider and wire indexed custom-provider env keys into the workflow. |
 | `mergecraft workflow provider harnesses` | List supported agent harnesses (generated from code). |
 | `mergecraft workflow sync` | Keep mergecraft.yml auth wiring in sync with the committed agent roster. |
-| `mergecraft xrepo explain` | Explain a cross-repo finding, or report producer/consumer contract breakage. |
+
+### Experimental commands
+
+| Command | Description |
+|---------|-------------|
+| `mergecraft agent add-model <name> <slug>` | Experimental. Append a registered model to an agent's chain (no-op when duplicate). |
+| `mergecraft agent assign-model <name> <slot> <slug>` | Experimental. Register the model when needed, assign the slot, wire harness providers into `mergecraft.yml`, and set `with.model` on p0 for the `reviewer` agent (idempotent). |
+| `mergecraft agent create <name>` | Experimental. Create a new roster entry with role defaults. |
+| `mergecraft agent delete <name>` | Experimental. Remove an agent binding (refuses the last required reviewer or verifier). |
+| `mergecraft agent list` | Experimental. List every agent, role, model chain, and dispatch level. |
+| `mergecraft agent remove-model <name> <token>` | Experimental. Remove a model slot and compact the chain. |
+| `mergecraft agent set-after <name> <after>` | Experimental. Change dispatch ordering after agent creation. |
+| `mergecraft agent show <name>` | Experimental. Show one agent's chain, resolved model, and effective limits. |
+| `mergecraft agent-local add-model <name> <slug>` | Experimental. Append a registered model to an agent's chain (no-op when duplicate). |
+| `mergecraft agent-local assign-model <name> <slot> <slug>` | Experimental. Register the model when needed and assign the slot in `.mergecraft/config.local.yaml` (local-only; does not change CI workflow). |
+| `mergecraft agent-local create <name>` | Experimental. Create a new roster entry with role defaults. |
+| `mergecraft agent-local delete <name>` | Experimental. Remove an agent binding (refuses the last required reviewer or verifier). |
+| `mergecraft agent-local list` | Experimental. List every agent, role, model chain, and dispatch level. |
+| `mergecraft agent-local remove-model <name> <token>` | Experimental. Remove a model slot and compact the chain. |
+| `mergecraft agent-local set-after <name> <after>` | Experimental. Change dispatch ordering after agent creation. |
+| `mergecraft agent-local show <name>` | Experimental. Show one agent's chain, resolved model, and effective limits. |
+| `mergecraft agents addbackupmodel` | Experimental. Append a registered model to an agent's backup chain. |
+| `mergecraft agents list` | Experimental. List agent bindings with model chain, prompt id, and tool count. |
+| `mergecraft agents set <role>` | Experimental. Write a single agent binding override into `.mergecraft/config.yaml`. |
+| `mergecraft agents setmodel` | Experimental. Replace the primary model for an agent role; backups are preserved. |
+| `mergecraft agents show <role>` | Experimental. Show resolved prompt text and MCP tool names for one role. |
+| `mergecraft analyzers detect` | Experimental. Show analyzers that would run for changed paths in this repo. |
+| `mergecraft analyzers explain <analyzer-id>` | Experimental. Print manifest fields and notes for one analyzer. |
+| `mergecraft analyzers export <analyzer-id>` | Experimental. Run one analyzer and export findings as SARIF. |
+| `mergecraft analyzers list` | Experimental. List catalog analyzers and whether they would enable here. |
+| `mergecraft analyzers lock` | Experimental. Write or refresh `.mergecraft/analyzers.lock` for managed tools. |
+| `mergecraft analyzers run <analyzer-id>` | Experimental. Execute one analyzer against the working tree. |
+| `mergecraft ask` | Experimental. Show a file-line excerpt or canned text; does not call a model. |
+| `mergecraft audit export` | Experimental. Export the audit log as a versioned JSON object with an events array. |
+| `mergecraft audit verify` | Experimental. Verify the audit hash chain and print any broken line numbers. |
+| `mergecraft cache clear` | Experimental. Remove every entry from the run cache. |
+| `mergecraft cache info` | Experimental. Show cache location, byte ceiling, and current usage. |
+| `mergecraft cache prune` | Experimental. Evict oldest entries until usage is within the byte ceiling. |
+| `mergecraft capabilities` | Experimental. Print the review-only capability manifest. |
+| `mergecraft config explain <key>` | Experimental. Explain which precedence layer wins for a config key. |
+| `mergecraft config set <key> <value>` | Experimental. Write a supported config key into `.mergecraft/config.yaml`. |
+| `mergecraft config show <key>` | Experimental. Show a resolved config value and the precedence layer that supplied it. |
+| `mergecraft config tracing` | Experimental. Render the resolved tracing config — sinks, retention, redaction, token redacted. |
+| `mergecraft config validate` | Experimental. Strictly parse contributing files and validate their merged configuration. |
+| `mergecraft context explain` | Experimental. Explain why retrieved context was selected for a review. |
+| `mergecraft context inspect` | Experimental. Report sources, scope, provenance citations, and token totals. |
+| `mergecraft context search <query>` | Experimental. Search retrieved review context for a query. |
+| `mergecraft describe` | Experimental. Print a PR title, summary, walkthrough, risk areas, and testing notes. |
+| `mergecraft evidence show <finding-id>` | Experimental. Show the evidence packet for a finding. |
+| `mergecraft evidence verify <finding-id>` | Experimental. Replay verification for a finding's evidence packet (not an approval). |
+| `mergecraft explain` | Experimental. Explain a stored finding or the current working-tree change. |
+| `mergecraft findings brief <source>` | Experimental. Validate and export a fix brief. Never invokes an agent or writes files. |
+| `mergecraft findings brief-schema` | Experimental. Print the machine-readable schema for a fix brief. |
+| `mergecraft findings carryover --pr N` | Experimental. File one issue per unresolved mergeCraft finding. Dry run unless `--apply`. |
+| `mergecraft findings export --pr N` | Experimental. Print the findings a merge would bury. Never writes anything. |
+| `mergecraft findings ledger --pr N` | Experimental. Print the open-PR finding ledger from formal reviews. Never writes. |
+| `mergecraft findings outcomes --pr N` | Experimental. Advisory human outcomes for published mergeCraft findings. |
+| `mergecraft friend` | Experimental. Open the local visual editor for review pipelines. |
+| `mergecraft health run` | Experimental. Emit JSON health status for the running mergeCraft installation. |
+| `mergecraft jev disable` | Experimental. Write `jev.enabled: false` to the committed config. |
+| `mergecraft jev enable` | Experimental. Write `jev.enabled: true`. Prompt for and save `TYPESAFE_API_KEY` when unset. |
+| `mergecraft jev set <key> <value>` | Experimental. Write one Jev parameter, validated through `JevSettings` before writing. |
+| `mergecraft jev status` | Experimental. Show config, credential presence, and effective Jev values. |
+| `mergecraft learnings active` | Experimental. List only the active (promoted) learning entries. |
+| `mergecraft learnings influence` | Experimental. List active + staging learning entries with their provenance. |
+| `mergecraft learnings staging` | Experimental. List only the staging (quarantined) learning entries. |
+| `mergecraft lens list` | Experimental. List bundled lens ids and display titles. |
+| `mergecraft lens show <lens-id>` | Experimental. Show rubric, triggers, evidence, and tool classes for one lens. |
+| `mergecraft lens test <lens-id>` | Experimental. Preview one lens dispatch (rubric + routing context) for a diff fixture. |
+| `mergecraft mcp list` | Experimental. Print the resolved MCP tool names for a role. |
+| `mergecraft mcp serve` | Experimental. Start the MCP server over HTTP or stdio (public role only) for a workspace and role. |
+| `mergecraft memory export --output OUTPUT` | Experimental. Export repo memory to a JSON bundle. |
+| `mergecraft memory feedback` | Experimental. Record accepted / dismissed / disputed feedback for a finding fingerprint. |
+| `mergecraft memory forget` | Experimental. Remove one active memory entry. |
+| `mergecraft memory import <bundle-path>` | Experimental. Import a memory export bundle into a repository. |
+| `mergecraft memory list` | Experimental. List active memory entries for a repository. |
+| `mergecraft memory show` | Experimental. Show one memory entry by id. |
+| `mergecraft memory validate` | Experimental. Validate the repo memory document for structure, staleness, and conflicts. |
+| `mergecraft model add <model-id>` | Experimental. Register a model on a provider in config (env override optional). |
+| `mergecraft model delete <provider> <model-id>` | Experimental. Remove a model from a provider (model index gap is preserved). |
+| `mergecraft model list` | Experimental. List models registered on each provider. |
+| `mergecraft models list` | Experimental. List curated model slugs and whether credentials are detected locally. |
+| `mergecraft models set <slugs>` | Experimental. Write an ordered `models:` list to `.mergecraft/config.yaml`. |
+| `mergecraft models show` | Experimental. Show effective model order, env override, and the slug that would win now. |
+| `mergecraft opencode doctor` | Experimental. Report whether the OpenCode integration is fully wired. |
+| `mergecraft opencode install` | Experimental. Install OpenCode commands, subagents, plugin, and MCP config. |
+| `mergecraft plan` | Experimental. Preview model chain, toolset, analyzers, and token estimate without provider calls. |
+| `mergecraft policy effective` | Experimental. Show the effective policy set and the source of every rule. |
+| `mergecraft policy explain --path PATH` | Experimental. List effective rules for a path and name each rule's source layer. |
+| `mergecraft policy lint` | Experimental. Validate policy rule YAML under `.mergecraft/policy/`. |
+| `mergecraft policy simulate` | Experimental. Simulate a proposed rule against past PRs. |
+| `mergecraft policy test --fixtures FIXTURES` | Experimental. Run should-trigger and should-not policy fixtures. |
+| `mergecraft profile recommend --risk RISK` | Experimental. Print the review profile auto-selected from `--risk`. |
+| `mergecraft replay` | Experimental. Replay a stored review run from local traces (read-only). |
+| `mergecraft report <packets>` | Experimental. Write review metrics from stored evidence packets. |
+| `mergecraft requirements explain <requirement-id>` | Experimental. Explain one requirement by id; unknown ids are an error. |
+| `mergecraft requirements inspect` | Experimental. List ingested requirements and their states. |
+| `mergecraft run diff` | Experimental. Compare two stored review runs by event kind. |
+| `mergecraft run inspect` | Experimental. Inspect a stored review run (or list known run ids). |
+| `mergecraft support-bundle write` | Experimental. Write a support bundle archive to OUTPUT. |
+| `mergecraft traces show <run-id>` | Experimental. Read back the local JSONL traces for the given run id (re-redacts on render). |
+| `mergecraft tracing logfire disable` | Experimental. Disable Logfire tracing by removing the token + project locally and on GitHub. |
+| `mergecraft tracing logfire enable` | Experimental. Enable Logfire tracing by writing the token + project locally and on GitHub. |
+| `mergecraft tracing logfire unwire-workflow` | Experimental. Remove Logfire tracing wiring from the consumer workflow. |
+| `mergecraft tracing logfire wire-workflow` | Experimental. Wire Logfire tracing into the consumer workflow. |
+| `mergecraft trust set-agent-sandbox <tier>` | Experimental. Write `trust.agentSandbox` to the committed config at `--cwd`. |
+| `mergecraft trust set-self-review <level>` | Experimental. Write `trust.selfReview` to the committed config at `--cwd`. |
+| `mergecraft trust show` | Experimental. Show the effective trust policy, level, and resolution source. |
+| `mergecraft update` | Experimental. Reinstall mergecraft at the latest release, keeping installed extras. |
+| `mergecraft verify-behavior` | Experimental. Reproduce a bug or verify acceptance criteria in a running app. |
+| `mergecraft watch --pr N` | Experimental. Stream a PR/issue timeline as one JSON line per new event. |
+| `mergecraft xrepo explain` | Experimental. Explain a cross-repo finding, or report producer/consumer contract breakage. |
 <!-- END:cli-commands -->
 
 The bare `gha` group invocation (no subcommand) is the Docker action's runtime

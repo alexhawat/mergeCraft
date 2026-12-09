@@ -42,6 +42,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from tests.support.approval import packet_approval
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -274,11 +276,10 @@ def test_recording_never_calls_enforce_action(
 
 def test_shadow_recording_does_not_flip_decide_approval(tmp_path: Path) -> None:
     """A recorded disagreement leaves ``decide_approval()`` and the packet untouched."""
-    from mergecraft.agents.gates import decide_approval
     from mergecraft.evidence.shadow import record_shadow_prediction
 
     packet = _packet()
-    before = decide_approval(packet, run_succeeded=True, tier="trusted")
+    before = packet_approval(packet, run_succeeded=True, tier="trusted")
 
     record_shadow_prediction(
         packet,
@@ -290,7 +291,7 @@ def test_shadow_recording_does_not_flip_decide_approval(tmp_path: Path) -> None:
         actual_outcome="merged",
     )
 
-    after = decide_approval(packet, run_succeeded=True, tier="trusted")
+    after = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert after.model_dump() == before.model_dump()
     assert packet.decision is None, "the shadow recorder mutated the packet"
 
@@ -650,3 +651,34 @@ def test_recording_emits_a_shadow_span_and_keeps_the_jsonl_audit_trail(tmp_path:
     assert attrs["mergecraft.shadow.change_id"] == "acme/demo#1"
     assert attrs["mergecraft.shadow.target_id"] == "live"
     assert attrs["mergecraft.shadow.disagreement"] is True
+
+
+def test_the_shadow_prediction_mirrors_a_modeless_unusable_winner() -> None:
+    """A modeless winner predicts ``inconclusive`` exactly as the enforce path now does."""
+    from mergecraft.agents.shared import AgentResult
+    from mergecraft.evidence.shadow import predict_verdict_protocol
+
+    result = AgentResult(
+        success=True, output="done", metadata={"unusable_winner": "no_terminal_verdict"}
+    )
+
+    prediction = predict_verdict_protocol(result, mode="Plan")
+
+    assert prediction.outcome == "inconclusive"
+
+
+def test_the_shadow_prediction_keeps_a_review_mode_winner_unchanged() -> None:
+    """Control: a review-mode verdict still predicts its own outcome."""
+    from mergecraft.agents.shared import AgentResult
+    from mergecraft.evidence.shadow import predict_verdict_protocol
+
+    result = AgentResult(
+        success=True,
+        output="done",
+        terminal_submission_received=True,
+        metadata={"unusable_winner": "no_terminal_verdict"},
+    )
+
+    prediction = predict_verdict_protocol(result, mode="Review")
+
+    assert prediction.outcome == "passed"

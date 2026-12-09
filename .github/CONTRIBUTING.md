@@ -340,6 +340,26 @@ must use Click's `list_commands` and `get_command` APIs to resolve lazy groups.
 Use [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`,
 `docs:`, `chore:`, `test:`, `ci:`, `refactor:`. Subject ≤ 72 characters.
 
+### Bisecting `main`
+
+Pull requests normally land on `main` as merge commits, sometimes squashed.
+CI gates the pull request as a whole, not each commit on its branch, so a plain
+`git bisect` can stop on a commit from inside a branch that fails for reasons
+unrelated to the bug you are hunting. Bisect along `main`'s first-parent line
+instead. It visits only the commits that landed on `main` itself: merge results,
+or the single commit of a squashed pull request.
+
+```bash
+git bisect start --first-parent <bad> <good>
+# or: git bisect start --first-parent, then git bisect bad / git bisect good
+```
+
+`--first-parent` needs Git 2.29 or newer.
+
+For authors: the pull request as a whole must pass CI; the commits on your
+branch need not each pass on their own. If you want every commit on your branch
+to stand alone, squash or rework them locally before you push.
+
 ## Staging branch
 
 `dep_test` is a long-lived branch for dependency updates and mechanical

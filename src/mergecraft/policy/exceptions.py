@@ -5,10 +5,15 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import yaml
-from pydantic import BaseModel, ConfigDict, ValidationError
+from loguru import logger
+from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
-from mergecraft.policy.schema import PolicyConfigError, RuleScope, _raise_config_error
-from mergecraft.policy.scoping import ScopeContext, _scope_matches
+from mergecraft.policy.schema import (
+    PolicyConfigError,
+    _raise_config_error,
+    scope_uses_directory_spelling,
+)
+from mergecraft.policy.scoping import ScopeContext, _scope_fields_match
 
 
 class ExceptionScope(BaseModel):
@@ -21,6 +26,22 @@ class ExceptionScope(BaseModel):
     branch: str | None = None
     path: str | None = None
     language: str | None = None
+
+    @field_validator("path")
+    @classmethod
+    def _warn_about_a_directory_spelling(cls, value: str | None) -> str | None:
+        """Name a waiver path written with a leading ``/`` or a trailing ``/``.
+
+        A waiver is never normalised: widening one would relax the gate. Such a
+        path matches nothing, so the run log names it while it is still ignored.
+        """
+        if value and scope_uses_directory_spelling(value):
+            logger.warning(
+                "policy: waiver scope.path {!r} starts or ends with '/', which matches "
+                "nothing; write the plain repo-relative form (for example 'infra/**')",
+                value,
+            )
+        return value
 
 
 class PolicyException(BaseModel):
@@ -93,14 +114,18 @@ def exception_applies(
     current = now if now.tzinfo is not None else now.replace(tzinfo=UTC)
     if current >= expires:
         return False
-    rule_scope = RuleScope(
+    # The waiver's fields are compared exactly as written: it never goes through
+    # ``RuleScope``'s directory-spelling normalisation, because widening a waiver
+    # would relax the gate. ``ExceptionScope`` names a misspelled path in the log.
+    return _scope_fields_match(
         org=exc.scope.org,
         repo=exc.scope.repo,
         branch=exc.scope.branch,
         path=exc.scope.path,
         language=exc.scope.language,
+        symbol=None,
+        context=context,
     )
-    return _scope_matches(rule_scope, context)
 
 
 __all__ = [

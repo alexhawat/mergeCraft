@@ -84,7 +84,8 @@ rule id, severity, and `scope="run"` (advisory, never a gate) are unchanged; wha
 changed is what counts as read. Reads of the diff file itself count, via the
 `diff_read_path` / `diff_read` marker recorded from the raw command before the
 redactor can rewrite a run-temp path. Deletion-only and mode-only sections have
-no added lines but stay in scope until their path is read. Absent read evidence
+no added lines and their removed lines are visible only in the diff, so they stay
+in scope until an observed read shows their section of the diff. Absent read evidence
 is still *unknown*, not zero: a run whose reads never reach mergeCraft gets no
 nudge and no finding.
 
@@ -293,6 +294,18 @@ an attestation input; and the legacy list-only overload of
 attestation metadata is available there. Absent read evidence stays
 *unknown*, not zero: `read_coverage=False` never attests (#1056 — unknown
 is never green).
+
+Attestation is necessary but not sufficient. Every form above also needs an
+**accepted review verdict**: a `submit_review_verdict` `approve` that was
+accepted for the run's current attempt and is bound to the commit the packet
+reviewed, recorded under the `enforce` terminal-verdict protocol. Without it
+the conclusion is capped at `neutral`, with a reason that names the missing
+verdict. That is the same rule for every mode and protocol, so a run in Plan
+mode, a run in which the model selected no mode, an incremental review that
+wrote only a summary, and a shadow-protocol run all end `neutral` — each
+produced evidence, none approved the change. A `Critical` or `Major` finding
+still yields `failure`, and the re-approval carry-over (#1284) remains the one
+path that reuses an approval proved on an earlier commit.
 
 The gate-action routing table gained the matching pair of named rules:
 
@@ -605,7 +618,11 @@ mergeCraft separates three layers that older review flows conflated:
    is idempotent, a conflicting payload is rejected.
 2. **Structural verdict** — `decide_approval(findings, *, run_succeeded, tier)`
    is a pure function of typed findings and run state. It never reads agent
-   prose, `result.output`, or `ApprovalRecord.would_approve`.
+   prose, `result.output`, or `ApprovalRecord.would_approve`. The packet
+   overload takes one more input, `accepted_verdict`: the terminal verdict the
+   run accepted, bound to the commit it reviewed. `success` additionally
+   requires an accepted `approve` for that commit under the `enforce`
+   protocol; without one the conclusion is capped at `neutral`.
 3. **Publication** — `publish_pull_request_review` is the internal publisher
    (not an MCP tool), and the run calls it: once the final attempt's
    submission is accepted, the orchestrator publishes it before classifying

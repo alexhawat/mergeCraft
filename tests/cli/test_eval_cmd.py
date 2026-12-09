@@ -571,11 +571,11 @@ def test_eval_ingest_persists_a_recorded_dismissal(tmp_path: Path) -> None:
 # ── root help ──────────────────────────────────────────────────────────
 
 
-def test_root_help_includes_eval_subcommand() -> None:
-    """The Typer root command advertises the eval subcommand."""
-    result = runner.invoke(app, ["--help"])
+def test_eval_help_documents_subcommand() -> None:
+    """The internal eval command keeps its own help (it is no longer advertised)."""
+    result = runner.invoke(app, ["eval", "--help"])
     assert result.exit_code == 0, result.stdout + result.stderr
-    assert "eval" in result.stdout
+    assert "Manage the file-backed Failure Memory and Eval Bank." in result.stdout
 
 
 # ── helpers ────────────────────────────────────────────────────────────

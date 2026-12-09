@@ -37,7 +37,7 @@ Valid levels: `off`, `analyzers`, `full` (default when absent: `off`).
 
 | Level | Execution trust (same-repo `pull_request_target`) | Authority trust | Real GitHub APPROVE |
 |-------|--------------------------------------------------|-----------------|---------------------|
-| `off` | Untrusted (today's default) | Untrusted | None from the agent (COMMENT review plus the `mergecraft review` check) |
+| `off` | Untrusted (today's default) | Untrusted | None from the agent (COMMENT review plus the `mergecraft` check) |
 | `analyzers` | Trusted — trusted-tier analyzers may run | Untrusted — agent cannot APPROVE | None from the agent (COMMENT plus the check) |
 | `full` | Trusted | Trusted — agent may unlock approval semantics on this run | Agent path, only when `prApproveEnabled` is true |
 
@@ -189,8 +189,8 @@ It must not appear as the happy-path recommendation in consumer docs.
 
 ## Approval and the merge gate
 
-mergeCraft publishes a COMMENT review plus the `mergecraft review` status check,
-and that check is the merge gate. There is no separate App approval workflow: a
+mergeCraft publishes a COMMENT review plus the `mergecraft-approval` check when
+`status_checks` is enabled, and that check is the merge gate. There is no separate App approval workflow: a
 formal APPROVE is posted only at `selfReview: full` (authority trust) with
 `prApproveEnabled` true, and only when the run's own terminal verdict allows it. Normal COMMENT-only publication is behavior, not a
 token permission boundary; a compromised reviewer can forge its own checks.
