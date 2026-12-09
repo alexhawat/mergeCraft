@@ -308,7 +308,7 @@ function clone(value) {
 }
 
 /** Return the index a my-ci agent name has in the draft's pipeline. */
-function chainIndex(name, pipeline) {
+export function chainIndexFor(name) {
   if (name === "reviewer") {
     return 0;
   }
@@ -320,7 +320,7 @@ function chainIndex(name, pipeline) {
 }
 
 function chainFor(pipeline, name) {
-  const index = chainIndex(name, pipeline);
+  const index = chainIndexFor(name);
   if (index < 0 || index >= pipeline.length) {
     throw badOperation(`no reviewer named ${name}`);
   }

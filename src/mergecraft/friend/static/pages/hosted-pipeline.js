@@ -5,7 +5,7 @@
  * `effective` answer and the compute API do.
  */
 
-import { lockFields, PIPELINE_LIMITS } from "../hosted-model.js";
+import { chainIndexFor, lockFields, PIPELINE_LIMITS } from "../hosted-model.js";
 import { renderGraph } from "../graph.js";
 import { renderInspector } from "../inspector.js";
 import { element, issueList, notice } from "../widgets.js";
@@ -172,6 +172,39 @@ function drawInspector(container, state, context) {
 }
 
 /**
+ * Return *view* with each my-ci chain entry carrying the credential name of the
+ * draft slot it belongs to. The host's `view` answer names the status only; the
+ * name is the draft's own data (D10).
+ */
+export function withCredentialNames(view, pipeline) {
+  return {
+    ...view,
+    agents: (view.agents || []).map((agent) => {
+      if (!Array.isArray(agent.modelChain)) {
+        return agent;
+      }
+      const index = chainIndexFor(agent.name);
+      const chain = index >= 0 ? (pipeline || [])[index] || [] : [];
+      return {
+        ...agent,
+        modelChain: agent.modelChain.map((entry, position) => {
+          const slot = chain[position];
+          if (
+            entry.credential === "missing" &&
+            !entry.credentialName &&
+            slot &&
+            slot.credential
+          ) {
+            return { ...entry, credentialName: slot.credential };
+          }
+          return entry;
+        }),
+      };
+    }),
+  };
+}
+
+/**
  * Draw the pipeline screen for *state* and return its element.
  */
 export async function render(state, context) {
@@ -187,7 +220,13 @@ export async function render(state, context) {
     );
   }
 
-  const view = state.view || { stages: [], agents: [], issues: [], layout: { nodes: {} } };
+  const baseView = state.view || {
+    stages: [],
+    agents: [],
+    issues: [],
+    layout: { nodes: {} },
+  };
+  const view = withCredentialNames(baseView, state.draft && state.draft.pipeline);
   const graph = element("div", "graph-pane");
   renderGraph(graph, view, state.selection && state.selection.id, {
     select: (id) => context.select(id),

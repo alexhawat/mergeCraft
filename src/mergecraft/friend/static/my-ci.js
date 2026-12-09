@@ -6,7 +6,7 @@
  */
 
 import { fieldModels, renderForm } from "./forms.js";
-import { PIPELINE_LIMITS } from "./hosted-model.js";
+import { chainIndexFor, PIPELINE_LIMITS } from "./hosted-model.js";
 import { element } from "./widgets.js";
 
 const SKIP_SENTENCE =
@@ -30,14 +30,6 @@ const SKIP_SCHEMA = {
     },
   },
 };
-
-function chainIndex(name) {
-  if (name === "reviewer") {
-    return 0;
-  }
-  const match = /^reviewer-(\d+)$/.exec(String(name));
-  return match ? Number(match[1]) - 1 : -1;
-}
 
 /** Return the option label a my-ci settings field shows for *value*. */
 export function optionLabel(path, value) {
@@ -150,7 +142,7 @@ function backupForm(name, index, handlers) {
   section.appendChild(element("h2", null, agent.name));
   section.appendChild(element("p", "muted", "A reviewer my-ci runs its pipeline with."));
 
-  const index = chainIndex(agent.name);
+  const index = chainIndexFor(agent.name);
   const chain = (state.draft.pipeline || [])[index] || [];
   const list = element("ul", "slots");
   chain.forEach((slot, slotIndex) => {
