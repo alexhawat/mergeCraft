@@ -497,13 +497,15 @@ async def test_model_chain_does_not_advance_after_incremental_progress(
     )
 
     ctx = _ctx(tmp_path)
-    ctx.tool_state.selected_mode = "IncrementalReview"
     calls: list[str] = []
 
     async def run_once(slug: str) -> AgentResult:
         calls.append(slug)
         if not slug.startswith("openai/"):
             raise AssertionError(f"fallback model {slug} must not run")
+        # A real attempt selects its mode and reports progress inside the
+        # attempt; the chain clears both at the attempt boundary.
+        ctx.tool_state.selected_mode = "IncrementalReview"
         ctx.tool_state.final_summary_written = True
         return AgentResult(success=True, output="no new findings")
 

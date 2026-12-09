@@ -165,9 +165,14 @@ with its own reason. Each fresh run still posts its own review.
 
 **Changed-line coverage.** A verdict is only worth reading if the whole change
 reached the reviewer. At the end of the run mergeCraft accounts for every
-changed hunk of the PR diff: a hunk is *covered* when it was in the diff the
-reviewer was handed, or when an observed read covered part of it. Absence of
-read evidence counts as uncovered, not unknown. Files GitHub sent line counts for but no patch (`no_inline_patch`)
+changed hunk of the PR diff: a hunk is *covered* only when an observed read
+returned lines inside it. Receiving the diff is not evidence that it was read, so
+reading another file covers nothing, and neither does a command whose printed
+lines cannot be told from the command line — `tail`, `grep`, `rg`, `awk`, `git diff`/
+`git log`/`git grep` and any pipeline. A whole-file read (`cat`, `bat`, `less`, `more`,
+`nl`, `git show HEAD:<path>`) or an explicit span (`sed -n 'A,Bp'`, `head -n N`) covers
+the lines it returned.
+Absence of read evidence counts as uncovered, not unknown. Files GitHub sent line counts for but no patch (`no_inline_patch`)
 and files beyond the files-API page cap (`diff_truncated`) are listed and can
 never be cleared, because there are no lines to hand back; generated, minified
 and vendored hunks removed by policy are listed as `excluded_generated` and do
@@ -181,10 +186,9 @@ even though a verdict was submitted; a Critical or Major finding still makes
 `mergecraft-approval` conclude `failure`. The checks and the run record state
 it (`Coverage: 41/44 hunks, 3 uncovered → inconclusive`) and the packet's
 `coverage` section carries the detail. Set `review.coverage.onIncomplete: warn`
-to keep the verdict and only report the gap. This proves delivery, not
-comprehension: given one observed read, a delivered hunk is covered however closely it
-was read. Claude's, Gemini's and Cursor's native reads are not observed, so a reviewer
-that reads only that way ends `not_observed` and `inconclusive`.
+to keep the verdict and only report the gap. Claude's, Gemini's and Cursor's
+native reads are not observed, so a reviewer that reads only that way ends
+`not_observed` and `inconclusive`.
 
 **Deterministic triage before dispatch (`review.fastPath`).** Off by default.
 When enabled in the operator's base-side config (a `pull_request_target`
@@ -609,7 +613,20 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   `mergecraft review` does not read or write it.
 - **Finding fingerprints** — each inline comment is stamped server-side with a content hash of its path and body (`<!-- mergecraft-finding:v1:… -->`). Whitespace and case are normalized, so a re-raised finding is recognizable across runs even when reworded.
 - **Open-PR finding ledger** — mergeCraft's formal reviews carry `<!-- mergecraft-ledger:v2:<fingerprint>:<state>:<metadata> -->` markers (metadata is URL-encoded JSON: `round_index`, `recorded_at`, `source`, `reason`) for every finding this pull request's reviews considered, including published inline findings (`open`), deferred overflow, verifier drops (`withdrawn`), and over-budget verifications (`unpublished`). A legacy sticky progress comment is read only for migration. Persistence is GitHub-only; inspect with `mergecraft findings ledger --pr N`. The ledger never files GitHub issues — post-merge carryover owns issue filing, and it skips ledger fingerprints only while the pull request is still open ([findings carryover](findings-carryover.md#open-pr-finding-ledger)).
-- **Repo learnings** — test commands, conventions, gotchas, and architecture notes are written to the same file and read from the checkout at the start of a run. They have the same lifetime as the section above: in the Action the copy is workspace-local and a maintainer must commit `.mergecraft/learnings.md` for a later run to see it; the CLI writes it in the local checkout.
+- **Repo learnings** — test commands, conventions, gotchas, and architecture notes are written to the same file. They have the same lifetime as the section above: in the Action the copy is workspace-local and a maintainer must commit `.mergecraft/learnings.md` for a later run to see it; the CLI writes it in the local checkout. On a pull-request event the run reads the base commit's copy, as described next.
+- **Review memory is read from the base commit** — on a pull-request event,
+  `.mergecraft/learnings.md`, `.mergecraft/xrepo-learnings.md`,
+  `.mergecraft/xrepo-brief.md`, `.mergecraft/memory.json` and `.mergecraft/feedback.json`
+  are read from the base commit, on every trust tier; a pull request's own edits to them
+  apply only after merge. An operator-owned `pull_request_target` run reads the base
+  checkout, and a run with no pull request reads its own workspace. When the base copy
+  cannot be read the input is empty — never the pull request's copy.
+- **Instruction files a pull request changes are evidence** — on a pull-request event, an
+  instruction or review-skill file the pull request added or changed (`AGENTS.md`,
+  `CLAUDE.md`, Copilot instructions, Cursor rules, a `SKILL.md` or one of its references)
+  is shown in a nonce-fenced evidence block, never as an instruction, on every trust
+  tier. Unchanged files keep their normal rendering. When the run cannot prove which
+  files changed, every instruction file is shown as evidence.
 
 ## 8. Output shape
 
@@ -764,8 +781,9 @@ review enforces them at the approval gate. This is **policy rules**
 (policy-as-code). It is not *gate policy* — what to do with a decision
 (`gates.gateAction`). The two share a word and nothing else.
 
-**What triggers a rule.** A rule applies when a changed file in the full pull
-request diff matches its `scope`. There is no content detector: the scope match
+**What triggers a rule.** A rule applies when any path the pull request changes
+matches its `scope` — including files left out of the review diff by the ignore
+globs or the diff-line budget. There is no content detector: the scope match
 *is* the trigger. A `blocking` rule scoped over `src/billing/**` therefore means
 "a pull request touching these paths needs a waiver or a policy change", not
 "the code contains a secret". Write scope tightly — a rule scoped `src/**` gates

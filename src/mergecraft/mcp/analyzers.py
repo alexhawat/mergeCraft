@@ -203,6 +203,24 @@ def _store_run_state(ctx: ToolContext, state: AnalyzerRunState) -> None:
     record_deferred_from_analyzer_run(tool_state, state)
 
 
+def _pinned_learnings_text(ctx: ToolContext) -> str:
+    """Read this run's seeded learnings copy leniently.
+
+    The seed was written at run start from the pinned operator inputs; a run
+    whose seed is gone reviews with no learnings rather than falling back to the
+    checkout the pull request controls.
+    """
+    path = ctx.tool_state.learnings_file_path
+    if not path:
+        logger.warning("analyzers: no seeded learnings file for this run — reviewing none")
+        return ""
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError as err:
+        logger.warning("analyzers: seeded learnings file {} unreadable: {}", path, err)
+        return ""
+
+
 API_ONLY_SKIP_REASON = (
     "head not materialized: the PR head could not be fetched, so the local "
     "tree is not the reviewed revision (api-only scope)"
@@ -259,6 +277,8 @@ def run_analyzers_tool(ctx: ToolContext) -> ToolSpec:
             base_ref=base_ref,
             diff_text=diff_text,
         )
+        pinned_memory_root = ctx.tool_state.operator_inputs_root
+        pinned_learnings = _pinned_learnings_text(ctx) if pinned_memory_root is not None else None
         prior = ctx.tool_state.analyzer_run
         prior_key = prior.key if prior is not None else None
         if prior is not None and prior_key is not None and prior_key.matches(request_key):
@@ -286,6 +306,11 @@ def run_analyzers_tool(ctx: ToolContext) -> ToolSpec:
                 settings_resolved_from=pinned.resolved_from,
                 settings_detail=pinned.detail,
                 adapter_diff_text=diff_text or _state_diff_text(ctx),
+                # The base-pinned review memory, when the run start resolved one:
+                # the seeded file (base plus this run's withdrawals) and the root
+                # the pinned inputs were written to.
+                learnings_text=pinned_learnings,
+                memory_root=pinned_memory_root,
             )
             # N2 / D9 — record the covered selection this run is evidence for so
             # a later partial rerun supersedes only an equivalent scope.

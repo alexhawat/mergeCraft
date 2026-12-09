@@ -1175,6 +1175,24 @@ def _record_delivered_diff(
     record.diff_truncated = truncated
 
 
+def _record_full_change_set(
+    ctx: ToolContext, diff_text: str, *, unreviewable: list[str]
+) -> list[str]:
+    """Record every path the pull request changes, before the review diff is filtered.
+
+    Both checkout modes write the reviewer's diff through the ignore globs and the
+    diff-line budget, so the unfiltered diff is the only place that still knows
+    about a lockfile or a bundle the reviewer never sees. Policy judges this list;
+    the review diff is left exactly as it was. Returns the list so a caller that
+    needs it for the incremental diff does not build it twice.
+    """
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    paths = list(dict.fromkeys([*filter_diff(str(diff_text), None).changed_paths, *unreviewable]))
+    primary_repo_state(ctx.tool_state).full_changed_paths = paths
+    return paths
+
+
 def _apply_review_ignore(
     ctx: ToolContext, diff_text: str, *, unreviewable: list[str], truncated: bool
 ) -> tuple[str, list[str], list[str]]:
@@ -1380,6 +1398,12 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             fetch_files_diff = await _diff_from_pull_files(ctx, pull_number=pull_number)
             await _verify_files_api_head(ctx, pull_number=pull_number, head_sha=head_sha)
             fetch_truncated = fetch_files_diff.truncated
+            # Policy judges every path the pull request changes, so record the
+            # files-API listing before the ignore globs and the diff budget drop
+            # files from the diff the reviewer reads.
+            _record_full_change_set(
+                ctx, fetch_files_diff, unreviewable=fetch_files_diff.unreviewable_paths
+            )
             fetch_diff, fetch_unreviewable, fetch_ignored = _apply_review_ignore(
                 ctx,
                 fetch_files_diff,
@@ -1569,9 +1593,10 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
             diff = files_diff
             unreviewable = files_diff.unreviewable_paths
             diff_truncated = files_diff.truncated
-        pr_changed_paths = list(
-            dict.fromkeys([*filter_diff(diff, None).changed_paths, *unreviewable])
-        )
+        # The complete change set, recorded before the ignore globs and the
+        # diff-line budget shorten ``diff``: policy rules judge this list while
+        # the reviewer's diff stays exactly as it was.
+        pr_changed_paths = _record_full_change_set(ctx, diff, unreviewable=unreviewable)
         diff, unreviewable, ignored_paths = _apply_review_ignore(
             ctx, diff, unreviewable=unreviewable, truncated=diff_truncated
         )

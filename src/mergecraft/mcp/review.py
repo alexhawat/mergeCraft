@@ -281,7 +281,7 @@ def create_pull_request_review_tool(ctx: ToolContext) -> ToolSpec:
                         "type": "object",
                         "properties": {
                             "path": {"type": "string"},
-                            "line": {"type": "number"},
+                            "line": {"type": "integer", "minimum": 1},
                             "side": {"type": "string", "enum": ["LEFT", "RIGHT"]},
                             "body": {"type": "string"},
                             "suggestion": {
