@@ -8,6 +8,7 @@ passes with "nothing to review" and approval is left to a human. Any doubt revie
 from __future__ import annotations
 
 import base64
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -26,10 +27,18 @@ class _Scm:
         *,
         fail: bool = False,
         renames: dict[str, str] | None = None,
+        head_sha: str = "a" * 40,
     ) -> None:
         self.files = files
         self.fail = fail
         self.renames = renames or {}
+        self.head_sha = head_sha
+
+    async def get_pull(self, owner: str, repo: str, pull_number: int) -> dict[str, Any]:
+        # The listing is pinned to the run's head and base: the live pull request
+        # answers with the same identity the event carries.
+        del owner, repo, pull_number
+        return {"head": {"sha": self.head_sha}, "base": {"sha": "b" * 40}}
 
     async def get(self, path: str, **kwargs: Any) -> Any:
         if path.endswith("/files"):
@@ -58,15 +67,21 @@ def _ctx(
         tool_context=SimpleNamespace(
             repo=SimpleNamespace(owner="acme", name="demo"),
             scm=_Scm(files, fail=fail, renames=renames),
+            tool_state=state,
         ),
-        gh_event={"pull_request": {"number": 3, "base": {"sha": "b" * 40}}},
+        gh_event={
+            "pull_request": {"number": 3, "base": {"sha": "b" * 40}, "head": {"sha": "a" * 40}}
+        },
         settings_snapshot_operator_owned=True,
     )
 
 
 @pytest.fixture(autouse=True)
-def _pr_event(monkeypatch: pytest.MonkeyPatch) -> None:
+def _pr_event(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request_target")
+    # Policy is evaluated on an all-ignored pull request; the run's checkout
+    # is an empty directory with no policy tree.
+    monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("INPUT_IGNORE_PATHS", raising=False)
 
 
@@ -145,7 +160,7 @@ async def test_renaming_between_ignored_names_is_still_all_ignored() -> None:
 # a broad glob the pull request adds to its own config never takes its other files out
 # of review.
 _BROAD_HEAD_CONFIG = "review:\n  ignorePaths:\n    - '**'\n"
-_HEAD_SHA = "h" * 40
+_HEAD_SHA = "e" * 40
 _BASE_SHA = "b" * 40
 
 
@@ -153,7 +168,7 @@ class _RefScm(_Scm):
     """Serves ``.mergecraft/config.yaml`` per ref: plain at base, broad at head."""
 
     def __init__(self, files: list[str]) -> None:
-        super().__init__(files)
+        super().__init__(files, head_sha=_HEAD_SHA)
         self.config_refs: list[str] = []
 
     async def get(self, path: str, **kwargs: Any) -> Any:

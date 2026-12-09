@@ -470,6 +470,31 @@ async def _superseded_head_gate(ctx: RunContext) -> SkipAgentReview | None:
     return SkipAgentReview(reason=decision.reason)
 
 
+def _policy_on_ignored_paths(ctx: RunContext, paths: list[str], *, base_sha: str) -> bool:
+    """Evaluate policy on an all-ignored change set; ``False`` when it could not run.
+
+    The rows are cached on the run, where the evidence packet and the approval
+    check read them. A failure here is doubt, and doubt reviews: the caller
+    then runs the agent, whose review path evaluates policy again.
+    """
+    from mergecraft.policy.review import evaluate_policy_without_review_diff
+
+    try:
+        rows = evaluate_policy_without_review_diff(
+            ctx.tool_context, changed_paths=paths, base_sha=base_sha
+        )
+    except Exception as err:  # policy must judge this change; failing it reviews
+        logger.warning(
+            "ignore_paths: policy could not be evaluated on the ignored paths, "
+            "reviewing every file: {}",
+            type(err).__name__,
+        )
+        return False
+    if rows:
+        logger.warning("ignore_paths: {} policy row(s) on the ignored paths", len(rows))
+    return True
+
+
 async def _ignore_paths_gate(ctx: RunContext) -> SkipAgentReview | None:
     """Resolve review path ignoring (#1109); skip the agent when every changed file is ignored.
 
@@ -478,7 +503,14 @@ async def _ignore_paths_gate(ctx: RunContext) -> SkipAgentReview | None:
     and is recorded on the tool state so ``checkout_pr`` trims the reviewer's diff.
     Only a ``pull_request`` / ``pull_request_target`` run whose complete file listing is
     ignored skips the agent; it then records a ``skip`` triage tier, so the run passes
-    with "nothing to review" and approval is left to a human. Any doubt reviews.
+    with "nothing to review" and approval is left to a human. Any doubt reviews: the
+    listing is read for the event's head and base commits, and a listing that cannot
+    be pinned to both, or is truncated, is not proof that every path is ignored.
+
+    Skipping the agent never skips policy. Before the skip is returned, the
+    repository's policy is evaluated on the complete changed-path list with the
+    evaluator the review path uses; a blocking rule reaches the evidence packet
+    and fails the approval check. A policy evaluation that fails reviews instead.
     """
     assert ctx.settings is not None
     assert ctx.tool_state is not None
@@ -510,13 +542,28 @@ async def _ignore_paths_gate(ctx: RunContext) -> SkipAgentReview | None:
         return None
     if os.environ.get("GITHUB_EVENT_NAME", "") not in _IGNORE_SKIP_EVENTS:
         return None
+    from mergecraft.config.trust_policy import bound_head_sha
+    from mergecraft.review_policy.ignore_paths import _event_base_sha
+
+    head_sha = bound_head_sha(event, event_name=os.environ.get("GITHUB_EVENT_NAME", ""))
+    base_sha = _event_base_sha(event)
+    if not _is_full_sha(head_sha) or not _is_full_sha(base_sha):
+        logger.info("ignore_paths: the file listing cannot be pinned to the run's head and base")
+        return None
     paths = await list_pull_request_paths(
-        ctx.tool_context.scm, repo.owner, repo.name, int(pull["number"])
+        ctx.tool_context.scm,
+        repo.owner,
+        repo.name,
+        int(pull["number"]),
+        head_sha=head_sha,
+        base_sha=base_sha,
     )
     if not paths:
         return None
     kept, ignored = ignore.partition(paths)
     if kept:
+        return None
+    if not _policy_on_ignored_paths(ctx, paths, base_sha=base_sha):
         return None
     reason = f"nothing to review: all {len(ignored)} changed file(s) are ignored by config"
     ctx.tool_state.ignored_review_paths = ignored

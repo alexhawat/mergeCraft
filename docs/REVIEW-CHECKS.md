@@ -312,7 +312,15 @@ half is read from the operator's side only — the base snapshot of a
 so a pull request cannot ignore its own files. When the complete file listing of
 a `pull_request` / `pull_request_target` run is ignored, the agent never starts:
 the run passes with `Tier: skip (ignorePaths) — no LLM review ran`, "nothing to
-review", and `mergecraft-approval` is left to a human. A run the gate does not
+review", and `mergecraft-approval` is left to a human. Ignored paths are not
+reviewed by the agent, but they are still subject to policy: before the skip,
+the repository's policy rules are evaluated on the complete changed-path list,
+exactly as on a reviewed pull request, and a blocking rule (one scoped over
+`**/*.lock`, say) fails `mergecraft-approval` instead of leaving it neutral. If
+policy cannot be evaluated there, the agent runs. The listing that proves every
+path is ignored is read for the run's own head and base commits; a run whose
+event does not name both, a pull request that moved meanwhile, or a truncated
+listing is not proof, and the agent runs. A run the gate does not
 skip — a comment-driven review, or a failed or truncated listing — is never
 handed an empty scope it could approve: when the checkout's complete diff holds
 only ignored files, it records the same skip tier, so `mergecraft-approval` stays

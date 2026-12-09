@@ -142,7 +142,6 @@ def _rule_ids(packet: Any) -> set[str]:
     return {str(getattr(row, "rule_id", "")) for row in packet.findings}
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 @pytest.mark.asyncio
 async def test_blocking_policy_on_an_all_ignored_pull_request_fails_approval(
     tmp_path: Path,
@@ -165,7 +164,6 @@ async def test_blocking_policy_on_an_all_ignored_pull_request_fails_approval(
     assert conclusions == ["failure"], github.approval_checks()
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 @pytest.mark.asyncio
 async def test_a_listing_without_the_event_head_reviews(tmp_path: Path) -> None:
     """With no head to pin the listing to, the run cannot prove every path is ignored."""
@@ -176,7 +174,6 @@ async def test_a_listing_without_the_event_head_reviews(tmp_path: Path) -> None:
     assert run.tool_state.triage is None
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 @pytest.mark.asyncio
 async def test_a_listing_for_a_moved_head_reviews(tmp_path: Path) -> None:
     """The live pull request moved past the run's head: its listing is not this run's."""
