@@ -37,7 +37,6 @@ def _normalise(pipeline: Any) -> Any:
     return to_v2(MyCiPipeline.model_validate(pipeline))
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_shape_one_is_accepted_and_read_as_a_sequence() -> None:
     from mergecraft.friend.hosted.models import MyCiPipeline, to_v2
 
@@ -49,7 +48,6 @@ def test_shape_one_is_accepted_and_read_as_a_sequence() -> None:
     assert len(reviewers[1].chain) == 2
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_to_v2_is_lossless_for_every_recorded_shape_one_pipeline() -> None:
     import json
 
@@ -92,7 +90,6 @@ def test_to_v2_is_lossless_for_every_recorded_shape_one_pipeline() -> None:
     assert seen == expected
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_to_v2_is_idempotent() -> None:
     from mergecraft.friend.hosted.models import to_v2
 
@@ -108,20 +105,17 @@ def test_to_v2_is_idempotent() -> None:
     ]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_positional_names_match_my_ci() -> None:
     names = [reviewer.name for reviewer in _normalise([[SLOT] for _ in range(3)])]
     assert names == ["reviewer", "reviewer-2", "reviewer-3"]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_label_comes_from_the_first_slot() -> None:
     pipeline = [[{**SLOT, "label": "First"}, {**SLOT_2, "label": "Second"}]]
     reviewers = _normalise(pipeline)
     assert reviewers[0].label == "First"
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize(
     "pipeline",
     [
@@ -143,7 +137,6 @@ def test_after_must_name_an_earlier_reviewer(pipeline: list[dict[str, Any]]) -> 
         MyCiPipeline.model_validate(pipeline)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_mixed_shapes_are_refused() -> None:
     from mergecraft.friend.hosted.models import MyCiPipeline
 
@@ -154,7 +147,6 @@ def test_mixed_shapes_are_refused() -> None:
         MyCiPipeline.model_validate(mixed)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_names_are_unique() -> None:
     from mergecraft.friend.hosted.models import MyCiPipeline
 
@@ -166,7 +158,6 @@ def test_names_are_unique() -> None:
         MyCiPipeline.model_validate([_reviewer(name=None), _reviewer(name="reviewer")])
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_bounds() -> None:
     from mergecraft.friend.hosted.models import MyCiPipeline
 
@@ -190,7 +181,6 @@ def test_bounds() -> None:
     assert MyCiPipeline.model_validate([_reviewer(timeoutSeconds=900)]).root
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_reviewer_without_a_name_is_named_by_position() -> None:
     pipeline = [_reviewer(name=None), _reviewer(name=None)]
     reviewers = _normalise(pipeline)
@@ -198,7 +188,6 @@ def test_a_reviewer_without_a_name_is_named_by_position() -> None:
     assert reviewers[0].after is None
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_shape_two_pipeline_does_not_mutate_its_input() -> None:
     from mergecraft.friend.hosted.models import MyCiPipeline, to_v2
 

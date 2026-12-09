@@ -539,7 +539,16 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     client = build_client()
     files = record(client)
-    files.update(record(client, CONTRACT_2_CASES))
+    # The contract 2 answers are written once every route that answers them
+    # exists: a refusal recorded as an answer would pin a route's absence.
+    contract_two = record(client, CONTRACT_2_CASES)
+    answered = all(
+        payload["status"] == 200
+        for payload in (json.loads(data) for data in contract_two.values())
+        if "status" in payload
+    )
+    if answered:
+        files.update(contract_two)
     client.close()
     if args.write:
         write(files)

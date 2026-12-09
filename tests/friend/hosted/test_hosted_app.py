@@ -69,7 +69,6 @@ def test_meta_answers_contract_version_and_features(
     assert len(body["features"]) == len(set(body["features"]))
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_contract_version_is_two(hosted_client: Any, hosted_auth: dict[str, str]) -> None:
     """The editor speaks contract 2 and nothing answers under contract 1."""
     from mergecraft.friend.hosted import CONTRACT_VERSION

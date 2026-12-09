@@ -319,7 +319,6 @@ def _shape_two(pipeline: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
     return [reviewer.model_dump() for reviewer in to_v2(MyCiPipeline.model_validate(pipeline))]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_view_of_a_shape_one_pipeline_equals_the_view_of_its_to_v2(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -340,7 +339,6 @@ def test_the_view_of_a_shape_one_pipeline_equals_the_view_of_its_to_v2(
     assert shape_one.json() == shape_two.json()
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_agents_are_paired_by_name_when_the_pipeline_order_differs(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -396,7 +394,6 @@ def test_agents_are_paired_by_name_when_the_pipeline_order_differs(
     ]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_two_reviewers_with_the_same_after_are_in_one_level(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -445,7 +442,6 @@ def test_two_reviewers_with_the_same_after_are_in_one_level(
     assert levels["reviewer"] == levels["reviewer-2"]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_credential_env_is_accepted_and_in_no_answer(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:

@@ -261,7 +261,6 @@ REVIEWER = {
 }
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_reviewer_carries_the_spec_keys_and_their_bounds() -> None:
     from mergecraft.friend.hosted.models import MyCiReviewer
 
@@ -287,7 +286,6 @@ def test_a_reviewer_carries_the_spec_keys_and_their_bounds() -> None:
             MyCiReviewer.model_validate(bad)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_pipeline_accepts_both_shapes_and_refuses_a_mixed_one() -> None:
     from mergecraft.friend.hosted.models import MyCiPipeline
 
@@ -301,7 +299,6 @@ def test_the_pipeline_accepts_both_shapes_and_refuses_a_mixed_one() -> None:
         MyCiPipeline.model_validate([REVIEWER, [SLOT]])
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_v2_pipeline_reads_the_contract_two_fixtures() -> None:
     from mergecraft.friend.hosted.models import MyCiPipeline
 

@@ -211,7 +211,6 @@ def test_a_numeric_kind_is_named_in_the_refusal(
     assert "123" in refused["reason"]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize("key", ["label", "after", "lens", "required", "timeoutSeconds"])
 def test_pipeline_set_routes_to_my_ci(
     hosted_client: Any, hosted_auth: dict[str, str], key: str
@@ -222,7 +221,6 @@ def test_pipeline_set_routes_to_my_ci(
     assert body["myCi"] == [operation]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_pipeline_set_on_a_fixed_reviewer_is_refused(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
@@ -238,7 +236,6 @@ def test_pipeline_set_on_a_fixed_reviewer_is_refused(
     assert "fixed" in body["refused"][0]["reason"]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_pipeline_set_naming_a_my_ci_reviewer_is_my_ci(
     hosted_client: Any, hosted_auth: dict[str, str]
 ) -> None:
