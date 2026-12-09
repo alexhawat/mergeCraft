@@ -2,8 +2,8 @@
   "findings": [
     {
       "path": "pkg/retry.py",
-      "start_line": 5,
-      "end_line": 5,
+      "start_line": 4,
+      "end_line": 4,
       "severity": "Major",
       "category": "Maintainability & Code Quality",
       "message": "bare except"

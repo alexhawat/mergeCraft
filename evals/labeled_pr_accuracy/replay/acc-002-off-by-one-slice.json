@@ -6,7 +6,7 @@
       "end_line": 2,
       "severity": "Major",
       "category": "Functional Correctness",
-      "message": "off-by-one slice before fix"
+      "message": "off-by-one slice drops last element"
     }
   ]
 }

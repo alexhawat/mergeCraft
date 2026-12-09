@@ -6,7 +6,7 @@
       "end_line": 3,
       "severity": "Major",
       "category": "Functional Correctness",
-      "message": "guard inverted"
+      "message": "inverted null guard after change"
     }
   ]
 }

@@ -2028,7 +2028,7 @@ requires-dist = [
     { name = "pip-audit", marker = "extra == 'dev'", specifier = "==2.10.1" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = "==4.7.0" },
     { name = "pydantic", specifier = "==2.14.4" },
-    { name = "pydantic-evals", marker = "extra == 'dev'", specifier = ">=2.80.0" },
+    { name = "pydantic-evals", marker = "extra == 'dev'", specifier = "==2.80.0" },
     { name = "pydantic-settings", specifier = "==2.16.3" },
     { name = "pyjwt", extras = ["crypto"], specifier = "==2.15.1" },
     { name = "pyright", marker = "extra == 'dev'", specifier = "==1.1.414" },

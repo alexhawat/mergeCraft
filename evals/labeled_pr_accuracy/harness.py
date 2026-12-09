@@ -54,8 +54,12 @@ def _load_replay_findings(case_id: str) -> list[dict[str, Any]]:
 
 
 def _materialize_case_workspace(case: LabeledCase, root: Path) -> Path:
+    root_resolved = root.resolve()
     for file_ctx in case.files:
-        target = root / file_ctx.path
+        target = (root / file_ctx.path).resolve()
+        if root_resolved not in target.parents and target != root_resolved:
+            msg = f"refusing to write outside workspace: {file_ctx.path!r}"
+            raise ValueError(msg)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(file_ctx.content, encoding="utf-8")
     diff_path = root / "case.diff"
@@ -81,10 +85,12 @@ def _score_corpus(
     return aggregate_suite(per_case, mode=mode, pipeline_test_only=pipeline_test_only)
 
 
+def collect_replay_findings(corpus: CorpusManifest) -> dict[str, list[dict[str, Any]]]:
+    return {case.id: _load_replay_findings(case.id) for case in corpus.cases}
+
+
 def run_replay(corpus: CorpusManifest, *, slack: int | None = None) -> SuiteMetrics:
-    findings_by_case: dict[str, list[dict[str, Any]]] = {}
-    for case in corpus.cases:
-        findings_by_case[case.id] = _load_replay_findings(case.id)
+    findings_by_case = collect_replay_findings(corpus)
     return _score_corpus(
         corpus,
         mode="replay",
@@ -118,6 +124,13 @@ async def _live_review_case(case: LabeledCase, *, model: str) -> list[dict[str, 
         return [row for row in rows if isinstance(row, dict)]
 
 
+def collect_live_findings(corpus: CorpusManifest, *, model: str) -> dict[str, list[dict[str, Any]]]:
+    findings_by_case: dict[str, list[dict[str, Any]]] = {}
+    for case in corpus.cases:
+        findings_by_case[case.id] = asyncio.run(_live_review_case(case, model=model))
+    return findings_by_case
+
+
 def run_live(corpus: CorpusManifest, *, model: str, slack: int | None = None) -> SuiteMetrics:
     if not has_credentials_for_slug(model):
         sys.stderr.write(
@@ -125,9 +138,7 @@ def run_live(corpus: CorpusManifest, *, model: str, slack: int | None = None) ->
             f"Set a provider API key (e.g. OPENAI_API_KEY) and optional {DEFAULT_MODEL_ENV}.\n"
         )
         raise SystemExit(0)
-    findings_by_case: dict[str, list[dict[str, Any]]] = {}
-    for case in corpus.cases:
-        findings_by_case[case.id] = asyncio.run(_live_review_case(case, model=model))
+    findings_by_case = collect_live_findings(corpus, model=model)
     return _score_corpus(
         corpus,
         mode="live",
@@ -157,20 +168,44 @@ def _print_metrics(metrics: SuiteMetrics) -> None:
     sys.stdout.write("\n".join(lines) + "\n")
 
 
-def _build_pydantic_eval_dataset(corpus: CorpusManifest) -> Dataset[str, SuiteMetrics]:
+def _case_metrics(
+    case: LabeledCase,
+    findings_by_case: dict[str, list[dict[str, Any]]],
+    *,
+    slack: int,
+) -> dict[str, float]:
+    rows = findings_by_case.get(case.id, [])
+    findings = reported_rows_to_findings(rows)
+    report = score_labeled_case(case, findings, slack=slack)
+    return {
+        "recall": float(report.recall),
+        "precision": float(report.precision),
+        "f1": float(report.f1),
+    }
+
+
+def _run_pydantic_eval(
+    corpus: CorpusManifest,
+    findings_by_case: dict[str, list[dict[str, Any]]],
+    *,
+    slack: int,
+) -> None:
     cases = [
-        Case(
-            name=row.id,
-            inputs=row.id,
-            metadata={"title": row.title, "clean": row.clean},
-        )
+        Case(name=row.id, inputs=row.id, metadata={"title": row.title, "clean": row.clean})
         for row in corpus.cases
     ]
-    return Dataset(
+    dataset = Dataset(
         name="labeled_pr_accuracy",
         cases=cases,
         evaluators=[RecallEvaluator(), PrecisionEvaluator(), F1Evaluator()],
     )
+    case_by_id = {row.id: row for row in corpus.cases}
+
+    def _task(case_id: str) -> dict[str, float]:
+        case = case_by_id[case_id]
+        return _case_metrics(case, findings_by_case, slack=slack)
+
+    dataset.evaluate_sync(_task)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -184,11 +219,32 @@ def main(argv: list[str] | None = None) -> int:
 
     corpus = load_corpus(args.corpus)
 
+    slack = args.slack if args.slack is not None else corpus.default_line_slack
     if args.mode == "replay":
-        metrics = run_replay(corpus, slack=args.slack)
+        findings_by_case = collect_replay_findings(corpus)
+        metrics = _score_corpus(
+            corpus,
+            mode="replay",
+            findings_for_case=findings_by_case,
+            pipeline_test_only=True,
+            slack=slack,
+        )
     else:
         model = os.environ.get(DEFAULT_MODEL_ENV, DEFAULT_MODEL).strip() or DEFAULT_MODEL
-        metrics = run_live(corpus, model=model, slack=args.slack)
+        if not has_credentials_for_slug(model):
+            sys.stderr.write(
+                f"SKIP: no credentials for model {model!r}. "
+                f"Set a provider API key (e.g. OPENAI_API_KEY) and optional {DEFAULT_MODEL_ENV}.\n"
+            )
+            raise SystemExit(0)
+        findings_by_case = collect_live_findings(corpus, model=model)
+        metrics = _score_corpus(
+            corpus,
+            mode="live",
+            findings_for_case=findings_by_case,
+            pipeline_test_only=False,
+            slack=slack,
+        )
 
     if args.json:
         sys.stdout.write(
@@ -211,13 +267,7 @@ def main(argv: list[str] | None = None) -> int:
     else:
         _print_metrics(metrics)
 
-    # Exercise pydantic-evals report wiring (deterministic; uses computed metrics).
-    dataset = _build_pydantic_eval_dataset(corpus)
-
-    def _task(_case_id: str) -> SuiteMetrics:
-        return metrics
-
-    _ = dataset.evaluate_sync(_task)
+    _run_pydantic_eval(corpus, findings_by_case, slack=slack)
     return 0
 
 

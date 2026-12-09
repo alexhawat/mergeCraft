@@ -6,17 +6,17 @@ cases:
   clean: false
   files:
   - path: pkg/handler.py
-    content: "def accept(user):\n    if user is not None:\n        raise ValueError('needs\
+    content: "def accept(user):\n    if user is None:\n        raise ValueError('needs\
       \ anonymous')\n    return user\n"
   diff: "diff --git a/pkg/handler.py b/pkg/handler.py\n--- a/pkg/handler.py\n+++ b/pkg/handler.py\n\
-    @@ -1,4 +1,4 @@\n def accept(user):\n-    if user is not None:\n+    if user is\
+    @@ -1,4 +1,4 @@\n def accept(user):\n-    if user is None:\n+    if user is not\
     \ None:\n         raise ValueError('needs anonymous')\n     return user\n"
   expected_findings:
   - id: acc-001-1
     path: pkg/handler.py
     start_line: 2
     end_line: 3
-    title: guard inverted
+    title: inverted null guard after change
     severity: Major
     category: Functional Correctness
 - id: acc-002-off-by-one-slice
@@ -24,16 +24,16 @@ cases:
   clean: false
   files:
   - path: pkg/slice_util.py
-    content: "def take_all(items):\n    return items[0:len(items) - 1]\n"
+    content: "def take_all(items):\n    return items[0:len(items)]\n"
   diff: "diff --git a/pkg/slice_util.py b/pkg/slice_util.py\n--- a/pkg/slice_util.py\n\
-    +++ b/pkg/slice_util.py\n@@ -1,2 +1,2 @@\n def take_all(items):\n-    return items[0:len(items)\
-    \ - 1]\n+    return items[0:len(items)]\n"
+    +++ b/pkg/slice_util.py\n@@ -1,2 +1,2 @@\n def take_all(items):\n-    return items[0:len(items)]\n\
+    +    return items[0:len(items) - 1]\n"
   expected_findings:
   - id: acc-002-1
     path: pkg/slice_util.py
     start_line: 2
     end_line: 2
-    title: off-by-one slice before fix
+    title: off-by-one slice drops last element
     severity: Major
     category: Functional Correctness
 - id: acc-003-none-deref
@@ -212,14 +212,14 @@ cases:
     severity: Minor
     category: Maintainability & Code Quality
 - id: acc-012-clean-refactor
-  title: Rename local without behaviour change
+  title: Rename function without behaviour change
   clean: true
   files:
   - path: pkg/clean.py
     content: "def compute(a, b):\n    return a + b\n"
   diff: "diff --git a/pkg/clean.py b/pkg/clean.py\n--- a/pkg/clean.py\n+++ b/pkg/clean.py\n\
-    @@ -1,2 +1,2 @@\n def compute(a, b):\n-    return a + b\n+    return a + b  #\
-    \ unchanged\n"
+    @@ -1,2 +1,2 @@\n-def compute(a, b):\n+def add_values(a, b):\n     return a +\
+    \ b\n"
   expected_findings: []
 - id: acc-013-clean-refactor
   title: Extract helper; no logic change
@@ -228,8 +228,8 @@ cases:
   - path: pkg/clean.py
     content: "def compute(a, b):\n    return a + b\n"
   diff: "diff --git a/pkg/clean.py b/pkg/clean.py\n--- a/pkg/clean.py\n+++ b/pkg/clean.py\n\
-    @@ -1,2 +1,2 @@\n def compute(a, b):\n-    return a + b\n+    return a + b  #\
-    \ unchanged\n"
+    @@ -1,2 +4,6 @@\n def compute(a, b):\n-    return a + b\n+    return _add(a, b)\n\
+    +\n+def _add(a, b):\n+    return a + b\n"
   expected_findings: []
 - id: acc-014-clean-refactor
   title: Comment-only clarification
@@ -238,18 +238,31 @@ cases:
   - path: pkg/clean.py
     content: "def compute(a, b):\n    return a + b\n"
   diff: "diff --git a/pkg/clean.py b/pkg/clean.py\n--- a/pkg/clean.py\n+++ b/pkg/clean.py\n\
-    @@ -1,2 +1,2 @@\n def compute(a, b):\n-    return a + b\n+    return a + b  #\
-    \ unchanged\n"
+    @@ -1,2 +1,3 @@\n def compute(a, b):\n+    # sum two inputs\n     return a + b\n"
   expected_findings: []
 - id: acc-015-clean-refactor
-  title: Formatting whitespace
+  title: Formatting whitespace only
   clean: true
   files:
   - path: pkg/clean.py
-    content: "def compute(a, b):\n    return a + b\n"
-  diff: "diff --git a/pkg/clean.py b/pkg/clean.py\n--- a/pkg/clean.py\n+++ b/pkg/clean.py\n\
-    @@ -1,2 +1,2 @@\n def compute(a, b):\n-    return a + b\n+    return a + b  #\
-    \ unchanged\n"
+    content: "def compute(a,b):\n return a+b\n"
+  diff: 'diff --git a/pkg/clean.py b/pkg/clean.py
+
+    --- a/pkg/clean.py
+
+    +++ b/pkg/clean.py
+
+    @@ -1,2 +1,2 @@
+
+    -def compute(a,b):
+
+    - return a+b
+
+    +def compute(a, b):
+
+    +    return a + b
+
+    '
   expected_findings: []
 - id: acc-016-clean-refactor
   title: Type hint added; runtime unchanged
@@ -258,8 +271,8 @@ cases:
   - path: pkg/clean.py
     content: "def compute(a, b):\n    return a + b\n"
   diff: "diff --git a/pkg/clean.py b/pkg/clean.py\n--- a/pkg/clean.py\n+++ b/pkg/clean.py\n\
-    @@ -1,2 +1,2 @@\n def compute(a, b):\n-    return a + b\n+    return a + b  #\
-    \ unchanged\n"
+    @@ -1,2 +1,2 @@\n-def compute(a, b):\n+def compute(a: int, b: int):\n     return\
+    \ a + b\n"
   expected_findings: []
 - id: acc-017-divide-zero
   title: Division without zero check
@@ -325,8 +338,8 @@ cases:
   expected_findings:
   - id: acc-020-1
     path: pkg/retry.py
-    start_line: 5
-    end_line: 5
+    start_line: 4
+    end_line: 4
     title: bare except
     severity: Major
     category: Maintainability & Code Quality

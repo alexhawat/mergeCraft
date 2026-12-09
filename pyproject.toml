@@ -111,7 +111,7 @@ dev = [
     "typos==1.52.2",
     # BR0 / D14b — property-based tests for redaction transforms (BR1 RED suite).
     "hypothesis==6.170.23",
-    "pydantic-evals>=2.80.0",
+    "pydantic-evals==2.80.0",
 ]
 
 [tool.uv]

@@ -6,28 +6,26 @@ from dataclasses import dataclass
 
 from pydantic_evals.evaluators import Evaluator, EvaluatorContext
 
-from evals.labeled_pr_accuracy.scoring import SuiteMetrics
-
 
 @dataclass
 class RecallEvaluator(Evaluator):
-    """Corpus recall from a :class:`SuiteMetrics` task output."""
+    """Per-case recall from a scored replay/live run."""
 
-    def evaluate(self, ctx: EvaluatorContext[object, SuiteMetrics, object]) -> float:
-        return float(ctx.output.recall)
+    def evaluate(self, ctx: EvaluatorContext[object, dict[str, float], object]) -> float:
+        return float(ctx.output["recall"])
 
 
 @dataclass
 class PrecisionEvaluator(Evaluator):
-    """Corpus precision from a :class:`SuiteMetrics` task output."""
+    """Per-case corpus-confirmed precision."""
 
-    def evaluate(self, ctx: EvaluatorContext[object, SuiteMetrics, object]) -> float:
-        return float(ctx.output.precision)
+    def evaluate(self, ctx: EvaluatorContext[object, dict[str, float], object]) -> float:
+        return float(ctx.output["precision"])
 
 
 @dataclass
 class F1Evaluator(Evaluator):
-    """Corpus F1 from a :class:`SuiteMetrics` task output."""
+    """Per-case F1."""
 
-    def evaluate(self, ctx: EvaluatorContext[object, SuiteMetrics, object]) -> float:
-        return float(ctx.output.f1)
+    def evaluate(self, ctx: EvaluatorContext[object, dict[str, float], object]) -> float:
+        return float(ctx.output["f1"])

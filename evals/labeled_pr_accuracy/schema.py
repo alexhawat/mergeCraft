@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, Final
 
@@ -27,6 +28,8 @@ class FileContext(BaseModel):
         normalized = value.strip().lstrip("./")
         if not normalized:
             raise ValueError("path must be non-empty")
+        if ".." in Path(normalized).parts:
+            raise ValueError("path must not contain '..' segments")
         return normalized
 
 
@@ -49,6 +52,8 @@ class GroundTruthFinding(BaseModel):
         normalized = value.strip().lstrip("./")
         if not normalized:
             raise ValueError("path must be non-empty")
+        if ".." in Path(normalized).parts:
+            raise ValueError("path must not contain '..' segments")
         return normalized
 
     @field_validator("severity")
@@ -136,3 +141,52 @@ def load_corpus(path: Path | None = None) -> CorpusManifest:
 
 def replay_dir() -> Path:
     return Path(__file__).resolve().parent / "replay"
+
+
+def head_added_lines(diff: str) -> dict[str, set[int]]:
+    """Map each post-image path to line numbers touched by ``+`` hunks."""
+    current_file: str | None = None
+    new_line = 0
+    by_path: dict[str, set[int]] = {}
+    for line in diff.splitlines():
+        if line.startswith("+++ b/"):
+            current_file = line[6:].strip()
+            by_path.setdefault(current_file, set())
+            new_line = 0
+            continue
+        if current_file is None:
+            continue
+        if line.startswith("@@"):
+            match = re.search(r"\+(\d+)", line)
+            new_line = int(match.group(1)) - 1 if match else 0
+            continue
+        if line.startswith("+"):
+            new_line += 1
+            by_path[current_file].add(new_line)
+        elif line.startswith(" "):
+            new_line += 1
+    return by_path
+
+
+def validate_case_anchors(case: LabeledCase) -> None:
+    """Bug-case labels must overlap a ``+`` line in the case diff (post-image)."""
+    if case.clean:
+        return
+    added = head_added_lines(case.diff)
+    for finding in case.expected_findings:
+        path_lines = added.get(finding.path, set())
+        if not path_lines:
+            msg = f"{case.id}: no added lines for path {finding.path!r}"
+            raise ValueError(msg)
+        span = set(range(finding.start_line, finding.end_line + 1))
+        if not span.intersection(path_lines):
+            msg = (
+                f"{case.id}: expected finding {finding.id!r} lines "
+                f"{finding.start_line}-{finding.end_line} do not touch added diff lines"
+            )
+            raise ValueError(msg)
+
+
+def validate_corpus_anchors(corpus: CorpusManifest) -> None:
+    for case in corpus.cases:
+        validate_case_anchors(case)

@@ -48,7 +48,7 @@ def ground_truth_to_baseline(rows: Iterable[GroundTruthFinding]) -> list[Baselin
             title=row.title,
             severity=row.severity,
             category=row.category,
-            provenance="human",
+            provenance="agent-seeded",
         )
         for row in rows
     ]
@@ -96,7 +96,7 @@ def score_labeled_case(
 ) -> ScoreReport:
     """Score one case. Clean cases use closed-world semantics for false positives."""
     issues = ground_truth_to_baseline(case.expected_findings)
-    closed_world = case.clean or bool(issues)
+    closed_world = case.clean
     report = score_findings(issues, findings, slack=slack, closed_world=closed_world)
     if not require_category_match or not report.matches:
         return report
