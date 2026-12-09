@@ -184,7 +184,9 @@ def test_hosted_process_serves_the_socket_and_stops_cleanly(socket_dir: Path) ->
                 "/api/hosted/meta", headers={"Authorization": f"Bearer {hosted.token}"}
             )
             assert authorised.status_code == 200
-            assert authorised.json()["contract"] == 1
+            from mergecraft.friend.hosted import CONTRACT_VERSION
+
+            assert authorised.json()["contract"] == CONTRACT_VERSION
             # A compute request writes into a per-request temporary directory;
             # it must work in the real process, whose socket setup must not
             # leave a umask behind that makes every directory unwritable.

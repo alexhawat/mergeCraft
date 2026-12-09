@@ -184,7 +184,7 @@ def test_bounds() -> None:
     for pipeline in refused:
         with pytest.raises(ValidationError):
             MyCiPipeline.model_validate(pipeline)
-    accepted = MyCiPipeline.model_validate([_reviewer() for _ in range(16)])
+    accepted = MyCiPipeline.model_validate([_reviewer(name=None) for _ in range(16)])
     assert len(accepted.root) == 16
     assert MyCiPipeline.model_validate([_reviewer(timeoutSeconds=60)]).root
     assert MyCiPipeline.model_validate([_reviewer(timeoutSeconds=900)]).root

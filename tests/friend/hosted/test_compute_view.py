@@ -361,8 +361,26 @@ def test_agents_are_paired_by_name_when_the_pipeline_order_differs(
         },
         secretNames=["OPENAI_API_KEY"],
     )
-    pipeline = _shape_two(PIPELINE)
-    pipeline.reverse()
+    pipeline = [
+        {
+            "name": "reviewer-2",
+            "label": "Second",
+            "after": None,
+            "lens": None,
+            "required": True,
+            "timeoutSeconds": None,
+            "chain": list(PIPELINE[1]),
+        },
+        {
+            "name": "reviewer",
+            "label": "First",
+            "after": "reviewer-2",
+            "lens": None,
+            "required": True,
+            "timeoutSeconds": None,
+            "chain": [PIPELINE[0][0]],
+        },
+    ]
     response = _view(
         hosted_client,
         hosted_auth,

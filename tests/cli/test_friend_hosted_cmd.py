@@ -229,9 +229,11 @@ def test_a_regular_file_at_the_socket_path_is_refused(
 def test_print_contract_prints_the_number_and_exits_0(
     monkeypatch: pytest.MonkeyPatch, socket_dir: Path
 ) -> None:
+    from mergecraft.friend.hosted import CONTRACT_VERSION
+
     result = CliRunner().invoke(app, ["friend", "--hosted", "--print-contract"], env=ENV)
     assert result.exit_code == 0
-    assert result.stdout == "1\n"
+    assert result.stdout == f"{CONTRACT_VERSION}\n"
     assert list(socket_dir.iterdir()) == []
 
 
