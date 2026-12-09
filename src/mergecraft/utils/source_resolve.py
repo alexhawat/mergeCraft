@@ -17,7 +17,11 @@ from loguru import logger
 from mergecraft.security.egress import SsrfBlockedError, guard_external_url
 from mergecraft.utils.git_hardening import git_argv
 from mergecraft.utils.git_setup import git_env_for_token, scrub_clone_credentials
-from mergecraft.utils.offline_diff import DiffMaterialization, materialize_diff
+from mergecraft.utils.offline_diff import (
+    DiffMaterialization,
+    materialize_diff,
+    refuse_option_like_revision,
+)
 from mergecraft.utils.runtime_artifacts import is_untracked_runtime_artifact
 from mergecraft.utils.workspace import register_workspace_root
 
@@ -190,6 +194,7 @@ def acquire(
     max_files: int = DEFAULT_MAX_FILES,
 ) -> AcquiredSource:
     """Acquire a foreign repository with URL, credential, and size policy (TS3)."""
+    refuse_option_like_revision(source.ref, option="--head")
     validate_clone_url(source.url)
     if dest.exists():
         shutil.rmtree(dest, ignore_errors=True)
@@ -210,6 +215,7 @@ def acquire(
             str(depth),
             "--no-tags",
             "--no-recurse-submodules",
+            "--end-of-options",
             "origin",
             source.ref,
         ]
@@ -446,6 +452,7 @@ def _fetch_remote_ref(
             "--depth",
             str(depth),
             "--no-tags",
+            "--end-of-options",
             "origin",
             f"{ref}:refs/remotes/origin/{ref}",
         ],
@@ -482,6 +489,10 @@ def resolve_workspace(spec: SourceResolverSpec) -> ResolvedWorkspace:
 
     repo = spec.repo.strip()
     if _is_remote_source(repo):
+        if spec.base is not None:
+            refuse_option_like_revision(spec.base, option="--base")
+        if spec.head is not None:
+            refuse_option_like_revision(spec.head, option="--head")
         auth = resolve_auth_token(explicit=spec.token)
         url = _normalize_remote_repo(repo)
         ref = spec.head or "main"

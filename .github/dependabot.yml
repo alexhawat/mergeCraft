@@ -27,7 +27,8 @@ version: 2
 # - `target-branch` only applies to version updates. Security updates always
 #   open against the default branch (`main`), and with a non-default target the
 #   options below (the `*-security` groups included) no longer apply to them.
-#   They are merged on `main` unless the lane's router moves them to `dep_test`.
+#   They cannot merge on `main` (only `test` merges into it): their base has to
+#   be changed to `test` or `dep_test`, by hand or by the lane's router.
 # - Dependabot reads the manifests on the target branch, so `dep_test` must be
 #   kept level with `main`: after each promotion, `main` is merged back into it.
 #
