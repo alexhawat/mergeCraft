@@ -60,10 +60,10 @@ This repository has no separate App approval workflow. Self-review publishes a
 COMMENT review and the `mergecraft review` job; that job is a required check of
 `require-ci-on-main` (with ten `Verify (…)` checks) and enforces the gate from
 the run's own verdict. The `mergecraft-approval` check-run corroborates that
-verdict. `protect-main` also asks for one approving review and a code-owner
-review, but the repository's admin role may bypass it (`bypass_mode: always`)
-and no recent merge carried an approving review, so that rule is not what gates
-today. The reviewer can publish reviews and checks, so COMMENT-only
+verdict. `protect-main` requires a pull request and resolved review threads, but
+no approving review is required (`required_approving_review_count: 0`), and the
+admin role can still bypass that pull-request requirement (`bypass_mode:
+always`). The reviewer can publish reviews and checks, so COMMENT-only
 configuration and check provenance are not an independent approval boundary.
 
 **Gate provenance.** The approval gate trusts **this run's own evidence-packet

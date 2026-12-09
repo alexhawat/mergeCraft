@@ -242,9 +242,11 @@ acceptance. Keep the existing required static check names in branch protection.
 
 What gates a merge to ``main`` today is ``require-ci-on-main``: ten ``Verify (…)``
 checks and ``mergecraft review``, strict and without a bypass. ``protect-main``
-also asks for one approving review and a code-owner review; the repository's
-admin role may bypass it (``bypass_mode: always``) and no recent merge carried an
-approving review. See ``docs/ci-tiers.md`` § What gates a merge.
+requires a pull request and resolved review threads, but no approving review is
+required (``required_approving_review_count: 0``, ``require_code_owner_review:
+false``); the repository's admin role can still bypass that pull-request
+requirement (``bypass_mode: always``). See ``docs/ci-tiers.md`` § What gates a
+merge.
 
 A workflow that fails at startup (`startup_failure`) may produce no check
 runs, for example when reusable-workflow permissions are incompatible. Missing
@@ -292,12 +294,12 @@ the permissions mismatch at authoring time.
 
 ### Dependabot code-owner approval
 
-`protect-main` requires a code-owner approval on every pull request. Neither
-rulesets nor CODEOWNERS can exempt a particular author, and an App review never
-counts as a code-owner approval (`.github/CODEOWNERS`).
-`.github/workflows/dependabot-approve.yml` therefore approves Dependabot pull
-requests with a code-owner user account's token, hourly and on demand, so they
-no longer wait on a human code owner.
+`protect-main` no longer requires a code-owner approval on a pull request: the
+review rule needs a pull request and resolved threads, with no approving review
+required. `.github/workflows/dependabot-approve.yml` is retained for branches
+that still require one; it approves Dependabot pull requests with a code-owner
+user account's token, hourly and on demand, and an App review never counts as a
+code-owner approval (`.github/CODEOWNERS`).
 
 It approves only a pull request whose net diff is exactly Dependabot's own signed
 commit. A maintainer's "Update branch" merge is fine; any other commit is not.
@@ -388,8 +390,8 @@ refactors. It is `main` plus the changes of that kind not yet promoted.
 - **How it reaches `main`.** A few times a day the automation opens a
   promotion pull request from `dep_test` into `main`. It is an ordinary pull
   request: it runs every check, gets the mergeCraft review, and needs the
-  code-owner approval the `main` rulesets ask for. A maintainer merges it with a
-  merge commit, and `main` is then merged back into `dep_test` so the two stay
+  required checks; no approving review is required. A maintainer merges it with
+  a merge commit, and `main` is then merged back into `dep_test` so the two stay
   level.
 
 Dependabot **security** updates ignore its target branch and still open against

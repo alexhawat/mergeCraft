@@ -94,13 +94,13 @@ these eleven checks on the head commit, all green, on an up-to-date branch
 - `Verify (tests py3.14 2/2)`
 - `mergecraft review`
 
-`protect-main` also asks for one approving review, a code-owner review and
-resolved review threads. The repository's **admin role may bypass it**
-(`bypass_mode: always`), and none of the last 18 merged pull requests carried an
-approving review, so that rule is not what gates a merge today. The eleven
-checks above are. Read a ruleset's bypass actors with
-`gh api repos/<owner>/<repo>/rulesets/<id>`; the API only returns them to a
-caller with write access.
+`protect-main` requires a pull request and resolved review threads. No approving
+review is required (`required_approving_review_count: 0`,
+`require_code_owner_review: false`), and the repository's **admin role can still
+bypass** that pull-request requirement (`bypass_mode: always`). The eleven checks
+above, which have no bypass, are what actually gate a merge. Read a ruleset's
+bypass actors with `gh api repos/<owner>/<repo>/rulesets/<id>`; the API only
+returns them to a caller with write access.
 
 ## Job inventory: `ci.yml`
 

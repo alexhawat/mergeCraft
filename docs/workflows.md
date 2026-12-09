@@ -351,9 +351,9 @@ code:
 **Promotion into `main` is an ordinary pull request.** It runs every workflow a
 pull request into `main` runs, including the mergeCraft review. What gates it is
 `require-ci-on-main`: ten `Verify (…)` checks and `mergecraft review`, strict and
-without a bypass. `protect-main`'s approving-review and code-owner rules are
-bypassed by the admin role today; see
-[What gates a merge](ci-tiers.md#what-gates-a-merge).
+without a bypass. `protect-main` requires a pull request and resolved review
+threads; no approving review is required, and the admin role can still bypass
+that requirement; see [What gates a merge](ci-tiers.md#what-gates-a-merge).
 
 ## Action pin and evidence artifacts
 
