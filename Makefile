@@ -20,7 +20,7 @@ PRE_COMMIT ?= $(UV) run pre-commit
 SHELL := /bin/bash
 
 .PHONY: help setup install lockcheck npm-lockcheck lint format typecheck pyright test security security-bandit security-deps \
-	precommit build ci ci-static ci-steps ci-resume ci-reset catalog-check docker-build clean \
+	precommit build ci ci-static ci-steps ci-resume ci-reset catalog-check catalog-pins catalog-pins-check docker-build clean \
 	lint-test-honesty \
 	mutation-test-decisions \
 	mutation-test-gates \
@@ -178,6 +178,12 @@ pyright-new-tests: ## Gate Python test modules added since MERGECRAFT_TEST_TYPE_
 
 catalog-check: ## Manifest fixture/doc/severity gate (C5/C6)
 	$(UV) run python -m mergecraft.analyzers.catalog_docs
+
+catalog-pins: ## Regenerate the typos/vulture/bandit catalog versions and doc rows from uv.lock
+	$(UV) run python scripts/sync_catalog_pins.py
+
+catalog-pins-check: ## Fail when those catalog copies lag uv.lock; scheduled on main, never a required PR check
+	$(UV) run python scripts/sync_catalog_pins.py --check
 
 agents-check: ## Agent registry model/prompt/tool validation gate (AP1)
 	$(UV) run python -m mergecraft.agents.catalog_docs
