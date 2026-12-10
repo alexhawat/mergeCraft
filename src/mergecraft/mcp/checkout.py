@@ -11,6 +11,7 @@ import subprocess
 import zipfile
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -457,17 +458,46 @@ def _as_mapping(value: object) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
-def _filter_trusted_runs(runs: object, *, pull_number: int) -> list[dict[str, Any]]:
+def _parse_github_timestamp(raw: object) -> datetime | None:
+    """Return the aware datetime a GitHub ISO-8601 timestamp names, else ``None``.
+
+    Total: a missing, non-string or unparseable value is ``None``, never an
+    exception. A timestamp with no offset is read as UTC, the zone GitHub writes.
+    """
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def _filter_trusted_runs(
+    runs: object, *, pull_number: int, pull_created_at: datetime
+) -> list[dict[str, Any]]:
     """Return the trusted runs for ``pull_number``, newest first (HS8).
 
     Trusted means a ``pull_request_target`` run that completed (``success`` or
-    ``failure``) and names this PR. ``pull_request_target`` always runs the default branch's
-    workflow definition, so a workflow added or edited on the PR branch cannot
-    produce one — that is the property the checkpoint relies on.
+    ``failure``), names this PR, and was created no earlier than the PR itself.
+    ``pull_request_target`` always runs the default branch's workflow definition,
+    so a workflow added or edited on the PR branch cannot produce one — that is
+    the property the checkpoint relies on.
+
+    The creation-time bound is what makes "names this PR" true. The Actions API
+    fills a run's ``pull_requests`` from the pull requests *currently* open on
+    the run's head branch, not from the pull request the run reviewed. A head
+    branch reused after its pull request merged therefore hands every older run
+    on that branch to the new pull request: the new PR would adopt the merged
+    PR's checkpoint, review the whole range since that head as "incremental",
+    and count the merged PR's runs as its own rounds. A run created before the
+    pull request existed cannot have reviewed it, so it is dropped; a run whose
+    creation time is unreadable cannot be placed and is dropped too.
     """
     if not isinstance(runs, list):
         return []
     trusted: list[dict[str, Any]] = []
+    predating = 0
     for run in runs:
         row = _as_mapping(run)
         if row.get("event") != _TRUSTED_RUN_EVENT:
@@ -479,7 +509,18 @@ def _filter_trusted_runs(runs: object, *, pull_number: int) -> list[dict[str, An
         }
         if pull_number not in pull_numbers:
             continue
+        run_created_at = _parse_github_timestamp(row.get("created_at"))
+        if run_created_at is None or run_created_at < pull_created_at:
+            predating += 1
+            continue
         trusted.append(dict(row))
+    if predating:
+        logger.info(
+            "run-bound checkpoint: ignored {} run(s) the Actions API lists for PR #{} that "
+            "were not created after it (an earlier pull request on the same head branch)",
+            predating,
+            pull_number,
+        )
     trusted.sort(key=lambda row: str(row.get("created_at") or ""), reverse=True)
     return trusted
 
@@ -677,18 +718,32 @@ def _coerce_int(raw: object) -> int | None:
 
 
 async def recover_run_bound_review_state(
-    ctx: ToolContext, *, pull_number: int
+    ctx: ToolContext, *, pull_number: int, pull_created_at: str
 ) -> RunBoundReviewState:
     """Read the run-bound checkpoint and sticky id from trusted workflow runs (HS8).
 
     A trusted run is a completed (``success`` or ``failure``)
-    ``pull_request_target`` run of ``.github/workflows/mergecraft.yml`` for this PR
-    whose evidence artefact names a ``reviewed_head_sha``. The newest such run's
-    evidence packet supplies ``reviewed_head_sha`` and ``progress_comment_id``; the
-    round index counts that run and every older trusted run. Anything unavailable — an unreadable artefact, an Actions API
-    error, no trusted run — is fail-closed (``""`` / ``0`` / ``None``) with one
-    warning naming the reason, never a fabricated checkpoint.
+    ``pull_request_target`` run of ``.github/workflows/mergecraft.yml`` for this PR,
+    created no earlier than the PR (``pull_created_at``, the pull request's own
+    ``created_at``), whose evidence artefact names a ``reviewed_head_sha``. The
+    newest such run's evidence packet supplies ``reviewed_head_sha`` and
+    ``progress_comment_id``; the round index counts that run and every older
+    trusted run. Anything unavailable — an unreadable artefact, an Actions API
+    error, no trusted run, a pull request with no readable creation time — is
+    fail-closed (``""`` / ``0`` / ``None``) with one warning naming the reason,
+    never a fabricated checkpoint.
     """
+    created_at = _parse_github_timestamp(pull_created_at)
+    if created_at is None:
+        # Without it a run of an earlier pull request on the same head branch
+        # cannot be told from this one's (see ``_filter_trusted_runs``).
+        logger.warning(
+            "run-bound checkpoint: PR #{} has no readable creation time ({!r}), so its runs "
+            "cannot be told from an earlier pull request's on the same head branch; falling back",
+            pull_number,
+            pull_created_at,
+        )
+        return _UNAVAILABLE_RUN_BOUND_STATE
     try:
         runs = await _list_mergecraft_workflow_runs(ctx)
     except Exception as err:
@@ -697,7 +752,7 @@ async def recover_run_bound_review_state(
             _describe_run_api_error(err),
         )
         return _UNAVAILABLE_RUN_BOUND_STATE
-    trusted = _filter_trusted_runs(runs, pull_number=pull_number)
+    trusted = _filter_trusted_runs(runs, pull_number=pull_number, pull_created_at=created_at)
     if not trusted:
         return _UNAVAILABLE_RUN_BOUND_STATE
     # Newest first: a run that carries no usable evidence artefact (it failed before
@@ -765,7 +820,7 @@ def _is_trusted_self_review_run(ctx: ToolContext) -> bool:
 
 
 async def _consume_run_bound_review_state(
-    ctx: ToolContext, *, pull_number: int
+    ctx: ToolContext, *, pull_number: int, pull_created_at: str
 ) -> RunBoundReviewState:
     """Read and record the run-bound checkpoint on the run's tool state (HS8).
 
@@ -776,7 +831,9 @@ async def _consume_run_bound_review_state(
     """
     if not _is_trusted_self_review_run(ctx):
         return _UNAVAILABLE_RUN_BOUND_STATE
-    state = await recover_run_bound_review_state(ctx, pull_number=pull_number)
+    state = await recover_run_bound_review_state(
+        ctx, pull_number=pull_number, pull_created_at=pull_created_at
+    )
     ctx.tool_state.run_bound_progress_comment_id = state.progress_comment_id
     return state
 
@@ -1420,7 +1477,9 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         # HS8 — read the run-bound checkpoint once and record the sticky id on
         # the tool state so HS1's selection can use it. Fail-closed when the
         # trusted evidence is unavailable; the publisher scan below then applies.
-        run_bound = await _consume_run_bound_review_state(ctx, pull_number=pull_number)
+        run_bound = await _consume_run_bound_review_state(
+            ctx, pull_number=pull_number, pull_created_at=str(pr.get("created_at") or "")
+        )
 
         local_branch = f"pr-{pull_number}"
 
