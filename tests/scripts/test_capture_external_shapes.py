@@ -384,7 +384,7 @@ def test_the_github_201_review_body_leaks_no_owner_or_login(
     code = module.main(
         [
             "--github-repo",
-            "example/scratch",
+            "octo-scratch/sandbox-repo",
             "--scenarios",
             "review_created_201",
             "--out",
@@ -470,7 +470,7 @@ def test_a_422_scenario_does_not_accept_a_server_error(
     code = module.main(
         [
             "--github-repo",
-            "example/scratch",
+            "octo-scratch/sandbox-repo",
             "--scenarios",
             "review_422_unanchorable",
             "--out",
@@ -554,7 +554,7 @@ def test_the_github_flow_records_a_refused_review_and_cleans_up(
     code = module.main(
         [
             "--github-repo",
-            "example/scratch",
+            "octo-scratch/sandbox-repo",
             "--scenarios",
             "review_422_unanchorable",
             "--out",
@@ -604,7 +604,7 @@ def test_dry_run_prints_a_command_per_scenario_and_writes_nothing(
             "--providers",
             "claude-code",
             "--github-repo",
-            "example/scratch",
+            "octo-scratch/sandbox-repo",
             "--out",
             str(out),
         ]
@@ -715,7 +715,7 @@ def _run_against(
     _env(tmp_path / "bin", monkeypatch, tmp_path)
     out = tmp_path / "recorded"
     code = module.main(
-        ["--github-repo", "example/scratch", "--scenarios", scenario, "--out", str(out)]
+        ["--github-repo", "octo-scratch/sandbox-repo", "--scenarios", scenario, "--out", str(out)]
     )
     return code, out
 
@@ -755,7 +755,7 @@ def test_each_run_creates_and_deletes_only_its_own_branch(
     created = fake.created_refs[0]
     assert created != "refs/heads/mergecraft-capture"
     deleted = [path for method, path in fake.seen if method == "DELETE"]
-    assert deleted == [f"/repos/example/scratch/git/{created}"]
+    assert deleted == [f"/repos/octo-scratch/sandbox-repo/git/{created}"]
 
 
 def test_the_stale_commit_scenario_advances_the_head_and_records_the_refusal(

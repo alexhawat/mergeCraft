@@ -51,6 +51,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Internal
 
+- `make setup` no longer downloads and runs the uv installer when uv is already installed,
+  which it did on every run, in CI too. When uv is missing it installs the version the
+  bootstrap action and the Docker images pin (`UV_VERSION`, which an environment variable
+  cannot override), or stops with instructions when
+  `MERGECRAFT_NO_UV_INSTALL=1` is set.
+- Pull requests into `test` run lint, the type check and the unit suite once, in the new
+  `CI (test tier)` workflow. The full matrix still runs on the promotion into `main`. The
+  check is advisory until the `protect-test` ruleset requires it.
+- The review-quality release gate (`mergecraft eval gate --require-published-detection`)
+  recomputes every number it compares from the per-case records with the campaign's own line
+  slack (the default, or a declared value of at most 5), and refuses a campaign whose
+  labels or resolution were not sealed before the first run, whose cases are not the recorded
+  random draw (one sample per case class, from at least 60 candidates, drawing at most half,
+  excluding at most a tenth of the draw for a listed reason, with a seed derived from the
+  population and the campaign id),
+  or whose attempt log is missing or shows more attempts than declared (at most 3 per case
+  and run). The campaign runner writes the seals and the attempt log and asks for a reason
+  before a re-run; the summary and the published report state each provider's discarded
+  attempts.
+- The release workflow runs that gate. No published result exists yet, so a prerelease is
+  published with a warning and any other release is refused until a campaign is published
+  under `evals/results/campaigns/published`. Only the gate's refusal is treated that way: a
+  check that crashes or cannot start fails every release, prereleases included.
+- The capture tooling checks its private values, in any letter case, on every file it is
+  about to write (captures, manifests, the index and its reasons), registers the token,
+  repository, user and host names of the run before any request, skips a value that is a
+  word of the captured formats (such as a login named `user`) with a notice, and names only a
+  value's label when it refuses a file. The recorded-fixture guard catches more hand-written
+  provider and GitHub shapes. `docs/dev/live-captures-and-campaign.md` is the operator runbook
+  for recording captures and running the campaign; both need real credentials.
+
 - A Dependabot bump of `typos`, `vulture`, `bandit`, `pytest`, `pytest-asyncio` or an agent
   CLI no longer needs a hand edit to pass CI. The tests compare the installed tools with
   `uv.lock`, `pyproject.toml` and `docker/agent-clis/package.json` instead of literal copies,
