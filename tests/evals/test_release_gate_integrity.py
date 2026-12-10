@@ -491,6 +491,25 @@ def _drawn(sample: dict[str, Any]) -> list[str]:
     return random.Random(sample["seed"]).sample(sorted(sample["population"]), sample["size"])
 
 
+@pytest.mark.parametrize("copies", [1, 2], ids=["one-draw", "duplicate-draw"])
+def test_clean_and_defective_cases_cannot_share_a_draw(tmp_path: Path, copies: int) -> None:
+    campaign = _campaign(tmp_path)
+    manifest = _read(campaign.manifest_path)
+    sample = manifest["samples"][0]
+    sample["size"] = len(manifest["cases"])
+    manifest["samples"] = [sample] * copies
+    for case, url in zip(manifest["cases"], _drawn(sample), strict=True):
+        source = case["provenance"]
+        repo = url.removeprefix("https://github.com/").split("/pull/")[0]
+        source["licence_url"] = source["licence_url"].replace(source["source_repo"], repo)
+        if source["fix_commit_url"]:
+            source["fix_commit_url"] = source["fix_commit_url"].replace(source["source_repo"], repo)
+        source.update(source_repo=repo, pull_url=url, selected_by=_selector(sample))
+    _rewrite_manifest(campaign, manifest)
+
+    _refused(campaign, "one recorded sample per case class")
+
+
 def test_more_exclusions_than_the_cap_are_refused(tmp_path: Path) -> None:
     """A tenth of the draw (at least one) may be excluded; more is a second selection."""
     campaign = _campaign(tmp_path)
@@ -584,6 +603,47 @@ def test_a_manifest_without_an_attempt_ceiling_is_refused(tmp_path: Path) -> Non
 
 def _key(event: dict[str, Any]) -> tuple[str, int, str]:
     return (event["model"], event["repetition"], event["case_id"])
+
+
+def test_a_second_end_cannot_replace_a_failed_attempt(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    events = _attempts(campaign)
+    completed = next(i for i, event in enumerate(events) if event["event"] == "end")
+    events.insert(completed, {**events[completed], "outcome": "failed", "reason": "timeout"})
+    _write_attempts(campaign, events)
+
+    _refused(campaign, "ends twice")
+
+
+def test_an_attempt_cannot_end_before_it_starts(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    events = _attempts(campaign)
+    end = next(event for event in events if event["event"] == "end")
+    end["at"] = "2026-12-08T23:59:59Z"
+    _write_attempts(campaign, events)
+
+    _refused(campaign, "ends before its start")
+
+
+@pytest.mark.parametrize(
+    ("outcome", "at", "reason", "refusal"),
+    [
+        ("failed", _LATE, "rerun", "must have completed"),
+        ("completed", _LATE, " ", "requires a reason"),
+        ("completed", "2026-12-08T23:59:59Z", "rerun", "discarded before its end"),
+    ],
+)
+def test_an_invalid_discard_is_refused(
+    tmp_path: Path, outcome: str, at: str, reason: str, refusal: str
+) -> None:
+    campaign = _campaign(tmp_path)
+    events = _attempts(campaign)
+    end = next(event for event in events if event["event"] == "end")
+    end["outcome"] = outcome
+    events.append({**end, "event": "discard", "outcome": None, "at": at, "reason": reason})
+    _write_attempts(campaign, events)
+
+    _refused(campaign, refusal)
 
 
 def test_a_kept_run_that_is_not_the_last_attempt_is_refused(tmp_path: Path) -> None:

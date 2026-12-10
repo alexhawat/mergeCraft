@@ -379,13 +379,13 @@ def case_draw_error(manifest: BenchmarkCampaignManifest) -> str | None:
     naming one of ``manifest.samples``; the cases carrying a selector must be
     that sample's draw minus its listed exclusions, each with a reason. Each
     sample's seed is ``sample_seed(population, campaign_id)``. All
-    cases of one class come from one sample, every sample is drawn from at
+    cases of each class come from their own sample, every sample is drawn from at
     least ``MIN_SAMPLE_POPULATION`` candidates, and no draw takes more than
     ``MAX_SAMPLE_FRACTION`` of its population.
     """
     by_selector = {sample.selector: sample for sample in manifest.samples}
     drawn_cases: dict[str, list[str]] = {}
-    class_selectors: dict[str, set[str]] = {}
+    class_selectors: dict[str, set[str]] = {"clean": set(), "defective": set()}
     for case in manifest.cases:
         selector = case.provenance.selected_by
         if SAMPLE_SELECTOR_RE.fullmatch(selector) is None:
@@ -393,9 +393,11 @@ def case_draw_error(manifest: BenchmarkCampaignManifest) -> str | None:
         if selector not in by_selector:
             return f"campaign case names no recorded population: {case.case_id}"
         drawn_cases.setdefault(selector, []).append(case.provenance.pull_url)
-        class_selectors.setdefault(case.provenance.case_class, set()).add(selector)
-    if len(manifest.samples) > len(class_selectors) or any(
-        len(selectors) > 1 for selectors in class_selectors.values()
+        class_selectors[case.provenance.case_class].add(selector)
+    if (
+        len(manifest.samples) != 2
+        or len(drawn_cases) != 2
+        or any(len(selectors) != 1 for selectors in class_selectors.values())
     ):
         return (
             "campaign cases must come from one recorded sample per case class "
@@ -449,8 +451,8 @@ class CampaignAttemptEvent(BaseModel):
     """One line of the campaign's append-only attempt log.
 
     A ``start`` line is written before a case's review begins; an ``end`` line
-    records its outcome. A later ``end`` line with ``discarded`` and a reason
-    supersedes an earlier outcome when the operator re-runs.
+    records its outcome once. A later ``discard`` line records why the operator
+    discarded a completed review before re-running it.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -459,7 +461,7 @@ class CampaignAttemptEvent(BaseModel):
     repetition: int = Field(gt=0)
     case_id: str
     attempt: int = Field(gt=0)
-    event: Literal["start", "end"]
+    event: Literal["start", "end", "discard"]
     at: AwareDatetime
     outcome: AttemptOutcome | None = None
     reason: str | None = None
@@ -468,6 +470,8 @@ class CampaignAttemptEvent(BaseModel):
     def _outcome_on_end(self) -> Self:
         if (self.event == "end") != (self.outcome is not None):
             raise ValueError("an attempt's end, and only its end, records an outcome")
+        if self.event == "discard" and not (self.reason or "").strip():
+            raise ValueError("discarding a completed attempt requires a reason")
         return self
 
 
@@ -478,6 +482,7 @@ class AttemptRecord(BaseModel):
 
     attempt: int
     started_at: datetime
+    ended_at: datetime | None = None
     outcome: AttemptOutcome | None = None
     reason: str | None = None
 
@@ -519,8 +524,8 @@ def attempt_history(events: list[CampaignAttemptEvent]) -> dict[AttemptKey, list
     """Group the log into ``(model, repetition, case id)`` → attempts in number order.
 
     Raises:
-        ValueError: An attempt ends without a start, starts twice, or the
-            numbers of one case are not ``1..n``.
+        ValueError: The events or timestamps of an attempt are inconsistent,
+            or the numbers of one case are not ``1..n``.
     """
     history: dict[AttemptKey, dict[int, AttemptRecord]] = {}
     for event in events:
@@ -532,9 +537,22 @@ def attempt_history(events: list[CampaignAttemptEvent]) -> dict[AttemptKey, list
             attempts[event.attempt] = AttemptRecord(attempt=event.attempt, started_at=event.at)
             continue
         record = attempts.get(event.attempt)
+        label = f"attempt {event.attempt} of {event.case_id}"
         if record is None:
-            raise ValueError(f"attempt {event.attempt} of {event.case_id} ends without a start")
-        record.outcome = event.outcome
+            raise ValueError(f"{label}: {event.event} without a start")
+        if event.event == "discard":
+            if record.outcome != "completed" or record.ended_at is None:
+                raise ValueError(f"{label} must have completed before it can be discarded")
+            if event.at < record.ended_at:
+                raise ValueError(f"{label} discarded before its end")
+            record.outcome = "discarded"
+        else:
+            if record.ended_at is not None:
+                raise ValueError(f"{label} ends twice")
+            if event.at < record.started_at:
+                raise ValueError(f"{label} ends before its start")
+            record.ended_at = event.at
+            record.outcome = event.outcome
         record.reason = event.reason
     ordered: dict[AttemptKey, list[AttemptRecord]] = {}
     for key, attempts in history.items():

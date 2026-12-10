@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import random
 import subprocess
 import sys
 from pathlib import Path
@@ -20,7 +19,7 @@ from tests.evals.test_benchmark_publication_contract import (
 )
 
 from mergecraft.evals.benchmark import run_structural_replay
-from mergecraft.evals.campaign import population_sha256, sample_seed
+from mergecraft.evals.campaign import CampaignSample, sample_seed
 from mergecraft.evidence.packet import PACKET_SCHEMA_VERSION
 from mergecraft.review.offline_result import OfflineReviewResult
 from mergecraft.run_outcome import RunOutcome
@@ -44,13 +43,18 @@ def _protocol(tmp_path: Path) -> tuple[Path, list[str]]:
     pins: dict[str, str] = {}
     case_hashes: dict[str, dict[str, Any]] = {}
     label_map: dict[str, tuple[str, list[str]]] = {}
-    # The three cases are a recorded draw of three from sixty candidates; each
-    # case takes the provenance of the candidate drawn for it.
-    population = [_provenance(index)["pull_url"] for index in range(1, 61)]
-    seed = sample_seed(population, manifest["campaign_id"])
-    drawn = random.Random(seed).sample(sorted(population), 3)
-    drawn_numbers = [int(url.rsplit("/", 1)[1]) for url in drawn]
-    for number in (1, 2, 3):
+    provenances = []
+    manifest["samples"] = []
+    for kind, size, candidates in (("defective", 2, range(1, 61)), ("clean", 1, range(61, 121))):
+        population = [_provenance(index)["pull_url"] for index in candidates]
+        sample = CampaignSample(
+            seed=sample_seed(population, manifest["campaign_id"]), population=population, size=size
+        )
+        manifest["samples"].append(sample.model_dump())
+        for url in sample.draw():
+            source = _provenance(int(url.rsplit("/", 1)[1]), kind)
+            provenances.append({**source, "selected_by": sample.selector})
+    for number, provenance in enumerate(provenances, start=1):
         case_id = f"case-{number}"
         folder = tmp_path / "corpus" / case_id
         repo = folder / "repo"
@@ -80,9 +84,7 @@ def _protocol(tmp_path: Path) -> tuple[Path, list[str]]:
             "baseline_sha256": _sha(baseline),
             "closed_world": True,
             "label_status": "independently_adjudicated",
-            "provenance": _provenance(
-                drawn_numbers[number - 1], "clean" if number == 3 else "defective"
-            ),
+            "provenance": provenance,
         }
         cases[number - 1 : number] = [case]
         case_hashes[case_id] = {
@@ -96,10 +98,6 @@ def _protocol(tmp_path: Path) -> tuple[Path, list[str]]:
     )
     manifest["expected_case_count"] = 3
     # Each case may be attempted once.
-    selector = f"sample:{seed}:{population_sha256(population)}:3"
-    for case in cases:
-        case["provenance"]["selected_by"] = selector
-    manifest["samples"] = [{"seed": seed, "population": population, "size": 3}]
     manifest["max_attempts_per_case"] = 1
     manifest["total_campaign_spend_ceiling_usd"] = 18
     replay = run_structural_replay()

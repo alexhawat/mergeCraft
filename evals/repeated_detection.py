@@ -585,9 +585,9 @@ def run_campaign(
                 repetition=repetition,
                 case_id=case_id,
                 attempt=last.attempt,
-                event="end",
+                event="discard" if last.outcome == "completed" else "end",
                 at=_now(),
-                outcome="discarded",
+                outcome=None if last.outcome == "completed" else "discarded",
                 reason=(discard_reason or "").strip(),
             ),
         )

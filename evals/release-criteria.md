@@ -87,8 +87,8 @@ pinned execution identity, three complete runs per provider and the 30 clean and
    writes the sample, and the gate refuses any other seed. The gate re-draws `random.Random(seed).sample(sorted(population), n)` and refuses a
    case list that is not that draw minus the listed exclusions. The population
    hash is the SHA-256 of the sorted population as compact JSON. All cases of
-   one class (clean, defect-bearing) come from one sample, so a campaign has at
-   most two. Each sample is drawn from at least 60 candidates and draws at most
+   one class come from a single sample. Clean and defect-bearing cases use
+   distinct samples. Each sample is drawn from at least 60 candidates and draws at most
    half of them: 30 cases of a class need a population of 60 or more. A
    sample may exclude at most a tenth of its draw (at least one candidate), and
    each exclusion reason starts with `unavailable`, `not-a-pull-request`,
@@ -96,7 +96,9 @@ pinned execution identity, three complete runs per provider and the 30 clean and
    text.
 4. **Every attempt.** The campaign appends a line to `attempts.jsonl` before
    each case's review starts and another when it ends (`completed`, `failed`,
-   or `discarded` with a reason when the operator re-runs). The manifest
+   or `discarded` with a reason for an interrupted attempt). A completed
+   attempt has exactly one end. Discarding it for a rerun appends a separate
+   `discard` event with the operator's reason. The manifest
    declares `max_attempts_per_case`, which may not exceed 3 (the runner refuses
    a larger value too). The gate refuses a missing log, a case whose kept run is
    not its last logged attempt, an earlier attempt dropped without a reason, and

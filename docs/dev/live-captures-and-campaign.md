@@ -194,8 +194,8 @@ it may only settle cases where the two sealed label sets differ.
   per-case raw-findings records the gate rescores;
 - `seals.json`: the hash and time of each label set and of the resolution,
   written before the first review attempt;
-- `attempts.jsonl`: a start and an end line for every review attempt,
-  appended as the run goes;
+- `attempts.jsonl` records each attempt's start and end. Discarding a completed
+  attempt for a rerun appends a separate `discard` line with the reason.
 - `summary.json` and `report.md` from step 5.
 
 ### What to commit
