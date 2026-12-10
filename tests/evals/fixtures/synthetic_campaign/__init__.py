@@ -320,7 +320,9 @@ def build(
         extra=1,
     )
     excluded_repo = excluded_repos[0]
-    clean_sample["excluded"] = {_pull_url(excluded_repo): "documentation-only change"}
+    clean_sample["excluded"] = {
+        _pull_url(excluded_repo): "labelling-impossible: documentation-only change"
+    }
     selectors = {"defective": _selector(defect_sample), "clean": _selector(clean_sample)}
     specs = tuple(defect_specs + clean_specs)
     cases: list[dict[str, Any]] = []

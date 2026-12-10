@@ -37,7 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recomputes every number it compares from the per-case records with the campaign's own line
   slack (the default, or a declared value of at most 5), and refuses a campaign whose
   labels or resolution were not sealed before the first run, whose cases are not the recorded
-  random draw (one sample per case class, from at least 60 candidates, drawing at most half),
+  random draw (one sample per case class, from at least 60 candidates, drawing at most half,
+  excluding at most a tenth of the draw for a listed reason),
   or whose attempt log is missing or shows more attempts than declared. The
   campaign runner writes the seals and the attempt log and asks for a reason before a re-run.
 - The release workflow runs that gate. No published result exists yet, so a prerelease is

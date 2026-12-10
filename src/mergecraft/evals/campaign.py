@@ -8,6 +8,7 @@ Exports:
         MAX_LINE_SLACK — Widest line slack a manifest may declare.
         MIN_SAMPLE_POPULATION — Fewest candidates a sample may be drawn from.
         MAX_SAMPLE_FRACTION — Largest share of its population a sample may draw.
+        EXCLUSION_REASONS — The words an exclusion reason may start with.
     Classes:
         CampaignCaseProvenance — Where a case came from and why it was selected.
         CampaignCase — One patch-bearing campaign case.
@@ -17,6 +18,8 @@ Exports:
     Functions:
         population_sha256 — The canonical hash of a sample population.
         case_draw_error — Why the manifest's cases are not its recorded draws.
+        max_exclusions — How many drawn candidates a sample may exclude.
+        exclusion_reason_code — The vocabulary word an exclusion reason starts with.
         append_attempt_event — Append one event to the attempt log, durably.
         read_attempt_log — Parse the attempt log.
         attempt_history — Group the log into attempts per run and case.
@@ -138,6 +141,29 @@ MIN_SAMPLE_POPULATION = 60
 #: population (or most of it) is the operator's list, not a random sample.
 MAX_SAMPLE_FRACTION = 0.5
 
+#: Why a drawn candidate may be left out, as the first word of its reason; free
+#: text may follow after ``": "``. Anything else is choosing, not excluding.
+EXCLUSION_REASONS: tuple[str, ...] = (
+    "unavailable",
+    "not-a-pull-request",
+    "duplicate",
+    "labelling-impossible",
+)
+
+
+def max_exclusions(size: int) -> int:
+    """How many drawn candidates a sample of ``size`` may exclude: a tenth, at least one."""
+    return max(1, size // 10)
+
+
+def exclusion_reason_code(reason: str) -> str | None:
+    """The vocabulary word an exclusion reason starts with, else ``None``."""
+    code, separator, text = reason.strip().partition(":")
+    if code not in EXCLUSION_REASONS or (separator and not text.strip()):
+        return None
+    return code
+
+
 #: ``sample:<seed>:<population-sha256>:<n>`` — the one form a recorded draw takes.
 SAMPLE_SELECTOR_RE = re.compile(
     r"sample:(?P<seed>-?[0-9]+):(?P<population>[0-9a-f]{64}):(?P<size>[0-9]+)\Z"
@@ -155,7 +181,8 @@ class CampaignSample(BaseModel):
 
     The cases are ``random.Random(seed).sample(sorted(population), size)``,
     identified by their pull-request URL, minus the drawn candidates listed in
-    ``excluded`` with a written reason.
+    ``excluded``: at most ``max_exclusions(size)`` of them, each with a reason
+    that starts with one of ``EXCLUSION_REASONS``.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -353,6 +380,19 @@ def case_draw_error(manifest: BenchmarkCampaignManifest) -> str | None:
             return f"sample {selector} excludes a candidate it did not draw"
         if any(not reason.strip() for reason in sample.excluded.values()):
             return f"sample {selector} excludes a candidate without a reason"
+        cap = max_exclusions(sample.size)
+        if len(sample.excluded) > cap:
+            return (
+                f"sample {selector} excludes {len(sample.excluded)} drawn candidates; "
+                f"at most {cap} may be excluded from a draw of {sample.size}"
+            )
+        for reason in sample.excluded.values():
+            if exclusion_reason_code(reason) is None:
+                return (
+                    f"sample {selector}: an exclusion reason must start with one of "
+                    f"{', '.join(EXCLUSION_REASONS)} (then optionally ': ' and free text): "
+                    f"{reason!r}"
+                )
         listed = Counter(drawn_cases.get(selector, []))
         expected = Counter(url for url in drawn if url not in sample.excluded)
         if listed != expected:

@@ -489,6 +489,31 @@ def test_two_samples_for_one_case_class_are_refused(tmp_path: Path) -> None:
     _refused(campaign, "one recorded sample per case class")
 
 
+def _drawn(sample: dict[str, Any]) -> list[str]:
+    return random.Random(sample["seed"]).sample(sorted(sample["population"]), sample["size"])
+
+
+def test_more_exclusions_than_the_cap_are_refused(tmp_path: Path) -> None:
+    """A tenth of the draw (at least one) may be excluded; more is a second selection."""
+    campaign = _campaign(tmp_path)
+    manifest = _read(campaign.manifest_path)
+    sample = manifest["samples"][0]
+    sample["excluded"] = {url: "unavailable: deleted" for url in _drawn(sample)[:2]}
+    _rewrite_manifest(campaign, manifest)
+
+    _refused(campaign, "excludes 2 drawn candidates; at most 1")
+
+
+def test_an_exclusion_reason_outside_the_vocabulary_is_refused(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    manifest = _read(campaign.manifest_path)
+    sample = next(row for row in manifest["samples"] if row["excluded"])
+    sample["excluded"] = {url: "not interesting enough" for url in sample["excluded"]}
+    _rewrite_manifest(campaign, manifest)
+
+    _refused(campaign, "exclusion reason must start with one of")
+
+
 # --- attempts ----------------------------------------------------------------------
 
 

@@ -82,7 +82,11 @@ pinned execution identity, three complete runs per provider and the 30 clean and
    hash is the SHA-256 of the sorted population as compact JSON. All cases of
    one class (clean, defect-bearing) come from one sample, so a campaign has at
    most two. Each sample is drawn from at least 60 candidates and draws at most
-   half of them: 30 cases of a class need a population of 60 or more.
+   half of them: 30 cases of a class need a population of 60 or more. A
+   sample may exclude at most a tenth of its draw (at least one candidate), and
+   each exclusion reason starts with `unavailable`, `not-a-pull-request`,
+   `duplicate` or `labelling-impossible`, optionally followed by `: ` and free
+   text.
 4. **Every attempt.** The campaign appends a line to `attempts.jsonl` before
    each case's review starts and another when it ends (`completed`, `failed`,
    or `discarded` with a reason when the operator re-runs). The manifest

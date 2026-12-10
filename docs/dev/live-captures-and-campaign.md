@@ -145,7 +145,11 @@ Before step 4 the manifest records the draw: each class's `samples` entry
 excluded with a written reason), each case's `selected_by` as
 `sample:<seed>:<population-sha256>:<n>`, and `max_attempts_per_case`. The
 runner refuses a case list that is not that draw. Draw each class from one
-population of at least 60 candidates, and draw at most half of it.
+population of at least 60 candidates, and draw at most half of it. Exclude
+at most a tenth of a draw (at least one candidate), each with a reason that
+starts with `unavailable`, `not-a-pull-request`, `duplicate` or
+`labelling-impossible` (for example
+`labelling-impossible: documentation-only change`).
 
 If a run fails or is incomplete, move its run directory aside, keep
 `seals.json` and `attempts.jsonl`, and re-run with a written reason:
