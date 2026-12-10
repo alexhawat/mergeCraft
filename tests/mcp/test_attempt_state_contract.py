@@ -144,6 +144,7 @@ RETAINED_ATTEMPT_FIELDS = {
     "summary_file_path",
     "summary_persist_attempted",
     "summary_seed",
+    "superseded_at_checkout",
     "terminal_publication_failed",
     "terminal_publication_mismatch",
     "todo_tracker",

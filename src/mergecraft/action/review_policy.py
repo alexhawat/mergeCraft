@@ -472,6 +472,32 @@ async def _superseded_head_gate(ctx: RunContext) -> SkipAgentReview | None:
     return SkipAgentReview(reason=decision.reason)
 
 
+def _superseded_at_checkout(ctx: RunContext) -> SkipAgentReview | None:
+    """End the run as superseded when ``checkout_pr`` refused a newer head (#1704).
+
+    The pull request can move after the pre-dispatch gate. ``checkout_pr`` then
+    refuses the newer head, and the agent returns without a review. Without this
+    the run would fail for lack of a verdict, though nothing went wrong: it is the
+    same superseded skip, decided later. A run that did check out a commit keeps
+    its own outcome.
+    """
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    state = ctx.tool_state
+    if state is None or state.superseded_at_checkout is None:
+        return None
+    if primary_repo_state(state).checkout_sha:
+        return None
+    decision = state.superseded_at_checkout
+    state.triage = decision
+    logger.warning("» {} — the pull request head moved before checkout", decision.record_line())
+    gha_log.notice(
+        "mergeCraft: The pull request moved to a newer head before this run checked it "
+        "out. Nothing was reviewed; the newer head's run reviews it."
+    )
+    return SkipAgentReview(reason=decision.reason)
+
+
 async def _ignore_paths_gate(ctx: RunContext) -> SkipAgentReview | None:
     """Resolve review path ignoring (#1109); skip the agent when every changed file is ignored.
 
