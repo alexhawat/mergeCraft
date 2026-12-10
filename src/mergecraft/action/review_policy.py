@@ -47,7 +47,9 @@ def _is_completed_review(review: dict[str, Any]) -> bool:
         return True
     if state != "COMMENTED":
         return False
-    body = str(review.get("body") or "").lstrip()
+    from mergecraft.mcp.review_publish import without_refused_request_changes_line
+
+    body = without_refused_request_changes_line(str(review.get("body") or "").lstrip())
     if not body.startswith(f"{DETERMINISTIC_RECORD_MARKER}\n### mergeCraft run record\n"):
         return False
     record, separator, _prose = body.partition(REVIEW_BODY_MARKER)

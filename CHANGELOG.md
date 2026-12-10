@@ -24,6 +24,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through the existing save targets. Keys are shown as stored or missing and are set in my-ci's
   own tab.
 
+### Fixed
+
+- Blocking findings are no longer lost when the reviewing account opened the pull request.
+  GitHub refuses a change request from that account; the review is now posted as a comment
+  with the same body and inline comments, under a first line saying that changes were
+  requested. The tool result reports the changed event as `eventDowngraded`, and the
+  `mergecraft-approval` check blocks exactly as it does for a published change request. No
+  other 422 changes a change request's event.
+- The first pull request after `mergecraft init` is no longer blocked by a self-silencing
+  finding on the empty `.mergecraft/learnings.md` that `init` wrote. Adding the file with
+  anything but the lines `init` writes, editing it or deleting it is reported as before.
+- `SECURITY.md`, `docs/workflows.md` and `docs/jev-gate-patterns.md` said the Action's PR
+  review does not call Jev. It does when `jev.enabled` is on: every run that writes its run
+  record, including lite runs, runs with no accepted verdict and untrusted runs, sends the
+  diff, the findings and the review's claims. The pages now say so, and
+  `docs/architecture.md` no longer says the Jev gate runs before the reviewer.
+
 ### Internal
 
 - A Dependabot bump of `typos`, `vulture`, `bandit`, `pytest`, `pytest-asyncio` or an agent
