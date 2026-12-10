@@ -35,7 +35,7 @@ dependencies = [
     "pyyaml==6.0.4",
     "pydantic==2.14.4",
     # Imported by src/mergecraft/config/env/ (the typed settings layer).
-    "pydantic-settings==2.16.4",
+    "pydantic-settings==2.16.3",
     "fastapi==0.165.2",
     "uvicorn[standard]==0.55.0",
     "starlette==1.10.0",
@@ -110,7 +110,7 @@ dev = [
     # Pinned to analyzers/catalog/typos.yaml — repo-native typo checker (#427).
     "typos==1.53.0",
     # BR0 / D14b — property-based tests for redaction transforms (BR1 RED suite).
-    "hypothesis==6.170.29",
+    "hypothesis==6.170.23",
 ]
 
 [tool.uv]
