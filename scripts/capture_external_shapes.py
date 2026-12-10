@@ -33,6 +33,22 @@ plus ``<out>/index.json`` naming every (source, scenario) as ``captured`` or
 ``docker/agent-clis/package.json``; a different CLI version is refused unless
 ``--allow-version-drift`` is passed and recorded in ``notes``.
 
+Private values
+--------------
+Before any request the run registers its private values as forbidden
+literals, each under a label: ``github-token``, every provider key
+(``<source>-key``, ``<source>-rate-limited-key``), ``repository-owner`` and
+``repository-name`` of ``--github-repo``, ``api-host`` when ``GITHUB_API_URL``
+is not api.github.com, ``user-name``, ``home-directory``, ``host-name`` and
+each ``--forbid-literal`` value. A value shorter than four characters, or one
+that equals (casefolded) a key or enum word of the captured formats
+(``FORMAT_WORDS``, for example a login named ``user``), is skipped with a notice
+naming its label. Every file the run writes (captures, manifests and their
+``notes``, ``index.json`` and its reasons) is checked, in any letter case. A capture whose sanitised text still
+holds a registered value is refused, and the refusal names the label only.
+Pick a scratch owner and repository name that do not occur in the placeholder
+vocabulary (``acme``, ``demo``, ``example``, ``invalid``, ``placeholder``).
+
 What it never does
 ------------------
 It never reads a credential from a file, never prints one, never targets
@@ -42,7 +58,8 @@ non-CI argv: the CI-only ``-y`` and ``--dangerously-skip-permissions`` flags are
 not part of a capture.
 
 Module: scripts.capture_external_shapes
-Depends: argparse, json, os, re, shutil, signal, subprocess, httpx, mergecraft.agents
+Depends: argparse, getpass, json, os, re, shutil, signal, socket, subprocess, urllib.parse,
+    httpx, mergecraft.agents
 
 Exports:
     CAPTURE_INVOCATIONS — the argv each CLI is captured with (D5).
@@ -53,14 +70,18 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import getpass
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -74,10 +95,16 @@ from mergecraft.agents.claude import CLAUDE_DISALLOWED_TOOLS, build_agents_json
 _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR))
-from capture_sanitiser import SanitisationError, sanitise_capture  # noqa: E402
+# E402: ``capture_sanitiser`` is a sibling script, not an installed module, so it
+# is importable only after the ``sys.path`` insert above.
+from capture_sanitiser import (  # noqa: E402
+    SanitisationError,
+    check_literals,
+    sanitise_capture,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Mapping, Sequence
 
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[1]
 PINS_FILE: Final[Path] = REPO_ROOT / "docker" / "agent-clis" / "package.json"
@@ -144,6 +171,48 @@ PACKAGE_BY_SOURCE: Final[dict[str, str]] = {
     "gemini-cli": "@google/gemini-cli",
     "opencode": "@opencode/cli",
 }
+
+#: The GitHub API the captures call; a host other than api.github.com is private
+#: to the operator and is registered as a forbidden literal.
+GITHUB_API_URL = "https://api.github.com"
+
+#: A registered private value shorter than this is skipped with a notice: a
+#: short value matches too much unrelated text to be a useful check.
+MIN_PRIVATE_LITERAL_LENGTH: Final[int] = 4
+
+#: Words that are JSON keys or enum values of the GitHub and provider payloads
+#: the captures hold. A private value equal to one of them (casefolded), such as
+#: a login named ``user``, would refuse every capture, so it is not registered:
+#: a notice names its label, and the operator checks the written files by eye.
+FORMAT_WORDS: Final[frozenset[str]] = frozenset(
+    {
+        "admin",
+        "assistant",
+        "body",
+        "bot",
+        "content",
+        "error",
+        "event",
+        "id",
+        "login",
+        "message",
+        "model",
+        "name",
+        "node",
+        "owner",
+        "result",
+        "role",
+        "root",
+        "runner",
+        "state",
+        "status",
+        "system",
+        "text",
+        "type",
+        "user",
+        "users",
+    }
+)
 
 KEY_ENV_BY_SOURCE: Final[dict[str, str]] = {
     "claude-code": "ANTHROPIC_API_KEY",
@@ -277,9 +346,43 @@ def _size_capped(lines: Sequence[str]) -> tuple[list[str], bool]:
     return kept, False
 
 
-def _write(path: Path, content: str) -> None:
+def _write(path: Path, content: str, *, forbid_literals: Mapping[str, str]) -> None:
+    """Write one file, refusing it when it holds a registered private value."""
+    check_literals(content, forbid_literals=forbid_literals)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(content.encode("utf-8"))
+
+
+def _write_index(out: Path, index: _Index, forbid_literals: Mapping[str, str]) -> bool:
+    """Write ``index.json``; return ``False`` when a reason had to be withheld.
+
+    Each reason (exception text, ``--version`` output) is checked for the
+    registered values. A reason that holds one is replaced by a notice naming
+    the value's label, and the run fails.
+    """
+    clean = True
+    entries: list[dict[str, Any]] = []
+    for entry in index.entries:
+        reason = entry.get("reason")
+        if reason is not None:
+            try:
+                check_literals(str(reason), forbid_literals=forbid_literals)
+            except SanitisationError as exc:
+                clean = False
+                print(
+                    f"capture refused: the reason for {entry['source']}/{entry['scenario']} "
+                    f"was withheld: {exc}",
+                    file=sys.stderr,
+                )
+                reason = f"withheld: {exc}"
+        entries.append({**entry, **({"reason": reason} if reason is not None else {})})
+    out.mkdir(parents=True, exist_ok=True)
+    _write(
+        out / "index.json",
+        json.dumps({"schema": 1, "captures": entries}, indent=2) + "\n",
+        forbid_literals=forbid_literals,
+    )
+    return clean
 
 
 def _write_provider_capture(
@@ -295,7 +398,7 @@ def _write_provider_capture(
     truncated: bool,
     kept_lines: int | None,
     notes: str,
-    forbid_literals: Iterable[str],
+    forbid_literals: Mapping[str, str],
 ) -> None:
     stream = sanitise_capture(stdout, forbid_literals=forbid_literals)
     errors = sanitise_capture(stderr, forbid_literals=forbid_literals)
@@ -320,9 +423,11 @@ def _write_provider_capture(
     if truncated:
         manifest["kept_lines"] = kept_lines
     directory = out / source / scenario
-    _write(directory / "stream.ndjson", stream.content)
-    _write(directory / "stderr.txt", errors.content)
-    _write(directory / "manifest.json", json.dumps(manifest, indent=2) + "\n")
+    manifest_text = json.dumps(manifest, indent=2) + "\n"
+    check_literals(manifest_text, forbid_literals=forbid_literals)
+    _write(directory / "stream.ndjson", stream.content, forbid_literals=forbid_literals)
+    _write(directory / "stderr.txt", errors.content, forbid_literals=forbid_literals)
+    _write(directory / "manifest.json", manifest_text, forbid_literals=forbid_literals)
 
 
 def _today() -> str:
@@ -401,7 +506,7 @@ def _capture_provider(
     pin: str,
     notes: str,
     allow_version_drift: bool,
-    forbid_literals: Sequence[str],
+    forbid_literals: Mapping[str, str],
     index: _Index,
 ) -> None:
     binary = CAPTURE_INVOCATIONS[source][0]
@@ -464,7 +569,7 @@ def _capture_provider_with_argv(
     version: str,
     out: Path,
     notes: str,
-    forbid_literals: Sequence[str],
+    forbid_literals: Mapping[str, str],
     index: _Index,
 ) -> None:
     try:
@@ -580,7 +685,7 @@ def _capture_provider_with_argv(
 
 def _make_client(token: str) -> httpx.Client:
     return httpx.Client(
-        base_url="https://api.github.com",
+        base_url=GITHUB_API_URL,
         headers={
             "Authorization": f"Bearer {token}",
             "Accept": "application/vnd.github+json",
@@ -604,12 +709,20 @@ def _review_body(scenario: str, *, commit_id: str) -> dict[str, Any]:
     return {"commit_id": commit_id, "event": event, "body": "capture review", "comments": comments}
 
 
-def _cleanup(client: httpx.Client, repo: str, *, pull: int | None, branch: str) -> None:
+def _cleanup(client: httpx.Client, repo: str, *, pull: int | None, branch: str | None) -> None:
+    """Close this run's pull request and delete its branch; ``branch`` is None when none was made."""
     if pull is not None:
         with contextlib.suppress(httpx.HTTPError):
             client.patch(f"/repos/{repo}/pulls/{pull}", json={"state": "closed"})
-    with contextlib.suppress(httpx.HTTPError):
-        client.delete(f"/repos/{repo}/git/refs/heads/{branch}")
+    if branch is not None:
+        with contextlib.suppress(httpx.HTTPError):
+            client.delete(f"/repos/{repo}/git/refs/heads/{branch}")
+
+
+def _capture_branch_name() -> str:
+    """Return a branch name unique to this run, so runs never share (or delete) a branch."""
+    stamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
+    return f"mergecraft-capture-{stamp}-{secrets.token_hex(4)}"
 
 
 def _write_github_capture(
@@ -619,7 +732,7 @@ def _write_github_capture(
     version: str,
     response: httpx.Response,
     notes: str,
-    forbid_literals: Sequence[str],
+    forbid_literals: Mapping[str, str],
 ) -> None:
     raw_headers = {
         name.lower(): value
@@ -643,8 +756,10 @@ def _write_github_capture(
         "notes": notes,
     }
     directory = out / GITHUB_SOURCE / scenario
-    _write(directory / "response.json", body.content)
-    _write(directory / "manifest.json", json.dumps(manifest, indent=2) + "\n")
+    manifest_text = json.dumps(manifest, indent=2) + "\n"
+    check_literals(manifest_text, forbid_literals=forbid_literals)
+    _write(directory / "response.json", body.content, forbid_literals=forbid_literals)
+    _write(directory / "manifest.json", manifest_text, forbid_literals=forbid_literals)
 
 
 def _capture_github(
@@ -653,14 +768,15 @@ def _capture_github(
     *,
     out: Path,
     allow_secondary_limit_probe: bool,
-    forbid_literals: Sequence[str],
+    forbid_literals: Mapping[str, str],
     index: _Index,
     notes: str,
 ) -> None:
     token = os.environ.get("GH_TOKEN")
     if not token:
         raise CaptureError("GH_TOKEN is not set; the GitHub captures need it")
-    branch = "mergecraft-capture"
+    branch = _capture_branch_name()
+    created_branch: str | None = None
     pull: int | None = None
     with _make_client(token) as client:
         try:
@@ -670,12 +786,18 @@ def _capture_github(
             )
             ref = client.get(f"/repos/{repo}/git/ref/heads/{default_branch}").json()
             base_sha = (ref.get("object") or {}).get("sha") if isinstance(ref, dict) else None
-            client.post(
+            ref_response = client.post(
                 f"/repos/{repo}/git/refs",
                 json={"ref": f"refs/heads/{branch}", "sha": base_sha or "0" * 40},
             )
-            first_commit = _commit_capture_file(
-                client, repo, branch=branch, content="capture one\n"
+            if ref_response.status_code != 201:
+                raise CaptureError(
+                    f"creating the capture branch {branch} failed "
+                    f"with HTTP {ref_response.status_code}"
+                )
+            created_branch = branch
+            first_commit, blob_sha = _commit_capture_file(
+                client, repo, branch=branch, content="capture one\n", sha=None
             )
             created = client.post(
                 f"/repos/{repo}/pulls",
@@ -719,9 +841,17 @@ def _capture_github(
                     )
                     index.captured(GITHUB_SOURCE, scenario)
                     continue
+                stale_head: str | None = None
                 if scenario == "review_stale_commit":
                     # The PR moves on; the review below still names the first commit.
-                    _commit_capture_file(client, repo, branch=branch, content="capture two\n")
+                    # The second write updates capture.txt, so it carries the blob sha.
+                    try:
+                        stale_head, blob_sha = _commit_capture_file(
+                            client, repo, branch=branch, content="capture two\n", sha=blob_sha
+                        )
+                    except CaptureError as exc:
+                        index.skipped(GITHUB_SOURCE, scenario, str(exc))
+                        continue
                     commit_id = pr_head
                 elif scenario == "review_422_commit_not_in_pr":
                     commit_id = "0" * 40
@@ -731,6 +861,9 @@ def _capture_github(
                     f"/repos/{repo}/pulls/{pull}/reviews",
                     json=_review_body(scenario, commit_id=commit_id),
                 )
+                if stale_head is not None:
+                    # Later scenarios review the head the pull request now has.
+                    pr_head = stale_head
                 if not _matches_expected_status(scenario, response.status_code):
                     index.skipped(
                         GITHUB_SOURCE,
@@ -748,7 +881,7 @@ def _capture_github(
                 )
                 index.captured(GITHUB_SOURCE, scenario)
         finally:
-            _cleanup(client, repo, pull=pull, branch=branch)
+            _cleanup(client, repo, pull=pull, branch=created_branch)
 
 
 def _pull_number(created: Any) -> int | None:
@@ -759,22 +892,31 @@ def _pull_number(created: Any) -> int | None:
 
 
 def _commit_capture_file(
-    client: httpx.Client, repo: str, *, branch: str, content: str
-) -> str | None:
-    response = client.put(
-        f"/repos/{repo}/contents/capture.txt",
-        json={
-            "message": "mergecraft capture",
-            "content": _b64(content),
-            "branch": branch,
-        },
-    )
+    client: httpx.Client, repo: str, *, branch: str, content: str, sha: str | None
+) -> tuple[str | None, str | None]:
+    """Write ``capture.txt`` on ``branch``; return the new (commit sha, blob sha).
+
+    ``sha`` is the current blob sha: GitHub refuses to update an existing file
+    without it, and refuses a create that carries one. A refusal raises.
+    """
+    body: dict[str, Any] = {
+        "message": "mergecraft capture",
+        "content": _b64(content),
+        "branch": branch,
+    }
+    if sha is not None:
+        body["sha"] = sha
+    response = client.put(f"/repos/{repo}/contents/capture.txt", json=body)
+    if response.status_code not in {200, 201}:
+        raise CaptureError(f"writing capture.txt failed with HTTP {response.status_code}")
     payload = response.json()
-    if isinstance(payload, dict):
-        commit = payload.get("commit") or {}
-        sha = commit.get("sha") if isinstance(commit, dict) else None
-        return str(sha) if sha else None
-    return None
+    if not isinstance(payload, dict):
+        return None, None
+    commit = payload.get("commit") or {}
+    blob = payload.get("content") or {}
+    commit_sha = commit.get("sha") if isinstance(commit, dict) else None
+    blob_sha = blob.get("sha") if isinstance(blob, dict) else None
+    return (str(commit_sha) if commit_sha else None, str(blob_sha) if blob_sha else None)
 
 
 def _probe_secondary_limit(client: httpx.Client, repo: str, pull: int) -> httpx.Response | None:
@@ -819,6 +961,52 @@ def _parse_list(value: str | None, *, everything: Sequence[str]) -> list[str]:
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
+def _private_literals(github_repo: str | None, extra: Sequence[str]) -> dict[str, str]:
+    """Collect the run's private values by label; print a skip notice by label only.
+
+    Registered before any request: the GitHub token, every provider key, the
+    scratch repository's owner and name, a non-default API host, the local user
+    name, home directory and host name, and each ``--forbid-literal`` value.
+    """
+    candidates: list[tuple[str, str]] = [("github-token", os.environ.get("GH_TOKEN", ""))]
+    for source, env_name in KEY_ENV_BY_SOURCE.items():
+        candidates.append((f"{source}-key", os.environ.get(env_name, "")))
+        rate_env = f"CAPTURE_RATE_LIMITED_KEY_{source.upper().replace('-', '_')}"
+        candidates.append((f"{source}-rate-limited-key", os.environ.get(rate_env, "")))
+    if github_repo:
+        owner, _, name = github_repo.partition("/")
+        candidates += [("repository-owner", owner), ("repository-name", name)]
+    api_host = urllib.parse.urlsplit(GITHUB_API_URL).hostname or ""
+    if api_host != "api.github.com":
+        candidates.append(("api-host", api_host))
+    with contextlib.suppress(Exception):
+        candidates.append(("user-name", getpass.getuser()))
+    candidates.append(("home-directory", str(Path.home())))
+    candidates.append(("host-name", socket.gethostname()))
+    candidates += [
+        (f"forbidden-literal-{index}", value) for index, value in enumerate(extra, start=1)
+    ]
+    literals: dict[str, str] = {}
+    for label, value in candidates:
+        if not value:
+            continue
+        if value.casefold() in FORMAT_WORDS:
+            print(
+                f"not registering {label}: it is a word of the captured formats; "
+                "check the written files for it by eye",
+                file=sys.stderr,
+            )
+            continue
+        if len(value) < MIN_PRIVATE_LITERAL_LENGTH:
+            print(
+                f"not registering {label}: shorter than {MIN_PRIVATE_LITERAL_LENGTH} characters",
+                file=sys.stderr,
+            )
+            continue
+        literals[label] = value
+    return literals
+
+
 def _print_dry_run(providers: Sequence[str], github_repo: str | None) -> None:
     for source in providers:
         stdin_note = f" stdin={PROMPT_PLACEHOLDER}" if source in STDIN_SOURCES else ""
@@ -856,8 +1044,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     out = Path(args.out)
-    forbid_literals = tuple(args.forbid_literal)
+    forbid_literals = _private_literals(args.github_repo, args.forbid_literal)
     index = _Index()
+    code = 2
+    try:
+        code = _run_captures(args, providers, out=out, forbid_literals=forbid_literals, index=index)
+    finally:
+        # A run that refuses part-way still explains itself: the index names every
+        # (source, scenario) it attempted, captured or not (D2, W5.1). Its reasons
+        # are checked like every other file the run writes.
+        if not _write_index(out, index, forbid_literals):
+            code = 2
+    return code
+
+
+def _run_captures(
+    args: argparse.Namespace,
+    providers: Sequence[str],
+    *,
+    out: Path,
+    forbid_literals: Mapping[str, str],
+    index: _Index,
+) -> int:
+    """Run the selected captures; return 2 when the run is refused."""
     try:
         pins = _pins()
         for source in providers:
@@ -904,14 +1113,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (CaptureError, SanitisationError, httpx.HTTPError) as exc:
         print(f"capture refused: {exc}", file=sys.stderr)
         return 2
-    finally:
-        # A run that refuses part-way still explains itself: the index names every
-        # (source, scenario) it attempted, captured or not (D2, W5.1).
-        out.mkdir(parents=True, exist_ok=True)
-        _write(
-            out / "index.json",
-            json.dumps({"schema": 1, "captures": index.entries}, indent=2) + "\n",
-        )
     return 0
 
 

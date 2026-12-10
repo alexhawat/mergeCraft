@@ -1,6 +1,12 @@
 .DEFAULT_GOAL := help
 
 UV ?= $(shell command -v uv 2>/dev/null || echo $(HOME)/.local/bin/uv)
+# The uv version `ensure-uv` installs when uv is missing. Keep it equal to the
+# bootstrap action's `uv-version` default and the uv image tag in docker/Dockerfile*;
+# tests/ci/test_ensure_uv.py fails otherwise. `:=`, so an environment variable
+# cannot move the pin; an explicit `make UV_VERSION=<version> ...` still overrides it.
+UV_VERSION := 0.11.29
+UV_INSTALL_PAGE := https://docs.astral.sh/uv/getting-started/installation/
 UV_SYNC_FLAGS ?=
 RUFF ?= $(UV) run ruff
 # Non-blocking advisory families (#146 / W8) — surfaced in CI via lint-ruff-advisory.
@@ -10,7 +16,7 @@ PYTEST ?= $(UV) run pytest
 MERGECRAFT_PYTEST_JOBS ?= auto
 UV_PROJECT_ENVIRONMENT ?= $(CURDIR)/.venv-dev
 export UV_PROJECT_ENVIRONMENT
-MUTATION_ESCAPE_THRESHOLD_PCT ?= 45
+MUTATION_ESCAPE_THRESHOLD_PCT ?= 30
 PYTEST_XDIST := $(if $(filter 0,$(MERGECRAFT_PYTEST_JOBS)),,$(if $(MERGECRAFT_PYTEST_JOBS),-n $(MERGECRAFT_PYTEST_JOBS),))
 BANDIT ?= $(UV) run bandit
 PIP_AUDIT ?= $(UV) run pip-audit
@@ -19,10 +25,11 @@ PRE_COMMIT ?= $(UV) run pre-commit
 # test-integration uses pipefail and PIPESTATUS (bash-only); GNU make defaults to /bin/sh (dash on Ubuntu CI).
 SHELL := /bin/bash
 
-.PHONY: help setup install lockcheck npm-lockcheck lint format typecheck pyright test security \
-	precommit build ci ci-static ci-steps ci-resume ci-reset catalog-check docker-build clean \
+.PHONY: help setup install lockcheck npm-lockcheck lint format typecheck pyright test security security-bandit security-deps \
+	precommit build ci ci-static ci-steps ci-resume ci-reset catalog-check catalog-pins catalog-pins-check docker-build clean \
 	lint-test-honesty \
 	mutation-test-decisions \
+	mutation-test-gates \
 	examples example-workflows-check agent-packages agent-packages-check cli-examples cli-examples-check docs docs-check llms llms-check mcp-server-json mcp-server-json-check reference-docs reference-docs-check bench-review eval-skill-corpus eval-cases-sync eval-cases-sync-check eval-gate eval-replay eval-convergence eval-harvest-failures eval-trajectory eval-trajectory-gate shadow-compare \
 	review-skill-taxonomy-check review-skill-spec-check \
 	bench-detect evals-check diagrams diagrams-check \
@@ -37,11 +44,17 @@ PIPELINE_DARK := docs/assets/diagrams/pipeline-dark.svg
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-ensure-uv: ## Install uv on PATH when missing
-	@if [ -x "$(UV)" ] || command -v uv >/dev/null 2>&1; then exit 0; fi
-	@echo "uv not found — installing via astral.sh/install.sh ..."
-	curl -LsSf https://astral.sh/uv/install.sh | sh
-	@test -x "$(HOME)/.local/bin/uv" || (echo "uv install failed" >&2; exit 1)
+# One shell: an `exit 0` on a recipe line of its own would end only that line.
+ensure-uv: ## Install the pinned uv when missing (MERGECRAFT_NO_UV_INSTALL=1 stops instead)
+	@set -eu -o pipefail; \
+	if [ -x "$(UV)" ] || command -v uv >/dev/null 2>&1; then exit 0; fi; \
+	if [ "$${MERGECRAFT_NO_UV_INSTALL:-0}" != "0" ]; then \
+	  echo "uv not found. Install uv $(UV_VERSION): $(UV_INSTALL_PAGE)" >&2; \
+	  exit 1; \
+	fi; \
+	echo "uv not found — installing uv $(UV_VERSION) from astral.sh ..."; \
+	curl -LsSf "https://astral.sh/uv/$(UV_VERSION)/install.sh" | sh; \
+	test -x "$(HOME)/.local/bin/uv" || { echo "uv $(UV_VERSION) install failed; see $(UV_INSTALL_PAGE)" >&2; exit 1; }
 
 setup: ensure-uv ## Fresh checkout: sync deps and pre-commit hooks
 	$(UV) sync $(UV_SYNC_FLAGS) --extra dev $(if $(MERGECRAFT_UV_EXTRAS),--extra $(MERGECRAFT_UV_EXTRAS),)
@@ -178,6 +191,12 @@ pyright-new-tests: ## Gate Python test modules added since MERGECRAFT_TEST_TYPE_
 catalog-check: ## Manifest fixture/doc/severity gate (C5/C6)
 	$(UV) run python -m mergecraft.analyzers.catalog_docs
 
+catalog-pins: ## Regenerate the typos/vulture/bandit catalog versions and doc rows from uv.lock
+	$(UV) run python scripts/sync_catalog_pins.py
+
+catalog-pins-check: ## Fail when those catalog copies lag uv.lock; scheduled on main, never a required PR check
+	$(UV) run python scripts/sync_catalog_pins.py --check
+
 agents-check: ## Agent registry model/prompt/tool validation gate (AP1)
 	$(UV) run python -m mergecraft.agents.catalog_docs
 
@@ -269,6 +288,9 @@ coverage-gate: ## Unit tests + coverage floors (global + critical paths; xpass r
 mutation-test-decisions: ## Decision-module mutation harness (advisory; D15 / §2.6)
 	$(UV) run python scripts/mutate_decision_modules.py --threshold $(MUTATION_ESCAPE_THRESHOLD_PCT)
 
+mutation-test-gates: ## Blocking mutation of the approval gate (ci.yml gate job)
+	$(UV) run python scripts/mutate_decision_modules.py --module agents/gates.py --threshold $(MUTATION_ESCAPE_THRESHOLD_PCT)
+
 npm-audit: ## npm audit over docker/agent-clis lockfile (W12.3 / #27)
 	@command -v npm >/dev/null 2>&1 || { echo "npm not found on PATH" >&2; exit 2; }
 	cd docker/agent-clis && npm ci --ignore-scripts && python3 ../../scripts/ci_npm_audit_gate.py
@@ -277,9 +299,11 @@ workflow-lint: ## actionlint + zizmor over .github/workflows (W12.3 / #27)
 	@chmod +x scripts/workflow_lint.sh
 	@./scripts/workflow_lint.sh
 
-security: ## Bandit (medium+) + dependency audit
+security: security-bandit security-deps ## Bandit (medium+) + dependency audit
+security-bandit: ## Bandit (medium+) over src/mergecraft
 	$(if $(BANDIT_JSON),mkdir -p $(dir $(BANDIT_JSON)))
 	$(BANDIT) -c pyproject.toml -ll -r src/mergecraft $(if $(BANDIT_JSON),-f json -o $(BANDIT_JSON))
+security-deps: ## pip-audit against OSV, with retries
 	@for attempt in 1 2 3; do \
 	  if $(PIP_AUDIT) --vulnerability-service=osv --timeout 60 --cache-dir $(PIP_AUDIT_CACHE); then \
 	    exit 0; \
@@ -442,7 +466,7 @@ eval-publish-benchmark: ## Validate and publish two saved provider benchmark res
 	  --output "$(BENCHMARK_CAMPAIGN_OUTPUT)"
 
 eval-gate: eval-cases-sync-check ## Check eval-bank integrity (structural; see 'mergecraft eval gate --help')
-	$(UV) run mergecraft eval gate
+	$(UV) run mergecraft eval gate $(if $(EVAL_REQUIRE_DETECTION),--require-published-detection "$(EVAL_REQUIRE_DETECTION)" $(if $(EVAL_REQUIRE_DETECTION_ROOT),--published-manifest-root "$(EVAL_REQUIRE_DETECTION_ROOT)",),)
 
 eval-replay: ## Replay structural eval-bank integrity; keyless, not live detection scores
 	$(UV) run mergecraft eval replay-bank

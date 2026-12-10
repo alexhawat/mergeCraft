@@ -40,6 +40,8 @@ RESET_TOOL_FIELDS = (
     "publication_incomplete",
     "reviewer_dispatch_errors",
     "reviewer_dispatch_runs",
+    "reviewer_running_models",
+    "slot_credential_locks",
     "active_file_groups",
     "file_group_row_owners",
     "confirmed_findings",

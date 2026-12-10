@@ -57,12 +57,15 @@ avoids reusing a one-hour token throughout the 95-minute fallback cascade.
 Tokens have real post-job revocation through the pinned official token action.
 
 This repository has no separate App approval workflow. Self-review publishes a
-COMMENT review and the `mergecraft review` job; that job is the required check of
-this repository and enforces the gate from the run's own verdict. The
-`mergecraft-approval` check-run corroborates that verdict, and code-owner review
-stays a human decision. The reviewer can publish reviews and checks, so
-COMMENT-only configuration and check provenance are not an independent approval
-boundary.
+COMMENT review and the `mergecraft review` job; that job is a required check of
+`require-ci-on-main` (with ten `Verify (…)` checks and
+`Merge source (test only)`) and enforces the gate from
+the run's own verdict. The `mergecraft-approval` check-run corroborates that
+verdict. `protect-main` requires a pull request and resolved review threads, but
+no approving review is required (`required_approving_review_count: 0`), and the
+admin role can still bypass that pull-request requirement (`bypass_mode:
+always`). The reviewer can publish reviews and checks, so COMMENT-only
+configuration and check provenance are not an independent approval boundary.
 
 **Gate provenance.** The approval gate trusts **this run's own evidence-packet
 verdict** — the review job exposes the final `decision.verdict` (`success` /

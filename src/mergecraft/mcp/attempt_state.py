@@ -1,11 +1,12 @@
 """Reset the per-attempt half of ``ToolState`` when a model-chain attempt starts.
 
 One chain attempt is one review attempt. A failed attempt's drafts, confirmations,
-withdrawals, verification results, verdict and mode choice are that attempt's, and
-the next model must not inherit or publish them (audit §H1, #1623). Run-level
-state — identity, trust, resolved settings, budgets and usage, the ``tool_calls``
-audit trail, analyzer results (except their confirmations), checkout and repo
-state, and every record of a GitHub side effect — belongs to the run and is kept.
+withdrawals, verification results, verdict, mode choice and secondary-reviewer
+runs are that attempt's, and the next model must not inherit or publish them
+(audit §H1, #1623). Run-level state — identity, trust, resolved settings, budgets
+and usage, the ``tool_calls`` audit trail, analyzer results (except their
+confirmations), checkout and repo state, and every record of a GitHub side
+effect — belongs to the run and is kept.
 
 :data:`RESET_ATTEMPT_FIELDS` names the per-attempt fields; every other
 ``ToolState`` field is run-level. ``tests/mcp/test_attempt_state_contract.py``
@@ -42,6 +43,15 @@ RESET_ATTEMPT_FIELDS: tuple[str, ...] = (
     "finding_ledger_loaded",
     "judge_verdicts",
     "pending_review_publication",
+    "reviewer_running_models",
+    # Secondary reviewers dispatched by the attempt, their errors and the lenses
+    # that ran: what a failed attempt's reviewers found is never published and
+    # never satisfies a required-reviewer rule. Their spend is in
+    # ``usage_entries``, which is run-level, so no accounting total depends on
+    # these.
+    "reviewer_dispatch_runs",
+    "reviewer_dispatch_errors",
+    "dispatched_lens_ids",
 )
 
 

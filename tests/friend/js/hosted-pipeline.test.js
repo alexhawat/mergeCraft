@@ -1,0 +1,368 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { installDom, allElements, textOf } from "./dom-stub.js";
+import { createFakeHost, flush, PAGE_CONTRACT, prepareHostedPage, slotAt } from "./fake-host.js";
+
+const ORIGIN = "http://localhost:8787";
+const COMMIT = "abcdef1234567890abcdef1234567890abcdef12";
+const BASE_TEXT = [
+  "agents:",
+  "  verifier: {role: verifier}",
+  "  security: {role: reviewer}",
+  "  tests: {role: reviewer}",
+  "providers:",
+  "  - {label: acme, envIndex: 3}",
+  "runBounds: {tokenBudget: 2000000, tokenBudgetTolerance: 0.1}",
+  "review:",
+  "  skipWhenOnly:",
+  "    - docs/**",
+  "",
+].join("\n");
+
+const SLOT = { label: "Primary", model: "openai/gpt-5", credential: "OPENAI_API_KEY" };
+
+const CATALOG = {
+  roles: ["reviewer", "verifier"],
+  lenses: [{ id: "security", title: "Security" }],
+  providers: [],
+  limits: { agentName: "^[a-z][a-z0-9_-]{0,31}$", timeoutS: { max: 900 } },
+  models: [
+    { slug: "openai/gpt-5", provider: "openai", freeTier: false },
+    { slug: "anthropic/claude-sonnet", provider: "anthropic", freeTier: false },
+  ],
+  templates: [],
+  notes: [],
+};
+
+const SETTINGS = {
+  review: true,
+  failureThreshold: "major",
+  ciRequiresReview: true,
+  timeoutSeconds: 600,
+  tokenCeiling: null,
+  publishWorkflowReview: false,
+  runBotPrs: false,
+};
+
+const EFFECTIVE = {
+  config: {
+    agents: {
+      reviewer: { role: "reviewer", modelChain: ["openai/gpt-5"] },
+      verifier: { role: "verifier", modelChain: ["anthropic/claude-sonnet"] },
+      security: { role: "reviewer", modelChain: ["openai/gpt-5"] },
+      tests: { role: "reviewer", lens: "tests", modelChain: ["anthropic/claude-sonnet"] },
+    },
+  },
+  origins: {
+    agents: { reviewer: "my-ci", verifier: "base", security: "base", tests: "base" },
+    keys: { push: "fixed", prApproveEnabled: "fixed" },
+  },
+  fixed: [
+    { key: "push", value: "disabled", reason: "my-ci reviews never push" },
+    { key: "prApproveEnabled", value: false, reason: "my-ci never approves a pull request" },
+  ],
+  blockers: [],
+  secretNames: ["OPENAI_API_KEY"],
+  base: { branch: "main", commit: COMMIT, present: true },
+};
+
+function boxes(ids) {
+  const nodes = {};
+  ids.forEach((id, index) => {
+    nodes[id] = { x: 32 + index * 250, y: 88, w: 232, h: 96 };
+  });
+  return { width: 32 + ids.length * 250, height: 400, nodes, paths: [] };
+}
+
+const VIEW = {
+  stages: [
+    { id: "my-ci", title: "my-ci", summary: "Major or Critical · CI waits · 600 s", editable: true, keys: [], doc: "docs/friend.md" },
+    { id: "trust", title: "Trust tier", summary: "dispatch: off", editable: true, keys: ["trust"], doc: "docs/trust-policy.md" },
+    { id: "publish", title: "Publish", summary: "comments + check", editable: true, keys: ["prApproveEnabled"], doc: "docs/workflows.md" },
+  ],
+  agents: [
+    {
+      name: "reviewer",
+      role: "reviewer",
+      lens: null,
+      after: null,
+      level: 0,
+      required: false,
+      explicit: true,
+      origin: "my-ci",
+      locked: false,
+      modelChain: [{ slot: "p0", slug: "openai/gpt-5", provider: "openai", credential: "stored", credentialName: "OPENAI_API_KEY" }],
+    },
+    {
+      name: "verifier",
+      role: "verifier",
+      lens: null,
+      after: null,
+      level: 1,
+      required: false,
+      explicit: true,
+      origin: "base",
+      locked: false,
+      modelChain: [{ slot: "p0", slug: "anthropic/claude-sonnet", provider: "anthropic", credential: "not-applicable" }],
+    },
+    {
+      name: "security",
+      role: "reviewer",
+      lens: null,
+      after: null,
+      level: 1,
+      required: false,
+      explicit: true,
+      origin: "base",
+      locked: false,
+      modelChain: [{ slot: "p0", slug: "openai/gpt-5", provider: "openai", credential: "not-applicable" }],
+    },
+    {
+      name: "tests",
+      role: "reviewer",
+      lens: "tests",
+      after: null,
+      level: 2,
+      required: false,
+      explicit: true,
+      origin: "base",
+      locked: false,
+      modelChain: [{ slot: "p0", slug: "anthropic/claude-sonnet", provider: "anthropic", credential: "not-applicable" }],
+    },
+  ],
+  issues: [],
+  layout: boxes(["my-ci", "trust", "publish", "reviewer", "verifier", "security", "tests"]),
+};
+
+function baseAnswers(overrides = {}) {
+  return {
+    ready: { contract: PAGE_CONTRACT, theme: "light", repo: "o/r", readOnly: false },
+    load: {
+      settings: SETTINGS,
+      pipeline: [[SLOT]],
+      revision: "rev-1",
+      baseText: BASE_TEXT,
+      base: { branch: "main", commit: COMMIT, present: true, error: null },
+      secretNames: ["OPENAI_API_KEY"],
+    },
+    effective: EFFECTIVE,
+    compute(name, body) {
+      if (name === "check") {
+        return { issues: [], document: {} };
+      }
+      if (name === "view") {
+        return VIEW;
+      }
+      if (name === "edit") {
+        return { configText: body.configText, diff: "", issues: [], commentWarnings: [] };
+      }
+      if (name === "route") {
+        return { base: [], myCi: [], refused: [] };
+      }
+      if (name === "stage-schema") {
+        return { stage: body.id, keys: [], schema: { type: "object", properties: {} } };
+      }
+      if (name === "stage-parse") {
+        return { value: JSON.parse(body.text) };
+      }
+      if (name === "stage-render") {
+        return { text: "" };
+      }
+      if (name === "catalog") {
+        return CATALOG;
+      }
+      return {};
+    },
+    ...overrides,
+  };
+}
+
+async function start({ answers = baseAnswers(), hash = "#/pipeline" } = {}) {
+  const dom = installDom();
+  const page = createFakeHost({ origin: ORIGIN, answers, hash });
+  globalThis.window = page;
+  const copy = prepareHostedPage({ origin: ORIGIN });
+  try {
+    await copy.import("hosted.js");
+    await flush();
+  } catch (error) {
+    copy.cleanup();
+    delete globalThis.window;
+    throw error;
+  }
+  return {
+    page,
+    dom,
+    copy,
+    done() {
+      copy.cleanup();
+      delete globalThis.window;
+    },
+  };
+}
+
+function protocolNames(page) {
+  return page
+    .messages()
+    .filter((message) => !["dirty", "open"].includes(message.type))
+    .map((message) => (message.type === "compute" ? message.payload.name : message.type))
+    // The catalog is asked only once the page has one to ask for: before it is
+    // part of the contract the same session has one message fewer.
+    .filter((name) => name !== "catalog");
+}
+
+function control(root, labelText) {
+  const label = allElements(root).find(
+    (element) => element.tagName === "LABEL" && textOf(element).includes(labelText),
+  );
+  if (label) {
+    const nested = label.querySelector("input, select, textarea");
+    if (nested) {
+      return nested;
+    }
+    const sibling = label.parentElement
+      ? label.parentElement.querySelector("input, select, textarea")
+      : null;
+    if (sibling) {
+      return sibling;
+    }
+  }
+  const field = allElements(root).find(
+    (element) => element.hasAttribute("data-field") && textOf(element).includes(labelText),
+  );
+  return field ? field.querySelector("input, select, textarea") : null;
+}
+
+function buttonByText(root, text) {
+  return allElements(root).find(
+    (element) => (element.tagName === "BUTTON" || element.tagName === "A") && textOf(element) === text,
+  );
+}
+
+test("a first render sends ready, load, check, effective and view and nothing else", async () => {
+  const running = await start();
+  try {
+    assert.deepEqual(protocolNames(running.page), [
+      "ready",
+      "load",
+      "check",
+      "effective",
+      "view",
+    ]);
+    assert.equal(running.page.violations.length, 0);
+  } finally {
+    running.done();
+  }
+});
+
+test("the header shows the base branch and the short commit", async () => {
+  const running = await start();
+  try {
+    const text = textOf(running.dom.app);
+    assert.ok(text.includes("Base config:"), text);
+    assert.ok(text.includes("main"), text);
+    assert.ok(text.includes(COMMIT.slice(0, 7)), text);
+  } finally {
+    running.done();
+  }
+});
+
+test("the toolbar has four entries and no dry-run or repository entry", async () => {
+  const running = await start();
+  try {
+    const labels = allElements(running.dom.app)
+      .filter((element) => element.tagName === "BUTTON" || element.tagName === "A")
+      .map((element) => textOf(element))
+      .filter((text) => ["+ Reviewer", "Undo", "Redo", "Review and save"].includes(text));
+    assert.deepEqual(labels, ["+ Reviewer", "Undo", "Redo", "Review and save"]);
+    const text = textOf(running.dom.app);
+    for (const hidden of ["Dry-run", "Repositories", "Library"]) {
+      assert.ok(!text.includes(hidden), hidden);
+    }
+  } finally {
+    running.done();
+  }
+});
+
+test("changing a slot's model changes the draft and sends effective then view, never an edit", async () => {
+  const running = await start();
+  try {
+    running.dom.app.querySelector('[data-node="reviewer"]').fire("click");
+    await flush();
+    const input = allElements(running.dom.app).find(
+      (element) =>
+        (element.tagName === "INPUT" || element.tagName === "SELECT") &&
+        element.value === "openai/gpt-5",
+    );
+    assert.ok(input, "the my-ci reviewer form holds the model as a control");
+    input.value = "anthropic/claude-sonnet";
+    input.fire("change");
+    await flush();
+
+    assert.deepEqual(protocolNames(running.page).slice(5), ["effective", "view"]);
+    const effective = running.page.sent("effective").at(-1);
+    assert.equal(slotAt(effective.payload.pipeline, 0, 0).model, "anthropic/claude-sonnet");
+    assert.equal(
+      running.page.messages().filter((message) => message.type === "compute" && message.payload.name === "edit").length,
+      0,
+    );
+  } finally {
+    running.done();
+  }
+});
+
+test("changing a lens agent sends compute edit with the base text, then effective then view", async () => {
+  const running = await start();
+  try {
+    running.dom.app.querySelector('[data-node="tests"]').fire("click");
+    await flush();
+    const required = control(running.dom.app, "Required");
+    assert.ok(required, "the base agent inspector draws a Required control");
+    required.checked = true;
+    required.fire("change");
+    await flush();
+
+    const edits = running.page
+      .messages()
+      .filter((message) => message.type === "compute" && message.payload.name === "edit");
+    assert.equal(edits.length, 1);
+    assert.equal(edits[0].payload.body.configText, BASE_TEXT);
+    assert.deepEqual(edits[0].payload.body.operations, [
+      { kind: "agent.set", name: "tests", field: "required", value: true },
+    ]);
+    assert.deepEqual(protocolNames(running.page).slice(-2), ["effective", "view"]);
+  } finally {
+    running.done();
+  }
+});
+
+test("dirty is sent once per flip", async () => {
+  const running = await start();
+  try {
+    assert.equal(running.page.sent("dirty").length, 0);
+    running.dom.app.querySelector('[data-node="reviewer"]').fire("click");
+    await flush();
+    const input = allElements(running.dom.app).find(
+      (element) =>
+        (element.tagName === "INPUT" || element.tagName === "SELECT") &&
+        element.value === "openai/gpt-5",
+    );
+    input.value = "anthropic/claude-sonnet";
+    input.fire("change");
+    await flush();
+    assert.deepEqual(
+      running.page.sent("dirty").map((message) => message.payload.dirty),
+      [true],
+    );
+
+    buttonByText(running.dom.app, "Undo").fire("click");
+    await flush();
+    assert.deepEqual(
+      running.page.sent("dirty").map((message) => message.payload.dirty),
+      [true, false],
+    );
+  } finally {
+    running.done();
+  }
+});

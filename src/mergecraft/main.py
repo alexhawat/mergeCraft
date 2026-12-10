@@ -531,7 +531,11 @@ async def _run_review_after_analyze(
     triage_out = await _triage_gate(ctx)
     if triage_out is not None:
         return _skip_without_review_diff(ctx, triage_out)
-    from mergecraft.action.review_policy import _same_head_skip_gate, _superseded_head_gate
+    from mergecraft.action.review_policy import (
+        _same_head_skip_gate,
+        _superseded_at_checkout,
+        _superseded_head_gate,
+    )
 
     superseded = await _superseded_head_gate(ctx)
     if superseded is not None:
@@ -548,6 +552,9 @@ async def _run_review_after_analyze(
         await _resolve_run_risk_grade(ctx)
         dispatch_started = time.perf_counter()
         result = await _dispatch_agent_with_deadline(ctx)
+        superseded_late = _superseded_at_checkout(ctx)
+        if superseded_late is not None:
+            return _skip_without_review_diff(ctx, superseded_late)
         roster = await _run_server_roster_reviewers_if_needed(ctx)
         from mergecraft.utils.llm_review_timing import snapshot_llm_review_timing
 
@@ -774,11 +781,17 @@ async def main() -> MainResult:
                 attrs_source=lambda: dict(resolve_correlation_from_env()),
             ) as root_span:
                 try:
-                    staged = await engine.run(
-                        ctx,
-                        timeouts={"materialize": materialize_remaining},
-                        on_timeout=lambda _name: kill_all_active_process_groups(),
+                    from mergecraft.agents.resolution.credentials import (
+                        bound_credential_env_names,
                     )
+                    from mergecraft.utils.secrets import bound_credential_env_scope
+
+                    with bound_credential_env_scope(bound_credential_env_names(ctx.settings)):
+                        staged = await engine.run(
+                            ctx,
+                            timeouts={"materialize": materialize_remaining},
+                            on_timeout=lambda _name: kill_all_active_process_groups(),
+                        )
                     if staged.output is None:
                         # The publish stage produced no result. A failure end
                         # still withdraws any approval this run posted (D4).

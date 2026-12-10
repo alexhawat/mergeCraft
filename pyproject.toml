@@ -7,7 +7,7 @@ path = "scripts/hatch_build.py"
 
 [project]
 name = "mergecraft-action"
-version = "0.1.0a8.dev0"
+version = "0.1.0a9.dev0"
 description = "Standalone BYOK GitHub Action for AI-powered PR review (mergeCraft)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -111,6 +111,7 @@ dev = [
     "typos==1.53.0",
     # BR0 / D14b — property-based tests for redaction transforms (BR1 RED suite).
     "hypothesis==6.170.23",
+    "pydantic-evals==2.80.0",
 ]
 
 [tool.uv]
@@ -201,6 +202,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["T20", "RUF001", "TC001", "TC003"]
 "scripts/**" = ["T20"]
+"evals/labeled_pr_accuracy/**" = ["T20", "TC001"]
 "docker/e2e/**" = ["T20"]
 # Standalone regeneration script (uv run --with fonttools==4.63.0 python docs/assets/brand/build_logo.py).
 "docs/assets/brand/build_logo.py" = ["T20"]

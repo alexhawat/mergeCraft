@@ -1,0 +1,64 @@
+{
+  "success": {
+    "request": {
+      "method": "GET",
+      "path": "/api/agent/v1/editor/repos/o/r"
+    },
+    "status": 200,
+    "body": {
+      "repo": "o/r",
+      "revision": "a4ff1559f95837bf",
+      "settings": {
+        "review": true,
+        "failureThreshold": "major",
+        "ciRequiresReview": false,
+        "timeoutSeconds": 3000,
+        "tokenCeiling": null,
+        "publishWorkflowReview": false,
+        "runBotPrs": false
+      },
+      "pipeline": [],
+      "secretNames": [
+        "OPENAI_API_KEY"
+      ],
+      "baseText": "agents:\n  verifier: {role: verifier}\nproviders:\n  - {label: acme, envIndex: 3}\nrunBounds: {tokenBudget: 2000000, tokenBudgetTolerance: 0.1}\n",
+      "base": {
+        "branch": "main",
+        "commit": "cccccccccccccccccccccccccccccccccccccccc",
+        "present": true,
+        "error": null
+      }
+    }
+  },
+  "forbidden": {
+    "request": {
+      "method": "GET",
+      "path": "/api/agent/v1/editor/repos/o/r"
+    },
+    "status": 403,
+    "body": {
+      "detail": "Scope 'read' required"
+    }
+  },
+  "unknown": {
+    "request": {
+      "method": "GET",
+      "path": "/api/agent/v1/editor/repos/o/missing"
+    },
+    "status": 404,
+    "body": {
+      "detail": "Unknown repository",
+      "code": "unknown-repo"
+    }
+  },
+  "addon-off": {
+    "request": {
+      "method": "GET",
+      "path": "/api/agent/v1/editor/repos/o/r"
+    },
+    "status": 404,
+    "body": {
+      "detail": "Not Found"
+    }
+  }
+}

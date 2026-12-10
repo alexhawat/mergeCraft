@@ -52,6 +52,84 @@ def _tier_gated_field(*, default: Any = None, alias: str | None = None, **kwargs
 _SECURITY_RUNTIME_EXTRA: Literal["forbid"] = "forbid"
 _OPTIONAL_FEATURE_EXTRA: Literal["forbid"] = "forbid"
 
+_CREDENTIAL_ENV_NAME_RE: Final = re.compile(r"^[A-Z][A-Z0-9_]{0,100}$")
+_REFUSED_CREDENTIAL_ENV_PREFIXES: Final = (
+    "GITHUB_",
+    "ACTIONS_",
+    "RUNNER_",
+    "INPUT_",
+    "MERGECRAFT_",
+)
+
+
+class CredentialEnvError(ValueError):
+    """Raised when an ``agents:`` entry's ``credentialEnv`` list is invalid."""
+
+
+def _refused_credential_env_reason(name: str) -> str | None:
+    """Return why *name* may not be a bound credential variable, or ``None``."""
+    from mergecraft.utils.secrets import ALWAYS_STRIP_FROM_AGENT_ENV, is_safe_env_var
+
+    if name in ALWAYS_STRIP_FROM_AGENT_ENV:
+        return "it is a runner credential"
+    if name.startswith(_REFUSED_CREDENTIAL_ENV_PREFIXES):
+        return "it is reserved by the runner or mergeCraft"
+    if is_safe_env_var(name):
+        return "it is a non-secret passthrough variable"
+    return None
+
+
+def validate_credential_env(
+    credential_env: object,
+    model_chain: object,
+    model: object,
+    *,
+    role: object = None,
+) -> None:
+    """Validate one ``credentialEnv`` list against its ``modelChain`` (D1, D10).
+
+    A name must match ``^[A-Z][A-Z0-9_]{0,100}$``, must not be a runner
+    credential or a safe passthrough, and the list must be present only beside
+    a ``modelChain`` of the same length. Names may repeat. Only a reviewer
+    binding dispatches a slot-bound chain, so any other role is refused.
+
+    Raises:
+        CredentialEnvError: The list is malformed, refused, or does not match.
+    """
+    if credential_env is None:
+        return
+    if role is not None and str(role).strip().lower() != "reviewer":
+        raise CredentialEnvError(
+            "credentialEnv is only supported on a reviewer binding: "
+            f"role {str(role)!r} does not dispatch a bound model chain"
+        )
+    if model is not None:
+        raise CredentialEnvError("credentialEnv cannot be combined with model: — remove one")
+    if model_chain is None:
+        raise CredentialEnvError("credentialEnv requires modelChain on the same agent entry")
+    if not isinstance(credential_env, list):
+        raise CredentialEnvError(
+            f"credentialEnv must be a list of variable names, got {type(credential_env).__name__}"
+        )
+    if not isinstance(model_chain, (list, tuple)):
+        raise CredentialEnvError("credentialEnv requires modelChain to be a list")
+    if len(credential_env) != len(model_chain):
+        raise CredentialEnvError(
+            "credentialEnv must have the same length as modelChain: "
+            f"got {len(credential_env)} credentialEnv names and "
+            f"{len(model_chain)} modelChain models"
+        )
+    for raw in credential_env:
+        if not isinstance(raw, str):
+            raise CredentialEnvError(f"credentialEnv name {raw!r} must be a string")
+        if not _CREDENTIAL_ENV_NAME_RE.match(raw):
+            raise CredentialEnvError(
+                f"credentialEnv name {raw!r} must match pattern ^[A-Z][A-Z0-9_]{{0,100}}$"
+            )
+        reason = _refused_credential_env_reason(raw)
+        if reason is not None:
+            raise CredentialEnvError(f"credentialEnv name {raw!r} is refused: {reason}")
+
 
 class _OptionalFeatureModel(BaseModel):
     """Optional-feature config models: ``extra="forbid"`` (D8)."""
@@ -310,6 +388,15 @@ class AgentBindingOverride(BaseModel):
     after: str | None = None
     model: str | None = None
     model_chain: list[str] | None = Field(default=None, alias="modelChain")
+    credential_env: list[str] | None = Field(
+        default=None,
+        alias="credentialEnv",
+        description=(
+            "One environment variable name per ``modelChain`` position. Position i "
+            "runs with its provider's API-key variable taken from NAME[i], for that "
+            "attempt only."
+        ),
+    )
     prompt_id: str | None = Field(default=None, alias="promptId")
     prompt_version: str | None = Field(default=None, alias="promptVersion")
     budget: int | None = None
@@ -331,6 +418,16 @@ class AgentBindingOverride(BaseModel):
         if isinstance(value, str):
             return value.lower()
         return value
+
+    @model_validator(mode="after")
+    def _check_credential_env(self) -> AgentBindingOverride:
+        validate_credential_env(
+            self.credential_env,
+            self.model_chain,
+            self.model,
+            role=self.role,
+        )
+        return self
 
 
 class AnalyzersSettings(BaseModel):

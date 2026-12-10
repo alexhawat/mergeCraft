@@ -311,3 +311,152 @@ def test_an_unknown_view_body_key_is_bad_request_without_echoing_the_value(
     assert response.json()["error"]["code"] == "bad-request"
     assert "hunter2-value" not in response.text
     assert "bogus" in response.text
+
+
+def _shape_two(pipeline: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    from mergecraft.friend.hosted.models import MyCiPipeline, to_v2
+
+    return [reviewer.model_dump() for reviewer in to_v2(MyCiPipeline.model_validate(pipeline))]
+
+
+def test_the_view_of_a_shape_one_pipeline_equals_the_view_of_its_to_v2(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    shape_one = _view(
+        hosted_client,
+        hosted_auth,
+        effective=EFFECTIVE_TWO_REVIEWERS,
+        pipeline=PIPELINE,
+    )
+    assert shape_one.status_code == 200, shape_one.text
+    shape_two = _view(
+        hosted_client,
+        hosted_auth,
+        effective=EFFECTIVE_TWO_REVIEWERS,
+        pipeline=_shape_two(PIPELINE),
+    )
+    assert shape_two.status_code == 200, shape_two.text
+    assert shape_one.json() == shape_two.json()
+
+
+def test_agents_are_paired_by_name_when_the_pipeline_order_differs(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    effective = _effective(
+        config={
+            "agents": {
+                "reviewer": {"role": "reviewer", "modelChain": ["openai/gpt-5"]},
+                "reviewer-2": {
+                    "role": "reviewer",
+                    "after": "reviewer",
+                    "modelChain": ["anthropic/claude-sonnet", "anthropic/claude-haiku"],
+                },
+            }
+        },
+        origins={
+            "agents": {"reviewer": "my-ci", "reviewer-2": "my-ci"},
+            "keys": {},
+        },
+        secretNames=["OPENAI_API_KEY"],
+    )
+    pipeline = [
+        {
+            "name": "reviewer-2",
+            "label": "Second",
+            "after": None,
+            "lens": None,
+            "required": True,
+            "timeoutSeconds": None,
+            "chain": list(PIPELINE[1]),
+        },
+        {
+            "name": "reviewer",
+            "label": "First",
+            "after": "reviewer-2",
+            "lens": None,
+            "required": True,
+            "timeoutSeconds": None,
+            "chain": [PIPELINE[0][0]],
+        },
+    ]
+    response = _view(
+        hosted_client,
+        hosted_auth,
+        effective=effective,
+        pipeline=pipeline,
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert [entry["credential"] for entry in _agent(body, "reviewer")["modelChain"]] == ["stored"]
+    assert [entry["credential"] for entry in _agent(body, "reviewer-2")["modelChain"]] == [
+        "missing",
+        "missing",
+    ]
+
+
+def test_two_reviewers_with_the_same_after_are_in_one_level(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    effective = _effective(
+        config={
+            "agents": {
+                "reviewer": {"role": "reviewer", "modelChain": ["openai/gpt-5"]},
+                "reviewer-2": {"role": "reviewer", "modelChain": ["anthropic/claude-sonnet"]},
+                "verifier": {"role": "verifier", "modelChain": ["anthropic/claude-sonnet"]},
+            }
+        },
+        origins={
+            "agents": {
+                "reviewer": "my-ci",
+                "reviewer-2": "my-ci",
+                "verifier": "base",
+            },
+            "keys": {},
+        },
+        secretNames=["OPENAI_API_KEY"],
+    )
+    pipeline = [
+        {
+            "name": "reviewer-2",
+            "label": "Second",
+            "after": None,
+            "lens": None,
+            "required": True,
+            "timeoutSeconds": None,
+            "chain": [PIPELINE[1][0]],
+        },
+        {
+            "name": "reviewer",
+            "label": "First",
+            "after": None,
+            "lens": None,
+            "required": True,
+            "timeoutSeconds": None,
+            "chain": [PIPELINE[0][0]],
+        },
+    ]
+    response = _view(hosted_client, hosted_auth, effective=effective, pipeline=pipeline)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    levels = {name: _agent(body, name)["level"] for name in ("reviewer", "reviewer-2")}
+    assert levels["reviewer"] == levels["reviewer-2"]
+
+
+def test_credential_env_is_accepted_and_in_no_answer(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    effective = _effective(
+        config=BASE_ONLY_CONFIG,
+        origins={"agents": {"reviewer": "my-ci"}, "keys": {}},
+        secretNames=["OPENAI_API_KEY"],
+    )
+    effective["config"]["agents"]["reviewer"]["credentialEnv"] = ["OPENAI_API_KEY"]
+    response = _view(
+        hosted_client,
+        hosted_auth,
+        effective=effective,
+        pipeline=_shape_two(PIPELINE[:1]),
+    )
+    assert response.status_code == 200, response.text
+    assert "credentialEnv" not in response.text
+    assert "TEAM_B_API_KEY" not in response.text

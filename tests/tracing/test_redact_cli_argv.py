@@ -54,17 +54,26 @@ _FLAG_NAME_LIST = [
 _FLAG_NAMES = st.sampled_from(_FLAG_NAME_LIST)
 
 
-def _is_usable_secret(value: str) -> bool:
-    """Reject generated values that a flag *name* would legitimately echo.
+# Everything the redacted string legitimately contains: the fixed command words
+# and the placeholder that replaces the value. A generated secret that is a
+# substring of any of these collides with output the redaction deliberately keeps.
+_REDACTED_SKELETON = "mergecraft run <redacted>"
 
-    The flag name stays in the redacted string — it is not secret. So a
-    generated value that is a substring of some flag name (``GH_TOKEN`` itself,
-    or ``ANTHROPIC`` inside ``ANTHROPIC_API_KEY``) makes ``secret not in
-    redacted`` fail on the surviving flag rather than on a leaked value. That is
-    a collision in the generator, not a redaction defect, and it made this
-    property intermittently red.
+
+def _is_usable_secret(value: str) -> bool:
+    """Reject generated values that the redacted string would legitimately echo.
+
+    The flag name stays in the redacted string — it is not secret — and so do the
+    command words and the placeholder itself. So a generated value that is a
+    substring of some flag name (``GH_TOKEN`` itself, or ``ANTHROPIC`` inside
+    ``ANTHROPIC_API_KEY``) or of the output skeleton (``redacted`` inside
+    ``<redacted>``) makes ``secret not in redacted`` fail on surviving output
+    rather than on a leaked value. That is a collision in the generator, not a
+    redaction defect, and it made this property intermittently red.
     """
     if not value.strip() or " " in value:
+        return False
+    if value in _REDACTED_SKELETON:
         return False
     return not any(value in flag for flag in _FLAG_NAME_LIST)
 

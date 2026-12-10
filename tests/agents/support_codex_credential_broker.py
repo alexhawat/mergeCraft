@@ -79,11 +79,8 @@ def resolve_codex_broker_posture() -> Any:
 
 def broker_run_record_fields(posture: Any) -> dict[str, str]:
     module = load_broker_module()
-    if hasattr(module, "broker_run_record_fields"):
-        return dict(module.broker_run_record_fields(posture))
-    if hasattr(module, "codex_broker_run_record"):
-        return dict(module.codex_broker_run_record(posture))
-    pytest.fail(f"{module.__name__} missing broker run-record helper")
+    fields = require_broker_symbol(module, "broker_run_record_fields")
+    return dict(fields(posture))
 
 
 def _module_path_for_function(function_name: str) -> Path:

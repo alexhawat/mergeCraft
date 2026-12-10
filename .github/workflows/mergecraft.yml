@@ -135,7 +135,10 @@ on:
     # .coderabbit.yaml `pre-.*` coverage).
     # fix/review-pipeline-hardening is the stacked hardening base; each layer
     # PR must get the same auto-review a main-targeted PR gets.
-    branches: [main, develop, test-pre, "pre-*", fix/review-pipeline-hardening]
+    # `test` is the integration branch every change lands on before `main`: a
+    # pull request into it gets this review and no CI (no CI workflow lists it),
+    # and the promotion pull request from `test` into `main` gets both.
+    branches: [main, develop, test-pre, "pre-*", fix/review-pipeline-hardening, test]
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
@@ -246,8 +249,11 @@ jobs:
           # pinning a runner for the job's full 25.
           WAIT_BUDGET_SECONDS: "1200"
           # If no Verify job has even appeared by then, assume CI is not running
-          # for this PR and stop waiting.
-          APPEAR_BUDGET_SECONDS: "300"
+          # for this PR and stop waiting. No CI workflow runs for a pull request
+          # into `test`, so there the first poll already decides: Verify runs left
+          # on the head commit from an earlier base are still used, and none at
+          # all means `absent` without the five-minute wait.
+          APPEAR_BUDGET_SECONDS: ${{ github.event.pull_request.base.ref == 'test' && '0' || '300' }}
         run: |
           set -uo pipefail
           # Only the branch-protection required Verify checks — not advisory jobs
