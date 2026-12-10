@@ -2,8 +2,10 @@
 
 UV ?= $(shell command -v uv 2>/dev/null || echo $(HOME)/.local/bin/uv)
 # The uv version `ensure-uv` installs when uv is missing. Keep it equal to the
-# bootstrap action's `uv-version` default; tests/ci/test_ensure_uv.py fails otherwise.
-UV_VERSION ?= 0.11.29
+# bootstrap action's `uv-version` default and the uv image tag in docker/Dockerfile*;
+# tests/ci/test_ensure_uv.py fails otherwise. `:=`, so an environment variable
+# cannot move the pin; an explicit `make UV_VERSION=<version> ...` still overrides it.
+UV_VERSION := 0.11.29
 UV_INSTALL_PAGE := https://docs.astral.sh/uv/getting-started/installation/
 UV_SYNC_FLAGS ?=
 RUFF ?= $(UV) run ruff

@@ -28,7 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `make setup` no longer downloads and runs the uv installer when uv is already installed,
   which it did on every run, in CI too. When uv is missing it installs the version the
-  bootstrap action pins (`UV_VERSION`), or stops with instructions when
+  bootstrap action and the Docker images pin (`UV_VERSION`, which an environment variable
+  cannot override), or stops with instructions when
   `MERGECRAFT_NO_UV_INSTALL=1` is set.
 - Pull requests into `test` run lint, the type check and the unit suite once, in the new
   `CI (test tier)` workflow. The full matrix still runs on the promotion into `main`. The

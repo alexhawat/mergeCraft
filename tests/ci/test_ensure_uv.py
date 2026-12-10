@@ -23,7 +23,9 @@ from tests.ci.workflow_support import REPO_ROOT, read_text
 _INSTALL_PAGE: Final = "https://docs.astral.sh/uv/getting-started/installation/"
 _FAKE_CURL: Final = '#!/bin/sh\nprintf "%s\\n" "$*" >> "$FAKE_CURL_LOG"\nexit 7\n'
 _FAKE_UV: Final = "#!/bin/sh\necho 'uv 0.0.0 (fake)'\n"
-_UV_VERSION: Final = re.compile(r"^UV_VERSION\s*\??=\s*(\S+)\s*$", re.MULTILINE)
+# ``:=``, not ``?=``: an environment variable must not move the pin.
+_UV_VERSION: Final = re.compile(r"^UV_VERSION\s*:=\s*(\S+)\s*$", re.MULTILINE)
+_UV_IMAGE: Final = re.compile(r"ghcr\.io/astral-sh/uv:([^@\s]+)@")
 
 
 def _bootstrap_uv_version() -> str:
@@ -117,6 +119,16 @@ def test_missing_uv_fetches_only_the_pinned_installer(tmp_path: Path) -> None:
     assert result.returncode != 0, result.stdout + result.stderr
 
 
+def test_an_environment_variable_does_not_move_the_pin(tmp_path: Path) -> None:
+    """``UV_VERSION=latest`` in the environment still fetches the pinned installer."""
+    version = _bootstrap_uv_version()
+    result, calls = _run_ensure_uv(tmp_path, with_uv=False, extra_env={"UV_VERSION": "latest"})
+    assert len(calls) == 1, f"expected one installer download, got {calls}"
+    urls = re.findall(r"https?://\S+", calls[0])
+    assert urls == [f"https://astral.sh/uv/{version}/install.sh"], calls
+    assert result.returncode != 0, result.stdout + result.stderr
+
+
 def test_no_install_opt_out_stops_with_instructions(tmp_path: Path) -> None:
     version = _bootstrap_uv_version()
     result, calls = _run_ensure_uv(
@@ -134,6 +146,16 @@ def test_makefile_uv_version_matches_the_bootstrap_action() -> None:
     match = _UV_VERSION.search(read_text("Makefile"))
     assert match is not None, "Makefile declares no UV_VERSION"
     assert match.group(1) == _bootstrap_uv_version()
+
+
+def test_the_docker_images_copy_uv_at_the_same_version() -> None:
+    """The images copy uv from its release image; that tag is the same pin."""
+    dockerfiles = sorted((REPO_ROOT / "docker").glob("Dockerfile*"))
+    tags = {path.name: _UV_IMAGE.findall(path.read_text(encoding="utf-8")) for path in dockerfiles}
+    pinned = {name: set(found) for name, found in tags.items() if found}
+    assert pinned, "no Dockerfile copies uv from ghcr.io/astral-sh/uv"
+    version = _bootstrap_uv_version()
+    assert pinned == {name: {version} for name in pinned}
 
 
 def test_the_fake_curl_records_what_it_is_given(tmp_path: Path) -> None:
