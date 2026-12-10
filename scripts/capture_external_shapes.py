@@ -317,6 +317,9 @@ MAX_CAPTURE_BYTES: Final[int] = 256 * 1024
 TRUNCATE_LINES: Final[int] = 5
 CLI_TIMEOUT_SECONDS: Final[int] = 180
 
+#: The longest cause of a failed ok run an index reason quotes.
+MAX_CAUSE_CHARACTERS: Final[int] = 300
+_ANSI_ESCAPE: Final[re.Pattern[str]] = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _SEMVER = re.compile(r"\d+\.\d+\.\d+")
 _ERROR_MARKERS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(r'"type"\s*:\s*"error"'),
@@ -334,6 +337,14 @@ class _Index:
     """One row per (source, scenario); a later outcome replaces an earlier one."""
 
     entries: list[dict[str, Any]] = field(default_factory=list)
+    #: Set when a capture was refused; the run then exits 2.
+    refused: bool = False
+
+    def refuse(self, source: str, scenario: str, message: str) -> None:
+        """Record a refused capture; its message names a rule or a label, never a value."""
+        print(f"capture refused: {source}/{scenario}: {message}", file=sys.stderr)
+        self.refused = True
+        self.skipped(source, scenario, f"refused: {message}")
 
     def captured(self, source: str, scenario: str) -> None:
         self._put({"source": source, "scenario": scenario, "status": "captured"})
@@ -525,6 +536,46 @@ def _has_error_event(stdout: str) -> bool:
     return any(pattern.search(stdout) for pattern in _ERROR_MARKERS)
 
 
+def _event_error_message(event: Any) -> str:
+    """The message of an ``error``-type stream event, else an empty string."""
+    if not isinstance(event, dict) or event.get("type") != "error":
+        return ""
+    message = event.get("message")
+    if not isinstance(message, str):
+        nested = event.get("error")
+        message = nested.get("message") if isinstance(nested, dict) else None
+    return message if isinstance(message, str) else ""
+
+
+def _failure_cause(stdout: str, stderr: str) -> str:
+    """The last error the CLI reported, sanitised and cut for an index reason.
+
+    The last ``error``-type event's message on stdout, else the last non-blank
+    stderr line. It goes through the sanitiser like a capture, and then, as a
+    reason, through the registered-value check of ``_write_index``.
+    """
+    message = ""
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        message = _event_error_message(event).strip() or message
+    if not message:
+        lines = [line for line in _ANSI_ESCAPE.sub("", stderr).splitlines() if line.strip()]
+        message = lines[-1] if lines else ""
+    message = " ".join(_ANSI_ESCAPE.sub("", message).split())
+    if not message:
+        return ""
+    try:
+        clean = sanitise_capture(message).content
+    except SanitisationError as exc:
+        return f"(the cause was withheld: {exc})"
+    if len(clean) > MAX_CAUSE_CHARACTERS:
+        clean = clean[: MAX_CAUSE_CHARACTERS - 1].rstrip() + "…"
+    return clean
+
+
 def _rate_limited_key_env(source: str) -> str:
     return f"CAPTURE_RATE_LIMITED_KEY_{source.upper().replace('-', '_')}"
 
@@ -691,7 +742,9 @@ def _capture_provider_with_argv(
 
     if scenario == "ok":
         if exit_code != 0:
-            index.skipped(source, "ok", f"the ok run exited {exit_code}")
+            cause = _failure_cause(stdout, stderr)
+            reason = f"the ok run exited {exit_code}" + (f": {cause}" if cause else "")
+            index.skipped(source, "ok", reason)
             return None
         lines = stdout.splitlines()
         kept, truncated = _size_capped(lines)
@@ -842,8 +895,8 @@ def _capture_source(
                 source,
                 scenario,
                 f"skipped: the ok run was not captured ({ok_row.get('reason', 'no reason')}), "
-                f"so the CLI's setup is not shown to work and a {scenario} capture would "
-                "record the setup failure; fix the setup and re-run with ok",
+                "so the CLI's setup is not shown to work and this capture would record "
+                "the setup failure; fix the setup and re-run with ok",
             )
             continue
         if scenario == "truncated":
@@ -854,23 +907,31 @@ def _capture_source(
                     "truncated is cut from the ok run's stream; select ok as well",
                 )
             else:
-                _capture_truncated(
-                    source, ok_run, out=out, forbid_literals=forbid_literals, index=index
-                )
+                try:
+                    _capture_truncated(
+                        source, ok_run, out=out, forbid_literals=forbid_literals, index=index
+                    )
+                except SanitisationError as exc:
+                    index.refuse(source, scenario, str(exc))
             continue
         row = index.row(source, scenario)
         if scenario == "error_exit0" and row is not None and row["status"] == "captured":
             continue  # derived from this run's ok stream
-        result = _capture_provider(
-            source,
-            scenario,
-            out=out,
-            pin=pin,
-            notes=notes,
-            allow_version_drift=allow_version_drift,
-            forbid_literals=forbid_literals,
-            index=index,
-        )
+        try:
+            result = _capture_provider(
+                source,
+                scenario,
+                out=out,
+                pin=pin,
+                notes=notes,
+                allow_version_drift=allow_version_drift,
+                forbid_literals=forbid_literals,
+                index=index,
+            )
+        except SanitisationError as exc:
+            # Nothing of this capture was written; the scenarios after it still run.
+            index.refuse(source, scenario, str(exc))
+            result = None
         if scenario == "ok":
             ok_run = result
 
@@ -954,6 +1015,39 @@ def _write_github_capture(
     _write(directory / "manifest.json", manifest_text, forbid_literals=forbid_literals)
 
 
+def _record_github_capture(
+    out: Path,
+    scenario: str,
+    *,
+    response: httpx.Response,
+    notes: str,
+    forbid_literals: Mapping[str, str],
+    index: _Index,
+) -> None:
+    """Write one GitHub capture; a refusal is recorded and the next scenario still runs.
+
+    A refusal happens before any file of the capture is written (the sanitiser
+    and the literal check run first), so the scenarios after it are unaffected.
+    The run still fails: ``_Index.refused`` turns its exit code to 2.
+    """
+    try:
+        _write_github_capture(
+            out,
+            scenario,
+            version="2022-11-28",
+            response=response,
+            notes=notes,
+            forbid_literals=forbid_literals,
+        )
+    except SanitisationError as exc:
+        index.refuse(GITHUB_SOURCE, scenario, str(exc))
+        return
+    except ValueError:
+        index.skipped(GITHUB_SOURCE, scenario, "the response body is not JSON")
+        return
+    index.captured(GITHUB_SOURCE, scenario)
+
+
 def _capture_github(
     repo: str,
     scenarios: Sequence[str],
@@ -1023,15 +1117,14 @@ def _capture_github(
                             GITHUB_SOURCE, scenario, "no 403 after at most 100 comment posts"
                         )
                         continue
-                    _write_github_capture(
+                    _record_github_capture(
                         out,
                         scenario,
-                        version="2022-11-28",
                         response=response,
                         notes=notes,
                         forbid_literals=forbid_literals,
+                        index=index,
                     )
-                    index.captured(GITHUB_SOURCE, scenario)
                     continue
                 stale_head: str | None = None
                 if scenario == "review_stale_commit":
@@ -1063,15 +1156,14 @@ def _capture_github(
                         f"expected {_expected_status_text(scenario)}, got {response.status_code}",
                     )
                     continue
-                _write_github_capture(
+                _record_github_capture(
                     out,
                     scenario,
-                    version="2022-11-28",
                     response=response,
                     notes=notes,
                     forbid_literals=forbid_literals,
+                    index=index,
                 )
-                index.captured(GITHUB_SOURCE, scenario)
         finally:
             _cleanup(client, repo, pull=pull, branch=created_branch)
 
@@ -1318,7 +1410,7 @@ def _run_captures(
     except (CaptureError, SanitisationError, httpx.HTTPError) as exc:
         print(f"capture refused: {exc}", file=sys.stderr)
         return 2
-    return 0
+    return 2 if index.refused else 0
 
 
 if __name__ == "__main__":

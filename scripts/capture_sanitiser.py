@@ -4,8 +4,9 @@ Rules (D8), applied in this order: an account id keyed by name, run
 identifiers (UUIDs and prefixed provider ids), tokens, email addresses, repository slugs, local paths, private
 IPv4 addresses and URLs whose host is not a public API. GitHub web URLs
 (``github.com/<owner>/<repo>``, ``github.com/<login>``), API account paths
-(``users/<login>``, ``orgs/<org>``) and avatar paths
-(``avatars.githubusercontent.com/u/<id>``) are rewritten to the same
+(``users/<login>``, a bot's ``users/<login>%5Bbot%5D`` included, and
+``orgs/<org>``), App pages (``github.com/apps/<slug>``) and avatar paths
+(``avatars.githubusercontent.com/u/<id>`` and ``/in/<app id>``) are rewritten to the same
 placeholders as the fields they repeat. A placeholder is stable
 inside one capture: the same input value always maps to the same output value.
 Run identifiers are replaced before the token rule, whose entropy heuristic
@@ -56,6 +57,7 @@ PUBLIC_HOSTS: Final[frozenset[str]] = frozenset(
         "raw.githubusercontent.com",
         "ghcr.io",
         "objects.githubusercontent.com",
+        "avatars.githubusercontent.com",
         "api.anthropic.com",
         "api.openai.com",
         "generativelanguage.googleapis.com",
@@ -171,14 +173,26 @@ _GITHUB_WEB_URL_PATTERN: Final[re.Pattern[str]] = re.compile(
 )
 
 #: A GitHub API path that names an account: ``users/<login>`` or ``orgs/<org>``.
+#: An App's bot login ends in ``[bot]``, URL-encoded as ``%5Bbot%5D`` in a path;
+#: the suffix belongs to the login, so the path gets the login's placeholder.
 _GITHUB_ACCOUNT_PATH_PATTERN: Final[re.Pattern[str]] = re.compile(
-    r"(?P<kind>users|orgs)/(?P<name>[A-Za-z0-9-]+)"
+    r"(?P<kind>users|orgs)/(?P<name>[A-Za-z0-9-]+)(?P<bot>%5Bbot%5D|\[bot\])?"
 )
 
-#: An avatar URL repeats the account id in its path.
-_AVATAR_PATH_PATTERN: Final[re.Pattern[str]] = re.compile(
-    r"avatars\.githubusercontent\.com/u/(?P<id>\d+)"
+#: A web URL that names a GitHub App by its slug (a bot user's ``html_url``).
+_GITHUB_APP_URL_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"github\.com/apps/(?P<slug>[A-Za-z0-9_.-]+)"
 )
+
+#: An avatar URL repeats the account id (``/u/<id>``) or, for an App's bot, the
+#: App id (``/in/<id>``) in its path.
+_AVATAR_PATH_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"avatars\.githubusercontent\.com/(?P<kind>u|in)/(?P<id>\d+)"
+)
+
+#: A JSON object key made of lowercase words (``user_view_type``). It is a word
+#: of the format, never a value, even where it starts like a provider id.
+_FORMAT_KEY_PATTERN: Final[re.Pattern[str]] = re.compile(r'"[a-z]+(?:_[a-z]+)+"(?=\s*:)')
 
 #: A JSON ``gravatar_id`` value that still looks like a real hash.
 _GRAVATAR_VALUE_PATTERN: Final[re.Pattern[str]] = re.compile(
@@ -237,7 +251,7 @@ class CaptureState:
 
     def __init__(self) -> None:
         self._counts: dict[str, int] = {}
-        self._placeholders: dict[tuple[str, str], str] = {}
+        self._placeholders: dict[tuple[str, str, str], str] = {}
         self._next: dict[str, int] = {}
 
     def bump(self, rule: str, count: int = 1) -> None:
@@ -245,7 +259,9 @@ class CaptureState:
             self._counts[rule] = self._counts.get(rule, 0) + count
 
     def placeholder(self, rule: str, value: str, template: str) -> str:
-        key = (rule, value)
+        # The template is part of the key: one value rendered in two forms (a
+        # review id as a field and as a URL fragment) gets one placeholder each.
+        key = (rule, value, template)
         existing = self._placeholders.get(key)
         if existing is not None:
             return existing
@@ -328,7 +344,7 @@ def _replace_avatar_paths(text: str, state: CaptureState) -> str:
     def _sub(match: re.Match[str]) -> str:
         value = match.group("id")
         placeholder = state.placeholder("account_id", value, "id-placeholder-{n}")
-        return f"avatars.githubusercontent.com/u/{placeholder}"
+        return f"avatars.githubusercontent.com/{match.group('kind')}/{placeholder}"
 
     return _AVATAR_PATH_PATTERN.sub(_sub, text)
 
@@ -338,10 +354,21 @@ def _replace_github_account_paths(text: str, state: CaptureState) -> str:
         kind, name = match.group("kind"), match.group("name")
         if "-placeholder" in name:
             return match.group()
+        login = name + "[bot]" if match.group("bot") else name
         template = "acct-placeholder-{n}" if kind == "users" else "org-placeholder-{n}"
-        return f"{kind}/" + state.placeholder("account_id", name, template)
+        return f"{kind}/" + state.placeholder("account_id", login, template)
 
     return _GITHUB_ACCOUNT_PATH_PATTERN.sub(_sub, text)
+
+
+def _replace_github_app_urls(text: str, state: CaptureState) -> str:
+    def _sub(match: re.Match[str]) -> str:
+        slug = match.group("slug")
+        if "-placeholder" in slug:
+            return match.group()
+        return "github.com/apps/" + state.placeholder("account_id", slug, "app-placeholder-{n}")
+
+    return _GITHUB_APP_URL_PATTERN.sub(_sub, text)
 
 
 def _replace_github_web_urls(text: str, state: CaptureState) -> str:
@@ -404,6 +431,7 @@ def _apply_rules(text: str, state: CaptureState) -> str:
     # Web URLs go first: redact_secrets treats a numeric review fragment as a
     # secret and would replace the whole URL, losing the shape a capture records.
     text = _replace_review_fragments(text, state)
+    text = _replace_github_app_urls(text, state)
     text = _replace_github_web_urls(text, state)
     text = _replace_avatar_paths(text, state)
     text = _replace_github_account_paths(text, state)
@@ -521,7 +549,12 @@ def verify_clean(content: str, *, forbid_literals: ForbiddenLiterals = ()) -> No
     for pattern in _TOKEN_PATTERNS:
         if pattern.search(content):
             residue.append("token")
-    if any("-placeholder" not in match.group() for match in _PROVIDER_ID_PATTERN.finditer(content)):
+    format_keys = [match.span() for match in _FORMAT_KEY_PATTERN.finditer(content)]
+    if any(
+        "-placeholder" not in match.group()
+        and not any(start <= match.start() < end for start, end in format_keys)
+        for match in _PROVIDER_ID_PATTERN.finditer(content)
+    ):
         residue.append("account_id")
     if any(
         not _UUID_PLACEHOLDER_PATTERN.fullmatch(match.group())
@@ -556,7 +589,16 @@ def verify_clean(content: str, *, forbid_literals: ForbiddenLiterals = ()) -> No
         for match in _GITHUB_ACCOUNT_PATH_PATTERN.finditer(content)
     ):
         residue.append("account_id")
-    if re.search(r"/u/\d+", content) or _GRAVATAR_VALUE_PATTERN.search(content):
+    if (
+        re.search(r"/u/\d+", content)
+        or _AVATAR_PATH_PATTERN.search(content)
+        or _GRAVATAR_VALUE_PATTERN.search(content)
+    ):
+        residue.append("account_id")
+    if any(
+        "-placeholder" not in match.group("slug")
+        for match in _GITHUB_APP_URL_PATTERN.finditer(content)
+    ):
         residue.append("account_id")
     if _HOME_PATH_PATTERN.search(content):
         residue.append("path")
