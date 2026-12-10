@@ -3,11 +3,18 @@
 Pins that terminal stream usage (Gemini ``result``, Codex ``turn.completed``)
 reaches ``cost.tokens_*`` and ``gen_ai.usage.*`` on the traced ``llm.call``
 span.
+
+The Gemini events are the recorded ``gemini-cli/ok`` capture, whose ``result``
+reports tokens as ``stats``. No Codex run is recorded yet, so its events are
+written here in the shape the handler assumes.
 """
 
 from __future__ import annotations
 
+import json
 from typing import Any
+
+from tests.support.recorded import recorded_stream
 
 from mergecraft.agents import gemini as gemini_mod
 from mergecraft.agents._stream_consumer import StreamSpanAccumulator
@@ -15,7 +22,14 @@ from mergecraft.agents.codex_stream import codex_stream_event_handler
 from mergecraft.tracing.sinks import MemorySink
 from mergecraft.tracing.tracer import Tracer
 
-_GEMINI_USAGE = {"input_tokens": 40, "output_tokens": 9}
+
+def _gemini_recorded(event_type: str) -> dict[str, Any]:
+    """Return the first recorded ``gemini-cli/ok`` event of ``event_type``."""
+    events = [json.loads(line) for line in recorded_stream("gemini-cli", "ok")]
+    return next(event for event in events if event.get("type") == event_type)
+
+
+_GEMINI_STATS = _gemini_recorded("result")["stats"]
 _CODEX_USAGE = {
     "input_tokens": 20,
     "output_tokens": 5,
@@ -69,34 +83,33 @@ def test_result_event_usage_reaches_the_llm_span_token_attrs() -> None:
     handler, close_all = gemini_mod._gemini_stream_event_handler(tracer=tracer, model_id="gemini-3")
     acc = StreamSpanAccumulator(agent_name="gemini")
 
-    handler(acc, {"type": "init"})
-    handler(
-        acc,
-        {"type": "result", "usage": _GEMINI_USAGE, "response": "done"},
-    )
+    handler(acc, _gemini_recorded("init"))
+    handler(acc, _gemini_recorded("result"))
     close_all()
 
     _assert_span_token_attrs(
         _gemini_spans(sink, "llm.call")[0].attrs,
-        input_tokens=40,
-        output_tokens=9,
+        input_tokens=_GEMINI_STATS["input_tokens"],
+        output_tokens=_GEMINI_STATS["output_tokens"],
     )
 
 
 def test_result_event_partial_usage_stamps_zero_for_missing_output_tokens() -> None:
-    """A ``result`` with only ``input_tokens`` must not invent output counts."""
+    """Defensive branch: ``stats`` without ``output_tokens`` must not invent a count."""
     sink, tracer = _gemini_tracer()
     handler, close_all = gemini_mod._gemini_stream_event_handler(tracer=tracer, model_id="gemini-3")
     acc = StreamSpanAccumulator(agent_name="gemini")
+    result = _gemini_recorded("result")
+    stats = {key: value for key, value in result["stats"].items() if key != "output_tokens"}
 
-    handler(acc, {"type": "init"})
-    handler(acc, {"type": "result", "usage": {"input_tokens": 12}, "response": "done"})
+    handler(acc, _gemini_recorded("init"))
+    handler(acc, {**result, "stats": stats})
     close_all()
 
     attrs = _gemini_spans(sink, "llm.call")[0].attrs
-    assert attrs["gen_ai.usage.input_tokens"] == 12
+    assert attrs["gen_ai.usage.input_tokens"] == stats["input_tokens"]
     assert attrs["gen_ai.usage.output_tokens"] == 0
-    assert attrs["cost.tokens_in"] == 12
+    assert attrs["cost.tokens_in"] == stats["input_tokens"]
     assert attrs["cost.tokens_out"] == 0
 
 
@@ -149,22 +162,19 @@ def test_gemini_result_usage_reaches_both_agent_usage_and_span_attrs() -> None:
     handler, close_all = gemini_mod._gemini_stream_event_handler(tracer=tracer, model_id="gemini-3")
     acc = StreamSpanAccumulator(agent_name="gemini")
 
-    handler(acc, {"type": "init"})
-    handler(
-        acc,
-        {"type": "result", "usage": _GEMINI_USAGE, "response": "done"},
-    )
+    for line in recorded_stream("gemini-cli", "ok"):
+        handler(acc, json.loads(line))
     close_all()
 
     usage = acc.to_usage()
     assert usage is not None
-    assert usage.input_tokens == 40
-    assert usage.output_tokens == 9
+    assert usage.input_tokens == _GEMINI_STATS["input_tokens"]
+    assert usage.output_tokens == _GEMINI_STATS["output_tokens"]
 
     _assert_span_token_attrs(
         _gemini_spans(sink, "llm.call")[0].attrs,
-        input_tokens=40,
-        output_tokens=9,
+        input_tokens=_GEMINI_STATS["input_tokens"],
+        output_tokens=_GEMINI_STATS["output_tokens"],
     )
 
 

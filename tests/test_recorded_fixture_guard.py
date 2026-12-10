@@ -82,16 +82,19 @@ ALLOW_LIST: Final[dict[str, str]] = {
     "tests/agents/test_cli_runner_parity.py": "awaiting capture: ok (per-CLI usage events)",
     "tests/agents/test_codex_credential_expired.py": "awaiting capture: auth_error",
     "tests/agents/test_cov_codex_paths.py": "awaiting capture: ok, error_exit0",
-    "tests/agents/test_cov_gemini_paths.py": "awaiting capture: ok, error_exit0",
+    "tests/agents/test_cov_gemini_paths.py": (
+        "awaiting capture: a Gemini error event (severity); no recording holds one"
+    ),
     "tests/agents/test_driver_exec_recording.py": "awaiting capture: ok (tool events)",
     "tests/agents/test_large_prompt_transport.py": (
         "TODO(0009 captures): awaiting capture: ok (opencode text events)"
     ),
     "tests/agents/test_opencode_v2_run.py": "awaiting capture: ok, error_exit0",
     "tests/agents/test_provider_error_results.py": (
-        "awaiting capture: auth_error, rate_limit, error_exit0"
+        "awaiting capture: rate_limit (claude, gemini), a provider error at exit 0, "
+        "a Gemini error event, every opencode stream"
     ),
-    "tests/agents/test_provider_span_tokens_hd.py": "awaiting capture: ok",
+    "tests/agents/test_provider_span_tokens_hd.py": "awaiting capture: codex ok (turn.completed)",
     "tests/agents/test_reviewer_resilience_stream_logging.py": "awaiting capture: ok",
     "tests/agents/test_stream_usage_cache.py": "awaiting capture: ok",
     "tests/agents_sdk/test_harvest_budget.py": "structural: 502 fails the call",
@@ -127,16 +130,19 @@ FROZEN_ALLOW_LIST: Final[dict[str, str]] = {
     "tests/agents/test_cli_runner_parity.py": "awaiting capture: ok (per-CLI usage events)",
     "tests/agents/test_codex_credential_expired.py": "awaiting capture: auth_error",
     "tests/agents/test_cov_codex_paths.py": "awaiting capture: ok, error_exit0",
-    "tests/agents/test_cov_gemini_paths.py": "awaiting capture: ok, error_exit0",
+    "tests/agents/test_cov_gemini_paths.py": (
+        "awaiting capture: a Gemini error event (severity); no recording holds one"
+    ),
     "tests/agents/test_driver_exec_recording.py": "awaiting capture: ok (tool events)",
     "tests/agents/test_large_prompt_transport.py": (
         "TODO(0009 captures): awaiting capture: ok (opencode text events)"
     ),
     "tests/agents/test_opencode_v2_run.py": "awaiting capture: ok, error_exit0",
     "tests/agents/test_provider_error_results.py": (
-        "awaiting capture: auth_error, rate_limit, error_exit0"
+        "awaiting capture: rate_limit (claude, gemini), a provider error at exit 0, "
+        "a Gemini error event, every opencode stream"
     ),
-    "tests/agents/test_provider_span_tokens_hd.py": "awaiting capture: ok",
+    "tests/agents/test_provider_span_tokens_hd.py": "awaiting capture: codex ok (turn.completed)",
     "tests/agents/test_reviewer_resilience_stream_logging.py": "awaiting capture: ok",
     "tests/agents/test_stream_usage_cache.py": "awaiting capture: ok",
     "tests/agents_sdk/test_harvest_budget.py": "structural: 502 fails the call",

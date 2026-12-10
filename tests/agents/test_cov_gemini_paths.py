@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from tests.agents.conftest import make_agent_run_context
+from tests.support.recorded import load_capture, recorded_stream
 
 from mergecraft.agents import cli_runner
 from mergecraft.agents import gemini as gemini_mod
@@ -85,6 +86,20 @@ def _tracer() -> tuple[Any, Any]:
 
 def _spans(sink: Any, kind: str) -> list[Any]:
     return [event for event in sink.events if getattr(event, "kind", None) == kind]
+
+
+def _recorded_events(scenario: str) -> list[dict[str, Any]]:
+    """Return the parsed events of a recorded ``gemini-cli`` stream."""
+    return [json.loads(line) for line in recorded_stream("gemini-cli", scenario)]
+
+
+def _recorded(scenario: str, event_type: str, **match: object) -> dict[str, Any]:
+    """Return the first recorded event of ``event_type`` whose fields match ``match``."""
+    for event in _recorded_events(scenario):
+        if event.get("type") == event_type and all(event.get(k) == v for k, v in match.items()):
+            return event
+    msg = f"gemini-cli/{scenario} records no {event_type} event matching {match}"
+    raise AssertionError(msg)
 
 
 def _written_settings(config_path: str) -> dict[str, Any]:
@@ -479,9 +494,17 @@ def test_streaming_reports_a_timeout_as_a_clean_failed_result(
 def test_nonzero_exit_with_rate_limit_stderr_is_marked_retryable(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
-    """A 429-shaped stderr must set ``metadata['retryable']`` so the chain retries."""
+    """A 429-shaped stderr must set ``metadata['retryable']`` so the chain retries.
+
+    No rate-limited run is recorded, so the stderr is written here; the stdout
+    is the recorded ``ok`` stream up to its assistant message, cut before the
+    terminal ``result``.
+    """
+    lines = recorded_stream("gemini-cli", "ok")
+    answer = _recorded("ok", "message", role="assistant")
+    cut = next(i for i, line in enumerate(lines) if json.loads(line) == answer) + 1
     process = _FakeProcess(
-        stdout=json.dumps({"type": "message", "role": "assistant", "content": "partial"}) + "\n",
+        stdout="".join(line + "\n" for line in lines[:cut]),
         stderr="Error: 429 Too Many Requests\n",
         returncode=1,
     )
@@ -494,7 +517,7 @@ def test_nonzero_exit_with_rate_limit_stderr_is_marked_retryable(
     assert result.metadata == {"retryable": True}
     assert result.error == "Error: 429 Too Many Requests"
     # Partial output produced before the failure is preserved for the caller.
-    assert result.output == "partial"
+    assert result.output == answer["content"]
 
 
 @pytest.mark.usefixtures("disable_tracing")
@@ -574,25 +597,25 @@ def test_span_cleanup_failure_does_not_fail_an_otherwise_successful_run(
 
 
 def test_handler_without_a_tracer_still_accumulates_output_and_usage() -> None:
-    """Tracing off must not cost the caller its output or token totals."""
+    """Tracing off must not cost the caller its output or token totals.
+
+    The recorded stream reports its tokens as ``result.stats`` (not ``usage``);
+    ``input_tokens`` there already includes the ``cached`` tokens.
+    """
     handler, close_all = gemini_mod._gemini_stream_event_handler(tracer=None, model_id="gemini-3")
     acc = StreamSpanAccumulator(agent_name="gemini")
 
-    for event in (
-        {"type": "init"},
-        {"type": "message", "role": "assistant", "content": "reviewed"},
-        {"type": "tool_use", "id": "t1", "name": "browser", "input": {"q": "x"}},
-        {"type": "tool_result", "tool_use_id": "t1", "output": "page"},
-        {"type": "result", "usage": {"input_tokens": 9, "output_tokens": 2}},
-    ):
+    for event in _recorded_events("ok"):
         handler(acc, event)
     close_all()
 
-    assert acc.final_output == "reviewed"
+    stats = _recorded("ok", "result")["stats"]
+    assert acc.final_output == _recorded("ok", "message", role="assistant")["content"]
     usage = acc.to_usage()
     assert usage is not None
-    assert usage.input_tokens == 9
-    assert usage.output_tokens == 2
+    assert usage.input_tokens == stats["input_tokens"]
+    assert usage.output_tokens == stats["output_tokens"]
+    assert usage.cache_read_tokens == stats["cached"]
 
 
 def test_untyped_legacy_blob_event_replaces_accumulated_usage() -> None:
@@ -631,26 +654,52 @@ def test_untyped_event_without_payload_leaves_the_accumulator_untouched() -> Non
 
 
 def test_non_assistant_message_is_not_taken_as_the_run_output() -> None:
-    """A user/system echo must never become the review output."""
+    """The recorded echo of the user prompt must never become the review output."""
     handler, _close = gemini_mod._gemini_stream_event_handler(tracer=None, model_id="gemini-3")
     acc = StreamSpanAccumulator(agent_name="gemini")
 
-    handler(acc, {"type": "message", "role": "user", "content": "the diff"})
-    handler(acc, {"type": "message", "role": "assistant", "content": ""})
+    handler(acc, _recorded("ok", "message", role="user"))
+    # Defensive branch: an empty assistant message (not seen in any recording).
+    handler(acc, {**_recorded("ok", "message", role="assistant"), "content": ""})
 
     assert acc.final_output is None
 
 
 def test_tool_use_without_an_id_opens_no_span() -> None:
-    """An id-less ``tool_use`` cannot be correlated to a result — it is dropped."""
+    """Defensive branch: a ``tool_use`` without ``tool_id`` cannot be correlated."""
     sink, tracer = _tracer()
     handler, close_all = gemini_mod._gemini_stream_event_handler(tracer=tracer, model_id="gemini-3")
     acc = StreamSpanAccumulator(agent_name="gemini")
+    tool_use = dict(_recorded("ok", "tool_use"))
+    del tool_use["tool_id"]
 
-    handler(acc, {"type": "tool_use", "name": "browser", "input": {"q": "x"}})
+    handler(acc, tool_use)
     close_all()
 
     assert _spans(sink, "tool.call") == []
+
+
+def test_recorded_tool_calls_each_open_and_close_one_span() -> None:
+    """Every recorded ``tool_use`` / ``tool_result`` pair is one ``tool.call`` span.
+
+    The CLI names the call ``tool_id`` / ``tool_name`` and its arguments
+    ``parameters``; a handler reading ``id`` / ``name`` / ``input`` opened no
+    span for any of them.
+    """
+    sink, tracer = _tracer()
+    handler, close_all = gemini_mod._gemini_stream_event_handler(tracer=tracer, model_id="gemini-3")
+    acc = StreamSpanAccumulator(agent_name="gemini")
+    events = _recorded_events("ok")
+    uses = [event for event in events if event["type"] == "tool_use"]
+
+    for event in events:
+        handler(acc, event)
+    close_all()
+
+    tool_calls = _spans(sink, "tool.call")
+    assert [span.attrs["tool.id"] for span in tool_calls] == [use["tool_id"] for use in uses]
+    assert [span.attrs["tool.name"] for span in tool_calls] == [use["tool_name"] for use in uses]
+    assert tool_calls[0].attrs["tool.input"] == uses[0]["parameters"]
 
 
 def test_duplicate_tool_use_id_does_not_open_a_second_span() -> None:
@@ -658,29 +707,73 @@ def test_duplicate_tool_use_id_does_not_open_a_second_span() -> None:
     sink, tracer = _tracer()
     handler, close_all = gemini_mod._gemini_stream_event_handler(tracer=tracer, model_id="gemini-3")
     acc = StreamSpanAccumulator(agent_name="gemini")
+    tool_use = _recorded("ok", "tool_use")
+    tool_result = _recorded("ok", "tool_result", tool_id=tool_use["tool_id"])
 
-    handler(acc, {"type": "tool_use", "id": "t1", "name": "browser"})
-    handler(acc, {"type": "tool_use", "id": "t1", "name": "shell"})
-    handler(acc, {"type": "tool_result", "tool_use_id": "t1", "output": "ok"})
+    handler(acc, tool_use)
+    handler(acc, tool_use)
+    handler(acc, tool_result)
     close_all()
 
     tool_calls = _spans(sink, "tool.call")
     assert len(tool_calls) == 1
-    assert tool_calls[0].attrs["tool.name"] == "browser"
-    # No ``input`` on the event → no request payload attrs are invented.
-    assert "tool.input" not in tool_calls[0].attrs
+    assert tool_calls[0].attrs["tool.name"] == tool_use["tool_name"]
 
 
 def test_tool_result_for_an_unknown_id_is_ignored() -> None:
-    """An orphan ``tool_result`` closes nothing and emits nothing."""
+    """A recorded ``tool_result`` whose ``tool_use`` was never seen closes nothing."""
     sink, tracer = _tracer()
     handler, close_all = gemini_mod._gemini_stream_event_handler(tracer=tracer, model_id="gemini-3")
     acc = StreamSpanAccumulator(agent_name="gemini")
 
-    handler(acc, {"type": "tool_result", "tool_use_id": "never-opened", "output": "ok"})
+    handler(acc, _recorded("ok", "tool_result"))
     close_all()
 
     assert _spans(sink, "tool.call") == []
+
+
+def test_failed_tool_call_in_an_exit_zero_run_is_not_a_failed_turn() -> None:
+    """``error_exit0``: a tool call failed, the run itself succeeded with exit 0.
+
+    The failed ``tool_result`` (``status: "error"``) closes its span; it is not
+    a provider error and does not fail the attempt.
+    """
+    sink, tracer = _tracer()
+    handler, close_all = gemini_mod._gemini_stream_event_handler(tracer=tracer, model_id="gemini-3")
+    acc = StreamSpanAccumulator(agent_name="gemini")
+    events = _recorded_events("error_exit0")
+    failed = _recorded("error_exit0", "tool_result", status="error")
+
+    for event in events:
+        handler(acc, event)
+    close_all()
+
+    assert load_capture("gemini-cli", "error_exit0").manifest["exit_code"] == 0
+    assert acc.stream_error is None
+    assert acc.final_output == _recorded("error_exit0", "message", role="assistant")["content"]
+    failed_spans = [s for s in _spans(sink, "tool.call") if s.attrs["tool.id"] == failed["tool_id"]]
+    assert len(failed_spans) == 1
+
+
+def test_error_result_records_the_stream_error() -> None:
+    """``auth_error``: the turn fails as a ``result`` with ``status: "error"``.
+
+    No ``error`` event is sent; the message is on ``result.error.message``.
+    """
+    handler, close_all = gemini_mod._gemini_stream_event_handler(tracer=None, model_id="gemini-3")
+    acc = StreamSpanAccumulator(agent_name="gemini")
+
+    for event in _recorded_events("auth_error"):
+        handler(acc, event)
+    close_all()
+
+    assert acc.stream_error == _recorded("auth_error", "result")["error"]["message"]
+    assert acc.final_output is None
+
+
+# The two tests below feed an ``error`` event (with ``severity``). No recording
+# holds one: the recorded failed turn is a ``result`` with ``status: "error"``.
+# They stay inline until a run that emits one is captured.
 
 
 def test_error_event_closes_open_tool_spans_and_surfaces_the_message() -> None:
@@ -689,8 +782,8 @@ def test_error_event_closes_open_tool_spans_and_surfaces_the_message() -> None:
     handler, close_all = gemini_mod._gemini_stream_event_handler(tracer=tracer, model_id="gemini-3")
     acc = StreamSpanAccumulator(agent_name="gemini")
 
-    handler(acc, {"type": "init"})
-    handler(acc, {"type": "tool_use", "id": "t1", "name": "browser"})
+    handler(acc, _recorded("ok", "init"))
+    handler(acc, _recorded("ok", "tool_use"))
     handler(acc, {"type": "error", "message": "provider refused the request"})
     close_all()
 
@@ -713,49 +806,52 @@ def test_error_event_with_a_non_string_message_leaves_output_untouched() -> None
     assert acc.final_output == "earlier answer"
 
 
-def test_result_event_ignores_a_non_mapping_usage_and_non_string_response() -> None:
-    """Malformed terminal fields degrade to "no usage recorded", not a crash."""
+def test_result_event_ignores_non_mapping_stats() -> None:
+    """Defensive branch: malformed ``stats`` degrade to "no usage recorded"."""
     handler, _close = gemini_mod._gemini_stream_event_handler(tracer=None, model_id="gemini-3")
     acc = StreamSpanAccumulator(agent_name="gemini")
     acc.set_output("earlier answer")
 
-    handler(acc, {"type": "result", "usage": "n/a", "response": {"text": "nope"}})
+    handler(acc, {**_recorded("ok", "result"), "stats": "n/a"})
 
     assert acc.final_output == "earlier answer"
     assert acc.to_usage() is None
 
 
-def test_result_event_closes_the_pair_and_records_the_terminal_response() -> None:
-    """The terminal event closes exactly one provider/llm pair and sets the output."""
+def test_result_event_closes_the_pair_and_stamps_the_recorded_tokens() -> None:
+    """The terminal event closes exactly one provider/llm pair with its tokens."""
     sink, tracer = _tracer()
     handler, close_all = gemini_mod._gemini_stream_event_handler(tracer=tracer, model_id="gemini-3")
     acc = StreamSpanAccumulator(agent_name="gemini")
+    stats = _recorded("ok", "result")["stats"]
 
-    handler(acc, {"type": "init"})
-    handler(acc, {"type": "result", "usage": {"input_tokens": 40}, "response": "done"})
+    handler(acc, _recorded("ok", "init"))
+    handler(acc, _recorded("ok", "result"))
     close_all()
 
     llm_spans = _spans(sink, "llm.call")
     assert len(llm_spans) == 1
     assert llm_spans[0].attrs["gen_ai.request.model"] == "gemini-3"
     assert llm_spans[0].attrs["gen_ai.system"] == "google"
-    assert acc.final_output == "done"
-    accumulated = acc.to_usage()
-    assert accumulated is not None
-    assert accumulated.input_tokens == 40
+    assert llm_spans[0].attrs["gen_ai.usage.input_tokens"] == stats["input_tokens"]
+    assert llm_spans[0].attrs["gen_ai.usage.output_tokens"] == stats["output_tokens"]
+    assert len(_spans(sink, "provider.call")) == 1
 
 
 def test_close_all_closes_spans_left_open_by_a_truncated_stream() -> None:
-    """A stream that dies mid-tool still emits its open spans exactly once."""
+    """The recorded stream cut mid-tool still emits its open spans exactly once."""
     sink, tracer = _tracer()
     handler, close_all = gemini_mod._gemini_stream_event_handler(tracer=tracer, model_id="gemini-3")
     acc = StreamSpanAccumulator(agent_name="gemini")
+    events = _recorded_events("truncated")
+    uses = [event for event in events if event["type"] == "tool_use"]
 
-    handler(acc, {"type": "init"})
-    handler(acc, {"type": "tool_use", "id": "t1", "name": "browser"})
+    assert events[-1]["type"] == "tool_use"  # cut while a tool call is in flight
+    for event in events:
+        handler(acc, event)
     close_all()
 
-    assert len(_spans(sink, "tool.call")) == 1
+    assert len(_spans(sink, "tool.call")) == len(uses)
     assert len(_spans(sink, "provider.call")) == 1
     assert len(_spans(sink, "llm.call")) == 1
 
@@ -768,11 +864,65 @@ def test_assistant_message_is_not_captured_without_a_capture_policy() -> None:
     )
     acc = StreamSpanAccumulator(agent_name="gemini")
 
-    handler(acc, {"type": "init"})
-    handler(acc, {"type": "message", "role": "assistant", "content": "secret body"})
-    handler(acc, {"type": "result"})
+    for event in _recorded_events("ok"):
+        handler(acc, event)
     close_all()
 
     attrs = _spans(sink, "llm.call")[0].attrs
     assert not any(key.startswith("gen_ai.output.messages") for key in attrs)
-    assert acc.final_output == "secret body"
+    assert acc.final_output == _recorded("ok", "message", role="assistant")["content"]
+
+
+# ---------------------------------------------------------------------------
+# _run_gemini_streaming — the recorded runs end to end
+# ---------------------------------------------------------------------------
+
+
+def _replay(tmp_path: Path, monkeypatch: MonkeyPatch, scenario: str, returncode: int) -> Any:
+    capture = load_capture("gemini-cli", scenario)
+    process = _FakeProcess(
+        stdout="".join(line + "\n" for line in capture.stdout_lines),
+        stderr=capture.stderr,
+        returncode=returncode,
+    )
+    monkeypatch.setattr(cli_runner, "spawn_agent_cli", _spawn(process))
+    ctx = make_agent_run_context(tmp_path, resolved_model=None)
+    return gemini_mod._run_gemini_streaming(cmd=["gemini"], ctx=ctx, model=None)
+
+
+@pytest.mark.usefixtures("disable_tracing")
+def test_recorded_ok_run_is_a_success_with_output_and_tokens(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """The recorded ``ok`` run (exit 0, a failed tool call on stderr) succeeds."""
+    exit_code = load_capture("gemini-cli", "ok").manifest["exit_code"]
+
+    result = _replay(tmp_path, monkeypatch, "ok", exit_code)
+
+    stats = _recorded("ok", "result")["stats"]
+    assert result.success is True
+    assert result.output == _recorded("ok", "message", role="assistant")["content"]
+    assert result.usage is not None
+    assert result.usage.input_tokens == stats["input_tokens"]
+    assert result.usage.output_tokens == stats["output_tokens"]
+
+
+@pytest.mark.usefixtures("disable_tracing")
+@pytest.mark.parametrize("returncode", ["recorded", 0])
+def test_recorded_auth_error_fails_with_the_providers_message(
+    tmp_path: Path, monkeypatch: MonkeyPatch, returncode: object
+) -> None:
+    """The recorded invalid-key run fails on its stream, not only on its exit code.
+
+    At its recorded exit code the run failed before too, but with the stderr
+    tail as the error; the same stream at exit 0 was a success.
+    """
+    capture = load_capture("gemini-cli", "auth_error")
+    code = capture.manifest["exit_code"] if returncode == "recorded" else 0
+
+    result = _replay(tmp_path, monkeypatch, "auth_error", code)
+
+    message = _recorded("auth_error", "result")["error"]["message"]
+    assert result.success is False
+    assert result.error == f"gemini reported an error: {message}"
+    assert result.metadata.get("retryable") is not True

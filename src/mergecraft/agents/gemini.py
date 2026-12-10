@@ -244,6 +244,37 @@ def _parse_gemini_payload(data: dict[str, Any]) -> tuple[str, AgentUsage | None]
     return output, usage
 
 
+def _usage_from_result_stats(stats: object) -> dict[str, Any] | None:
+    """Return a ``usage`` mapping for a ``stream-json`` ``result`` event's ``stats``.
+
+    The CLI reports a turn's tokens as ``stats`` (``input_tokens``,
+    ``output_tokens``, ``cached``), not as ``usage``. ``input_tokens`` already
+    counts the cached tokens, so ``cached`` is passed in the OpenAI-style
+    details form that the accumulator treats as part of the input total.
+    """
+    if not isinstance(stats, dict):
+        return None
+    usage: dict[str, Any] = {
+        "input_tokens": stats.get("input_tokens"),
+        "output_tokens": stats.get("output_tokens"),
+    }
+    cached = stats.get("cached")
+    if isinstance(cached, int) and cached:
+        usage["input_tokens_details"] = {"cached_tokens": cached}
+    return usage
+
+
+def _result_error_message(event: dict[str, Any]) -> str | None:
+    """Return the message of a ``result`` event whose ``status`` is ``error``."""
+    if event.get("status") != "error":
+        return None
+    error = event.get("error")
+    message = error.get("message") if isinstance(error, dict) else None
+    if isinstance(message, str) and message.strip():
+        return message
+    return "error result"
+
+
 # Appended by ``gemini -p`` to the prompt it reads from stdin.
 GEMINI_STDIN_PROMPT_TRAILER = "Follow the instructions above."
 
@@ -334,7 +365,8 @@ def _run_gemini_streaming(
         output = accumulator.final_output
         usage = accumulator.to_usage()
 
-        # Gemini reports a failed turn as an ``error`` event on stdout, so the
+        # Gemini reports a failed turn on stdout (a ``result`` with ``status:
+        # "error"``, or an ``error`` event of severity ``error``), so the
         # exit code alone is not the verdict: a recorded stream error fails the
         # attempt at any exit code, and its message is what decides the retry.
         stream_error = accumulator.stream_error
@@ -493,8 +525,11 @@ def _gemini_stream_event_handler(
             return
 
         if event_type == "tool_use":
-            tool_id = str(event.get("id") or "")
-            tool_name = str(event.get("name") or "unknown")
+            # The CLI names the call ``tool_id`` / ``tool_name`` and its
+            # arguments ``parameters``; ``id`` / ``name`` / ``input`` are read
+            # as a fallback for other emitters.
+            tool_id = str(event.get("tool_id") or event.get("id") or "")
+            tool_name = str(event.get("tool_name") or event.get("name") or "unknown")
             if not tool_id:
                 return
             if tool_id in open_tool_spans:
@@ -508,7 +543,9 @@ def _gemini_stream_event_handler(
                 span.set_attribute("gen_ai.operation.name", "execute_tool")
                 span.set_attribute("gen_ai.tool.name", tool_name)
                 span.set_attribute("gen_ai.tool.call.id", tool_id)
-                tool_input = event.get("input")
+                tool_input = event.get("parameters")
+                if tool_input is None:
+                    tool_input = event.get("input")
                 if tool_input is not None:
                     # T1 / D5 / W4 — request-side enrichment via the shared helper.
                     enrich_tool_request(span, arguments=tool_input)
@@ -518,7 +555,7 @@ def _gemini_stream_event_handler(
             return
 
         if event_type == "tool_result":
-            tool_id = str(event.get("tool_use_id") or "")
+            tool_id = str(event.get("tool_id") or event.get("tool_use_id") or "")
             entry = open_tool_spans.pop(tool_id, None)
             if entry is None:
                 return
@@ -544,7 +581,17 @@ def _gemini_stream_event_handler(
             return
 
         if event_type == "result":
-            usage = event.get("usage") if isinstance(event.get("usage"), dict) else None
+            usage = (
+                event.get("usage")
+                if isinstance(event.get("usage"), dict)
+                else _usage_from_result_stats(event.get("stats"))
+            )
+            # A failed turn ends with ``status: "error"`` and an ``error``
+            # object on this event (an invalid key, for one), whatever the
+            # exit code; it is the attempt's stream error.
+            result_error = _result_error_message(event)
+            if result_error is not None:
+                accumulator.set_stream_error(result_error)
             if usage is not None:
                 accumulator.replace_usage(usage)
                 from mergecraft.agents.stream_bookkeeping import sync_open_pair_bookkeeping
