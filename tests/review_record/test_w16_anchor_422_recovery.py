@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-import httpx
 import pytest
 from loguru import logger
 
@@ -13,6 +12,7 @@ from mergecraft.mcp.review import create_pull_request_review_tool
 from mergecraft.mcp.tool_state import init_tool_state, primary_repo_state
 from mergecraft.modes import compute_modes
 from tests.support.github_fakes import StrictGitHubClient
+from tests.support.recorded import recorded_github_error
 from tests.support.tool_context import bind_review_publication_scope, github_client_from_ctx
 
 if TYPE_CHECKING:
@@ -35,20 +35,11 @@ class _RecordingGitHub(StrictGitHubClient):
         self.review_payload = payload
         self.review_payloads.append(payload)
         if self.approve_rejected and payload.get("event") == "APPROVE":
-            request = httpx.Request("POST", "https://api.github.com/reviews")
-            response = httpx.Response(422, request=request, json={"message": "Unprocessable"})
-            raise httpx.HTTPStatusError("422", request=request, response=response)
+            # GitHub's recorded refusal of an APPROVE on one's own pull request.
+            raise recorded_github_error("review_422_approve_own_pr")
         if self.reject_all_comments and payload.get("comments"):
-            request = httpx.Request("POST", "https://api.github.com/reviews")
-            response = httpx.Response(
-                422,
-                request=request,
-                json={
-                    "message": "Validation Failed",
-                    "errors": [{"field": "comments", "code": "invalid"}],
-                },
-            )
-            raise httpx.HTTPStatusError("422", request=request, response=response)
+            # GitHub's recorded refusal of an unanchorable inline comment.
+            raise recorded_github_error("review_422_unanchorable")
         return {
             "id": 1,
             "node_id": "n1",

@@ -93,8 +93,10 @@ def _line_of(comment: dict[str, Any]) -> int | None:
 
 
 def _rejects_line_20(payload: dict[str, Any]) -> str | None:
+    # GitHub's recorded answer to a review mixing an anchorable and an
+    # unanchorable comment: the whole review is refused, no index.
     if any(_line_of(comment) == 20 for comment in payload.get("comments") or []):
-        return "review_422_unanchorable_strings"
+        return "review_422_mixed"
     return None
 
 
@@ -181,7 +183,7 @@ async def test_unresolvable_string_422_demotes_all_but_keeps_event(tmp_path: Pat
 async def test_event_downgrade_is_recorded_and_inconclusive(tmp_path: Path) -> None:
     """An APPROVE GitHub refuses is published as COMMENT, recorded, and inconclusive."""
     github = _ScriptedReviewGitHub(
-        lambda payload: "review_422_approve_rejected" if payload.get("event") == "APPROVE" else None
+        lambda payload: "review_422_own_pr_approve" if payload.get("event") == "APPROVE" else None
     )
     ctx = _ctx(tmp_path, github, pr_approve_enabled=True)
     await submit_verdict(ctx, "approve")

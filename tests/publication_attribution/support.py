@@ -12,6 +12,7 @@ from mergecraft.mcp.tool_state import TerminalSubmission, init_tool_state, prima
 from mergecraft.modes import compute_modes
 from mergecraft.utils.github import GitHubClient
 from tests.support.github_fakes import StrictGitHubClient
+from tests.support.recorded import recorded_github_error
 from tests.support.tool_context import bind_github_client, bind_review_publication_scope
 
 if TYPE_CHECKING:
@@ -23,19 +24,29 @@ PROBE_INLINE_BODY = "test-probe: single comment"
 
 
 def anchor_422_error(*, index: int | None) -> httpx.HTTPStatusError:
-    """Build a GitHub inline-comment anchor 422 matching ``parse_comment_422_index``."""
-    request = httpx.Request("POST", "https://api.github.com/reviews")
-    errors: list[dict[str, Any]]
+    """Return an inline-comment anchor 422.
+
+    Without ``index`` it is GitHub's recorded answer (``review_422_unanchorable``:
+    ``errors`` is ``["Line could not be resolved"]``, no comment index). With an
+    ``index`` it is the hand-written object form ``parse_comment_422_index``
+    reads; no capture shows GitHub sending it, so it drives that defensive
+    branch only.
+    """
     if index is None:
-        errors = [{"field": "comments", "code": "invalid"}]
-    else:
-        errors = [{"field": "comments", "code": "invalid", "index": index}]
+        return recorded_github_error("review_422_unanchorable")
+    request = httpx.Request("POST", "https://api.github.com/reviews")
+    errors: list[dict[str, Any]] = [{"field": "comments", "code": "invalid", "index": index}]
     response = httpx.Response(
         422,
         request=request,
         json={"message": "Validation Failed", "errors": errors},
     )
     return httpx.HTTPStatusError("422", request=request, response=response)
+
+
+def approve_own_pr_422_error() -> httpx.HTTPStatusError:
+    """Return GitHub's recorded refusal of an APPROVE on one's own pull request."""
+    return recorded_github_error("review_422_approve_own_pr")
 
 
 class RecordingGitHub(StrictGitHubClient):
@@ -67,7 +78,7 @@ class RecordingGitHub(StrictGitHubClient):
             msg = f"anchor recovery exceeded loop guard ({self.loop_guard} calls)"
             raise RuntimeError(msg)
         if self.approve_rejected and payload.get("event") == "APPROVE":
-            raise anchor_422_error(index=None)
+            raise approve_own_pr_422_error()
         if payload.get("comments"):
             if self.comment_422_without_index:
                 raise anchor_422_error(index=None)

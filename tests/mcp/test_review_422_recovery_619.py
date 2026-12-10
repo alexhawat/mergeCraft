@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import pytest
 from tests.publication_attribution.support import RecordingGitHub, anchor_422_error
+from tests.support.recorded import recorded_github_error
 from tests.support.tool_context import bind_github_client
 
 from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
@@ -68,7 +69,13 @@ def _capture_loguru_warnings() -> tuple[list[str], int]:
 
 
 class _RejectsEventGitHub(RecordingGitHub):
-    """422s on any call carrying an ``event`` other than ``COMMENT`` — not a comments-anchor 422."""
+    """422s on any call carrying an ``event`` other than ``COMMENT`` — not a comments-anchor 422.
+
+    The answer is GitHub's recorded refusal of a review whose ``commit_id`` is
+    not part of the pull request (``review_422_commit_not_in_pr``): a 422 that
+    is neither an anchor problem nor an own-pull-request event refusal, so no
+    targeted recovery applies.
+    """
 
     async def create_review(
         self, owner: str, repo: str, pull_number: int, **payload: Any
@@ -77,18 +84,7 @@ class _RejectsEventGitHub(RecordingGitHub):
         self.create_review_calls += 1
         self.review_payloads.append(dict(payload))
         if payload.get("event") != "COMMENT":
-            request = httpx.Request("POST", "https://api.github.com/reviews")
-            response = httpx.Response(
-                422,
-                request=request,
-                json={
-                    "message": "Validation Failed",
-                    "errors": [
-                        {"resource": "PullRequestReview", "field": "event", "code": "invalid"}
-                    ],
-                },
-            )
-            raise httpx.HTTPStatusError("422", request=request, response=response)
+            raise recorded_github_error("review_422_commit_not_in_pr")
         return {
             "id": len(self.review_payloads),
             "node_id": f"n{len(self.review_payloads)}",
@@ -119,8 +115,12 @@ async def test_non_comments_422_keeps_the_requested_event(tmp_path: Path) -> Non
 async def test_422_response_payload_is_logged_with_pull_number_and_event(
     tmp_path: Path,
 ) -> None:
-    """Task 4a — the redacted ``errors[]`` array must reach the log, not just ``str(exc)``."""
-    github = RecordingGitHub(comment_422_index=0, loop_guard=20)
+    """Task 4a — the redacted ``errors[]`` array must reach the log, not just ``str(exc)``.
+
+    GitHub's recorded anchor refusal carries ``errors: ["Line could not be
+    resolved"]``.
+    """
+    github = RecordingGitHub(comment_422_without_index=True, loop_guard=20)
     ctx = _ctx(tmp_path, github)
     payload = {
         "event": "COMMENT",
@@ -139,13 +139,17 @@ async def test_422_response_payload_is_logged_with_pull_number_and_event(
     assert "42" in combined
     assert "COMMENT" in combined
     # The errors[] array GitHub returns — the evidence a bare str(exc) drops.
-    assert "comments" in combined
-    assert "invalid" in combined
+    recorded_errors = recorded_github_error("review_422_unanchorable").response.json()["errors"]
+    assert all(error in combined for error in recorded_errors)
 
 
 @pytest.mark.asyncio
 async def test_422_payload_logging_redacts_secrets(tmp_path: Path) -> None:
-    """The 422 body is redacted like any other tool payload before it hits the log."""
+    """The 422 body is redacted like any other tool payload before it hits the log.
+
+    Defensive: no recorded body carries a secret, so the planted one is written
+    here.
+    """
 
     class _SecretLeakingGitHub(RecordingGitHub):
         async def create_review(

@@ -100,21 +100,21 @@ ALLOW_LIST: Final[dict[str, str]] = {
     "tests/agents/test_reviewer_resilience_stream_logging.py": "awaiting capture: ok",
     "tests/agents/test_stream_usage_cache.py": "awaiting capture: codex ok (turn.completed)",
     "tests/agents_sdk/test_harvest_budget.py": "structural: 502 fails the call",
-    "tests/mcp/test_publication_anchor_recovery.py": ("awaiting capture: review_422_unanchorable"),
-    "tests/mcp/test_review.py": "awaiting capture: review_422_unanchorable",
-    "tests/mcp/test_review_422_recovery_619.py": "awaiting capture: review_422_unanchorable",
-    "tests/mcp/test_review_comment_wire_fields.py": "awaiting capture: review_422_unanchorable",
+    "tests/mcp/test_publication_anchor_recovery.py": "awaiting capture: a 403 on review creation",
+    "tests/mcp/test_review_422_recovery_619.py": (
+        "defensive: a secret planted in a 422 message to test log redaction"
+    ),
+    "tests/mcp/test_review_comment_wire_fields.py": (
+        "awaiting capture: a review refused for an unknown comment field"
+    ),
     "tests/mcp/test_review_write_retry.py": (
         "awaiting capture: secondary_rate_limit_403, server_error_5xx"
     ),
-    "tests/publication_attribution/support.py": "structural: support helper for a refused review",
+    "tests/publication_attribution/support.py": (
+        "structural: the object-form anchor 422 with an index (no capture shows it) "
+        "for parse_comment_422_index"
+    ),
     "tests/review/test_budget_trend.py": "structural: a 422 drives a branch",
-    "tests/review/test_recovered_receipt.py": (
-        "awaiting capture: review_422_unanchorable, server_error_5xx"
-    ),
-    "tests/review_record/test_w16_anchor_422_recovery.py": (
-        "awaiting capture: review_422_unanchorable"
-    ),
     "tests/scm/test_run_data_memo.py": "structural: 403 fails the call",
     "tests/scm/test_run_data_ownership.py": "structural: 403 and 500 fail the call",
     "tests/support/publication.py": "structural: fake publication client",
@@ -152,21 +152,21 @@ FROZEN_ALLOW_LIST: Final[dict[str, str]] = {
     "tests/agents/test_reviewer_resilience_stream_logging.py": "awaiting capture: ok",
     "tests/agents/test_stream_usage_cache.py": "awaiting capture: codex ok (turn.completed)",
     "tests/agents_sdk/test_harvest_budget.py": "structural: 502 fails the call",
-    "tests/mcp/test_publication_anchor_recovery.py": ("awaiting capture: review_422_unanchorable"),
-    "tests/mcp/test_review.py": "awaiting capture: review_422_unanchorable",
-    "tests/mcp/test_review_422_recovery_619.py": "awaiting capture: review_422_unanchorable",
-    "tests/mcp/test_review_comment_wire_fields.py": "awaiting capture: review_422_unanchorable",
+    "tests/mcp/test_publication_anchor_recovery.py": "awaiting capture: a 403 on review creation",
+    "tests/mcp/test_review_422_recovery_619.py": (
+        "defensive: a secret planted in a 422 message to test log redaction"
+    ),
+    "tests/mcp/test_review_comment_wire_fields.py": (
+        "awaiting capture: a review refused for an unknown comment field"
+    ),
     "tests/mcp/test_review_write_retry.py": (
         "awaiting capture: secondary_rate_limit_403, server_error_5xx"
     ),
-    "tests/publication_attribution/support.py": "structural: support helper for a refused review",
+    "tests/publication_attribution/support.py": (
+        "structural: the object-form anchor 422 with an index (no capture shows it) "
+        "for parse_comment_422_index"
+    ),
     "tests/review/test_budget_trend.py": "structural: a 422 drives a branch",
-    "tests/review/test_recovered_receipt.py": (
-        "awaiting capture: review_422_unanchorable, server_error_5xx"
-    ),
-    "tests/review_record/test_w16_anchor_422_recovery.py": (
-        "awaiting capture: review_422_unanchorable"
-    ),
     "tests/scm/test_run_data_memo.py": "structural: 403 fails the call",
     "tests/scm/test_run_data_ownership.py": "structural: 403 and 500 fail the call",
     "tests/support/publication.py": "structural: fake publication client",
