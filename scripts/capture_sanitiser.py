@@ -12,7 +12,13 @@ inside one capture: the same input value always maps to the same output value.
 Run identifiers are replaced before the token rule, whose entropy heuristic
 would otherwise redact some of them and keep others: a UUID becomes
 ``00000000-0000-4000-8000-<n>`` (still a valid UUID), a prefixed provider id
-such as ``req_…`` or ``ses_…`` becomes ``<prefix>-placeholder-<n>``. Pass one
+such as ``req_…`` or ``ses_…`` becomes ``<prefix>-placeholder-<n>``. A numeric
+account id (``id``, ``user_id`` and the other account keys) stays a JSON
+number: it becomes a small placeholder integer, the same one in the field, in
+an avatar path and in a review permalink fragment, never equal to a number the
+capture already holds; ``verify_clean`` refuses an account number above
+``MAX_PLACEHOLDER_NUMBER`` and any replaced id of four or more digits that
+survives. Pass one
 ``CaptureState`` to every file of a capture (its stream and its stderr) so they
 share the placeholders.
 
@@ -194,6 +200,16 @@ _AVATAR_PATH_PATTERN: Final[re.Pattern[str]] = re.compile(
 #: of the format, never a value, even where it starts like a provider id.
 _FORMAT_KEY_PATTERN: Final[re.Pattern[str]] = re.compile(r'"[a-z]+(?:_[a-z]+)+"(?=\s*:)')
 
+#: The largest numeric placeholder. Placeholders count up from 1, so a number
+#: above this under an account key, or in an avatar path, is a real id.
+MAX_PLACEHOLDER_NUMBER: Final[int] = 999
+
+#: A replaced numeric id shorter than this is not searched for in the result:
+#: a one- to three-digit number matches too much unrelated text.
+_MIN_SEARCHED_NUMBER_DIGITS: Final[int] = 4
+
+_DIGIT_RUN_PATTERN: Final[re.Pattern[str]] = re.compile(r"\d+")
+
 #: A JSON ``gravatar_id`` value that still looks like a real hash.
 _GRAVATAR_VALUE_PATTERN: Final[re.Pattern[str]] = re.compile(
     r'"gravatar_id"\s*:\s*"(?P<id>[0-9a-f]{8,})"'
@@ -253,6 +269,38 @@ class CaptureState:
         self._counts: dict[str, int] = {}
         self._placeholders: dict[tuple[str, str, str], str] = {}
         self._next: dict[str, int] = {}
+        self._numbers: dict[str, int] = {}
+        self._reserved: set[int] = set()
+        #: The numeric ids replaced so far; the post-check refuses any that survive.
+        self.replaced_numbers: set[str] = set()
+
+    def reserve_numbers(self, text: str) -> None:
+        """Keep every number ``text`` holds out of the numeric placeholders.
+
+        A placeholder that equalled a number the capture already holds (a pull
+        request number, a line number) would make the body ambiguous.
+        """
+        self._reserved.update(int(run) for run in _DIGIT_RUN_PATTERN.findall(text))
+
+    def number(self, value: str) -> int:
+        """Return the small placeholder integer for the numeric id ``value``.
+
+        The same value always gets the same integer, wherever it occurs (a JSON
+        field, an avatar link, a permalink fragment); no integer is given twice
+        or equals a reserved number.
+        """
+        existing = self._numbers.get(value)
+        if existing is not None:
+            return existing
+        candidate = max(self._numbers.values(), default=0) + 1
+        while candidate in self._reserved:
+            candidate += 1
+        if candidate > MAX_PLACEHOLDER_NUMBER:
+            raise SanitisationError("too many numeric ids in one capture for the placeholders")
+        self._numbers[value] = candidate
+        self.replaced_numbers.add(value)
+        self.bump("account_id")
+        return candidate
 
     def bump(self, rule: str, count: int = 1) -> None:
         if count:
@@ -335,15 +383,14 @@ def _replace_repositories(text: str, state: CaptureState) -> str:
 
 def _replace_review_fragments(text: str, state: CaptureState) -> str:
     def _sub(match: re.Match[str]) -> str:
-        return "#review-" + state.placeholder("account_id", match.group("id"), "{n}")
+        return f"#review-{state.number(match.group('id'))}"
 
     return _REVIEW_FRAGMENT_PATTERN.sub(_sub, text)
 
 
 def _replace_avatar_paths(text: str, state: CaptureState) -> str:
     def _sub(match: re.Match[str]) -> str:
-        value = match.group("id")
-        placeholder = state.placeholder("account_id", value, "id-placeholder-{n}")
+        placeholder = state.number(match.group("id"))
         return f"avatars.githubusercontent.com/{match.group('kind')}/{placeholder}"
 
     return _AVATAR_PATH_PATTERN.sub(_sub, text)
@@ -457,14 +504,11 @@ def _rewrite_value(value: Any, state: CaptureState, key: str | None = None) -> A
     if isinstance(value, str) and _UUID_PATTERN.fullmatch(value):
         # A UUID keeps its shape under any key, an account key included.
         return _replace_uuids(value, state)
-    if (
-        key in _ACCOUNT_KEYS
-        and isinstance(value, (str, int))
-        and not isinstance(value, bool)
-        and value != ""
-    ):
-        prefix = "id" if isinstance(value, int) else "acct"
-        return state.placeholder("account_id", str(value), prefix + "-placeholder-{n}")
+    if key in _ACCOUNT_KEYS and isinstance(value, int) and not isinstance(value, bool):
+        # A numeric id stays a JSON number: the product reads it as an integer.
+        return state.number(str(value))
+    if key in _ACCOUNT_KEYS and isinstance(value, str) and value != "":
+        return state.placeholder("account_id", value, "acct-placeholder-{n}")
     if isinstance(value, str):
         return _apply_rules(value, state)
     return value
@@ -542,10 +586,56 @@ def check_literals(content: str, *, forbid_literals: ForbiddenLiterals = ()) -> 
     _refuse_forbidden_literals(content, forbid_literals)
 
 
-def verify_clean(content: str, *, forbid_literals: ForbiddenLiterals = ()) -> None:
-    """Raise ``SanitisationError`` when a secret shape or a forbidden literal survives."""
+def _json_documents(content: str) -> list[Any]:
+    """``content`` parsed as one JSON document, else as JSON lines (others skipped)."""
+    try:
+        return [json.loads(content)]
+    except json.JSONDecodeError:
+        pass
+    documents: list[Any] = []
+    for line in content.splitlines():
+        try:
+            documents.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return documents
+
+
+def _large_account_numbers(value: Any, key: str | None = None) -> bool:
+    """True when an account key holds a number above the placeholder range."""
+    if isinstance(value, dict):
+        return any(_large_account_numbers(item, name) for name, item in value.items())
+    if isinstance(value, list):
+        return any(_large_account_numbers(item, key) for item in value)
+    return (
+        key in _ACCOUNT_KEYS
+        and isinstance(value, int)
+        and not isinstance(value, bool)
+        and value > MAX_PLACEHOLDER_NUMBER
+    )
+
+
+def verify_clean(
+    content: str,
+    *,
+    forbid_literals: ForbiddenLiterals = (),
+    replaced_numbers: Iterable[str] = (),
+) -> None:
+    """Raise ``SanitisationError`` when a secret shape or a forbidden literal survives.
+
+    ``replaced_numbers`` are the numeric ids the rewrite replaced; any of four
+    or more digits that still occurs as a whole number is residue.
+    """
     _refuse_forbidden_literals(content, forbid_literals)
     residue: list[str] = []
+    if any(_large_account_numbers(document) for document in _json_documents(content)):
+        residue.append("account_id")
+    for number in replaced_numbers:
+        if len(number) >= _MIN_SEARCHED_NUMBER_DIGITS and re.search(
+            rf"(?<!\d){re.escape(number)}(?!\d)", content
+        ):
+            residue.append("account_id")
+            break
     for pattern in _TOKEN_PATTERNS:
         if pattern.search(content):
             residue.append("token")
@@ -589,11 +679,10 @@ def verify_clean(content: str, *, forbid_literals: ForbiddenLiterals = ()) -> No
         for match in _GITHUB_ACCOUNT_PATH_PATTERN.finditer(content)
     ):
         residue.append("account_id")
-    if (
-        re.search(r"/u/\d+", content)
-        or _AVATAR_PATH_PATTERN.search(content)
-        or _GRAVATAR_VALUE_PATTERN.search(content)
-    ):
+    if any(
+        int(match.group("id")) > MAX_PLACEHOLDER_NUMBER
+        for match in re.finditer(r"(?:/u/|avatars\.githubusercontent\.com/in/)(?P<id>\d+)", content)
+    ) or _GRAVATAR_VALUE_PATTERN.search(content):
         residue.append("account_id")
     if any(
         "-placeholder" not in match.group("slug")
@@ -639,11 +728,14 @@ def sanitise_capture(
     counts are then the totals over every file it has rewritten.
     """
     state = state if state is not None else CaptureState()
+    state.reserve_numbers(
+        text_or_json if isinstance(text_or_json, str) else json.dumps(text_or_json)
+    )
     if isinstance(text_or_json, str):
         content = _rewrite_text(text_or_json, state)
     else:
         content = json.dumps(_rewrite_value(text_or_json, state), indent=2, ensure_ascii=False)
-    verify_clean(content, forbid_literals=forbid_literals)
+    verify_clean(content, forbid_literals=forbid_literals, replaced_numbers=state.replaced_numbers)
     return SanitisedCapture(content=content, rules=state.rules())
 
 

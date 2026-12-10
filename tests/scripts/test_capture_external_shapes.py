@@ -399,7 +399,7 @@ def test_the_github_created_review_body_leaks_no_owner_or_login(
     assert fragment.startswith("review-")
     assert body["user"]["html_url"] == f"https://github.com/{body['user']['login']}"
     avatar_tail = body["user"]["avatar_url"].rsplit("/u/", 1)[-1].split("?")[0]
-    assert avatar_tail.startswith("id-placeholder-")
+    assert int(avatar_tail) == body["user"]["id"]
     rendered = json.dumps(body)
     assert "octo-org" not in rendered
     assert "secret-name" not in rendered

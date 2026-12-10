@@ -300,7 +300,7 @@ def test_an_avatar_url_loses_its_account_id() -> None:
 
     avatar = rendered["user"]["avatar_url"]
     assert "4242" not in json.dumps(rendered)
-    assert avatar.rsplit("/u/", 1)[-1].split("?")[0].startswith("id-placeholder-")
+    assert int(avatar.rsplit("/u/", 1)[-1].split("?")[0]) == rendered["user"]["id"]
 
 
 def test_a_non_empty_gravatar_id_becomes_a_placeholder() -> None:

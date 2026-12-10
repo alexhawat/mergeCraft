@@ -482,6 +482,10 @@ def _write_provider_capture(
     # One state for both files: a run identifier in the stream and in stderr
     # gets the same placeholder, and the counts cover the whole capture.
     state = CaptureState()
+    # Reserve both files' numbers first, so no numeric placeholder in the
+    # stream equals a number that stderr holds, or the other way round.
+    state.reserve_numbers(stdout)
+    state.reserve_numbers(stderr)
     stream = sanitise_capture(stdout, forbid_literals=forbid_literals, state=state)
     errors = sanitise_capture(stderr, forbid_literals=forbid_literals, state=state)
     rules = {entry["rule"]: int(entry["count"]) for entry in errors.rules}

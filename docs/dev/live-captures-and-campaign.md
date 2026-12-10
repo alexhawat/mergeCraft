@@ -145,6 +145,12 @@ form `00000000-0000-4000-8000-<n>`, and each prefixed provider id (`req_…`,
 same placeholder everywhere in one capture, its `stderr.txt` included, and the
 manifest counts the UUIDs under the `run_id` rule.
 
+A numeric account id (a review's or a user's `id`) stays a JSON number: it
+becomes a small integer that is the same in the field, in the avatar link and
+in the `#review-<n>` permalink, and that equals no other number in the capture
+(the pull request number included). A capture in which an account key still
+holds a number above 999, or a replaced id still occurs, is refused.
+
 ### What to commit
 
 Read every written file before committing it; the sanitiser is a check, not a
