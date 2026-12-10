@@ -383,10 +383,12 @@ fails the required `Merge source (test only)` check.
 - **What runs on your pull request.** The mergeCraft review, and
   `Verify (test tier)`: `make lint`, `make typecheck` and `make test` on one
   Python version. Run `make ci` locally before you open it; the full CI runs
-  once, on the promotion pull request. The tier is not a required check yet,
-  so read its result before you merge.
-- **What lets it merge.** The `protect-test` ruleset: a pull request and the
-  `mergecraft review` check. No approving review is required.
+  once, on the promotion pull request.
+- **What lets it merge.** The `protect-test` ruleset: a pull request, a
+  passing `mergecraft review` and a passing `Verify (test tier)`. No approving
+  review is required and the branch need not be up to date. The ruleset has no
+  bypass actor, so nobody, an administrator included, merges past a failed
+  check.
 - **How it reaches `main`.** A maintainer opens a promotion pull request from
   `test` into `main`. It runs every check, is merged with a merge commit, and
   `test` is then brought level with `main`.
