@@ -1,0 +1,216 @@
+"""A draft pull request on ``review.drafts: lite`` still meets policy.
+
+The draft ``lite`` run replaces the agent with one capped call and stops there
+without escalating to a full review, so no review diff is written. Policy is
+evaluated on the complete changed-path list, pinned to the run's head and base,
+before the capped call. A blocking rule reaches the evidence packet and fails
+``mergecraft-approval``, as on the triage ``lite`` tier. When policy cannot be
+evaluated the draft stops without the capped call, as an unavailable draft
+``lite`` run does: inconclusive, never a clean result. A repository without a
+policy file runs the draft ``lite`` review as before.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from tests.action.test_all_ignored_policy import HEAD_SHA, LOCK_RULE, _PullGitHub
+from tests.support.policy_fixtures import commit_all, init_git_repo, rule, write_policy
+from tests.support.tool_context import make_tool_context
+
+from mergecraft.action import review_policy
+from mergecraft.action.review_policy import _run_draft_lite
+from mergecraft.action.review_state import LiteAgentReview, RunContext, SkipAgentReview
+from mergecraft.agents.lite import LiteOutcome
+from mergecraft.config.settings import RepoSettings
+from mergecraft.evidence.run_packet import resolve_prepared_run_packet
+from mergecraft.utils.status_checks import report_status_checks
+
+ABSENT_BASE_SHA = "b" * 40
+
+
+def _settings() -> RepoSettings:
+    return RepoSettings.model_validate(
+        {
+            "review": {
+                "drafts": "lite",
+                "fastPath": {
+                    "lite": {
+                        "enabled": True,
+                        "provider": "cheapo",
+                        "model": "tiny-1",
+                        "tokenCap": 9000,
+                    }
+                },
+            }
+        }
+    )
+
+
+def _run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    rules: list[dict[str, Any]] | None,
+    event_base: str | None = None,
+    full_pages: bool = False,
+    lite_status: str = "reviewed",
+) -> tuple[RunContext, _PullGitHub, list[dict[str, Any]]]:
+    repo = init_git_repo(tmp_path / "repo")
+    (repo / "poetry.lock").write_text("# base lock\n", encoding="utf-8")
+    if rules is not None:
+        write_policy(repo, rules=rules)
+    base_sha = event_base or commit_all(repo, "base")
+    github = _PullGitHub(
+        ["poetry.lock"], head_sha=HEAD_SHA, base_sha=base_sha, full_pages=full_pages
+    )
+    tmpdir = tmp_path / "run"
+    tmpdir.mkdir()
+    ctx = make_tool_context(tmpdir, trust_tier="trusted", github=github)
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    primary_repo_state(ctx.tool_state).dir = str(repo)
+    ctx.tool_state.pr_number = 7
+    ctx.authority_trust = "trusted"
+    ctx.payload.status_checks = True
+
+    calls: list[dict[str, Any]] = []
+
+    async def lite(**kwargs: Any) -> LiteOutcome:
+        calls.append(kwargs)
+        return LiteOutcome(
+            status=lite_status,
+            reason="single-call review completed",
+            tokens_used=100,
+            usage_estimated=False,
+            cap_hit=False,
+            findings=[],
+            summary="Nothing stands out.",
+            prompt_version="lite-test-v1",
+        )
+
+    monkeypatch.setattr(review_policy, "run_lite_review", lite)
+    settings = _settings()
+    run = RunContext(
+        settings=settings,
+        tool_state=ctx.tool_state,
+        tool_context=ctx,
+        gh_event={
+            "pull_request": {
+                "number": 7,
+                "draft": True,
+                "base": {"sha": base_sha},
+                "head": {"sha": HEAD_SHA},
+            }
+        },
+        settings_snapshot_operator_owned=True,
+        automatic_review="lite",
+        automatic_review_reason="Draft pull request configured for a lite review.",
+        draft_lite_settings=settings,
+    )
+    return run, github, calls
+
+
+@pytest.fixture(autouse=True)
+def _pull_request_event(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request_target")
+    monkeypatch.delenv("GITHUB_BASE_REF", raising=False)
+
+
+def _rule_ids(packet: Any) -> set[str]:
+    return {str(getattr(row, "rule_id", "")) for row in packet.findings}
+
+
+async def _approval_conclusions(run: RunContext, github: _PullGitHub) -> list[Any]:
+    assert run.tool_context is not None
+    packet = resolve_prepared_run_packet(run.tool_context, run_succeeded=True)
+    assert packet is not None
+    await report_status_checks(run.tool_context, run_succeeded=True, packet=packet)
+    return [body.get("conclusion") for body in github.approval_checks()]
+
+
+@pytest.mark.asyncio
+async def test_no_policy_file_keeps_the_draft_lite_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run, github, calls = _run(tmp_path, monkeypatch, rules=None)
+
+    out = await _run_draft_lite(run)
+
+    assert isinstance(out, LiteAgentReview), out
+    assert len(calls) == 1
+    assert await _approval_conclusions(run, github) == ["neutral"]
+
+
+@pytest.mark.asyncio
+async def test_a_rule_that_does_not_match_keeps_the_draft_lite_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run, github, calls = _run(
+        tmp_path, monkeypatch, rules=[rule("src.owner", scope={"path": "src/**"})]
+    )
+
+    out = await _run_draft_lite(run)
+
+    assert isinstance(out, LiteAgentReview), out
+    assert len(calls) == 1
+    assert await _approval_conclusions(run, github) == ["neutral"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(reason="green after fix", strict=True)
+async def test_a_blocking_rule_on_a_draft_fails_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The draft still stops at the capped call, and the lockfile rule still fires."""
+    run, github, calls = _run(
+        tmp_path, monkeypatch, rules=[rule(LOCK_RULE, scope={"path": "**/*.lock"})]
+    )
+
+    out = await _run_draft_lite(run)
+
+    assert isinstance(out, LiteAgentReview), out
+    assert len(calls) == 1
+    assert run.tool_context is not None
+    packet = resolve_prepared_run_packet(run.tool_context, run_succeeded=True)
+    assert packet is not None
+    assert LOCK_RULE in _rule_ids(packet), packet.findings
+    assert packet.decision is not None
+    assert packet.decision.verdict == "failure", packet.decision
+    assert await _approval_conclusions(run, github) == ["failure"]
+
+
+def _assert_stopped_unevaluated(out: Any, calls: list[dict[str, Any]], run: RunContext) -> None:
+    assert isinstance(out, SkipAgentReview), out
+    assert "policy could not be evaluated" in out.reason
+    assert calls == [], "the capped call is not spent on a draft whose policy is unknown"
+    assert run.tool_state is not None
+    assert run.tool_state.lite_review is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(reason="green after fix", strict=True)
+async def test_an_absent_base_commit_stops_the_draft(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run, _github, calls = _run(tmp_path, monkeypatch, rules=[], event_base=ABSENT_BASE_SHA)
+
+    _assert_stopped_unevaluated(await _run_draft_lite(run), calls, run)
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(reason="green after fix", strict=True)
+async def test_a_policy_evaluation_error_stops_the_draft(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run, _github, calls = _run(tmp_path, monkeypatch, rules=[])
+
+    def broken(*_args: Any, **_kwargs: Any) -> Any:
+        msg = "policy evaluator failed"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr("mergecraft.policy.review._evaluate_change_set", broken)
+
+    _assert_stopped_unevaluated(await _run_draft_lite(run), calls, run)
