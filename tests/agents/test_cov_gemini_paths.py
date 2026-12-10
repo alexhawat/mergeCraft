@@ -614,7 +614,8 @@ def test_handler_without_a_tracer_still_accumulates_output_and_usage() -> None:
     usage = acc.to_usage()
     assert usage is not None
     assert usage.input_tokens == stats["input_tokens"]
-    assert usage.output_tokens == stats["output_tokens"]
+    # The thinking tokens ``output_tokens`` leaves out are charged as output.
+    assert usage.output_tokens == stats["total_tokens"] - stats["input_tokens"]
     assert usage.cache_read_tokens == stats["cached"]
 
 
@@ -755,6 +756,85 @@ def test_failed_tool_call_in_an_exit_zero_run_is_not_a_failed_turn() -> None:
     assert len(failed_spans) == 1
 
 
+def test_a_failed_tool_result_is_traced_as_a_failed_call() -> None:
+    """``error_exit0``: the ``tool_result`` with ``status: "error"`` is a failed span.
+
+    The other recorded calls of the same run stay successful, and the run's own
+    verdict is untouched: no stream error is recorded.
+    """
+    sink, tracer = _tracer()
+    handler, close_all = gemini_mod._gemini_stream_event_handler(tracer=tracer, model_id="gemini-3")
+    acc = StreamSpanAccumulator(agent_name="gemini")
+    failed = _recorded("error_exit0", "tool_result", status="error")
+
+    for event in _recorded_events("error_exit0"):
+        handler(acc, event)
+    close_all()
+
+    by_id = {span.attrs["tool.id"]: span for span in _spans(sink, "tool.call")}
+    failed_span = by_id.pop(failed["tool_id"])
+    assert failed_span.status == "error"
+    assert failed_span.attrs["tool.exit_code"] == "error"
+    assert failed_span.attrs["tool.error_class"] == failed["error"]["type"]
+    assert by_id
+    assert all(span.status == "ok" for span in by_id.values())
+    assert all(span.attrs["tool.exit_code"] == "ok" for span in by_id.values())
+    assert acc.stream_error is None
+
+
+# Assistant text in chunks. The recorded runs hold one one-chunk assistant
+# message (``"delta": true``); the multi-chunk shape below is derived from that
+# recorded event (same keys, its text split in two), because no recording holds
+# a message sent in several chunks. This module is on the fixture guard's
+# allow-list for Gemini, and the derived events never spell an event literal.
+
+
+def _assistant_chunks(text: str, *parts: str) -> list[dict[str, Any]]:
+    recorded = _recorded("ok", "message", role="assistant")
+    assert recorded.get("delta") is True
+    assert "".join(parts) == text
+    return [{**recorded, "content": part} for part in parts]
+
+
+def _final_output(events: list[dict[str, Any]]) -> str | None:
+    handler, close_all = gemini_mod._gemini_stream_event_handler(tracer=None, model_id="gemini-3")
+    acc = StreamSpanAccumulator(agent_name="gemini")
+    for event in events:
+        handler(acc, event)
+    close_all()
+    return acc.final_output
+
+
+def test_delta_chunks_of_the_assistant_message_are_concatenated_in_order() -> None:
+    chunks = _assistant_chunks("The review is done.", "The review ", "is done.")
+
+    assert _final_output([*chunks, _recorded("ok", "result")]) == "The review is done."
+
+
+def test_a_message_that_is_not_a_delta_replaces_the_text() -> None:
+    chunks = _assistant_chunks("draft text", "draft ", "text")
+    whole = {key: value for key, value in chunks[0].items() if key != "delta"}
+
+    assert _final_output([*chunks, {**whole, "content": "final"}]) == "final"
+
+
+def test_a_tool_call_starts_a_new_assistant_message() -> None:
+    """Chunks before and after a tool call belong to two messages; the last one is kept."""
+    before = _assistant_chunks("Let me look.", "Let me ", "look.")
+    after = _assistant_chunks("All good.", "All ", "good.")
+    tool_use = _recorded("ok", "tool_use")
+    tool_result = _recorded("ok", "tool_result", tool_id=tool_use["tool_id"])
+
+    assert _final_output([*before, tool_use, tool_result, *after]) == "All good."
+
+
+def test_the_recorded_one_chunk_message_is_the_output() -> None:
+    assert (
+        _final_output(_recorded_events("ok"))
+        == (_recorded("ok", "message", role="assistant")["content"])
+    )
+
+
 def test_error_result_records_the_stream_error() -> None:
     """``auth_error``: the turn fails as a ``result`` with ``status: "error"``.
 
@@ -834,7 +914,9 @@ def test_result_event_closes_the_pair_and_stamps_the_recorded_tokens() -> None:
     assert llm_spans[0].attrs["gen_ai.request.model"] == "gemini-3"
     assert llm_spans[0].attrs["gen_ai.system"] == "google"
     assert llm_spans[0].attrs["gen_ai.usage.input_tokens"] == stats["input_tokens"]
-    assert llm_spans[0].attrs["gen_ai.usage.output_tokens"] == stats["output_tokens"]
+    assert llm_spans[0].attrs["gen_ai.usage.output_tokens"] == (
+        stats["total_tokens"] - stats["input_tokens"]
+    )
     assert len(_spans(sink, "provider.call")) == 1
 
 
@@ -904,7 +986,7 @@ def test_recorded_ok_run_is_a_success_with_output_and_tokens(
     assert result.output == _recorded("ok", "message", role="assistant")["content"]
     assert result.usage is not None
     assert result.usage.input_tokens == stats["input_tokens"]
-    assert result.usage.output_tokens == stats["output_tokens"]
+    assert result.usage.output_tokens == stats["total_tokens"] - stats["input_tokens"]
 
 
 @pytest.mark.usefixtures("disable_tracing")

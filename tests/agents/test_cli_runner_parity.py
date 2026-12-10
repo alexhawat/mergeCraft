@@ -103,7 +103,8 @@ def _claude_recorded_tokens() -> tuple[int, int]:
 
 def _gemini_recorded_tokens() -> tuple[int, int]:
     stats = json.loads(_recorded_result_line("gemini-cli"))["stats"]
-    return stats["input_tokens"], stats["output_tokens"]
+    # ``total_tokens - input_tokens`` counts the thinking tokens ``output_tokens`` leaves out.
+    return stats["input_tokens"], stats["total_tokens"] - stats["input_tokens"]
 
 
 # One usage-bearing stdout line per driver and the tokens it must yield. Claude

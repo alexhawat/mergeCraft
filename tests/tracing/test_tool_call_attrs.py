@@ -407,13 +407,14 @@ def test_gemini_tool_call_span_has_request_response_attrs(
     events: list[dict[str, Any]] = [
         {
             "type": "tool_use",
-            "id": "tool-gemini-1",
-            "name": "browser",
-            "input": {"q": "gemini-input"},
+            "tool_id": "tool-gemini-1",
+            "tool_name": "browser",
+            "parameters": {"q": "gemini-input"},
         },
         {
             "type": "tool_result",
-            "tool_use_id": "tool-gemini-1",
+            "tool_id": "tool-gemini-1",
+            "status": "success",
             "output": "gemini-output-text",
         },
     ]
