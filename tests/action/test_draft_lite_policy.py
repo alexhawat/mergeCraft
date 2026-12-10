@@ -16,36 +16,38 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.action.test_all_ignored_policy import HEAD_SHA, LOCK_RULE, _PullGitHub
+from tests.action.test_all_ignored_policy import HEAD_SHA, LOCK_RULE, MOVED_HEAD_SHA, _PullGitHub
 from tests.support.policy_fixtures import commit_all, init_git_repo, rule, write_policy
 from tests.support.tool_context import make_tool_context
 
 from mergecraft.action import review_policy
 from mergecraft.action.review_policy import _run_draft_lite
-from mergecraft.action.review_state import LiteAgentReview, RunContext, SkipAgentReview
+from mergecraft.action.review_state import (
+    LiteAgentReview,
+    MainResult,
+    RunContext,
+    SkipAgentReview,
+)
 from mergecraft.agents.lite import LiteOutcome
 from mergecraft.config.settings import RepoSettings
 from mergecraft.evidence.run_packet import resolve_prepared_run_packet
+from mergecraft.run_outcome import RunOutcome
 from mergecraft.utils.status_checks import report_status_checks
 
 ABSENT_BASE_SHA = "b" * 40
 
 
-def _settings() -> RepoSettings:
+_LITE: dict[str, Any] = {
+    "enabled": True,
+    "provider": "cheapo",
+    "model": "tiny-1",
+    "tokenCap": 9000,
+}
+
+
+def _settings(lite: dict[str, Any] | None = None) -> RepoSettings:
     return RepoSettings.model_validate(
-        {
-            "review": {
-                "drafts": "lite",
-                "fastPath": {
-                    "lite": {
-                        "enabled": True,
-                        "provider": "cheapo",
-                        "model": "tiny-1",
-                        "tokenCap": 9000,
-                    }
-                },
-            }
-        }
+        {"review": {"drafts": "lite", "fastPath": {"lite": _LITE if lite is None else lite}}}
     )
 
 
@@ -57,6 +59,8 @@ def _run(
     event_base: str | None = None,
     full_pages: bool = False,
     lite_status: str = "reviewed",
+    lite_settings: dict[str, Any] | None = None,
+    live_head_sha: str | None = None,
 ) -> tuple[RunContext, _PullGitHub, list[dict[str, Any]]]:
     repo = init_git_repo(tmp_path / "repo")
     (repo / "poetry.lock").write_text("# base lock\n", encoding="utf-8")
@@ -64,7 +68,11 @@ def _run(
         write_policy(repo, rules=rules)
     base_sha = event_base or commit_all(repo, "base")
     github = _PullGitHub(
-        ["poetry.lock"], head_sha=HEAD_SHA, base_sha=base_sha, full_pages=full_pages
+        ["poetry.lock"],
+        head_sha=HEAD_SHA,
+        base_sha=base_sha,
+        full_pages=full_pages,
+        live_head_sha=live_head_sha,
     )
     tmpdir = tmp_path / "run"
     tmpdir.mkdir()
@@ -92,7 +100,7 @@ def _run(
         )
 
     monkeypatch.setattr(review_policy, "run_lite_review", lite)
-    settings = _settings()
+    settings = _settings(lite_settings)
     run = RunContext(
         settings=settings,
         tool_state=ctx.tool_state,
@@ -247,3 +255,109 @@ async def test_a_blocking_rule_fails_a_draft_whose_capped_call_was_unavailable(
         body for body in github.approval_checks() if body.get("conclusion") == "failure"
     )
     assert LOCK_RULE in str(approval.get("output")), approval
+
+
+async def _publish_stopped_draft(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run: RunContext
+) -> MainResult:
+    from mergecraft.action.review_publish import _publish_policy_skip
+
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner-temp"))
+    (tmp_path / "runner-temp").mkdir()
+    out = await _run_draft_lite(run)
+    assert isinstance(out, SkipAgentReview), out
+    return await _publish_policy_skip(run, out.reason)
+
+
+def _check_conclusions(github: _PullGitHub) -> dict[Any, Any]:
+    return {
+        body.get("name"): body.get("conclusion")
+        for path, body in github.posts
+        if path.endswith("/check-runs")
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("lite", "live_head_sha"),
+    [
+        pytest.param({**_LITE, "enabled": False}, None, id="lite-disabled"),
+        pytest.param({"enabled": True}, None, id="no-lite-model"),
+        pytest.param(None, MOVED_HEAD_SHA, id="head-moved"),
+    ],
+)
+@pytest.mark.xfail(reason="green after fix", strict=True)
+async def test_a_blocking_rule_fails_a_draft_that_stops_before_the_capped_call(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    lite: dict[str, Any] | None,
+    live_head_sha: str | None,
+) -> None:
+    """Every early stop of a draft lite run still carries its policy verdict."""
+    run, github, calls = _run(
+        tmp_path,
+        monkeypatch,
+        rules=[rule(LOCK_RULE, scope={"path": "**/*.lock"})],
+        lite_settings=lite,
+        live_head_sha=live_head_sha,
+    )
+
+    result = await _publish_stopped_draft(tmp_path, monkeypatch, run)
+
+    assert calls == []
+    assert not result.success
+    assert result.outcome is RunOutcome.failed
+    assert result.evidence_packet_path is not None
+    assert _check_conclusions(github) == {
+        "mergecraft": "failure",
+        "mergecraft-approval": "failure",
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(reason="green after fix", strict=True)
+async def test_a_policy_block_on_a_stopped_draft_keeps_the_failed_outcome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run, _github, _calls = _run(
+        tmp_path,
+        monkeypatch,
+        rules=[rule(LOCK_RULE, scope={"path": "**/*.lock"})],
+        lite_status="downgraded",
+    )
+
+    result = await _publish_stopped_draft(tmp_path, monkeypatch, run)
+
+    assert result.outcome is RunOutcome.failed
+
+
+@pytest.mark.asyncio
+@pytest.mark.xfail(reason="green after fix", strict=True)
+async def test_a_failure_verdict_without_a_policy_block_keeps_the_previous_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a blocking policy row publishes a stopped draft's failing packet."""
+    from mergecraft.action import review_publish
+
+    run, github, _calls = _run(tmp_path, monkeypatch, rules=None, lite_status="downgraded")
+    real = review_publish.resolve_prepared_run_packet
+
+    def failing(*args: Any, **kwargs: Any) -> Any:
+        packet = real(*args, **kwargs)
+        assert packet is not None
+        assert packet.decision is not None
+        decision = packet.decision.model_copy(update={"verdict": "failure"})
+        return packet.model_copy(update={"decision": decision})
+
+    monkeypatch.setattr(review_publish, "resolve_prepared_run_packet", failing)
+
+    result = await _publish_stopped_draft(tmp_path, monkeypatch, run)
+
+    assert not result.success
+    assert result.outcome is RunOutcome.failed
+    assert result.evidence_packet_path is None
+    assert result.error == "Could not record the review policy skip in the evidence packet."
+    assert _check_conclusions(github) == {
+        "mergecraft": "failure",
+        "mergecraft-approval": "neutral",
+    }
