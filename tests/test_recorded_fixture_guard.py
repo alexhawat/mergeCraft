@@ -3,8 +3,9 @@
 A provider stream event or a GitHub error body written inline in a parser test
 is a guess about what the service sends. The corpus under
 ``tests/fixtures/recorded`` and ``tests/support/recorded.py`` are the one place
-an external shape may live; ``tests/support/github_error_bodies.py`` keeps the
-kinds no capture covers yet.
+an external shape may live; ``tests/support/github_error_bodies.py`` serves the
+recorded GitHub answers through the loader and keeps the kinds no capture
+covers yet.
 
 ``ALLOW_LIST`` is the snapshot of files that still build a shape inline, each
 with its reason. It only shrinks: a migrated file is removed from

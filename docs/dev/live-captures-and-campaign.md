@@ -194,7 +194,20 @@ review. Commit the scenario directories and `index.json` under
 `tests/fixtures/recorded/`. Then migrate the parser tests that wait on that
 scenario to `tests/support/recorded.py`, and remove their entries from
 `ALLOW_LIST` and `FROZEN_ALLOW_LIST` in `tests/test_recorded_fixture_guard.py`
-(entries marked `TODO(0009 captures)` included). The allow-list only shrinks.
+(entries marked `TODO(0009 captures)` included). The allow-list only shrinks. A
+file that still builds a shape no capture covers stays listed; reword its
+reason in both lists to name what it still waits for.
+
+For a GitHub answer, also switch the matching kind in
+`tests/support/github_error_bodies.py` from its hand-written body to
+`_recorded_entry("<scenario>")`, so the tests that use that kind answer with the
+recording.
+
+Migrating means comparing. Wherever the recorded shape differs from the
+hand-written one a test used (a field name, a message, an event type, an exit
+code), run the product's parser on the recording. If it takes a different path
+or misreads the real shape, that is a product defect: fix it, or pin it with a
+test on the recording marked `xfail(strict=True)` that names the defect.
 
 ## Detection campaign
 
