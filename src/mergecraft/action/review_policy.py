@@ -83,6 +83,10 @@ async def _reapproval_gate(
     otherwise: the normal triage and review run. Either way the run's review stamp
     (pull request, target branch, review-policy digest) is recorded, so this run's own
     approval check can seed a later re-approval.
+
+    A re-approval writes no review diff, so the prior pass is reused only after
+    the repository's policy has been evaluated on the complete changed-path list
+    and returned no row (:func:`_policy_allows_reapproval`).
     """
     assert ctx.settings is not None
     assert ctx.tool_state is not None
@@ -113,6 +117,8 @@ async def _reapproval_gate(
     record = outcome.verdict.record
     if record is None:
         logger.info("» re-approval: normal review — {}", outcome.verdict.reason)
+        return None
+    if not await _policy_allows_reapproval(ctx, pull_number):
         return None
     ctx.tool_state.reapproval = record
     decision = TriageDecision(
@@ -244,7 +250,14 @@ _IGNORE_SKIP_EVENTS: frozenset[str] = frozenset({"pull_request", "pull_request_t
 
 
 async def _run_draft_lite(ctx: RunContext) -> SkipAgentReview | LiteAgentReview:
-    """Run the capped draft review or stop without escalating to a full review."""
+    """Run the capped draft review or stop without escalating to a full review.
+
+    The draft writes no review diff, so policy is evaluated on the complete
+    changed-path list before the capped call (:func:`_policy_before_agentless_tier`).
+    A blocking rule reaches the evidence packet and fails ``mergecraft-approval``,
+    as on the triage ``lite`` tier. When policy cannot be evaluated the draft
+    stops without the call, as when its diff is unavailable: inconclusive.
+    """
     assert ctx.draft_lite_settings is not None
     assert ctx.tool_context is not None
     assert ctx.tool_state is not None
@@ -291,6 +304,10 @@ async def _run_draft_lite(ctx: RunContext) -> SkipAgentReview | LiteAgentReview:
         logger.info("Draft lite diff unavailable ({})", type(exc).__name__)
         return SkipAgentReview(
             reason="Draft lite review skipped: the pull request diff is unavailable."
+        )
+    if not await _policy_before_agentless_tier(ctx, number, gate="draft lite"):
+        return SkipAgentReview(
+            reason="Draft lite review skipped: policy could not be evaluated for this revision."
         )
     decision = TriageDecision(
         tier="lite",
@@ -507,8 +524,9 @@ def _policy_on_listed_paths(ctx: RunContext, paths: list[str], *, base_sha: str,
     """Evaluate policy on a change set the agent will not see; ``False`` when it could not run.
 
     The rows are cached on the run, where the evidence packet and the approval
-    check read them. A failure here is doubt, and doubt reviews: the caller
-    then runs the agent, whose review path evaluates policy again. A base
+    check read them. A failure here is doubt, and doubt never ends clean: the
+    caller runs the agent, whose review path evaluates policy again, or (a
+    draft ``lite`` run, which never escalates) stops inconclusive. A base
     commit missing from the checkout is such a failure: nothing on the skip
     path fetched it, and the review path's checkout does.
     """
@@ -520,7 +538,7 @@ def _policy_on_listed_paths(ctx: RunContext, paths: list[str], *, base_sha: str,
         )
     except Exception as err:  # policy must judge this change; failing it reviews
         logger.warning(
-            "{}: policy could not be evaluated without a review diff, reviewing every file: {}",
+            "{}: policy could not be evaluated without a review diff: {}",
             gate,
             type(err).__name__,
         )
@@ -558,6 +576,30 @@ async def _policy_before_agentless_tier(ctx: RunContext, pull_number: int, *, ga
         logger.info("{}: the complete file listing could not be read", gate)
         return False
     return _policy_on_listed_paths(ctx, paths, base_sha=base_sha, gate=gate)
+
+
+async def _policy_allows_reapproval(ctx: RunContext, pull_number: int) -> bool:
+    """Whether policy lets a prior pass carry over; ``False`` sends the run to review.
+
+    Policy is evaluated as for any tier that takes the agent's place. A row on
+    the changed paths, or any doubt, declines the re-approval. The rows cached
+    by that evaluation are dropped again: the review that follows evaluates
+    policy on its own diff, and a later gate must not inherit them.
+    """
+    assert ctx.tool_state is not None
+    from mergecraft.policy.review import PolicyEvaluation
+
+    state = ctx.tool_state
+    previous = state.policy_evaluation
+    if await _policy_before_agentless_tier(ctx, pull_number, gate="re-approval"):
+        evaluation = state.policy_evaluation
+        if isinstance(evaluation, PolicyEvaluation) and not evaluation.rows:
+            return True
+        logger.info("» re-approval: normal review — policy rows on the changed paths")
+    else:
+        logger.info("» re-approval: normal review — policy could not be evaluated")
+    state.policy_evaluation = previous
+    return False
 
 
 def _superseded_at_checkout(ctx: RunContext) -> SkipAgentReview | None:

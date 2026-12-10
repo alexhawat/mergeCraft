@@ -160,7 +160,6 @@ async def test_a_rule_that_does_not_match_keeps_the_draft_lite_review(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after fix", strict=True)
 async def test_a_blocking_rule_on_a_draft_fails_approval(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -191,7 +190,6 @@ def _assert_stopped_unevaluated(out: Any, calls: list[dict[str, Any]], run: RunC
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after fix", strict=True)
 async def test_an_absent_base_commit_stops_the_draft(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -201,7 +199,6 @@ async def test_an_absent_base_commit_stops_the_draft(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after fix", strict=True)
 async def test_a_policy_evaluation_error_stops_the_draft(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -218,7 +215,6 @@ async def test_a_policy_evaluation_error_stops_the_draft(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("lite_status", ["downgraded", "failed"])
-@pytest.mark.xfail(reason="green after fix", strict=True)
 async def test_a_blocking_rule_fails_a_draft_whose_capped_call_was_unavailable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lite_status: str
 ) -> None:

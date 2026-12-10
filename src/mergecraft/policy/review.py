@@ -1521,7 +1521,7 @@ def _evaluate_change_set(
 
 #: Cache key of a policy evaluation made without a review diff: a run whose
 #: agent is skipped (every changed path ignored, a ``skip`` or ``lite`` triage
-#: tier) never writes one.
+#: tier, a re-approval, a draft ``lite`` run) never writes one.
 _NO_REVIEW_DIFF = "(no review diff: the agent did not review)"
 
 
@@ -1535,7 +1535,8 @@ def evaluate_policy_without_review_diff(
     """Evaluate policy for a run that skips the agent before any review diff exists.
 
     A pull request the agent never sees (every path ignored, a ``skip`` or
-    ``lite`` triage tier) is still judged by its rules: the complete
+    ``lite`` triage tier, a re-approval, a draft ``lite`` run) is still judged
+    by its rules: the complete
     changed-path list goes through the same evaluator the review path uses, and
     the rows are cached on the run so the evidence packet and the approval
     check read them as they read any policy row.

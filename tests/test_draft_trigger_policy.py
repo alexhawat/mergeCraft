@@ -12,6 +12,7 @@ import pytest
 
 from mergecraft.action import review_policy
 from mergecraft.config import RepoSettings
+from tests.support.fast_path_policy import assume_policy_evaluated
 from tests.support.run_main_harness import FakeGitHubClient, MainRunRecord, run_main_for_test
 
 
@@ -451,6 +452,9 @@ async def test_draft_lite_uses_base_provider_settings_without_full_dispatch(
     monkeypatch.setattr(FakeGitHubClient, "get", get)
     monkeypatch.setattr(FakeGitHubClient, "get_pull", get_pull, raising=False)
     monkeypatch.setattr(review_policy, "run_lite_review", lite)
+    # The policy step before the capped call is covered in
+    # tests/action/test_draft_lite_policy.py; this test is about provider settings.
+    assume_policy_evaluated(monkeypatch)
     record = await run_main_for_test(
         tmp_path=tmp_path,
         monkeypatch=monkeypatch,

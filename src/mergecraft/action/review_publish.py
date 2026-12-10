@@ -165,7 +165,11 @@ async def _publish(
 
 
 async def _publish_policy_skip(ctx: RunContext, reason: str) -> MainResult:
-    """Publish a head-bound record of a deliberate no-op and neutral checks."""
+    """Publish a head-bound record of a deliberate no-op and neutral checks.
+
+    A stopped draft ``lite`` run whose policy step recorded a blocking row is
+    not a no-op: its packet is published and both checks fail.
+    """
     tool_context = ctx.tool_context
     assert tool_context is not None
 
@@ -188,14 +192,20 @@ async def _publish_policy_skip(ctx: RunContext, reason: str) -> MainResult:
     sink_error = _scan_sinks_after_run(ctx)
     packet_path = None
     packet = None
+    blocked = False
     if sink_error is None:
         packet = resolve_prepared_run_packet(tool_context, run_succeeded=False)
-        if (
-            packet is not None
+        verdict = (
+            packet.decision.verdict
+            if packet is not None
             and packet.decision is not None
-            and packet.decision.verdict == "neutral"
             and packet.reviewed_head_sha == head_sha
-        ):
+            else None
+        )
+        # A draft lite run that stopped after its policy step keeps the rows that
+        # step recorded; a blocking one fails both checks with the packet.
+        blocked = verdict == "failure" and ctx.automatic_review == "lite"
+        if packet is not None and (verdict == "neutral" or blocked):
             packet_path = await asyncio.to_thread(emit_run_packet, tool_context, packet=packet)
             if packet_path is not None:
                 sink_error = _scan_sinks_after_run(
@@ -212,6 +222,23 @@ async def _publish_policy_skip(ctx: RunContext, reason: str) -> MainResult:
             approval_failure_reason=sink_error,
         )
         return MainResult(success=False, error=error, outcome=RunOutcome.failed)
+
+    if blocked:
+        assert packet is not None
+        assert packet.decision is not None
+        await report_status_checks(
+            tool_context,
+            run_succeeded=False,
+            conclusion="failure",
+            failure_reason=f"{reason} {packet.decision.reason}",
+            packet=packet,
+        )
+        return MainResult(
+            success=False,
+            error=packet.decision.reason,
+            outcome=RunOutcome.inconclusive,
+            evidence_packet_path=str(packet_path),
+        )
 
     await report_status_checks(
         tool_context,

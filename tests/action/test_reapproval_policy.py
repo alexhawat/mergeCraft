@@ -157,7 +157,6 @@ async def test_a_rule_that_does_not_match_keeps_the_reapproval(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after fix", strict=True)
 async def test_a_policy_row_on_the_changed_paths_reviews(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -167,7 +166,6 @@ async def test_a_policy_row_on_the_changed_paths_reviews(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after fix", strict=True)
 async def test_an_absent_base_commit_reviews(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -177,7 +175,6 @@ async def test_an_absent_base_commit_reviews(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after fix", strict=True)
 async def test_a_truncated_listing_reviews(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     run = _run(tmp_path, monkeypatch, rules=[], full_pages=True)
 
@@ -185,7 +182,6 @@ async def test_a_truncated_listing_reviews(tmp_path: Path, monkeypatch: pytest.M
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after fix", strict=True)
 async def test_a_listing_without_a_pinned_base_reviews(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -197,7 +193,6 @@ async def test_a_listing_without_a_pinned_base_reviews(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after fix", strict=True)
 async def test_a_policy_evaluation_error_reviews(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -213,7 +208,6 @@ async def test_a_policy_evaluation_error_reviews(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after fix", strict=True)
 async def test_a_declined_reapproval_leaves_no_policy_rows_behind(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
