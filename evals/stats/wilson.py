@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from statistics import NormalDist
 
 
 def wilson_interval(
@@ -11,10 +12,13 @@ def wilson_interval(
     *,
     alpha: float = 0.05,
 ) -> tuple[float, float]:
-    """Return (lower, upper) Wilson score interval."""
+    """Return (lower, upper) Wilson score interval at confidence ``1 - alpha``."""
     if n <= 0:
         return (0.0, 0.0)
-    z = 1.959963984540054 if alpha == 0.05 else 1.0
+    if not 0 < alpha < 1:
+        msg = f"alpha must be in (0, 1); got {alpha}"
+        raise ValueError(msg)
+    z = NormalDist().inv_cdf(1 - alpha / 2)
     phat = successes / n
     denom = 1 + z * z / n
     centre = phat + z * z / (2 * n)

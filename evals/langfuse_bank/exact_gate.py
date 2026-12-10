@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from pydantic import BaseModel, ConfigDict, Field
 
-from mergecraft.evals.benchmark import BenchmarkResultSet
 from mergecraft.evals.store import CASE_STATUS_PASSED
+
+if TYPE_CHECKING:
+    from mergecraft.evals.benchmark import BenchmarkResultSet
 
 
 class ExactGateReport(BaseModel):
@@ -41,16 +45,10 @@ def exact_zero_regression_gate(
         if cand is None:
             regressions.append(case_id)
             continue
-        if not cand.replayable or cand.status != CASE_STATUS_PASSED:
-            if cand.status != CASE_STATUS_PASSED:
-                regressions.append(case_id)
-            else:
-                incomplete.append(case_id)
-
-    for case_id, cand in candidate_rows.items():
-        if not cand.replayable and case_id in baseline_rows:
-            if baseline_rows[case_id].status == CASE_STATUS_PASSED:
-                incomplete.append(case_id)
+        if cand.status != CASE_STATUS_PASSED:
+            regressions.append(case_id)
+        elif not cand.replayable:
+            incomplete.append(case_id)
 
     passed = not regressions and not incomplete
     if passed:

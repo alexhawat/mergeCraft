@@ -2,21 +2,22 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from evals.langfuse_bank.bank import BankDatasetItem
+if TYPE_CHECKING:
+    from evals.langfuse_bank.bank import BankDatasetItem
 
 
 class LangfuseSdkClient:
     """Thin wrapper around ``langfuse.get_client()`` dataset APIs."""
 
-    def __init__(self, *, public_key: str, secret_key: str, host: str) -> None:
+    def __init__(self, *, public_key: str, langfuse_secret: str, host: str) -> None:
         try:
             from langfuse import Langfuse
         except ImportError as exc:
             msg = "langfuse extra is not installed; uv sync --extra langfuse"
             raise RuntimeError(msg) from exc
-        self._client = Langfuse(public_key=public_key, secret_key=secret_key, host=host)
+        self._client = Langfuse(public_key=public_key, secret_key=langfuse_secret, host=host)
 
     def create_dataset(self, name: str, *, description: str | None = None) -> str:
         self._client.create_dataset(name=name, description=description)
@@ -51,12 +52,14 @@ class LangfuseSdkClient:
             return {"case_id": case_id, "status": "missing"}
 
         def pass_evaluator(*, output: dict[str, Any], **_kwargs: Any) -> float:
+            if not output.get("evaluated"):
+                return 0.0
             return 1.0 if output.get("status") == "passed" else 0.0
 
         result = dataset.run_experiment(
             name=name,
-            task=task,
-            evaluators=[pass_evaluator],
+            task=task,  # type: ignore[arg-type]
+            evaluators=[pass_evaluator],  # type: ignore[list-item]
             metadata=metadata,
         )
         return {"experiment": str(result)}

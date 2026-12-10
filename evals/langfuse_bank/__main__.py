@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from evals.langfuse_bank.bank import load_bank_manifest
+from evals.langfuse_bank.bank import load_bank_manifest, resolve_bank_root
 from evals.langfuse_bank.config import load_langfuse_credentials
 from evals.langfuse_bank.control_log import append_control_log
 from evals.langfuse_bank.exact_gate import exact_zero_regression_gate
@@ -25,13 +25,14 @@ def _build_client(
 ) -> LangfuseSdkClient | InMemoryLangfuseClient:
     if dry_run:
         return InMemoryLangfuseClient()
-    host, public_key, secret_key = load_langfuse_credentials(env_file=env_file)
-    return LangfuseSdkClient(public_key=public_key, secret_key=secret_key, host=host)
+    host, public_key, lf_secret = load_langfuse_credentials(env_file=env_file)
+    return LangfuseSdkClient(public_key=public_key, langfuse_secret=lf_secret, host=host)
 
 
 def _cmd_upload(args: argparse.Namespace) -> int:
     client = _build_client(dry_run=args.dry_run, env_file=args.env_file)
-    manifest = load_bank_manifest(dataset_name=args.dataset_name)
+    bank_root = resolve_bank_root(Path(args.bank) if args.bank else None)
+    manifest = load_bank_manifest(dataset_name=args.dataset_name, bank_root=bank_root)
     if not args.dry_run:
         client.create_dataset(args.dataset_name, description="mergeCraft eval bank")
         client.upsert_dataset_items(args.dataset_name, manifest.items)
@@ -43,7 +44,7 @@ def _cmd_upload(args: argparse.Namespace) -> int:
         dry_run=args.dry_run,
         details={"counts": manifest.counts},
     )
-    print(
+    print(  # noqa: T201 — CLI stdout JSON
         json.dumps({"control": entry.model_dump(mode="json"), "counts": manifest.counts}, indent=2)
     )
     return 0
@@ -53,12 +54,15 @@ def _cmd_run(args: argparse.Namespace) -> int:
     client = _build_client(dry_run=args.dry_run, env_file=args.env_file)
     bank_dir = Path(args.bank) if args.bank else DEFAULT_BANK_DIR
     baseline = Path(args.baseline) if args.baseline else None
+    candidate_out = Path(args.out) if args.out else None
     result = run_bank_experiment(
         client,
         dataset_name=args.dataset_name,
         experiment_name=args.experiment_name,
         bank_dir=bank_dir,
         baseline_path=baseline,
+        candidate_out=candidate_out,
+        dry_run=args.dry_run,
         evaluator_version=args.evaluator_version,
     )
     append_control_log(
@@ -67,9 +71,12 @@ def _cmd_run(args: argparse.Namespace) -> int:
         dataset_name=args.dataset_name,
         item_count=result["counts"]["total"],
         dry_run=args.dry_run,
-        details={"experiment_name": args.experiment_name},
+        details={"experiment_name": args.experiment_name, "evaluation": result["evaluation"]},
     )
-    print(json.dumps(result, indent=2, default=str))
+    print(json.dumps(result, indent=2, default=str))  # noqa: T201
+    gate = result.get("gate")
+    if gate is not None and not gate.get("passed", False):
+        return 1
     return 0
 
 
@@ -89,7 +96,7 @@ def _cmd_gate(args: argparse.Namespace) -> int:
         dry_run=args.dry_run,
         details={"passed": report.passed, "regressions": report.regressions},
     )
-    print(json.dumps(report.model_dump(mode="json"), indent=2))
+    print(json.dumps(report.model_dump(mode="json"), indent=2))  # noqa: T201
     return 0 if report.passed else 1
 
 
@@ -101,6 +108,7 @@ def main(argv: list[str] | None = None) -> int:
 
     upload = sub.add_parser("upload", help="Create dataset and upsert bank items")
     upload.add_argument("--dataset-name", default="mergecraft-eval-bank")
+    upload.add_argument("--bank", default=None)
     upload.set_defaults(func=_cmd_upload)
 
     run = sub.add_parser("run", help="Run experiment over the bank")
@@ -108,6 +116,9 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--experiment-name", default="structural-replay")
     run.add_argument("--bank", default=None)
     run.add_argument("--baseline", default=None)
+    run.add_argument(
+        "--out", default=None, help="Write candidate result set here (never latest.json)"
+    )
     run.add_argument("--evaluator-version", default="structural-replay/1")
     run.set_defaults(func=_cmd_run)
 
@@ -118,7 +129,8 @@ def main(argv: list[str] | None = None) -> int:
     gate.set_defaults(func=_cmd_gate)
 
     args = parser.parse_args(argv)
-    return args.func(args)
+    code: int = args.func(args)
+    return code
 
 
 if __name__ == "__main__":

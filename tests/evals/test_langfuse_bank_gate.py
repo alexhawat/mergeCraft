@@ -1,4 +1,4 @@
-"""P1 — Langfuse bank discovery, digest stability, exact gate, LANGSMITH unset."""
+"""P1 — Langfuse bank discovery, digest stability, exact gate."""
 
 from __future__ import annotations
 
@@ -67,7 +67,34 @@ def test_exact_gate_fails_on_planted_regression(tmp_path: Path) -> None:
 
 def test_run_bank_experiment_memory_client() -> None:
     client = InMemoryLangfuseClient()
-    result = run_bank_experiment(client, dataset_name="test-bank")
+    result = run_bank_experiment(client, dataset_name="test-bank", dry_run=True)
     assert result["counts"]["total"] == 79
+    assert result["evaluation"]["evaluated_items"] == 49
+    assert result["evaluation"]["not_evaluated_items"] == 30
     assert client.datasets["test-bank"]
     assert client.experiments
+    rows = client.experiments[0]["task_results"]
+    assert all(r.get("status") == "not_evaluated" for r in rows if not r.get("evaluated"))
+
+
+def test_dry_run_does_not_touch_latest_json(tmp_path: Path) -> None:
+    latest = Path("evals/results/latest.json")
+    before = latest.read_bytes()
+    baseline, baseline_path = replay_bank(
+        DEFAULT_BANK_DIR, results_dir=tmp_path / "base", update_latest=False
+    )
+    _ = baseline
+    client = InMemoryLangfuseClient()
+    run_bank_experiment(
+        client,
+        dataset_name="dry",
+        dry_run=True,
+        baseline_path=baseline_path,
+    )
+    assert latest.read_bytes() == before
+
+
+def test_langsmith_tracing_unset() -> None:
+    import os
+
+    assert os.environ.get("LANGSMITH_TRACING") in (None, "")

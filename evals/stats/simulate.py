@@ -7,6 +7,9 @@ from dataclasses import dataclass
 
 from evals.stats.tango import tango_non_inferiority
 
+_PI_HIGH = 0.99
+_PI_LOW = 0.01
+
 
 @dataclass(frozen=True)
 class SimulationSettings:
@@ -19,6 +22,21 @@ class SimulationSettings:
     runs: int = 3
 
 
+def _cell_probabilities(
+    *,
+    discordance: float,
+    true_drop: float,
+    concordant_pass_share: float,
+) -> tuple[float, float, float, float]:
+    """Return (p11, p12, p21, p22) with p12-p21=true_drop and p12+p21=discordance."""
+    drop = max(-discordance, min(discordance, true_drop))
+    p12 = max(0.0, (discordance + drop) / 2)
+    p21 = max(0.0, (discordance - drop) / 2)
+    p11 = max(0.0, (1.0 - discordance) * concordant_pass_share)
+    p22 = max(0.0, 1.0 - p11 - p12 - p21)
+    return p11, p12, p21, p22
+
+
 def _multinomial_bc(
     rng: random.Random,
     *,
@@ -27,12 +45,12 @@ def _multinomial_bc(
     true_drop: float,
     concordant_pass_share: float,
 ) -> tuple[int, int]:
-    """One (b,c) via cell probabilities with p12-p21=true_drop and p12+p21=discordance."""
-    drop = max(-discordance, min(discordance, true_drop))
-    p12 = max(0.0, (discordance + drop) / 2)
-    p21 = max(0.0, (discordance - drop) / 2)
-    p11 = max(0.0, (1.0 - discordance) * concordant_pass_share)
-    p22 = max(0.0, 1.0 - p11 - p12 - p21)
+    """Item-level (b,c) via one draw per item from the four cells (k=1 tables)."""
+    p11, p12, p21, _p22 = _cell_probabilities(
+        discordance=discordance,
+        true_drop=true_drop,
+        concordant_pass_share=concordant_pass_share,
+    )
     b = c = 0
     for _ in range(n):
         u = rng.random()
@@ -46,17 +64,31 @@ def _multinomial_bc(
     return b, c
 
 
-def _majority_bc_from_marginals(
+def _majority_bc_from_cells(
     rng: random.Random,
     *,
     n: int,
-    pi_b: float,
-    pi_c: float,
-    runs: int,
+    settings: SimulationSettings,
+    true_drop: float,
 ) -> tuple[int, int]:
-    """k-run majority per item from independent marginal pass probabilities."""
+    """k-run majority per item; per-run pis match the item's cell (section 7 stochastic runner)."""
+    p11, p12, p21, _p22 = _cell_probabilities(
+        discordance=settings.discordance,
+        true_drop=true_drop,
+        concordant_pass_share=settings.concordant_pass_share,
+    )
+    runs = settings.runs
     b = c = 0
     for _ in range(n):
+        u = rng.random()
+        if u < p11:
+            pi_b, pi_c = _PI_HIGH, _PI_HIGH
+        elif u < p11 + p12:
+            pi_b, pi_c = _PI_HIGH, _PI_LOW
+        elif u < p11 + p12 + p21:
+            pi_b, pi_c = _PI_LOW, _PI_HIGH
+        else:
+            pi_b, pi_c = _PI_LOW, _PI_LOW
         base_majority = sum(rng.random() < pi_b for _ in range(runs)) * 2 >= runs
         cand_majority = sum(rng.random() < pi_c for _ in range(runs)) * 2 >= runs
         if base_majority and not cand_majority:
@@ -72,7 +104,7 @@ def simulate_bc(
     *,
     true_drop: float,
 ) -> tuple[int, int]:
-    """Draw one (b, c) pair under stochastic majority-of-k replay."""
+    """Draw one (b, c) pair under the configured simulation mode."""
     if settings.runs <= 1:
         return _multinomial_bc(
             rng,
@@ -81,11 +113,7 @@ def simulate_bc(
             true_drop=true_drop,
             concordant_pass_share=settings.concordant_pass_share,
         )
-    pi_b = 0.5 + settings.discordance / 2
-    pi_c = pi_b - true_drop
-    pi_c = max(0.01, min(0.99, pi_c))
-    pi_b = max(0.01, min(0.99, pi_b))
-    return _majority_bc_from_marginals(rng, n=settings.n, pi_b=pi_b, pi_c=pi_c, runs=settings.runs)
+    return _majority_bc_from_cells(rng, n=settings.n, settings=settings, true_drop=true_drop)
 
 
 def monte_carlo_power(
@@ -129,7 +157,7 @@ def boundary_type1_rate(
     reps: int = 4000,
     seed: int,
 ) -> float:
-    """Rejection rate when true drop equals margin (boundary)."""
+    """Pass rate when true drop equals margin (boundary)."""
     return monte_carlo_power(settings=settings, true_drop=settings.margin, reps=reps, seed=seed)
 
 

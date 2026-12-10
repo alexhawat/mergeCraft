@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from evals.langfuse_bank.bank import BankDatasetItem
+if TYPE_CHECKING:
+    from evals.langfuse_bank.bank import BankDatasetItem
 
 
 @dataclass

@@ -207,8 +207,6 @@ ignore = [
 "tests/**" = ["T20", "RUF001", "TC001", "TC003"]
 "scripts/**" = ["T20"]
 "evals/labeled_pr_accuracy/**" = ["T20", "TC001"]
-"evals/langfuse_bank/**" = ["T20", "TC001", "TC003", "PT018", "SIM102"]
-"evals/stats/**" = ["T20", "TC003", "RUF046", "F841"]
 "docker/e2e/**" = ["T20"]
 # Standalone regeneration script (uv run --with fonttools==4.63.0 python docs/assets/brand/build_logo.py).
 "docs/assets/brand/build_logo.py" = ["T20"]

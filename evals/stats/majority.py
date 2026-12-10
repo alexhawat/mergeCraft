@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import random
+import random  # noqa: TC003 — RNG draws
 
 
 def majority_pass(*, passes: int, runs: int) -> bool:

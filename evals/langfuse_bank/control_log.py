@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path  # noqa: TC003 — append log path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict

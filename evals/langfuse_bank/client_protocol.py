@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
-from evals.langfuse_bank.bank import BankDatasetItem
+if TYPE_CHECKING:
+    from evals.langfuse_bank.bank import BankDatasetItem
 
 
 class LangfuseBankClient(Protocol):

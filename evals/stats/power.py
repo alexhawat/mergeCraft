@@ -1,4 +1,4 @@
-"""Power and minimum-n helpers for section 7 tables."""
+"""Power and minimum-n helpers for section 7 tables (item-level MC, runs=1)."""
 
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ def neutral_power(
     seed: int,
     reps: int = 4000,
 ) -> float:
-    """Power at true drop 0 (neutral change)."""
-    settings = SimulationSettings(n=n, margin=margin, discordance=discordance)
+    """Power at true drop 0 — matches printed section 7 tables (item-level, not k-majority)."""
+    settings = SimulationSettings(n=n, margin=margin, discordance=discordance, runs=1)
     return monte_carlo_power(settings=settings, true_drop=0.0, reps=reps, seed=seed)
 
 

@@ -69,6 +69,22 @@ def _repo_root() -> Path:
     return here.parents[2]
 
 
+def resolve_bank_root(bank_dir: Path | None) -> Path:
+    """Resolve ``--bank`` (absolute or cwd-relative) to a directory."""
+    if bank_dir is None:
+        return (_repo_root() / _BANK_ROOT).resolve()
+    return bank_dir.expanduser().resolve()
+
+
+def _relative_path(path: Path, bank_root: Path) -> str:
+    resolved = path.resolve()
+    repo = _repo_root().resolve()
+    try:
+        return resolved.relative_to(repo).as_posix()
+    except ValueError:
+        return resolved.relative_to(bank_root).as_posix()
+
+
 def _git_tree_id(path: Path) -> str | None:
     try:
         out = subprocess.check_output(
@@ -97,7 +113,7 @@ def _category_for_md(text: str) -> str | None:
 
 def discover_bank_files(bank_root: Path | None = None) -> tuple[BankCaseFile, ...]:
     """Return every ``.md`` / ``.json`` case file under the bank (stable order)."""
-    root = bank_root if bank_root is not None else _repo_root() / _BANK_ROOT
+    root = resolve_bank_root(bank_root)
     if not root.is_dir():
         return ()
     rows: list[BankCaseFile] = []
@@ -156,17 +172,20 @@ def load_bank_manifest(
     evaluator_version: str = "structural-replay/1",
 ) -> BankManifest:
     """Build dataset items with schema, env block, and content digest."""
-    root = bank_root if bank_root is not None else _repo_root() / _BANK_ROOT
+    root = resolve_bank_root(bank_root)
     files = discover_bank_files(root)
-    tree = _git_tree_id(_BANK_ROOT)
+    try:
+        tree = _git_tree_id(root.relative_to(_repo_root()))
+    except ValueError:
+        tree = _git_tree_id(_BANK_ROOT)
     items: list[BankDatasetItem] = []
     for row in files:
         raw = row.path.read_bytes()
         digest = content_digest(raw)
-        rel = row.path.relative_to(_repo_root())
+        rel = _relative_path(row.path, root)
         env = build_env_block(
             repo_commit=tree,
-            relative_path=rel.as_posix(),
+            relative_path=rel,
             content_digest=digest,
             fixture_hash=fixture_hash,
             evaluator_version=evaluator_version,
@@ -176,7 +195,7 @@ def load_bank_manifest(
             bucket=row.bucket,
             category=row.category,
             kind=row.kind,
-            relative_path=rel.as_posix(),
+            relative_path=rel,
         )
         items.append(
             BankDatasetItem(
@@ -196,4 +215,5 @@ __all__ = [
     "BankManifest",
     "discover_bank_files",
     "load_bank_manifest",
+    "resolve_bank_root",
 ]

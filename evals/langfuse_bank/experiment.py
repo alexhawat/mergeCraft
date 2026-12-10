@@ -2,19 +2,21 @@
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
+from pathlib import Path  # noqa: TC003 — runtime path IO
 from typing import Any
 
-from evals.langfuse_bank.bank import load_bank_manifest
-from evals.langfuse_bank.client_protocol import LangfuseBankClient
+from evals.langfuse_bank.bank import load_bank_manifest, resolve_bank_root
+from evals.langfuse_bank.client_protocol import LangfuseBankClient  # noqa: TC001 — Protocol param
 from evals.langfuse_bank.digest import evaluator_digest_inputs, experiment_item_digest
 from evals.langfuse_bank.exact_gate import exact_zero_regression_gate
-from mergecraft.evals.benchmark import BenchmarkResultSet, replay_bank, run_structural_replay
-from mergecraft.evals.store import DEFAULT_BANK_DIR, load_case
+from evals.langfuse_bank.json_cases import json_case_results
+from mergecraft.evals.benchmark import BenchmarkResultSet, run_structural_replay, write_result_set
+from mergecraft.evals.store import load_case
 
 
-def _structural_case_results(bank_dir: Path) -> list[dict[str, Any]]:
+def _structural_case_results(
+    bank_dir: Path,
+) -> tuple[list[dict[str, Any]], BenchmarkResultSet]:
     """Replay top-level markdown cases via existing mergecraft store/replay."""
     result = run_structural_replay(bank_dir)
     rows: list[dict[str, Any]] = []
@@ -23,26 +25,13 @@ def _structural_case_results(bank_dir: Path) -> list[dict[str, Any]]:
             {
                 "case_id": row.case_id,
                 "status": row.status,
+                "evaluated": True,
                 "replayable": row.replayable,
                 "expected_decision": row.expected_decision,
                 "current_decision": row.current_decision,
             }
         )
-    return rows
-
-
-def _json_integrity_results(bank_root: Path) -> list[dict[str, Any]]:
-    """JSON subfolder items: validate JSON parses (schema gate only)."""
-    rows: list[dict[str, Any]] = []
-    for sub in ("adversarial", "golden", "mutation", "skill"):
-        folder = bank_root / sub
-        if not folder.is_dir():
-            continue
-        for path in sorted(folder.glob("*.json")):
-            payload = json.loads(path.read_text(encoding="utf-8"))
-            case_id = payload.get("id") or payload.get("case_id") or path.stem
-            rows.append({"case_id": case_id, "status": "passed", "replayable": False})
-    return rows
+    return rows, result
 
 
 def run_bank_experiment(
@@ -52,26 +41,30 @@ def run_bank_experiment(
     experiment_name: str = "structural-replay",
     bank_dir: Path | None = None,
     baseline_path: Path | None = None,
+    candidate_out: Path | None = None,
+    dry_run: bool = False,
     evaluator_version: str = "structural-replay/1",
 ) -> dict[str, Any]:
     """Upload-shaped manifest + task results; optional exact gate vs baseline JSON."""
-    root = bank_dir if bank_dir is not None else DEFAULT_BANK_DIR
-    manifest = load_bank_manifest(dataset_name=dataset_name, evaluator_version=evaluator_version)
+    root = resolve_bank_root(bank_dir)
+    manifest = load_bank_manifest(
+        bank_root=root,
+        dataset_name=dataset_name,
+        evaluator_version=evaluator_version,
+    )
     client.create_dataset(dataset_name)
     client.upsert_dataset_items(dataset_name, manifest.items)
 
-    task_rows = _structural_case_results(root)
-    cases_root = root if bank_dir is not None else Path("evals/cases")
-    task_rows.extend(_json_integrity_results(cases_root))
+    structural_rows, replay_result = _structural_case_results(root)
+    json_rows = json_case_results(root)
+    task_rows = structural_rows + json_rows
 
+    digest_by_id = {item.id: item.input.get("body_sha256", "") for item in manifest.items}
     for row in task_rows:
-        digest = experiment_item_digest(
-            evaluator_digest_inputs(
-                body_digest=row["case_id"],
-                evaluator_version=evaluator_version,
-            )
+        body = digest_by_id.get(row["case_id"], "")
+        row["experiment_digest"] = experiment_item_digest(
+            evaluator_digest_inputs(body_digest=body, evaluator_version=evaluator_version)
         )
-        row["experiment_digest"] = digest
 
     experiment = client.run_experiment(
         name=experiment_name,
@@ -80,21 +73,41 @@ def run_bank_experiment(
         metadata={"evaluator_version": evaluator_version},
     )
 
+    evaluated = [r for r in task_rows if r.get("evaluated")]
+    not_evaluated = [r for r in task_rows if not r.get("evaluated")]
+    passed_evaluated = [r for r in evaluated if r.get("status") == "passed"]
+
     gate_report: dict[str, Any] | None = None
+    candidate_path: Path | None = None
     if baseline_path is not None:
         baseline = BenchmarkResultSet.model_validate_json(baseline_path.read_text(encoding="utf-8"))
-        _, candidate_path = replay_bank(root)
-        candidate = BenchmarkResultSet.model_validate_json(
-            candidate_path.read_text(encoding="utf-8")
-        )
+        candidate = replay_result
+        if not dry_run and candidate_out is not None:
+            candidate_out.parent.mkdir(parents=True, exist_ok=True)
+            candidate_path = write_result_set(
+                replay_result,
+                results_dir=candidate_out.parent,
+                filename=candidate_out.name,
+                update_latest=False,
+            )
         report = exact_zero_regression_gate(baseline=baseline, candidate=candidate)
         gate_report = report.model_dump(mode="json")
 
     return {
         "counts": manifest.counts,
+        "evaluation": {
+            "total_items": len(task_rows),
+            "evaluated_items": len(evaluated),
+            "not_evaluated_items": len(not_evaluated),
+            "structural_passed": len(passed_evaluated),
+            "structural_regressions": len(
+                [r for r in evaluated if r.get("status") == "regression"]
+            ),
+        },
         "experiment": experiment,
         "gate": gate_report,
-        "structural_cases": len([r for r in task_rows if r.get("replayable")]),
+        "candidate_result_path": str(candidate_path) if candidate_path is not None else None,
+        "dry_run": dry_run,
     }
 
 

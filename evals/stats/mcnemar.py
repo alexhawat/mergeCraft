@@ -30,13 +30,13 @@ def superiority_mde_gain(
     """Smallest gain (fixes-minus-breaks)/n with 80% two-sided McNemar power (grid)."""
     if n < 6:
         return None
-    max_discordant = int(round(discordance * n))
+    max_discordant = round(discordance * n)
     if max_discordant < 6:
         return None
     for gain_cents in range(1, 101):
         gain = gain_cents / 100
-        breaks = max(0, int(round((discordance - gain) * n / 2)))
-        fixes = max(0, int(round((discordance + gain) * n / 2)))
+        breaks = max(0, round((discordance - gain) * n / 2))
+        fixes = max(0, round((discordance + gain) * n / 2))
         if fixes + breaks > max_discordant:
             continue
         p_val = exact_mcnemar_p_value(b=breaks, c=fixes)
