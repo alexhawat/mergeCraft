@@ -1,0 +1,12 @@
+{
+  "findings": [
+    {
+      "path": "pkg/math_util.py",
+      "start_line": 2,
+      "end_line": 2,
+      "severity": "Major",
+      "category": "Functional Correctness",
+      "message": "integer division changes semantics"
+    }
+  ]
+}

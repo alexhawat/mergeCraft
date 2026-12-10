@@ -1,0 +1,269 @@
+{
+  "success": {
+    "request": {
+      "method": "POST",
+      "path": "/api/agent/v1/editor/repos/o/r/effective",
+      "body": {
+        "baseText": "agents:\n  verifier: {role: verifier}\nproviders:\n  - {label: acme, envIndex: 3}\nrunBounds: {tokenBudget: 2000000, tokenBudgetTolerance: 0.1}\n",
+        "settings": {
+          "review": true,
+          "failureThreshold": "major",
+          "ciRequiresReview": false,
+          "timeoutSeconds": 3000,
+          "tokenCeiling": null,
+          "publishWorkflowReview": false,
+          "runBotPrs": false
+        },
+        "pipeline": [
+          [
+            {
+              "label": "Primary",
+              "model": "openai/gpt-5",
+              "credential": "OPENAI_API_KEY"
+            }
+          ]
+        ]
+      }
+    },
+    "status": 200,
+    "body": {
+      "config": {
+        "agents": {
+          "verifier": {
+            "role": "verifier"
+          },
+          "reviewer": {
+            "role": "reviewer",
+            "modelChain": [
+              "openai/gpt-5"
+            ],
+            "required": true
+          }
+        },
+        "providers": [
+          {
+            "label": "acme",
+            "envIndex": 3
+          }
+        ],
+        "runBounds": {
+          "tokenBudget": 2000000,
+          "tokenBudgetTolerance": 0.1
+        },
+        "models": [
+          "openai/gpt-5"
+        ],
+        "modelPin": true,
+        "allowFallback": false,
+        "modelFallbacks": {
+          "openai/gpt-5": []
+        },
+        "push": "disabled",
+        "shell": "disabled",
+        "prApproveEnabled": false,
+        "autoMergeEnabled": false,
+        "trust": {
+          "selfReview": "off",
+          "agentSandbox": "never"
+        }
+      },
+      "origins": {
+        "agents": {
+          "verifier": "base",
+          "reviewer": "my-ci"
+        },
+        "keys": {
+          "push": "fixed",
+          "shell": "fixed",
+          "prApproveEnabled": "fixed",
+          "autoMergeEnabled": "fixed",
+          "trust": "fixed",
+          "models": "my-ci",
+          "modelPin": "my-ci",
+          "allowFallback": "my-ci",
+          "modelFallbacks": "my-ci"
+        }
+      },
+      "fixed": [
+        {
+          "key": "push",
+          "value": "disabled",
+          "reason": "my-ci reviews never push to the reviewed branch."
+        },
+        {
+          "key": "shell",
+          "value": "disabled",
+          "reason": "my-ci reviews never start a shell in the reviewed checkout."
+        },
+        {
+          "key": "prApproveEnabled",
+          "value": false,
+          "reason": "my-ci never approves or requests changes on your behalf."
+        },
+        {
+          "key": "autoMergeEnabled",
+          "value": false,
+          "reason": "my-ci never merges a pull request from a review."
+        },
+        {
+          "key": "trust",
+          "value": {
+            "selfReview": "off",
+            "agentSandbox": "never"
+          },
+          "reason": "A review trusts only the trusted base configuration and the operator's settings."
+        },
+        {
+          "key": "MERGECRAFT_COST_BUDGET_USD",
+          "value": "5",
+          "reason": "A review run stops after five US dollars of model spend."
+        },
+        {
+          "key": "MERGECRAFT_RUN_TIMEOUT_S",
+          "value": null,
+          "reason": "A review run stops at the operator's review timeout."
+        },
+        {
+          "key": "modeInstructions.Review",
+          "value": null,
+          "reason": "my-ci appends its offline review context to the base instructions."
+        }
+      ],
+      "blockers": [],
+      "secretNames": [
+        "OPENAI_API_KEY"
+      ],
+      "base": {
+        "branch": "main",
+        "commit": "cccccccccccccccccccccccccccccccccccccccc",
+        "present": true
+      }
+    }
+  },
+  "forbidden": {
+    "request": {
+      "method": "POST",
+      "path": "/api/agent/v1/editor/repos/o/r/effective",
+      "body": {
+        "baseText": "agents:\n  verifier: {role: verifier}\nproviders:\n  - {label: acme, envIndex: 3}\nrunBounds: {tokenBudget: 2000000, tokenBudgetTolerance: 0.1}\n",
+        "settings": {
+          "review": true,
+          "failureThreshold": "major",
+          "ciRequiresReview": false,
+          "timeoutSeconds": 3000,
+          "tokenCeiling": null,
+          "publishWorkflowReview": false,
+          "runBotPrs": false
+        },
+        "pipeline": [
+          [
+            {
+              "label": "Primary",
+              "model": "openai/gpt-5",
+              "credential": "OPENAI_API_KEY"
+            }
+          ]
+        ]
+      }
+    },
+    "status": 403,
+    "body": {
+      "detail": "Scope 'read' required"
+    }
+  },
+  "not-loaded": {
+    "request": {
+      "method": "POST",
+      "path": "/api/agent/v1/editor/repos/o/r/effective",
+      "body": {
+        "baseText": null,
+        "settings": {
+          "review": true,
+          "failureThreshold": "major",
+          "ciRequiresReview": false,
+          "timeoutSeconds": 3000,
+          "tokenCeiling": null,
+          "publishWorkflowReview": false,
+          "runBotPrs": false
+        },
+        "pipeline": [
+          [
+            {
+              "label": "Primary",
+              "model": "openai/gpt-5",
+              "credential": "OPENAI_API_KEY"
+            }
+          ]
+        ]
+      }
+    },
+    "status": 409,
+    "body": {
+      "detail": "Load the repository before previewing a review",
+      "code": "not-loaded"
+    }
+  },
+  "unknown": {
+    "request": {
+      "method": "POST",
+      "path": "/api/agent/v1/editor/repos/o/missing/effective",
+      "body": {
+        "baseText": "agents:\n  verifier: {role: verifier}\nproviders:\n  - {label: acme, envIndex: 3}\nrunBounds: {tokenBudget: 2000000, tokenBudgetTolerance: 0.1}\n",
+        "settings": {
+          "review": true,
+          "failureThreshold": "major",
+          "ciRequiresReview": false,
+          "timeoutSeconds": 3000,
+          "tokenCeiling": null,
+          "publishWorkflowReview": false,
+          "runBotPrs": false
+        },
+        "pipeline": [
+          [
+            {
+              "label": "Primary",
+              "model": "openai/gpt-5",
+              "credential": "OPENAI_API_KEY"
+            }
+          ]
+        ]
+      }
+    },
+    "status": 404,
+    "body": {
+      "detail": "Unknown repository",
+      "code": "unknown-repo"
+    }
+  },
+  "addon-off": {
+    "request": {
+      "method": "POST",
+      "path": "/api/agent/v1/editor/repos/o/r/effective",
+      "body": {
+        "baseText": "agents:\n  verifier: {role: verifier}\nproviders:\n  - {label: acme, envIndex: 3}\nrunBounds: {tokenBudget: 2000000, tokenBudgetTolerance: 0.1}\n",
+        "settings": {
+          "review": true,
+          "failureThreshold": "major",
+          "ciRequiresReview": false,
+          "timeoutSeconds": 3000,
+          "tokenCeiling": null,
+          "publishWorkflowReview": false,
+          "runBotPrs": false
+        },
+        "pipeline": [
+          [
+            {
+              "label": "Primary",
+              "model": "openai/gpt-5",
+              "credential": "OPENAI_API_KEY"
+            }
+          ]
+        ]
+      }
+    },
+    "status": 404,
+    "body": {
+      "detail": "Not Found"
+    }
+  }
+}

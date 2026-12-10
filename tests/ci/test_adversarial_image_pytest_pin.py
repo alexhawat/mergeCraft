@@ -2,32 +2,33 @@
 
 ``docker/e2e/run_in_image_adversarial.sh`` installs its own test runner into
 the baked image venv (product code stays the ``/opt/mergecraft`` install, which
-is the containment boundary). That ``uv pip install`` line carries its own
-pins, so it silently drifts from ``pyproject.toml``'s ``dev`` extra: the
-adversarial suite then runs on a different pytest than the one every unit job
-uses, and a collection/behaviour difference shows up only in the image job.
-
-Both pins are parsed out of their files rather than hardcoded, so this guard
-keeps working after the next dependency bump instead of becoming the thing
-that has to be edited.
+is the containment boundary). When that ``uv pip install`` line carried its own
+pins it drifted from ``pyproject.toml``'s ``dev`` extra, and every Dependabot
+bump of pytest had to hand-edit it. The script now installs what
+``docker/e2e/project_test_runner_pins.py`` reads from the mounted
+``pyproject.toml``; this module pins that helper's contract: it prints the
+project's exact pins, follows a bump, and refuses a missing or loose pin so the
+image never installs an unpinned runner.
 """
 
 from __future__ import annotations
 
-import re
+import subprocess
+import sys
 import tomllib
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
 from tests.ci.workflow_support import REPO_ROOT
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
 _PYPROJECT: Final = REPO_ROOT / "pyproject.toml"
 _SCRIPT_RELATIVE: Final = "docker/e2e/run_in_image_adversarial.sh"
 _SCRIPT: Final = REPO_ROOT / _SCRIPT_RELATIVE
-
-# `"pkg==1.2.3"` as written on the script's `uv pip install` line.
-_QUOTED_PIN = re.compile(r'"([A-Za-z0-9._-]+)==([^"]+)"')
+_HELPER: Final = REPO_ROOT / "docker" / "e2e" / "project_test_runner_pins.py"
 
 
 def _pyproject_pins() -> dict[str, str]:
@@ -43,10 +44,24 @@ def _pyproject_pins() -> dict[str, str]:
     return pins
 
 
-def _script_pins() -> dict[str, str]:
-    """Exact ``==`` pins the adversarial runner installs into the image venv."""
-    text = _SCRIPT.read_text(encoding="utf-8")
-    return {match.group(1): match.group(2) for match in _QUOTED_PIN.finditer(text)}
+def _run_helper(pyproject: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(_HELPER), str(pyproject)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+
+def _synthetic_pyproject(tmp_path: Path, *dev: str) -> Path:
+    path = tmp_path / "pyproject.toml"
+    body = ", ".join(f'"{requirement}"' for requirement in dev)
+    path.write_text(
+        f'[project]\nname = "x"\nversion = "0"\n[project.optional-dependencies]\ndev = [{body}]\n',
+        encoding="utf-8",
+    )
+    return path
 
 
 class TestPinSourcesAreParseable:
@@ -57,53 +72,56 @@ class TestPinSourcesAreParseable:
             "pyproject.toml no longer declares an exact `pytest==` pin — re-anchor #271"
         )
 
-    def test_script_installs_a_pytest_pin(self) -> None:
-        assert "pytest" in _script_pins(), (
-            f"{_SCRIPT_RELATIVE} no longer pins pytest on its uv pip install line"
-        )
-
-    def test_script_pins_are_exact(self) -> None:
-        """No ``>=``/``~=`` smuggled into the image install."""
+    def test_script_installs_the_helper_output(self) -> None:
         text = _SCRIPT.read_text(encoding="utf-8")
-        loose = [tok for tok in (">=", "~=", "<=") if f'"pytest{tok}' in text]
-        assert not loose, f"{_SCRIPT_RELATIVE} uses a loose pytest specifier: {loose}"
+        assert "docker/e2e/project_test_runner_pins.py pyproject.toml" in text, (
+            f"{_SCRIPT_RELATIVE} no longer reads its test runner pins from pyproject.toml"
+        )
+        assert '"pytest==' not in text, f"{_SCRIPT_RELATIVE} carries a literal pytest pin again"
 
 
 class TestPinsAgree:
-    """Every runner package the script installs must match ``pyproject.toml``."""
+    """The runner the image installs is the one ``pyproject.toml`` pins."""
 
-    def test_pytest_pin_matches_pyproject(self) -> None:
-        assert _script_pins()["pytest"] == _pyproject_pins()["pytest"], (
-            f"{_SCRIPT_RELATIVE} installs pytest=={_script_pins()['pytest']} but "
-            f"pyproject.toml pins pytest=={_pyproject_pins()['pytest']}"
+    def test_helper_prints_the_project_pins(self) -> None:
+        completed = _run_helper(_PYPROJECT)
+        pins = _pyproject_pins()
+
+        assert completed.returncode == 0, completed.stderr
+        assert completed.stdout == (
+            f"pytest=={pins['pytest']} pytest-asyncio=={pins['pytest-asyncio']}\n"
         )
 
-    def test_pytest_asyncio_pin_matches_pyproject(self) -> None:
-        """Already in sync today — W9 must keep it that way."""
-        assert _script_pins()["pytest-asyncio"] == _pyproject_pins()["pytest-asyncio"], (
-            f"{_SCRIPT_RELATIVE} installs "
-            f"pytest-asyncio=={_script_pins()['pytest-asyncio']} but pyproject.toml "
-            f"pins pytest-asyncio=={_pyproject_pins()['pytest-asyncio']}"
+    def test_a_bumped_pyproject_reaches_the_image_unedited(self, tmp_path: Path) -> None:
+        """The Dependabot shape: only ``pyproject.toml`` (and the lock) moved."""
+        pyproject = _synthetic_pyproject(
+            tmp_path, "pytest==99.1.0", "pytest-xdist==3.8.0", "pytest-asyncio==98.2.0"
         )
 
-    @pytest.mark.parametrize("package", ["pytest", "pytest-asyncio"])
-    def test_no_runner_package_drifts(self, package: str) -> None:
-        """Table form so a newly-added runner pin is covered without editing logic."""
-        script = _script_pins()
-        pyproject = _pyproject_pins()
-        if package not in script:
-            pytest.skip(f"{package} not installed by {_SCRIPT_RELATIVE}")
-        assert package in pyproject, f"{package} pinned in the script but not in pyproject.toml"
-        assert script[package] == pyproject[package], (
-            f"{package}: script {script[package]} != pyproject {pyproject[package]}"
-        )
+        completed = _run_helper(pyproject)
 
-    def test_every_script_pin_is_declared_in_pyproject(self) -> None:
-        """The image must not install a package that unit CI has never resolved."""
-        pyproject = _pyproject_pins()
-        undeclared = [name for name in _script_pins() if name not in pyproject]
-        assert not undeclared, (
-            f"{_SCRIPT_RELATIVE} installs package(s) absent from pyproject.toml: {undeclared}"
+        assert completed.returncode == 0, completed.stderr
+        assert completed.stdout == "pytest==99.1.0 pytest-asyncio==98.2.0\n"
+
+    @pytest.mark.parametrize(
+        ("dev", "missing"),
+        [
+            (("pytest==9.2.0",), "pytest-asyncio"),
+            (("pytest>=9.2.0", "pytest-asyncio==1.5.0"), "pytest"),
+            (("pytest~=9.2", "pytest-asyncio>=1.5"), "pytest, pytest-asyncio"),
+        ],
+    )
+    def test_a_missing_or_loose_pin_fails_closed(
+        self, tmp_path: Path, dev: tuple[str, ...], missing: str
+    ) -> None:
+        """No ``>=``/``~=`` reaches the image install, and nothing is printed to install."""
+        completed = _run_helper(_synthetic_pyproject(tmp_path, *dev))
+
+        assert completed.returncode == 1
+        assert completed.stdout == ""
+        assert completed.stderr == (
+            "project_test_runner_pins: pyproject.toml dev extra has no exact `==` pin for: "
+            f"{missing}\n"
         )
 
 

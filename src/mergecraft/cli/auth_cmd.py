@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -27,6 +28,11 @@ from mergecraft.cli.exits import (
 from mergecraft.cli.local_env import local_env_path_for_process_cwd
 from mergecraft.cli.typer_group import mergecraft_typer
 from mergecraft.utils.git_hardening import git_argv
+from mergecraft.utils.git_ignore import (
+    NotIgnoredError,
+    UnsafeIgnoreFileError,
+    ensure_git_ignored,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -752,6 +758,66 @@ def _refuse_tracked_env(env_path: Path, key: str) -> None:
         )
 
 
+def _operator_named_env(env_path: Path) -> bool:
+    """Whether ``env_path`` is the file ``MERGECRAFT_ENV`` names.
+
+    The operator chose that file, links included (``cli/local_env.py``). The
+    comparison is on the path as given, never on where a link leads, so a
+    repository link that happens to reach the operator's file is not exempt.
+    """
+    from mergecraft.config.env import LocalDotEnv, from_env
+
+    configured = from_env(LocalDotEnv, os.environ).MERGECRAFT_ENV
+    if not configured:
+        return False
+    given = os.path.abspath(env_path)
+    return given in {os.path.abspath(configured), str(Path(configured).resolve())}
+
+
+def _env_display_name(env_path: Path) -> str:
+    """Name ``env_path`` relative to its repository, never by an absolute path."""
+    from mergecraft.utils.workspace import git_repo_root
+
+    root = git_repo_root(str(env_path.parent))
+    if root is not None:
+        try:
+            parent = env_path.parent.resolve().relative_to(Path(root).resolve())
+        except (OSError, ValueError):
+            return env_path.name
+        return (parent / env_path.name).as_posix()
+    return env_path.name
+
+
+def _refuse_unsafe_env(env_path: Path, key: str) -> None:
+    """Bail when ``env_path`` is a symbolic link or exists as a non-regular file.
+
+    The writer replaces the file it is given, so a link would either be swapped
+    for a regular file the ignore rules may not cover or, with a different
+    writer, followed to wherever the cloned repository points it. The path is
+    checked with ``lstat`` and never followed. A ``MERGECRAFT_ENV`` file the
+    operator named is exempt.
+    """
+    if _operator_named_env(env_path):
+        return
+    try:
+        info = os.lstat(env_path)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        cli_bail(
+            f"refusing to write {key}: cannot inspect {_env_display_name(env_path)} "
+            f"({type(exc).__name__}); nothing was written."
+        )
+    if stat.S_ISREG(info.st_mode):
+        return
+    kind = "a symbolic link" if stat.S_ISLNK(info.st_mode) else "not a regular file"
+    cli_bail(
+        f"refusing to write {key}: {_env_display_name(env_path)} is {kind}; nothing was "
+        "written. Replace it with a regular file, or point MERGECRAFT_ENV at the file "
+        "you want written."
+    )
+
+
 def write_env_value(env_path: Path, key: str, value: str) -> bool:
     """Write ``key=value`` into ``env_path`` idempotently via ``python-dotenv``.
 
@@ -769,8 +835,26 @@ def write_env_value(env_path: Path, key: str, value: str) -> bool:
     labels are, and quoting them made downstream grep / ``diff`` noisy), while
     anything else — ``CODEX_AUTH_JSON`` is raw JSON, with spaces, braces and
     double quotes — is quoted so the line survives ``source .env``.
+
+    Before any byte is written, the file must be one git does not track *and*
+    one git ignores: a missing rule is added to the work-tree root's
+    ``.gitignore``. When it cannot be made ignored, the write is refused rather
+    than leaving a credential in a path ``git add -A`` would publish. Neither the
+    ``.env`` path nor the ``.gitignore`` the rule goes to may be a symbolic link
+    or a non-regular file: both are refused with nothing written (the
+    ``MERGECRAFT_ENV`` file the operator named is exempt for the ``.env`` path).
     """
     _refuse_tracked_env(env_path, key)
+    _refuse_unsafe_env(env_path, key)
+    try:
+        ensure_git_ignored(env_path)
+    except UnsafeIgnoreFileError as exc:
+        cli_bail(f"refusing to write {key}: {exc}.")
+    except NotIgnoredError as exc:
+        cli_bail(
+            f"refusing to write {key} to {env_path}: {exc}. "
+            "Add it to `.gitignore` or point MERGECRAFT_ENV at a file outside the repository."
+        )
     quote_mode = "never" if _ENV_WORD_SAFE.match(value) else "always"
     if env_path.exists():
         # Narrow first: tightening afterwards still publishes the credential at

@@ -273,7 +273,7 @@ runs:
   # Slim image published by ci-cd.yml (SHA tag + digest retag). Pin by digest, never
   # :latest / :rc. Bump with scripts/check_action_image_digest.py after each
   # build-images push for the workflow Action SHA (#526).
-  image: "docker://ghcr.io/alexhawat/mergecraft@sha256:6c2e52b41fc887d0a3bc8b94c8e9c59bab7a62c9e779fb17ef3e604980a0cf46"
+  image: "docker://ghcr.io/alexhawat/mergecraft@sha256:f299dc02f5f8963a3a101f79a7d5b8f8a1fe52913fdc47df3cfb61fa6f865df1"
   entrypoint: "/entrypoint.sh"
   args:
     - "gha"

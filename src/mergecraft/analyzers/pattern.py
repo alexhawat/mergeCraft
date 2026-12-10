@@ -31,6 +31,53 @@ PATTERN_EXCLUSIVE_GROUP = "pattern-scanner"
 # hung resolver must not block every other worker on the machine indefinitely.
 _PIP_INSTALL_TIMEOUT_S = 600
 
+# The only process-environment variables a managed install may inherit. Everything
+# else can name an index, a config file or an interpreter for the reviewed checkout
+# (a PR can write ``uv.toml``, a workflow can set ``UV_*``/``PIP_*``), so it is dropped.
+_ISOLATED_INSTALL_ENV_ALLOWLIST: tuple[str, ...] = (
+    "PATH",
+    "LANG",
+    "LC_ALL",
+    "TMPDIR",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "path",
+    "lang",
+    "lc_all",
+    "tmpdir",
+    "ssl_cert_file",
+    "ssl_cert_dir",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+)
+
+
+def _isolated_install_env(cache_dir: Path) -> dict[str, str]:
+    """Return the environment a managed package install runs with.
+
+    Built from an explicit allowlist rather than a copy of the process
+    environment: the process env is shaped by the reviewed checkout and its
+    workflow, and ``UV_*`` / ``PIP_*`` / ``PYTHON*`` / ``VIRTUAL_ENV`` can redirect
+    the install. ``HOME``, ``XDG_CONFIG_HOME`` and ``UV_CACHE_DIR`` are pointed at
+    mergeCraft's own cache so no user- or system-level uv/pip configuration is
+    read, and interpreter downloads are disabled.
+
+    ``PATH``, the proxy variables and the CA bundle stay because an install behind
+    an operator's proxy needs them. They select the transport, not the index or
+    the package: ``--no-config`` plus the dropped index variables pin both.
+    """
+    env = {name: os.environ[name] for name in _ISOLATED_INSTALL_ENV_ALLOWLIST if name in os.environ}
+    home = cache_dir / "pip" / ".home"
+    env["HOME"] = str(home)
+    env["XDG_CONFIG_HOME"] = str(home)
+    env["UV_CACHE_DIR"] = str(cache_dir / "pip" / ".uv-cache")
+    env["UV_PYTHON_DOWNLOADS"] = "never"
+    return env
+
 
 @dataclass(frozen=True, slots=True)
 class PatternRulesetSelection:
@@ -491,7 +538,11 @@ def provision_pip_script(
         if _pip_cache_entry_valid(install_root, package=package, script=script):
             return install_root / "bin" / script
         _install_pip_script(
-            install_root=install_root, package=package, version=version, script=script
+            install_root=install_root,
+            cache_dir=cache_dir,
+            package=package,
+            version=version,
+            script=script,
         )
     return install_root / "bin" / script
 
@@ -499,6 +550,7 @@ def provision_pip_script(
 def _install_pip_script(
     *,
     install_root: Path,
+    cache_dir: Path,
     package: str,
     version: str,
     script: str,
@@ -507,12 +559,22 @@ def _install_pip_script(
 
     Caller holds the cache lock. A stale entry is moved aside, never deleted
     under a concurrent reader; a failed install leaves the existing entry intact.
+
+    ``uv`` runs from a directory mergeCraft owns and with ``--no-config``, so a
+    ``uv.toml`` or ``pyproject.toml [tool.uv]`` in the reviewed checkout cannot
+    name the index the package comes from, and with an allowlisted environment so
+    a workflow's ``UV_*`` / ``PIP_*`` cannot either.
     """
     # Provisioning once per interpreter: install into a staging tree, validate it, then publish it atomically.
     staging = install_root.with_name(f".{install_root.name}.staging-{os.getpid()}")
     if staging.exists():
         shutil.rmtree(staging)
     staging.mkdir(parents=True, exist_ok=True)
+    install_cwd = install_root.parent
+    install_cwd.mkdir(parents=True, exist_ok=True)
+    isolated_env = _isolated_install_env(cache_dir)
+    (cache_dir / "pip" / ".home").mkdir(parents=True, exist_ok=True)
+    (cache_dir / "pip" / ".uv-cache").mkdir(parents=True, exist_ok=True)
     pip_python = _resolve_pip_python(package=package)
     logger.info(
         "provisioning {} {} via pip into {} (python={})",
@@ -527,12 +589,15 @@ def _install_pip_script(
                 "uv",
                 "pip",
                 "install",
-                f"{package}=={version}",
+                "--no-config",
                 "--python",
                 pip_python,
                 "--target",
                 str(staging),
+                f"{package}=={version}",
             ],
+            cwd=install_cwd,
+            env=isolated_env,
             capture_output=True,
             text=True,
             check=False,

@@ -17,6 +17,11 @@ Kinds
 ``review_422_approve_rejected``
     A 422 on the review event itself (an APPROVE GitHub refuses), not an anchor
     problem.
+``review_422_own_pr_request_changes`` / ``review_422_own_pr_approve``
+    A 422 on the review event because the account that opened the pull request
+    may not request changes on it or approve it; ``errors`` is a list of strings.
+``review_422_no_errors``
+    A 422 with a message and no ``errors`` list.
 ``secondary_rate_limit_403`` / ``rate_limit_429``
     Rate-limit refusals, with ``retry-after: 1`` so a test can assert the wait.
 ``server_error_502``
@@ -41,6 +46,10 @@ class GitHubErrorEntry:
     headers: dict[str, str] = field(default_factory=dict)
     provenance: str = "hand-written"
 
+
+_REVIEWS_DOCS_URL: Final = (
+    "https://docs.github.com/rest/pulls/reviews#create-a-review-for-a-pull-request"
+)
 
 _ENTRIES: Final[dict[str, GitHubErrorEntry]] = {
     "review_422_unanchorable_strings": GitHubErrorEntry(
@@ -80,6 +89,28 @@ _ENTRIES: Final[dict[str, GitHubErrorEntry]] = {
             "message": "Unprocessable Entity",
             "errors": [{"resource": "PullRequestReview", "field": "event", "code": "invalid"}],
         },
+    ),
+    "review_422_own_pr_request_changes": GitHubErrorEntry(
+        status=422,
+        body={
+            "message": "Unprocessable Entity",
+            "errors": ["Review Can not request changes on your own pull request"],
+            "documentation_url": _REVIEWS_DOCS_URL,
+            "status": "422",
+        },
+    ),
+    "review_422_own_pr_approve": GitHubErrorEntry(
+        status=422,
+        body={
+            "message": "Unprocessable Entity",
+            "errors": ["Review Can not approve your own pull request"],
+            "documentation_url": _REVIEWS_DOCS_URL,
+            "status": "422",
+        },
+    ),
+    "review_422_no_errors": GitHubErrorEntry(
+        status=422,
+        body={"message": "Unprocessable Entity", "documentation_url": _REVIEWS_DOCS_URL},
     ),
     "secondary_rate_limit_403": GitHubErrorEntry(
         status=403,

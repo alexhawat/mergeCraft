@@ -15,8 +15,11 @@ docker run --rm \
   "${IMAGE}" \
   -lc '
 set -euo pipefail
-uv pip install --python /opt/mergecraft/.venv/bin/python \
-  "pytest==9.2.0" "pytest-asyncio==1.5.0"
+# The test runner pins come from the mounted pyproject.toml dev extra, so the
+# image runs the same pytest as unit CI with no second copy of the version.
+TEST_RUNNER="$(/opt/mergecraft/.venv/bin/python docker/e2e/project_test_runner_pins.py pyproject.toml)"
+read -r -a TEST_RUNNER_PINS <<<"${TEST_RUNNER}"
+uv pip install --python /opt/mergecraft/.venv/bin/python "${TEST_RUNNER_PINS[@]}"
 export PYTHONPATH=/workspace
 export PYTEST_ADDOPTS="-p no:cacheprovider"
 PYTEST=(/opt/mergecraft/.venv/bin/python -m pytest)

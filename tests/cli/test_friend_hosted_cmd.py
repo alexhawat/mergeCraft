@@ -51,8 +51,9 @@ def _invoke(
         captured["kwargs"] = kwargs
         return real_config(*call_args, **kwargs)
 
-    def fake_run(self: Any) -> None:
+    def fake_run(self: Any, sockets: Any = None) -> None:
         captured["config"] = self.config
+        captured["sockets"] = sockets
 
     monkeypatch.setattr(uvicorn, "Config", fake_config)
     monkeypatch.setattr(uvicorn.Server, "run", fake_run)
@@ -229,9 +230,11 @@ def test_a_regular_file_at_the_socket_path_is_refused(
 def test_print_contract_prints_the_number_and_exits_0(
     monkeypatch: pytest.MonkeyPatch, socket_dir: Path
 ) -> None:
+    from mergecraft.friend.hosted import CONTRACT_VERSION
+
     result = CliRunner().invoke(app, ["friend", "--hosted", "--print-contract"], env=ENV)
     assert result.exit_code == 0
-    assert result.stdout == "1\n"
+    assert result.stdout == f"{CONTRACT_VERSION}\n"
     assert list(socket_dir.iterdir()) == []
 
 

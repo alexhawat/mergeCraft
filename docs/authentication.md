@@ -187,14 +187,24 @@ single probe — `credential_status_for_slug` in
 | `source` | Which route won, or `None` when absent |
 | `looked_for` | Env var names consulted, for operator-facing skip messages |
 
-Four detection routes are consulted in order (first match wins):
+A bound reviewer slot answers before these four provider routes; otherwise the
+four detection routes are consulted in order (first match wins):
 
 | `source` | When it applies |
 |----------|-----------------|
+| the bound variable's name (for example `REVIEW_KEY_0`) | A reviewer binding's `credentialEnv` names a variable for this position; its own variable is the only credential consulted |
 | `registry-indexed` | `providers:` registry entry with a populated indexed credential env pair |
 | `gateway-singleton` | Singleton or indexed `MERGECRAFT_CUSTOM_PROVIDER_*` gateway env vars |
 | `cli-auth` | Subscription auth state for built-in providers (`claude`, `codex`, `gemini`, …) |
 | `legacy-env` | Flat per-provider secrets (`TOKENHUB_API_KEY`, preset gateway env aliases) |
+
+A reviewer binding with `credentialEnv` answers before these four routes: the
+position's own named variable is the only credential consulted for it, so a
+provider's default key never satisfies a bound slot. The probe's `source` is
+that variable's name, and the looked-for name in a skip message is the same
+variable. Only a reviewer binding may set `credentialEnv`; a verifier, recall,
+judge or classifier entry that carries it is refused, because those roles do
+not dispatch a slot-bound model chain.
 
 When a roster slot is skipped for missing credentials, the run record and PR
 summary name the agent, slot, provider, and the env vars from `looked_for`.
@@ -231,7 +241,7 @@ For the common single-provider case, two top-level `with:` inputs map
 onto the singleton env vars — no need to name them in `env:`:
 
 ```yaml
-- uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
   with:
     model: default/your-model-id
     provider_base_url: https://api.example.com/v1
@@ -298,7 +308,7 @@ Two distinct OpenAI-compatible providers in one workflow (e.g. MiniMax
 and Nous alongside OpenAI):
 
 ```yaml
-- uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
   with:
     model: provider_1/deepseek-v4-flash           # active provider_1
   env:
@@ -378,7 +388,7 @@ modelFallbacks:
 ```yaml
 # .github/workflows/mergecraft.yml — a single ``uses:`` step walks the
 # chain. ``model:`` is the head; the configured tail follows.
-- uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
   with:
     model: anthropic/claude-sonnet        # ← chain head (your pick)
     # model_pin: enabled                 # ← uncomment to collapse to one model
@@ -409,7 +419,7 @@ semantics, set `model_pin: enabled` on the `with:` block, or
 `modelPin: true` in `.mergecraft/config.yaml` (the action input wins):
 
 ```yaml
-- uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
   with:
     model: anthropic/claude-sonnet
     model_pin: enabled                 # ← chain collapses to [claude-sonnet]

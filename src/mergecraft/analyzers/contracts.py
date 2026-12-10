@@ -153,7 +153,11 @@ def _run_argv(
 
 
 def _unparsable_result(tool_id: str, exc: ValueError, *, exit_code: int | None) -> AdapterRunResult:
-    """Typed result for contract-tool output that does not parse (never raw bytes)."""
+    """Typed result for contract-tool output that does not parse (never raw bytes).
+
+    Either way it is a tool error: an analyzer whose output could not be read
+    gave no verdict, so the run must not read as a clean scan.
+    """
     if exit_code:
         logger.info("{}: output did not parse: {}", tool_id, exc)
         return tool_error_result(tool_id, exit_code)
@@ -161,7 +165,7 @@ def _unparsable_result(tool_id: str, exc: ValueError, *, exit_code: int | None) 
         f"skipped {tool_id}: failed to parse analyzer output; unparsable analyzer output omitted"
     )
     logger.info("{}: {}", reason, exc)
-    return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
+    return AdapterRunResult(findings=[], skipped=True, skip_reason=reason, tool_error=True)
 
 
 def _reported_json_rows(raw: str) -> bool:

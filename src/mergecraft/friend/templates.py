@@ -72,8 +72,18 @@ def list_templates() -> list[dict[str, Any]]:
 
 def resolve(template_id: str, workspace: Workspace) -> dict[str, Any]:
     """Return one template with its model placeholders filled for *workspace*."""
+    return resolve_for_document(template_id, _workspace_document(workspace))
+
+
+def resolve_for_document(template_id: str, document: Mapping[str, Any]) -> dict[str, Any]:
+    """Return one template with its model placeholders filled for *document*.
+
+    Hosted mode has no workspace: my-ci hands it the base config's text, so the
+    same answer is computed from the document alone. :func:`resolve` is this
+    function over the workspace's own document.
+    """
     data = _load(template_id)
-    primary, secondary = _slugs(_workspace_document(workspace))
+    primary, secondary = _slugs(document)
     pipeline = copy.deepcopy(dict(data["pipeline"]))
     notes: list[str] = []
     if secondary is None:
@@ -258,4 +268,10 @@ def _drop_secondary(pipeline: dict[str, Any]) -> tuple[dict[str, Any], list[str]
     return pipeline, notes
 
 
-__all__ = ["UnknownTemplate", "list_templates", "resolve", "template_ids"]
+__all__ = [
+    "UnknownTemplate",
+    "list_templates",
+    "resolve",
+    "resolve_for_document",
+    "template_ids",
+]

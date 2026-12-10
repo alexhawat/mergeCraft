@@ -40,6 +40,7 @@ from mergecraft.review.output import finding_json_records
 from mergecraft.review.snapshot import ReviewSnapshot, ReviewStageName, canonical_review_snapshot
 from mergecraft.types import ShellPermission  # noqa: TC001
 from mergecraft.utils.log import configure_logging
+from mergecraft.utils.offline_diff import refuse_non_diff_text, refuse_option_like_revision
 from mergecraft.utils.source_resolve import SourceResolverSpec, _is_remote_source
 
 _PANEL_SOURCE = "Source"
@@ -603,6 +604,20 @@ def run(
             json_output = wizard.json_output
         if wizard.prompt is not None:
             prompt = wizard.prompt
+    if diff is not None:
+        try:
+            refuse_non_diff_text(diff.read_text(encoding="utf-8"), source=f"--diff file {diff}")
+        except (OSError, ValueError) as exc:
+            _exit_with_message(str(exc), CLI_USAGE_EXIT_CODE)
+    try:
+        if base is not None:
+            refuse_option_like_revision(base, option="--base")
+        if head is not None:
+            refuse_option_like_revision(head, option="--head")
+        if commit_range is not None:
+            refuse_option_like_revision(commit_range, option="--range")
+    except ValueError as exc:
+        _exit_with_message(str(exc), CLI_USAGE_EXIT_CODE)
     configure_logging()
     # HS2 — one explicit opt-in. Setting the Action's own variable before the run
     # starts keeps the read-once-at-run-start contract on both paths.

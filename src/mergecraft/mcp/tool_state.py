@@ -456,6 +456,13 @@ class ToolState:
     reviewer_dispatch_errors: dict[str, str] = field(default_factory=dict)
     # D7 / #574 — per-reviewer findings recorded before terminal submission.
     reviewer_dispatch_runs: list[Any] = field(default_factory=list)
+    # A bound reviewer's running position: agent id -> slug of the attempt in
+    # flight. Per run and per agent id, so concurrent peers never share it.
+    reviewer_running_models: dict[str, str] = field(default_factory=dict)
+    # One lock per provider target variable, created only when the run's
+    # registry has at least one bound reviewer. Peers that share a target
+    # variable take the same lock for the length of one attempt.
+    slot_credential_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     # File-group fan-out: group agent ids dispatched right now, and which group
     # recorded each finding row (fingerprint -> ``file-group/<group-id>``).
     active_file_groups: list[str] = field(default_factory=list)
@@ -714,6 +721,10 @@ class ToolState:
     # Pre-dispatch triage (#890): the ``TriageDecision`` when ``review.fastPath`` was
     # evaluated for this run; ``None`` when the fast path is off.
     triage: Any = None
+    # The ``supersededHead`` ``TriageDecision`` when ``checkout_pr`` refused because the
+    # pull request moved past the head this run was started for (#1704), else ``None``.
+    # The orchestrator turns it into the superseded skip once the agent returns.
+    superseded_at_checkout: Any = None
     # The ``LiteOutcome`` of the triage ``lite`` tier's single capped call (#1010);
     # ``None`` unless that call ran. Its usage is copied onto the packet's ``triage``.
     lite_review: Any = None

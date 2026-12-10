@@ -889,3 +889,13 @@ label.target .muted {
   align-items: center;
   gap: 8px;
 }
+
+.my-ci-badge {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  color: var(--accent);
+  font-size: 0.85em;
+}

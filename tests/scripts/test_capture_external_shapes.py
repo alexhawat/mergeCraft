@@ -27,13 +27,6 @@ _SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 _GH_TOKEN = "ghp_" + "A" * 36
 _EMAIL = "someone@corp.example"
 
-_PINNED_VERSIONS = {
-    "claude": "2.1.330",
-    "codex": "0.171.0",
-    "gemini": "0.70.0",
-    "opencode": "2.3.2",
-}
-
 _OK_STDOUT = (
     '{"type": "system", "api_key": "' + _GH_TOKEN + '"}\n'
     '{"type": "result", "result": "contact ' + _EMAIL + '", '
@@ -75,6 +68,20 @@ def _script() -> ModuleType:
     return module
 
 
+def _pinned_versions() -> dict[str, str]:
+    """Binary name -> the version the script requires, read through its own ``_pins()``.
+
+    The pin lives in ``docker/agent-clis/package.json``, which Dependabot moves;
+    a literal table here would fail every agent-CLI bump until hand-edited.
+    """
+    module = _script()
+    pins = module._pins()
+    return {
+        module.CAPTURE_INVOCATIONS[source][0]: pins[package]
+        for source, package in module.PACKAGE_BY_SOURCE.items()
+    }
+
+
 def _fake_cli(
     bin_dir: Path,
     name: str,
@@ -91,7 +98,7 @@ def _fake_cli(
         "#!"
         + sys.executable
         + "\n"
-        + _FAKE_CLI.replace("VERSION", repr(version or _PINNED_VERSIONS[name]))
+        + _FAKE_CLI.replace("VERSION", repr(version or _pinned_versions()[name]))
         .replace("STDOUT", repr(stdout))
         .replace("STDERR", repr(stderr))
         .replace("EXIT_CODE", str(exit_code))
@@ -132,7 +139,7 @@ def test_an_ok_capture_is_labelled_and_sanitised(
     assert (directory / "stderr.txt").is_file()
     assert manifest["source"] == "claude-code"
     assert manifest["scenario"] == "ok"
-    assert manifest["tool_version"] == _PINNED_VERSIONS["claude"]
+    assert manifest["tool_version"] == _pinned_versions()["claude"]
     assert manifest["captured_on"]
     assert manifest["exit_code"] == 0
     assert manifest["command"]
@@ -213,6 +220,7 @@ def test_a_cli_version_that_differs_from_the_pin_is_refused(
 ) -> None:
     module = _script()
     bin_dir = tmp_path / "bin"
+    assert _pinned_versions()["claude"] != "9.9.9", "the drift version must differ from the pin"
     _fake_cli(bin_dir, "claude", version="9.9.9")
     _env(bin_dir, monkeypatch, tmp_path)
     out = tmp_path / "recorded"
@@ -243,6 +251,50 @@ def test_a_cli_version_that_differs_from_the_pin_is_refused(
         (_capture(out, "claude-code", "ok") / "manifest.json").read_text(encoding="utf-8")
     )
     assert "9.9.9" in manifest["notes"]
+
+
+def test_the_pin_is_read_from_the_pins_file_and_a_mismatch_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Synthetic pins, not the live ones: the refusal compares against ``PINS_FILE``.
+
+    The other tests derive the fake CLI's version from the same ``_pins()`` the
+    script uses, so on their own they could not tell a script that reads the
+    pin from one that ignores it. Here the pins file names a version no real
+    release has; a CLI reporting it is captured, and a CLI reporting the live
+    pin is refused.
+    """
+    module = _script()
+    live = _pinned_versions()["claude"]
+    synthetic = "0.0.7"
+    assert live != synthetic
+    pins_file = tmp_path / "package.json"
+    pins_file.write_text(
+        json.dumps({"dependencies": {"@anthropic-ai/claude-code": synthetic}}), encoding="utf-8"
+    )
+    monkeypatch.setattr(module, "PINS_FILE", pins_file)
+    bin_dir = tmp_path / "bin"
+    _env(bin_dir, monkeypatch, tmp_path)
+    args = ["--providers", "claude-code", "--scenarios", "ok"]
+
+    _fake_cli(bin_dir, "claude", version=synthetic)
+    matched = tmp_path / "matched"
+    assert module.main([*args, "--out", str(matched)]) == 0
+    manifest = json.loads(
+        (_capture(matched, "claude-code", "ok") / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["tool_version"] == synthetic
+
+    _fake_cli(bin_dir, "claude", version=live)
+    drifted = tmp_path / "drifted"
+    assert module.main([*args, "--out", str(drifted)]) != 0
+    assert not _capture(drifted, "claude-code", "ok").exists()
+    index = json.loads((drifted / "index.json").read_text(encoding="utf-8"))
+    refused = next(entry for entry in index["captures"] if entry["scenario"] == "ok")
+    assert refused["status"] == "not_captured"
+    assert refused["reason"] == (
+        f"claude {live} differs from the pin {synthetic}; re-run with --allow-version-drift"
+    )
 
 
 def test_a_second_provider_records_its_own_error_exit0_reason(
@@ -332,7 +384,7 @@ def test_the_github_201_review_body_leaks_no_owner_or_login(
     code = module.main(
         [
             "--github-repo",
-            "example/scratch",
+            "octo-scratch/sandbox-repo",
             "--scenarios",
             "review_created_201",
             "--out",
@@ -418,7 +470,7 @@ def test_a_422_scenario_does_not_accept_a_server_error(
     code = module.main(
         [
             "--github-repo",
-            "example/scratch",
+            "octo-scratch/sandbox-repo",
             "--scenarios",
             "review_422_unanchorable",
             "--out",
@@ -502,7 +554,7 @@ def test_the_github_flow_records_a_refused_review_and_cleans_up(
     code = module.main(
         [
             "--github-repo",
-            "example/scratch",
+            "octo-scratch/sandbox-repo",
             "--scenarios",
             "review_422_unanchorable",
             "--out",
@@ -552,7 +604,7 @@ def test_dry_run_prints_a_command_per_scenario_and_writes_nothing(
             "--providers",
             "claude-code",
             "--github-repo",
-            "example/scratch",
+            "octo-scratch/sandbox-repo",
             "--out",
             str(out),
         ]
@@ -586,3 +638,142 @@ def test_nothing_is_written_outside_the_output_directory(
         and not path.is_relative_to(bin_dir)
     ]
     assert not outside
+
+
+class _FakeGitHub:
+    """A scratch repository that keeps GitHub's ref and contents contracts.
+
+    Creating a ref that already exists is refused with 422. Updating an existing
+    file without the current blob ``sha`` is refused with 422; a matching ``sha``
+    writes a new commit and advances the branch head. A review on any commit but
+    the head is refused with 422.
+    """
+
+    def __init__(self, *, existing_refs: set[str] | None = None) -> None:
+        self.refs: dict[str, str] = dict.fromkeys(existing_refs or set(), "f" * 40)
+        self.blob_shas: list[str] = []
+        self.heads: list[str] = []
+        self.created_refs: list[str] = []
+        self.seen: list[tuple[str, str]] = []
+        self.content_puts: list[dict[str, Any]] = []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        self.seen.append((request.method, path))
+        body = json.loads(request.content) if request.content else {}
+        if request.method == "GET" and path.endswith("/git/ref/heads/main"):
+            return httpx.Response(200, request=request, json={"object": {"sha": "a" * 40}})
+        if request.method == "POST" and path.endswith("/git/refs"):
+            ref = body["ref"]
+            if ref in self.refs:
+                return _refusal(request, 422, {"message": "Reference already exists"})
+            self.refs[ref] = body["sha"]
+            self.created_refs.append(ref)
+            return httpx.Response(201, request=request, json={"ref": ref})
+        if request.method == "PUT" and "/contents/" in path:
+            self.content_puts.append(body)
+            if self.blob_shas and body.get("sha") != self.blob_shas[-1]:
+                return _refusal(request, 422, {"message": "sha wasn't supplied"})
+            number = len(self.heads) + 1
+            self.blob_shas.append(f"{number:x}" * 40)
+            commit = f"{number + 1:x}" * 40
+            self.heads.append(commit)
+            status = 201 if number == 1 else 200
+            return httpx.Response(
+                status,
+                request=request,
+                json={"content": {"sha": self.blob_shas[-1]}, "commit": {"sha": commit}},
+            )
+        if request.method == "POST" and path.endswith("/pulls"):
+            return httpx.Response(
+                201, request=request, json={"number": 7, "head": {"sha": self.heads[-1]}}
+            )
+        if path.endswith("/reviews"):
+            if body.get("commit_id") != self.heads[-1]:
+                return _refusal(request, 422, {"message": "Unprocessable Entity"})
+            return httpx.Response(201, request=request, json={"id": 1, "state": "COMMENTED"})
+        if request.method == "DELETE":
+            return httpx.Response(204, request=request)
+        return httpx.Response(200, request=request, json={"default_branch": "main"})
+
+
+def _run_against(
+    fake: _FakeGitHub,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scenario: str,
+) -> tuple[int, Path]:
+    module = _script()
+    monkeypatch.setattr(
+        module,
+        "_make_client",
+        lambda token: httpx.Client(
+            base_url="https://api.github.com", transport=httpx.MockTransport(fake.handler)
+        ),
+    )
+    monkeypatch.setenv("GH_TOKEN", "public-parser-fixture")
+    _env(tmp_path / "bin", monkeypatch, tmp_path)
+    out = tmp_path / "recorded"
+    code = module.main(
+        ["--github-repo", "octo-scratch/sandbox-repo", "--scenarios", scenario, "--out", str(out)]
+    )
+    return code, out
+
+
+def test_a_refused_ref_creation_aborts_without_deleting_any_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A branch this run did not create is never deleted by its cleanup."""
+    fake = _FakeGitHub()
+
+    def _refuse_every_ref(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path.endswith("/git/refs"):
+            fake.seen.append((request.method, request.url.path))
+            return _refusal(request, 422, {"message": "Reference already exists"})
+        return _FakeGitHub.handler(fake, request)
+
+    monkeypatch.setattr(fake, "handler", _refuse_every_ref)
+
+    code, out = _run_against(fake, tmp_path, monkeypatch, "review_created_201")
+
+    assert code != 0
+    assert not any(method == "DELETE" for method, _ in fake.seen), fake.seen
+    assert not any("/contents/" in path or path.endswith("/pulls") for _, path in fake.seen)
+    assert not _capture(out, "github-rest", "review_created_201").exists()
+
+
+def test_each_run_creates_and_deletes_only_its_own_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A branch left by an earlier run does not collide with, or get deleted by, this run."""
+    fake = _FakeGitHub(existing_refs={"refs/heads/mergecraft-capture"})
+
+    code, _ = _run_against(fake, tmp_path, monkeypatch, "review_created_201")
+
+    assert code == 0
+    assert len(fake.created_refs) == 1
+    created = fake.created_refs[0]
+    assert created != "refs/heads/mergecraft-capture"
+    deleted = [path for method, path in fake.seen if method == "DELETE"]
+    assert deleted == [f"/repos/octo-scratch/sandbox-repo/git/{created}"]
+
+
+def test_the_stale_commit_scenario_advances_the_head_and_records_the_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second write is an update, so it carries the blob sha and moves the head."""
+    fake = _FakeGitHub()
+
+    code, out = _run_against(fake, tmp_path, monkeypatch, "review_stale_commit")
+
+    assert code == 0
+    assert len(fake.content_puts) == 2
+    assert "sha" not in fake.content_puts[0]
+    assert fake.content_puts[1]["sha"] == fake.blob_shas[0]
+    assert len(fake.heads) == 2
+    manifest = json.loads(
+        (_capture(out, "github-rest", "review_stale_commit") / "manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert manifest["http_status"] == 422
