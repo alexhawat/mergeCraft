@@ -80,7 +80,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `MERGECRAFT_NO_UV_INSTALL=1` is set.
 - Pull requests into `test` run lint, the type check and the unit suite once, in the new
   `CI (test tier)` workflow. The full matrix still runs on the promotion into `main`. The
-  check is advisory until the `protect-test` ruleset requires it.
+  `protect-test` ruleset requires the check, next to `mergecraft review`, and has no bypass
+  actor.
 - The review-quality release gate (`mergecraft eval gate --require-published-detection`)
   recomputes every number it compares from the per-case records with the campaign's own line
   slack (the default, or a declared value of at most 5), and refuses a campaign whose
