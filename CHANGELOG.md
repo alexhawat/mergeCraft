@@ -148,6 +148,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A pull request that `review.fastPath` skips or sends to the `lite` tier is still judged by the
   repository's policy: a blocking rule fails the `mergecraft-approval` check. When the policy
   cannot be evaluated on the pull request's complete file list, the full review runs instead.
+- A re-approval and a draft `lite` run evaluate the repository's policy on the complete list
+  of changed paths before they finish without a full review. A re-approval is used only when
+  the policy was evaluated and matched nothing; otherwise the pull request gets the normal
+  review. A draft with a blocking rule fails both checks, also when the capped review is
+  switched off or unavailable. A draft whose policy cannot be evaluated ends inconclusive; on
+  a `pull_request` event this includes the default shallow checkout, which `fetch-depth: 0`
+  or `pull_request_target` avoids.
 
 ## 0.1.0a8
 ### Security
