@@ -75,7 +75,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (cached input tokens are counted once), and a `result` with `status: "error"`, which is how an
   invalid key arrives, fails the run with the provider's message. Before, tool calls and usage were
   missed and such a result at exit 0 counted as a success. A failed tool call inside a run that
-  succeeds is not a provider error.
+  succeeds is not a provider error; its tool span is marked failed. Tokens the model spent
+  thinking are charged as output (`total_tokens` minus `input_tokens`, when that exceeds
+  `output_tokens`), so a Gemini run's cost no longer leaves them out, and assistant text sent in
+  several chunks is joined instead of keeping only the last chunk.
 
 ### Internal
 
@@ -127,9 +130,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (Claude Code, Gemini CLI, six GitHub review answers), and the parser tests that waited for them
   replay the recordings instead of hand-written shapes. `scripts/capture_external_shapes.py`
   prepares each CLI as the product does, runs `ok` first and skips a provider's other scenarios
-  when its setup does not work, accepts the statuses GitHub sends for a created review, quotes
-  why an `ok` run failed, and gives run identifiers and numeric ids stable placeholders of the
-  same type. The `review_created_201` scenario is now `review_created`.
+  when its setup does not work, accepts the statuses GitHub sends for a created review, shows
+  why an `ok` run failed on stderr without recording the provider's words, and gives run
+  identifiers, numeric ids and commit ids stable placeholders of the same type. A run of some
+  sources keeps the `index.json` rows of the others (`--providers none` records the GitHub
+  scenarios alone). The `review_created_201` scenario is now `review_created`.
 
 ### Security
 
