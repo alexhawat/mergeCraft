@@ -581,9 +581,10 @@ def _gemini_stream_event_handler(
             return
 
         if event_type == "result":
-            usage = (
-                event.get("usage")
-                if isinstance(event.get("usage"), dict)
+            reported_usage = event.get("usage")
+            result_usage = (
+                reported_usage
+                if isinstance(reported_usage, dict)
                 else _usage_from_result_stats(event.get("stats"))
             )
             # A failed turn ends with ``status: "error"`` and an ``error``
@@ -592,13 +593,13 @@ def _gemini_stream_event_handler(
             result_error = _result_error_message(event)
             if result_error is not None:
                 accumulator.set_stream_error(result_error)
-            if usage is not None:
-                accumulator.replace_usage(usage)
+            if result_usage is not None:
+                accumulator.replace_usage(result_usage)
                 from mergecraft.agents.stream_bookkeeping import sync_open_pair_bookkeeping
 
                 sync_open_pair_bookkeeping(
                     open_pair_bookkeeping,
-                    usage,
+                    result_usage,
                     active_key="default",
                 )
             response = event.get("response")

@@ -374,7 +374,6 @@ def test_clean_result_still_succeeds(harness: str, tmp_path: Path) -> None:
     """Characterisation: a stream with no error event is still a success at exit 0."""
     if harness == "claude":
         result = _run_recorded_claude(tmp_path, "ok")
-        assert result.output == _recorded_result("claude-code", "ok")["result"]
     elif harness == "gemini":
         result = _run_recorded_gemini(tmp_path, "ok")
     else:
@@ -387,8 +386,18 @@ def test_clean_result_still_succeeds(harness: str, tmp_path: Path) -> None:
             0,
         )
 
+    expected_output = {
+        "claude": _recorded_result("claude-code", "ok")["result"],
+        "gemini": next(
+            event["content"]
+            for event in map(json.loads, load_capture("gemini-cli", "ok").stdout_lines)
+            if event.get("type") == "message" and event.get("role") == "assistant"
+        ),
+        "opencode": "All good.",
+    }
     assert result.success is True
     assert result.error is None
+    assert result.output == expected_output[harness]
 
 
 def test_gemini_warning_severity_is_not_a_failure(tmp_path: Path) -> None:
