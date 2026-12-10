@@ -6,6 +6,7 @@ Depends: pydantic
 Exports:
     Constants:
         MAX_LINE_SLACK — Widest line slack a manifest may declare.
+        MAX_ATTEMPTS_PER_CASE — Most attempts per case and run a manifest may allow.
         MIN_SAMPLE_POPULATION — Fewest candidates a sample may be drawn from.
         MAX_SAMPLE_FRACTION — Largest share of its population a sample may draw.
         EXCLUSION_REASONS — The words an exclusion reason may start with.
@@ -24,6 +25,7 @@ Exports:
         append_attempt_event — Append one event to the attempt log, durably.
         read_attempt_log — Parse the attempt log.
         attempt_history — Group the log into attempts per run and case.
+        discarded_attempts — Attempts per model that were not kept.
 """
 
 from __future__ import annotations
@@ -134,6 +136,12 @@ class CampaignCaseProvenance(BaseModel):
             raise ValueError(f"provenance language {self.language!r} is not a known language")
         return self
 
+
+#: Most review attempts of one case in one run a manifest may allow. One attempt,
+#: one re-run after an outage and one more cover an operator's real failures; a
+#: higher ceiling lets a case be re-rolled until its review suits, and every
+#: discarded attempt is still reported per provider.
+MAX_ATTEMPTS_PER_CASE = 3
 
 #: Fewest candidates a recorded sample may be drawn from. The release bar needs
 #: 30 cases of each class, so a draw of at most half its population needs 60.
@@ -284,6 +292,14 @@ class BenchmarkCampaignManifest(BaseModel):
 
     @model_validator(mode="after")
     def _validate_campaign(self) -> Self:
+        if (
+            self.max_attempts_per_case is not None
+            and self.max_attempts_per_case > MAX_ATTEMPTS_PER_CASE
+        ):
+            raise ValueError(
+                f"max_attempts_per_case {self.max_attempts_per_case} exceeds the maximum of "
+                f"{MAX_ATTEMPTS_PER_CASE}"
+            )
         if self.line_slack is not None and self.line_slack > MAX_LINE_SLACK:
             raise ValueError(
                 f"line_slack {self.line_slack} exceeds the maximum of {MAX_LINE_SLACK} lines"
@@ -516,3 +532,13 @@ def attempt_history(events: list[CampaignAttemptEvent]) -> dict[AttemptKey, list
             raise ValueError(f"attempts of {key[2]} are not numbered from 1 without gaps")
         ordered[key] = [attempts[number] for number in numbers]
     return ordered
+
+
+def discarded_attempts(
+    history: dict[AttemptKey, list[AttemptRecord]], models: list[str]
+) -> dict[str, int]:
+    """Count, per model, the logged attempts that are not a case's last (kept) attempt."""
+    counts = dict.fromkeys(models, 0)
+    for (model, _, _), attempts in history.items():
+        counts[model] = counts.get(model, 0) + len(attempts) - 1
+    return counts

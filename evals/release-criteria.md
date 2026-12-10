@@ -94,9 +94,13 @@ pinned execution identity, three complete runs per provider and the 30 clean and
 4. **Every attempt.** The campaign appends a line to `attempts.jsonl` before
    each case's review starts and another when it ends (`completed`, `failed`,
    or `discarded` with a reason when the operator re-runs). The manifest
-   declares `max_attempts_per_case`. The gate refuses a missing log, a case
-   whose kept run is not its last logged attempt, an earlier attempt dropped
-   without a reason, and a case attempted more often than the maximum.
+   declares `max_attempts_per_case`, which may not exceed 3 (the runner refuses
+   a larger value too). The gate refuses a missing log, a case whose kept run is
+   not its last logged attempt, an earlier attempt dropped without a reason, and
+   a case attempted more often than the maximum. The summary states each
+   provider's `discarded_attempts` (every logged attempt that was not kept) and
+   the published report shows it; the gate recounts it from the log and refuses
+   a different number.
 
 The operator runbook for the campaign is
 [`docs/dev/live-captures-and-campaign.md`](../docs/dev/live-captures-and-campaign.md).

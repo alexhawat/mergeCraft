@@ -653,6 +653,57 @@ def test_a_discarded_attempt_without_a_reason_is_refused(tmp_path: Path) -> None
     _refused(campaign, "without a reason")
 
 
+def test_an_attempt_ceiling_above_the_cap_is_refused(tmp_path: Path) -> None:
+    from mergecraft.evals.campaign import MAX_ATTEMPTS_PER_CASE
+
+    campaign = _campaign(tmp_path)
+    manifest = _read(campaign.manifest_path)
+    manifest["max_attempts_per_case"] = 10**9
+    _rewrite_manifest(campaign, manifest)
+
+    _refused(campaign, f"exceeds the maximum of {MAX_ATTEMPTS_PER_CASE}")
+
+
+def test_the_runner_refuses_an_attempt_ceiling_above_the_cap(tmp_path: Path) -> None:
+    from evals.repeated_detection import run_campaign
+
+    campaign = build(tmp_path / "campaign", synthetic=False)
+    manifest = _read(campaign.manifest_path)
+    manifest["max_attempts_per_case"] = 4
+    _write(campaign.manifest_path, manifest)
+    protocol = _read(campaign.protocol_path)
+    protocol["campaign_sha256"] = _sha(campaign.manifest_path)
+    _write(campaign.protocol_path, protocol)
+
+    with pytest.raises(ValueError, match="exceeds the maximum"):
+        run_campaign(campaign.protocol_path, campaign.results_dir)
+
+
+def test_the_summary_states_the_discarded_attempts_per_provider(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    summary = _read(campaign.summary_path)
+    assert [row.get("discarded_attempts") for row in summary["providers"]] == [0, 0]
+
+    _with_earlier_attempts(campaign, 1, reason="provider outage")
+
+    _refused(campaign, "discarded_attempts does not match the recomputed")
+
+
+def test_discarded_attempts_stated_in_the_summary_pass(tmp_path: Path) -> None:
+    from mergecraft.evals.release import check_published_detection
+
+    campaign = _campaign(tmp_path, synthetic=False, size=30)
+    key = _with_earlier_attempts(campaign, 1, reason="provider outage")
+    summary = _read(campaign.summary_path)
+    for row in summary["providers"]:
+        row["discarded_attempts"] = 1 if row["model"] == key[0] else 0
+    _write(campaign.summary_path, summary)
+
+    check = check_published_detection(campaign.root)
+
+    assert check.passed, check.reason
+
+
 # --- the whole rule set -------------------------------------------------------------
 
 

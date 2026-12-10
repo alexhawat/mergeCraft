@@ -170,6 +170,8 @@ def test_a_discarded_run_is_logged_and_the_rerun_passes_the_gate(
     assert check.passed, check.reason
     history = attempt_history(read_attempt_log(campaign.root / "attempts.jsonl"))
     assert {len(attempts) for attempts in history.values()} == {2}
+    summary = json.loads(campaign.summary_path.read_text(encoding="utf-8"))
+    assert [row["discarded_attempts"] for row in summary["providers"]] == [3 * 8, 3 * 8]
     first = [attempts[0] for attempts in history.values()]
     assert {attempt.outcome for attempt in first} == {"failed", "discarded"}
     assert all((attempt.reason or "").strip() for attempt in first)

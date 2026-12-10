@@ -51,6 +51,7 @@ from mergecraft.evals.campaign import (
     append_attempt_event,
     attempt_history,
     case_draw_error,
+    discarded_attempts,
     read_attempt_log,
     sample_seed,
 )
@@ -757,8 +758,18 @@ def summarize_campaign(protocol_path: Path, results_dir: Path) -> dict[str, obje
         first_run_at=min(result.pins.recorded_at for result in loaded_runs),
         seals=seals,
     )
+    log_path = results_dir.resolve().parent / ATTEMPT_LOG_FILENAME
+    if not log_path.is_file():
+        raise ValueError("the campaign attempt log is missing")
+    discarded = discarded_attempts(
+        attempt_history(read_attempt_log(log_path)), campaign.manifest.models
+    )
     providers = [
-        _summarize_provider(campaign, model, results) for model, results in all_results.items()
+        {
+            **_summarize_provider(campaign, model, results),
+            "discarded_attempts": discarded[model],
+        }
+        for model, results in all_results.items()
     ]
     spend = math.fsum(
         float(value) for row in providers if isinstance(value := row["known_spend_usd"], float)

@@ -47,6 +47,7 @@ from mergecraft.evals.campaign import (
     BenchmarkCampaignManifest,
     attempt_history,
     case_draw_error,
+    discarded_attempts,
     read_attempt_log,
 )
 from mergecraft.evals.campaign_metrics import (
@@ -106,6 +107,7 @@ class CampaignProviderSummary(BaseModel):
     known_spend_usd: float | None = None
     total_cost_usd: float | None = None
     median_cost_usd: float | None = None
+    discarded_attempts: int | None = None
 
 
 class CampaignSummary(BaseModel):
@@ -320,6 +322,7 @@ def _recomputed_error(
 def _attempt_log_error(
     directory: Path,
     manifest: BenchmarkCampaignManifest,
+    summary: CampaignSummary,
     kept: dict[tuple[str, int], tuple[str, BenchmarkResultSet, PublishedRunReceipt]],
 ) -> tuple[str | None, datetime | None]:
     """Check the attempt log against the kept runs; return a refusal and the first start."""
@@ -375,6 +378,13 @@ def _attempt_log_error(
         (attempt.started_at for attempts in history.values() for attempt in attempts),
         default=None,
     )
+    stated = {provider.model: provider.discarded_attempts for provider in summary.providers}
+    for model, count in sorted(discarded_attempts(history, manifest.models).items()):
+        if stated.get(model) != count:
+            return (
+                f"published detection summary for {model}: discarded_attempts does not match "
+                f"the recomputed value ({count} in the attempt log)"
+            ), None
     return None, first
 
 
@@ -509,7 +519,7 @@ def check_published_detection(
             return _refused(f"published detection run receipt has no matching result set: {name}")
         kept[(run_receipt.model, run_receipt.repetition)] = (name, matched, run_receipt)
 
-    attempt_error, first_attempt_at = _attempt_log_error(directory, manifest, kept)
+    attempt_error, first_attempt_at = _attempt_log_error(directory, manifest, summary, kept)
     if attempt_error is not None:
         return _refused(attempt_error)
     seals = _load_seals(directory)

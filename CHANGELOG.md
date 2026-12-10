@@ -40,8 +40,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   random draw (one sample per case class, from at least 60 candidates, drawing at most half,
   excluding at most a tenth of the draw for a listed reason, with a seed derived from the
   population and the campaign id),
-  or whose attempt log is missing or shows more attempts than declared. The
-  campaign runner writes the seals and the attempt log and asks for a reason before a re-run.
+  or whose attempt log is missing or shows more attempts than declared (at most 3 per case
+  and run). The campaign runner writes the seals and the attempt log and asks for a reason
+  before a re-run; the summary and the published report state each provider's discarded
+  attempts.
 - The release workflow runs that gate. No published result exists yet, so a prerelease is
   published with a warning and any other release is refused until a campaign is published
   under `evals/results/campaigns/published`.
