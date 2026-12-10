@@ -33,7 +33,7 @@ _OK_STDOUT = (
 )
 
 _FAKE_CLI = r"""
-import json, os, sys, time
+import json, os, sys
 
 argv = sys.argv[1:]
 log = os.environ.get("CAPTURE_ARGV_LOG")
@@ -48,9 +48,6 @@ sys.stdout.write(STDOUT)
 sys.stdout.flush()
 sys.stderr.write(STDERR)
 sys.stderr.flush()
-if FOREVER:
-    while True:
-        time.sleep(0.02)
 raise SystemExit(EXIT_CODE)
 """
 
@@ -89,7 +86,6 @@ def _fake_cli(
     stdout: str = _OK_STDOUT,
     stderr: str = "",
     exit_code: int = 0,
-    forever: bool = False,
 ) -> Path:
     """Write an executable fake CLI that records its argv and prints ``stdout``."""
     bin_dir.mkdir(parents=True, exist_ok=True)
@@ -101,7 +97,6 @@ def _fake_cli(
         .replace("STDOUT", repr(stdout))
         .replace("STDERR", repr(stderr))
         .replace("EXIT_CODE", str(exit_code))
-        .replace("FOREVER", repr(forever))
     )
     path = bin_dir / name
     path.write_text(script, encoding="utf-8")
@@ -190,17 +185,18 @@ def test_an_exit_zero_error_event_is_also_filed_under_error_exit0(
 def test_a_truncated_capture_keeps_complete_lines(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """``truncated`` is cut from the ok stream, so it needs ``ok`` in the same run."""
     module = _script()
     bin_dir = tmp_path / "bin"
     endless = "".join(
         json.dumps({"type": "item.completed", "seq": number}) + "\n" for number in range(2000)
     )
-    _fake_cli(bin_dir, "claude", stdout=endless, forever=True)
+    _fake_cli(bin_dir, "claude", stdout=endless)
     _env(bin_dir, monkeypatch, tmp_path)
     out = tmp_path / "recorded"
 
     code = module.main(
-        ["--providers", "claude-code", "--scenarios", "truncated", "--out", str(out)]
+        ["--providers", "claude-code", "--scenarios", "ok,truncated", "--out", str(out)]
     )
 
     assert code == 0
@@ -209,6 +205,7 @@ def test_a_truncated_capture_keeps_complete_lines(
     lines = (directory / "stream.ndjson").read_text(encoding="utf-8").splitlines()
     assert manifest["truncated_by_capture"] is True
     assert manifest["kept_lines"] == len(lines)
+    assert manifest["exit_code"] is None
     assert 1 <= len(lines) < 2000
     for line in lines:
         json.loads(line)

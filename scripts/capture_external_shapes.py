@@ -19,10 +19,29 @@ Build or pull the Action image (it carries the pinned CLIs), then::
 Environment
 -----------
 ``ANTHROPIC_API_KEY``, ``OPENAI_API_KEY``, ``GEMINI_API_KEY`` and
-``OPENCODE_ZEN_API_KEY`` authenticate the provider CLIs (unchanged: the CLIs
-read them). ``CAPTURE_RATE_LIMITED_KEY_<PROVIDER>`` is optional and supplies a
-key that is already rate-limited. ``GH_TOKEN`` authenticates the GitHub calls
-against the operator's scratch repository.
+``OPENCODE_ZEN_API_KEY`` authenticate the provider CLIs.
+``CAPTURE_RATE_LIMITED_KEY_<PROVIDER>`` is optional and supplies a key that is
+already rate-limited. ``GH_TOKEN`` authenticates the GitHub calls against the
+operator's scratch repository.
+
+Each scenario hands its CLI one key: the valid key for ``ok`` and
+``error_exit0``, ``invalid-capture-key`` for ``auth_error``, the rate-limited
+key for ``rate_limit``. Claude Code, Gemini and OpenCode read it from their key
+variable. Codex does not read ``OPENAI_API_KEY`` from the environment, so it
+gets an isolated ``CODEX_HOME`` holding only an owner-only ``auth.json`` with
+the key; Gemini gets an isolated ``HOME`` and ``--skip-trust``
+(``CAPTURE_ONLY_FLAGS``), without which it refuses to run headless. Both homes
+are temporary directories removed when the scenario ends.
+
+Order and guards
+----------------
+``ok`` runs first. When it is selected and not captured, ``auth_error``,
+``rate_limit``, ``error_exit0`` and ``truncated`` are skipped for that source:
+a CLI that fails for a setup reason would otherwise be recorded as one of
+them. When ``ok`` is not selected the others still run, and each manifest's
+``notes`` says the setup was not verified in that run. ``truncated`` is cut
+from the captured ``ok`` stream (before its last line, at most
+``TRUNCATE_LINES`` lines), so it needs ``ok`` in the same run.
 
 What it writes
 --------------
@@ -52,17 +71,21 @@ vocabulary (``acme``, ``demo``, ``example``, ``invalid``, ``placeholder``).
 What it never does
 ------------------
 It never reads a credential from a file, never prints one, never targets
-``alexhawat/mergeCraft``, and never writes outside ``--out``. It is an
+``alexhawat/mergeCraft``, and never writes outside ``--out`` except the
+temporary CLI homes above, which it removes (the Codex ``auth.json`` is the
+only file a key is written to). It is an
 operator tool run by hand outside CI, so ``CAPTURE_INVOCATIONS`` carries the
 non-CI argv: the CI-only ``-y`` and ``--dangerously-skip-permissions`` flags are
 not part of a capture.
 
 Module: scripts.capture_external_shapes
-Depends: argparse, getpass, json, os, re, shutil, signal, socket, subprocess, urllib.parse,
-    httpx, mergecraft.agents
+Depends: argparse, getpass, json, os, re, shutil, socket, subprocess, urllib.parse,
+    httpx, mergecraft.agents, mergecraft.security.private_files
 
 Exports:
     CAPTURE_INVOCATIONS — the argv each CLI is captured with (D5).
+    CAPTURE_ONLY_FLAGS — flags the capture adds to the product's argv.
+    ISOLATED_HOME_ENV — the home variable the product isolates for each CLI.
     main — CLI entry; returns a process exit code.
 """
 
@@ -76,7 +99,6 @@ import os
 import re
 import secrets
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -85,12 +107,14 @@ import urllib.parse
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import httpx
 
-from mergecraft.agents import gemini
+from mergecraft.agents import codex, gemini
 from mergecraft.agents.claude import CLAUDE_DISALLOWED_TOOLS, build_agents_json
+from mergecraft.security.private_files import write_private_file
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
@@ -105,7 +129,9 @@ from capture_sanitiser import (  # noqa: E402
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
+
+    from mergecraft.agents.shared import AgentRunContext
 
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[1]
 PINS_FILE: Final[Path] = REPO_ROOT / "docker" / "agent-clis" / "package.json"
@@ -160,6 +186,20 @@ CAPTURE_INVOCATIONS: Final[dict[str, tuple[str, ...]]] = {
         PROMPT_PLACEHOLDER,
     ),
 }
+
+#: Flags a capture adds to the product's argv. The Gemini CLI refuses to run
+#: headless in a directory it does not trust and names ``--skip-trust`` as the
+#: way out (the first live run stopped there with exit 55). The product does not
+#: pass the flag; ``tests/scripts/test_capture_invocations.py`` fails once it
+#: does, and the flag then moves into ``CAPTURE_INVOCATIONS``.
+CAPTURE_ONLY_FLAGS: Final[dict[str, tuple[str, ...]]] = {"gemini-cli": ("--skip-trust",)}
+
+#: The variable the product points at an isolated per-run home for each CLI
+#: (``codex._build_env`` sets ``CODEX_HOME``, ``gemini._build_env`` sets
+#: ``HOME``). The capture isolates the same one in a temporary directory that is
+#: removed after the run, so the operator's own CLI state takes no part in it;
+#: ``tests/scripts/test_capture_invocations.py`` keeps the two in step.
+ISOLATED_HOME_ENV: Final[dict[str, str]] = {"codex": "CODEX_HOME", "gemini-cli": "HOME"}
 
 PROVIDER_SOURCES: Final[tuple[str, ...]] = tuple(CAPTURE_INVOCATIONS)
 
@@ -222,6 +262,7 @@ KEY_ENV_BY_SOURCE: Final[dict[str, str]] = {
     "opencode": "OPENCODE_ZEN_API_KEY",
 }
 
+#: Run in this order: ``ok`` first, because it shows the CLI's setup works.
 PROVIDER_SCENARIOS: Final[tuple[str, ...]] = (
     "ok",
     "auth_error",
@@ -229,6 +270,17 @@ PROVIDER_SCENARIOS: Final[tuple[str, ...]] = (
     "error_exit0",
     "truncated",
 )
+
+#: Scenarios whose capture only means what its name says when the setup works.
+#: When ``ok`` is selected and not captured they are skipped: a CLI that fails
+#: for a setup reason (no credential reaching it, an untrusted directory) would
+#: otherwise be recorded as an auth error or a truncated stream.
+SETUP_DEPENDENT_SCENARIOS: Final[frozenset[str]] = frozenset(
+    {"auth_error", "rate_limit", "error_exit0", "truncated"}
+)
+
+#: The key the ``auth_error`` scenario hands the CLI.
+INVALID_CAPTURE_KEY: Final[str] = "invalid-capture-key"
 
 GITHUB_SOURCE: Final[str] = "github-rest"
 GITHUB_SCENARIOS: Final[tuple[str, ...]] = (
@@ -279,13 +331,15 @@ class CaptureError(RuntimeError):
 
 @dataclass(slots=True)
 class _Index:
+    """One row per (source, scenario); a later outcome replaces an earlier one."""
+
     entries: list[dict[str, Any]] = field(default_factory=list)
 
     def captured(self, source: str, scenario: str) -> None:
-        self.entries.append({"source": source, "scenario": scenario, "status": "captured"})
+        self._put({"source": source, "scenario": scenario, "status": "captured"})
 
     def skipped(self, source: str, scenario: str, reason: str) -> None:
-        self.entries.append(
+        self._put(
             {
                 "source": source,
                 "scenario": scenario,
@@ -293,6 +347,19 @@ class _Index:
                 "reason": reason,
             }
         )
+
+    def row(self, source: str, scenario: str) -> dict[str, Any] | None:
+        for entry in self.entries:
+            if entry["source"] == source and entry["scenario"] == scenario:
+                return entry
+        return None
+
+    def _put(self, entry: dict[str, Any]) -> None:
+        for position, existing in enumerate(self.entries):
+            if (existing["source"], existing["scenario"]) == (entry["source"], entry["scenario"]):
+                self.entries[position] = entry
+                return
+        self.entries.append(entry)
 
 
 def _pins() -> dict[str, str]:
@@ -327,12 +394,12 @@ def _resolve_argv(source: str, *, mcp_config_path: Path) -> list[str]:
             argv.append(CAPTURE_PROMPT)
         else:
             argv.append(token)
-    return argv
+    return [*argv, *CAPTURE_ONLY_FLAGS.get(source, ())]
 
 
 def _capture_argv(source: str) -> list[str]:
     """Return the argv as it is recorded in a manifest (placeholders kept)."""
-    return list(CAPTURE_INVOCATIONS[source])
+    return [*CAPTURE_INVOCATIONS[source], *CAPTURE_ONLY_FLAGS.get(source, ())]
 
 
 def _size_capped(lines: Sequence[str]) -> tuple[list[str], bool]:
@@ -454,50 +521,95 @@ def _run_cli(
     return completed.returncode, completed.stdout, completed.stderr
 
 
-def _run_truncated(
-    argv: Sequence[str],
-    *,
-    env: dict[str, str],
-    stdin_text: str | None,
-) -> tuple[list[str], str, int]:
-    process = subprocess.Popen(
-        list(argv),
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=env,
-        start_new_session=True,
-    )
-    lines: list[str] = []
-    try:
-        if stdin_text is not None and process.stdin is not None:
-            process.stdin.write(stdin_text)
-            process.stdin.close()
-        stdout = process.stdout
-        if stdout is None:
-            return [], "", -1
-        for _ in range(TRUNCATE_LINES):
-            line = stdout.readline()
-            if not line:
-                break
-            lines.append(line.rstrip("\n"))
-    finally:
-        try:
-            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            process.kill()
-        try:
-            process.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=30)
-    stderr = process.stderr.read() if process.stderr is not None else ""
-    return lines, stderr, int(process.returncode or 0)
-
-
 def _has_error_event(stdout: str) -> bool:
     return any(pattern.search(stdout) for pattern in _ERROR_MARKERS)
+
+
+def _rate_limited_key_env(source: str) -> str:
+    return f"CAPTURE_RATE_LIMITED_KEY_{source.upper().replace('-', '_')}"
+
+
+def _scenario_key(source: str, scenario: str) -> str:
+    """The key ``scenario`` hands the CLI: the valid key, the placeholder, or the limited key."""
+    if scenario == "auth_error":
+        return INVALID_CAPTURE_KEY
+    if scenario == "rate_limit":
+        return os.environ.get(_rate_limited_key_env(source), "")
+    return os.environ.get(KEY_ENV_BY_SOURCE[source], "")
+
+
+def _codex_auth_json(api_key: str) -> str:
+    """The ``auth.json`` ``codex login --with-api-key`` writes for an API key."""
+    return json.dumps(
+        {"auth_mode": "apikey", "OPENAI_API_KEY": api_key, "tokens": None, "last_refresh": None}
+    )
+
+
+@contextlib.contextmanager
+def _isolated_codex_home(scratch: Path, api_key: str) -> Iterator[Path]:
+    """Yield a ``CODEX_HOME`` holding only ``auth.json``; remove it on exit.
+
+    Codex does not read ``OPENAI_API_KEY`` from the environment (the first live
+    run got 401 "Missing bearer" on every scenario), so the key goes into an
+    owner-only ``auth.json``. Its parent is chosen by the product's own
+    ``codex._safe_codex_home_parent``: Codex refuses a home under ``/tmp``.
+    """
+    context = cast("AgentRunContext", SimpleNamespace(tmpdir=str(scratch)))
+    parent = codex._safe_codex_home_parent(context)
+    # Outside ``scratch`` the parent is ``<runner temp or cache>/<scratch name>``,
+    # unique to this run and removed with everything under it.
+    root = parent if not parent.is_relative_to(scratch) else parent / ".codex"
+    home = parent / ".codex" / "capture"
+    if root.exists():
+        raise CaptureError("the isolated Codex home already exists; refusing to reuse it")
+    try:
+        home.mkdir(mode=0o700, parents=True)
+        write_private_file(home / "auth.json", _codex_auth_json(api_key))
+        yield home
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+@contextlib.contextmanager
+def _prepared_environment(source: str, scenario: str, scratch: Path) -> Iterator[dict[str, str]]:
+    """Yield the CLI's environment for ``scenario``, set up as the product sets it up.
+
+    Each scenario gets its own key (``_scenario_key``). Codex reads it from an
+    isolated ``CODEX_HOME``; the other CLIs read it from their key variable.
+    Gemini gets an isolated ``HOME``, as the product gives it. Every directory
+    is removed when the block exits, so no key outlives the run.
+    """
+    env = dict(os.environ)
+    key_env = KEY_ENV_BY_SOURCE[source]
+    key = _scenario_key(source, scenario)
+    if source == "codex":
+        env.pop(key_env, None)
+        env.pop(codex.CODEX_AUTH_ENV, None)
+        with _isolated_codex_home(scratch, key) as home:
+            env[ISOLATED_HOME_ENV[source]] = str(home)
+            yield env
+        return
+    if scenario in {"auth_error", "rate_limit"}:
+        env[key_env] = key
+    if source in ISOLATED_HOME_ENV:
+        home = scratch / "home"
+        home.mkdir(mode=0o700)
+        env[ISOLATED_HOME_ENV[source]] = str(home)
+    yield env
+
+
+@dataclass(frozen=True, slots=True)
+class _OkRun:
+    """What a captured ``ok`` run leaves for ``truncated`` to be cut from."""
+
+    stdout: str
+    version: str
+    argv: tuple[str, ...]
+    notes: str
+
+
+def _join_notes(*parts: str) -> str:
+    return "; ".join(part for part in parts if part)
 
 
 def _capture_provider(
@@ -510,32 +622,28 @@ def _capture_provider(
     allow_version_drift: bool,
     forbid_literals: Mapping[str, str],
     index: _Index,
-) -> None:
+) -> _OkRun | None:
+    """Run one scenario; return the ``ok`` run when it was captured."""
     binary = CAPTURE_INVOCATIONS[source][0]
     try:
         version = _binary_version(binary)
     except CaptureError as exc:
         index.skipped(source, scenario, str(exc))
-        return
+        return None
     if version != pin:
         message = f"{binary} {version} differs from the pin {pin}"
         if not allow_version_drift:
             index.skipped(source, scenario, message + "; re-run with --allow-version-drift")
             raise CaptureError(message)
-        notes = (notes + "; " if notes else "") + f"version drift: {message}"
+        notes = _join_notes(notes, f"version drift: {message}")
 
-    if scenario == "rate_limit":
-        rate_key = f"CAPTURE_RATE_LIMITED_KEY_{source.upper().replace('-', '_')}"
-        if not os.environ.get(rate_key):
-            index.skipped(source, scenario, f"no {rate_key}; never burst requests to provoke it")
-            return
-
-    env = dict(os.environ)
-    if scenario == "auth_error":
-        env[KEY_ENV_BY_SOURCE[source]] = "invalid-capture-key"
-    elif scenario == "rate_limit":
-        rate_key = f"CAPTURE_RATE_LIMITED_KEY_{source.upper().replace('-', '_')}"
-        env[KEY_ENV_BY_SOURCE[source]] = os.environ[rate_key]
+    if scenario == "rate_limit" and not os.environ.get(_rate_limited_key_env(source)):
+        index.skipped(
+            source,
+            scenario,
+            f"no {_rate_limited_key_env(source)}; never burst requests to provoke it",
+        )
+        return None
 
     recorded_argv = _capture_argv(source)
     stdin_text: str | None = None
@@ -545,19 +653,20 @@ def _capture_provider(
         mcp_config = Path(scratch) / "mcp.json"
         mcp_config.write_text('{"mcpServers": {}}', encoding="utf-8")
         argv = _resolve_argv(source, mcp_config_path=mcp_config)
-        _capture_provider_with_argv(
-            source,
-            scenario,
-            argv=argv,
-            env=env,
-            recorded_argv=recorded_argv,
-            stdin_text=stdin_text,
-            version=version,
-            out=out,
-            notes=notes,
-            forbid_literals=forbid_literals,
-            index=index,
-        )
+        with _prepared_environment(source, scenario, Path(scratch)) as env:
+            return _capture_provider_with_argv(
+                source,
+                scenario,
+                argv=argv,
+                env=env,
+                recorded_argv=recorded_argv,
+                stdin_text=stdin_text,
+                version=version,
+                out=out,
+                notes=notes,
+                forbid_literals=forbid_literals,
+                index=index,
+            )
 
 
 def _capture_provider_with_argv(
@@ -573,35 +682,17 @@ def _capture_provider_with_argv(
     notes: str,
     forbid_literals: Mapping[str, str],
     index: _Index,
-) -> None:
+) -> _OkRun | None:
     try:
-        if scenario == "truncated":
-            lines, stderr, exit_code = _run_truncated(argv, env=env, stdin_text=stdin_text)
-            _write_provider_capture(
-                out,
-                source,
-                scenario,
-                tool_version=version,
-                argv=recorded_argv,
-                exit_code=exit_code,
-                stdout="\n".join(lines) + ("\n" if lines else ""),
-                stderr=stderr,
-                truncated=True,
-                kept_lines=len(lines),
-                notes=notes,
-                forbid_literals=forbid_literals,
-            )
-            index.captured(source, scenario)
-            return
         exit_code, stdout, stderr = _run_cli(argv, env=env, stdin_text=stdin_text)
     except (OSError, subprocess.SubprocessError) as exc:
         index.skipped(source, scenario, f"the CLI could not run: {exc}")
-        return
+        return None
 
     if scenario == "ok":
         if exit_code != 0:
             index.skipped(source, "ok", f"the ok run exited {exit_code}")
-            return
+            return None
         lines = stdout.splitlines()
         kept, truncated = _size_capped(lines)
         _write_provider_capture(
@@ -619,7 +710,7 @@ def _capture_provider_with_argv(
             forbid_literals=forbid_literals,
         )
         index.captured(source, "ok")
-        if exit_code == 0 and _has_error_event(stdout):
+        if _has_error_event(stdout):
             _write_provider_capture(
                 out,
                 source,
@@ -631,20 +722,15 @@ def _capture_provider_with_argv(
                 stderr=stderr,
                 truncated=False,
                 kept_lines=None,
-                notes=(notes + "; " if notes else "") + "derived from the ok run",
+                notes=_join_notes(notes, "derived from the ok run"),
                 forbid_literals=forbid_literals,
             )
             index.captured(source, "error_exit0")
-        elif not any(
-            entry["source"] == source and entry["scenario"] == "error_exit0"
-            for entry in index.entries
-        ):
-            index.skipped(
-                source,
-                "error_exit0",
-                "the ok run carried no error event with exit 0",
-            )
-        return
+        else:
+            index.skipped(source, "error_exit0", "the ok run carried no error event with exit 0")
+        return _OkRun(
+            stdout="\n".join(kept), version=version, argv=tuple(recorded_argv), notes=notes
+        )
     if scenario == "error_exit0":
         if exit_code == 0 and _has_error_event(stdout):
             _write_provider_capture(
@@ -664,7 +750,7 @@ def _capture_provider_with_argv(
             index.captured(source, scenario)
         else:
             index.skipped(source, scenario, "no error event with exit 0 in this run")
-        return
+        return None
 
     lines = stdout.splitlines()
     kept, truncated = _size_capped(lines)
@@ -683,6 +769,110 @@ def _capture_provider_with_argv(
         forbid_literals=forbid_literals,
     )
     index.captured(source, scenario)
+    return None
+
+
+def _capture_truncated(
+    source: str,
+    ok_run: _OkRun,
+    *,
+    out: Path,
+    forbid_literals: Mapping[str, str],
+    index: _Index,
+) -> None:
+    """Write ``truncated``: the ok run's stream cut before its last line.
+
+    A stream cut from a run that was working is what a parser meets when a CLI
+    dies mid-run. Cutting the captured ok stream guarantees that, where a second
+    live run could fail for its own reasons or finish before the cut (the first
+    live run's Claude Code stream had three lines and ended on its own).
+    """
+    lines = [line for line in ok_run.stdout.splitlines() if line.strip()]
+    if len(lines) < 2:
+        index.skipped(source, "truncated", "the ok stream has fewer than two lines; nothing to cut")
+        return
+    kept = lines[: min(TRUNCATE_LINES, len(lines) - 1)]
+    _write_provider_capture(
+        out,
+        source,
+        "truncated",
+        tool_version=ok_run.version,
+        argv=ok_run.argv,
+        exit_code=None,
+        stdout="\n".join(kept) + "\n",
+        stderr="",
+        truncated=True,
+        kept_lines=len(kept),
+        notes=_join_notes(
+            ok_run.notes,
+            f"cut by the capture from the ok run's stream: the first {len(kept)} "
+            f"of {len(lines)} lines",
+        ),
+        forbid_literals=forbid_literals,
+    )
+    index.captured(source, "truncated")
+
+
+def _capture_source(
+    source: str,
+    selected: Sequence[str],
+    *,
+    out: Path,
+    pin: str,
+    allow_version_drift: bool,
+    forbid_literals: Mapping[str, str],
+    index: _Index,
+) -> None:
+    """Run the selected scenarios of one provider, ``ok`` first.
+
+    When ``ok`` is selected and not captured, every setup-dependent scenario is
+    skipped without starting the CLI. When ``ok`` is not selected, the other
+    scenarios still run (an operator may re-run one), and each capture's
+    ``notes`` says its setup was not verified in this run; ``truncated`` is
+    skipped, because it is cut from the ok stream.
+    """
+    scenarios = [scenario for scenario in PROVIDER_SCENARIOS if scenario in selected]
+    ok_selected = "ok" in scenarios
+    notes = "" if ok_selected else "setup unverified: the ok scenario was not part of this run"
+    ok_run: _OkRun | None = None
+    for scenario in scenarios:
+        if scenario in SETUP_DEPENDENT_SCENARIOS and ok_selected and ok_run is None:
+            ok_row = index.row(source, "ok") or {}
+            index.skipped(
+                source,
+                scenario,
+                f"skipped: the ok run was not captured ({ok_row.get('reason', 'no reason')}), "
+                f"so the CLI's setup is not shown to work and a {scenario} capture would "
+                "record the setup failure; fix the setup and re-run with ok",
+            )
+            continue
+        if scenario == "truncated":
+            if ok_run is None:
+                index.skipped(
+                    source,
+                    scenario,
+                    "truncated is cut from the ok run's stream; select ok as well",
+                )
+            else:
+                _capture_truncated(
+                    source, ok_run, out=out, forbid_literals=forbid_literals, index=index
+                )
+            continue
+        row = index.row(source, scenario)
+        if scenario == "error_exit0" and row is not None and row["status"] == "captured":
+            continue  # derived from this run's ok stream
+        result = _capture_provider(
+            source,
+            scenario,
+            out=out,
+            pin=pin,
+            notes=notes,
+            allow_version_drift=allow_version_drift,
+            forbid_literals=forbid_literals,
+            index=index,
+        )
+        if scenario == "ok":
+            ok_run = result
 
 
 def _make_client(token: str) -> httpx.Client:
@@ -870,8 +1060,7 @@ def _capture_github(
                     index.skipped(
                         GITHUB_SOURCE,
                         scenario,
-                        f"expected {_expected_status_text(scenario)}, "
-                        f"got {response.status_code}",
+                        f"expected {_expected_status_text(scenario)}, got {response.status_code}",
                     )
                     continue
                 _write_github_capture(
@@ -1025,9 +1214,14 @@ def _private_literals(github_repo: str | None, extra: Sequence[str]) -> dict[str
 def _print_dry_run(providers: Sequence[str], github_repo: str | None) -> None:
     for source in providers:
         stdin_note = f" stdin={PROMPT_PLACEHOLDER}" if source in STDIN_SOURCES else ""
-        command = " ".join(CAPTURE_INVOCATIONS[source])
+        home = ISOLATED_HOME_ENV.get(source)
+        home_note = f"{home}=<temporary> " if home else ""
+        command = " ".join(_capture_argv(source))
         for scenario in PROVIDER_SCENARIOS:
-            print(f"{source}/{scenario}: {command}{stdin_note}")
+            if scenario == "truncated":
+                print(f"{source}/{scenario}: cut from the {source}/ok stream")
+                continue
+            print(f"{source}/{scenario}: {home_note}{command}{stdin_note}")
     if github_repo:
         for scenario in GITHUB_SCENARIOS:
             print(f"{GITHUB_SOURCE}/{scenario}: POST /repos/{github_repo}/pulls/<n>/reviews")
@@ -1094,21 +1288,17 @@ def _run_captures(
                         source, scenario, "no version pin in docker/agent-clis/package.json"
                     )
                 continue
-            notes = ""
-            for scenario in scenarios:
-                _capture_provider(
-                    source,
-                    scenario,
-                    out=out,
-                    pin=pin,
-                    notes=notes,
-                    allow_version_drift=args.allow_version_drift,
-                    forbid_literals=forbid_literals,
-                    index=index,
-                )
-            captured = {entry["scenario"] for entry in index.entries if entry["source"] == source}
+            _capture_source(
+                source,
+                scenarios,
+                out=out,
+                pin=pin,
+                allow_version_drift=args.allow_version_drift,
+                forbid_literals=forbid_literals,
+                index=index,
+            )
             for scenario in PROVIDER_SCENARIOS:
-                if scenario not in scenarios and scenario not in captured:
+                if index.row(source, scenario) is None:
                     index.skipped(source, scenario, "not selected for this run")
         if args.github_repo:
             selected = _parse_list(args.scenarios, everything=GITHUB_SCENARIOS)
