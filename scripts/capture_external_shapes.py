@@ -98,6 +98,7 @@ if str(_SCRIPTS_DIR) not in sys.path:
 # E402: ``capture_sanitiser`` is a sibling script, not an installed module, so it
 # is importable only after the ``sys.path`` insert above.
 from capture_sanitiser import (  # noqa: E402
+    CaptureState,
     SanitisationError,
     check_literals,
     sanitise_capture,
@@ -400,11 +401,12 @@ def _write_provider_capture(
     notes: str,
     forbid_literals: Mapping[str, str],
 ) -> None:
-    stream = sanitise_capture(stdout, forbid_literals=forbid_literals)
-    errors = sanitise_capture(stderr, forbid_literals=forbid_literals)
-    rules: dict[str, int] = {}
-    for entry in (*stream.rules, *errors.rules):
-        rules[entry["rule"]] = rules.get(entry["rule"], 0) + int(entry["count"])
+    # One state for both files: a run identifier in the stream and in stderr
+    # gets the same placeholder, and the counts cover the whole capture.
+    state = CaptureState()
+    stream = sanitise_capture(stdout, forbid_literals=forbid_literals, state=state)
+    errors = sanitise_capture(stderr, forbid_literals=forbid_literals, state=state)
+    rules = {entry["rule"]: int(entry["count"]) for entry in errors.rules}
     manifest = {
         "schema": 1,
         "source": source,
