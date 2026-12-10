@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from tests.agents.conftest import make_agent_run_context
+from tests.support.recorded import recorded_stream
 
 from mergecraft.agents import cli_runner
 from mergecraft.agents._stream_consumer import StreamSpanAccumulator
@@ -176,21 +177,31 @@ def test_codex_recording_failure_never_changes_the_review_result(
 # ── Claude ───────────────────────────────────────────────────────────────────
 
 
+# ``claude --output-format stream-json`` carries a tool call as a ``tool_use``
+# block in an ``assistant`` message and its answer as a ``tool_result`` block
+# in a ``user`` message: the recorded ``claude-code`` runs have only
+# ``system`` / ``assistant`` / ``result`` events at the top level, never the
+# streaming-API ``content_block_start`` or a top-level ``tool_result``. No
+# recorded run calls a tool yet, so the blocks below are written here.
+
+
+def _claude_tool_use(tool_id: str, name: str, tool_input: dict[str, Any]) -> dict[str, Any]:
+    block = {"type": "tool_use", "id": tool_id, "name": name, "input": tool_input}
+    return {"type": "assistant", "message": {"role": "assistant", "content": [block]}}
+
+
 def _claude_bash_use(tool_id: str, command: str) -> dict[str, Any]:
-    return {
-        "type": "content_block_start",
-        "index": 0,
-        "content_block": {
-            "type": "tool_use",
-            "id": tool_id,
-            "name": "Bash",
-            "input": {"command": command},
-        },
-    }
+    return _claude_tool_use(tool_id, "Bash", {"command": command})
 
 
 def _claude_tool_result(tool_id: str, content: str, *, is_error: bool) -> dict[str, Any]:
-    return {"type": "tool_result", "tool_use_id": tool_id, "content": content, "is_error": is_error}
+    block = {
+        "type": "tool_result",
+        "tool_use_id": tool_id,
+        "content": content,
+        "is_error": is_error,
+    }
+    return {"type": "user", "message": {"role": "user", "content": [block]}}
 
 
 def _drive_claude(events: list[dict[str, Any]], ctx: AgentRunContext) -> None:
@@ -223,49 +234,34 @@ def test_claude_records_a_failing_then_passing_bash_command(tmp_path: Path) -> N
 
     rows = _shell_rows(ctx)
     assert [row.outcome_ok for row in rows] == [False, True]
+    assert rows[0].command == "pytest -q"
     assert rows[0].signature == rows[1].signature
     assert build_trajectory_record(ctx.tool_state).unresolved_errors == []
 
 
-def test_claude_records_the_stream_json_user_message_shape(tmp_path: Path) -> None:
-    """Real ``--output-format stream-json`` carries tool_use / tool_result in messages."""
-    ctx = make_agent_run_context(tmp_path, resolved_model=None)
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "defect: _claude_stream_event_handler records Read/Glob/Grep paths for the read "
+        "boundary audit only on content_block_start, which stream-json never sends; a Read "
+        "in an assistant message is never audited"
+    ),
+)
+def test_claude_read_in_an_assistant_message_reaches_the_read_audit() -> None:
+    from mergecraft.agents.claude import _claude_stream_event_handler
 
-    _drive_claude(
-        [
-            {
-                "type": "assistant",
-                "message": {
-                    "content": [
-                        {
-                            "type": "tool_use",
-                            "id": "t9",
-                            "name": "Bash",
-                            "input": {"command": "make lint"},
-                        }
-                    ]
-                },
-            },
-            {
-                "type": "user",
-                "message": {
-                    "content": [
-                        {
-                            "type": "tool_result",
-                            "tool_use_id": "t9",
-                            "content": "Exit code 2\nE501",
-                            "is_error": True,
-                        }
-                    ]
-                },
-            },
-        ],
-        ctx,
+    records: list[Any] = []
+    handler, close_all = _claude_stream_event_handler(
+        tracer=None, parent_span_id=None, model_id="claude-sonnet-5", read_records=records
     )
 
-    (row,) = _shell_rows(ctx)
-    assert row.command == "make lint"
-    assert row.outcome_ok is False
+    handler(
+        StreamSpanAccumulator(agent_name="claude"),
+        _claude_tool_use("r1", "Read", {"file_path": "/outside/the/checkout.txt"}),
+    )
+    close_all()
+
+    assert [record.paths for record in records] == [["/outside/the/checkout.txt"]]
 
 
 def test_claude_ignores_non_exec_tools_and_unmatched_results(tmp_path: Path) -> None:
@@ -273,15 +269,7 @@ def test_claude_ignores_non_exec_tools_and_unmatched_results(tmp_path: Path) -> 
 
     _drive_claude(
         [
-            {
-                "type": "content_block_start",
-                "content_block": {
-                    "type": "tool_use",
-                    "id": "r1",
-                    "name": "Read",
-                    "input": {"file_path": "src/a.py"},
-                },
-            },
+            _claude_tool_use("r1", "Read", {"file_path": "src/a.py"}),
             _claude_tool_result("r1", "text", is_error=False),
             _claude_tool_result("never-started", "orphan", is_error=True),
         ],
@@ -316,10 +304,15 @@ def test_claude_full_run_wires_the_recorder_into_the_state(
     import mergecraft.agents.claude as claude_module
 
     ctx = make_agent_run_context(tmp_path, resolved_model="anthropic/claude-sonnet-5")
-    stream = _lines(
-        _claude_bash_use("t1", "pytest -q"),
-        _claude_tool_result("t1", "Exit code 1\n1 failed", is_error=True),
-        {"type": "result", "result": "done", "usage": {}},
+    recorded = recorded_stream("claude-code", "ok")
+    stream = (
+        recorded[0]
+        + "\n"
+        + _lines(
+            _claude_bash_use("t1", "pytest -q"),
+            _claude_tool_result("t1", "Exit code 1\n1 failed", is_error=True),
+        )
+        + "".join(line + "\n" for line in recorded[1:])
     )
     _patch_process(monkeypatch, claude_module, _Proc(stream))
 

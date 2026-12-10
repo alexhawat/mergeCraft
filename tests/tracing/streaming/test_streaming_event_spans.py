@@ -319,6 +319,59 @@ def test_streaming_result_parsing_matches_previous_final_result(
 
 
 # ----------------------------------------------------------------------------
+# The recorded Claude Code stream
+# ----------------------------------------------------------------------------
+#
+# ``CLAUDE_TOOL_CALL_STREAM`` above is written in Anthropic's streaming-API
+# event vocabulary (``message_start``, ``content_block_*``, a top-level
+# ``tool_result``). ``claude --print --output-format stream-json`` does not
+# send those events: the recorded ``claude-code/ok`` run is a ``system`` init,
+# one ``assistant`` message snapshot (with its ``usage``) and a ``result``. The
+# handler opens ``provider.call`` / ``llm.call`` only on ``message_start`` and
+# ``tool.call`` only on ``content_block_start``, so a real run emits none.
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "defect: _claude_stream_event_handler opens provider.call/llm.call spans only on "
+        "message_start, which claude stream-json never sends; a real run has no llm.call span"
+    ),
+)
+def test_recorded_claude_stream_produces_an_llm_call_span(
+    patch_driver_subprocess: Any,
+    make_agent_run_context: Any,
+    captured_streaming_sink: Any,
+) -> None:
+    """A real Claude Code run must produce one ``llm.call`` span under ``provider.call``."""
+    from tests.support.recorded import recorded_stream
+
+    from mergecraft.agents.claude import _run_claude_once
+
+    lines = recorded_stream("claude-code", "ok")
+    assert {json.loads(line).get("type") for line in lines} == {"system", "assistant", "result"}
+    patch_driver_subprocess(
+        "mergecraft.agents.shared",
+        stdout="".join(line + "\n" for line in lines),
+        stderr="",
+        returncode=0,
+    )
+
+    ctx = make_agent_run_context(resolved_model="anthropic/claude-sonnet-5")
+    result = _run_claude_once(
+        cli="/usr/bin/claude",
+        prompt="review this diff",
+        ctx=ctx,
+        mcp_config=str(ctx.tmpdir) + "/mcp.json",
+    )
+    assert result.success, f"driver failed: {result.error!r}"
+
+    captured_streaming_sink.record()
+    assert len(captured_streaming_sink.by_kind.get("llm.call", [])) == 1
+    assert len(captured_streaming_sink.by_kind.get("provider.call", [])) == 1
+
+
+# ----------------------------------------------------------------------------
 # Smoke — the recorded-stream fixtures themselves round-trip
 # ----------------------------------------------------------------------------
 #
@@ -371,6 +424,7 @@ def stream_lines(stream: list[dict[str, Any] | str]) -> Any:
 
 __all__ = [
     "test_malformed_stream_event_is_skipped_not_fatal",
+    "test_recorded_claude_stream_produces_an_llm_call_span",
     "test_recorded_stream_fixtures_round_trip_through_jsonl",
     "test_streaming_events_produce_llm_call_spans",
     "test_streaming_events_produce_tool_call_spans",

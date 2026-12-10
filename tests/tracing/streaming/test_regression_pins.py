@@ -24,11 +24,11 @@ either, the test fails and the operator sees the regression.
 
 from __future__ import annotations
 
-import json
 from typing import TYPE_CHECKING
 
 from loguru import logger
 from tests.agents.support_claude_stream import write_claude_cli
+from tests.support.recorded import recorded_stream
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -58,20 +58,9 @@ def test_idle_detection_still_works_without_capture_output(
         lambda: marks.append("tick"),
     )
 
-    events = [
-        json.dumps({"type": "message_start", "message": {"id": "msg_1"}}),
-        json.dumps(
-            {
-                "type": "content_block_delta",
-                "index": 0,
-                "delta": {"type": "text_delta", "text": "hi"},
-            }
-        ),
-        json.dumps({"type": "message_stop"}),
-        json.dumps(
-            {"type": "result", "result": "ok", "usage": {"input_tokens": 1, "output_tokens": 1}}
-        ),
-    ]
+    # The recorded Claude Code stream: an init event, an assistant snapshot
+    # and the terminal result.
+    events = recorded_stream("claude-code", "ok")
     consume_stream(
         raw_stream=events,
         accumulator=StreamSpanAccumulator(agent_name="claude"),
@@ -173,7 +162,11 @@ def test_nonzero_exit_with_json_blob_still_surfaces_stderr(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A failed real CLI stream preserves partial result and stderr diagnostics."""
+    """A failed real CLI stream keeps its stderr diagnostics.
+
+    The stdout is the recorded Claude Code stream cut before its ``result``;
+    the stderr is written here (no failed run with stderr is recorded).
+    """
     from mergecraft.agents.claude import _run_claude_once
     from mergecraft.agents.shared import AgentRunContext, ResolvedInstructions
     from mergecraft.mcp.context import PayloadEvent, ResolvedPayload
@@ -181,7 +174,7 @@ def test_nonzero_exit_with_json_blob_still_surfaces_stderr(
 
     monkeypatch.setenv("CI", "true")
 
-    stdout_blob = '{"type": "result", "result": "partial review", "usage": {"input_tokens": 10, "output_tokens": 5}}'
+    stdout_blob = "\n".join(recorded_stream("claude-code", "truncated"))
     stderr_blob = "Upstream timeout after 30s"
 
     log_records: list[tuple[str, str]] = []

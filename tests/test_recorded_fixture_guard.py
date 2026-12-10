@@ -79,13 +79,15 @@ ALLOW_LIST: Final[dict[str, str]] = {
     "tests/agents/test_activity_watchdog.py": (
         "TODO(0009 captures): awaiting capture: ok (codex message events)"
     ),
-    "tests/agents/test_cli_runner_parity.py": "awaiting capture: ok (per-CLI usage events)",
+    "tests/agents/test_cli_runner_parity.py": "awaiting capture: codex and opencode ok (usage events)",
     "tests/agents/test_codex_credential_expired.py": "awaiting capture: auth_error",
     "tests/agents/test_cov_codex_paths.py": "awaiting capture: ok, error_exit0",
     "tests/agents/test_cov_gemini_paths.py": (
         "awaiting capture: a Gemini error event (severity); no recording holds one"
     ),
-    "tests/agents/test_driver_exec_recording.py": "awaiting capture: ok (tool events)",
+    "tests/agents/test_driver_exec_recording.py": (
+        "awaiting capture: a run that calls tools (claude, codex, opencode)"
+    ),
     "tests/agents/test_large_prompt_transport.py": (
         "TODO(0009 captures): awaiting capture: ok (opencode text events)"
     ),
@@ -96,7 +98,7 @@ ALLOW_LIST: Final[dict[str, str]] = {
     ),
     "tests/agents/test_provider_span_tokens_hd.py": "awaiting capture: codex ok (turn.completed)",
     "tests/agents/test_reviewer_resilience_stream_logging.py": "awaiting capture: ok",
-    "tests/agents/test_stream_usage_cache.py": "awaiting capture: ok",
+    "tests/agents/test_stream_usage_cache.py": "awaiting capture: codex ok (turn.completed)",
     "tests/agents_sdk/test_harvest_budget.py": "structural: 502 fails the call",
     "tests/mcp/test_publication_anchor_recovery.py": ("awaiting capture: review_422_unanchorable"),
     "tests/mcp/test_review.py": "awaiting capture: review_422_unanchorable",
@@ -116,8 +118,10 @@ ALLOW_LIST: Final[dict[str, str]] = {
     "tests/scm/test_run_data_memo.py": "structural: 403 fails the call",
     "tests/scm/test_run_data_ownership.py": "structural: 403 and 500 fail the call",
     "tests/support/publication.py": "structural: fake publication client",
-    "tests/tracing/streaming/conftest.py": "structural: shared stream fixtures for the suite",
-    "tests/tracing/streaming/test_regression_pins.py": "awaiting capture: ok",
+    "tests/tracing/streaming/conftest.py": (
+        "structural: W5 span fixtures in the streaming-API vocabulary claude stream-json "
+        "does not send; awaiting a recorded run that calls tools"
+    ),
     "tests/utils/test_github_rate_limit_retry.py": "awaiting capture: secondary_rate_limit_403",
     "tests/utils/test_retry_policy.py": "awaiting capture: rate_limit_429",
 }
@@ -127,13 +131,15 @@ FROZEN_ALLOW_LIST: Final[dict[str, str]] = {
     "tests/agents/test_activity_watchdog.py": (
         "TODO(0009 captures): awaiting capture: ok (codex message events)"
     ),
-    "tests/agents/test_cli_runner_parity.py": "awaiting capture: ok (per-CLI usage events)",
+    "tests/agents/test_cli_runner_parity.py": "awaiting capture: codex and opencode ok (usage events)",
     "tests/agents/test_codex_credential_expired.py": "awaiting capture: auth_error",
     "tests/agents/test_cov_codex_paths.py": "awaiting capture: ok, error_exit0",
     "tests/agents/test_cov_gemini_paths.py": (
         "awaiting capture: a Gemini error event (severity); no recording holds one"
     ),
-    "tests/agents/test_driver_exec_recording.py": "awaiting capture: ok (tool events)",
+    "tests/agents/test_driver_exec_recording.py": (
+        "awaiting capture: a run that calls tools (claude, codex, opencode)"
+    ),
     "tests/agents/test_large_prompt_transport.py": (
         "TODO(0009 captures): awaiting capture: ok (opencode text events)"
     ),
@@ -144,7 +150,7 @@ FROZEN_ALLOW_LIST: Final[dict[str, str]] = {
     ),
     "tests/agents/test_provider_span_tokens_hd.py": "awaiting capture: codex ok (turn.completed)",
     "tests/agents/test_reviewer_resilience_stream_logging.py": "awaiting capture: ok",
-    "tests/agents/test_stream_usage_cache.py": "awaiting capture: ok",
+    "tests/agents/test_stream_usage_cache.py": "awaiting capture: codex ok (turn.completed)",
     "tests/agents_sdk/test_harvest_budget.py": "structural: 502 fails the call",
     "tests/mcp/test_publication_anchor_recovery.py": ("awaiting capture: review_422_unanchorable"),
     "tests/mcp/test_review.py": "awaiting capture: review_422_unanchorable",
@@ -164,8 +170,10 @@ FROZEN_ALLOW_LIST: Final[dict[str, str]] = {
     "tests/scm/test_run_data_memo.py": "structural: 403 fails the call",
     "tests/scm/test_run_data_ownership.py": "structural: 403 and 500 fail the call",
     "tests/support/publication.py": "structural: fake publication client",
-    "tests/tracing/streaming/conftest.py": "structural: shared stream fixtures for the suite",
-    "tests/tracing/streaming/test_regression_pins.py": "awaiting capture: ok",
+    "tests/tracing/streaming/conftest.py": (
+        "structural: W5 span fixtures in the streaming-API vocabulary claude stream-json "
+        "does not send; awaiting a recorded run that calls tools"
+    ),
     "tests/utils/test_github_rate_limit_retry.py": "awaiting capture: secondary_rate_limit_403",
     "tests/utils/test_retry_policy.py": "awaiting capture: rate_limit_429",
 }
