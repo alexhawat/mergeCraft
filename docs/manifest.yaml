@@ -223,6 +223,12 @@ pages:
     generator: null
     purpose: Provider harness notes for OpenCode, Codex, and OpenAI-compatible gateways.
 
+  - path: docs/dev/live-captures-and-campaign.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: Operator runbook for live fixture captures and the published detection campaign.
+
   - path: docs/dev/self-review.md
     audience: contributor
     template: contributor

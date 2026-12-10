@@ -3,7 +3,7 @@ UV ?= uv
 UV_PROJECT_ENVIRONMENT ?= $(abspath ../.venv-dev)
 export UV_PROJECT_ENVIRONMENT
 
-.PHONY: check test detection-run detection-summarize detection-context-sha256 campaign-cases-check adjudication-blank adjudication-compare adjudication-freeze quality-report quality-report-check
+.PHONY: check test detection-draw detection-run detection-seal-addendum detection-summarize detection-context-sha256 campaign-cases-check adjudication-blank adjudication-compare adjudication-freeze quality-report quality-report-check
 
 LABELED_EVAL := evals/labeled_pr_accuracy/harness.py evals/labeled_pr_accuracy/schema.py evals/labeled_pr_accuracy/scoring.py evals/labeled_pr_accuracy/evaluators.py
 
@@ -26,7 +26,13 @@ test:
 	cd .. && $(UV) run --no-sync python -m pytest -p tests.support.hermetic evals/tests -p no:cacheprovider -q
 
 detection-run:
-	cd .. && $(UV) run --no-sync python -m evals.repeated_detection run "$(PROTOCOL)" "$(RESULTS)"
+	cd .. && $(UV) run --no-sync python -m evals.repeated_detection run "$(PROTOCOL)" "$(RESULTS)" $(if $(DISCARD_REASON),--discard-reason "$(DISCARD_REASON)",)
+
+detection-draw:
+	cd .. && $(UV) run --no-sync python -m evals.repeated_detection draw "$(POPULATION)" --campaign-id "$(CAMPAIGN_ID)" --size "$(SIZE)"
+
+detection-seal-addendum:
+	cd .. && $(UV) run --no-sync python -m evals.repeated_detection seal-addendum "$(PROTOCOL)" "$(RESULTS)" "$(ADDENDUM)"
 
 detection-summarize:
 	@cd .. && $(UV) run --no-sync python -m evals.repeated_detection summarize "$(PROTOCOL)" "$(RESULTS)"

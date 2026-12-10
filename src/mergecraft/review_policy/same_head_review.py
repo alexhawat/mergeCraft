@@ -97,6 +97,11 @@ async def evaluate_superseded_head(
         return None
     if live_sha.casefold() == head_sha.casefold():
         return None
+    return superseded_head_decision(head_sha=head_sha, live_sha=live_sha)
+
+
+def superseded_head_decision(*, head_sha: str, live_sha: str) -> TriageDecision:
+    """The skip decision for a run whose pull request is now at ``live_sha``."""
     reason = (
         f"This run was started for head `{head_sha[:12]}`, and the pull request is now at "
         f"`{live_sha[:12]}`. The run for the newer head reviews it; this one reviews nothing."
@@ -109,5 +114,6 @@ __all__ = [
     "SUPERSEDED_HEAD_RECOGNIZER",
     "evaluate_same_head_skip",
     "evaluate_superseded_head",
+    "superseded_head_decision",
     "trusted_completed_review_on_head",
 ]

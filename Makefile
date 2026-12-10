@@ -1,6 +1,12 @@
 .DEFAULT_GOAL := help
 
 UV ?= $(shell command -v uv 2>/dev/null || echo $(HOME)/.local/bin/uv)
+# The uv version `ensure-uv` installs when uv is missing. Keep it equal to the
+# bootstrap action's `uv-version` default and the uv image tag in docker/Dockerfile*;
+# tests/ci/test_ensure_uv.py fails otherwise. `:=`, so an environment variable
+# cannot move the pin; an explicit `make UV_VERSION=<version> ...` still overrides it.
+UV_VERSION := 0.11.29
+UV_INSTALL_PAGE := https://docs.astral.sh/uv/getting-started/installation/
 UV_SYNC_FLAGS ?=
 RUFF ?= $(UV) run ruff
 # Non-blocking advisory families (#146 / W8) — surfaced in CI via lint-ruff-advisory.
@@ -38,11 +44,17 @@ PIPELINE_DARK := docs/assets/diagrams/pipeline-dark.svg
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-ensure-uv: ## Install uv on PATH when missing
-	@if [ -x "$(UV)" ] || command -v uv >/dev/null 2>&1; then exit 0; fi
-	@echo "uv not found — installing via astral.sh/install.sh ..."
-	curl -LsSf https://astral.sh/uv/install.sh | sh
-	@test -x "$(HOME)/.local/bin/uv" || (echo "uv install failed" >&2; exit 1)
+# One shell: an `exit 0` on a recipe line of its own would end only that line.
+ensure-uv: ## Install the pinned uv when missing (MERGECRAFT_NO_UV_INSTALL=1 stops instead)
+	@set -eu -o pipefail; \
+	if [ -x "$(UV)" ] || command -v uv >/dev/null 2>&1; then exit 0; fi; \
+	if [ "$${MERGECRAFT_NO_UV_INSTALL:-0}" != "0" ]; then \
+	  echo "uv not found. Install uv $(UV_VERSION): $(UV_INSTALL_PAGE)" >&2; \
+	  exit 1; \
+	fi; \
+	echo "uv not found — installing uv $(UV_VERSION) from astral.sh ..."; \
+	curl -LsSf "https://astral.sh/uv/$(UV_VERSION)/install.sh" | sh; \
+	test -x "$(HOME)/.local/bin/uv" || { echo "uv $(UV_VERSION) install failed; see $(UV_INSTALL_PAGE)" >&2; exit 1; }
 
 setup: ensure-uv ## Fresh checkout: sync deps and pre-commit hooks
 	$(UV) sync $(UV_SYNC_FLAGS) --extra dev $(if $(MERGECRAFT_UV_EXTRAS),--extra $(MERGECRAFT_UV_EXTRAS),)
