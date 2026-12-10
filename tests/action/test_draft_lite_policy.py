@@ -214,3 +214,40 @@ async def test_a_policy_evaluation_error_stops_the_draft(
     monkeypatch.setattr("mergecraft.policy.review._evaluate_change_set", broken)
 
     _assert_stopped_unevaluated(await _run_draft_lite(run), calls, run)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lite_status", ["downgraded", "failed"])
+@pytest.mark.xfail(reason="green after fix", strict=True)
+async def test_a_blocking_rule_fails_a_draft_whose_capped_call_was_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lite_status: str
+) -> None:
+    """The draft stops inconclusive, and the policy row it recorded still fails both checks."""
+    from mergecraft.action.review_publish import _publish_policy_skip
+
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path / "runner-temp"))
+    (tmp_path / "runner-temp").mkdir()
+    run, github, calls = _run(
+        tmp_path,
+        monkeypatch,
+        rules=[rule(LOCK_RULE, scope={"path": "**/*.lock"})],
+        lite_status=lite_status,
+    )
+
+    out = await _run_draft_lite(run)
+
+    assert isinstance(out, SkipAgentReview), out
+    assert len(calls) == 1
+    result = await _publish_policy_skip(run, out.reason)
+    assert not result.success
+    assert result.evidence_packet_path is not None
+    conclusions = {
+        body.get("name"): body.get("conclusion")
+        for path, body in github.posts
+        if path.endswith("/check-runs")
+    }
+    assert conclusions == {"mergecraft": "failure", "mergecraft-approval": "failure"}
+    approval = next(
+        body for body in github.approval_checks() if body.get("conclusion") == "failure"
+    )
+    assert LOCK_RULE in str(approval.get("output")), approval
