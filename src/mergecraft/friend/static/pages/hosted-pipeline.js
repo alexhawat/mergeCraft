@@ -5,7 +5,12 @@
  * `effective` answer and the compute API do.
  */
 
-import { chainIndexFor, lockFields, PIPELINE_LIMITS } from "../hosted-model.js";
+import {
+  lockFields,
+  PIPELINE_LIMITS,
+  reviewerIndex,
+  templateCanApply,
+} from "../hosted-model.js";
 import { renderGraph } from "../graph.js";
 import { renderInspector } from "../inspector.js";
 import { element, issueList, notice } from "../widgets.js";
@@ -17,6 +22,11 @@ import {
   renderReviewerForm,
 } from "../my-ci.js";
 
+/** Return the save page's hash: the host supplies its own, hosted keeps `#/save`. */
+export function saveTarget(context) {
+  return (context && context.saveHref) || "#/save";
+}
+
 function button(label, onClick, disabledReason) {
   const node = element("button", "toolbar-item", label);
   node.type = "button";
@@ -27,6 +37,153 @@ function button(label, onClick, disabledReason) {
     node.addEventListener("click", onClick);
   }
   return node;
+}
+
+function selectField(labelText, ariaLabel, options, value, onChange) {
+  const label = element("label", "field-label", labelText);
+  const select = element("select");
+  select.setAttribute("aria-label", ariaLabel);
+  for (const [optionValue, optionLabel] of options) {
+    const option = element("option", null, optionLabel);
+    option.value = optionValue;
+    if (optionValue === value) {
+      option.setAttribute("selected", "selected");
+    }
+    select.appendChild(option);
+  }
+  select.value = value;
+  select.addEventListener("change", () => onChange(select.value));
+  label.appendChild(select);
+  return label;
+}
+
+/** Return the template the operator chose, or null. */
+function chosenTemplate(state) {
+  const templates = (state.catalog && state.catalog.templates) || [];
+  return templates.find((template) => template.id === state.templateId) || null;
+}
+
+/** Return the chosen template's pipeline with the names the operator typed. */
+export function filledTemplate(state) {
+  const template = chosenTemplate(state);
+  if (!template) {
+    return null;
+  }
+  const names = state.templateNames || {};
+  return {
+    ...template,
+    pipeline: (template.pipeline || []).map((reviewer, reviewerIndex) => ({
+      ...reviewer,
+      chain: (reviewer.chain || []).map((slot, slotIndex) => ({
+        ...slot,
+        credential: names[`${reviewerIndex}:${slotIndex}`] || "",
+      })),
+    })),
+  };
+}
+
+function templateCard(state, context) {
+  const card = element("div", "card catalog-tools");
+  card.appendChild(element("h2", null, "Starter templates"));
+  const templates = (state.catalog && state.catalog.templates) || [];
+  card.appendChild(
+    selectField(
+      "Starter template",
+      "Starter template",
+      [["", "choose a template"], ...templates.map((template) => [template.id, template.title])],
+      state.templateId || "",
+      (value) => context.chooseTemplate(value),
+    ),
+  );
+  const chosen = chosenTemplate(state);
+  if (!chosen) {
+    return card;
+  }
+  card.appendChild(element("p", "muted", chosen.summary));
+  const filled = filledTemplate(state);
+  filled.pipeline.forEach((reviewer, reviewerIndex) => {
+    (reviewer.chain || []).forEach((slot, slotIndex) => {
+      const label = element("label", "field-label", `Credential for ${slot.label}`);
+      const input = element("input");
+      input.type = "text";
+      input.setAttribute("aria-label", `Credential for ${slot.label}`);
+      input.value = slot.credential;
+      input.addEventListener("change", () =>
+        context.nameTemplateSlot(reviewerIndex, slotIndex, input.value.trim()),
+      );
+      label.appendChild(input);
+      card.appendChild(label);
+      if (slot.credential && !(state.secretNames || []).includes(slot.credential)) {
+        const setKey = element("button", "small", "Set key");
+        setKey.type = "button";
+        setKey.addEventListener("click", () => context.setKey(slot.credential));
+        card.appendChild(setKey);
+      }
+    });
+  });
+  const apply = element("button", "small", "Apply template");
+  apply.type = "button";
+  if (!templateCanApply(filled)) {
+    apply.disabled = true;
+    apply.setAttribute("title", "every slot needs a credential name");
+  } else {
+    apply.addEventListener("click", () => context.applyTemplate(filled.pipeline));
+  }
+  card.appendChild(apply);
+  for (const note of chosen.notes || []) {
+    card.appendChild(element("p", "muted", note));
+  }
+  return card;
+}
+
+function lensCard(state, context) {
+  const card = element("div", "card catalog-tools");
+  card.appendChild(element("h2", null, "Lens agents"));
+  const lenses = (state.catalog && state.catalog.lenses) || [];
+  const reviewers = [];
+  (state.draft.pipeline || []).forEach((reviewer) => {
+    if (reviewer && reviewer.name) {
+      reviewers.push([reviewer.name, reviewer.name]);
+    }
+  });
+  let lens = "";
+  let after = "";
+  card.appendChild(
+    selectField(
+      "Lens",
+      "New lens agent lens",
+      [["", "choose a lens"], ...lenses.map((entry) => [entry.id, entry.title || entry.id])],
+      "",
+      (value) => {
+        lens = value;
+      },
+    ),
+  );
+  card.appendChild(
+    selectField(
+      "Runs after",
+      "New lens agent runs after",
+      [["", "nothing"], ...reviewers],
+      "",
+      (value) => {
+        after = value;
+      },
+    ),
+  );
+  const add = element("button", "small", "Add lens agent");
+  add.type = "button";
+  add.addEventListener("click", () => {
+    if (lens) {
+      context.addLensAgent(lens, after === "" ? null : after);
+    }
+  });
+  card.appendChild(add);
+  return card;
+}
+
+/** Return whether the host gave the page a catalog to draw from. */
+export function catalogAvailable(state) {
+  return Boolean(state.catalog && (state.catalog.models || []).length);
 }
 
 function toolbar(state, context) {
@@ -41,7 +198,7 @@ function toolbar(state, context) {
   bar.appendChild(button("Redo", () => context.redo(), null));
   if (!state.readOnly) {
     const save = element("a", "toolbar-item", "Review and save");
-    save.setAttribute("href", "#/save");
+    save.setAttribute("href", saveTarget(context));
     bar.appendChild(save);
   }
   return bar;
@@ -96,6 +253,7 @@ function inspectorHandlers(state, context) {
     setSkipPaths: (lines) => context.setSkipPaths(lines),
     setKey: (name) => context.setKey(name),
     setSlot: (name, index, slot) => context.setSlot(name, index, slot),
+    setReviewer: (index, key, value) => context.setReviewer(index, key, value),
     moveSlot: (name, from, to) => context.moveSlot(name, from, to),
     removeSlot: (name, index) => context.removeSlot(name, index),
     addBackup: (name) => context.beginAddBackup(name),
@@ -183,8 +341,11 @@ export function withCredentialNames(view, pipeline) {
       if (!Array.isArray(agent.modelChain)) {
         return agent;
       }
-      const index = chainIndexFor(agent.name);
-      const chain = index >= 0 ? (pipeline || [])[index] || [] : [];
+      const index = reviewerIndex(pipeline, agent.name);
+      const reviewer = index >= 0 ? (pipeline || [])[index] : undefined;
+      const chain = Array.isArray(reviewer)
+        ? reviewer
+        : (reviewer && reviewer.chain) || [];
       return {
         ...agent,
         modelChain: agent.modelChain.map((entry, position) => {
@@ -210,6 +371,10 @@ export function withCredentialNames(view, pipeline) {
 export async function render(state, context) {
   const section = element("section", "hosted-pipeline");
   section.appendChild(toolbar(state, context));
+  if (catalogAvailable(state)) {
+    section.appendChild(templateCard(state, context));
+    section.appendChild(lensCard(state, context));
+  }
 
   if (state.addingReviewer) {
     section.appendChild(

@@ -182,3 +182,60 @@
  * colour comes from a token; the two theme blocks are the only place a value is
  * written, and hosted.js sets the class from the host's ready reply and events.
  */
+
+.catalog-tools {
+  border: 1px solid var(--border);
+  border-radius: 0.35rem;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.reviewer-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+
+.plan-levels {
+  list-style: none;
+  padding-left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.plan-level {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.plan-rows {
+  list-style: none;
+  padding-left: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.plan-row {
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.plan-rows.skipped .plan-row {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.run-link {
+  color: var(--accent);
+}
+
+.preview {
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+}

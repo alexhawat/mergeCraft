@@ -1,0 +1,34 @@
+{
+  "body": {
+    "operations": [
+      {
+        "index": 0,
+        "key": "required",
+        "kind": "pipeline.set",
+        "value": false
+      },
+      {
+        "index": 0,
+        "key": "label",
+        "kind": "pipeline.set",
+        "reviewer": "ghost",
+        "value": "Ghost"
+      }
+    ],
+    "origins": {
+      "agents": {
+        "ghost": "fixed",
+        "reviewer": "my-ci",
+        "reviewer-2": "my-ci",
+        "security": "base"
+      },
+      "keys": {
+        "push": "fixed",
+        "review": "base",
+        "runBounds.tokenBudget": "my-ci"
+      }
+    }
+  },
+  "method": "POST",
+  "path": "/api/hosted/route"
+}

@@ -155,7 +155,10 @@ def test_the_publish_job_bumps_the_next_development_version_first() -> None:
     post = names.index("Bump to the next development version")
     merge = names.index("Open the merge-back PR")
     assert post < merge
-    assert 'scripts/post-release.sh "" "$RELEASE_VERSION"' in _publish_scripts()
+    bump_script = _publish_steps()[post]["run"]
+    assert 'scripts/post-release.sh "" "$RELEASE_VERSION"' in bump_script
+    stage = next(line for line in bump_script.splitlines() if line.startswith("git add "))
+    assert ".claude-plugin/plugin.json" in stage.split()
 
 
 def test_the_github_release_targets_the_release_sha() -> None:

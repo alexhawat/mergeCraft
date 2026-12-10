@@ -1,0 +1,57 @@
+{
+  "config": {
+    "agents": {
+      "reviewer": {
+        "role": "reviewer",
+        "modelChain": ["openai/gpt-5"],
+        "credentialEnv": ["OPENAI_API_KEY"],
+        "required": true
+      },
+      "security": {
+        "role": "reviewer",
+        "lens": "security",
+        "after": "reviewer",
+        "modelChain": ["anthropic/claude-sonnet"],
+        "credentialEnv": ["TEAM_B_API_KEY"],
+        "required": false,
+        "timeoutS": 300
+      },
+      "verifier": {
+        "role": "verifier",
+        "modelChain": ["anthropic/claude-sonnet"]
+      }
+    },
+    "providers": [
+      {
+        "label": "acme",
+        "envIndex": 3
+      }
+    ],
+    "models": ["openai/gpt-5", "anthropic/claude-sonnet"],
+    "push": "disabled"
+  },
+  "origins": {
+    "agents": {
+      "reviewer": "my-ci",
+      "security": "my-ci",
+      "verifier": "base"
+    },
+    "keys": {
+      "push": "fixed"
+    }
+  },
+  "fixed": [
+    {
+      "key": "push",
+      "value": "disabled",
+      "reason": "my-ci reviews never push to the reviewed branch."
+    }
+  ],
+  "blockers": [],
+  "secretNames": ["OPENAI_API_KEY"],
+  "base": {
+    "branch": "main",
+    "commit": "cccccccccccccccccccccccccccccccccccccccc",
+    "present": true
+  }
+}
