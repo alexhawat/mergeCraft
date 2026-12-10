@@ -106,7 +106,8 @@ The merge-back branch holds the release commits, including the commit tagged
 `v<version>`, plus the next-development-version bump. Its pull request targets
 `test`, because only `test` merges into `main`: a pull request from the
 merge-back branch into `main` fails the required `Merge source (test only)`
-check. A pull request into `test` gets the mergeCraft review and no CI.
+check. A pull request into `test` requires both the mergeCraft review and
+the test-tier CI check.
 
 1. Merge the merge-back PR into `test` with a merge commit.
 2. Promote `test` into `main` with a merge commit. The promotion runs the full

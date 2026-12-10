@@ -380,9 +380,9 @@ with the next promotion; see [Merge-back](release-process.md#merge-back) and
 A test in `tests/ci/` fails if a workflow opens a pull request against another
 base.
 
-Some automation still opens pull requests against `main`: Dependabot security
-updates, and `dep_test` promotions. Each fails `Merge source (test only)` until
-its base is changed to `test`.
+Dependabot security updates still open against `main`. Retarget those pull
+requests to `test` so they can pass the merge-source guard on promotion.
+Open dependency staging pull requests from `dep_test` into `test`.
 
 ## The `dep_test` staging branch
 

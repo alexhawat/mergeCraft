@@ -258,8 +258,7 @@ jobs:
       RELEASE_BRANCH: ${{ needs.prepare.outputs.branch }}
       RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
     steps:
-      # The merge-back PR and GitHub release use the App token, so the PR gets
-      # its mergeCraft review (a job-token PR starts no workflow).
+      # The App token lets the merge-back PR trigger its required review and CI.
       - name: Mint the App token
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
