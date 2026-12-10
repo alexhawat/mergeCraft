@@ -16,7 +16,7 @@ shadow screen is replaced by a recorder.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
 
@@ -63,9 +63,9 @@ async def _finalize_action_review(
     monkeypatch: pytest.MonkeyPatch,
     *,
     jev_enabled: bool,
-    verdict: str | None = "request_changes",
+    verdict: Literal["approve", "request_changes"] | None = "request_changes",
     findings: list[dict[str, Any]] | None = None,
-    trust_tier: str = "trusted",
+    trust_tier: Literal["trusted", "untrusted"] = "trusted",
     adverse: bool = False,
     lite: bool = False,
 ) -> tuple[FinalizeRecord, list[dict[str, Any]], RecordingReviewGitHub]:
@@ -185,8 +185,8 @@ async def test_an_adverse_jev_answer_never_changes_an_approval(
 async def test_jev_is_called_whenever_the_record_is_published(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    verdict: str | None,
-    trust_tier: str,
+    verdict: Literal["approve", "request_changes"] | None,
+    trust_tier: Literal["trusted", "untrusted"],
     lite: bool,
 ) -> None:
     """Not only after an accepted review: every run that writes its record sends the diff."""
