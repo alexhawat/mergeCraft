@@ -40,6 +40,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   record, including lite runs, runs with no accepted verdict and untrusted runs, sends the
   diff, the findings and the review's claims. The pages now say so, and
   `docs/architecture.md` no longer says the Jev gate runs before the reviewer.
+- A `pull_request` or `pull_request_target` run no longer reviews a newer head when the pull
+  request moves after the run starts reviewing (#1704). The 0.1.0a8 skip compared heads only
+  before the agent started; `checkout_pr` still followed the pull request, so an agent, or a
+  fallback agent, that checked out later reviewed the newer commit and posted the
+  `mergecraft` and `mergecraft-approval` checks there. The run that was started for the older
+  commit then had no checks of its own. `checkout_pr` now refuses any head but the one the run
+  was started for, and the run ends with the same neutral `supersededHead` skip, posted on its
+  own commit. Runs started by a comment or a dispatch still review the pull request as it is.
 
 ### Internal
 
