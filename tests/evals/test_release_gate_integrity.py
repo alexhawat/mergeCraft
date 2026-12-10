@@ -704,6 +704,67 @@ def test_discarded_attempts_stated_in_the_summary_pass(tmp_path: Path) -> None:
     assert check.passed, check.reason
 
 
+# --- timestamps -----------------------------------------------------------------------
+
+_NAIVE = "2026-12-09T00:01:00"
+
+
+@pytest.mark.parametrize("every_run", [True, False], ids=["every-run", "one-run"])
+def test_a_run_time_without_a_timezone_is_refused(tmp_path: Path, every_run: bool) -> None:
+    campaign = _campaign(tmp_path)
+    runs = [
+        run
+        for run in sorted(campaign.results_dir.glob("repeat-*.json"))
+        if not run.name.endswith(".receipt.json")
+    ]
+    for run in runs if every_run else runs[-1:]:
+        result = _read(run)
+        result["pins"]["recorded_at"] = _NAIVE
+        _write(run, result)
+        _repin_run(campaign, run)
+
+    _refused(campaign, "recorded_at has no timezone")
+
+
+def test_a_seal_time_without_a_timezone_is_refused(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    path = _seals_path(campaign)
+    seals = _read(path)
+    seals["resolution"]["sealed_at"] = _NAIVE
+    _write(path, seals)
+
+    _refused(campaign, "sealed_at")
+
+
+def test_an_attempt_time_without_a_timezone_is_refused(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    events = _attempts(campaign)
+    events[0]["at"] = _NAIVE
+    _write_attempts(campaign, events)
+
+    _refused(campaign, "attempt log line 1 is invalid: at:")
+
+
+def test_a_label_time_without_a_timezone_is_refused(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    seals_path = _seals_path(campaign)
+    path = campaign.label_paths[0]
+    labels = _read(path)
+    labels["labeled_at"] = "2026-12-08T10:00:00"
+    _write(path, labels)
+    receipt = _read(campaign.receipt_path)
+    seals = _read(seals_path)
+    for rater, pin in receipt["label_sets"].items():
+        if campaign.root / pin["path"] == path:
+            pin["sha256"] = _sha(path)
+            seals["label_sets"][rater]["sha256"] = _canonical_sha(labels)
+    _write(campaign.receipt_path, receipt)
+    _write(seals_path, seals)
+    _repin_receipt(campaign)
+
+    _refused(campaign, "labeled_at")
+
+
 # --- the whole rule set -------------------------------------------------------------
 
 

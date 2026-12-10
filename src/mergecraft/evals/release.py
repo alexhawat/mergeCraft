@@ -487,6 +487,11 @@ def check_published_detection(
         except ValueError as exc:
             return _refused(f"published detection input is invalid: {name}: {exc}")
 
+    for name, result in sorted(runs.items()):
+        # A naive time cannot be ordered against the seals and the attempt log.
+        if result.pins.recorded_at.utcoffset() is None:
+            return _refused(f"published detection run pins.recorded_at has no timezone: {name}")
+
     required_runs = max(RELEASE_BAR_RUNS_PER_PROVIDER, summary.repetitions)
     for model in manifest.models:
         if repetitions[model] != set(range(1, required_runs + 1)):

@@ -72,7 +72,10 @@ pinned execution identity, three complete runs per provider and the 30 clean and
    is not under the seal. A disagreement settled after sealing is accepted only
    from one second sealed file whose `amends` names the sealed resolution's
    hash and which settles only cases where the two sealed label sets differ
-   (`python -m evals.repeated_detection seal-addendum`).
+   (`python -m evals.repeated_detection seal-addendum`). Every time the gate
+   orders (`sealed_at`, `labeled_at`, each attempt's `at`, each run's
+   `recorded_at`) must carry a timezone; a time without one is refused, and the
+   refusal names the field.
 3. **The recorded draw.** Every case's `selected_by` is
    `sample:<seed>:<population-sha256>:<n>`, naming one of the manifest's
    `samples`. Each sample holds its population (pull-request URLs), the seed,

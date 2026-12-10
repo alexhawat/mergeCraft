@@ -40,7 +40,14 @@ from datetime import datetime  # noqa: TC003 — pydantic reads the annotation a
 from pathlib import Path
 from typing import Literal, Self
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    model_validator,
+)
 
 from mergecraft.evals.scoring import DEFAULT_LINE_SLACK
 
@@ -499,8 +506,12 @@ def read_attempt_log(path: Path) -> list[CampaignAttemptEvent]:
             continue
         try:
             events.append(CampaignAttemptEvent.model_validate_json(line))
-        except ValueError as exc:
-            raise ValueError(f"attempt log line {number} is invalid") from exc
+        except ValidationError as exc:
+            fields = "; ".join(
+                f"{'.'.join(str(part) for part in error['loc']) or 'line'}: {error['msg']}"
+                for error in exc.errors()
+            )
+            raise ValueError(f"attempt log line {number} is invalid: {fields}") from exc
     return events
 
 
