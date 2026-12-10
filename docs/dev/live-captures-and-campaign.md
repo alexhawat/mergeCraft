@@ -69,6 +69,16 @@ exists in `--out` (or when the row is `not_captured`). An earlier `captured`
 row whose directory is gone becomes `not selected for this run`. An existing
 `index.json` the script cannot read refuses the run before any request.
 
+A failed attempt never leaves the index and the disk disagreeing. A capture's
+files are written into a hidden staging directory beside it, which replaces
+the earlier directory only once every file is written; a refusal or a failed
+write leaves the earlier capture as it was. When an attempt fails (refused,
+skipped, an unexpected status) and `--out` still holds an intact earlier
+capture (its `manifest.json` present, which is what the tests load), the row
+stays `captured` and stderr says that this run's attempt failed and the
+earlier capture was kept. Only when no earlier capture is there does the row
+read `not_captured` with this run's reason.
+
 Provider scenarios: `ok`, `auth_error`, `rate_limit`, `error_exit0`,
 `truncated`. GitHub scenarios: `review_created`,
 `review_422_unanchorable`, `review_422_mixed`, `review_422_approve_own_pr`,
@@ -118,9 +128,12 @@ api.github.com), `user-name`, `home-directory`, `host-name` and each
 holds a registered value, in any letter case, the whole run is refused, and the
 message names the label only. Every other file the run writes is checked the
 same way: each `manifest.json` (its `notes` included) and `index.json`, whose
-reasons can carry exception text or a CLI's `--version` output; a reason that
-holds a registered value is replaced by a notice naming the label, and the run
-fails.
+reasons can carry exception text; a reason that holds a registered value is
+replaced by a notice naming the label, and the run fails. A CLI's output is
+never quoted in a reason: when `--version` prints no version, the output is
+shown on stderr (sanitised, withheld by label when it holds a registered
+value) and the reason says only that it was shown and not recorded, the same
+rule as a failed `ok`.
 
 A refused capture writes none of its files. Its index row reads `refused:`
 with the rule or label that refused it, the scenarios after it still run, and
@@ -141,6 +154,15 @@ The check has two known gaps; read for them by eye as well:
   are compared;
 - a value split across lines (a wrapped header or a chunked stream) is not
   found.
+
+The sanitiser also leaves these, so read for them by eye:
+
+- a short commit SHA (7 to 12 hex digits, as in "fixed in a1b2c3d4e5f6"):
+  only the full 40-hex form is replaced;
+- an id in a JSON document embedded in a larger text (`response: {"id": …}`):
+  only a string that is a whole JSON document is rewritten. A long id after an
+  id key is still refused anywhere (the post-check's raw-text backstop), but a
+  short one is not.
 
 ### What it writes
 
@@ -163,15 +185,21 @@ form `00000000-0000-4000-8000-<n>`, and each prefixed provider id (`req_…`,
 same placeholder everywhere in one capture, its `stderr.txt` included, and the
 manifest counts the UUIDs under the `run_id` rule.
 
-A numeric id (any integer under a key that is `id` or ends in `_id`, in any
-nesting: a review's or a user's `id`, `app_id`, `repository_id`) stays a JSON
-number: it becomes a small integer that is the same in the field, in the avatar
+A numeric id (an integer, an integral float or a digit-only string under a key
+that is `id` or ends in `_id`, in any letter case and any nesting: a review's
+or a user's `id`, `app_id`, `repository_id`, `run_id: "…"`) keeps its JSON
+type: it becomes a small number that is the same in the field, in the avatar
 link, in the review permalink (`#pullrequestreview-<n>`, GitHub's own form) and
 wherever the original value is a whole segment of a URL path or the number that
 ends a URL fragment (`/comments/<id>`, `#issuecomment-<id>`). It equals no
 number any file of the capture holds (the pull request number included): the
-stream and stderr of a provider capture are sanitised together. A capture is
-refused when an id key still holds a number above 999, when a replaced id of
+stream and stderr of a provider capture are sanitised together. A string that
+is a whole JSON document (a tool's output that prints GitHub API JSON) is
+rewritten the same way: each id is replaced in place, and every other byte of
+the string is kept. A capture is refused when an id key still holds a number
+above 999 (also inside such a string, and in raw text wherever an id key, with
+plain or backslash-escaped quotes, is followed by four or more digits), when a
+replaced id of
 four or more digits still occurs anywhere, or when a replaced id of one to
 three digits still occurs as a standalone number in text. A short id equal to a
 number the capture legitimately holds (a non-id integer field, a pull or issue

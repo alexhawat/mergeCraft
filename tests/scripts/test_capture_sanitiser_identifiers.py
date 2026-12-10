@@ -266,3 +266,147 @@ def test_the_post_check_refuses_a_real_review_id_in_the_permalink() -> None:
 
     with pytest.raises(module.SanitisationError, match="account_id"):
         module.verify_clean('"https://github.com/acme/demo/pull/7#pullrequestreview-2876543210"')
+
+
+# --- 6. ids inside a JSON document held in a string --------------------------------
+#
+# A provider's tool output is a string; a tool that prints GitHub API JSON puts
+# the real ids inside it.
+
+
+def test_ids_in_a_json_string_of_a_stream_line_are_replaced_in_place() -> None:
+    module = _sanitiser()
+    output = '{"id": 2345678901,  "user_id": 3456789012, "note":"keep  spacing"}'
+    line = json.dumps({"type": "tool_result", "output": output})
+
+    rendered = module.sanitise_capture(line + "\n").content
+
+    inner_text = json.loads(rendered.splitlines()[0])["output"]
+    inner = json.loads(inner_text)
+    assert "2345678901" not in rendered
+    assert "3456789012" not in rendered
+    assert inner_text == (
+        f'{{"id": {inner["id"]},  "user_id": {inner["user_id"]}, "note":"keep  spacing"}}'
+    )
+    assert inner["id"] != inner["user_id"]
+
+
+def test_ids_in_a_json_string_of_a_document_are_replaced() -> None:
+    body = _body({"body": '{"id": 2345678901, "items": [{"app_id": 3456789012}]}'})
+
+    inner = json.loads(body["body"])
+    assert type(inner["id"]) is int
+    assert 0 < inner["id"] < 1000
+    assert 0 < inner["items"][0]["app_id"] < 1000
+    assert "2345678901" not in json.dumps(body)
+
+
+def test_an_embedded_document_that_needs_no_change_keeps_every_byte() -> None:
+    text = '{"b": 1,   "a": [ 2, {"z": "x"} ],\n "id_like": "no"}'
+
+    assert _body({"output": text})["output"] == text
+
+
+def test_an_id_in_an_embedded_document_is_the_same_placeholder_as_in_the_field() -> None:
+    body = _body({"id": 2345678901, "output": '{"review": {"id": 2345678901}}'})
+
+    assert json.loads(body["output"])["review"]["id"] == body["id"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '"id": 2345678901',
+        '\\"id\\": 2345678901',
+        '{\\"user_id\\":3456789012}',
+        '"run_id": "2345678901"',
+        '\\"Check_Suite_ID\\": \\"2345678901\\"',
+        '"ID": 2345678901.0',
+    ],
+)
+def test_the_post_check_refuses_an_id_key_followed_by_a_long_number_in_raw_text(
+    text: str,
+) -> None:
+    module = _sanitiser()
+
+    with pytest.raises(module.SanitisationError, match="account_id"):
+        module.verify_clean(f"response: {text} and more")
+
+
+def test_a_document_embedded_in_larger_text_with_a_long_id_is_refused() -> None:
+    module = _sanitiser()
+
+    with pytest.raises(module.SanitisationError, match="account_id"):
+        module.sanitise_capture('response: {"id": 2345678901}\n')
+
+
+def test_a_long_number_after_a_key_that_is_not_an_id_is_not_residue() -> None:
+    module = _sanitiser()
+
+    module.verify_clean(
+        '{"duration_ms": 22573, "tool_id": "grep_search__call_8115824605049749200"}'
+    )
+
+
+# --- 7. other forms under id keys ------------------------------------------------------
+
+
+def test_a_digit_only_string_under_an_id_key_becomes_a_digit_string_placeholder() -> None:
+    body = _body({"run_id": "2345678901", "check_suite_id": "3456789012"})
+
+    assert type(body["run_id"]) is str
+    assert body["run_id"].isdigit()
+    assert body["check_suite_id"].isdigit()
+    assert body["run_id"] != body["check_suite_id"]
+    assert "2345678901" not in json.dumps(body)
+
+
+def test_an_id_key_matches_in_any_letter_case() -> None:
+    body = _body({"ID": 2345678901, "Id": 3456789012, "Repository_ID": 4567890123})
+
+    assert {type(value) for value in body.values()} == {int}
+    assert all(0 < value < 1000 for value in body.values())
+
+
+def test_an_integral_float_under_an_id_key_stays_a_float() -> None:
+    body = _body({"id": 2345678901.0})
+
+    assert type(body["id"]) is float
+    assert 0 < body["id"] < 1000
+
+
+def test_one_id_in_three_forms_gets_one_placeholder() -> None:
+    body = _body({"id": 2345678901, "run_id": "2345678901", "parent_id": 2345678901.0})
+
+    assert body["run_id"] == str(body["id"])
+    assert body["parent_id"] == float(body["id"])
+
+
+def test_strings_under_id_keys_that_are_not_digit_only_keep_their_handling() -> None:
+    value = {
+        "tool_id": "grep_search__call_8115824605049749200",
+        "gravatar_id": "",
+        "session_id": "5d0c7e1a-2b3c-4d5e-8f90-a1b2c3d4e5f6",
+    }
+
+    body = _body(value)
+
+    assert body["tool_id"] == value["tool_id"]
+    assert body["gravatar_id"] == ""
+    assert body["session_id"].startswith("00000000-0000-4000-8000-")
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"run_id": "2345678901"},
+        {"ID": 2345678901},
+        {"id": 2345678901.0},
+        {"output": '{"id": 2345678901}'},
+    ],
+)
+def test_the_post_check_refuses_every_form_of_a_large_id(value: dict[str, Any]) -> None:
+    module = _sanitiser()
+
+    with pytest.raises(module.SanitisationError, match="account_id"):
+        module.verify_clean(json.dumps(value))

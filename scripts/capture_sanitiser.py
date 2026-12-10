@@ -14,15 +14,18 @@ Run identifiers are replaced before the token rule, whose entropy heuristic
 would otherwise redact some of them and keep others: a UUID becomes
 ``00000000-0000-4000-8000-<n>`` (still a valid UUID), a prefixed provider id
 such as ``req_…`` or ``ses_…`` becomes ``<prefix>-placeholder-<n>``. A numeric
-id (any integer under a key that is ``id`` or ends in ``_id``, in any nesting)
-stays a JSON number: it becomes a small placeholder integer, the same one in
+id (an integer, an integral float or a digit-only string under a key that is
+``id`` or ends in ``_id``, in any letter case and any nesting, a JSON document
+held whole in a string included) keeps its JSON type: it becomes a small
+placeholder number, the same one in
 the field, in an avatar path, in a review permalink
 (``#pullrequestreview-<n>``, GitHub's own form) and wherever the original
 value is a whole segment of a URL path or the number ending a URL fragment,
 never equal to a number any file of the capture holds. A 40-hex commit SHA
 becomes ``0`` * 32 followed by eight hex digits, still a valid SHA; the
 all-zero SHA is kept as it is. ``verify_clean`` refuses an id above
-``MAX_PLACEHOLDER_NUMBER``, a replaced id of four or more digits that survives
+``MAX_PLACEHOLDER_NUMBER`` (in parsed JSON, in an embedded document, and in
+raw text after an id key), a replaced id of four or more digits that survives
 anywhere, a replaced id of one to three digits that survives as a standalone
 number (unless the capture legitimately holds that number: a non-id integer
 field, or a pull or issue number in a URL), and any 40-hex string that is not
@@ -385,8 +388,63 @@ class CaptureState:
 
 
 def _is_id_key(key: str | None) -> bool:
-    """True when an integer under ``key`` is an id: ``id``, any ``*_id``, an account key."""
-    return key is not None and (key in _ACCOUNT_KEYS or key == "id" or key.endswith(_ID_KEY_SUFFIX))
+    """True when a number under ``key`` is an id: ``id``, any ``*_id``, an account key.
+
+    The match ignores letter case (``ID``, ``Repository_ID``).
+    """
+    if key is None:
+        return False
+    folded = key.lower()
+    return folded in _ACCOUNT_KEYS or folded == "id" or folded.endswith(_ID_KEY_SUFFIX)
+
+
+def _is_account_key(key: str | None) -> bool:
+    return key is not None and key.lower() in _ACCOUNT_KEYS
+
+
+def _numeric_id(value: Any, key: str | None) -> str | None:
+    """The digits of an id under an id key, else ``None``.
+
+    An id is an integer, an integral float or a string of digits only; a
+    boolean, a fraction or any other string (``tool_id``, a UUID, ``""``) is not,
+    and neither is a 40-digit string: that is a commit SHA (``commit_id``), which
+    the SHA rule replaces.
+    """
+    if not _is_id_key(key) or isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        return None if _SHA_PATTERN.fullmatch(value) else value
+    return None
+
+
+def _placeholder_like(value: Any, number: int) -> Any:
+    """``number`` in the JSON type of the id it replaces."""
+    if isinstance(value, float):
+        return float(number)
+    if isinstance(value, str):
+        return str(number)
+    return number
+
+
+def _embedded_document(value: str) -> Any:
+    """The JSON object or list ``value`` holds as a whole, else ``None``.
+
+    A JSON document embedded in a larger text is not parsed: cutting it out
+    soundly needs a parser that knows where it ends. The post-check's raw-text
+    backstop refuses a long id in one instead.
+    """
+    stripped = value.strip()
+    if not stripped or stripped[0] not in "[{":
+        return None
+    try:
+        parsed = json.loads(stripped)
+    except (json.JSONDecodeError, RecursionError):
+        return None
+    return parsed if isinstance(parsed, (dict, list)) else None
 
 
 def _collect_text(text: str, state: CaptureState) -> None:
@@ -407,14 +465,16 @@ def _collect_value(value: Any, state: CaptureState, key: str | None = None) -> N
     elif isinstance(value, list):
         for item in value:
             _collect_value(item, state, key=key)
+    elif (digits := _numeric_id(value, key)) is not None:
+        state.number(digits)
     elif isinstance(value, bool):
         return
     elif isinstance(value, int):
-        if _is_id_key(key):
-            state.number(str(value))
-        else:
-            state.kept_numbers.add(str(value))
+        state.kept_numbers.add(str(value))
     elif isinstance(value, str):
+        embedded = _embedded_document(value)
+        if embedded is not None:
+            _collect_value(embedded, state)
         _collect_text(value, state)
 
 
@@ -649,14 +709,105 @@ def _rewrite_value(value: Any, state: CaptureState, key: str | None = None) -> A
     if isinstance(value, str) and _UUID_PATTERN.fullmatch(value):
         # A UUID keeps its shape under any key, an account key included.
         return _replace_uuids(value, state)
-    if _is_id_key(key) and isinstance(value, int) and not isinstance(value, bool):
-        # A numeric id stays a JSON number: the product reads it as an integer.
-        return state.number(str(value))
-    if key in _ACCOUNT_KEYS and isinstance(value, str) and value != "":
+    digits = _numeric_id(value, key)
+    if digits is not None:
+        # An id keeps its JSON type: the product reads a number as a number.
+        return _placeholder_like(value, state.number(digits))
+    if _is_account_key(key) and isinstance(value, str) and value != "":
         return state.placeholder("account_id", value, "acct-placeholder-{n}")
     if isinstance(value, str):
-        return _apply_rules(value, state)
+        return _apply_rules(_rewrite_embedded(value, state), state)
     return value
+
+
+def _rewrite_ids(value: Any, state: CaptureState, key: str | None = None) -> Any:
+    """``value`` with only its ids and account names replaced (no text rule)."""
+    if isinstance(value, dict):
+        return {name: _rewrite_ids(item, state, key=name) for name, item in value.items()}
+    if isinstance(value, list):
+        return [_rewrite_ids(item, state, key=key) for item in value]
+    digits = _numeric_id(value, key)
+    if digits is not None:
+        return _placeholder_like(value, state.number(digits))
+    if isinstance(value, str) and _UUID_PATTERN.fullmatch(value):
+        return value  # the text rule replaces it in place
+    if _is_account_key(key) and isinstance(value, str) and value != "":
+        return state.placeholder("account_id", value, "acct-placeholder-{n}")
+    if isinstance(value, str):
+        return _rewrite_embedded(value, state)
+    return value
+
+
+def _leaf_changes(
+    before: Any, after: Any, key: str | None = None
+) -> list[tuple[str, Any, Any]] | None:
+    """The (key, old, new) scalar changes from ``before`` to ``after``.
+
+    ``None`` when a change is not a keyed scalar (an element of a top-level
+    list, say), which an in-place edit cannot address.
+    """
+    if isinstance(before, dict):
+        changes: list[tuple[str, Any, Any]] = []
+        for name, item in before.items():
+            found = _leaf_changes(item, after[name], name)
+            if found is None:
+                return None
+            changes.extend(found)
+        return changes
+    if isinstance(before, list):
+        changes = []
+        for item, new in zip(before, after, strict=True):
+            if isinstance(item, (dict, list)):
+                found = _leaf_changes(item, new, key)
+                if found is None:
+                    return None
+                changes.extend(found)
+            elif item != new or type(item) is not type(new):
+                return None
+        return changes
+    if before == after and type(before) is type(after):
+        return []
+    return None if key is None else [(key, before, after)]
+
+
+def _in_place(text: str, changes: list[tuple[str, Any, Any]]) -> str:
+    """Replace each changed value right after its key, leaving every other byte."""
+    for key, old, new in changes:
+        literal = (
+            rf"{int(old)}(?:\.0+)?"
+            if isinstance(old, float)
+            else re.escape(json.dumps(old, ensure_ascii=False))
+        )
+        pattern = re.compile(
+            rf"(?P<head>(?:^|[{{,\[])\s*{re.escape(json.dumps(key))}\s*:\s*){literal}(?=\s*[,}}\]])"
+        )
+        replacement = json.dumps(new, ensure_ascii=False)
+        text = pattern.sub(lambda match, value=replacement: match.group("head") + value, text)
+    return text
+
+
+def _rewrite_embedded(value: str, state: CaptureState) -> str:
+    """Rewrite the ids of a JSON document ``value`` holds; keep every other byte.
+
+    A document that needs no change is returned as it is. A changed one is
+    edited in place (each value right after its key); only when the edited
+    text does not parse back to the rewritten document is it serialised again.
+    """
+    embedded = _embedded_document(value)
+    if embedded is None:
+        return value
+    rewritten = _rewrite_ids(embedded, state)
+    if rewritten == embedded and json.dumps(rewritten) == json.dumps(embedded):
+        return value
+    changes = _leaf_changes(embedded, rewritten)
+    if changes is not None:
+        edited = _in_place(value, changes)
+        try:
+            if json.dumps(json.loads(edited)) == json.dumps(rewritten):
+                return edited
+        except json.JSONDecodeError:
+            pass
+    return json.dumps(rewritten, ensure_ascii=False)
 
 
 def _rewrite_line(line: str, state: CaptureState) -> str:
@@ -747,17 +898,33 @@ def _json_documents(content: str) -> list[Any]:
 
 
 def _large_account_numbers(value: Any, key: str | None = None) -> bool:
-    """True when an id key holds a number above the placeholder range."""
+    """True when an id key holds an id above the placeholder range, at any depth.
+
+    An id is an integer, an integral float or a digit-only string; a JSON
+    document held in a string is searched too.
+    """
     if isinstance(value, dict):
         return any(_large_account_numbers(item, name) for name, item in value.items())
     if isinstance(value, list):
         return any(_large_account_numbers(item, key) for item in value)
-    return (
-        _is_id_key(key)
-        and isinstance(value, int)
-        and not isinstance(value, bool)
-        and value > MAX_PLACEHOLDER_NUMBER
-    )
+    digits = _numeric_id(value, key)
+    if digits is not None:
+        return int(digits) > MAX_PLACEHOLDER_NUMBER
+    if isinstance(value, str):
+        embedded = _embedded_document(value)
+        return embedded is not None and _large_account_numbers(embedded)
+    return False
+
+
+#: The raw-text backstop: a key that is ``id`` or ends in ``_id`` (any letter
+#: case, plain or backslash-escaped quotes) followed by a number or a digit-only
+#: string of four to 39 digits (40 digits is a commit SHA). A placeholder is never that long, so any
+#: match is a real id, wherever the text holds it (a document embedded in prose,
+#: a stderr line, JSON escaped inside a string).
+_RAW_ID_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r'(?i)\\*"(?:[a-z0-9_]*_)?id\\*"\s*:\s*'
+    r'(?:\d{4,}(?:\.0+)?(?![\d.eE])|\\*"\d{4,39}\\*")'
+)
 
 
 def _surviving_ids(content: str, replaced: set[str], kept: set[str]) -> bool:
@@ -789,7 +956,9 @@ def verify_clean(
     """
     _refuse_forbidden_literals(content, forbid_literals)
     residue: list[str] = []
-    if any(_large_account_numbers(document) for document in _json_documents(content)):
+    if any(
+        _large_account_numbers(document) for document in _json_documents(content)
+    ) or _RAW_ID_PATTERN.search(content):
         residue.append("account_id")
     replaced = set(replaced_numbers)
     if _surviving_ids(content, replaced, set(kept_numbers)):

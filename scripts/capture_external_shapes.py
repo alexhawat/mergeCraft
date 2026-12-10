@@ -55,7 +55,10 @@ plus ``<out>/index.json`` naming every (source, scenario) as ``captured`` or
 scenarios (``--providers none`` runs the GitHub scenarios alone) replaces the
 rows it attempted and keeps, unchanged, every earlier row it did not attempt
 whose capture directory exists in ``--out`` (or that is ``not_captured``); an
-``index.json`` it cannot read refuses the run. When ``ok`` fails, the cause the
+``index.json`` it cannot read refuses the run. A capture's files replace the
+earlier directory only once all are written; when an attempt fails and an
+intact earlier capture is in ``--out``, its row stays ``captured`` and stderr
+says the earlier capture was kept. When ``ok`` fails, the cause the
 CLI reported is printed on stderr, sanitised, and the index records only the
 exit code and that the cause was not recorded. Version pins come from
 ``docker/agent-clis/package.json``; a different CLI version is refused unless
@@ -348,6 +351,10 @@ class CaptureError(RuntimeError):
     """The capture cannot proceed; the operator must fix the environment."""
 
 
+class CaptureWriteError(RuntimeError):
+    """A capture's files could not be written; the earlier capture, if any, is kept."""
+
+
 @dataclass(slots=True)
 class _Index:
     """One row per (source, scenario); a later outcome replaces an earlier one."""
@@ -403,7 +410,12 @@ def _pins() -> dict[str, str]:
     return {name: str(version) for name, version in dependencies.items()}
 
 
-def _binary_version(binary: str) -> str:
+def _binary_version(binary: str, *, forbid_literals: Mapping[str, str]) -> str:
+    """The CLI's version; raise ``CaptureError`` with a fixed reason when there is none.
+
+    Unparsable ``--version`` output is shown to the operator on stderr,
+    sanitised, and never quoted in the index (the same rule as a failed ``ok``).
+    """
     path = shutil.which(binary)
     if path is None:
         raise CaptureError(f"{binary} is not on PATH; run inside the Action image")
@@ -412,7 +424,15 @@ def _binary_version(binary: str) -> str:
     )
     match = _SEMVER.search(completed.stdout or completed.stderr)
     if match is None:
-        raise CaptureError(f"{binary} --version printed no version: {completed.stdout!r}")
+        shown = _operator_text(
+            " ".join(_ANSI_ESCAPE.sub("", completed.stdout or completed.stderr).split()),
+            forbid_literals=forbid_literals,
+        )
+        print(f"{binary} --version printed: {shown or '(nothing)'}", file=sys.stderr)
+        raise CaptureError(
+            f"{binary} --version printed no version; its output was shown to the operator "
+            "on stderr and is not recorded"
+        )
     return match.group()
 
 
@@ -456,6 +476,53 @@ def _write(path: Path, content: str, *, forbid_literals: Mapping[str, str]) -> N
     path.write_bytes(content.encode("utf-8"))
 
 
+def _write_capture(
+    directory: Path, files: Mapping[str, str], *, forbid_literals: Mapping[str, str]
+) -> None:
+    """Write one capture's files as a whole, or leave ``directory`` as it was.
+
+    Every file is checked first, then written into a hidden staging directory
+    beside ``directory``, which replaces it only once every file is written. A
+    refusal or a failed write therefore never leaves a half-written capture in
+    place of an earlier one; a failed write raises ``CaptureWriteError``.
+    """
+    for content in files.values():
+        check_literals(content, forbid_literals=forbid_literals)
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=f".{directory.name}.new-", dir=directory.parent))
+    previous: Path | None = None
+    try:
+        staging.chmod(0o755)
+        for name, content in files.items():
+            _write(staging / name, content, forbid_literals=forbid_literals)
+        if directory.exists():
+            previous = directory.parent / f".{directory.name}.old-{secrets.token_hex(4)}"
+            directory.rename(previous)
+        staging.rename(directory)
+    except OSError as exc:
+        if previous is not None and not directory.exists():
+            previous.rename(directory)
+        shutil.rmtree(staging, ignore_errors=True)
+        raise CaptureWriteError(f"writing the capture failed ({type(exc).__name__})") from exc
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    if previous is not None:
+        try:
+            shutil.rmtree(previous)
+        except OSError as exc:
+            print(
+                f"the replaced capture {previous} could not be removed "
+                f"({type(exc).__name__}); remove it before committing",
+                file=sys.stderr,
+            )
+
+
+def _capture_intact(out: Path, source: str, scenario: str) -> bool:
+    """True when ``out`` holds a loadable capture (``tests/support/recorded.capture_exists``)."""
+    return (out / source / scenario / "manifest.json").is_file()
+
+
 def _read_earlier_index(out: Path) -> list[dict[str, Any]]:
     """The rows of the ``index.json`` already in ``out``; raise when it cannot be read.
 
@@ -486,10 +553,13 @@ def _merged_rows(
 ) -> list[dict[str, Any]]:
     """This run's rows merged into the earlier index.
 
-    A (source, scenario) this run attempted gets this run's row. One it did not
-    attempt keeps its earlier row unchanged when its capture directory exists in
-    ``out``, or when the earlier row is ``not_captured`` (still true); an earlier
-    ``captured`` row whose directory is gone becomes "not selected".
+    A (source, scenario) this run attempted gets this run's row, except when
+    the attempt failed and ``out`` still holds an intact earlier capture: the
+    row then stays ``captured`` (index and disk agree) and stderr says the
+    earlier capture was kept. One it did not attempt keeps its earlier row
+    unchanged when its capture directory exists in ``out``, or when the earlier
+    row is ``not_captured`` (still true); an earlier ``captured`` row whose
+    directory is gone becomes "not selected".
     """
     attempted = {
         (entry["source"], entry["scenario"])
@@ -504,7 +574,7 @@ def _merged_rows(
             continue
         seen.add(key)
         if key in attempted:
-            merged.append(cast("dict[str, Any]", index.row(*key)))
+            merged.append(_attempted_row(out, cast("dict[str, Any]", index.row(*key))))
         elif (out / key[0] / key[1]).is_dir() or row["status"] == "not_captured":
             merged.append(row)
         else:
@@ -517,9 +587,24 @@ def _merged_rows(
                 }
             )
     merged.extend(
-        entry for entry in index.entries if (entry["source"], entry["scenario"]) not in seen
+        _attempted_row(out, entry) if (entry["source"], entry["scenario"]) in attempted else entry
+        for entry in index.entries
+        if (entry["source"], entry["scenario"]) not in seen
     )
     return merged
+
+
+def _attempted_row(out: Path, row: dict[str, Any]) -> dict[str, Any]:
+    """This run's row, or ``captured`` when a failed attempt left an earlier capture intact."""
+    source, scenario = row["source"], row["scenario"]
+    if row["status"] == "captured" or not _capture_intact(out, source, scenario):
+        return row
+    print(
+        f"{source}/{scenario}: this run's attempt failed ({row.get('reason', 'no reason')}); "
+        "the earlier capture was kept",
+        file=sys.stderr,
+    )
+    return {"source": source, "scenario": scenario, "status": "captured"}
 
 
 def _write_index(
@@ -602,10 +687,15 @@ def _write_provider_capture(
         manifest["kept_lines"] = kept_lines
     directory = out / source / scenario
     manifest_text = json.dumps(manifest, indent=2) + "\n"
-    check_literals(manifest_text, forbid_literals=forbid_literals)
-    _write(directory / "stream.ndjson", stream.content, forbid_literals=forbid_literals)
-    _write(directory / "stderr.txt", errors.content, forbid_literals=forbid_literals)
-    _write(directory / "manifest.json", manifest_text, forbid_literals=forbid_literals)
+    _write_capture(
+        directory,
+        {
+            "stream.ndjson": stream.content,
+            "stderr.txt": errors.content,
+            "manifest.json": manifest_text,
+        },
+        forbid_literals=forbid_literals,
+    )
 
 
 def _today() -> str:
@@ -666,13 +756,18 @@ def _failure_cause(stdout: str, stderr: str, *, forbid_literals: Mapping[str, st
         lines = [line for line in _ANSI_ESCAPE.sub("", stderr).splitlines() if line.strip()]
         message = lines[-1] if lines else ""
     message = " ".join(_ANSI_ESCAPE.sub("", message).split())
+    return _operator_text(message, forbid_literals=forbid_literals)
+
+
+def _operator_text(message: str, *, forbid_literals: Mapping[str, str]) -> str:
+    """``message`` sanitised, checked and cut for the operator's terminal; never for a file."""
     if not message:
         return ""
     try:
         clean = sanitise_capture(message).content
         check_literals(clean, forbid_literals=forbid_literals)
     except SanitisationError as exc:
-        return f"(the cause was withheld: {exc})"
+        return f"(withheld: {exc})"
     if len(clean) > MAX_CAUSE_CHARACTERS:
         clean = clean[: MAX_CAUSE_CHARACTERS - 1].rstrip() + "…"
     return clean
@@ -819,7 +914,7 @@ def _capture_provider(
     """Run one scenario; return the ``ok`` run when it was captured."""
     binary = CAPTURE_INVOCATIONS[source][0]
     try:
-        version = _binary_version(binary)
+        version = _binary_version(binary, forbid_literals=forbid_literals)
     except CaptureError as exc:
         index.skipped(source, scenario, str(exc))
         return None
@@ -1054,7 +1149,7 @@ def _capture_source(
                     _capture_truncated(
                         source, ok_run, out=out, forbid_literals=forbid_literals, index=index
                     )
-                except SanitisationError as exc:
+                except (SanitisationError, CaptureWriteError) as exc:
                     index.refuse(source, scenario, str(exc))
             continue
         row = index.row(source, scenario)
@@ -1071,7 +1166,7 @@ def _capture_source(
                 forbid_literals=forbid_literals,
                 index=index,
             )
-        except SanitisationError as exc:
+        except (SanitisationError, CaptureWriteError) as exc:
             # Nothing of this capture was written; the scenarios after it still run.
             index.refuse(source, scenario, str(exc))
             result = None
@@ -1153,9 +1248,11 @@ def _write_github_capture(
     }
     directory = out / GITHUB_SOURCE / scenario
     manifest_text = json.dumps(manifest, indent=2) + "\n"
-    check_literals(manifest_text, forbid_literals=forbid_literals)
-    _write(directory / "response.json", body.content, forbid_literals=forbid_literals)
-    _write(directory / "manifest.json", manifest_text, forbid_literals=forbid_literals)
+    _write_capture(
+        directory,
+        {"response.json": body.content, "manifest.json": manifest_text},
+        forbid_literals=forbid_literals,
+    )
 
 
 def _record_github_capture(
@@ -1182,7 +1279,7 @@ def _record_github_capture(
             notes=notes,
             forbid_literals=forbid_literals,
         )
-    except SanitisationError as exc:
+    except (SanitisationError, CaptureWriteError) as exc:
         index.refuse(GITHUB_SOURCE, scenario, str(exc))
         return
     except ValueError:

@@ -61,10 +61,14 @@ _EARLIER: list[dict[str, Any]] = [
 
 
 def _github_only(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, out: Path, *extra: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    out: Path,
+    *extra: str,
+    review_status: int = 200,
 ) -> tuple[int, _FakeGitHub]:
     module = _script()
-    fake = _FakeGitHub()
+    fake = _FakeGitHub(review_status=review_status)
     monkeypatch.setattr(
         module,
         "_make_client",
@@ -210,3 +214,138 @@ def test_a_codex_home_that_cannot_be_removed_fails_the_run(
 
     assert code != 0
     assert "Codex home" in capsys.readouterr().err
+
+
+# --- a failed re-attempt keeps a good earlier capture ----------------------------------
+
+
+def _earlier_review_created(out: Path) -> dict[str, str]:
+    """An earlier, intact ``review_created`` capture; return its files' text."""
+    _existing_corpus(out, [_row("github-rest", "review_created")])
+    directory = _capture(out, "github-rest", "review_created")
+    (directory / "response.json").write_text('{"earlier": true}\n', encoding="utf-8")
+    return _files(directory)
+
+
+def _files(directory: Path) -> dict[str, str]:
+    return {path.name: path.read_text(encoding="utf-8") for path in sorted(directory.iterdir())}
+
+
+def test_a_failed_re_attempt_keeps_the_earlier_capture_and_its_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "recorded"
+    before = _earlier_review_created(out)
+    code, _fake = _github_only(
+        tmp_path, monkeypatch, out, "--scenarios", "review_created", review_status=500
+    )
+
+    assert code == 0
+    assert _index(out)[("github-rest", "review_created")] == _row("github-rest", "review_created")
+    assert _files(_capture(out, "github-rest", "review_created")) == before
+    err = capsys.readouterr().err
+    assert "github-rest/review_created" in err
+    assert "earlier capture was kept" in err
+
+
+def test_a_refused_re_attempt_keeps_the_earlier_capture_and_its_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "recorded"
+    before = _earlier_review_created(out)
+
+    code, _fake = _github_only(
+        tmp_path,
+        monkeypatch,
+        out,
+        "--scenarios",
+        "review_created",
+        "--forbid-literal",
+        "COMMENTED",
+    )
+
+    assert code == 2
+    assert _index(out)[("github-rest", "review_created")] == _row("github-rest", "review_created")
+    assert _files(_capture(out, "github-rest", "review_created")) == before
+
+
+def test_a_write_that_fails_part_way_leaves_the_earlier_capture_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "recorded"
+    before = _earlier_review_created(out)
+    module = _script()
+    real_write = module._write
+
+    def _failing_write(path: Path, content: str, **kwargs: Any) -> None:
+        if path.name == "manifest.json":
+            raise OSError(28, "No space left on device")
+        real_write(path, content, **kwargs)
+
+    fake = _FakeGitHub()
+    monkeypatch.setattr(module, "_write", _failing_write)
+    monkeypatch.setattr(
+        module,
+        "_make_client",
+        lambda token: httpx.Client(
+            base_url="https://api.github.com", transport=httpx.MockTransport(fake.handler)
+        ),
+    )
+    monkeypatch.setenv("GH_TOKEN", "public-parser-fixture")
+    _env(tmp_path / "bin", monkeypatch, tmp_path)
+
+    code = module.main(
+        [
+            "--providers",
+            "none",
+            "--github-repo",
+            "octo-scratch/sandbox-repo",
+            "--scenarios",
+            "review_created",
+            "--out",
+            str(out),
+        ]
+    )
+
+    assert code == 2
+    assert _files(_capture(out, "github-rest", "review_created")) == before
+    assert sorted(path.name for path in (out / "github-rest").iterdir()) == ["review_created"]
+    assert _index(out)[("github-rest", "review_created")] == _row("github-rest", "review_created")
+
+
+def test_a_failed_first_attempt_leaves_no_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / "recorded"
+    code, _fake = _github_only(
+        tmp_path, monkeypatch, out, "--scenarios", "review_created", review_status=500
+    )
+
+    assert code == 0
+    assert _index(out)[("github-rest", "review_created")]["status"] == "not_captured"
+    assert not _capture(out, "github-rest", "review_created").exists()
+
+
+# --- a --version that prints no version -----------------------------------------------
+
+
+def test_unparsable_version_output_is_shown_and_not_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from tests.scripts.test_capture_external_shapes import _fake_cli
+
+    module = _script()
+    bin_dir = tmp_path / "bin"
+    _fake_cli(bin_dir, "claude", version="licensed to zq-billing-team")
+    _env(bin_dir, monkeypatch, tmp_path)
+    out = tmp_path / "recorded"
+
+    module.main(["--providers", "claude-code", "--scenarios", "ok", "--out", str(out)])
+
+    reason = _index(out)[("claude-code", "ok")]["reason"]
+    assert "zq-billing-team" not in (out / "index.json").read_text(encoding="utf-8")
+    assert reason == (
+        "claude --version printed no version; its output was shown to the operator "
+        "on stderr and is not recorded"
+    )
+    assert "licensed to zq-billing-team" in capsys.readouterr().err
