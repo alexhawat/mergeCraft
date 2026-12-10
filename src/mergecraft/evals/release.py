@@ -173,6 +173,11 @@ def _run_identity_error(
         return f"published detection run was recorded on a different corpus: {expected_model}"
     if result.pins.working_tree_clean is not True:
         return f"published detection run was not produced from a clean checkout: {expected_model}"
+    if result.pins.line_slack != manifest.scoring_line_slack:
+        return (
+            f"published detection run line slack {result.pins.line_slack} is not the campaign's "
+            f"line slack {manifest.scoring_line_slack}: {expected_model}"
+        )
     if detection.model != expected_model or detection.provider != expected_model.split("/", 1)[0]:
         return f"published detection run identity does not match the manifest: {expected_model}"
     if detection.cases_failed or detection.failed_case_ids:
@@ -200,6 +205,8 @@ def _manifest_case_classes(
     """Count the manifest cases from their frozen baselines, not their labels."""
     clean = defective = 0
     for case in manifest.cases:
+        if not case.closed_world:
+            raise ValueError(f"campaign case is not scored closed-world: {case.case_id}")
         baseline = manifest_root / case.baseline_path
         try:
             digest = sha256_file(baseline)
@@ -285,7 +292,7 @@ def _recomputed_error(
                         json.loads(raw),
                         baselines[row.case_id],
                         closed_world=closed_world[row.case_id],
-                        slack=result.pins.line_slack,
+                        slack=manifest.scoring_line_slack,
                         verdict=execution.verdict,
                     )
                 except ValueError as exc:

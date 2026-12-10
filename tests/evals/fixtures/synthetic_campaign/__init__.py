@@ -282,12 +282,18 @@ def _case_payload(spec: CaseSpec, *, selector: str) -> dict[str, Any]:
 
 
 def build(
-    root: Path, *, clean: int = 4, defective: int = 4, synthetic: bool = True
+    root: Path,
+    *,
+    clean: int = 4,
+    defective: int = 4,
+    synthetic: bool = True,
+    line_slack: int | None = None,
 ) -> SyntheticCampaign:
     """Write a campaign with ``clean`` and ``defective`` cases below ``root``.
 
     ``synthetic=False`` drops the markers and the id prefix (see the module
     docstring); pass it only for a tree under a test's ``tmp_path``.
+    ``line_slack`` is declared in the manifest when given; the runs use it.
     """
     root.mkdir(parents=True, exist_ok=True)
     prefix = "synthetic-" if synthetic else ""
@@ -462,6 +468,8 @@ def build(
         "samples": [defect_sample, clean_sample],
         "max_attempts_per_case": MAX_ATTEMPTS_PER_CASE,
     }
+    if line_slack is not None:
+        manifest["line_slack"] = line_slack
     manifest_path = root / "manifest.json"
     manifest_hash = _write_json(manifest_path, manifest)
     protocol = {
@@ -537,6 +545,7 @@ def write_runs(
     context = json.loads(campaign.protocol_path.read_text(encoding="utf-8"))["context_sha256"]
     template = run_structural_replay(campaign.root / "missing-bank")
     manifest = BenchmarkCampaignManifest.model_validate_json(campaign.manifest_path.read_bytes())
+    slack = LINE_SLACK if manifest.line_slack is None else manifest.line_slack
     # The campaign seals the labels before its first attempt and logs every
     # attempt, as ``evals.repeated_detection.run_campaign`` does.
     seals = seal_labels(
@@ -592,6 +601,7 @@ def write_runs(
                     "mode_prompt_versions": {"review": "synthetic-1"},
                     "judge_pins": {},
                     "recorded_at": started,
+                    "line_slack": slack,
                 }
             )
             detection = run_live_detection(
@@ -600,7 +610,7 @@ def write_runs(
                 model=model,
                 review_fn=logged,
                 results_dir=results_dir,
-                slack=LINE_SLACK,
+                slack=slack,
                 immutable_model_pin=model,
             )
             result = template.model_copy(update={"pins": pins, "detection": detection})

@@ -59,6 +59,10 @@ pinned execution identity, three complete runs per provider and the 30 clean and
    differs by more than 1e-9, is refused. Each record is listed in its run's
    result set with its SHA-256 (the result set is itself pinned by the summary
    and the run receipt); a missing record or one whose hash differs is refused.
+   The gate scores with the campaign's own line slack, not the one a result set
+   states: 3 lines (the scorer's default) unless the manifest declares
+   `line_slack`, which may not exceed 5. A run whose `line_slack` pin differs is
+   refused, and so is a case whose baseline is not scored closed-world.
 2. **Sealed labels and resolution.** Before its first review attempt the
    campaign records a seal for each rater's label set and for the written
    resolution in `seals.json`: the SHA-256 of the file's canonical content

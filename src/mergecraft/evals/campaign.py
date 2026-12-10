@@ -4,6 +4,8 @@ Module: mergecraft.evals.campaign
 Depends: pydantic
 
 Exports:
+    Constants:
+        MAX_LINE_SLACK — Widest line slack a manifest may declare.
     Classes:
         CampaignCaseProvenance — Where a case came from and why it was selected.
         CampaignCase — One patch-bearing campaign case.
@@ -32,6 +34,8 @@ from typing import Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from mergecraft.evals.scoring import DEFAULT_LINE_SLACK
+
 _SHA256_PATTERN = r"^[0-9a-f]{64}$"
 _COMMIT_PATTERN = r"^[0-9a-f]{40}$"
 _SAFE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
@@ -59,6 +63,14 @@ LANGUAGES: frozenset[str] = frozenset(
 ALLOWED_CASE_LICENCES: frozenset[str] = frozenset(
     {"MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MPL-2.0"}
 )
+
+
+#: Widest line slack a manifest may declare in place of ``DEFAULT_LINE_SLACK``.
+#: The slack lets a finding anchored on the statement next to a one-line defect
+#: still count as finding it. Five lines keeps a match inside the defect's own
+#: few statements; a wider window starts to credit a finding about a different
+#: statement (or function) with the defect, which inflates precision and recall.
+MAX_LINE_SLACK = 5
 
 
 class CampaignCaseProvenance(BaseModel):
@@ -217,9 +229,16 @@ class BenchmarkCampaignManifest(BaseModel):
     # per run; the release gate refuses a manifest without either.
     samples: list[CampaignSample] = Field(default_factory=list)
     max_attempts_per_case: int | None = Field(default=None, gt=0)
+    # The line slack every run scores with. Unset means ``DEFAULT_LINE_SLACK``;
+    # a declared value may not exceed ``MAX_LINE_SLACK``.
+    line_slack: int | None = Field(default=None, ge=0)
 
     @model_validator(mode="after")
     def _validate_campaign(self) -> Self:
+        if self.line_slack is not None and self.line_slack > MAX_LINE_SLACK:
+            raise ValueError(
+                f"line_slack {self.line_slack} exceeds the maximum of {MAX_LINE_SLACK} lines"
+            )
         if _SAFE_ID_RE.fullmatch(self.campaign_id) is None:
             raise ValueError("campaign_id must be one safe path component")
         if len(self.models) != 2 or len(set(self.models)) != 2:
@@ -269,6 +288,11 @@ class BenchmarkCampaignManifest(BaseModel):
         if self.reserved_spend_usd > self.total_campaign_spend_ceiling_usd:
             raise ValueError("conservative campaign reservation exceeds the spend ceiling")
         return self
+
+    @property
+    def scoring_line_slack(self) -> int:
+        """The line slack every run of this campaign must score with."""
+        return DEFAULT_LINE_SLACK if self.line_slack is None else self.line_slack
 
     @property
     def reserved_spend_usd(self) -> float:

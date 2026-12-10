@@ -34,7 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `CI (test tier)` workflow. The full matrix still runs on the promotion into `main`. The
   check is advisory until the `protect-test` ruleset requires it.
 - The review-quality release gate (`mergecraft eval gate --require-published-detection`)
-  recomputes every number it compares from the per-case records, and refuses a campaign whose
+  recomputes every number it compares from the per-case records with the campaign's own line
+  slack (the default, or a declared value of at most 5), and refuses a campaign whose
   labels or resolution were not sealed before the first run, whose cases are not the recorded
   random draw, or whose attempt log is missing or shows more attempts than declared. The
   campaign runner writes the seals and the attempt log and asks for a reason before a re-run.

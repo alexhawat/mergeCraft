@@ -492,3 +492,69 @@ def test_a_campaign_that_keeps_every_rule_passes(tmp_path: Path) -> None:
     check = check_published_detection(campaign.root)
 
     assert check.passed, check.reason
+
+
+# --- scoring parameters ---------------------------------------------------------------
+
+
+def _set_run_line_slack(campaign: SyntheticCampaign, slack: int) -> None:
+    for run in sorted(campaign.results_dir.glob("repeat-*.json")):
+        if run.name.endswith(".receipt.json"):
+            continue
+        result = _read(run)
+        result["pins"]["line_slack"] = slack
+        _write(run, result)
+        _repin_run(campaign, run)
+
+
+def test_a_line_slack_the_manifest_does_not_declare_is_refused(tmp_path: Path) -> None:
+    """Every run agreeing on a wide slack does not make it the campaign's slack."""
+    campaign = _campaign(tmp_path)
+    _set_run_line_slack(campaign, 1_000_000)
+
+    _refused(campaign, "line slack")
+
+
+def test_a_declared_line_slack_the_runs_did_not_use_is_refused(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    manifest = _read(campaign.manifest_path)
+    manifest["line_slack"] = 4
+    _rewrite_manifest(campaign, manifest)
+
+    _refused(campaign, "line slack")
+
+
+def test_a_declared_line_slack_above_the_cap_is_refused(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    manifest = _read(campaign.manifest_path)
+    manifest["line_slack"] = 1_000_000
+    _rewrite_manifest(campaign, manifest)
+    _set_run_line_slack(campaign, 1_000_000)
+
+    _refused(campaign, "line_slack")
+
+
+def test_a_declared_line_slack_the_runs_used_passes(tmp_path: Path) -> None:
+    from mergecraft.evals.release import check_published_detection
+
+    campaign = build(tmp_path / "campaign", clean=30, defective=30, synthetic=False, line_slack=4)
+    write_runs(campaign)
+
+    check = check_published_detection(campaign.root)
+
+    assert check.passed, check.reason
+
+
+def test_an_open_world_case_is_refused(tmp_path: Path) -> None:
+    """Every case is scored closed-world; the manifest cannot switch a case off it."""
+    campaign = _campaign(tmp_path)
+    receipt = _read(campaign.receipt_path)
+    manifest = _read(campaign.manifest_path)
+    case = manifest["cases"][0]
+    case["closed_world"] = False
+    receipt["case_hashes"][case["case_id"]]["closed_world"] = False
+    _write(campaign.receipt_path, receipt)
+    manifest["detection_label_receipt_sha256"] = _sha(campaign.receipt_path)
+    _rewrite_manifest(campaign, manifest)
+
+    _refused(campaign, "closed-world")

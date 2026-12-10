@@ -597,7 +597,11 @@ def run_campaign(
                 raise ValueError("reported campaign spend ceiling reached before all runs")
             provider = model.split("/", 1)[0]
             pins = template.pins.model_copy(
-                update={"corpus_commit": manifest.corpus_commit, "recorded_at": datetime.now(UTC)}
+                update={
+                    "corpus_commit": manifest.corpus_commit,
+                    "recorded_at": datetime.now(UTC),
+                    "line_slack": manifest.scoring_line_slack,
+                }
             )
             observations = _ReviewObservations()
             kept: dict[str, int] = {}
@@ -614,6 +618,7 @@ def run_campaign(
                     kept=kept,
                 ),
                 results_dir=results_dir,
+                slack=manifest.scoring_line_slack,
                 immutable_model_pin=model,
                 budget=budget,
             )
@@ -668,7 +673,7 @@ def _summarize_provider(
                 json.loads(raw),
                 load_baseline_issues(json.loads(case.baseline_path.read_bytes())),
                 closed_world=case.closed_world,
-                slack=result.pins.line_slack,
+                slack=campaign.manifest.scoring_line_slack,
                 verdict=receipt.verdict,
             )
             if receipt.cost_usd is not None and recorded_costs.get(row.case_id) != receipt.cost_usd:
@@ -717,6 +722,8 @@ def summarize_campaign(protocol_path: Path, results_dir: Path) -> dict[str, obje
             result = BenchmarkResultSet.model_validate_json(data)
             if result.detection is None or result.pins.working_tree_clean is not True:
                 raise ValueError(f"{path.name}: missing clean-checkout detection result")
+            if result.pins.line_slack != campaign.manifest.scoring_line_slack:
+                raise ValueError(f"{path.name}: line slack is not the campaign's line slack")
             raw_dir = Path(result.detection.raw_findings_dir).resolve()
             if raw_dir in raw_dirs or raw_dir.parent != (results_dir / "raw-findings").resolve():
                 raise ValueError(f"{path.name}: repeated or out-of-campaign raw findings directory")
