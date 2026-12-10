@@ -45,18 +45,25 @@ is redacted, so a secret in the diff or the page reaches TypeSafe.
 
 | Pack | Fields sent | Sent by | How often |
 | --- | --- | --- | --- |
-| `unit/v1` | `path`, `hunk` (the hunk text), `unit_id` | local review | once per changed hunk that no analyzer finding already covers |
-| `evidence/v1` | `claim` (finding message), `section` (the finding's first cited evidence), `path`, `start_line`, `end_line` | local review | once per review and analyzer finding |
-| `claim/v1` | `claim` (one prose claim from the rendered review), `findings_table`, `terminal_verdict` | local review | once per extracted claim |
-| `lens/v1` | `diff` (the whole review diff) | local review | once per review |
+| `unit/v1` | `path`, `hunk` (the hunk text), `unit_id` | local review, Action PR review | once per changed hunk that no analyzer finding already covers |
+| `evidence/v1` | `claim` (finding message), `section` (the finding's first cited evidence), `path`, `start_line`, `end_line` | local review, Action PR review | once per review and analyzer finding |
+| `claim/v1` | `claim` (one prose claim from the rendered review), `findings_table`, `terminal_verdict` | local review, Action PR review | once per extracted claim |
+| `lens/v1` | `diff` (the whole review diff) | local review, Action PR review | once per review |
 | `risk/v1` | `diff` (excerpt of the PR diff) | PR review when `risk.mode: jev` | once per review before agent dispatch; may only **raise** the deterministic blast-radius lane |
 | `criterion/v1` | `criterion`, `page` (observed page text) | `mergecraft verify-behavior` | once per acceptance criterion |
 | `repro/v1` | `claim` (reproduction claim), `page` | `mergecraft verify-behavior` | once per run with a reproduction claim |
 
 "Local review" means the offline review engine behind `mergecraft review` and
-the `mergecraft mcp serve` review tool. A dry run makes no Jev call. The four
-local-review packs run after the generative review has finished. `align/v1` is
-registered, but no production path calls it.
+the `mergecraft mcp serve` review tool. A dry run makes no Jev call. "Action PR
+review" means the GitHub Action's review (`mergecraft gha`) with
+`TYPESAFE_API_KEY` in the workflow environment. On a local review the four
+packs they share run after the generative review has finished. On the Action
+they run whenever the run writes its run record: after a full review, a lite
+review, or a run whose model verdict was not accepted, and on untrusted runs
+too (fenced, still sent). `claim/v1` runs only when the run has a review body.
+Their answer is an advisory section of the run record and never changes the
+approval.
+`align/v1` is registered, but no production path calls it.
 
 The GitHub Action PR review (`mergecraft gha`) can call `risk/v1` before agent
 dispatch. It requires `risk.mode: jev` in the PR base config, Jev and the pack

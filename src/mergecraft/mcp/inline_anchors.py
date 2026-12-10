@@ -354,6 +354,37 @@ def is_comments_anchor_422_response(response: object) -> bool:
     return any(_is_anchor_related_error(error) for error in errors)
 
 
+# GitHub's wording when the account that opened the pull request submits a review
+# event it may not use there. The body and the comments are fine; only the event
+# is refused, so the same review can still be posted with another event.
+_EVENT_NOT_ALLOWED_422_MESSAGES: tuple[tuple[str, str], ...] = (
+    ("can not request changes on your own pull request", "REQUEST_CHANGES"),
+    ("can not approve your own pull request", "APPROVE"),
+)
+
+
+def refused_review_event_422(response: object) -> str | None:
+    """Return the review event a 422 refuses for this account on this pull request.
+
+    Matches GitHub's own messages, case-insensitively, in ``errors[]`` strings
+    and in ``message``. Returns ``"REQUEST_CHANGES"`` or ``"APPROVE"``, or
+    ``None`` for every other 422.
+    """
+    payload = _response_json(response)
+    if payload is None:
+        return None
+    texts = [str(payload.get("message") or "")]
+    errors = payload.get("errors")
+    if isinstance(errors, list):
+        texts.extend(error for error in errors if isinstance(error, str))
+    for text in texts:
+        lowered = text.lower()
+        for message, event in _EVENT_NOT_ALLOWED_422_MESSAGES:
+            if message in lowered:
+                return event
+    return None
+
+
 __all__ = [
     "InlineAnchorAdjustment",
     "InlineAnchorIndex",
@@ -363,5 +394,6 @@ __all__ = [
     "format_demoted_inline_comment",
     "is_comments_anchor_422_response",
     "parse_comment_422_index",
+    "refused_review_event_422",
     "valid_finding_line",
 ]

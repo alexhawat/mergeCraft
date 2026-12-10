@@ -47,7 +47,9 @@ def _is_completed_review(review: dict[str, Any]) -> bool:
         return True
     if state != "COMMENTED":
         return False
-    body = str(review.get("body") or "").lstrip()
+    from mergecraft.mcp.review_publish import without_refused_request_changes_line
+
+    body = without_refused_request_changes_line(str(review.get("body") or "").lstrip())
     if not body.startswith(f"{DETERMINISTIC_RECORD_MARKER}\n### mergeCraft run record\n"):
         return False
     record, separator, _prose = body.partition(REVIEW_BODY_MARKER)
@@ -556,6 +558,32 @@ async def _policy_before_agentless_tier(ctx: RunContext, pull_number: int, *, ga
         logger.info("{}: the complete file listing could not be read", gate)
         return False
     return _policy_on_listed_paths(ctx, paths, base_sha=base_sha, gate=gate)
+
+
+def _superseded_at_checkout(ctx: RunContext) -> SkipAgentReview | None:
+    """End the run as superseded when ``checkout_pr`` refused a newer head (#1704).
+
+    The pull request can move after the pre-dispatch gate. ``checkout_pr`` then
+    refuses the newer head, and the agent returns without a review. Without this
+    the run would fail for lack of a verdict, though nothing went wrong: it is the
+    same superseded skip, decided later. A run that did check out a commit keeps
+    its own outcome.
+    """
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    state = ctx.tool_state
+    if state is None or state.superseded_at_checkout is None:
+        return None
+    if primary_repo_state(state).checkout_sha:
+        return None
+    decision = state.superseded_at_checkout
+    state.triage = decision
+    logger.warning("» {} — the pull request head moved before checkout", decision.record_line())
+    gha_log.notice(
+        "mergeCraft: The pull request moved to a newer head before this run checked it "
+        "out. Nothing was reviewed; the newer head's run reviews it."
+    )
+    return SkipAgentReview(reason=decision.reason)
 
 
 async def _ignore_paths_gate(ctx: RunContext) -> SkipAgentReview | None:

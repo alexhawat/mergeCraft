@@ -1,0 +1,12 @@
+{
+  "findings": [
+    {
+      "path": "pkg/io_util.py",
+      "start_line": 2,
+      "end_line": 4,
+      "severity": "Major",
+      "category": "Stability & Availability",
+      "message": "unclosed file"
+    }
+  ]
+}

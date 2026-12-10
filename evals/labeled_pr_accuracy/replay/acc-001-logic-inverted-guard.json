@@ -1,0 +1,12 @@
+{
+  "findings": [
+    {
+      "path": "pkg/handler.py",
+      "start_line": 2,
+      "end_line": 3,
+      "severity": "Major",
+      "category": "Functional Correctness",
+      "message": "inverted null guard after change"
+    }
+  ]
+}

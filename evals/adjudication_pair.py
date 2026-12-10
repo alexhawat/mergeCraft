@@ -27,7 +27,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from evals.campaign_cases import validate_case_list
-
 from mergecraft.evals.campaign import BenchmarkCampaignManifest
 from mergecraft.evals.labelling import (
     DetectionLabelReceipt,
