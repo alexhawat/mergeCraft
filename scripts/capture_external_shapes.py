@@ -232,7 +232,7 @@ PROVIDER_SCENARIOS: Final[tuple[str, ...]] = (
 
 GITHUB_SOURCE: Final[str] = "github-rest"
 GITHUB_SCENARIOS: Final[tuple[str, ...]] = (
-    "review_created_201",
+    "review_created",
     "review_422_unanchorable",
     "review_422_mixed",
     "review_422_approve_own_pr",
@@ -244,7 +244,7 @@ GITHUB_SCENARIOS: Final[tuple[str, ...]] = (
 
 #: The review each GitHub scenario posts, and the status it expects back.
 _GITHUB_REVIEWS: Final[dict[str, tuple[str, str]]] = {
-    "review_created_201": ("COMMENT", "anchorable"),
+    "review_created": ("COMMENT", "anchorable"),
     "review_422_unanchorable": ("COMMENT", "unanchorable"),
     "review_422_mixed": ("COMMENT", "mixed"),
     "review_422_approve_own_pr": ("APPROVE", "anchorable"),
@@ -870,7 +870,8 @@ def _capture_github(
                     index.skipped(
                         GITHUB_SOURCE,
                         scenario,
-                        f"expected a different status, got {response.status_code}",
+                        f"expected {_expected_status_text(scenario)}, "
+                        f"got {response.status_code}",
                     )
                     continue
                 _write_github_capture(
@@ -933,22 +934,34 @@ def _probe_secondary_limit(client: httpx.Client, repo: str, pull: int) -> httpx.
     return response
 
 
-_EXPECTED_REVIEW_STATUS: Final[dict[str, int]] = {
-    "review_created_201": 201,
-    "review_422_unanchorable": 422,
-    "review_422_mixed": 422,
-    "review_422_approve_own_pr": 422,
-    "review_stale_commit": 422,
-    "review_422_commit_not_in_pr": 422,
+#: The statuses each review scenario records. A created review is answered with
+#: 200 (the first live run) or 201; a review that names an earlier commit of the
+#: pull request is accepted like any other (the first live run got 200, not 422).
+#: The manifest records the status GitHub actually sent.
+_ACCEPTED: Final[frozenset[int]] = frozenset({200, 201})
+_EXPECTED_REVIEW_STATUS: Final[dict[str, frozenset[int]]] = {
+    "review_created": _ACCEPTED,
+    "review_422_unanchorable": frozenset({422}),
+    "review_422_mixed": frozenset({422}),
+    "review_422_approve_own_pr": frozenset({422}),
+    "review_stale_commit": _ACCEPTED,
+    "review_422_commit_not_in_pr": frozenset({422}),
 }
 
 
 def _matches_expected_status(scenario: str, status: int) -> bool:
-    """Return True when ``status`` is the one ``scenario`` names."""
+    """Return True when ``status`` is one ``scenario`` records."""
     if scenario == "server_error_5xx":
         return status >= 500
     expected = _EXPECTED_REVIEW_STATUS.get(scenario)
-    return expected is not None and status == expected
+    return expected is not None and status in expected
+
+
+def _expected_status_text(scenario: str) -> str:
+    if scenario == "server_error_5xx":
+        return "a 5xx status"
+    expected = sorted(_EXPECTED_REVIEW_STATUS.get(scenario, frozenset()))
+    return " or ".join(str(status) for status in expected) or "no status"
 
 
 def _b64(text: str) -> str:

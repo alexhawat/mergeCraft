@@ -50,12 +50,20 @@ uv run python scripts/capture_external_shapes.py --github-repo <owner>/<scratch-
 ```
 
 Provider scenarios: `ok`, `auth_error`, `rate_limit`, `error_exit0`,
-`truncated`. GitHub scenarios: `review_created_201`,
+`truncated`. GitHub scenarios: `review_created`,
 `review_422_unanchorable`, `review_422_mixed`, `review_422_approve_own_pr`,
 `review_stale_commit`, `review_422_commit_not_in_pr`,
 `secondary_rate_limit_403` (only with `--allow-secondary-limit-probe`, which
 deliberately trips the limit on the scratch repository) and
 `server_error_5xx`.
+
+Each GitHub scenario records only the statuses it names, and the manifest's
+`http_status` is the status GitHub sent. `review_created` accepts 200 or 201:
+GitHub answered a created review with 200 in the first live run.
+`review_stale_commit` names the pull request's first commit after a second
+commit has moved its head; GitHub accepts that review (200 in the first live
+run), so the scenario records the accepted review, not a refusal. The four
+`review_422_*` scenarios record a 422 only.
 
 Before its first request the script registers the run's private values as
 forbidden literals, each under a label: `github-token`, every provider key,

@@ -16,11 +16,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
+import pytest
 
 if TYPE_CHECKING:
     from types import ModuleType
-
-    import pytest
 
 _SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 
@@ -335,7 +334,7 @@ def test_a_second_provider_records_its_own_error_exit0_reason(
     assert "error event" in rows[("codex", "error_exit0")]["reason"]
 
 
-def test_the_github_201_review_body_leaks_no_owner_or_login(
+def test_the_github_created_review_body_leaks_no_owner_or_login(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A created review's URL fields carry the real owner and login (round 3 finding)."""
@@ -386,7 +385,7 @@ def test_the_github_201_review_body_leaks_no_owner_or_login(
             "--github-repo",
             "octo-scratch/sandbox-repo",
             "--scenarios",
-            "review_created_201",
+            "review_created",
             "--out",
             str(out),
         ]
@@ -394,7 +393,7 @@ def test_the_github_201_review_body_leaks_no_owner_or_login(
 
     assert code == 0
     body = json.loads(
-        (_capture(out, "github-rest", "review_created_201") / "response.json").read_text(
+        (_capture(out, "github-rest", "review_created") / "response.json").read_text(
             encoding="utf-8"
         )
     )
@@ -645,11 +644,14 @@ class _FakeGitHub:
 
     Creating a ref that already exists is refused with 422. Updating an existing
     file without the current blob ``sha`` is refused with 422; a matching ``sha``
-    writes a new commit and advances the branch head. A review on any commit but
-    the head is refused with 422.
+    writes a new commit and advances the branch head. A review is accepted with
+    ``review_status`` on any commit of the pull request, the head or an earlier
+    one, as the first live run recorded (200), and refused with 422 on a commit
+    that is not part of it.
     """
 
-    def __init__(self, *, existing_refs: set[str] | None = None) -> None:
+    def __init__(self, *, existing_refs: set[str] | None = None, review_status: int = 200) -> None:
+        self.review_status = review_status
         self.refs: dict[str, str] = dict.fromkeys(existing_refs or set(), "f" * 40)
         self.blob_shas: list[str] = []
         self.heads: list[str] = []
@@ -689,9 +691,11 @@ class _FakeGitHub:
                 201, request=request, json={"number": 7, "head": {"sha": self.heads[-1]}}
             )
         if path.endswith("/reviews"):
-            if body.get("commit_id") != self.heads[-1]:
+            if body.get("commit_id") not in self.heads:
                 return _refusal(request, 422, {"message": "Unprocessable Entity"})
-            return httpx.Response(201, request=request, json={"id": 1, "state": "COMMENTED"})
+            return httpx.Response(
+                self.review_status, request=request, json={"id": 1, "state": "COMMENTED"}
+            )
         if request.method == "DELETE":
             return httpx.Response(204, request=request)
         return httpx.Response(200, request=request, json={"default_branch": "main"})
@@ -734,12 +738,12 @@ def test_a_refused_ref_creation_aborts_without_deleting_any_branch(
 
     monkeypatch.setattr(fake, "handler", _refuse_every_ref)
 
-    code, out = _run_against(fake, tmp_path, monkeypatch, "review_created_201")
+    code, out = _run_against(fake, tmp_path, monkeypatch, "review_created")
 
     assert code != 0
     assert not any(method == "DELETE" for method, _ in fake.seen), fake.seen
     assert not any("/contents/" in path or path.endswith("/pulls") for _, path in fake.seen)
-    assert not _capture(out, "github-rest", "review_created_201").exists()
+    assert not _capture(out, "github-rest", "review_created").exists()
 
 
 def test_each_run_creates_and_deletes_only_its_own_branch(
@@ -748,7 +752,7 @@ def test_each_run_creates_and_deletes_only_its_own_branch(
     """A branch left by an earlier run does not collide with, or get deleted by, this run."""
     fake = _FakeGitHub(existing_refs={"refs/heads/mergecraft-capture"})
 
-    code, _ = _run_against(fake, tmp_path, monkeypatch, "review_created_201")
+    code, _ = _run_against(fake, tmp_path, monkeypatch, "review_created")
 
     assert code == 0
     assert len(fake.created_refs) == 1
@@ -758,10 +762,14 @@ def test_each_run_creates_and_deletes_only_its_own_branch(
     assert deleted == [f"/repos/octo-scratch/sandbox-repo/git/{created}"]
 
 
-def test_the_stale_commit_scenario_advances_the_head_and_records_the_refusal(
+def test_the_stale_commit_scenario_advances_the_head_and_records_the_answer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The second write is an update, so it carries the blob sha and moves the head."""
+    """The second write is an update, so it carries the blob sha and moves the head.
+
+    GitHub accepts a review on an earlier commit of the pull request (the first
+    live run got 200, not 422); the capture records that answer and its status.
+    """
     fake = _FakeGitHub()
 
     code, out = _run_against(fake, tmp_path, monkeypatch, "review_stale_commit")
@@ -773,6 +781,43 @@ def test_the_stale_commit_scenario_advances_the_head_and_records_the_refusal(
     assert len(fake.heads) == 2
     manifest = json.loads(
         (_capture(out, "github-rest", "review_stale_commit") / "manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert manifest["http_status"] == 200
+
+
+@pytest.mark.parametrize("status", [200, 201])
+def test_a_created_review_is_captured_with_the_status_github_sent(
+    status: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GitHub answered a created review with 200 in the first live run; 201 is accepted too."""
+    fake = _FakeGitHub(review_status=status)
+
+    code, out = _run_against(fake, tmp_path, monkeypatch, "review_created")
+
+    assert code == 0
+    manifest = json.loads(
+        (_capture(out, "github-rest", "review_created") / "manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert manifest["http_status"] == status
+    index = json.loads((out / "index.json").read_text(encoding="utf-8"))
+    row = next(entry for entry in index["captures"] if entry["scenario"] == "review_created")
+    assert row["status"] == "captured"
+
+
+def test_a_review_on_a_commit_outside_the_pull_request_still_expects_422(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = _FakeGitHub()
+
+    code, out = _run_against(fake, tmp_path, monkeypatch, "review_422_commit_not_in_pr")
+
+    assert code == 0
+    manifest = json.loads(
+        (_capture(out, "github-rest", "review_422_commit_not_in_pr") / "manifest.json").read_text(
             encoding="utf-8"
         )
     )
