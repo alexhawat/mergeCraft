@@ -334,12 +334,6 @@ the promotion pull request. The review normally waits for the required
 does not wait when none exist on the head commit. A test in `tests/ci/` fails
 if another workflow starts selecting `test`.
 
-`Verify (test tier)` is advisory: `protect-test` does not require it yet, and
-the admin bypass described below can merge a pull request whose tier failed.
-Making it a gate is a ruleset change for a maintainer: add
-`Verify (test tier)` to the required checks of `protect-test`, and narrow that
-ruleset's admin bypass from `always` to pull requests only, or remove it.
-
 Four other workflows still start for a `test` pull request, and none of them
 does CI work for it:
 
@@ -351,11 +345,14 @@ does CI work for it:
 | `bump-action-pin.yml` | on close | Nothing, unless the merged head branch is `chore/action-manifest-*` |
 
 **What gates a merge into `test`** is the `protect-test` ruleset: a pull
-request, and a passing `mergecraft review` job from GitHub Actions. It requires
-none of the `Verify (…)` jobs, `Verify (test tier)` included, and no approving review, and it does not require the branch
-to be up to date, so a pull request is not reviewed again each time another one
-merges. The admin role can bypass the pull-request requirement, which is how
-`test` is brought level with `main` after a promotion.
+request, a passing `mergecraft review` and a passing `Verify (test tier)`, both
+required from GitHub Actions. A documentation-only pull request still reports
+`Verify (test tier)`, so it can merge. No approving review is required, and the
+branch need not be up to date, so a pull request is not reviewed again each time
+another one merges. `protect-test` has no bypass actor: an administrator cannot
+merge past a failed check or push to `test` directly. Bypass actors are not part
+of the ruleset drift check; read them with
+`gh api repos/<owner>/<repo>/rulesets/<id>`.
 
 **Promotion into `main` is a pull request whose head is `test`.** It runs every
 workflow a pull request into `main` runs: the full CI, the review, and
@@ -369,10 +366,11 @@ it. The workflow uses `pull_request_target` so that its definition is read from
 nothing, holds no permission and receives no secret.
 
 Merge a promotion with a **merge commit**, then bring `test` level with `main`
-(`git push origin origin/main:test` is a fast-forward after a merge commit, or
-use **Update branch** on the next promotion pull request). `require-ci-on-main`
-is strict, so the next promotion cannot merge until `test` contains the tip of
-`main`.
+through a pull request from `main` into `test`, merged with a merge commit; it
+needs the same two checks as any other. A direct push to `test`, such as
+`git push origin origin/main:test`, is refused because `protect-test` has no
+bypass actor. `require-ci-on-main` is strict, so the next promotion cannot merge
+until `test` contains the tip of `main`.
 
 Some automation still opens pull requests against `main`: the release
 workflow's merge-back pull request, the action-pin pull requests from
