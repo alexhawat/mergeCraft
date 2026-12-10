@@ -71,11 +71,13 @@ column says where it runs today.
   `mergecraft.yml` review jobs do not run for `dep_test`, and nothing on it is
   released or published (`ci-cd.yml` and `release.yml` do not run for it); see
   [The `dep_test` staging branch](workflows.md#the-dep_test-staging-branch).
-- **The `test` integration branch runs no tier.** Every change lands on `test`
-  first. No CI workflow lists it, so a pull request into `test`, or a push to
-  it, runs none of the jobs below; only the `mergecraft.yml` review runs. The
-  tiers run once, on the promotion pull request from `test` into `main`; see
-  [The `test` integration branch](workflows.md#the-test-integration-branch).
+- **The `test` integration branch runs one cheap tier.** Every change lands on
+  `test` first. A pull request into `test` runs the `mergecraft.yml` review and
+  `ci-test.yml`'s `Verify (test tier)`: lint, type check and the unit suite,
+  once, on one Python version. It runs none of the `ci.yml` jobs below, and a
+  push to `test` runs nothing. The full tiers run once, on the promotion pull
+  request from `test` into `main`. `Verify (test tier)` is not a required check
+  yet; see [The `test` integration branch](workflows.md#the-test-integration-branch).
 - **Tier 4 requires a passing tier 3.** After Craft prepares the release
   branch, the release workflow dispatches full CI on that branch, verifies the
   run ID belongs to the prepared SHA, and waits for success before publishing.
@@ -153,6 +155,7 @@ in the workflow so that changes can be checked against this inventory.
 | Workflow | Job IDs | Tier | Purpose |
 | --- | --- | --- | --- |
 | `classify-pr.yml` | `changes` | 1 | Identify the paths that need checks |
+| `ci-test.yml` | `changes`, `verify` | 1 | Lint, type check and unit tests for a pull request into `test` |
 | `ci-matrix.yml` | `changes`, `scope` | 1 | Select compatibility checks |
 | `ci-matrix.yml` | `compat-smoke`, `extras` | 2 | Check installation and optional dependencies |
 | `ci-matrix.yml` | `compat-unit`, `macos-unit` | 3 | Exercise the supported runtime matrix when platform files change, and nightly |

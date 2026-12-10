@@ -380,9 +380,11 @@ Open every pull request against `test`, not `main`. `test` is the only branch
 that can merge into `main`: a pull request into `main` from any other branch
 fails the required `Merge source (test only)` check.
 
-- **What runs on your pull request.** The mergeCraft review, and no CI. Run
-  `make ci` locally before you open it; the full CI runs once, on the promotion
-  pull request.
+- **What runs on your pull request.** The mergeCraft review, and
+  `Verify (test tier)`: `make lint`, `make typecheck` and `make test` on one
+  Python version. Run `make ci` locally before you open it; the full CI runs
+  once, on the promotion pull request. The tier is not a required check yet,
+  so read its result before you merge.
 - **What lets it merge.** The `protect-test` ruleset: a pull request and the
   `mergecraft review` check. No approving review is required.
 - **How it reaches `main`.** A maintainer opens a promotion pull request from

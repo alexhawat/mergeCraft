@@ -721,6 +721,10 @@ class ToolState:
     # Pre-dispatch triage (#890): the ``TriageDecision`` when ``review.fastPath`` was
     # evaluated for this run; ``None`` when the fast path is off.
     triage: Any = None
+    # The ``supersededHead`` ``TriageDecision`` when ``checkout_pr`` refused because the
+    # pull request moved past the head this run was started for (#1704), else ``None``.
+    # The orchestrator turns it into the superseded skip once the agent returns.
+    superseded_at_checkout: Any = None
     # The ``LiteOutcome`` of the triage ``lite`` tier's single capped call (#1010);
     # ``None`` unless that call ran. Its usage is copied onto the packet's ``triage``.
     lite_review: Any = None
