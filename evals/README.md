@@ -490,6 +490,13 @@ Run `make evals-check` from the repository root to lint, type-check, and test
 the harness without provider credentials. Both `make ci-static` and
 `make ci-resume` require this check.
 
+## Labeled PR accuracy (synthetic corpus)
+
+`evals/labeled_pr_accuracy/` is a self-contained precision/recall suite over
+synthetic diffs with frozen ground truth. Use **replay** in CI (recorded
+findings JSON); use **live** to score a real `run_offline_diff_review` run when
+credentials are available. See [labeled_pr_accuracy/README.md](labeled_pr_accuracy/README.md).
+
 ### Operator checklist for a live campaign
 
 Every step runs before the first provider call; each produces a file the
