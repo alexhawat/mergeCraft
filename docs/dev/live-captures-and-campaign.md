@@ -21,8 +21,15 @@ result made without the live service is a fabricated record.
   `--allow-version-drift` is passed; the drift is recorded in the manifest's
   `notes`.
 - Provider keys in the environment: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
-  `GEMINI_API_KEY`, `OPENCODE_ZEN_API_KEY`. The CLIs read them; the script
-  never reads a key from a file and never prints one.
+  `GEMINI_API_KEY`, `OPENCODE_ZEN_API_KEY`. The script never reads a key from
+  a file and never prints one. Codex does not read `OPENAI_API_KEY` from the
+  environment: for each Codex scenario the script writes the key into an
+  owner-only `auth.json` in a temporary `CODEX_HOME` and removes that home
+  when the scenario ends. The home goes where the product puts it
+  (`MERGECRAFT_CODEX_HOME_PARENT`, `RUNNER_TEMP`, the workspace, then the
+  user cache), because Codex refuses a home under `/tmp`. Gemini runs with a
+  temporary `HOME` and `--skip-trust`, without which it refuses to run
+  headless in an untrusted directory.
 - Optional: `CAPTURE_RATE_LIMITED_KEY_<PROVIDER>` (for example
   `CAPTURE_RATE_LIMITED_KEY_CLAUDE_CODE`), a key that is already
   rate-limited, for the `rate_limit` scenario.
@@ -56,6 +63,22 @@ Provider scenarios: `ok`, `auth_error`, `rate_limit`, `error_exit0`,
 `secondary_rate_limit_403` (only with `--allow-secondary-limit-probe`, which
 deliberately trips the limit on the scratch repository) and
 `server_error_5xx`.
+
+Provider scenarios run with `ok` first, and `ok` decides what follows:
+
+- When `ok` is selected and not captured, `auth_error`, `rate_limit`,
+  `error_exit0` and `truncated` are skipped for that CLI, with a reason that
+  names the `ok` failure. A failure there is a setup problem (no credential
+  reaching the CLI, an untrusted directory), and recording it would label it
+  as an auth error or a truncated stream. Fix the setup and re-run.
+- A scenario can be re-run without `ok` (for example `--scenarios
+  auth_error`). It runs, and its manifest's `notes` says the setup was not
+  verified in that run; check the capture by eye.
+- `truncated` is cut from the captured `ok` stream before its last line (at
+  most five lines), with no exit code, so it needs `ok` in the same run.
+- `rate_limit` runs only with `CAPTURE_RATE_LIMITED_KEY_<PROVIDER>`, and
+  `error_exit0` is filed from the `ok` run when that run carried an error
+  event with exit code 0, else run once more on its own.
 
 Each GitHub scenario records only the statuses it names, and the manifest's
 `http_status` is the status GitHub sent. `review_created` accepts 200 or 201:
@@ -107,6 +130,13 @@ Under `--out` (default `tests/fixtures/recorded`):
 
 The GitHub scenarios open and close a pull request and delete their branch on
 the scratch repository.
+
+Run identifiers are replaced, not redacted: each UUID (Claude Code's
+`session_id` and `uuid`, Codex's `thread_id`) becomes a numbered UUID of the
+form `00000000-0000-4000-8000-<n>`, and each prefixed provider id (`req_…`,
+`ses_…`, `msg_…`) becomes `<prefix>-placeholder-<n>`. The same value gets the
+same placeholder everywhere in one capture, its `stderr.txt` included, and the
+manifest counts the UUIDs under the `run_id` rule.
 
 ### What to commit
 
