@@ -69,8 +69,11 @@ Provider scenarios run with `ok` first, and `ok` decides what follows:
 - When `ok` is selected and not captured, `auth_error`, `rate_limit`,
   `error_exit0` and `truncated` are skipped for that CLI, with a reason that
   names the `ok` failure. A failure there is a setup problem (no credential
-  reaching the CLI, an untrusted directory), and recording it would label it
-  as an auth error or a truncated stream. Fix the setup and re-run.
+  reaching the CLI, an untrusted directory, an account the provider refuses),
+  and recording it would label it as an auth error or a truncated stream. Fix
+  the setup and re-run. The `ok` reason quotes the cause: the message of the
+  last `error` event on stdout, else the last stderr line, sanitised, cut to
+  300 characters and checked like every other reason.
 - A scenario can be re-run without `ok` (for example `--scenarios
   auth_error`). It runs, and its manifest's `notes` says the setup was not
   verified in that run; check the capture by eye.
@@ -100,6 +103,10 @@ same way: each `manifest.json` (its `notes` included) and `index.json`, whose
 reasons can carry exception text or a CLI's `--version` output; a reason that
 holds a registered value is replaced by a notice naming the label, and the run
 fails.
+
+A refused capture writes none of its files. Its index row reads `refused:`
+with the rule or label that refused it, the scenarios after it still run, and
+the run exits with 2.
 
 Two kinds of value are skipped with a notice that names only the label: one
 shorter than four characters, and one that equals, in any letter case, a key
