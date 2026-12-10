@@ -58,8 +58,8 @@
 # - CLAUDE_CODE_OAUTH_TOKEN — Claude Pro/Max subscription (`mergecraft auth claude`) — backstop
 # - ANTHROPIC_API_KEY — Anthropic API key (same claude harness as CLAUDE_CODE_OAUTH_TOKEN)
 # - ANTHROPIC_OPUS_API_KEY — Anthropic API key (name kept from the Opus era) for the advisory Claude Sonnet 5.5
-#   reviewer (`review-sonnet` job). It reviews every same-repo PR in addition to the
-#   cascade, publishes with the job token (not the reviewer App), posts no
+#   reviewer (`review-sonnet` job). It reviews every same-repo PR into `main` in
+#   addition to the cascade, publishes with the job token (not the reviewer App), posts no
 #   check-runs, asks for COMMENT-only reviews (`review_event: comment`, live once
 #   the action pin includes it), and never feeds the approval gate.
 # The job skips gracefully when none are set (e.g. fork PRs). Without
@@ -1486,8 +1486,8 @@ jobs:
 
   # A second, independent reviewer: Claude Sonnet 5.5 on the Anthropic API. It is
   # NOT a rung of the cascade above and does not replace DeepSeek — it reviews
-  # every PR in addition to whichever rung recorded the verdict, and posts its
-  # own inline comments and summary review.
+  # every PR into `main` in addition to whichever rung recorded the verdict, and
+  # posts its own inline comments and summary review.
   #
   # Advisory only. `status_checks: disabled` keeps it from posting a
   # `mergecraft` / `mergecraft-approval` check-run: the approval gate takes the
@@ -1543,11 +1543,19 @@ jobs:
     # review of the superseded head. It also needs the review job to have
     # succeeded, because that job composes the prompt passed below; a failed
     # prep step would otherwise hand the action an empty prompt.
+    #
+    # Only pull requests into `main` get the second opinion. A change is
+    # reviewed by the cascade on its way into `test` (or any other listed base)
+    # and again, by the cascade and by Sonnet, in the promotion pull request
+    # into `main`; a Sonnet review at every hop added a third review to each
+    # pull request without adding a reviewed line. A manual `workflow_dispatch`
+    # carries no base ref and is an explicit request, so it still runs.
     if: >-
       !cancelled() &&
       needs.review.result == 'success' &&
       needs.changes.outputs.image_only != 'true' &&
       (github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false) &&
+      (github.event_name == 'workflow_dispatch' || github.event.pull_request.base.ref == 'main') &&
       github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     # > 1× MERGECRAFT_REVIEW_ATTEMPT_TIMEOUT_MINUTES + checkout/setup slack (D8).

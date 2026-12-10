@@ -87,6 +87,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   value's label when it refuses a file. The recorded-fixture guard catches more hand-written
   provider and GitHub shapes. `docs/dev/live-captures-and-campaign.md` is the operator runbook
   for recording captures and running the campaign; both need real credentials.
+- The advisory Claude Sonnet 5.5 review in this repository's own `mergecraft.yml` now runs only
+  on pull requests into `main`. A pull request into `test` or another base gets the cascade
+  review alone; the change is reviewed by Sonnet once, in the promotion pull request.
 
 - A Dependabot bump of `typos`, `vulture`, `bandit`, `pytest`, `pytest-asyncio` or an agent
   CLI no longer needs a hand edit to pass CI. The tests compare the installed tools with
