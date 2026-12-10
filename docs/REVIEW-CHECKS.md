@@ -734,7 +734,13 @@ The block always contains, in order:
    static checks from `deterministic_checks`, CI intelligence pointer, trust
    tier.
 3. **Change-scoped findings** — typed packet rows (`scope="change"`); `_No
-   change-scoped findings recorded._` when empty.
+   change-scoped findings recorded._` when empty. When the review stopped
+   before the reviewer stated a result, the block opens by saying that the
+   review did not finish and has to be run again, and what the reviewer had
+   drafted by then is listed after it in a separate collapsed **Unverified
+   draft notes — not findings** block: plain sentences with no severity,
+   location or suggested fix (see
+   [`draft_notes`](evidence-packet.md#draft_notes--listfinding-added-in-1240)).
 4. **Run health** — collapsed `<details>` with `scope="run"` findings when
    present; omitted when none.
 5. **Agent summary or rejection** — when a verdict exists, the agent's summary

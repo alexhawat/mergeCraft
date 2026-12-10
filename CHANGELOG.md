@@ -26,6 +26,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A review that stops before the reviewer states a result (a token budget ran out, the
+  provider failed) no longer reports what the reviewer had drafted as findings. Those entries
+  were listed under "Change-scoped findings" with a severity and a location, counted by the
+  approval decision, and handed to publishers in the evidence packet and in the incomplete
+  `--json` report; one of them named line 13244 of a 1275-line file. They now go to a separate
+  `draft_notes` list (evidence packet `1.24.0`, and a `draft_notes` key in the incomplete
+  report). The run record says the review did not finish and has to be run again, and shows
+  the notes in a collapsed block as plain sentences with no severity, location or suggested
+  fix. Analyzer, CI and policy findings are unchanged, and so is a review that recorded a
+  verdict. A publisher that reads the packet no longer finds the drafts in `findings`.
 - Blocking findings are no longer lost when the reviewing account opened the pull request.
   GitHub refuses a change request from that account; the review is now posted as a comment
   with the same body and inline comments, under a first line saying that changes were
