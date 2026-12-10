@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import random
 import subprocess
 import sys
 from pathlib import Path
@@ -43,6 +44,12 @@ def _protocol(tmp_path: Path) -> tuple[Path, list[str]]:
     pins: dict[str, str] = {}
     case_hashes: dict[str, dict[str, Any]] = {}
     label_map: dict[str, tuple[str, list[str]]] = {}
+    # The three cases are a recorded draw of three from sixty candidates; each
+    # case takes the provenance of the candidate drawn for it.
+    population = [_provenance(index)["pull_url"] for index in range(1, 61)]
+    seed = 1
+    drawn = random.Random(seed).sample(sorted(population), 3)
+    drawn_numbers = [int(url.rsplit("/", 1)[1]) for url in drawn]
     for number in (1, 2, 3):
         case_id = f"case-{number}"
         folder = tmp_path / "corpus" / case_id
@@ -73,7 +80,9 @@ def _protocol(tmp_path: Path) -> tuple[Path, list[str]]:
             "baseline_sha256": _sha(baseline),
             "closed_world": True,
             "label_status": "independently_adjudicated",
-            "provenance": _provenance(number, "clean" if number == 3 else "defective"),
+            "provenance": _provenance(
+                drawn_numbers[number - 1], "clean" if number == 3 else "defective"
+            ),
         }
         cases[number - 1 : number] = [case]
         case_hashes[case_id] = {
@@ -86,12 +95,11 @@ def _protocol(tmp_path: Path) -> tuple[Path, list[str]]:
         tmp_path, case_hashes, label_map
     )
     manifest["expected_case_count"] = 3
-    # The three cases are the whole recorded draw; each case may be attempted once.
-    population = sorted(case["provenance"]["pull_url"] for case in cases)
-    selector = f"sample:1:{population_sha256(population)}:{len(population)}"
+    # Each case may be attempted once.
+    selector = f"sample:{seed}:{population_sha256(population)}:3"
     for case in cases:
         case["provenance"]["selected_by"] = selector
-    manifest["samples"] = [{"seed": 1, "population": population, "size": len(population)}]
+    manifest["samples"] = [{"seed": seed, "population": population, "size": 3}]
     manifest["max_attempts_per_case"] = 1
     manifest["total_campaign_spend_ceiling_usd"] = 18
     replay = run_structural_replay()

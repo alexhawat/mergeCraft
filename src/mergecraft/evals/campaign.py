@@ -6,6 +6,8 @@ Depends: pydantic
 Exports:
     Constants:
         MAX_LINE_SLACK — Widest line slack a manifest may declare.
+        MIN_SAMPLE_POPULATION — Fewest candidates a sample may be drawn from.
+        MAX_SAMPLE_FRACTION — Largest share of its population a sample may draw.
     Classes:
         CampaignCaseProvenance — Where a case came from and why it was selected.
         CampaignCase — One patch-bearing campaign case.
@@ -128,6 +130,13 @@ class CampaignCaseProvenance(BaseModel):
             raise ValueError(f"provenance language {self.language!r} is not a known language")
         return self
 
+
+#: Fewest candidates a recorded sample may be drawn from. The release bar needs
+#: 30 cases of each class, so a draw of at most half its population needs 60.
+MIN_SAMPLE_POPULATION = 60
+#: Largest share of its population a sample may draw: a draw of the whole
+#: population (or most of it) is the operator's list, not a random sample.
+MAX_SAMPLE_FRACTION = 0.5
 
 #: ``sample:<seed>:<population-sha256>:<n>`` — the one form a recorded draw takes.
 SAMPLE_SELECTOR_RE = re.compile(
@@ -305,10 +314,14 @@ def case_draw_error(manifest: BenchmarkCampaignManifest) -> str | None:
 
     Every case's ``selected_by`` must be ``sample:<seed>:<population-sha256>:<n>``
     naming one of ``manifest.samples``; the cases carrying a selector must be
-    that sample's draw minus its listed exclusions, each with a reason.
+    that sample's draw minus its listed exclusions, each with a reason. All
+    cases of one class come from one sample, every sample is drawn from at
+    least ``MIN_SAMPLE_POPULATION`` candidates, and no draw takes more than
+    ``MAX_SAMPLE_FRACTION`` of its population.
     """
     by_selector = {sample.selector: sample for sample in manifest.samples}
     drawn_cases: dict[str, list[str]] = {}
+    class_selectors: dict[str, set[str]] = {}
     for case in manifest.cases:
         selector = case.provenance.selected_by
         if SAMPLE_SELECTOR_RE.fullmatch(selector) is None:
@@ -316,7 +329,25 @@ def case_draw_error(manifest: BenchmarkCampaignManifest) -> str | None:
         if selector not in by_selector:
             return f"campaign case names no recorded population: {case.case_id}"
         drawn_cases.setdefault(selector, []).append(case.provenance.pull_url)
+        class_selectors.setdefault(case.provenance.case_class, set()).add(selector)
+    if len(manifest.samples) > len(class_selectors) or any(
+        len(selectors) > 1 for selectors in class_selectors.values()
+    ):
+        return (
+            "campaign cases must come from one recorded sample per case class "
+            f"(clean, defective): {len(manifest.samples)} samples recorded"
+        )
     for selector, sample in by_selector.items():
+        if len(sample.population) < MIN_SAMPLE_POPULATION:
+            return (
+                f"sample {selector} must be drawn from a population of at least "
+                f"{MIN_SAMPLE_POPULATION} candidates: it has {len(sample.population)}"
+            )
+        if sample.size > MAX_SAMPLE_FRACTION * len(sample.population):
+            return (
+                f"sample {selector} draws {sample.size} candidates, more than half of its "
+                f"population of {len(sample.population)}"
+            )
         drawn = sample.draw()
         if not set(sample.excluded) <= set(drawn):
             return f"sample {selector} excludes a candidate it did not draw"

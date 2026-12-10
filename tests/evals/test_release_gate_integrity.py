@@ -388,6 +388,107 @@ def test_cases_that_are_not_the_recorded_draw_are_refused(tmp_path: Path) -> Non
     _refused(campaign, "does not match the recorded draw")
 
 
+def _sample_seed(population: list[str], campaign_id: str) -> int:
+    """The seed a recorded draw uses."""
+    text = f"{_canonical_sha(sorted(population))}:{campaign_id}"
+    return int(hashlib.sha256(text.encode("utf-8")).hexdigest()[:16], 16)
+
+
+def _sample_drawing(
+    target: str, campaign_id: str, *, population_size: int, size: int
+) -> dict[str, Any]:
+    """A sample over ``target`` and decoys whose draw holds ``target``."""
+    for salt in range(10_000):
+        decoys = [
+            "https://github.com/example-org/"
+            f"{hashlib.sha256(f'{salt}-{index}'.encode()).hexdigest()[:12]}/pull/1"
+            for index in range(population_size - 1)
+        ]
+        population = sorted([target, *decoys])
+        seed = _sample_seed(population, campaign_id)
+        if target in random.Random(seed).sample(population, size):
+            return {"seed": seed, "population": population, "size": size, "excluded": {}}
+    raise AssertionError("no population draws the target")
+
+
+def _selector(sample: dict[str, Any]) -> str:
+    return (
+        f"sample:{sample['seed']}:{_canonical_sha(sorted(sample['population']))}:{sample['size']}"
+    )
+
+
+def test_one_sample_per_case_is_refused(tmp_path: Path) -> None:
+    """A population of one per case is a hand-picked list."""
+    campaign = _campaign(tmp_path)
+    manifest = _read(campaign.manifest_path)
+    samples = []
+    for case in manifest["cases"]:
+        url = case["provenance"]["pull_url"]
+        sample = {"seed": 0, "population": [url], "size": 1, "excluded": {}}
+        case["provenance"]["selected_by"] = _selector(sample)
+        samples.append(sample)
+    manifest["samples"] = samples
+    _rewrite_manifest(campaign, manifest)
+
+    _refused(campaign, "one recorded sample per case class")
+
+
+def test_a_population_that_is_the_chosen_cases_is_refused(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    manifest = _read(campaign.manifest_path)
+    manifest["samples"] = []
+    for wanted in ("defective", "clean"):
+        chosen = [case for case in manifest["cases"] if case["provenance"]["class"] == wanted]
+        urls = sorted(case["provenance"]["pull_url"] for case in chosen)
+        sample = {"seed": 7, "population": urls, "size": len(urls), "excluded": {}}
+        for case in chosen:
+            case["provenance"]["selected_by"] = _selector(sample)
+        manifest["samples"].append(sample)
+    _rewrite_manifest(campaign, manifest)
+
+    _refused(campaign, "population of at least")
+
+
+def test_a_draw_of_more_than_half_its_population_is_refused(tmp_path: Path) -> None:
+    from mergecraft.evals.campaign import MIN_SAMPLE_POPULATION
+
+    campaign = _campaign(tmp_path)
+    manifest = _read(campaign.manifest_path)
+    defect = next(case for case in manifest["cases"] if case["provenance"]["class"] == "defective")
+    size = MIN_SAMPLE_POPULATION // 2 + 1
+    sample = _sample_drawing(
+        defect["provenance"]["pull_url"],
+        manifest["campaign_id"],
+        population_size=MIN_SAMPLE_POPULATION,
+        size=size,
+    )
+    manifest["samples"][0] = sample
+    for case in manifest["cases"]:
+        if case["provenance"]["class"] == "defective":
+            case["provenance"]["selected_by"] = _selector(sample)
+    _rewrite_manifest(campaign, manifest)
+
+    _refused(campaign, "more than half of its population")
+
+
+def test_two_samples_for_one_case_class_are_refused(tmp_path: Path) -> None:
+    from mergecraft.evals.campaign import MIN_SAMPLE_POPULATION
+
+    campaign = _campaign(tmp_path)
+    manifest = _read(campaign.manifest_path)
+    defect = next(case for case in manifest["cases"] if case["provenance"]["class"] == "defective")
+    url = defect["provenance"]["pull_url"]
+    second = _sample_drawing(
+        url, manifest["campaign_id"], population_size=2 * MIN_SAMPLE_POPULATION, size=1
+    )
+    manifest["samples"][0]["excluded"] = {url: "duplicate: drawn again in the second sample"}
+    manifest["samples"].append(second)
+    defect["provenance"]["selected_by"] = _selector(second)
+    _rewrite_manifest(campaign, manifest)
+
+    _refused(campaign, "one recorded sample per case class")
+
+
 # --- attempts ----------------------------------------------------------------------
 
 

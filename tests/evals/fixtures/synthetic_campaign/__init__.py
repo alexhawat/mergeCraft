@@ -33,6 +33,7 @@ from mergecraft.evals.benchmark import (
     write_result_set,
 )
 from mergecraft.evals.campaign import (
+    MIN_SAMPLE_POPULATION,
     CampaignAttemptEvent,
     append_attempt_event,
     population_sha256,
@@ -236,11 +237,16 @@ def _pull_url(repo: str) -> str:
 def _draw(
     specs: list[CaseSpec], *, org: str, name: str, extra: int
 ) -> tuple[list[CaseSpec], dict[str, Any], list[str]]:
-    """Draw ``len(specs) + extra`` candidates from twice as many; give the specs the first."""
-    population = [
-        _pull_url(f"{org}/{name}-{index:03d}") for index in range(1, 2 * len(specs) + extra + 1)
-    ]
+    """Draw ``len(specs) + extra`` candidates; give the specs the first.
+
+    The population holds at least twice the draw and at least the minimum the
+    gate asks of a sample.
+    """
     size = len(specs) + extra
+    population = [
+        _pull_url(f"{org}/{name}-{index:03d}")
+        for index in range(1, max(2 * size, MIN_SAMPLE_POPULATION) + 1)
+    ]
     drawn = sorted(random.Random(SAMPLE_SEED).sample(sorted(population), size))
     repos = [url.removeprefix("https://github.com/").removesuffix("/pull/1") for url in drawn]
     sample = {"seed": SAMPLE_SEED, "population": population, "size": size, "excluded": {}}
