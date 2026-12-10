@@ -507,7 +507,7 @@ def _lens_confidence_floor(settings: RepoSettings | None = None) -> float:
         from mergecraft.config.settings import default_settings
 
         settings = default_settings()
-    value = settings.jev.thresholds.get("lens/v1.likely")
+    value = settings.jev.threshold("lens/v1.likely")
     if isinstance(value, int | float) and not isinstance(value, bool):
         return float(value)
     return LIKELY_CONFIDENCE_FLOOR

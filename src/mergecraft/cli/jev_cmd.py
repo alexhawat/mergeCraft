@@ -43,6 +43,7 @@ from mergecraft.config.env import LocalDotEnv
 from mergecraft.config.io import config_has_yaml_comments, patch_config_dict
 from mergecraft.config.settings import RepoSettings, load_repo_settings
 from mergecraft.jev.client import TYPESAFE_API_KEY_ENV
+from mergecraft.jev.pack_registry import DEFAULT_THRESHOLDS
 
 _JEV_GROUP_HELP = """\
 Enable and configure the Jev advisory screening gate.
@@ -69,8 +70,9 @@ Commands and options
                      Does not delete the TYPESAFE_API_KEY secret.
 
   status [--cwd PATH] [--github]
-      Show enabled, model, budgetTokens, packs, thresholds, whether
-      TYPESAFE_API_KEY is present locally, and the advisory disclaimer.
+      Show enabled, model, budgetTokens, packs, thresholds, any
+      per-model threshold overrides, whether TYPESAFE_API_KEY is present
+      locally, and the advisory disclaimer.
       --cwd PATH     Repository root to inspect.
       --github       Also report default-branch jev.enabled and whether
                      the TYPESAFE_API_KEY Actions secret is present.
@@ -80,7 +82,8 @@ Commands and options
       invalid value (floating model alias, non-positive budget) before
       touching the file.
       KEY            enabled, model, budgetTokens, packs.<pack-id>,
-                     or thresholds.<name>.
+                     thresholds.<name>, or
+                     thresholdsByModel.<model-id>.<name> (one model only).
       VALUE          Scalar to write (bool / int / float / str).
       --cwd PATH     Repository root.
 """
@@ -111,7 +114,9 @@ _STATUS_GITHUB_HELP = (
 )
 _SET_KEY_HELP = (
     "Jev key to write: enabled, model, budgetTokens, packs.<pack-id> "
-    "(e.g. packs.unit/v1), or thresholds.<name> (e.g. thresholds.unit/v1.likely)."
+    "(e.g. packs.unit/v1), thresholds.<name> (e.g. thresholds.unit/v1.likely), "
+    "or thresholdsByModel.<model-id>.<name> for one decision model "
+    "(e.g. thresholdsByModel.jev-1.13.0.unit/v1.certain)."
 )
 _SET_VALUE_HELP = (
     "Value to write. Booleans (true/false), integers, floats, and strings "
@@ -120,6 +125,7 @@ _SET_VALUE_HELP = (
 )
 
 _CONFIG_REL = ".mergecraft/config.yaml"
+_MODEL_THRESHOLDS_KEY = "thresholdsByModel"
 _JEV_HEADER = re.compile(r"^([ \t]*)jev:\s*(?:#.*)?$")
 # Any scalar value, not just unquoted lowercase true/false. YAML 1.1 spells a
 # boolean as true/True/TRUE/yes/on/... and a consumer may also have quoted it.
@@ -610,6 +616,15 @@ def _coerce_jev_value(raw: str) -> Any:
     return raw
 
 
+def _split_model_threshold(rest: str) -> tuple[str, str] | None:
+    """Split ``<model-id>.<name>``; both halves may contain dots, so match the name."""
+    for name in sorted(DEFAULT_THRESHOLDS, key=len, reverse=True):
+        model, dot, tail = rest.rpartition(f".{name}")
+        if dot and not tail and model:
+            return model, name
+    return None
+
+
 @app.command("set")
 def set_cmd(
     key: str = typer.Argument(..., help=_SET_KEY_HELP),
@@ -619,7 +634,8 @@ def set_cmd(
     """Write one Jev parameter, validated through ``JevSettings`` before writing.
 
     Allowed keys: ``enabled``, ``model``, ``budgetTokens``, ``packs.<pack-id>``,
-    ``thresholds.<name>``. An invalid value is refused before the file is touched.
+    ``thresholds.<name>``, ``thresholdsByModel.<model-id>.<name>``. An invalid
+    value is refused before the file is touched.
     """
     target = cwd.resolve()
     config_path = _config_path(target)
@@ -632,7 +648,22 @@ def set_cmd(
     updated = dict(existing)
     if not top:
         cli_bail("provide a jev key, e.g. enabled, model, packs.unit/v1")
-    if rest:
+    if top == _MODEL_THRESHOLDS_KEY:
+        split = _split_model_threshold(rest)
+        if split is None:
+            cli_bail(
+                f"{_MODEL_THRESHOLDS_KEY} needs <model-id>.<name>, "
+                f"e.g. {_MODEL_THRESHOLDS_KEY}.jev-1.13.0.unit/v1.certain"
+            )
+        model, name = split
+        by_model_raw = updated.get(top)
+        by_model = dict(by_model_raw) if isinstance(by_model_raw, dict) else {}
+        overrides_raw = by_model.get(model)
+        overrides = dict(overrides_raw) if isinstance(overrides_raw, dict) else {}
+        overrides[name] = coerced
+        by_model[model] = overrides
+        updated[top] = by_model
+    elif rest:
         nested_raw = updated.get(top)
         nested = dict(nested_raw) if isinstance(nested_raw, dict) else {}
         nested[rest] = coerced
@@ -658,8 +689,9 @@ def status_cmd(
 ) -> None:
     """Show config, credential presence, and effective Jev values.
 
-    Prints enabled, model, budgetTokens, packs, thresholds, whether
-    TYPESAFE_API_KEY is present locally, and the advisory disclaimer.
+    Prints enabled, model, budgetTokens, packs, thresholds, any per-model
+    threshold overrides, whether TYPESAFE_API_KEY is present locally, and
+    the advisory disclaimer.
     ``--github`` also reports default-branch ``jev.enabled`` and whether the
     Actions secret is present.
     """
@@ -673,6 +705,10 @@ def status_cmd(
     console.print(f"packs: {packs}")
     thresholds = ", ".join(f"{name}={value}" for name, value in sorted(jev.thresholds.items()))
     console.print(f"thresholds: {thresholds}")
+    for model, overrides in sorted(jev.thresholds_by_model.items()):
+        values = ", ".join(f"{name}={value}" for name, value in sorted(overrides.items()))
+        note = "replaces the shared values" if model == jev.model else "not the running model"
+        console.print(f"thresholdsByModel.{model} ({note}; uncalibrated): {values}")
     has_credential = bool(_typesafe_key_from_process_env())
     console.print(f"{TYPESAFE_API_KEY_ENV} present locally: {has_credential}")
     console.print("advisory only — Jev never skips the reviewer or blocks a merge")

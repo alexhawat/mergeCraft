@@ -24,6 +24,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through the existing save targets. Keys are shown as stored or missing and are set in my-ci's
   own tab.
 
+- `jev.thresholdsByModel`: Jev confidence floors can be set per decision model, beside the
+  shared `jev.thresholds`. A model without an entry reads the shared value, the map is empty
+  by default, and the pinned `jev.model` is unchanged, so existing configs behave as before.
+  `mergecraft jev set thresholdsByModel.<model-id>.<name> <value>` writes one entry and
+  `mergecraft jev status` lists them. No per-model value is calibrated yet (#1645).
+
 ### Fixed
 
 - A review that stops before the reviewer states a result (a token budget ran out, the
