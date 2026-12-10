@@ -10,8 +10,8 @@ placeholders as the fields they repeat. A placeholder is stable
 inside one capture: the same input value always maps to the same output value.
 
 ``verify_clean`` re-runs every rule's detection pattern and every forbidden
-literal (also JSON-escaped, URL-encoded and base64 forms) over the result and
-raises ``SanitisationError`` on the first residue. Forbidden literals are
+literal (in any letter case, also JSON-escaped and URL-encoded, and in its exact
+base64 forms) over the result and raises ``SanitisationError`` on the first residue. Forbidden literals are
 checked on the rewritten text only, and a refusal names the literal's label,
 never its value. ``sanitise_capture`` calls it
 before returning, so a capture that still carries a secret is never written.
@@ -23,6 +23,7 @@ Exports:
     PUBLIC_HOSTS — hosts a capture may keep.
     SanitisationError — a residue survives, or a forbidden literal is present.
     SanitisedCapture — the rewritten text and the rule counts.
+    check_literals — raise when a forbidden literal is present in any written text.
     sanitise_capture — rewrite one capture and verify the result.
     verify_clean — raise when a secret shape or a forbidden literal survives.
 """
@@ -420,12 +421,20 @@ def _rewrite_text(text: str, state: _State) -> str:
     return "\n".join(_rewrite_line(line, state) for line in text.split("\n"))
 
 
-def _encoded_forms(literal: str) -> tuple[str, ...]:
+def _text_forms(literal: str) -> tuple[str, ...]:
+    """The literal as plain, JSON-escaped and URL-encoded text, casefolded.
+
+    A host or owner name is the same value in any letter case, and URL escapes
+    are case-insensitive, so these forms are compared casefolded.
+    """
+    forms = {literal, json.dumps(literal)[1:-1], urllib.parse.quote(literal, safe="")}
+    return tuple(form.casefold() for form in forms if form)
+
+
+def _base64_forms(literal: str) -> tuple[str, ...]:
+    """The literal base64-encoded; base64 is case-sensitive, so compared exactly."""
     raw = literal.encode("utf-8")
     forms = {
-        literal,
-        json.dumps(literal)[1:-1],
-        urllib.parse.quote(literal, safe=""),
         base64.b64encode(raw).decode("ascii"),
         base64.urlsafe_b64encode(raw).decode("ascii").rstrip("="),
     }
@@ -445,14 +454,26 @@ def _labelled(forbid_literals: ForbiddenLiterals) -> tuple[tuple[str, str], ...]
 
 
 def _refuse_forbidden_literals(text: str, forbid_literals: ForbiddenLiterals) -> None:
+    folded = text.casefold()
     for label, literal in _labelled(forbid_literals):
         if not literal:
             continue
-        if any(form in text for form in _encoded_forms(literal)):
+        if any(form in folded for form in _text_forms(literal)) or any(
+            form in text for form in _base64_forms(literal)
+        ):
             raise SanitisationError(
                 f"forbidden literal {label} is present in the text about to be written; "
                 "re-run the capture with a clean value"
             )
+
+
+def check_literals(content: str, *, forbid_literals: ForbiddenLiterals = ()) -> None:
+    """Raise ``SanitisationError`` when ``content`` holds a forbidden literal.
+
+    The check for text the script writes that is not a capture (a manifest, the
+    index); the refusal names the literal's label, never its value.
+    """
+    _refuse_forbidden_literals(content, forbid_literals)
 
 
 def verify_clean(content: str, *, forbid_literals: ForbiddenLiterals = ()) -> None:
@@ -542,6 +563,7 @@ __all__ = [
     "PUBLIC_HOSTS",
     "SanitisationError",
     "SanitisedCapture",
+    "check_literals",
     "sanitise_capture",
     "verify_clean",
 ]

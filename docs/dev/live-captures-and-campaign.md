@@ -63,9 +63,28 @@ forbidden literals, each under a label: `github-token`, every provider key,
 api.github.com), `user-name`, `home-directory`, `host-name` and each
 `--forbid-literal <value>`. Every capture is rewritten by
 `scripts/capture_sanitiser.py` and then checked: if the rewritten text still
-holds a registered value the whole run is refused, and the message names the
-label only. A value shorter than four characters is skipped with a notice that
-names its label.
+holds a registered value, in any letter case, the whole run is refused, and the
+message names the label only. Every other file the run writes is checked the
+same way: each `manifest.json` (its `notes` included) and `index.json`, whose
+reasons can carry exception text or a CLI's `--version` output; a reason that
+holds a registered value is replaced by a notice naming the label, and the run
+fails.
+
+Two kinds of value are skipped with a notice that names only the label: one
+shorter than four characters, and one that equals, in any letter case, a key
+or enum word of the captured formats (`user`, `admin`, `runner`, `root`,
+`owner`, `name`, `login`, `type`, `bot` and the rest of `FORMAT_WORDS` in the
+script). A login named `user` would otherwise refuse every GitHub capture,
+whose review bodies hold a `"user"` key. **A skipped value is not checked:
+search the written files for it by eye before committing them.**
+
+The check has two known gaps; read for them by eye as well:
+
+- a registered value inside a larger base64 blob (for example the token in an
+  encoded `user:token` pair) is not found: only the value's own base64 forms
+  are compared;
+- a value split across lines (a wrapped header or a chunked stream) is not
+  found.
 
 ### What it writes
 

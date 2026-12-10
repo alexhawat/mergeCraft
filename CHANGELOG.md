@@ -48,8 +48,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   published with a warning and any other release is refused until a campaign is published
   under `evals/results/campaigns/published`. Only the gate's refusal is treated that way: a
   check that crashes or cannot start fails every release, prereleases included.
-- The capture tooling checks its private values on the text it is about to write, registers
-  the token, repository, user and host names of the run before any request, and names only a
+- The capture tooling checks its private values, in any letter case, on every file it is
+  about to write (captures, manifests, the index and its reasons), registers the token,
+  repository, user and host names of the run before any request, skips a value that is a
+  word of the captured formats (such as a login named `user`) with a notice, and names only a
   value's label when it refuses a file. The recorded-fixture guard catches more hand-written
   provider and GitHub shapes. `docs/dev/live-captures-and-campaign.md` is the operator runbook
   for recording captures and running the campaign; both need real credentials.

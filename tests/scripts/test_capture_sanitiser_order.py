@@ -214,3 +214,90 @@ def test_a_short_value_is_skipped_with_a_notice_that_names_only_its_label(
     assert stream.is_file()
     assert "github-token" in output
     assert "q7z" not in output
+
+
+# --- case, every written file, common words --------------------------------------------
+
+
+def test_a_literal_in_another_case_is_refused() -> None:
+    module = _sanitiser()
+
+    with pytest.raises(module.SanitisationError) as caught:
+        module.sanitise_capture(
+            '{"msg": "see ZqOctoCorp/Thing"}', forbid_literals={"repository-owner": "zqoctocorp"}
+        )
+
+    assert "repository-owner" in str(caught.value)
+
+
+def test_an_index_reason_that_holds_a_private_value_is_not_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A CLI whose version output names the user puts it in the index reason."""
+    module = _script()
+    _private_run(monkeypatch, tmp_path)
+    bin_dir = tmp_path / "bin"
+    _fake_cli(bin_dir, "claude", version="built by zq-operator-fixture")
+    _env(bin_dir, monkeypatch, tmp_path)
+    monkeypatch.setattr(module, "_capture_github", lambda *args, **kwargs: None)
+    out = tmp_path / "recorded"
+
+    code = module.main(["--providers", "claude-code", "--scenarios", "ok", "--out", str(out)])
+    output = capsys.readouterr()
+
+    assert code != 0
+    assert "user-name" in output.out + output.err
+    index = (out / "index.json").read_text(encoding="utf-8")
+    assert "zq-operator-fixture" not in index
+    assert "zq-operator-fixture" not in output.out + output.err
+    entry = next(row for row in json.loads(index)["captures"] if row["scenario"] == "ok")
+    assert entry["status"] == "not_captured"
+
+
+def test_manifest_notes_that_hold_a_private_value_are_not_written(tmp_path: Path) -> None:
+    module = _script()
+    sanitiser = sys.modules["capture_sanitiser"]
+
+    with pytest.raises(sanitiser.SanitisationError) as caught:
+        module._write_provider_capture(
+            tmp_path,
+            "claude-code",
+            "ok",
+            tool_version="1.0.0",
+            argv=["claude"],
+            exit_code=0,
+            stdout='{"type": "result"}\n',
+            stderr="",
+            truncated=False,
+            kept_lines=None,
+            notes="drift seen on zq-build-fixture",
+            forbid_literals={"host-name": "zq-build-fixture"},
+        )
+
+    assert "host-name" in str(caught.value)
+    assert not (tmp_path / "claude-code" / "ok" / "manifest.json").exists()
+
+
+@pytest.mark.parametrize("word", ["user", "User", "runner", "admin", "owner"])
+def test_a_private_value_that_is_a_word_of_the_formats_is_not_registered(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    word: str,
+) -> None:
+    import getpass
+
+    _private_run(monkeypatch, tmp_path)
+    monkeypatch.setattr(getpass, "getuser", lambda: word)
+
+    code, output, stream = _run_capture(
+        tmp_path,
+        monkeypatch,
+        capsys,
+        stream='{"type": "result", "user": {"login": "x-placeholder", "type": "User"}}\n',
+    )
+
+    assert code == 0, output
+    assert stream.is_file()
+    notice = next(line for line in output.splitlines() if "not registering user-name" in line)
+    assert word not in notice.replace("user-name", "")
