@@ -230,7 +230,7 @@ def test_a_github_web_repository_url_becomes_acme_demo() -> None:
 
     rendered = json.loads(_content(module, payload))
 
-    assert rendered["html_url"] == "https://github.com/acme/demo/pull/7#review-1"
+    assert rendered["html_url"] == "https://github.com/acme/demo/pull/7#pullrequestreview-1"
     assert rendered["repository_url"] == "https://api.github.com/repos/acme/demo"
     login = rendered["user"]["login"]
     assert login.startswith("acct-placeholder-")

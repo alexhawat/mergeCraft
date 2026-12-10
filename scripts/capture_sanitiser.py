@@ -1,8 +1,9 @@
 """Sanitise one captured provider stream or GitHub response before it is written.
 
 Rules (D8), applied in this order: an account id keyed by name, run
-identifiers (UUIDs and prefixed provider ids), tokens, email addresses, repository slugs, local paths, private
-IPv4 addresses and URLs whose host is not a public API. GitHub web URLs
+identifiers (UUIDs and prefixed provider ids), commit SHAs, tokens, email
+addresses, repository slugs, local paths, private IPv4 addresses and URLs whose
+host is not a public API. GitHub web URLs
 (``github.com/<owner>/<repo>``, ``github.com/<login>``), API account paths
 (``users/<login>``, a bot's ``users/<login>%5Bbot%5D`` included, and
 ``orgs/<org>``), App pages (``github.com/apps/<slug>``) and avatar paths
@@ -13,14 +14,20 @@ Run identifiers are replaced before the token rule, whose entropy heuristic
 would otherwise redact some of them and keep others: a UUID becomes
 ``00000000-0000-4000-8000-<n>`` (still a valid UUID), a prefixed provider id
 such as ``req_…`` or ``ses_…`` becomes ``<prefix>-placeholder-<n>``. A numeric
-account id (``id``, ``user_id`` and the other account keys) stays a JSON
-number: it becomes a small placeholder integer, the same one in the field, in
-an avatar path and in a review permalink fragment, never equal to a number the
-capture already holds; ``verify_clean`` refuses an account number above
-``MAX_PLACEHOLDER_NUMBER`` and any replaced id of four or more digits that
-survives. Pass one
-``CaptureState`` to every file of a capture (its stream and its stderr) so they
-share the placeholders.
+id (any integer under a key that is ``id`` or ends in ``_id``, in any nesting)
+stays a JSON number: it becomes a small placeholder integer, the same one in
+the field, in an avatar path, in a review permalink
+(``#pullrequestreview-<n>``, GitHub's own form) and wherever the original
+value is a whole segment of a URL path or the number ending a URL fragment,
+never equal to a number any file of the capture holds. A 40-hex commit SHA
+becomes ``0`` * 32 followed by eight hex digits, still a valid SHA; the
+all-zero SHA is kept as it is. ``verify_clean`` refuses an id above
+``MAX_PLACEHOLDER_NUMBER``, a replaced id of four or more digits that survives
+anywhere, a replaced id of one to three digits that survives as a standalone
+number (unless the capture legitimately holds that number: a non-id integer
+field, or a pull or issue number in a URL), and any 40-hex string that is not
+a placeholder. Sanitise the files of one capture together with
+``sanitise_files`` so they share the placeholders and the reserved numbers.
 
 ``verify_clean`` re-runs every rule's detection pattern and every forbidden
 literal (in any letter case, also JSON-escaped and URL-encoded, and in its exact
@@ -38,7 +45,8 @@ Exports:
     SanitisationError — a residue survives, or a forbidden literal is present.
     SanitisedCapture — the rewritten text and the rule counts.
     check_literals — raise when a forbidden literal is present in any written text.
-    sanitise_capture — rewrite one capture and verify the result.
+    sanitise_capture — rewrite one capture file and verify the result.
+    sanitise_files — rewrite every file of one capture together and verify them.
     verify_clean — raise when a secret shape or a forbidden literal survives.
 """
 
@@ -110,6 +118,16 @@ _PROVIDER_ID_PATTERN: Final[re.Pattern[str]] = re.compile(
 _UUID_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b"
 )
+
+#: A full commit SHA. Hex runs of any other length (a SHA-256, an abbreviated
+#: SHA) are not commit ids of the GitHub API and are left to the other rules.
+_SHA_PATTERN: Final[re.Pattern[str]] = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{40}(?![0-9A-Fa-f])")
+
+#: The SHA placeholder: still 40 hex digits, numbered in the last eight. The
+#: all-zero SHA (the one the capture script sends for a commit outside the pull
+#: request) matches too and is kept as it is.
+_SHA_PLACEHOLDER_TEMPLATE: Final[str] = "0" * 32 + "{n:08x}"
+_SHA_PLACEHOLDER_PATTERN: Final[re.Pattern[str]] = re.compile(r"0{32}[0-9a-f]{8}")
 
 #: The UUID placeholder: version 4, RFC 4122 variant, numbered in the last group.
 _UUID_PLACEHOLDER_TEMPLATE: Final[str] = "00000000-0000-4000-8000-{n:012d}"
@@ -204,9 +222,29 @@ _FORMAT_KEY_PATTERN: Final[re.Pattern[str]] = re.compile(r'"[a-z]+(?:_[a-z]+)+"(
 #: above this under an account key, or in an avatar path, is a real id.
 MAX_PLACEHOLDER_NUMBER: Final[int] = 999
 
-#: A replaced numeric id shorter than this is not searched for in the result:
-#: a one- to three-digit number matches too much unrelated text.
+#: A replaced numeric id this long or longer is residue wherever it occurs as
+#: a whole number. A shorter one matches too much unrelated text (a clock time,
+#: a version, a line count), so it is residue only as a standalone number.
 _MIN_SEARCHED_NUMBER_DIGITS: Final[int] = 4
+
+#: A JSON key whose integer value is an id: ``id`` itself or any ``*_id``.
+_ID_KEY_SUFFIX: Final[str] = "_id"
+
+#: A URL, for the rule that rewrites an id in its path or fragment.
+_URL_PATTERN: Final[re.Pattern[str]] = re.compile(r"https?://[^\s\"'<>]+")
+
+#: A whole numeric segment of a URL path: after ``/``, before ``/``, ``?``,
+#: ``#`` or the end of the URL.
+_URL_SEGMENT_NUMBER_PATTERN: Final[re.Pattern[str]] = re.compile(r"(?<=/)\d+(?=[/?#]|$)")
+
+#: The number that ends a URL fragment (``#issuecomment-<id>``, ``#discussion_r<id>``).
+_URL_FRAGMENT_NUMBER_PATTERN: Final[re.Pattern[str]] = re.compile(r"(?<=[A-Za-z_-])\d+$")
+
+#: A pull request or issue number in a URL path: a number the capture holds
+#: legitimately, never an id.
+_PULL_NUMBER_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"/(?:pull|pulls|issues)/(?P<number>\d+)(?![0-9])"
+)
 
 _DIGIT_RUN_PATTERN: Final[re.Pattern[str]] = re.compile(r"\d+")
 
@@ -215,9 +253,10 @@ _GRAVATAR_VALUE_PATTERN: Final[re.Pattern[str]] = re.compile(
     r'"gravatar_id"\s*:\s*"(?P<id>[0-9a-f]{8,})"'
 )
 
-#: A review permalink carries the review's numeric id in its fragment. The
-#: fragment is rewritten to ``#review-<n>`` because ``redact_secrets`` treats the
-#: original word-plus-number token as a secret and replaces the whole URL.
+#: A review permalink carries the review's numeric id in its fragment. Its id
+#: becomes the placeholder and the fragment keeps GitHub's form; the text around
+#: it is rewritten without it, because ``redact_secrets`` treats the
+#: word-plus-number token as a secret and would replace the whole URL.
 _REVIEW_FRAGMENT_PATTERN: Final[re.Pattern[str]] = re.compile(r"#pullrequestreview-(?P<id>\d+)")
 
 _HOME_PATH_PATTERN: Final[re.Pattern[str]] = re.compile(
@@ -273,14 +312,34 @@ class CaptureState:
         self._reserved: set[int] = set()
         #: The numeric ids replaced so far; the post-check refuses any that survive.
         self.replaced_numbers: set[str] = set()
+        #: Numbers the capture holds legitimately (a non-id integer field, a pull
+        #: or issue number in a URL); an id equal to one is not searched in text.
+        self.kept_numbers: set[str] = set()
 
     def reserve_numbers(self, text: str) -> None:
         """Keep every number ``text`` holds out of the numeric placeholders.
 
         A placeholder that equalled a number the capture already holds (a pull
-        request number, a line number) would make the body ambiguous.
+        request number, a line number) would make the body ambiguous. Reserve
+        every file of a capture before the first placeholder is given (as
+        ``sanitise_files`` does): a number reserved after a placeholder took it
+        cannot be undone, and is refused.
         """
-        self._reserved.update(int(run) for run in _DIGIT_RUN_PATTERN.findall(text))
+        runs = {int(run) for run in _DIGIT_RUN_PATTERN.findall(text)}
+        if runs & set(self._numbers.values()):
+            raise SanitisationError(
+                "a numeric placeholder equals a number of a later file of the capture; "
+                "sanitise every file of a capture together"
+            )
+        self._reserved.update(runs)
+
+    def knows_id(self, value: str) -> bool:
+        """True when ``value`` is a numeric id this capture replaces."""
+        return value in self._numbers and value not in self.kept_numbers
+
+    def number_of(self, value: str) -> int:
+        """The placeholder already given to the numeric id ``value``."""
+        return self._numbers[value]
 
     def number(self, value: str) -> int:
         """Return the small placeholder integer for the numeric id ``value``.
@@ -325,6 +384,53 @@ class CaptureState:
         )
 
 
+def _is_id_key(key: str | None) -> bool:
+    """True when an integer under ``key`` is an id: ``id``, any ``*_id``, an account key."""
+    return key is not None and (key in _ACCOUNT_KEYS or key == "id" or key.endswith(_ID_KEY_SUFFIX))
+
+
+def _collect_text(text: str, state: CaptureState) -> None:
+    state.kept_numbers.update(
+        match.group("number") for match in _PULL_NUMBER_PATTERN.finditer(text)
+    )
+
+
+def _collect_value(value: Any, state: CaptureState, key: str | None = None) -> None:
+    """Give every id its placeholder and note the numbers the capture holds legitimately.
+
+    Run over every file of a capture before any is rewritten, so an id is known
+    wherever it occurs first (a URL may come before the field it repeats).
+    """
+    if isinstance(value, dict):
+        for name, item in value.items():
+            _collect_value(item, state, key=name)
+    elif isinstance(value, list):
+        for item in value:
+            _collect_value(item, state, key=key)
+    elif isinstance(value, bool):
+        return
+    elif isinstance(value, int):
+        if _is_id_key(key):
+            state.number(str(value))
+        else:
+            state.kept_numbers.add(str(value))
+    elif isinstance(value, str):
+        _collect_text(value, state)
+
+
+def _collect_document(text_or_json: str | dict[str, Any] | list[Any], state: CaptureState) -> None:
+    if not isinstance(text_or_json, str):
+        _collect_value(text_or_json, state)
+        return
+    for line in text_or_json.split("\n"):
+        try:
+            parsed = json.loads(line)
+        except json.JSONDecodeError:
+            _collect_text(line, state)
+            continue
+        _collect_value(parsed, state)
+
+
 def _replace_tokens(text: str, state: CaptureState) -> str:
     if not text:
         return text
@@ -347,6 +453,33 @@ def _replace_uuids(text: str, state: CaptureState) -> str:
         return state.placeholder("run_id", value.lower(), _UUID_PLACEHOLDER_TEMPLATE)
 
     return _UUID_PATTERN.sub(_sub, text)
+
+
+def _replace_shas(text: str, state: CaptureState) -> str:
+    def _sub(match: re.Match[str]) -> str:
+        value = match.group().lower()
+        if _SHA_PLACEHOLDER_PATTERN.fullmatch(value):
+            return match.group()
+        return state.placeholder("commit_sha", value, _SHA_PLACEHOLDER_TEMPLATE)
+
+    return _SHA_PATTERN.sub(_sub, text)
+
+
+def _replace_url_ids(text: str, state: CaptureState) -> str:
+    """Rewrite a known id where it is a whole URL path segment or ends the fragment."""
+
+    def _id(match: re.Match[str]) -> str:
+        value = match.group()
+        return str(state.number_of(value)) if state.knows_id(value) else value
+
+    def _url(match: re.Match[str]) -> str:
+        before, hash_mark, fragment = match.group().partition("#")
+        before = _URL_SEGMENT_NUMBER_PATTERN.sub(_id, before)
+        if hash_mark:
+            fragment = _URL_FRAGMENT_NUMBER_PATTERN.sub(_id, fragment)
+        return before + hash_mark + fragment
+
+    return _URL_PATTERN.sub(_url, text)
 
 
 def _replace_provider_ids(text: str, state: CaptureState) -> str:
@@ -379,13 +512,6 @@ def _replace_repositories(text: str, state: CaptureState) -> str:
         return "repos/acme/demo"
 
     return _REPOSITORY_PATTERN.sub(_sub, text)
-
-
-def _replace_review_fragments(text: str, state: CaptureState) -> str:
-    def _sub(match: re.Match[str]) -> str:
-        return f"#review-{state.number(match.group('id'))}"
-
-    return _REVIEW_FRAGMENT_PATTERN.sub(_sub, text)
 
 
 def _replace_avatar_paths(text: str, state: CaptureState) -> str:
@@ -475,18 +601,37 @@ def _replace_bare_hosts(text: str, state: CaptureState) -> str:
 
 
 def _apply_rules(text: str, state: CaptureState) -> str:
-    # Web URLs go first: redact_secrets treats a numeric review fragment as a
-    # secret and would replace the whole URL, losing the shape a capture records.
-    text = _replace_review_fragments(text, state)
+    """Rewrite ``text``; a review permalink fragment keeps GitHub's form.
+
+    The fragment is cut out before the other rules run and put back with the
+    placeholder id: redact_secrets treats ``pullrequestreview-<n>`` as a secret
+    and would replace the whole URL, losing the shape a capture records.
+    """
+    pieces: list[str] = []
+    last = 0
+    for match in _REVIEW_FRAGMENT_PATTERN.finditer(text):
+        pieces.append(_apply_text_rules(text[last : match.start()], state))
+        pieces.append(f"#pullrequestreview-{state.number(match.group('id'))}")
+        last = match.end()
+    pieces.append(_apply_text_rules(text[last:], state))
+    return "".join(pieces)
+
+
+def _apply_text_rules(text: str, state: CaptureState) -> str:
+    if not text:
+        return text
+    # Web URLs go first, before redact_secrets can replace a whole URL.
     text = _replace_github_app_urls(text, state)
     text = _replace_github_web_urls(text, state)
     text = _replace_avatar_paths(text, state)
     text = _replace_github_account_paths(text, state)
-    # Run identifiers go before tokens: the entropy heuristic of redact_secrets
-    # redacts some of them and keeps others, which breaks a parser test that
-    # follows one session across lines.
+    text = _replace_url_ids(text, state)
+    # Run identifiers and SHAs go before tokens: the entropy heuristic of
+    # redact_secrets redacts some of them and keeps others, which breaks a
+    # parser test that follows one session across lines.
     text = _replace_uuids(text, state)
     text = _replace_provider_ids(text, state)
+    text = _replace_shas(text, state)
     text = _replace_tokens(text, state)
     text = _replace_emails(text, state)
     text = _replace_repositories(text, state)
@@ -504,7 +649,7 @@ def _rewrite_value(value: Any, state: CaptureState, key: str | None = None) -> A
     if isinstance(value, str) and _UUID_PATTERN.fullmatch(value):
         # A UUID keeps its shape under any key, an account key included.
         return _replace_uuids(value, state)
-    if key in _ACCOUNT_KEYS and isinstance(value, int) and not isinstance(value, bool):
+    if _is_id_key(key) and isinstance(value, int) and not isinstance(value, bool):
         # A numeric id stays a JSON number: the product reads it as an integer.
         return state.number(str(value))
     if key in _ACCOUNT_KEYS and isinstance(value, str) and value != "":
@@ -602,17 +747,29 @@ def _json_documents(content: str) -> list[Any]:
 
 
 def _large_account_numbers(value: Any, key: str | None = None) -> bool:
-    """True when an account key holds a number above the placeholder range."""
+    """True when an id key holds a number above the placeholder range."""
     if isinstance(value, dict):
         return any(_large_account_numbers(item, name) for name, item in value.items())
     if isinstance(value, list):
         return any(_large_account_numbers(item, key) for item in value)
     return (
-        key in _ACCOUNT_KEYS
+        _is_id_key(key)
         and isinstance(value, int)
         and not isinstance(value, bool)
         and value > MAX_PLACEHOLDER_NUMBER
     )
+
+
+def _surviving_ids(content: str, replaced: set[str], kept: set[str]) -> bool:
+    for number in replaced:
+        if len(number) >= _MIN_SEARCHED_NUMBER_DIGITS:
+            if re.search(rf"(?<!\d){re.escape(number)}(?!\d)", content):
+                return True
+        elif number not in kept and re.search(
+            rf"(?<![0-9A-Za-z_.:-]){re.escape(number)}(?![0-9A-Za-z_:-]|\.\d)", content
+        ):
+            return True
+    return False
 
 
 def verify_clean(
@@ -620,22 +777,28 @@ def verify_clean(
     *,
     forbid_literals: ForbiddenLiterals = (),
     replaced_numbers: Iterable[str] = (),
+    kept_numbers: Iterable[str] = (),
 ) -> None:
     """Raise ``SanitisationError`` when a secret shape or a forbidden literal survives.
 
     ``replaced_numbers`` are the numeric ids the rewrite replaced; any of four
-    or more digits that still occurs as a whole number is residue.
+    or more digits that still occurs as a whole number is residue, and so is
+    one of one to three digits that occurs as a standalone number (not inside
+    a word, a clock time, a version or a placeholder), unless it is one of
+    ``kept_numbers``, the numbers the capture holds legitimately.
     """
     _refuse_forbidden_literals(content, forbid_literals)
     residue: list[str] = []
     if any(_large_account_numbers(document) for document in _json_documents(content)):
         residue.append("account_id")
-    for number in replaced_numbers:
-        if len(number) >= _MIN_SEARCHED_NUMBER_DIGITS and re.search(
-            rf"(?<!\d){re.escape(number)}(?!\d)", content
-        ):
-            residue.append("account_id")
-            break
+    replaced = set(replaced_numbers)
+    if _surviving_ids(content, replaced, set(kept_numbers)):
+        residue.append("account_id")
+    if any(
+        not _SHA_PLACEHOLDER_PATTERN.fullmatch(match.group().lower())
+        for match in _SHA_PATTERN.finditer(content)
+    ):
+        residue.append("commit_sha")
     for pattern in _TOKEN_PATTERNS:
         if pattern.search(content):
             residue.append("token")
@@ -658,7 +821,10 @@ def verify_clean(
         residue.append("email")
     if any(match.group() != "repos/acme/demo" for match in _REPOSITORY_PATTERN.finditer(content)):
         residue.append("repository")
-    if _REVIEW_FRAGMENT_PATTERN.search(content):
+    if any(
+        int(match.group("id")) > MAX_PLACEHOLDER_NUMBER or match.group("id") in replaced
+        for match in _REVIEW_FRAGMENT_PATTERN.finditer(content)
+    ):
         residue.append("account_id")
     for match in _GITHUB_WEB_URL_PATTERN.finditer(content):
         first = match.group("first")
@@ -710,33 +876,77 @@ def verify_clean(
         )
 
 
+Document = str | dict[str, Any] | list[Any]
+
+
+def _serialised(text_or_json: Document) -> str:
+    return text_or_json if isinstance(text_or_json, str) else json.dumps(text_or_json)
+
+
+def _rewrite_document(text_or_json: Document, state: CaptureState) -> str:
+    if isinstance(text_or_json, str):
+        return _rewrite_text(text_or_json, state)
+    return json.dumps(_rewrite_value(text_or_json, state), indent=2, ensure_ascii=False)
+
+
+def _verify(content: str, state: CaptureState, forbid_literals: ForbiddenLiterals) -> None:
+    verify_clean(
+        content,
+        forbid_literals=forbid_literals,
+        replaced_numbers=state.replaced_numbers,
+        kept_numbers=state.kept_numbers,
+    )
+
+
 def sanitise_capture(
-    text_or_json: str | dict[str, Any] | list[Any],
+    text_or_json: Document,
     *,
     forbid_literals: ForbiddenLiterals = (),
     state: CaptureState | None = None,
 ) -> SanitisedCapture:
-    """Rewrite one capture and verify the result; raise when it is not clean.
+    """Rewrite one capture file and verify the result; raise when it is not clean.
 
     ``text_or_json`` may be a whole document (a string or parsed JSON) or the
     text of one capture file; every JSON line is rewritten structurally, every
     other line through the text rules. ``forbid_literals`` maps a label to a
     private value (a plain sequence is labelled by position); each value is
     checked on the rewritten text only, so a value the rewrite removes passes
-    and a refusal names the label, never the value. ``state`` shares the
-    placeholders with the other files of the same capture; the returned rule
-    counts are then the totals over every file it has rewritten.
+    and a refusal names the label, never the value. A capture of several files
+    goes through ``sanitise_files``; a ``state`` shared across calls refuses a
+    later file that holds a number already given as a placeholder.
     """
     state = state if state is not None else CaptureState()
-    state.reserve_numbers(
-        text_or_json if isinstance(text_or_json, str) else json.dumps(text_or_json)
-    )
-    if isinstance(text_or_json, str):
-        content = _rewrite_text(text_or_json, state)
-    else:
-        content = json.dumps(_rewrite_value(text_or_json, state), indent=2, ensure_ascii=False)
-    verify_clean(content, forbid_literals=forbid_literals, replaced_numbers=state.replaced_numbers)
+    state.reserve_numbers(_serialised(text_or_json))
+    _collect_document(text_or_json, state)
+    content = _rewrite_document(text_or_json, state)
+    _verify(content, state, forbid_literals)
     return SanitisedCapture(content=content, rules=state.rules())
+
+
+def sanitise_files(
+    files: Mapping[str, Document],
+    *,
+    forbid_literals: ForbiddenLiterals = (),
+) -> dict[str, SanitisedCapture]:
+    """Rewrite every file of one capture together; raise when any is not clean.
+
+    The numbers of every file are reserved and every id is collected before the
+    first file is rewritten, so no placeholder equals a number of any file and
+    an id is replaced (or refused) in every file it occurs in. Each result
+    carries the rule counts over the whole capture.
+    """
+    state = CaptureState()
+    for document in files.values():
+        state.reserve_numbers(_serialised(document))
+    for document in files.values():
+        _collect_document(document, state)
+    contents = {name: _rewrite_document(document, state) for name, document in files.items()}
+    for content in contents.values():
+        _verify(content, state, forbid_literals)
+    rules = state.rules()
+    return {
+        name: SanitisedCapture(content=content, rules=rules) for name, content in contents.items()
+    }
 
 
 __all__ = [
@@ -746,5 +956,6 @@ __all__ = [
     "SanitisedCapture",
     "check_literals",
     "sanitise_capture",
+    "sanitise_files",
     "verify_clean",
 ]

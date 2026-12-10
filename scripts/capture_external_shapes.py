@@ -15,6 +15,8 @@ Build or pull the Action image (it carries the pinned CLIs), then::
         --github-repo <owner>/<scratch-repo>
     uv run python scripts/capture_external_shapes.py --github-repo <owner>/<scratch-repo> \\
         --scenarios review_422_unanchorable,review_422_approve_own_pr
+    uv run python scripts/capture_external_shapes.py --providers none \\
+        --github-repo <owner>/<scratch-repo>
 
 Environment
 -----------
@@ -31,7 +33,8 @@ variable. Codex does not read ``OPENAI_API_KEY`` from the environment, so it
 gets an isolated ``CODEX_HOME`` holding only an owner-only ``auth.json`` with
 the key; Gemini gets an isolated ``HOME`` and ``--skip-trust``
 (``CAPTURE_ONLY_FLAGS``), without which it refuses to run headless. Both homes
-are temporary directories removed when the scenario ends.
+are temporary directories removed when the scenario ends; a Codex home that
+cannot be removed (it holds the key) is reported on stderr and fails the run.
 
 Order and guards
 ----------------
@@ -48,7 +51,13 @@ What it writes
 ``<out>/<source>/<scenario>/`` with ``manifest.json`` and either
 ``stream.ndjson`` + ``stderr.txt`` (provider) or ``response.json`` (GitHub),
 plus ``<out>/index.json`` naming every (source, scenario) as ``captured`` or
-``not_captured`` with a reason. Version pins come from
+``not_captured`` with a reason. A run that selects only some sources or
+scenarios (``--providers none`` runs the GitHub scenarios alone) replaces the
+rows it attempted and keeps, unchanged, every earlier row it did not attempt
+whose capture directory exists in ``--out`` (or that is ``not_captured``); an
+``index.json`` it cannot read refuses the run. When ``ok`` fails, the cause the
+CLI reported is printed on stderr, sanitised, and the index records only the
+exit code and that the cause was not recorded. Version pins come from
 ``docker/agent-clis/package.json``; a different CLI version is refused unless
 ``--allow-version-drift`` is passed and recorded in ``notes``.
 
@@ -122,10 +131,10 @@ if str(_SCRIPTS_DIR) not in sys.path:
 # E402: ``capture_sanitiser`` is a sibling script, not an installed module, so it
 # is importable only after the ``sys.path`` insert above.
 from capture_sanitiser import (  # noqa: E402
-    CaptureState,
     SanitisationError,
     check_literals,
     sanitise_capture,
+    sanitise_files,
 )
 
 if TYPE_CHECKING:
@@ -317,7 +326,7 @@ MAX_CAPTURE_BYTES: Final[int] = 256 * 1024
 TRUNCATE_LINES: Final[int] = 5
 CLI_TIMEOUT_SECONDS: Final[int] = 180
 
-#: The longest cause of a failed ok run an index reason quotes.
+#: The longest cause of a failed ok run the operator is shown.
 MAX_CAUSE_CHARACTERS: Final[int] = 300
 _ANSI_ESCAPE: Final[re.Pattern[str]] = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _SEMVER = re.compile(r"\d+\.\d+\.\d+")
@@ -326,6 +335,13 @@ _ERROR_MARKERS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(r'"is_error"\s*:\s*true'),
     re.compile(r'"status"\s*:\s*"error"'),
 )
+
+
+#: The index reason of a scenario a run did not attempt and no earlier row covers.
+NOT_SELECTED: Final[str] = "not selected for this run"
+
+#: ``--providers none`` runs the GitHub scenarios alone.
+NO_PROVIDERS: Final[str] = "none"
 
 
 class CaptureError(RuntimeError):
@@ -339,6 +355,13 @@ class _Index:
     entries: list[dict[str, Any]] = field(default_factory=list)
     #: Set when a capture was refused; the run then exits 2.
     refused: bool = False
+    #: The rows of this run that only say "not selected": the run did not
+    #: attempt them, so an earlier run's row for them is kept (``_merged_rows``).
+    unselected: set[tuple[str, str]] = field(default_factory=set)
+
+    def not_selected(self, source: str, scenario: str) -> None:
+        self.skipped(source, scenario, NOT_SELECTED)
+        self.unselected.add((source, scenario))
 
     def refuse(self, source: str, scenario: str, message: str) -> None:
         """Record a refused capture; its message names a rule or a label, never a value."""
@@ -366,6 +389,7 @@ class _Index:
         return None
 
     def _put(self, entry: dict[str, Any]) -> None:
+        self.unselected.discard((entry["source"], entry["scenario"]))
         for position, existing in enumerate(self.entries):
             if (existing["source"], existing["scenario"]) == (entry["source"], entry["scenario"]):
                 self.entries[position] = entry
@@ -432,16 +456,88 @@ def _write(path: Path, content: str, *, forbid_literals: Mapping[str, str]) -> N
     path.write_bytes(content.encode("utf-8"))
 
 
-def _write_index(out: Path, index: _Index, forbid_literals: Mapping[str, str]) -> bool:
+def _read_earlier_index(out: Path) -> list[dict[str, Any]]:
+    """The rows of the ``index.json`` already in ``out``; raise when it cannot be read.
+
+    A partial run keeps the rows it does not attempt, so an index it cannot
+    read refuses the run before any request instead of being overwritten.
+    """
+    path = out / "index.json"
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise CaptureError(f"{path} cannot be read ({type(exc).__name__}); fix or move it") from exc
+    rows = data.get("captures") if isinstance(data, dict) and data.get("schema") == 1 else None
+    if not isinstance(rows, list) or not all(
+        isinstance(row, dict)
+        and isinstance(row.get("source"), str)
+        and isinstance(row.get("scenario"), str)
+        and row.get("status") in {"captured", "not_captured"}
+        for row in rows
+    ):
+        raise CaptureError(f"{path} is not a schema 1 capture index; fix or move it")
+    return rows
+
+
+def _merged_rows(
+    out: Path, index: _Index, earlier: Sequence[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """This run's rows merged into the earlier index.
+
+    A (source, scenario) this run attempted gets this run's row. One it did not
+    attempt keeps its earlier row unchanged when its capture directory exists in
+    ``out``, or when the earlier row is ``not_captured`` (still true); an earlier
+    ``captured`` row whose directory is gone becomes "not selected".
+    """
+    attempted = {
+        (entry["source"], entry["scenario"])
+        for entry in index.entries
+        if (entry["source"], entry["scenario"]) not in index.unselected
+    }
+    merged: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for row in earlier:
+        key = (row["source"], row["scenario"])
+        if key in seen:
+            continue
+        seen.add(key)
+        if key in attempted:
+            merged.append(cast("dict[str, Any]", index.row(*key)))
+        elif (out / key[0] / key[1]).is_dir() or row["status"] == "not_captured":
+            merged.append(row)
+        else:
+            merged.append(
+                {
+                    "source": key[0],
+                    "scenario": key[1],
+                    "status": "not_captured",
+                    "reason": NOT_SELECTED,
+                }
+            )
+    merged.extend(
+        entry for entry in index.entries if (entry["source"], entry["scenario"]) not in seen
+    )
+    return merged
+
+
+def _write_index(
+    out: Path,
+    index: _Index,
+    forbid_literals: Mapping[str, str],
+    earlier: Sequence[dict[str, Any]] = (),
+) -> bool:
     """Write ``index.json``; return ``False`` when a reason had to be withheld.
 
+    The rows of ``earlier`` this run did not attempt are kept (``_merged_rows``).
     Each reason (exception text, ``--version`` output) is checked for the
     registered values. A reason that holds one is replaced by a notice naming
     the value's label, and the run fails.
     """
     clean = True
     entries: list[dict[str, Any]] = []
-    for entry in index.entries:
+    for entry in _merged_rows(out, index, earlier):
         reason = entry.get("reason")
         if reason is not None:
             try:
@@ -479,15 +575,13 @@ def _write_provider_capture(
     notes: str,
     forbid_literals: Mapping[str, str],
 ) -> None:
-    # One state for both files: a run identifier in the stream and in stderr
-    # gets the same placeholder, and the counts cover the whole capture.
-    state = CaptureState()
-    # Reserve both files' numbers first, so no numeric placeholder in the
-    # stream equals a number that stderr holds, or the other way round.
-    state.reserve_numbers(stdout)
-    state.reserve_numbers(stderr)
-    stream = sanitise_capture(stdout, forbid_literals=forbid_literals, state=state)
-    errors = sanitise_capture(stderr, forbid_literals=forbid_literals, state=state)
+    # Both files together: a run identifier in the stream and in stderr gets
+    # the same placeholder, no numeric placeholder equals a number either file
+    # holds, and the counts cover the whole capture.
+    files = sanitise_files(
+        {"stream.ndjson": stdout, "stderr.txt": stderr}, forbid_literals=forbid_literals
+    )
+    stream, errors = files["stream.ndjson"], files["stderr.txt"]
     rules = {entry["rule"]: int(entry["count"]) for entry in errors.rules}
     manifest = {
         "schema": 1,
@@ -551,12 +645,15 @@ def _event_error_message(event: Any) -> str:
     return message if isinstance(message, str) else ""
 
 
-def _failure_cause(stdout: str, stderr: str) -> str:
-    """The last error the CLI reported, sanitised and cut for an index reason.
+def _failure_cause(stdout: str, stderr: str, *, forbid_literals: Mapping[str, str]) -> str:
+    """The last error the CLI reported, sanitised and cut, for the operator's terminal.
 
     The last ``error``-type event's message on stdout, else the last non-blank
-    stderr line. It goes through the sanitiser like a capture, and then, as a
-    reason, through the registered-value check of ``_write_index``.
+    stderr line. It goes through the sanitiser like a capture and through the
+    registered-value check; a cause that fails either is withheld, naming the
+    rule or label only. It is never written to a file: a provider's message can
+    carry account-specific text (a billing arrangement, a project number) that
+    no registered value covers.
     """
     message = ""
     for line in stdout.splitlines():
@@ -573,11 +670,26 @@ def _failure_cause(stdout: str, stderr: str) -> str:
         return ""
     try:
         clean = sanitise_capture(message).content
+        check_literals(clean, forbid_literals=forbid_literals)
     except SanitisationError as exc:
         return f"(the cause was withheld: {exc})"
     if len(clean) > MAX_CAUSE_CHARACTERS:
         clean = clean[: MAX_CAUSE_CHARACTERS - 1].rstrip() + "…"
     return clean
+
+
+def _failed_ok_reason(
+    source: str, exit_code: int, stdout: str, stderr: str, *, forbid_literals: Mapping[str, str]
+) -> str:
+    """Show the operator why ``ok`` failed; return the fixed reason the index records."""
+    cause = _failure_cause(stdout, stderr, forbid_literals=forbid_literals)
+    if cause:
+        print(f"{source}/ok: the CLI reported: {cause}", file=sys.stderr)
+        return (
+            f"the ok run exited {exit_code}; the cause the CLI reported was shown to the "
+            "operator on stderr and is not recorded"
+        )
+    return f"the ok run exited {exit_code}; the CLI reported no cause"
 
 
 def _rate_limited_key_env(source: str) -> str:
@@ -622,7 +734,33 @@ def _isolated_codex_home(scratch: Path, api_key: str) -> Iterator[Path]:
         write_private_file(home / "auth.json", _codex_auth_json(api_key))
         yield home
     finally:
-        shutil.rmtree(root, ignore_errors=True)
+        _remove_codex_home(root)
+
+
+def _remove_codex_home(root: Path) -> None:
+    """Remove the isolated Codex home; raise ``CaptureError`` when any of it stays.
+
+    The home holds the key in ``auth.json``, so a failed removal is reported on
+    stderr and fails the run instead of being ignored.
+    """
+    try:
+        shutil.rmtree(root)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        print(
+            f"capture refused: the temporary Codex home {root} could not be removed "
+            f"({type(exc).__name__}); it holds the key in auth.json: remove it by hand",
+            file=sys.stderr,
+        )
+        raise CaptureError("the temporary Codex home could not be removed") from exc
+    if root.exists():
+        print(
+            f"capture refused: the temporary Codex home {root} is still present; "
+            "it holds the key in auth.json: remove it by hand",
+            file=sys.stderr,
+        )
+        raise CaptureError("the temporary Codex home could not be removed")
 
 
 @contextlib.contextmanager
@@ -746,8 +884,9 @@ def _capture_provider_with_argv(
 
     if scenario == "ok":
         if exit_code != 0:
-            cause = _failure_cause(stdout, stderr)
-            reason = f"the ok run exited {exit_code}" + (f": {cause}" if cause else "")
+            reason = _failed_ok_reason(
+                source, exit_code, stdout, stderr, forbid_literals=forbid_literals
+            )
             index.skipped(source, "ok", reason)
             return None
         lines = stdout.splitlines()
@@ -1258,6 +1397,8 @@ def _b64(text: str) -> str:
 def _parse_list(value: str | None, *, everything: Sequence[str]) -> list[str]:
     if not value or value == "all":
         return list(everything)
+    if value == NO_PROVIDERS:
+        return []
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
@@ -1326,7 +1467,11 @@ def _print_dry_run(providers: Sequence[str], github_repo: str | None) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the captures selected on the command line; return a process exit code."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--providers", default="all")
+    parser.add_argument(
+        "--providers",
+        default="all",
+        help="comma-separated provider sources, 'all', or 'none' to run the GitHub scenarios alone",
+    )
     parser.add_argument("--scenarios", default="all")
     parser.add_argument("--github-repo")
     parser.add_argument("--allow-secondary-limit-probe", action="store_true")
@@ -1349,6 +1494,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     out = Path(args.out)
+    try:
+        earlier = _read_earlier_index(out)
+    except CaptureError as exc:
+        print(f"capture refused: {exc}", file=sys.stderr)
+        return 2
     forbid_literals = _private_literals(args.github_repo, args.forbid_literal)
     index = _Index()
     code = 2
@@ -1356,9 +1506,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         code = _run_captures(args, providers, out=out, forbid_literals=forbid_literals, index=index)
     finally:
         # A run that refuses part-way still explains itself: the index names every
-        # (source, scenario) it attempted, captured or not (D2, W5.1). Its reasons
-        # are checked like every other file the run writes.
-        if not _write_index(out, index, forbid_literals):
+        # (source, scenario) it attempted, captured or not (D2, W5.1), and keeps
+        # the earlier rows it did not attempt. Its reasons are checked like every
+        # other file the run writes.
+        if not _write_index(out, index, forbid_literals, earlier):
             code = 2
     return code
 
@@ -1395,7 +1546,7 @@ def _run_captures(
             )
             for scenario in PROVIDER_SCENARIOS:
                 if index.row(source, scenario) is None:
-                    index.skipped(source, scenario, "not selected for this run")
+                    index.not_selected(source, scenario)
         if args.github_repo:
             selected = _parse_list(args.scenarios, everything=GITHUB_SCENARIOS)
             scenarios = [scenario for scenario in selected if scenario in GITHUB_SCENARIOS]
@@ -1409,8 +1560,8 @@ def _run_captures(
                 notes="",
             )
             for scenario in GITHUB_SCENARIOS:
-                if scenario not in {entry["scenario"] for entry in index.entries}:
-                    index.skipped(GITHUB_SOURCE, scenario, "not selected for this run")
+                if index.row(GITHUB_SOURCE, scenario) is None:
+                    index.not_selected(GITHUB_SOURCE, scenario)
     except (CaptureError, SanitisationError, httpx.HTTPError) as exc:
         print(f"capture refused: {exc}", file=sys.stderr)
         return 2

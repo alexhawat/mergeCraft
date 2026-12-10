@@ -4,8 +4,10 @@ A. A successful review answer (200 from the reviews endpoint, posted by an App's
    bot) is a full review object with a ``user`` block. Its sanitised form still
    matched the account check, the refusal aborted the GitHub part, and the
    ``review_422_*`` captures after it were lost.
-B. When a provider's ``ok`` run fails, the index reason only said "exited 1";
-   the cause the CLI reported belongs in it, sanitised and checked.
+B. When a provider's ``ok`` run fails, the index reason only said "exited 1".
+   The cause the CLI reported is shown to the operator, sanitised and checked;
+   the committed index records a fixed reason only, because a provider's
+   message can carry account-specific text no registered literal covers.
 
 Every value below is an invented placeholder with the form of the real one.
 """
@@ -91,6 +93,7 @@ _PRIVATE = (
     _LEGACY_NODE,
     _REVIEW_NODE,
     _BOT_SLUG,
+    _COMMIT,
     "octo-scratch",
     "sandbox-repo",
 )
@@ -116,14 +119,15 @@ def test_a_created_review_object_keeps_its_shape() -> None:
     assert set(body) == set(_review_object())
     assert set(user) == set(_review_object()["user"])
     assert "<redacted>" not in json.dumps(body)
-    assert body["html_url"].startswith("https://github.com/acme/demo/pull/7#review-")
+    assert body["html_url"].startswith("https://github.com/acme/demo/pull/7#pullrequestreview-")
     assert body["_links"]["html"]["href"] == body["html_url"]
     assert user["avatar_url"].startswith("https://avatars.githubusercontent.com/in/")
     assert user["html_url"].startswith("https://github.com/apps/")
     assert user["following_url"].endswith("/following{/other_user}")
     assert user["user_view_type"] == "public"
     assert user["type"] == "Bot"
-    assert body["commit_id"] == _COMMIT
+    assert body["commit_id"] != _COMMIT
+    assert len(body["commit_id"]) == 40
 
 
 def test_the_bot_login_and_its_url_form_share_one_placeholder() -> None:
@@ -276,8 +280,22 @@ def _ok_reason(out: Path) -> str:
     return reason
 
 
-def test_the_ok_reason_names_the_last_error_event(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+#: The fixed index reason of a failed ok run: the provider's words never reach
+#: the committed index, only the operator's terminal.
+_FIXED_REASON = (
+    "the ok run exited 1; the cause the CLI reported was shown to the operator "
+    "on stderr and is not recorded"
+)
+
+
+def _printed_cause(err: str) -> str:
+    lines = [line for line in err.splitlines() if line.startswith("codex/ok: the CLI reported: ")]
+    assert len(lines) == 1, err
+    return lines[0].removeprefix("codex/ok: the CLI reported: ")
+
+
+def test_the_cause_is_shown_to_the_operator_and_not_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     module = _script()
     bin_dir, _log, out = _setup(tmp_path, monkeypatch)
@@ -288,7 +306,8 @@ def test_the_ok_reason_names_the_last_error_event(
             {"type": "error", "message": "Reconnecting... 1/5"},
             {
                 "type": "error",
-                "message": "This organization cannot be used; ask someone@corp.example",
+                "message": "Billing plan zq-tier-7 for project 314159 cannot be used; "
+                "ask someone@corp.example",
             },
             {"type": "turn.failed", "error": {"message": "turn failed"}},
         ],
@@ -297,16 +316,19 @@ def test_the_ok_reason_names_the_last_error_event(
 
     assert module.main(["--providers", "codex", "--scenarios", "ok", "--out", str(out)]) == 0
 
-    reason = _ok_reason(out)
-    assert reason.startswith("the ok run exited 1: ")
-    assert "This organization cannot be used" in reason
-    assert "Reconnecting" not in reason
-    assert "someone@corp.example" not in reason
-    assert "@example.invalid" in reason
+    assert _ok_reason(out) == _FIXED_REASON
+    index_text = (out / "index.json").read_text(encoding="utf-8")
+    assert "zq-tier-7" not in index_text
+    assert "314159" not in index_text
+    cause = _printed_cause(capsys.readouterr().err)
+    assert "Billing plan zq-tier-7" in cause
+    assert "Reconnecting" not in cause
+    assert "someone@corp.example" not in cause
+    assert "@example.invalid" in cause
 
 
-def test_without_an_error_event_the_ok_reason_names_the_last_stderr_line(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_without_an_error_event_the_last_stderr_line_is_shown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     module = _script()
     bin_dir, _log, out = _setup(tmp_path, monkeypatch)
@@ -318,23 +340,29 @@ def test_without_an_error_event_the_ok_reason_names_the_last_stderr_line(
 
     module.main(["--providers", "codex", "--scenarios", "ok", "--out", str(out)])
 
-    assert _ok_reason(out) == ("the ok run exited 1: Gemini-like refusal: not a trusted directory")
+    assert _ok_reason(out) == _FIXED_REASON
+    assert _printed_cause(capsys.readouterr().err) == (
+        "Gemini-like refusal: not a trusted directory"
+    )
 
 
-def test_a_long_cause_is_cut(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_long_cause_is_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     module = _script()
     bin_dir, _log, out = _setup(tmp_path, monkeypatch)
     _failing_codex(bin_dir, lines=[{"type": "error", "message": "x " * 2000}], stderr="")
 
     module.main(["--providers", "codex", "--scenarios", "ok", "--out", str(out)])
 
-    reason = _ok_reason(out)
-    assert len(reason) <= 400
-    assert reason.endswith("…")
+    cause = _printed_cause(capsys.readouterr().err)
+    assert len(cause) <= 400
+    assert cause.endswith("…")
+    assert _ok_reason(out) == _FIXED_REASON
 
 
-def test_a_cause_holding_a_registered_value_is_withheld(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_cause_holding_a_registered_value_is_withheld_from_the_terminal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     module = _script()
     bin_dir, _log, out = _setup(tmp_path, monkeypatch)
@@ -342,7 +370,7 @@ def test_a_cause_holding_a_registered_value_is_withheld(
         bin_dir, lines=[{"type": "error", "message": "denied for zq-private-team"}], stderr=""
     )
 
-    code = module.main(
+    module.main(
         [
             "--providers",
             "codex",
@@ -355,7 +383,7 @@ def test_a_cause_holding_a_registered_value_is_withheld(
         ]
     )
 
-    reason = _ok_reason(out)
-    assert "zq-private-team" not in reason
-    assert "forbidden-literal-1" in reason
-    assert code != 0
+    err = capsys.readouterr().err
+    assert "zq-private-team" not in err
+    assert "forbidden-literal-1" in _printed_cause(err)
+    assert _ok_reason(out) == _FIXED_REASON

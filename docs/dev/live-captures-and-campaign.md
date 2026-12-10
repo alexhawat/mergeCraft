@@ -27,7 +27,9 @@ result made without the live service is a fabricated record.
   owner-only `auth.json` in a temporary `CODEX_HOME` and removes that home
   when the scenario ends. The home goes where the product puts it
   (`MERGECRAFT_CODEX_HOME_PARENT`, `RUNNER_TEMP`, the workspace, then the
-  user cache), because Codex refuses a home under `/tmp`. Gemini runs with a
+  user cache), because Codex refuses a home under `/tmp`. A home that cannot
+  be removed is named on stderr, the run stops and exits non-zero: remove it
+  by hand, it holds the key. Gemini runs with a
   temporary `HOME` and `--skip-trust`, without which it refuses to run
   headless in an untrusted directory.
 - Optional: `CAPTURE_RATE_LIMITED_KEY_<PROVIDER>` (for example
@@ -54,7 +56,18 @@ uv run python scripts/capture_external_shapes.py --providers all \
 # Selected scenarios only
 uv run python scripts/capture_external_shapes.py --github-repo <owner>/<scratch-repo> \
     --scenarios review_422_unanchorable,review_422_approve_own_pr
+
+# The GitHub scenarios alone, keeping every provider row of the index
+uv run python scripts/capture_external_shapes.py --providers none \
+    --github-repo <owner>/<scratch-repo>
 ```
+
+A run that selects only some sources or scenarios keeps what it did not
+attempt. It replaces the `index.json` rows of the (source, scenario) pairs it
+attempted, and keeps every other row unchanged when that capture's directory
+exists in `--out` (or when the row is `not_captured`). An earlier `captured`
+row whose directory is gone becomes `not selected for this run`. An existing
+`index.json` the script cannot read refuses the run before any request.
 
 Provider scenarios: `ok`, `auth_error`, `rate_limit`, `error_exit0`,
 `truncated`. GitHub scenarios: `review_created`,
@@ -71,9 +84,14 @@ Provider scenarios run with `ok` first, and `ok` decides what follows:
   names the `ok` failure. A failure there is a setup problem (no credential
   reaching the CLI, an untrusted directory, an account the provider refuses),
   and recording it would label it as an auth error or a truncated stream. Fix
-  the setup and re-run. The `ok` reason quotes the cause: the message of the
-  last `error` event on stdout, else the last stderr line, sanitised, cut to
-  300 characters and checked like every other reason.
+  the setup and re-run. The cause is printed on stderr for the operator: the
+  message of the last `error` event on stdout, else the last stderr line,
+  sanitised, cut to 300 characters, and withheld (naming only the label) when
+  it holds a registered value. It is never written to `index.json`, which is
+  committed to a public repository and a provider's message can carry
+  account-specific text no registered value covers (a billing arrangement, a
+  project number). The `ok` row records the exit code and that the cause was
+  shown on stderr and not recorded.
 - A scenario can be re-run without `ok` (for example `--scenarios
   auth_error`). It runs, and its manifest's `notes` says the setup was not
   verified in that run; check the capture by eye.
@@ -145,11 +163,29 @@ form `00000000-0000-4000-8000-<n>`, and each prefixed provider id (`req_…`,
 same placeholder everywhere in one capture, its `stderr.txt` included, and the
 manifest counts the UUIDs under the `run_id` rule.
 
-A numeric account id (a review's or a user's `id`) stays a JSON number: it
-becomes a small integer that is the same in the field, in the avatar link and
-in the `#review-<n>` permalink, and that equals no other number in the capture
-(the pull request number included). A capture in which an account key still
-holds a number above 999, or a replaced id still occurs, is refused.
+A numeric id (any integer under a key that is `id` or ends in `_id`, in any
+nesting: a review's or a user's `id`, `app_id`, `repository_id`) stays a JSON
+number: it becomes a small integer that is the same in the field, in the avatar
+link, in the review permalink (`#pullrequestreview-<n>`, GitHub's own form) and
+wherever the original value is a whole segment of a URL path or the number that
+ends a URL fragment (`/comments/<id>`, `#issuecomment-<id>`). It equals no
+number any file of the capture holds (the pull request number included): the
+stream and stderr of a provider capture are sanitised together. A capture is
+refused when an id key still holds a number above 999, when a replaced id of
+four or more digits still occurs anywhere, or when a replaced id of one to
+three digits still occurs as a standalone number in text. A short id equal to a
+number the capture legitimately holds (a non-id integer field, a pull or issue
+number in a URL) is not searched for, because the two cannot be told apart;
+neither is a number inside a word, a clock time or a version (`v12`, `19:42`,
+`1.42.0`), nor an id that never appears under an id key or in an avatar or
+permalink (a project number only in an error message). Read for those by eye.
+
+A 40-hex commit SHA (the scratch repository's `commit_id`) becomes a valid
+40-hex placeholder, `0` repeated 32 times and a number in the last eight
+digits; the same SHA gets the same placeholder within one capture, and the
+manifest counts them under the `commit_sha` rule. The all-zero SHA the script
+sends for a commit outside the pull request stays as it is. A capture in which
+any other 40-hex string survives is refused.
 
 ### What to commit
 

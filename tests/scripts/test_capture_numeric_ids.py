@@ -52,7 +52,7 @@ def test_the_placeholders_are_small_and_hide_the_real_ids() -> None:
 def test_the_permalink_fragment_names_the_review_ids_placeholder() -> None:
     body = _rendered(_review_object())
 
-    assert body["html_url"].endswith(f"#review-{body['id']}")
+    assert body["html_url"].endswith(f"#pullrequestreview-{body['id']}")
     assert body["_links"]["html"]["href"] == body["html_url"]
 
 
