@@ -75,9 +75,9 @@ def test_a_uuid_placeholder_still_parses_as_a_uuid() -> None:
 
     rows = _rows(module.sanitise_capture(_claude_stream()).content)
 
-    for row in rows:
-        for key in ("session_id", "uuid"):
-            assert str(uuid.UUID(row[key])) == row[key], row[key]
+    values = [row[key] for row in rows for key in ("session_id", "uuid")]
+    assert len(values) == 8
+    assert [str(uuid.UUID(value)) for value in values] == values
 
 
 def test_a_request_id_is_stable_across_lines() -> None:
