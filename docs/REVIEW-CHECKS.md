@@ -293,9 +293,10 @@ branch, a force-push that rewrote `P`, a 300-file compare listing, or any read
 failure is the normal review. Re-approval does not skip policy either: before
 the prior pass is reused, the repository's policy rules are evaluated on the
 pull request's complete changed-path list, read for the run's own head and base
-commits. Any policy row on that list, or a policy check that cannot be done (a
-listing that cannot be pinned or is truncated, a base commit the checkout does
-not hold, an evaluation error), is the normal review. The result is published on the exact new head:
+commits, with the operator's base-side policy snapshot that re-approval
+already requires. Any policy row on that list, or a policy check that cannot be
+done (a listing that cannot be pinned or is truncated, an evaluation error), is
+the normal review. The result is published on the exact new head:
 both checks state `Tier: skip (reapproval)`, the prior review link, the
 compared SHAs and merge bases, the qualifying path, how every changed path was
 accounted for, what ran on this head, what was reused and what was skipped;

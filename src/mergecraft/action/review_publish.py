@@ -164,6 +164,13 @@ async def _publish(
         return str(written) if written else None
 
 
+def _has_blocking_policy_row(packet: MergeEvidencePacket) -> bool:
+    """Whether the packet carries a policy row that blocks approval."""
+    from mergecraft.agents.gates import blocking_findings
+
+    return bool(blocking_findings([row for row in packet.findings if row.tool == "policy"]))
+
+
 async def _publish_policy_skip(ctx: RunContext, reason: str) -> MainResult:
     """Publish a head-bound record of a deliberate no-op and neutral checks.
 
@@ -203,8 +210,14 @@ async def _publish_policy_skip(ctx: RunContext, reason: str) -> MainResult:
             else None
         )
         # A draft lite run that stopped after its policy step keeps the rows that
-        # step recorded; a blocking one fails both checks with the packet.
-        blocked = verdict == "failure" and ctx.automatic_review == "lite"
+        # step recorded; a blocking one fails both checks with the packet. Any
+        # other failure verdict keeps the unrecorded-skip failure below.
+        blocked = (
+            verdict == "failure"
+            and ctx.automatic_review == "lite"
+            and packet is not None
+            and _has_blocking_policy_row(packet)
+        )
         if packet is not None and (verdict == "neutral" or blocked):
             packet_path = await asyncio.to_thread(emit_run_packet, tool_context, packet=packet)
             if packet_path is not None:
@@ -236,7 +249,7 @@ async def _publish_policy_skip(ctx: RunContext, reason: str) -> MainResult:
         return MainResult(
             success=False,
             error=packet.decision.reason,
-            outcome=RunOutcome.inconclusive,
+            outcome=RunOutcome.failed,
             evidence_packet_path=str(packet_path),
         )
 

@@ -491,7 +491,12 @@ async def test_draft_lite_uses_base_provider_settings_without_full_dispatch(
 async def test_unavailable_draft_lite_avoids_revision_and_files_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lite: dict[str, bool]
 ) -> None:
+    """Only the policy step runs; the capped call's revision and diff reads do not.
+
+    The policy step itself is covered in tests/action/test_draft_lite_policy.py.
+    """
     reads: list[str] = []
+    policy_steps = assume_policy_evaluated(monkeypatch)
 
     async def get_pull(_self: FakeGitHubClient, *_args: Any) -> dict[str, Any]:
         reads.append("revision")
@@ -519,6 +524,7 @@ async def test_unavailable_draft_lite_avoids_revision_and_files_reads(
     assert record.result.success
     assert record.result.outcome == "inconclusive"
     assert not record.agent_runs
+    assert policy_steps == [7]
     assert reads == []
 
 

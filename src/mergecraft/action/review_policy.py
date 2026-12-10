@@ -253,10 +253,12 @@ async def _run_draft_lite(ctx: RunContext) -> SkipAgentReview | LiteAgentReview:
     """Run the capped draft review or stop without escalating to a full review.
 
     The draft writes no review diff, so policy is evaluated on the complete
-    changed-path list before the capped call (:func:`_policy_before_agentless_tier`).
-    A blocking rule reaches the evidence packet and fails ``mergecraft-approval``,
-    as on the triage ``lite`` tier. When policy cannot be evaluated the draft
-    stops without the call, as when its diff is unavailable: inconclusive.
+    changed-path list first, before any other stop and before the capped call
+    (:func:`_policy_before_agentless_tier`). A blocking rule reaches the
+    evidence packet and fails ``mergecraft-approval``, as on the triage ``lite``
+    tier, also when the draft then stops without the call. When policy cannot
+    be evaluated the draft stops without the call, as when its diff is
+    unavailable: inconclusive.
     """
     assert ctx.draft_lite_settings is not None
     assert ctx.tool_context is not None
@@ -266,8 +268,6 @@ async def _run_draft_lite(ctx: RunContext) -> SkipAgentReview | LiteAgentReview:
     unavailable = SkipAgentReview(
         reason="Draft lite review skipped: a capped call was unavailable."
     )
-    if not lite.enabled or lite_model_slug(settings) is None:
-        return unavailable
 
     from mergecraft.config.trust_policy import bound_head_sha
     from mergecraft.fast_path import _read_diff
@@ -280,6 +280,14 @@ async def _run_draft_lite(ctx: RunContext) -> SkipAgentReview | LiteAgentReview:
     base_sha = _event_base_sha(ctx.gh_event)
     if not head_sha or not base_sha or not isinstance(pull_number, int):
         return SkipAgentReview(reason="Draft lite review skipped: no bound pull request revision.")
+    # Policy first: every later stop is inconclusive, and a blocking row
+    # recorded here still fails both checks when the draft stops.
+    if not await _policy_before_agentless_tier(ctx, pull_number, gate="draft lite"):
+        return SkipAgentReview(
+            reason="Draft lite review skipped: policy could not be evaluated for this revision."
+        )
+    if not lite.enabled or lite_model_slug(settings) is None:
+        return unavailable
     scm, repo = ctx.tool_context.scm, ctx.tool_context.repo
     number = pull_number
 
@@ -304,10 +312,6 @@ async def _run_draft_lite(ctx: RunContext) -> SkipAgentReview | LiteAgentReview:
         logger.info("Draft lite diff unavailable ({})", type(exc).__name__)
         return SkipAgentReview(
             reason="Draft lite review skipped: the pull request diff is unavailable."
-        )
-    if not await _policy_before_agentless_tier(ctx, number, gate="draft lite"):
-        return SkipAgentReview(
-            reason="Draft lite review skipped: policy could not be evaluated for this revision."
         )
     decision = TriageDecision(
         tier="lite",

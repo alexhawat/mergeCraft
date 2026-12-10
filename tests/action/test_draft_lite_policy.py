@@ -283,10 +283,8 @@ def _check_conclusions(github: _PullGitHub) -> dict[Any, Any]:
     [
         pytest.param({**_LITE, "enabled": False}, None, id="lite-disabled"),
         pytest.param({"enabled": True}, None, id="no-lite-model"),
-        pytest.param(None, MOVED_HEAD_SHA, id="head-moved"),
     ],
 )
-@pytest.mark.xfail(reason="green after fix", strict=True)
 async def test_a_blocking_rule_fails_a_draft_that_stops_before_the_capped_call(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -315,7 +313,6 @@ async def test_a_blocking_rule_fails_a_draft_that_stops_before_the_capped_call(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after fix", strict=True)
 async def test_a_policy_block_on_a_stopped_draft_keeps_the_failed_outcome(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -332,7 +329,6 @@ async def test_a_policy_block_on_a_stopped_draft_keeps_the_failed_outcome(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after fix", strict=True)
 async def test_a_failure_verdict_without_a_policy_block_keeps_the_previous_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -361,3 +357,18 @@ async def test_a_failure_verdict_without_a_policy_block_keeps_the_previous_path(
         "mergecraft": "failure",
         "mergecraft-approval": "neutral",
     }
+
+
+@pytest.mark.asyncio
+async def test_a_moved_head_stops_the_draft_before_its_policy_can_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The listing is pinned to the event's head, so a moved head is doubt, not clean."""
+    run, _github, calls = _run(
+        tmp_path,
+        monkeypatch,
+        rules=[rule(LOCK_RULE, scope={"path": "**/*.lock"})],
+        live_head_sha=MOVED_HEAD_SHA,
+    )
+
+    _assert_stopped_unevaluated(await _run_draft_lite(run), calls, run)
