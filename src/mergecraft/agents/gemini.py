@@ -271,8 +271,14 @@ def _usage_from_result_stats(stats: object) -> dict[str, Any] | None:
     input total. ``output_tokens`` leaves out the tokens the model spent
     thinking: when ``total_tokens - input_tokens`` exceeds it, the difference
     is spent output too. The output count then includes it, as Codex and
-    Claude Code report reasoning inside their output, and the thinking part is
+    Claude Code report reasoning inside their output, and the remainder is
     passed as ``output_tokens_details.reasoning_tokens`` for the span only.
+
+    The stats carry no separate thinking count (``models`` repeats the same
+    fields per model), so the remainder is charged at the output rate and
+    labelled reasoning. If the CLI folds other tokens into the total (tool-use
+    prompt tokens, say), they are in the remainder too: it is an upper bound
+    for thinking, and the charge errs high, never low.
     """
     if not isinstance(stats, dict):
         return None
@@ -481,8 +487,11 @@ def _gemini_stream_event_handler(
     open_pairs: dict[str, ProviderLLMPair | None] = {}
     open_pair_bookkeeping: dict[str, dict[str, Any]] = {}
     # The chunks of the assistant message being streamed (``"delta": true``).
-    # A tool call or a user message ends the message; a message that is not a
-    # delta replaces the text.
+    # Any event other than an assistant delta ends the message: a message that
+    # is not a delta (even an empty one), a user message, a tool call, a
+    # ``result`` and an ``error`` of any severity. No recorded stream shows a
+    # warning inside a streamed message, so a warning ends it too: two
+    # messages are never joined.
     assistant_chunks: list[str] = []
 
     def handler(
@@ -550,11 +559,9 @@ def _gemini_stream_event_handler(
         if event_type == "message":
             content = event.get("content")
             role = event.get("role")
-            if role != "assistant":
+            if role != "assistant" or event.get("delta") is not True:
                 assistant_chunks.clear()
             if role == "assistant" and isinstance(content, str) and content:
-                if event.get("delta") is not True:
-                    assistant_chunks.clear()
                 assistant_chunks.append(content)
                 text = "".join(assistant_chunks)
                 accumulator.set_output(text)
@@ -571,7 +578,7 @@ def _gemini_stream_event_handler(
                             pair.llm.set_attribute(attr_key, attr_value)
             return
 
-        if event_type in {"tool_use", "tool_result"}:
+        if event_type in {"tool_use", "tool_result", "result", "error"}:
             assistant_chunks.clear()
 
         if event_type == "tool_use":

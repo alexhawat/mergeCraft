@@ -828,6 +828,33 @@ def test_a_tool_call_starts_a_new_assistant_message() -> None:
     assert _final_output([*before, tool_use, tool_result, *after]) == "All good."
 
 
+def _not_a_delta(event: dict[str, Any], content: str) -> dict[str, Any]:
+    return {**{key: value for key, value in event.items() if key != "delta"}, "content": content}
+
+
+def test_an_empty_message_that_is_not_a_delta_ends_the_streamed_message() -> None:
+    old = _assistant_chunks("old ", "old ")
+    new = _assistant_chunks("new", "new")
+
+    assert _final_output([*old, _not_a_delta(old[0], ""), *new]) == "new"
+
+
+def test_a_result_event_ends_the_streamed_message() -> None:
+    old = _assistant_chunks("old ", "old ")
+    new = _assistant_chunks("new", "new")
+
+    assert _final_output([*old, _recorded("ok", "result"), *new]) == "new"
+
+
+def test_a_warning_error_event_ends_the_streamed_message() -> None:
+    """No recording shows a warning inside a streamed message; clearing never joins two."""
+    old = _assistant_chunks("old ", "old ")
+    new = _assistant_chunks("new", "new")
+    warning = {"type": "error", "severity": "warning", "message": "loop detected"}
+
+    assert _final_output([*old, warning, *new]) == "new"
+
+
 def test_the_recorded_one_chunk_message_is_the_output() -> None:
     assert (
         _final_output(_recorded_events("ok"))
