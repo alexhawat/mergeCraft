@@ -241,16 +241,67 @@ def test_every_my_ci_document_validates_against_the_models() -> None:
         MyCiSettings,
     )
 
-    settings = json.loads((CONTRACT_DIR / "my-ci" / "settings.json").read_text())
-    MyCiSettings.model_validate(settings["settings"])
-
-    pipeline = json.loads((CONTRACT_DIR / "my-ci" / "pipeline.json").read_text())
-    MyCiPipeline.model_validate(pipeline["pipeline"])
+    repo = json.loads((CONTRACT_DIR / "my-ci" / "repo.json").read_text())
+    MyCiSettings.model_validate(repo["settings"])
+    MyCiPipeline.model_validate(repo["pipeline"])
+    assert isinstance(repo["baseText"], str)
 
     effective = json.loads((CONTRACT_DIR / "my-ci" / "effective.json").read_text())
-    Effective.model_validate(effective["effective"])
+    Effective.model_validate(effective)
 
-    loaded = json.loads((CONTRACT_DIR / "my-ci" / "load.json").read_text())["load"]
-    MyCiSettings.model_validate(loaded["settings"])
-    MyCiPipeline.model_validate(loaded["pipeline"])
-    assert isinstance(loaded["baseText"], str)
+
+REVIEWER = {
+    "name": "reviewer",
+    "label": "Primary",
+    "after": None,
+    "lens": None,
+    "required": True,
+    "timeoutSeconds": None,
+    "chain": [SLOT],
+}
+
+
+def test_a_reviewer_carries_the_spec_keys_and_their_bounds() -> None:
+    from mergecraft.friend.hosted.models import MyCiReviewer
+
+    assert MyCiReviewer.model_validate(REVIEWER)
+    assert MyCiReviewer.model_validate({**REVIEWER, "name": None}).name is None
+    assert MyCiReviewer.model_validate({**REVIEWER, "after": "reviewer"}).after == "reviewer"
+    assert MyCiReviewer.model_validate({**REVIEWER, "lens": "security"}).lens == "security"
+    assert MyCiReviewer.model_validate({**REVIEWER, "timeoutSeconds": 60}).timeoutSeconds == 60
+    assert MyCiReviewer.model_validate({**REVIEWER, "timeoutSeconds": 900}).timeoutSeconds == 900
+    assert MyCiReviewer.model_validate({**REVIEWER, "required": False}).required is False
+    for bad in (
+        {**REVIEWER, "timeoutSeconds": 59},
+        {**REVIEWER, "timeoutSeconds": 901},
+        {**REVIEWER, "name": "x" * 33},
+        {**REVIEWER, "name": "Not-A-Name"},
+        {**REVIEWER, "lens": "x" * 81},
+        {**REVIEWER, "after": ["reviewer"]},
+        {**REVIEWER, "chain": []},
+        {**REVIEWER, "chain": [SLOT, SLOT, SLOT, SLOT]},
+        {**REVIEWER, "colour": "blue"},
+    ):
+        with pytest.raises(ValidationError):
+            MyCiReviewer.model_validate(bad)
+
+
+def test_the_pipeline_accepts_both_shapes_and_refuses_a_mixed_one() -> None:
+    from mergecraft.friend.hosted.models import MyCiPipeline
+
+    shape_one = MyCiPipeline.model_validate([[SLOT]])
+    assert isinstance(shape_one.root[0], list)
+    shape_two = MyCiPipeline.model_validate([REVIEWER])
+    assert shape_two.root[0].name == "reviewer"
+    with pytest.raises(ValidationError):
+        MyCiPipeline.model_validate([[SLOT], REVIEWER])
+    with pytest.raises(ValidationError):
+        MyCiPipeline.model_validate([REVIEWER, [SLOT]])
+
+
+def test_the_v2_pipeline_reads_the_contract_two_fixtures() -> None:
+    from mergecraft.friend.hosted.models import MyCiPipeline
+
+    pipeline = json.loads((CONTRACT_DIR / "my-ci" / "pipeline-v2.json").read_text())
+    parsed = MyCiPipeline.model_validate(pipeline)
+    assert [reviewer.name for reviewer in parsed.root] == ["reviewer", "security"]

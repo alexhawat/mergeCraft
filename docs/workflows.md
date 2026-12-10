@@ -162,7 +162,7 @@ permissions:
 jobs:
   review:
     steps:
-      - uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+      - uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
         with:
           sarif_upload: enabled
 ```
@@ -180,7 +180,7 @@ Every run can emit a per-request span tree — to local JSONL, to
 default:
 
 ```yaml
-- uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
   with:
     tracing: enabled
     tracing-to: logfire
@@ -217,7 +217,10 @@ issues-showcase-readiness follow-up. -->
   with no mergeCraft-operated service in the path. If `jev.enabled: true` and
   `TYPESAFE_API_KEY` are set, Jev also sends review content to TypeSafe without
   redaction; see [Data sent to TypeSafe](jev-gate-patterns.md#data-sent-to-typesafe).
-  The GitHub Action's PR review does not call Jev in this release.
+  This includes the GitHub Action's PR review: every run that writes its run
+  record (full, lite, or with no accepted verdict, and untrusted runs too)
+  sends the PR diff, the findings and the claims in the review body; the answer
+  is advisory and never changes the approval.
 - **Comment triggers are authorized, not authenticated-by-content** — only
   `OWNER`/`MEMBER`/`COLLABORATOR` associations can invoke; the body is never
   consulted. Two opt-in knobs (`allow_pr_target_comments`,
@@ -315,15 +318,21 @@ running with secrets in scope rather than treating it as decisive.
 Every change to this repository lands on the long-lived `test` branch first.
 `test` is the only branch that can merge into `main`.
 
-**A pull request into `test` runs the mergeCraft review and no CI.**
+**A pull request into `test` runs the mergeCraft review and one CI tier.**
 `mergecraft.yml` lists `test` in its `pull_request_target` branch list, so the
-pull request gets `mergecraft review` and the `mergecraft-approval` check. No
-workflow with a `pull_request` or `push` trigger selects `test`: `ci.yml`,
-`integration.yml`, `codeql.yml` and `ci-matrix.yml` do not list it, and
-`agents-sdk-smoke.yml` ignores it. The review normally waits for the
-`Verify (…)` jobs so it can read their results; for a `test` base it does not
-wait when none exist on the head commit. A test in `tests/ci/` fails if a
-workflow starts selecting `test`.
+pull request gets `mergecraft review` and the `mergecraft-approval` check.
+`ci-test.yml` runs one job, `Verify (test tier)`: `make lint`, `make typecheck`
+and `make test` on the bootstrap action's default Python, with read-only
+permissions and no secret. A new push to the pull request cancels the run for
+the previous head. A documentation-only change is classified the way `ci.yml`
+classifies it, and the job then reports success without running the steps.
+No other workflow with a `pull_request` or `push` trigger selects `test`:
+`ci.yml`, `integration.yml`, `codeql.yml` and `ci-matrix.yml` do not list it,
+and `agents-sdk-smoke.yml` ignores it, so the full matrix still runs once, on
+the promotion pull request. The review normally waits for the required
+`Verify (…)` jobs of `main` so it can read their results; for a `test` base it
+does not wait when none exist on the head commit. A test in `tests/ci/` fails
+if another workflow starts selecting `test`.
 
 Four other workflows still start for a `test` pull request, and none of them
 does CI work for it:
@@ -336,11 +345,14 @@ does CI work for it:
 | `bump-action-pin.yml` | on close | Nothing, unless the merged head branch is `chore/action-manifest-*`. For that branch it checks out `test` and opens the action-pin pull request against it |
 
 **What gates a merge into `test`** is the `protect-test` ruleset: a pull
-request, and a passing `mergecraft review` job from GitHub Actions. It requires
-none of the `Verify (…)` jobs and no approving review, and it does not require the branch
-to be up to date, so a pull request is not reviewed again each time another one
-merges. The admin role can bypass the pull-request requirement, which is how
-`test` is brought level with `main` after a promotion.
+request, a passing `mergecraft review` and a passing `Verify (test tier)`, both
+required from GitHub Actions. A documentation-only pull request still reports
+`Verify (test tier)`, so it can merge. No approving review is required, and the
+branch need not be up to date, so a pull request is not reviewed again each time
+another one merges. `protect-test` has no bypass actor: an administrator cannot
+merge past a failed check or push to `test` directly. Bypass actors are not part
+of the ruleset drift check; read them with
+`gh api repos/<owner>/<repo>/rulesets/<id>`.
 
 **Promotion into `main` is a pull request whose head is `test`.** It runs every
 workflow a pull request into `main` runs: the full CI, the review, and
@@ -354,10 +366,11 @@ it. The workflow uses `pull_request_target` so that its definition is read from
 nothing, holds no permission and receives no secret.
 
 Merge a promotion with a **merge commit**, then bring `test` level with `main`
-(`git push origin origin/main:test` is a fast-forward after a merge commit, or
-use **Update branch** on the next promotion pull request). `require-ci-on-main`
-is strict, so the next promotion cannot merge until `test` contains the tip of
-`main`.
+through a pull request from `main` into `test`, merged with a merge commit; it
+needs the same two checks as any other. A direct push to `test`, such as
+`git push origin origin/main:test`, is refused because `protect-test` has no
+bypass actor. `require-ci-on-main` is strict, so the next promotion cannot merge
+until `test` contains the tip of `main`.
 
 The workflows in this repository that open pull requests open them against
 `test`: the release workflow's merge-back pull request, and the manifest and
@@ -475,6 +488,15 @@ and [App setup](authentication.md#reviewer-app-identity). How this
 repository runs its own self-review is in
 [`docs/dev/self-review.md`](dev/self-review.md).
 
+GitHub refuses `APPROVE` and `REQUEST_CHANGES` from the account that opened the
+pull request, which happens when the review is published with that person's
+token. mergeCraft then posts the same review as a COMMENT. A refused change
+request keeps its inline comments, its first line says that changes were
+requested, and the `mergecraft-approval` check blocks exactly as it does for a
+published `REQUEST_CHANGES`. A refused approval is posted as a comment and the
+run does not pass. To publish the review event itself, publish with a reviewer
+App or another account's token.
+
 ## Ignoring paths
 
 Two layers, and you usually want both. A workflow-level `paths-ignore` skips the
@@ -491,7 +513,7 @@ on:
       - "host/evals/**/*.jsonl"
       - "CHANGELOG.md"
 # ...
-      - uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+      - uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
         with:
           # Leave these out of the diff the reviewer sees on a mixed PR.
           # Newline- or comma-separated globs; `**` crosses directories.

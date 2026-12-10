@@ -249,7 +249,13 @@ the cap and the tokens used in the evidence packet, and **never grants
 Critical or Major finding, and usage over the cap or a malformed answer is
 `inconclusive`. Any read
 failure, truncated listing or file without a patch is a full review. The PR
-title, body and labels are never inputs.
+title, body and labels are never inputs. Neither tier skips policy: before a
+`skip` or `lite` tier takes the agent's place, the repository's policy rules are
+evaluated on the complete changed-path list, read for the run's own head and
+base commits, and a blocking rule (one scoped over `**/*.lock`, say) fails
+`mergecraft-approval`. When that cannot be done (a listing that cannot be
+pinned or is truncated, a base commit the checkout does not hold, an evaluation
+error) the run gets the full review instead.
 
 **Re-approval over changelog prose (`review.fastPath.reapproval`).** Off by
 default; needs `review.fastPath.enabled` in the operator's base-side config.
@@ -312,7 +318,17 @@ half is read from the operator's side only — the base snapshot of a
 so a pull request cannot ignore its own files. When the complete file listing of
 a `pull_request` / `pull_request_target` run is ignored, the agent never starts:
 the run passes with `Tier: skip (ignorePaths) — no LLM review ran`, "nothing to
-review", and `mergecraft-approval` is left to a human. A run the gate does not
+review", and `mergecraft-approval` is left to a human. Ignored paths are not
+reviewed by the agent, but they are still subject to policy: before the skip,
+the repository's policy rules are evaluated on the complete changed-path list,
+exactly as on a reviewed pull request, and a blocking rule (one scoped over
+`**/*.lock`, say) fails `mergecraft-approval` instead of leaving it neutral. If
+policy cannot be evaluated there, the agent runs; that includes a checkout that
+does not hold the pull request's base commit (a shallow checkout of the default
+branch), unless the policy is the operator's own base-side snapshot. The listing that proves every
+path is ignored is read for the run's own head and base commits; a run whose
+event does not name both, a pull request that moved meanwhile, or a truncated
+listing is not proof, and the agent runs. A run the gate does not
 skip — a comment-driven review, or a failed or truncated listing — is never
 handed an empty scope it could approve: when the checkout's complete diff holds
 only ignored files, it records the same skip tier, so `mergecraft-approval` stays
@@ -627,6 +643,16 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   is shown in a nonce-fenced evidence block, never as an instruction, on every trust
   tier. Unchanged files keep their normal rendering. When the run cannot prove which
   files changed, every instruction file is shown as evidence.
+- **Instruction files behind symbolic links** — a file read through a symbolic link counts
+  as changed when the pull request changed the path it is read at, any link on the way
+  (a linked directory included), the file the links end at, or a directory that holds one
+  of them (a submodule the pull request moves, say): `CLAUDE.md -> AGENTS.md` is evidence
+  when the pull request edits `AGENTS.md`, and `CLAUDE.md -> sub/AGENTS.md` is evidence
+  when it moves the submodule `sub`. Links are followed one at a time
+  inside the checkout, at most eight of them. A link that leaves the checkout, does not
+  end at a file or needs more links than that is not read at all, and the run records a
+  notice naming its repository-relative path. A link inside the checkout whose whole
+  chain the pull request left alone is read as an instruction, as before.
 
 ## 8. Output shape
 
@@ -734,7 +760,13 @@ The block always contains, in order:
    static checks from `deterministic_checks`, CI intelligence pointer, trust
    tier.
 3. **Change-scoped findings** — typed packet rows (`scope="change"`); `_No
-   change-scoped findings recorded._` when empty.
+   change-scoped findings recorded._` when empty. When the review stopped
+   before the reviewer stated a result, the block opens by saying that the
+   review did not finish and has to be run again, and what the reviewer had
+   drafted by then is listed after it in a separate collapsed **Unverified
+   draft notes — not findings** block: plain sentences with no severity,
+   location or suggested fix (see
+   [`draft_notes`](evidence-packet.md#draft_notes--listfinding-added-in-1240)).
 4. **Run health** — collapsed `<details>` with `scope="run"` findings when
    present; omitted when none.
 5. **Agent summary or rejection** — when a verdict exists, the agent's summary

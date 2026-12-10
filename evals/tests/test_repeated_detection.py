@@ -12,9 +12,14 @@ from typing import Any
 
 import pytest
 from evals.repeated_detection import context_sha256, run_campaign, summarize_campaign
-from tests.evals.test_benchmark_publication_contract import _campaign
+from tests.evals.test_benchmark_publication_contract import (
+    _campaign,
+    _provenance,
+    _two_rater_receipt,
+)
 
 from mergecraft.evals.benchmark import run_structural_replay
+from mergecraft.evals.campaign import CampaignSample, sample_seed
 from mergecraft.evidence.packet import PACKET_SCHEMA_VERSION
 from mergecraft.review.offline_result import OfflineReviewResult
 from mergecraft.run_outcome import RunOutcome
@@ -35,10 +40,21 @@ def _protocol(tmp_path: Path) -> tuple[Path, list[str]]:
     manifest_path, _ = _campaign(tmp_path)
     manifest = json.loads(manifest_path.read_bytes())
     cases = manifest["cases"]
-    label_path = tmp_path / manifest["detection_label_receipt_path"]
-    labels = json.loads(label_path.read_bytes())
     pins: dict[str, str] = {}
-    for number in (1, 2, 3):
+    case_hashes: dict[str, dict[str, Any]] = {}
+    label_map: dict[str, tuple[str, list[str]]] = {}
+    provenances = []
+    manifest["samples"] = []
+    for kind, size, candidates in (("defective", 2, range(1, 61)), ("clean", 1, range(61, 121))):
+        population = [_provenance(index)["pull_url"] for index in candidates]
+        sample = CampaignSample(
+            seed=sample_seed(population, manifest["campaign_id"]), population=population, size=size
+        )
+        manifest["samples"].append(sample.model_dump())
+        for url in sample.draw():
+            source = _provenance(int(url.rsplit("/", 1)[1]), kind)
+            provenances.append({**source, "selected_by": sample.selector})
+    for number, provenance in enumerate(provenances, start=1):
         case_id = f"case-{number}"
         folder = tmp_path / "corpus" / case_id
         repo = folder / "repo"
@@ -68,16 +84,21 @@ def _protocol(tmp_path: Path) -> tuple[Path, list[str]]:
             "baseline_sha256": _sha(baseline),
             "closed_world": True,
             "label_status": "independently_adjudicated",
+            "provenance": provenance,
         }
         cases[number - 1 : number] = [case]
-        labels["case_hashes"][case_id] = {
+        case_hashes[case_id] = {
             key: case[key] for key in ("patch_sha256", "baseline_sha256", "closed_world")
         }
+        label_map[case_id] = ("clean", []) if number == 3 else ("defective", ["a.py:1"])
         pins[case_id] = context_sha256(repo)
 
-    _write(label_path, labels)
-    manifest["detection_label_receipt_sha256"] = _sha(label_path)
+    manifest["detection_label_receipt_sha256"] = _two_rater_receipt(
+        tmp_path, case_hashes, label_map
+    )
     manifest["expected_case_count"] = 3
+    # Each case may be attempted once.
+    manifest["max_attempts_per_case"] = 1
     manifest["total_campaign_spend_ceiling_usd"] = 18
     replay = run_structural_replay()
     judge_pin = replay.pins.judge_pins["claude"]
@@ -408,3 +429,18 @@ def test_ineligible_protocol_is_refused_before_review(
     with pytest.raises(ValueError, match=message):
         run_campaign(protocol_path, tmp_path / "results")
     assert not (tmp_path / "results").exists()
+
+
+def test_summary_reports_unsafe_approval_and_false_block_rates(tmp_path: Path) -> None:
+    """The summary carries the two verdict-based rates with intervals and per-run values."""
+    from tests.evals.fixtures.synthetic_campaign import build, write_runs
+
+    campaign = build(tmp_path)
+    summary = write_runs(campaign)
+    provider = summary["providers"][0]
+    assert provider["unsafe_approval_rate"] == pytest.approx(0.75)
+    assert provider["false_block_rate"] == pytest.approx(0.25)
+    assert provider["unsafe_approval_rate_interval_95"] is not None
+    assert provider["false_block_rate_interval_95"] is not None
+    assert provider["per_run"][0]["unsafe_approval_rate"] == pytest.approx(0.75)
+    assert provider["per_run"][0]["false_block_rate"] == pytest.approx(0.25)

@@ -885,6 +885,57 @@ def _run_bound_progress_comment_id(state: ToolState) -> int | None:
         return None
 
 
+def _review_reached_a_result(state: ToolState, *, run_succeeded: bool) -> bool:
+    """Whether the reviewer's own claims stand as findings for this run (#1623).
+
+    A run that passed did. So did a review that recorded a terminal verdict,
+    published a review itself, or handed back its structured output: each is
+    the reviewer stating its result, whatever the run's outcome turned out to
+    be afterwards. A run that did none of these stopped part-way (a budget ran
+    out, the provider failed, the attempt was killed), and what it had drafted
+    by then is not a result.
+    """
+    return (
+        run_succeeded
+        or state.terminal_submission is not None
+        or state.approval is not None
+        or bool(state.output)
+    )
+
+
+def _is_reviewer_claim(finding: Finding) -> bool:
+    """A change-scoped row the reviewer itself wrote, not a tool, CI or policy."""
+    return finding.tool == "agent" and finding.source == "agent" and finding.scope != "run"
+
+
+def _with_draft_notes(
+    packet: MergeEvidencePacket, state: ToolState, *, run_succeeded: bool
+) -> MergeEvidencePacket:
+    """Move an unfinished review's own claims from ``findings`` to ``draft_notes`` (#1623).
+
+    A review that reached no result leaves behind whatever the reviewer had
+    filed for verification. Those rows were never carried into a verdict, and
+    one of them has already been wrong in a way a finished review would have
+    caught (a line number read off the diff packet, not the file). Left in
+    ``findings`` they are counted by ``decide_approval`` and rendered as
+    findings by every reader of the packet. Analyzer, CI, policy and
+    run-health rows stay where they are: a tool reported them, the reviewer
+    did not draft them.
+
+    The split is recomputed from both lists on every call, so a cached shell
+    partitioned under one ``run_succeeded`` reads correctly under another.
+    """
+    rows = [*packet.findings, *packet.draft_notes]
+    if _review_reached_a_result(state, run_succeeded=run_succeeded):
+        findings, drafts = rows, []
+    else:
+        findings = [row for row in rows if not _is_reviewer_claim(row)]
+        drafts = [row for row in rows if _is_reviewer_claim(row)]
+    if len(drafts) == len(packet.draft_notes) and len(findings) == len(packet.findings):
+        return packet
+    return packet.model_copy(update={"findings": findings, "draft_notes": drafts})
+
+
 def build_run_packet(
     ctx: ToolContext,
     *,
@@ -1004,6 +1055,7 @@ def build_run_packet(
         analyzers=analyzers_evidence,
         run_metrics=run_metrics,
     )
+    packet = _with_draft_notes(packet, state, run_succeeded=run_succeeded)
     gate_succeeded, gate_suffix = _gate_run_inputs(packet, run_succeeded)
     finalized = _finalize_packet_with_gate(
         packet,
@@ -1295,6 +1347,9 @@ def resolve_prepared_run_packet(
         )
         if shell is not cached:
             ctx.tool_state.prepared_run_packet = shell
+        # The shell may have been assembled under another ``run_succeeded``; an
+        # unfinished review's own claims are draft notes under this one (#1623).
+        shell = _with_draft_notes(shell, ctx.tool_state, run_succeeded=run_succeeded)
         # A re-finalization must reach the same verdict the first assembly would:
         # both stored facts — the open ledger's orphans and the run-health row an
         # unparseable diff records — are re-read from the cached shell here (#941).

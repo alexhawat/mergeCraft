@@ -45,18 +45,25 @@ is redacted, so a secret in the diff or the page reaches TypeSafe.
 
 | Pack | Fields sent | Sent by | How often |
 | --- | --- | --- | --- |
-| `unit/v1` | `path`, `hunk` (the hunk text), `unit_id` | local review | once per changed hunk that no analyzer finding already covers |
-| `evidence/v1` | `claim` (finding message), `section` (the finding's first cited evidence), `path`, `start_line`, `end_line` | local review | once per review and analyzer finding |
-| `claim/v1` | `claim` (one prose claim from the rendered review), `findings_table`, `terminal_verdict` | local review | once per extracted claim |
-| `lens/v1` | `diff` (the whole review diff) | local review | once per review |
+| `unit/v1` | `path`, `hunk` (the hunk text), `unit_id` | local review, Action PR review | once per changed hunk that no analyzer finding already covers |
+| `evidence/v1` | `claim` (finding message), `section` (the finding's first cited evidence), `path`, `start_line`, `end_line` | local review, Action PR review | once per review and analyzer finding |
+| `claim/v1` | `claim` (one prose claim from the rendered review), `findings_table`, `terminal_verdict` | local review, Action PR review | once per extracted claim |
+| `lens/v1` | `diff` (the whole review diff) | local review, Action PR review | once per review |
 | `risk/v1` | `diff` (excerpt of the PR diff) | PR review when `risk.mode: jev` | once per review before agent dispatch; may only **raise** the deterministic blast-radius lane |
 | `criterion/v1` | `criterion`, `page` (observed page text) | `mergecraft verify-behavior` | once per acceptance criterion |
 | `repro/v1` | `claim` (reproduction claim), `page` | `mergecraft verify-behavior` | once per run with a reproduction claim |
 
 "Local review" means the offline review engine behind `mergecraft review` and
-the `mergecraft mcp serve` review tool. A dry run makes no Jev call. The four
-local-review packs run after the generative review has finished. `align/v1` is
-registered, but no production path calls it.
+the `mergecraft mcp serve` review tool. A dry run makes no Jev call. "Action PR
+review" means the GitHub Action's review (`mergecraft gha`) with
+`TYPESAFE_API_KEY` in the workflow environment. On a local review the four
+packs they share run after the generative review has finished. On the Action
+they run whenever the run writes its run record: after a full review, a lite
+review, or a run whose model verdict was not accepted, and on untrusted runs
+too (fenced, still sent). `claim/v1` runs only when the run has a review body.
+Their answer is an advisory section of the run record and never changes the
+approval.
+`align/v1` is registered, but no production path calls it.
 
 The GitHub Action PR review (`mergecraft gha`) can call `risk/v1` before agent
 dispatch. It requires `risk.mode: jev` in the PR base config, Jev and the pack
@@ -167,11 +174,50 @@ So the thresholds above govern ranking and annotation only. Treat any suppressio
 skip, or fail-closed behaviour as future work, and do not configure a repository on
 the assumption that this stage withholds anything from the reviewer.
 
+## Per-model thresholds
+
+A confidence floor that suits one decision model can be wrong for another: an
+exploratory comparison (issue #1645) found that most of the accuracy gap between
+two decision models disappeared once each had its own cutoff. So the floors can
+be set per decision model, beside the shared `jev.thresholds` map:
+
+```yaml
+jev:
+  thresholds:
+    unit/v1.certain: 0.9        # every model, unless overridden below
+  thresholdsByModel:
+    jev-1.13.0:
+      unit/v1.certain: 0.95     # only when jev.model is jev-1.13.0
+```
+
+`mergecraft jev set thresholdsByModel.jev-1.13.0.unit/v1.certain 0.95` writes the
+same entry, and `mergecraft jev status` lists every override and whether it is
+the one in use.
+
+- A floor is looked up for the running `jev.model` first, then in
+  `jev.thresholds`, then in the built-in default. A model with no entry, or an
+  entry that leaves a floor out, reads the shared value.
+- `thresholdsByModel` is empty by default, so nothing changes until an entry is
+  added. It does not change which model runs: `jev.model` stays pinned, and an
+  entry for another model id is stored but unused until that model is the pin.
+- Keys are versioned model ids (a floating alias such as `jev-latest` is
+  refused). Each entry may set `unit/v1.certain`, `unit/v1.likely`,
+  `lens/v1.likely` and `evidence/v1.relation`, in `[0, 1]`, and `unit/v1.certain`
+  may not end up below `unit/v1.likely` for any model.
+
+No per-model value ships with mergeCraft, and none you add is calibrated: see
+[Calibration status](#calibration-status). In particular, do not copy the
+cutoffs from the exploratory run in issue #1645 into a config. They were fitted
+on 40 items, 35 of them labelled by an agent.
+
 ## Calibration status
 
 The thresholds above are unmeasured starting points. Calibrating them requires
 findings labelled independently of the system under test, and the existing
-corpus is agent-seeded — calibrating against it would be circular.
+corpus is agent-seeded — calibrating against it would be circular. That holds
+for the shared floors and for every per-model override: a per-model cutoff
+counts as calibrated only once it has been fitted on human-adjudicated labels
+and its held-out accuracy reported with spread (issues #1645 and #736).
 
 Until an independently adjudicated corpus exists, treat every number here as
 provisional and do not describe the gate as calibrated. See

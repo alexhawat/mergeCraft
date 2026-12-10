@@ -27,13 +27,6 @@ _SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 _GH_TOKEN = "ghp_" + "A" * 36
 _EMAIL = "someone@corp.example"
 
-_PINNED_VERSIONS = {
-    "claude": "2.1.330",
-    "codex": "0.171.0",
-    "gemini": "0.70.0",
-    "opencode": "2.3.2",
-}
-
 _OK_STDOUT = (
     '{"type": "system", "api_key": "' + _GH_TOKEN + '"}\n'
     '{"type": "result", "result": "contact ' + _EMAIL + '", '
@@ -75,6 +68,20 @@ def _script() -> ModuleType:
     return module
 
 
+def _pinned_versions() -> dict[str, str]:
+    """Binary name -> the version the script requires, read through its own ``_pins()``.
+
+    The pin lives in ``docker/agent-clis/package.json``, which Dependabot moves;
+    a literal table here would fail every agent-CLI bump until hand-edited.
+    """
+    module = _script()
+    pins = module._pins()
+    return {
+        module.CAPTURE_INVOCATIONS[source][0]: pins[package]
+        for source, package in module.PACKAGE_BY_SOURCE.items()
+    }
+
+
 def _fake_cli(
     bin_dir: Path,
     name: str,
@@ -91,7 +98,7 @@ def _fake_cli(
         "#!"
         + sys.executable
         + "\n"
-        + _FAKE_CLI.replace("VERSION", repr(version or _PINNED_VERSIONS[name]))
+        + _FAKE_CLI.replace("VERSION", repr(version or _pinned_versions()[name]))
         .replace("STDOUT", repr(stdout))
         .replace("STDERR", repr(stderr))
         .replace("EXIT_CODE", str(exit_code))
@@ -132,7 +139,7 @@ def test_an_ok_capture_is_labelled_and_sanitised(
     assert (directory / "stderr.txt").is_file()
     assert manifest["source"] == "claude-code"
     assert manifest["scenario"] == "ok"
-    assert manifest["tool_version"] == _PINNED_VERSIONS["claude"]
+    assert manifest["tool_version"] == _pinned_versions()["claude"]
     assert manifest["captured_on"]
     assert manifest["exit_code"] == 0
     assert manifest["command"]
@@ -213,6 +220,7 @@ def test_a_cli_version_that_differs_from_the_pin_is_refused(
 ) -> None:
     module = _script()
     bin_dir = tmp_path / "bin"
+    assert _pinned_versions()["claude"] != "9.9.9", "the drift version must differ from the pin"
     _fake_cli(bin_dir, "claude", version="9.9.9")
     _env(bin_dir, monkeypatch, tmp_path)
     out = tmp_path / "recorded"
@@ -243,6 +251,50 @@ def test_a_cli_version_that_differs_from_the_pin_is_refused(
         (_capture(out, "claude-code", "ok") / "manifest.json").read_text(encoding="utf-8")
     )
     assert "9.9.9" in manifest["notes"]
+
+
+def test_the_pin_is_read_from_the_pins_file_and_a_mismatch_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Synthetic pins, not the live ones: the refusal compares against ``PINS_FILE``.
+
+    The other tests derive the fake CLI's version from the same ``_pins()`` the
+    script uses, so on their own they could not tell a script that reads the
+    pin from one that ignores it. Here the pins file names a version no real
+    release has; a CLI reporting it is captured, and a CLI reporting the live
+    pin is refused.
+    """
+    module = _script()
+    live = _pinned_versions()["claude"]
+    synthetic = "0.0.7"
+    assert live != synthetic
+    pins_file = tmp_path / "package.json"
+    pins_file.write_text(
+        json.dumps({"dependencies": {"@anthropic-ai/claude-code": synthetic}}), encoding="utf-8"
+    )
+    monkeypatch.setattr(module, "PINS_FILE", pins_file)
+    bin_dir = tmp_path / "bin"
+    _env(bin_dir, monkeypatch, tmp_path)
+    args = ["--providers", "claude-code", "--scenarios", "ok"]
+
+    _fake_cli(bin_dir, "claude", version=synthetic)
+    matched = tmp_path / "matched"
+    assert module.main([*args, "--out", str(matched)]) == 0
+    manifest = json.loads(
+        (_capture(matched, "claude-code", "ok") / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["tool_version"] == synthetic
+
+    _fake_cli(bin_dir, "claude", version=live)
+    drifted = tmp_path / "drifted"
+    assert module.main([*args, "--out", str(drifted)]) != 0
+    assert not _capture(drifted, "claude-code", "ok").exists()
+    index = json.loads((drifted / "index.json").read_text(encoding="utf-8"))
+    refused = next(entry for entry in index["captures"] if entry["scenario"] == "ok")
+    assert refused["status"] == "not_captured"
+    assert refused["reason"] == (
+        f"claude {live} differs from the pin {synthetic}; re-run with --allow-version-drift"
+    )
 
 
 def test_a_second_provider_records_its_own_error_exit0_reason(
@@ -332,7 +384,7 @@ def test_the_github_201_review_body_leaks_no_owner_or_login(
     code = module.main(
         [
             "--github-repo",
-            "example/scratch",
+            "octo-scratch/sandbox-repo",
             "--scenarios",
             "review_created_201",
             "--out",
@@ -418,7 +470,7 @@ def test_a_422_scenario_does_not_accept_a_server_error(
     code = module.main(
         [
             "--github-repo",
-            "example/scratch",
+            "octo-scratch/sandbox-repo",
             "--scenarios",
             "review_422_unanchorable",
             "--out",
@@ -502,7 +554,7 @@ def test_the_github_flow_records_a_refused_review_and_cleans_up(
     code = module.main(
         [
             "--github-repo",
-            "example/scratch",
+            "octo-scratch/sandbox-repo",
             "--scenarios",
             "review_422_unanchorable",
             "--out",
@@ -552,7 +604,7 @@ def test_dry_run_prints_a_command_per_scenario_and_writes_nothing(
             "--providers",
             "claude-code",
             "--github-repo",
-            "example/scratch",
+            "octo-scratch/sandbox-repo",
             "--out",
             str(out),
         ]
@@ -663,7 +715,7 @@ def _run_against(
     _env(tmp_path / "bin", monkeypatch, tmp_path)
     out = tmp_path / "recorded"
     code = module.main(
-        ["--github-repo", "example/scratch", "--scenarios", scenario, "--out", str(out)]
+        ["--github-repo", "octo-scratch/sandbox-repo", "--scenarios", scenario, "--out", str(out)]
     )
     return code, out
 
@@ -703,7 +755,7 @@ def test_each_run_creates_and_deletes_only_its_own_branch(
     created = fake.created_refs[0]
     assert created != "refs/heads/mergecraft-capture"
     deleted = [path for method, path in fake.seen if method == "DELETE"]
-    assert deleted == [f"/repos/example/scratch/git/{created}"]
+    assert deleted == [f"/repos/octo-scratch/sandbox-repo/git/{created}"]
 
 
 def test_the_stale_commit_scenario_advances_the_head_and_records_the_refusal(

@@ -1,0 +1,430 @@
+{
+  "body": {
+    "agents": [
+      {
+        "after": null,
+        "deletable": true,
+        "explicit": true,
+        "lens": null,
+        "level": 0,
+        "locked": false,
+        "modelChain": [
+          {
+            "credential": "stored",
+            "provider": "openai",
+            "slot": "p0",
+            "slug": "openai/gpt-5"
+          }
+        ],
+        "name": "reviewer",
+        "origin": "my-ci",
+        "required": false,
+        "role": "reviewer",
+        "timeoutS": 600
+      },
+      {
+        "after": "reviewer",
+        "deletable": true,
+        "explicit": true,
+        "lens": null,
+        "level": 1,
+        "locked": false,
+        "modelChain": [
+          {
+            "credential": "missing",
+            "provider": "anthropic",
+            "slot": "p0",
+            "slug": "anthropic/claude-sonnet"
+          },
+          {
+            "credential": "missing",
+            "provider": "anthropic",
+            "slot": "p1",
+            "slug": "anthropic/claude-haiku"
+          }
+        ],
+        "name": "reviewer-2",
+        "origin": "my-ci",
+        "required": false,
+        "role": "reviewer",
+        "timeoutS": 600
+      },
+      {
+        "after": null,
+        "deletable": false,
+        "explicit": false,
+        "lens": null,
+        "level": 0,
+        "locked": false,
+        "modelChain": [
+          {
+            "credential": "not-applicable",
+            "provider": "claude-sonnet-5",
+            "slot": "p0",
+            "slug": "claude-sonnet-5"
+          },
+          {
+            "credential": "not-applicable",
+            "provider": "auto",
+            "slot": "p1",
+            "slug": "auto/efficient"
+          }
+        ],
+        "name": "verifier",
+        "origin": "base",
+        "required": false,
+        "role": "verifier",
+        "timeoutS": 600
+      }
+    ],
+    "edges": [
+      {
+        "from": "reviewer",
+        "kind": "after",
+        "to": "reviewer-2"
+      }
+    ],
+    "issues": [],
+    "layout": {
+      "height": 556,
+      "nodes": {
+        "analyzers": {
+          "h": 64,
+          "w": 176,
+          "x": 928,
+          "y": 88
+        },
+        "context": {
+          "h": 64,
+          "w": 176,
+          "x": 1152,
+          "y": 88
+        },
+        "event": {
+          "h": 64,
+          "w": 176,
+          "x": 256,
+          "y": 88
+        },
+        "gates": {
+          "h": 64,
+          "w": 176,
+          "x": 704,
+          "y": 88
+        },
+        "my-ci": {
+          "h": 64,
+          "w": 176,
+          "x": 32,
+          "y": 88
+        },
+        "publish": {
+          "h": 64,
+          "w": 176,
+          "x": 484,
+          "y": 460
+        },
+        "reviewer": {
+          "h": 96,
+          "w": 232,
+          "x": 56,
+          "y": 240
+        },
+        "reviewer-2": {
+          "h": 116,
+          "w": 232,
+          "x": 368,
+          "y": 240
+        },
+        "trust": {
+          "h": 64,
+          "w": 176,
+          "x": 480,
+          "y": 88
+        },
+        "verdict": {
+          "h": 64,
+          "w": 176,
+          "x": 708,
+          "y": 460
+        },
+        "verifier": {
+          "h": 116,
+          "w": 232,
+          "x": 680,
+          "y": 240
+        }
+      },
+      "paths": [
+        {
+          "from": "my-ci",
+          "kind": "flow",
+          "points": [
+            [
+              208,
+              120
+            ],
+            [
+              256,
+              120
+            ]
+          ],
+          "to": "event"
+        },
+        {
+          "from": "event",
+          "kind": "flow",
+          "points": [
+            [
+              432,
+              120
+            ],
+            [
+              480,
+              120
+            ]
+          ],
+          "to": "trust"
+        },
+        {
+          "from": "trust",
+          "kind": "flow",
+          "points": [
+            [
+              656,
+              120
+            ],
+            [
+              704,
+              120
+            ]
+          ],
+          "to": "gates"
+        },
+        {
+          "from": "gates",
+          "kind": "flow",
+          "points": [
+            [
+              880,
+              120
+            ],
+            [
+              928,
+              120
+            ]
+          ],
+          "to": "analyzers"
+        },
+        {
+          "from": "analyzers",
+          "kind": "flow",
+          "points": [
+            [
+              1104,
+              120
+            ],
+            [
+              1152,
+              120
+            ]
+          ],
+          "to": "context"
+        },
+        {
+          "from": "context",
+          "kind": "flow",
+          "points": [
+            [
+              1240,
+              152
+            ],
+            [
+              1240,
+              184
+            ],
+            [
+              172,
+              184
+            ],
+            [
+              172,
+              240
+            ]
+          ],
+          "to": "reviewer"
+        },
+        {
+          "from": "reviewer-2",
+          "kind": "flow",
+          "points": [
+            [
+              600,
+              298
+            ],
+            [
+              640,
+              298
+            ],
+            [
+              640,
+              298
+            ],
+            [
+              680,
+              298
+            ]
+          ],
+          "to": "verifier"
+        },
+        {
+          "from": "verifier",
+          "kind": "flow",
+          "points": [
+            [
+              912,
+              298
+            ],
+            [
+              952,
+              298
+            ],
+            [
+              952,
+              492
+            ],
+            [
+              884,
+              492
+            ]
+          ],
+          "to": "verdict"
+        },
+        {
+          "from": "verdict",
+          "kind": "flow",
+          "points": [
+            [
+              708,
+              492
+            ],
+            [
+              660,
+              492
+            ]
+          ],
+          "to": "publish"
+        },
+        {
+          "from": "reviewer",
+          "kind": "after",
+          "points": [
+            [
+              288,
+              288
+            ],
+            [
+              328,
+              288
+            ],
+            [
+              328,
+              298
+            ],
+            [
+              368,
+              298
+            ]
+          ],
+          "to": "reviewer-2"
+        }
+      ],
+      "width": 1360
+    },
+    "stages": [
+      {
+        "doc": "docs/friend.md",
+        "editable": true,
+        "id": "my-ci",
+        "keys": [],
+        "summary": "Major or Critical · CI waits · 600 s",
+        "title": "my-ci"
+      },
+      {
+        "doc": "docs/friend.md",
+        "editable": false,
+        "id": "event",
+        "keys": [],
+        "summary": "pull request events",
+        "title": "Pull request event"
+      },
+      {
+        "doc": "docs/trust-policy.md",
+        "editable": true,
+        "id": "trust",
+        "keys": [
+          "trust"
+        ],
+        "summary": "dispatch: off",
+        "title": "Trust tier"
+      },
+      {
+        "doc": "docs/workflows.md",
+        "editable": true,
+        "id": "gates",
+        "keys": [
+          "review.fastPath",
+          "review.maxReviewRounds",
+          "review.triggers",
+          "jev"
+        ],
+        "summary": "fast path off",
+        "title": "Review gates"
+      },
+      {
+        "doc": "docs/ANALYZERS.md",
+        "editable": true,
+        "id": "analyzers",
+        "keys": [
+          "analyzers",
+          "staticChecks",
+          "ciEvidence"
+        ],
+        "summary": "3 of 70 on",
+        "title": "Analyzers"
+      },
+      {
+        "doc": "docs/friend.md",
+        "editable": false,
+        "id": "context",
+        "keys": [],
+        "summary": "context per scope",
+        "title": "Context"
+      },
+      {
+        "doc": "docs/REVIEW-DOCTRINE.md",
+        "editable": true,
+        "id": "verdict",
+        "keys": [
+          "gates",
+          "review.rosterRequired",
+          "runBounds"
+        ],
+        "summary": "blocks on findings",
+        "title": "Verdict"
+      },
+      {
+        "doc": "docs/workflows.md",
+        "editable": true,
+        "id": "publish",
+        "keys": [
+          "prApproveEnabled",
+          "reviewerBotLogin"
+        ],
+        "summary": "comments + check",
+        "title": "Publish"
+      }
+    ]
+  },
+  "status": 200
+}

@@ -1,0 +1,90 @@
+{
+  "body": {
+    "baseIssues": [],
+    "effective": {
+      "base": {
+        "branch": "main",
+        "commit": "0000000000000000000000000000000000000000",
+        "present": true
+      },
+      "blockers": [],
+      "config": {
+        "agents": {
+          "reviewer": {
+            "modelChain": [
+              "openai/gpt-5"
+            ],
+            "role": "reviewer"
+          },
+          "reviewer-2": {
+            "after": "reviewer",
+            "modelChain": [
+              "anthropic/claude-sonnet",
+              "anthropic/claude-haiku"
+            ],
+            "role": "reviewer"
+          }
+        }
+      },
+      "fixed": [],
+      "origins": {
+        "agents": {
+          "reviewer": "my-ci",
+          "reviewer-2": "my-ci"
+        },
+        "keys": {}
+      },
+      "secretNames": [
+        "OPENAI_API_KEY"
+      ]
+    },
+    "pipeline": [
+      {
+        "after": null,
+        "chain": [
+          {
+            "credential": "OPENAI_API_KEY",
+            "label": "Primary",
+            "model": "openai/gpt-5"
+          }
+        ],
+        "label": "Primary",
+        "lens": null,
+        "name": "reviewer",
+        "required": true,
+        "timeoutSeconds": null
+      },
+      {
+        "after": "reviewer",
+        "chain": [
+          {
+            "credential": "ANTHROPIC_API_KEY",
+            "label": "Backup",
+            "model": "anthropic/claude-sonnet"
+          },
+          {
+            "credential": "TEAM_B_API_KEY",
+            "label": "Backup 2",
+            "model": "anthropic/claude-haiku"
+          }
+        ],
+        "label": "Backup",
+        "lens": null,
+        "name": "reviewer-2",
+        "required": true,
+        "timeoutSeconds": null
+      }
+    ],
+    "settings": {
+      "ciRequiresReview": true,
+      "failureThreshold": "major",
+      "publishWorkflowReview": false,
+      "review": true,
+      "runBotPrs": false,
+      "timeoutSeconds": 600,
+      "tokenCeiling": null
+    }
+  },
+  "method": "POST",
+  "path": "/api/hosted/view"
+}

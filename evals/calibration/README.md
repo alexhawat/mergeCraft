@@ -11,3 +11,8 @@ human has reviewed immutable evidence.
 
 Test-only synthetic pairs live under `tests/` and do not support a product or
 calibration claim.
+
+A judge-calibration receipt gates **judge-scored** campaigns only. A campaign
+scored by the deterministic location scorer on closed-world, two-rater labels
+(`scoring: "location"` in the manifest) needs no judge receipt, and its results
+page says "location-matched; no model judge".

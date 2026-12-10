@@ -1,0 +1,63 @@
+{
+  "success": {
+    "request": {
+      "method": "GET",
+      "path": "/api/agent/v1/editor/repos"
+    },
+    "status": 200,
+    "body": [
+      {
+        "repo": "o/off",
+        "mode": "off",
+        "review": false,
+        "reviewers": "none",
+        "threshold": "major",
+        "blockers": []
+      },
+      {
+        "repo": "o/other",
+        "mode": "run",
+        "review": false,
+        "reviewers": "none",
+        "threshold": "major",
+        "blockers": []
+      },
+      {
+        "repo": "o/r",
+        "mode": "run",
+        "review": true,
+        "reviewers": "base",
+        "threshold": "major",
+        "blockers": []
+      },
+      {
+        "repo": "o/watch",
+        "mode": "watch",
+        "review": false,
+        "reviewers": "none",
+        "threshold": "major",
+        "blockers": []
+      }
+    ]
+  },
+  "forbidden": {
+    "request": {
+      "method": "GET",
+      "path": "/api/agent/v1/editor/repos"
+    },
+    "status": 403,
+    "body": {
+      "detail": "Scope 'read' required"
+    }
+  },
+  "addon-off": {
+    "request": {
+      "method": "GET",
+      "path": "/api/agent/v1/editor/repos"
+    },
+    "status": 404,
+    "body": {
+      "detail": "Not Found"
+    }
+  }
+}

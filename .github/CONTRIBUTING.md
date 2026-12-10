@@ -380,11 +380,15 @@ Open every pull request against `test`, not `main`. `test` is the only branch
 that can merge into `main`: a pull request into `main` from any other branch
 fails the required `Merge source (test only)` check.
 
-- **What runs on your pull request.** The mergeCraft review, and no CI. Run
-  `make ci` locally before you open it; the full CI runs once, on the promotion
-  pull request.
-- **What lets it merge.** The `protect-test` ruleset: a pull request and the
-  `mergecraft review` check. No approving review is required.
+- **What runs on your pull request.** The mergeCraft review, and
+  `Verify (test tier)`: `make lint`, `make typecheck` and `make test` on one
+  Python version. Run `make ci` locally before you open it; the full CI runs
+  once, on the promotion pull request.
+- **What lets it merge.** The `protect-test` ruleset: a pull request, a
+  passing `mergecraft review` and a passing `Verify (test tier)`. No approving
+  review is required and the branch need not be up to date. The ruleset has no
+  bypass actor, so nobody, an administrator included, merges past a failed
+  check.
 - **How it reaches `main`.** A maintainer opens a promotion pull request from
   `test` into `main`. It runs every check, is merged with a merge commit, and
   `test` is then brought level with `main`.
@@ -413,8 +417,10 @@ refactors. It is `main` plus the changes of that kind not yet promoted.
   and `main` is then merged back into `dep_test` so the two stay level.
 
 Dependabot **security** updates ignore its target branch and still open against
-`main`. They are reviewed and merged there unless the lane automation moves
-them to `dep_test`.
+`main`. They cannot merge there: a `dependabot/*` head fails the required
+`Merge source (test only)` job. Change the pull request's base to `test`, or to
+`dep_test` to have CI run on it first. Nothing in this repository does that for
+you; the lane automation (my-ci) moves them only if it is set up to.
 [The `dep_test` staging branch](../docs/workflows.md#the-dep_test-staging-branch)
 lists which workflows run for it.
 

@@ -57,6 +57,9 @@ ACTIVE_SECTION_HEADING = "Active"
 # The body line ``mergecraft init`` scaffolds under the ``# Learnings`` title.
 # It is boilerplate, not an operational note, so it is never listed as an entry.
 LEARNINGS_SCAFFOLD_PLACEHOLDER = "Operational notes accumulated across agent runs."
+# The whole file ``mergecraft init`` writes. The self-silencing analyzer lets
+# exactly these lines through when a pull request adds the file.
+LEARNINGS_SCAFFOLD = f"# Learnings\n\n{LEARNINGS_SCAFFOLD_PLACEHOLDER}\n"
 
 # D10 — GitHub author_association values that may bypass quarantine.
 # Mirrors the existing `COLLABORATOR_PERMISSIONS` vocabulary at
@@ -1026,6 +1029,7 @@ def load_weighted_active_memories(
 __all__ = [
     "ACTIVE_SECTION_HEADING",
     "LEARNINGS_FILE_NAME",
+    "LEARNINGS_SCAFFOLD",
     "LEARNINGS_SCAFFOLD_PLACEHOLDER",
     "MAX_LEARNINGS_LENGTH",
     "STAGING_SECTION_HEADING",

@@ -71,10 +71,13 @@ column says where it runs today.
   `mergecraft.yml` review jobs do not run for `dep_test`, and nothing on it is
   released or published (`ci-cd.yml` and `release.yml` do not run for it); see
   [The `dep_test` staging branch](workflows.md#the-dep_test-staging-branch).
-- **The `test` integration branch runs no tier.** Every change lands on `test`
-  first. No CI workflow lists it, so a pull request into `test`, or a push to
-  it, runs none of the jobs below; only the `mergecraft.yml` review runs. The
-  tiers run once, on the promotion pull request from `test` into `main`; see
+- **The `test` integration branch runs one cheap tier.** Every change lands on
+  `test` first. A pull request into `test` runs the `mergecraft.yml` review and
+  `ci-test.yml`'s `Verify (test tier)`: lint, type check and the unit suite,
+  once, on one Python version. It runs none of the `ci.yml` jobs below, and a
+  push to `test` runs nothing. The full tiers run once, on the promotion pull
+  request from `test` into `main`. `Verify (test tier)` and `mergecraft review`
+  are the required checks of `protect-test`; see
   [The `test` integration branch](workflows.md#the-test-integration-branch).
 - **Tier 4 requires a passing tier 3.** After Craft prepares the release
   branch, the release workflow dispatches full CI on that branch, verifies the
@@ -110,10 +113,13 @@ above, which have no bypass, are what actually gate a merge.
 the pull request's head is the `test` branch of this repository, so `test` is
 the only branch that can merge into `main`: a pull request from any other
 branch, or from a fork, has to change its base to `test`. Merges into `test`
-are gated by `protect-test`, which requires a pull request and a passing
-`mergecraft review` job, and none of the `Verify (…)` jobs. Read a ruleset's
-bypass actors with `gh api repos/<owner>/<repo>/rulesets/<id>`; the API only
-returns them to a caller with write access.
+are gated by `protect-test`, which requires a pull request, a passing
+`mergecraft review` and a passing `Verify (test tier)`, both from GitHub
+Actions, on a branch that need not be up to date, and no approving review.
+`protect-test` has no bypass actor, so an administrator cannot merge into `test`
+past a failed check. Bypass actors are not part of the ruleset drift check; read
+them with `gh api repos/<owner>/<repo>/rulesets/<id>` (the API only returns them
+to a caller with write access).
 
 ## Job inventory: `ci.yml`
 
@@ -153,6 +159,7 @@ in the workflow so that changes can be checked against this inventory.
 | Workflow | Job IDs | Tier | Purpose |
 | --- | --- | --- | --- |
 | `classify-pr.yml` | `changes` | 1 | Identify the paths that need checks |
+| `ci-test.yml` | `changes`, `verify` | 1 | Lint, type check and unit tests for a pull request into `test` |
 | `ci-matrix.yml` | `changes`, `scope` | 1 | Select compatibility checks |
 | `ci-matrix.yml` | `compat-smoke`, `extras` | 2 | Check installation and optional dependencies |
 | `ci-matrix.yml` | `compat-unit`, `macos-unit` | 3 | Exercise the supported runtime matrix when platform files change, and nightly |
@@ -180,6 +187,7 @@ in the workflow so that changes can be checked against this inventory.
 | `security-sweep.yml` | `python-audit`, `image-scan`, `report` | 3 | Check dependencies (pip and npm) and images on a schedule |
 | `test-durations.yml` | `durations` | 3 | Measure the full suite for shard balancing |
 | `action-pin-staleness.yml` | `staleness` | 3 | Check the deployed reviewer's age |
+| `catalog-pins.yml` | `catalog-pins` | 3 | Check the catalog's generated copies of locked tool versions on `main` |
 | `bump-action-pin.yml` | `prepare` | 4 | Prepare deployment of a signed image |
 | `quickstart-smoke.yml` | `smoke` | 4 | Validate the source or published install against a real scratch PR |
 
