@@ -1,0 +1,12 @@
+{
+  "findings": [
+    {
+      "path": "pkg/search.py",
+      "start_line": 3,
+      "end_line": 4,
+      "severity": "Minor",
+      "category": "Performance & Scalability",
+      "message": "quadratic duplicate scan"
+    }
+  ]
+}
