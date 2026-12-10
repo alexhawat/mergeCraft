@@ -8,9 +8,11 @@ version the release prepares, not by ``continue-on-error`` on the step.
 
 from __future__ import annotations
 
+import importlib.util
 import re
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any, Final
 
 import pytest
@@ -69,6 +71,44 @@ def test_a_command_that_cannot_start_is_a_failed_check() -> None:
     result = _gate("0.1.0", ("/nonexistent/mergecraft-gate",))
     assert result.returncode == 1, result.stdout + result.stderr
     assert "::error title=Published detection result::" in result.stdout
+
+
+@pytest.mark.parametrize("version", ["0.1.0a9", "0.1.0rc1", "0.1.0"])
+@pytest.mark.parametrize("code", [1, 2, 99])
+def test_a_check_that_crashes_fails_every_version(version: str, code: int) -> None:
+    """Only the gate's refusal is "no passing result"; any other exit is an error."""
+    result = _gate(version, (sys.executable, "-c", f"raise SystemExit({code})"))
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "::error title=Published detection result::" in result.stdout
+    assert "::warning" not in result.stdout
+    assert f"exit {code}" in result.stdout
+
+
+@pytest.mark.parametrize("version", ["0.1.0a9", "0.1.0"])
+def test_a_check_that_cannot_start_fails_every_version(version: str) -> None:
+    result = _gate(version, ("/nonexistent/mergecraft-gate",))
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "::error title=Published detection result::" in result.stdout
+    assert "::warning" not in result.stdout
+
+
+def test_the_refusal_code_is_the_one_the_gate_command_exits_with(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    from mergecraft.cli.app import app
+    from mergecraft.cli.exits import CLI_CONFIGURATION_EXIT_CODE
+
+    spec = importlib.util.spec_from_file_location("release_detection_gate", _SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    refused = CliRunner().invoke(
+        app, ["eval", "gate", "--require-published-detection", str(tmp_path / "missing")]
+    )
+
+    assert module.REFUSAL_EXIT_CODE == CLI_CONFIGURATION_EXIT_CODE
+    assert refused.exit_code == CLI_CONFIGURATION_EXIT_CODE, refused.output
 
 
 def _published_step() -> dict[str, Any]:

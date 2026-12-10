@@ -111,7 +111,8 @@ The release workflow checks one campaign: the directories
 ([evals/release-criteria.md](../../evals/release-criteria.md), "Release workflow
 check"). Run the campaign a release should rest on with `<id>` = `published`.
 Until those two directories hold a passing campaign, a prerelease is published
-with a warning and any other release is refused.
+with a warning and any other release is refused. A check that crashes instead
+of refusing fails every release, prereleases included.
 
 ```bash
 # 1. Case list against the manifest

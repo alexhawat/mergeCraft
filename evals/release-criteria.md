@@ -114,8 +114,13 @@ The release workflow's `Eval regression gate` job runs
 `mergecraft eval gate --require-published-detection` against the published
 result at `evals/results/campaigns/published`, with its sealed campaign inputs
 at `evals/campaigns/published`. Neither path exists yet: no published result
-has been produced, so the check fails today. What it does with that failure
-depends on the version being released. A prerelease (a PEP 440 `a`, `b`, `rc`
-or `dev` version) is published with a warning annotation. Any other version,
-or a version that cannot be read, is refused until a campaign run by the
-operator publishes a result that passes the check at those paths.
+has been produced, so the check refuses today. What a refusal means depends
+on the version being released. A prerelease (a PEP 440 `a`, `b`, `rc` or `dev`
+version) is published with a warning annotation. Any other version, or a
+version that cannot be read, is refused until a campaign run by the operator
+publishes a result that passes the check at those paths. Only the gate's
+refusal (exit 30, what `mergecraft eval gate` exits with when it refuses a
+result) counts as "no passing result". Any other failure of the check, such as
+a crash or a command that cannot start, fails the release step for every
+version, prereleases included
+(`scripts/release_detection_gate.py`).

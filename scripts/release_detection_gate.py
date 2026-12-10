@@ -7,12 +7,19 @@ Usage::
 
 The check command (``mergecraft eval gate --require-published-detection ...``)
 runs first. When it passes, this script exits 0 and writes nothing of its own.
-When it fails, or cannot start:
+
+When the check refuses the result (it exits with ``REFUSAL_EXIT_CODE``, the
+code ``mergecraft eval gate`` exits with when it refuses), there is no passing
+published result:
 
 * a prerelease version (PEP 440 ``a``, ``b``, ``rc`` or ``dev``) gets a
   ``::warning`` annotation and exit 0, so a prerelease can still be published;
 * any other version gets an ``::error`` annotation and exit 1. A version that is
   not a PEP 440 version is treated as a final release.
+
+Any other non-zero exit, or a check command that cannot start, means the check
+did not reach a verdict (a crash, a missing tool). That is an ``::error`` and
+exit 1 for every version, prerelease included.
 """
 
 from __future__ import annotations
@@ -27,6 +34,12 @@ if TYPE_CHECKING:
     from collections.abc import Sequence
 
 _TITLE = "Published detection result"
+
+#: The exit code of ``mergecraft eval gate`` when it refuses the published result
+#: (``mergecraft.cli.exits.CLI_CONFIGURATION_EXIT_CODE``, what ``cli_bail``
+#: exits with). Kept as a literal so the script needs only the standard library;
+#: a test asserts the two agree.
+REFUSAL_EXIT_CODE = 30
 
 # PEP 440's public version pattern (packaging.version.VERSION_PATTERN), kept
 # here so the script needs nothing beyond the standard library.
@@ -69,6 +82,13 @@ def decide(version: str, check_returncode: int) -> int:
     """Print the annotation for a failed check and return this script's exit code."""
     if check_returncode == 0:
         return 0
+    if check_returncode != REFUSAL_EXIT_CODE:
+        print(
+            f"::error title={_TITLE}::The published-detection check did not reach a verdict "
+            f"(check exit {check_returncode}; a refusal exits {REFUSAL_EXIT_CODE}). "
+            f"Release {version or '<no version>'} is refused until the check runs."
+        )
+        return 1
     if is_prerelease(version):
         print(
             f"::warning title={_TITLE}::No passing published detection result "

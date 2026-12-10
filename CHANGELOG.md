@@ -46,7 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   attempts.
 - The release workflow runs that gate. No published result exists yet, so a prerelease is
   published with a warning and any other release is refused until a campaign is published
-  under `evals/results/campaigns/published`.
+  under `evals/results/campaigns/published`. Only the gate's refusal is treated that way: a
+  check that crashes or cannot start fails every release, prereleases included.
 - The capture tooling checks its private values on the text it is about to write, registers
   the token, repository, user and host names of the run before any request, and names only a
   value's label when it refuses a file. The recorded-fixture guard catches more hand-written
