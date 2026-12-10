@@ -1,0 +1,38 @@
+Warning: 256-color support not detected. Using a terminal with at least 256-color support is recommended for a better visual experience.
+Ripgrep is not available. Falling back to GrepTool.
+Error generating content via API. Full report available at: <WORKDIR> _ApiError: {"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"API_KEY_INVALID","domain":"googleapis.com","metadata":{"service":"generativelanguage.googleapis.com"}},{"@type":"type.googleapis.com/google.rpc.LocalizedMessage","locale":"en-US","message":"API key not valid. Please pass a valid API key."}]}}
+    at <redacted> (file://<WORKDIR><redacted>.js:279140:24)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async file://<WORKDIR><redacted>.js:278891:7
+    at async Models.generateContent (file://<WORKDIR><redacted>.js:279950:16)
+    at async file://<WORKDIR><redacted>.js:332888:26
+    at async file://<WORKDIR><redacted>.js:300609:22
+    at async retryWithBackoff (file://<WORKDIR><redacted>.js:329180:22)
+    at async BaseLlmClient.<redacted> (file://<WORKDIR><redacted>.js:329499:14)
+    at async BaseLlmClient.generateJson (file://<WORKDIR><redacted>.js:329377:20)
+    at async NumericalClassifierStrategy.route (file://<WORKDIR><redacted>.js:379677:28) {
+  status: 400
+}
+[Routing] NumericalClassifierStrategy failed: Error: Failed to generate content: {"error":{"code":400,"message":"API key not valid. Please pass a valid API key.","status":"INVALID_ARGUMENT","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"API_KEY_INVALID","domain":"googleapis.com","metadata":{"service":"generativelanguage.googleapis.com"}},{"@type":"type.googleapis.com/google.rpc.LocalizedMessage","locale":"en-US","message":"API key not valid. Please pass a valid API key."}]}}
+    at BaseLlmClient.<redacted> (file://<WORKDIR><redacted>.js:329534:13)
+    at async BaseLlmClient.generateJson (file://<WORKDIR><redacted>.js:329377:20)
+    at async NumericalClassifierStrategy.route (file://<WORKDIR><redacted>.js:379677:28)
+    at async CompositeStrategy.route (file://<WORKDIR><redacted>.js:379750:26)
+    at async ModelRouterService.route (file://<WORKDIR><redacted>.js:379914:18)
+    at async GeminiClient.processTurn (file://<WORKDIR><redacted>.js:366817:24)
+    at async GeminiClient.sendMessageStream (file://<WORKDIR><redacted>.js:366936:14)
+    at async file://<WORKDIR><redacted>.js:14388:26
+    at async main (file://<WORKDIR><redacted>.js:19883:5)
+Error when talking to Gemini API Full report available at: <redacted>.<redacted>.json _ApiError: {"error":{"message":"{\n  \"error\": {\n    \"code\": 400,\n    \"message\": \"API key not valid. Please pass a valid API key.\",\n    \"status\": \"INVALID_ARGUMENT\",\n    \"details\": [\n      {\n        \"@type\": \"type.googleapis.com/google.rpc.ErrorInfo\",\n        \"reason\": \"API_KEY_INVALID\",\n        \"domain\": \"googleapis.com\",\n        \"metadata\": {\n          \"service\": \"generativelanguage.googleapis.com\"\n        }\n      },\n      {\n        \"@type\": \"type.googleapis.com/google.rpc.LocalizedMessage\",\n        \"locale\": \"en-US\",\n        \"message\": \"API key not valid. Please pass a valid API key.\"\n      }\n    ]\n  }\n}\n","code":400,"status":"Bad Request"}}
+    at <redacted> (file://<WORKDIR><redacted>.js:279140:24)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async file://<WORKDIR><redacted>.js:278903:7
+    at async Models.generateContentStream (file://<WORKDIR><redacted>.js:279999:16)
+    at async file://<WORKDIR><redacted>.js:332933:18
+    at async file://<WORKDIR><redacted>.js:300609:22
+    at async retryWithBackoff (file://<WORKDIR><redacted>.js:329180:22)
+    at async GeminiChat.makeApiCallAndProcessStream (file://<WORKDIR><redacted>.js:351385:28)
+    at async GeminiChat.streamWithRetries (file://<WORKDIR><redacted>.js:351045:28)
+    at async Turn.run (file://<WORKDIR><redacted>.js:352196:24) {
+  status: 400
+}

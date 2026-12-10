@@ -1,0 +1,5 @@
+{"type": "init", "timestamp": "2026-12-10T19:39:45.919Z", "session_id": "00000000-0000-4000-8000-000000000001", "model": "auto"}
+{"type":"message","timestamp":"2026-12-10T19:39:45.920Z","role":"user","content":"You are mergeCraft's reviewer. The diff is attached as the user message. Reply with the single word OK.\n\nReply with the single word OK.\n\nFollow the instructions above."}
+{"type":"tool_use","timestamp":"2026-12-10T19:39:53.595Z","tool_name":"grep_search","tool_id":"grep_search__call_8115824605049749200","parameters":{"pattern":"Reply with the single word OK"}}
+{"type":"tool_result","timestamp":"2026-12-10T19:39:53.670Z","tool_id":"grep_search__call_8115824605049749200","status":"success"}
+{"type":"tool_use","timestamp":"2026-12-10T19:39:55.588Z","tool_name":"read_file","tool_id":"read_file__call_13786675382136193661","parameters":{"start_line":135,"end_line":170,"file_path":"scripts/capture_external_shapes.py"}}
