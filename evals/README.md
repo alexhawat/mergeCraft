@@ -511,9 +511,12 @@ operator keeps for publication.
 5. Pilot on two non-campaign cases, record the reported cost per review, set
    `per_review_cost_budget_usd` to twice the pilot maximum, and get the spend
    ceiling approved. Pilot cases are not campaign cases.
-6. Record the draw in the manifest: each class's population, seed, size and
-   written exclusions under `samples`, every case's `selected_by` set to
-   `sample:<seed>:<population-sha256>:<n>`, and `max_attempts_per_case`.
+6. Record the draw in the manifest: fix `campaign_id` and each class's
+   population first, then let `make -C evals detection-draw POPULATION=…
+   CAMPAIGN_ID=… SIZE=…` write the class's `samples` entry with the seed
+   derived from the population and the campaign id; add the written
+   exclusions, set every case's `selected_by` to
+   `sample:<seed>:<population-sha256>:<n>`, and set `max_attempts_per_case`.
 7. `make -C evals detection-run PROTOCOL=… RESULTS=<campaign dir>/runs`, then
    `detection-summarize`; keep the raw outputs. The run seals the label sets
    and the resolution in `<campaign dir>/seals.json` before its first review

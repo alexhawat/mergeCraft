@@ -144,6 +144,11 @@ Before step 4 the manifest records the draw: each class's `samples` entry
 (population of pull-request URLs, seed, size, and every drawn candidate
 excluded with a written reason), each case's `selected_by` as
 `sample:<seed>:<population-sha256>:<n>`, and `max_attempts_per_case`. The
+seed is not chosen. Fix `campaign_id` and the population, then write the
+entry with
+`make -C evals detection-draw POPULATION=<urls.json> CAMPAIGN_ID=<id> SIZE=<n>`,
+which derives the seed from the population hash and the campaign id; the gate
+refuses any other seed. The
 runner refuses a case list that is not that draw. Draw each class from one
 population of at least 60 candidates, and draw at most half of it. Exclude
 at most a tenth of a draw (at least one candidate), each with a reason that

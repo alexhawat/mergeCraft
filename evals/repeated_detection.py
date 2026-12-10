@@ -8,6 +8,7 @@ Exports:
         RepeatProtocol — Operator-approved held-out context and repeat schedule.
     Functions:
         context_sha256 — Fingerprint the exact pre-patch repository inputs.
+        draw_sample — Record one draw with the seed derived from its population.
         run_campaign — Record each provider's live runs with existing eval receipts.
         seal_resolution_addendum — Seal one late resolution of sealed disagreements.
         summarize_campaign — Verify and rescore the saved campaign without credentials.
@@ -43,11 +44,15 @@ from mergecraft.evals.benchmark import (
     write_result_set,
 )
 from mergecraft.evals.campaign import (
+    MAX_SAMPLE_FRACTION,
+    MIN_SAMPLE_POPULATION,
     CampaignAttemptEvent,
+    CampaignSample,
     append_attempt_event,
     attempt_history,
     case_draw_error,
     read_attempt_log,
+    sample_seed,
 )
 from mergecraft.evals.campaign_metrics import (
     BOOTSTRAP_SAMPLES,
@@ -828,13 +833,51 @@ def seal_resolution_addendum(protocol_path: Path, results_dir: Path, addendum: s
     return seal
 
 
+def draw_sample(population_path: Path, campaign_id: str, size: int) -> CampaignSample:
+    """Record one draw of ``size`` candidates from a population file.
+
+    The population is a JSON list of pull-request URLs. The seed is derived
+    from the population and the campaign id (``sample_seed``), so it is fixed
+    before anything is drawn.
+
+    Args:
+        population_path (Path): JSON list of candidate pull-request URLs.
+        campaign_id (str): The campaign id the manifest will carry.
+        size (int): How many candidates to draw.
+
+    Returns:
+        CampaignSample: The ``samples`` entry for the manifest, with no exclusions.
+
+    Raises:
+        ValueError: The population or the size is outside what the gate accepts.
+    """
+    population = json.loads(population_path.read_text(encoding="utf-8"))
+    if not isinstance(population, list) or not all(isinstance(url, str) for url in population):
+        raise ValueError("the population must be a JSON list of pull-request URLs")
+    if len(population) < MIN_SAMPLE_POPULATION:
+        raise ValueError(f"the population must hold at least {MIN_SAMPLE_POPULATION} candidates")
+    if size > MAX_SAMPLE_FRACTION * len(population):
+        raise ValueError("a draw may take at most half of its population")
+    return CampaignSample(
+        seed=sample_seed(population, campaign_id), population=sorted(population), size=size
+    )
+
+
 def _main() -> None:
     """Expose operator-only live execution and credential-free rescore."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
-    parser.add_argument("command", choices=["run", "summarize", "context-sha256", "seal-addendum"])
-    parser.add_argument("path", type=Path, help="Repeat protocol, or repo/ for context-sha256.")
+    parser.add_argument(
+        "command", choices=["run", "summarize", "context-sha256", "seal-addendum", "draw"]
+    )
+    parser.add_argument(
+        "path",
+        type=Path,
+        help="Repeat protocol, repo/ for context-sha256, or the population file for draw.",
+    )
     parser.add_argument("results_dir", type=Path, nargs="?")
     parser.add_argument("addendum", nargs="?", help="seal-addendum: path below the manifest.")
+    parser.add_argument("--campaign-id", default=None, help="draw: the campaign id.")
+    parser.add_argument("--size", type=int, default=None, help="draw: candidates to draw.")
     parser.add_argument(
         "--discard-reason",
         default=None,
@@ -848,6 +891,12 @@ def _main() -> None:
             if args.results_dir is not None:
                 parser.error("context-sha256 expects only the repository directory")
             sys.stdout.write(context_sha256(args.path) + "\n")
+            return
+        if args.command == "draw":
+            if args.campaign_id is None or args.size is None:
+                parser.error("draw requires --campaign-id and --size")
+            sample = draw_sample(args.path, args.campaign_id, args.size)
+            sys.stdout.write(sample.model_dump_json(indent=2) + "\n")
             return
         if args.results_dir is None:
             parser.error(f"{args.command} requires a results directory")

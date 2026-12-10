@@ -20,7 +20,7 @@ from tests.evals.test_benchmark_publication_contract import (
 )
 
 from mergecraft.evals.benchmark import run_structural_replay
-from mergecraft.evals.campaign import population_sha256
+from mergecraft.evals.campaign import population_sha256, sample_seed
 from mergecraft.evidence.packet import PACKET_SCHEMA_VERSION
 from mergecraft.review.offline_result import OfflineReviewResult
 from mergecraft.run_outcome import RunOutcome
@@ -47,7 +47,7 @@ def _protocol(tmp_path: Path) -> tuple[Path, list[str]]:
     # The three cases are a recorded draw of three from sixty candidates; each
     # case takes the provenance of the candidate drawn for it.
     population = [_provenance(index)["pull_url"] for index in range(1, 61)]
-    seed = 1
+    seed = sample_seed(population, manifest["campaign_id"])
     drawn = random.Random(seed).sample(sorted(population), 3)
     drawn_numbers = [int(url.rsplit("/", 1)[1]) for url in drawn]
     for number in (1, 2, 3):

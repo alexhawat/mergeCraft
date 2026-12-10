@@ -76,8 +76,12 @@ pinned execution identity, three complete runs per provider and the 30 clean and
 3. **The recorded draw.** Every case's `selected_by` is
    `sample:<seed>:<population-sha256>:<n>`, naming one of the manifest's
    `samples`. Each sample holds its population (pull-request URLs), the seed,
-   the size and any drawn candidate excluded with a written reason. The gate
-   re-draws `random.Random(seed).sample(sorted(population), n)` and refuses a
+   the size and any drawn candidate excluded with a written reason. The seed is
+   not chosen: it is `int(sha256("<population-sha256>:<campaign_id>")[:16], 16)`
+   (the first 16 hex digits of the SHA-256 of the population hash, a colon and
+   the manifest's `campaign_id`), so it is fixed before anything is drawn;
+   `python -m evals.repeated_detection draw` (`make -C evals detection-draw`)
+   writes the sample, and the gate refuses any other seed. The gate re-draws `random.Random(seed).sample(sorted(population), n)` and refuses a
    case list that is not that draw minus the listed exclusions. The population
    hash is the SHA-256 of the sorted population as compact JSON. All cases of
    one class (clean, defect-bearing) come from one sample, so a campaign has at

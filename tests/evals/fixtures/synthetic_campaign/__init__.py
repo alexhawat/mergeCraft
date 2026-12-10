@@ -37,6 +37,7 @@ from mergecraft.evals.campaign import (
     CampaignAttemptEvent,
     append_attempt_event,
     population_sha256,
+    sample_seed,
 )
 from mergecraft.evals.labelling import seal_labels
 from mergecraft.evals.live_run import ReviewOutcome, ReviewVerdict, run_live_detection
@@ -55,7 +56,6 @@ RATER_B = "synthetic-rater-b"
 LABELED_AT = "2026-12-08T10:00:00Z"
 RESOLVED_AT = "2026-12-08T12:00:00Z"
 EXCLUDED_CASE_ID = "synthetic-case-900"
-SAMPLE_SEED = 20261208
 SEALED_AT = "2026-12-08T12:30:00Z"
 MAX_ATTEMPTS_PER_CASE = 2
 
@@ -235,7 +235,7 @@ def _pull_url(repo: str) -> str:
 
 
 def _draw(
-    specs: list[CaseSpec], *, org: str, name: str, extra: int
+    specs: list[CaseSpec], *, org: str, name: str, extra: int, campaign_id: str
 ) -> tuple[list[CaseSpec], dict[str, Any], list[str]]:
     """Draw ``len(specs) + extra`` candidates; give the specs the first.
 
@@ -247,9 +247,10 @@ def _draw(
         _pull_url(f"{org}/{name}-{index:03d}")
         for index in range(1, max(2 * size, MIN_SAMPLE_POPULATION) + 1)
     ]
-    drawn = sorted(random.Random(SAMPLE_SEED).sample(sorted(population), size))
+    seed = sample_seed(population, campaign_id)
+    drawn = sorted(random.Random(seed).sample(sorted(population), size))
     repos = [url.removeprefix("https://github.com/").removesuffix("/pull/1") for url in drawn]
-    sample = {"seed": SAMPLE_SEED, "population": population, "size": size, "excluded": {}}
+    sample = {"seed": seed, "population": population, "size": size, "excluded": {}}
     return (
         [replace(spec, repo=repo) for spec, repo in zip(specs, repos, strict=False)],
         sample,
@@ -312,12 +313,14 @@ def build(
         org="example-org",
         name="example",
         extra=0,
+        campaign_id=campaign_id,
     )
     clean_specs, clean_sample, excluded_repos = _draw(
         [spec for spec in invented if spec.case_class == "clean"],
         org="voorbeeld-org",
         name="voorbeeld",
         extra=1,
+        campaign_id=campaign_id,
     )
     excluded_repo = excluded_repos[0]
     clean_sample["excluded"] = {

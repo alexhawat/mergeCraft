@@ -17,6 +17,7 @@ Exports:
         BenchmarkCampaignManifest — Frozen inputs and budget for one campaign.
     Functions:
         population_sha256 — The canonical hash of a sample population.
+        sample_seed — The seed a campaign's draw takes, derived from fixed data.
         case_draw_error — Why the manifest's cases are not its recorded draws.
         max_exclusions — How many drawn candidates a sample may exclude.
         exclusion_reason_code — The vocabulary word an exclusion reason starts with.
@@ -176,10 +177,22 @@ def population_sha256(population: list[str]) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def sample_seed(population: list[str], campaign_id: str) -> int:
+    """The seed of a campaign's draw from ``population``, fixed before the draw.
+
+    ``int(sha256(f"{population_sha256(population)}:{campaign_id}")[:16], 16)``:
+    the seed follows from the population and the campaign id, both recorded
+    before anything is drawn, so it cannot be tried until the draw suits.
+    """
+    text = f"{population_sha256(population)}:{campaign_id}"
+    return int(hashlib.sha256(text.encode("utf-8")).hexdigest()[:16], 16)
+
+
 class CampaignSample(BaseModel):
     """One recorded draw of campaign cases from a population of pull requests.
 
-    The cases are ``random.Random(seed).sample(sorted(population), size)``,
+    The seed is ``sample_seed(population, campaign_id)``; the cases are
+    ``random.Random(seed).sample(sorted(population), size)``,
     identified by their pull-request URL, minus the drawn candidates listed in
     ``excluded``: at most ``max_exclusions(size)`` of them, each with a reason
     that starts with one of ``EXCLUSION_REASONS``.
@@ -341,7 +354,8 @@ def case_draw_error(manifest: BenchmarkCampaignManifest) -> str | None:
 
     Every case's ``selected_by`` must be ``sample:<seed>:<population-sha256>:<n>``
     naming one of ``manifest.samples``; the cases carrying a selector must be
-    that sample's draw minus its listed exclusions, each with a reason. All
+    that sample's draw minus its listed exclusions, each with a reason. Each
+    sample's seed is ``sample_seed(population, campaign_id)``. All
     cases of one class come from one sample, every sample is drawn from at
     least ``MIN_SAMPLE_POPULATION`` candidates, and no draw takes more than
     ``MAX_SAMPLE_FRACTION`` of its population.
@@ -365,6 +379,11 @@ def case_draw_error(manifest: BenchmarkCampaignManifest) -> str | None:
             f"(clean, defective): {len(manifest.samples)} samples recorded"
         )
     for selector, sample in by_selector.items():
+        if sample.seed != sample_seed(sample.population, manifest.campaign_id):
+            return (
+                f"sample {selector} seed is not the one derived from its population and "
+                "the campaign id"
+            )
         if len(sample.population) < MIN_SAMPLE_POPULATION:
             return (
                 f"sample {selector} must be drawn from a population of at least "

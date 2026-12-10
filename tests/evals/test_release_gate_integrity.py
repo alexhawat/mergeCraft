@@ -372,11 +372,8 @@ def test_cases_that_are_not_the_recorded_draw_are_refused(tmp_path: Path) -> Non
     drawn = set(random.Random(sample["seed"]).sample(sorted(sample["population"]), sample["size"]))
     decoys = [f"https://github.com/example-org/decoy-{index:03d}/pull/1" for index in range(40)]
     population = sorted({*sample["population"], *decoys})
-    seed = next(
-        seed
-        for seed in range(1000)
-        if set(random.Random(seed).sample(population, sample["size"])) != drawn
-    )
+    seed = _sample_seed(population, manifest["campaign_id"])
+    assert set(random.Random(seed).sample(population, sample["size"])) != drawn
     sample["population"] = population
     sample["seed"] = seed
     selector = f"sample:{seed}:{_canonical_sha(population)}:{sample['size']}"
@@ -440,7 +437,8 @@ def test_a_population_that_is_the_chosen_cases_is_refused(tmp_path: Path) -> Non
     for wanted in ("defective", "clean"):
         chosen = [case for case in manifest["cases"] if case["provenance"]["class"] == wanted]
         urls = sorted(case["provenance"]["pull_url"] for case in chosen)
-        sample = {"seed": 7, "population": urls, "size": len(urls), "excluded": {}}
+        seed = _sample_seed(urls, manifest["campaign_id"])
+        sample = {"seed": seed, "population": urls, "size": len(urls), "excluded": {}}
         for case in chosen:
             case["provenance"]["selected_by"] = _selector(sample)
         manifest["samples"].append(sample)
@@ -512,6 +510,56 @@ def test_an_exclusion_reason_outside_the_vocabulary_is_refused(tmp_path: Path) -
     _rewrite_manifest(campaign, manifest)
 
     _refused(campaign, "exclusion reason must start with one of")
+
+
+def test_a_seed_that_is_not_derived_from_the_population_is_refused(tmp_path: Path) -> None:
+    """A free seed could be tried until the draw suits; the gate re-derives it."""
+    campaign = _campaign(tmp_path)
+    manifest = _read(campaign.manifest_path)
+    sample = manifest["samples"][0]
+    assert sample["seed"] == _sample_seed(sample["population"], manifest["campaign_id"])
+    old = _selector(sample)
+    sample["seed"] += 1
+    for case in manifest["cases"]:
+        if case["provenance"]["selected_by"] == old:
+            case["provenance"]["selected_by"] = _selector(sample)
+    _rewrite_manifest(campaign, manifest)
+
+    _refused(campaign, "seed is not the one derived from its population")
+
+
+def test_the_draw_tool_derives_the_seed(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    population = [
+        f"https://github.com/example-org/example-{index:03d}/pull/1" for index in range(60)
+    ]
+    path = tmp_path / "population.json"
+    _write(path, population)
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "evals.repeated_detection",
+            "draw",
+            str(path),
+            "--campaign-id",
+            "campaign-001",
+            "--size",
+            "30",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    sample = json.loads(completed.stdout)
+
+    assert sample["seed"] == _sample_seed(population, "campaign-001")
+    assert sample["size"] == 30
+    assert sorted(sample["population"]) == sorted(population)
+    assert sample["excluded"] == {}
 
 
 # --- attempts ----------------------------------------------------------------------
