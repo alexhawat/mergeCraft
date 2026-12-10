@@ -61,9 +61,27 @@ def test_meta_answers_contract_version_and_features(
     response = hosted_client.get("/api/hosted/meta", headers=hosted_auth)
     assert response.status_code == 200
     body = response.json()
-    assert body["contract"] == CONTRACT_VERSION == 1
+    assert body["contract"] == CONTRACT_VERSION
     assert body["version"] == mergecraft.__version__
-    assert body["features"] == ["check", "edit", "view", "route", "stages"]
+    assert {"check", "edit", "view", "route", "stages"} <= set(body["features"])
+    assert len(body["features"]) == len(set(body["features"]))
+
+
+def test_the_contract_version_is_two(hosted_client: Any, hosted_auth: dict[str, str]) -> None:
+    """The editor speaks contract 2 and nothing answers under contract 1."""
+    from mergecraft.friend.hosted import CONTRACT_VERSION
+
+    body = hosted_client.get("/api/hosted/meta", headers=hosted_auth).json()
+    assert CONTRACT_VERSION == 2
+    assert body["contract"] == 2
+
+
+def test_meta_features_include_plan_and_catalog(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    response = hosted_client.get("/api/hosted/meta", headers=hosted_auth)
+    features = response.json()["features"]
+    assert features == ["check", "edit", "view", "route", "stages", "plan", "catalog"]
 
 
 def test_api_without_token_is_401(hosted_client: Any) -> None:
@@ -233,23 +251,25 @@ def test_contract_json_equals_the_constant() -> None:
     )
 
 
-def test_my_ci_copy_was_recorded_under_the_same_contract_number() -> None:
+def test_my_ci_copy_is_my_ci_s_own_and_speaks_the_same_contract() -> None:
     from mergecraft.friend.hosted import CONTRACT_VERSION
     from tests.friend.hosted.contract_cases import CONTRACT_DIR
 
+    expected = {
+        "effective.json",
+        "effective-v2.json",
+        "index.json",
+        "key-audit.json",
+        "load-v2.json",
+        "pipeline-v2.json",
+        "preview.json",
+        "repo.json",
+        "repos.json",
+        "review.json",
+    }
     documents = sorted((CONTRACT_DIR / "my-ci").glob("*.json"))
-    assert documents
-    bad = [
-        path.name
-        for path in documents
-        if json.loads(path.read_text(encoding="utf-8")).get("contract") != CONTRACT_VERSION
-    ]
-    assert bad == []
-    # No my-ci checkout was available when these were written; the marker is what
-    # tells the release notes to replace them with my-ci's own copies.
-    provisional = [
-        path.name
-        for path in documents
-        if json.loads(path.read_text(encoding="utf-8")).get("provisional") is not True
-    ]
+    assert {path.name for path in documents} == expected
+    parsed = {path.name: json.loads(path.read_text(encoding="utf-8")) for path in documents}
+    provisional = [name for name, body in parsed.items() if "provisional" in body]
     assert provisional == []
+    assert parsed["index.json"]["contract"] == CONTRACT_VERSION

@@ -51,6 +51,7 @@ from mergecraft.evals.benchmark import (
     DetectionExecutionReceipt,
     DetectionMetrics,
     DetectionRunIdentity,
+    ReviewVerdict,
     git_tree_id,
     run_structural_replay,
     summarize_latencies,
@@ -114,11 +115,16 @@ class ReviewOutcome:
     A ``ReviewFn`` may return this instead of a bare findings list so the
     campaign can record token usage and enforce cost bounds. ``None`` means the runner
     did not report that figure; it is never recorded as zero.
+
+    ``verdict`` is the terminal verdict the review submitted. ``none`` means
+    the run recorded no verdict — never inferred from the findings, and never
+    treated as an approval.
     """
 
     findings: list[dict[str, Any]]
     cost_usd: float | None = None
     total_tokens: int | None = None
+    verdict: ReviewVerdict = "none"
 
 
 ReviewFn = Callable[[DetectionCase], "list[dict[str, Any]] | ReviewOutcome"]
@@ -374,9 +380,11 @@ def run_live_detection(
         if isinstance(outcome, ReviewOutcome):
             raw_rows = outcome.findings
             case_tokens = outcome.total_tokens
+            case_verdict: ReviewVerdict = outcome.verdict
         else:
             raw_rows = outcome
             case_tokens = None
+            case_verdict = "none"
         overrun = _budget_overrun(
             budget, elapsed_seconds=elapsed_seconds, cost_usd=case_cost_usd, tokens=case_tokens
         )
@@ -459,6 +467,7 @@ def run_live_detection(
                     elapsed_seconds=elapsed_seconds,
                     cost_known=case_cost_usd is not None,
                     cost_usd=case_cost_usd,
+                    verdict=case_verdict,
                 ),
                 quality=compute_quality_metrics(
                     findings=findings,
@@ -701,6 +710,7 @@ __all__ = [
     "ReviewBudget",
     "ReviewFn",
     "ReviewOutcome",
+    "ReviewVerdict",
     "discover_detection_cases",
     "materialize_case_repo",
     "run_detection",

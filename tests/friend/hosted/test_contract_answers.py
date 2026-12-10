@@ -1,7 +1,8 @@
 """The recorded contract answers: byte identity, version, models, no secrets.
 
-Marked RED for the wave that records the answers (``make hosted-contract`` in
-the reconciliation wave).
+The contract 1 cases are recorded on the base. The contract 2 cases and the
+regenerated ``contract.json`` arrive with the reconciliation wave that runs
+``make hosted-contract``; until then their tests are marked for that wave.
 """
 
 from __future__ import annotations
@@ -9,8 +10,11 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import pytest
+
 from tests.friend.hosted.contract_cases import (
     CASES,
+    CONTRACT_2_CASES,
     CONTRACT_DIR,
     record,
 )
@@ -32,10 +36,31 @@ def test_recorded_answers_are_byte_identical(hosted_client: Any) -> None:
     assert differing == []
 
 
-def test_every_case_has_a_request_and_an_answer_file() -> None:
+@pytest.mark.parametrize("case", CONTRACT_2_CASES, ids=lambda case: case.name)
+def test_contract_two_answers_are_byte_identical(hosted_client: Any, case: Any) -> None:
+    files = record(hosted_client, (case,))
+    missing = sorted(name for name in files if not (CONTRACT_DIR / name).is_file())
+    assert missing == []
+    differing = sorted(
+        name for name, data in files.items() if (CONTRACT_DIR / name).read_bytes() != data
+    )
+    assert differing == []
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case.name)
+def test_every_case_has_a_request_and_an_answer_file(case: Any) -> None:
     missing = [
         f"{case.name}.{kind}.json"
-        for case in CASES
+        for kind in ("request", "answer")
+        if not (CONTRACT_DIR / "compute" / f"{case.name}.{kind}.json").is_file()
+    ]
+    assert missing == []
+
+
+@pytest.mark.parametrize("case", CONTRACT_2_CASES, ids=lambda case: case.name)
+def test_every_contract_two_case_has_a_request_and_an_answer_file(case: Any) -> None:
+    missing = [
+        f"{case.name}.{kind}.json"
         for kind in ("request", "answer")
         if not (CONTRACT_DIR / "compute" / f"{case.name}.{kind}.json").is_file()
     ]
@@ -45,7 +70,7 @@ def test_every_case_has_a_request_and_an_answer_file() -> None:
 def test_no_recorded_file_holds_a_credential_shaped_value() -> None:
     answers = sorted((CONTRACT_DIR / "compute").glob("*.answer.json"))
     # The scan covers the recorded answers too, so it runs once they exist.
-    assert len(answers) == len(CASES)
+    assert len(answers) >= len(CASES)
     hits = [
         path.name
         for path in sorted(CONTRACT_DIR.rglob("*.json"))
@@ -56,7 +81,9 @@ def test_no_recorded_file_holds_a_credential_shaped_value() -> None:
 
 def test_the_contract_directory_holds_only_recorded_files() -> None:
     names = {path.name for path in (CONTRACT_DIR / "compute").glob("*.json")}
-    expected = {f"{case.name}.request.json" for case in CASES} | {
-        f"{case.name}.answer.json" for case in CASES
+    cases = (*CASES, *CONTRACT_2_CASES)
+    expected = {f"{case.name}.request.json" for case in cases} | {
+        f"{case.name}.answer.json" for case in cases
     }
-    assert names == expected
+    unexpected = names - expected
+    assert unexpected == set()

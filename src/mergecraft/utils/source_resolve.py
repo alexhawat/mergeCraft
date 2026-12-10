@@ -17,7 +17,11 @@ from loguru import logger
 from mergecraft.security.egress import SsrfBlockedError, guard_external_url
 from mergecraft.utils.git_hardening import git_argv
 from mergecraft.utils.git_setup import git_env_for_token, scrub_clone_credentials
-from mergecraft.utils.offline_diff import DiffMaterialization, materialize_diff
+from mergecraft.utils.offline_diff import (
+    DiffMaterialization,
+    materialize_diff,
+    refuse_option_like_revision,
+)
 from mergecraft.utils.runtime_artifacts import is_untracked_runtime_artifact
 from mergecraft.utils.workspace import register_workspace_root
 
@@ -190,6 +194,7 @@ def acquire(
     max_files: int = DEFAULT_MAX_FILES,
 ) -> AcquiredSource:
     """Acquire a foreign repository with URL, credential, and size policy (TS3)."""
+    refuse_option_like_revision(source.ref, option="--head")
     validate_clone_url(source.url)
     if dest.exists():
         shutil.rmtree(dest, ignore_errors=True)
@@ -210,6 +215,7 @@ def acquire(
             str(depth),
             "--no-tags",
             "--no-recurse-submodules",
+            "--end-of-options",
             "origin",
             source.ref,
         ]
@@ -446,6 +452,7 @@ def _fetch_remote_ref(
             "--depth",
             str(depth),
             "--no-tags",
+            "--end-of-options",
             "origin",
             f"{ref}:refs/remotes/origin/{ref}",
         ],
@@ -482,6 +489,10 @@ def resolve_workspace(spec: SourceResolverSpec) -> ResolvedWorkspace:
 
     repo = spec.repo.strip()
     if _is_remote_source(repo):
+        if spec.base is not None:
+            refuse_option_like_revision(spec.base, option="--base")
+        if spec.head is not None:
+            refuse_option_like_revision(spec.head, option="--head")
         auth = resolve_auth_token(explicit=spec.token)
         url = _normalize_remote_repo(repo)
         ref = spec.head or "main"
@@ -609,9 +620,9 @@ def materialize_resolved_diff(
 ) -> DiffMaterialization:
     """Materialize a diff for a resolved workspace (TS4)."""
     from mergecraft.utils.offline_diff import (
-        git_range_diff,
-        git_ref_diff,
-        git_staged_diff,
+        git_range_diff_with_limitations,
+        git_ref_diff_with_limitations,
+        git_staged_diff_with_limitations,
         git_uncommitted_diff_with_limitations,
         git_unstaged_diff_with_limitations,
     )
@@ -633,14 +644,16 @@ def materialize_resolved_diff(
     if spec.staged and spec.unstaged:
         text, coverage_limitations = git_uncommitted_diff_with_limitations(cwd=workspace.cwd)
     elif spec.staged:
-        text = git_staged_diff(cwd=workspace.cwd)
+        text, coverage_limitations = git_staged_diff_with_limitations(cwd=workspace.cwd)
         base_ref = None
     elif spec.unstaged:
         text, coverage_limitations = git_unstaged_diff_with_limitations(cwd=workspace.cwd)
         base_ref = None
     elif spec.commit_range:
         parse_commit_range(spec.commit_range)
-        text = git_range_diff(cwd=workspace.cwd, range_spec=spec.commit_range)
+        text, coverage_limitations = git_range_diff_with_limitations(
+            cwd=workspace.cwd, range_spec=spec.commit_range
+        )
         base_ref = spec.commit_range
     elif spec.base and not spec.head and not workspace.cloned:
         return materialize_diff(
@@ -656,7 +669,7 @@ def materialize_resolved_diff(
         else:
             base_ref = "main"
         head = "HEAD" if workspace.cloned and spec.head else (spec.head or "HEAD")
-        text = git_ref_diff(
+        text, coverage_limitations = git_ref_diff_with_limitations(
             cwd=workspace.cwd,
             base=base_ref,
             head=head,
@@ -676,9 +689,10 @@ def materialize_resolved_diff(
     line_count = 0 if not text.strip() else text.count("\n")
     empty = not text.strip()
     logger.info(
-        "» offline diff ready ({} lines{}) → {}",
+        "» offline diff ready ({} lines{}{}) → {}",
         line_count,
         f", base={base_ref}" if base_ref else "",
+        f", {len(coverage_limitations)} coverage limitation(s)" if coverage_limitations else "",
         path,
     )
     return DiffMaterialization(

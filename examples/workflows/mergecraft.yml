@@ -50,7 +50,7 @@ jobs:
 
       - name: Run mergeCraft
         if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
-        uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+        uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
         with:
           prompt: >
             ${{ github.event_name == 'pull_request'
@@ -70,7 +70,7 @@ jobs:
           # `uses:` line above, so it learns the pin only from here — omit it and
           # the run records an empty Action pin and cannot report a pin/image
           # mismatch. Keep it equal to the `uses:` ref.
-          MERGECRAFT_ACTION_SHA: ca65b4c95c7afbbefa58033cea1b31b1197d0372
+          MERGECRAFT_ACTION_SHA: 866beb5aca29b7b556eb48b8728ea7e04081aa8b
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           # CODEX_AUTH_JSON: ${{ secrets.CODEX_AUTH_JSON }}
@@ -83,8 +83,8 @@ jobs:
       - name: Report merge queue approval
         if: github.event_name == 'merge_group'
         id: mergecraft_merge_group
-        uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+        uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
         with:
           status_checks: enabled
         env:
-          MERGECRAFT_ACTION_SHA: ca65b4c95c7afbbefa58033cea1b31b1197d0372
+          MERGECRAFT_ACTION_SHA: 866beb5aca29b7b556eb48b8728ea7e04081aa8b

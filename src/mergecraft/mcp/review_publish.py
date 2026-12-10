@@ -54,6 +54,7 @@ from mergecraft.mcp.inline_anchors import (
     format_demoted_inline_comment,
     is_comments_anchor_422_response,
     parse_comment_422_index,
+    refused_review_event_422,
     valid_finding_line,
 )
 from mergecraft.mcp.review_body import (
@@ -83,6 +84,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ANCHOR_RECOVERY_RETRY_CEILING",
+    "REFUSED_REQUEST_CHANGES_LINE",
     "REVIEW_BODY_MAX_CHARS",
     "PublicationScopeError",
     "assert_publication_scope",
@@ -95,11 +97,14 @@ __all__ = [
     "recovered_receipt",
     "recovered_review_inline_comments",
     "recovered_review_verdict",
+    "refused_request_changes_receipt",
     "reject_mismatched_publication",
     "resolve_bound_commit_id",
     "resolve_bound_pull_number",
     "should_publish_sticky_only",
     "truncate_review_body_for_github",
+    "with_refused_request_changes_line",
+    "without_refused_request_changes_line",
 ]
 
 
@@ -771,6 +776,106 @@ def _last_resort_payload(
     return fallback
 
 
+REFUSED_REQUEST_CHANGES_LINE = (
+    "Changes requested. GitHub does not accept a change request from the account that "
+    "opened this pull request, so this review is posted as a comment."
+)
+
+
+def without_refused_request_changes_line(body: str) -> str:
+    """Return ``body`` as it read before the refused-change-request line was added.
+
+    The publisher writes the line right after the deterministic record's hidden
+    marker, above the record heading. Readers that recognise a record by "marker
+    then heading" pass the body through this first, so a downgraded review's
+    record reads as it would without the line. The line anywhere else, or any
+    other text in its place, is left as is and the record is not recognised.
+    """
+    from mergecraft.findings.ledger import DETERMINISTIC_RECORD_MARKER
+
+    opening = f"{DETERMINISTIC_RECORD_MARKER}\n{REFUSED_REQUEST_CHANGES_LINE}\n\n"
+    if not body.startswith(opening):
+        return body
+    return f"{DETERMINISTIC_RECORD_MARKER}\n{body[len(opening) :]}"
+
+
+def refused_request_changes_receipt(
+    receipt: ReviewRecord, review: dict[str, Any], *, requested_event: str | None
+) -> ReviewRecord:
+    """Name the events of a recovered receipt for a change request posted as a comment.
+
+    A review recovered after its create response was lost is bound from what
+    GitHub shows, so its receipt carries no events. When this run asked for
+    ``REQUEST_CHANGES``, the recovered review proves no verdict, and its body
+    opens with the refused-change-request line where the publisher writes it,
+    the receipt records ``REQUEST_CHANGES`` requested and ``COMMENT`` published,
+    so the record written onto it keeps the line. The verdict stays unproven:
+    the run is not read as clean.
+    """
+    body = str(review.get("body") or "").lstrip()
+    if (
+        requested_event != "REQUEST_CHANGES"
+        or receipt.verdict is not None
+        or without_refused_request_changes_line(body) == body
+    ):
+        return receipt
+    receipt.requested_event = "REQUEST_CHANGES"
+    receipt.published_event = "COMMENT"
+    return receipt
+
+
+def _with_refused_request_changes_line(body: str) -> str:
+    """Make the refused-change-request line the first visible line of ``body``, once.
+
+    A body that opens with the deterministic record's hidden marker keeps that
+    marker first: later runs and the record upsert find their review by it.
+    """
+    from mergecraft.findings.ledger import DETERMINISTIC_RECORD_MARKER
+
+    rest = "\n".join(
+        line for line in body.splitlines() if line.strip() != REFUSED_REQUEST_CHANGES_LINE
+    ).lstrip("\n")
+    if rest.startswith(DETERMINISTIC_RECORD_MARKER):
+        after_marker = rest[len(DETERMINISTIC_RECORD_MARKER) :].lstrip("\n")
+        return f"{DETERMINISTIC_RECORD_MARKER}\n{REFUSED_REQUEST_CHANGES_LINE}\n\n{after_marker}"
+    return f"{REFUSED_REQUEST_CHANGES_LINE}\n\n{rest}" if rest else REFUSED_REQUEST_CHANGES_LINE
+
+
+def with_refused_request_changes_line(body: str, review: ReviewRecord | None) -> str:
+    """Return ``body`` with the refused-change-request line when ``review`` is one.
+
+    ``review`` is this run's receipt. Only a ``REQUEST_CHANGES`` that GitHub
+    accepted as a ``COMMENT`` gets the line; any other body is returned as is.
+    """
+    if review is None or not (
+        review.requested_event == "REQUEST_CHANGES" and review.published_event == "COMMENT"
+    ):
+        return body
+    return _with_refused_request_changes_line(body)
+
+
+def _refused_request_changes_payload(
+    current: dict[str, Any], *, pull_number: int
+) -> dict[str, Any]:
+    """Republish a change request GitHub refused for this account as a COMMENT.
+
+    GitHub refuses ``REQUEST_CHANGES`` from the account that opened the pull
+    request. The body and the inline comments are not at fault, so they are
+    kept as they are under a first line saying changes were requested. The
+    block itself lives in the approval check, which reads the recorded verdict
+    and the findings, not the published event.
+    """
+    logger.warning(
+        "GitHub refused REQUEST_CHANGES on PR #{} for the account that opened it; "
+        "publishing the same review as a COMMENT",
+        pull_number,
+    )
+    updated = dict(current)
+    updated["event"] = "COMMENT"
+    updated["body"] = _with_refused_request_changes_line(str(current.get("body") or ""))
+    return updated
+
+
 async def _reanchor_inline_comments_against_pull_files(
     ctx: ToolContext,
     current: dict[str, Any],
@@ -975,6 +1080,7 @@ async def create_github_review_with_anchor_recovery(
     """
     current = dict(payload)
     approve_fallback = False
+    request_changes_refused = False
     attempt = 0
     last_resort_attempted = False
     reanchored_against_files = False
@@ -996,6 +1102,21 @@ async def create_github_review_with_anchor_recovery(
 
             event_attempted = str(current.get("event") or "COMMENT")
             _log_review_422_payload(exc, pull_number=pull_number, event=event_attempted)
+
+            if (
+                not request_changes_refused
+                and event_attempted == "REQUEST_CHANGES"
+                and refused_review_event_422(exc.response) == "REQUEST_CHANGES"
+            ):
+                # Only this refusal may change a REQUEST_CHANGES event: every
+                # other 422 keeps the event and fails rather than publish a
+                # change request as something else. It is answered before the
+                # retry ceiling, at most once, so anchor 422s that came first
+                # cannot turn it into a lost review; a later last resort copies
+                # the COMMENT event and the line.
+                current = _refused_request_changes_payload(current, pull_number=pull_number)
+                request_changes_refused = True
+                continue
 
             attempt += 1
             if attempt > ANCHOR_RECOVERY_RETRY_CEILING:
@@ -1064,6 +1185,8 @@ async def create_github_review_with_anchor_recovery(
                             packet=packet,
                         ),
                     )
+                    if request_changes_refused:
+                        current["body"] = _with_refused_request_changes_line(current["body"])
 
                 if _payload_signature(current) == prior_sig:
                     logger.error(
@@ -1623,6 +1746,7 @@ async def publish_github_review(
     accepted_payloads: list[dict[str, Any]] = []
     recovered_from_retry: list[dict[str, Any]] = []
     event_downgraded: dict[str, str] | None = None
+    request_changes_refused = False
     try:
         recovered = (
             await recover_review_after_lost_receipt(
@@ -1663,8 +1787,12 @@ async def publish_github_review(
     if recovered is not None:
         # The create response was lost, so what this run sent is not proof of
         # what GitHub accepted: bind the receipt from the recovered review.
-        receipt = await recovered_receipt(
-            ctx, recovered, pull_number=pull_number, commit_id=payload.get("commit_id")
+        receipt = refused_request_changes_receipt(
+            await recovered_receipt(
+                ctx, recovered, pull_number=pull_number, commit_id=payload.get("commit_id")
+            ),
+            recovered,
+            requested_event=requested_event,
         )
         ctx.tool_state.review = receipt
         ctx.tool_state.terminal_publication_failed = False
@@ -1685,14 +1813,29 @@ async def publish_github_review(
         posted_payload = accepted_payloads[-1] if accepted_payloads else payload
         published_event = str(posted_payload.get("event") or requested_event)
         downgraded = published_event != requested_event
+        # The one way a REQUEST_CHANGES reaches GitHub as a COMMENT is GitHub
+        # refusing that event for the account that opened the pull request
+        # (every other 422 keeps the event or fails). The posted review states
+        # the change request, as a ``review_event: comment`` run does, so it is
+        # the recorded verdict's publication and the run concludes as it would
+        # for a published REQUEST_CHANGES; the approval check still blocks.
+        request_changes_refused = (
+            downgraded
+            and requested_event == "REQUEST_CHANGES"
+            and published_event == "COMMENT"
+            and REFUSED_REQUEST_CHANGES_LINE in str(posted_payload.get("body") or "")
+        )
         proven_verdict = _REVIEW_EVENT_VERDICTS.get(published_event)
         receipt = _bound_receipt(
             result,
             posted=posted_payload,
-            # A downgraded event proves whatever the published event proves, not
-            # the verdict that was requested: a review posted as COMMENT proves
-            # none. The mismatch flag below makes the run inconclusive either way.
-            verdict=proven_verdict if downgraded else published_verdict,
+            # Any other downgraded event proves whatever the published event
+            # proves, not the verdict that was requested: a review posted as
+            # COMMENT proves none. The mismatch flag below makes the run
+            # inconclusive.
+            verdict=(
+                proven_verdict if downgraded and not request_changes_refused else published_verdict
+            ),
             requested_event=requested_event,
             published_event=published_event,
         )
@@ -1713,7 +1856,7 @@ async def publish_github_review(
         if publication_gap
         else TerminalPublicationState.published_ok
     )
-    if event_downgraded is not None:
+    if event_downgraded is not None and not request_changes_refused:
         # GitHub changed the event this run requested. That is not the recorded
         # verdict's publication, so it must never read as a clean run.
         apply_terminal_publication_flags(ctx.tool_state, TerminalPublicationState.verdict_mismatch)

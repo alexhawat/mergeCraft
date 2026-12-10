@@ -51,7 +51,7 @@ _LANE_TRIGGERS: Final[dict[tuple[str, str], frozenset[str]]] = {
 # The review workflow's bases. ``main`` keeps its review; the staging branch never gets one.
 _REVIEW_WORKFLOW: Final = "mergecraft.yml"
 _REVIEW_BASES: Final = frozenset(
-    {"main", "develop", "test-pre", "pre-*", "fix/review-pipeline-hardening"}
+    {"main", "develop", "test-pre", "pre-*", "fix/review-pipeline-hardening", "test"}
 )
 
 # ``pull_request_target`` workflows with no branch filter, so they run for a

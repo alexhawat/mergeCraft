@@ -1,0 +1,34 @@
+[
+  {
+    "repo": "o/off",
+    "mode": "off",
+    "review": false,
+    "reviewers": "none",
+    "threshold": "major",
+    "blockers": []
+  },
+  {
+    "repo": "o/other",
+    "mode": "run",
+    "review": false,
+    "reviewers": "none",
+    "threshold": "major",
+    "blockers": []
+  },
+  {
+    "repo": "o/r",
+    "mode": "run",
+    "review": true,
+    "reviewers": "base",
+    "threshold": "major",
+    "blockers": []
+  },
+  {
+    "repo": "o/watch",
+    "mode": "watch",
+    "review": false,
+    "reviewers": "none",
+    "threshold": "major",
+    "blockers": []
+  }
+]

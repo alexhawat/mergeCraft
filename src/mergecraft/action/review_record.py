@@ -143,6 +143,7 @@ async def publish_deterministic_record(
     from mergecraft.mcp.review_publish import (
         should_publish_sticky_only,
         truncate_review_body_for_github,
+        with_refused_request_changes_line,
     )
     from mergecraft.scm.github import create_github_scm
     from mergecraft.utils.learnings import merge_learnings_delta_into_review_body
@@ -214,6 +215,9 @@ async def publish_deterministic_record(
         body += f"\n{tail}\n"
     body = merge_ledger_into_comment(body, records=ensure_finding_ledger(tool_state).records())
     body = add_footer(resolved_ctx, body)
+    # The record replaces the review's opening; a change request GitHub
+    # refused for this account must still say so first.
+    body = with_refused_request_changes_line(body, review)
     body = str(
         truncate_review_body_for_github(resolved_ctx, {"body": body}, pull_number=pull_number)[
             "body"
@@ -356,6 +360,21 @@ async def _render_run_record(
     return block
 
 
+def _requested_review_event(resolved_ctx: ToolContext) -> str | None:
+    """Return ``REQUEST_CHANGES`` when this run's recorded verdict asked for one.
+
+    A comment-only run never requests changes; nothing else is inferred here.
+    """
+    submission = resolved_ctx.tool_state.terminal_submission
+    if (
+        submission is None
+        or submission.verdict != "request_changes"
+        or resolved_ctx.comment_only_review
+    ):
+        return None
+    return "REQUEST_CHANGES"
+
+
 async def _recover_attempt_record(
     resolved_ctx: ToolContext, pull_number: int, *, run_url: str | None, attempt_marker: str
 ) -> tuple[ReviewRecord | None, str]:
@@ -371,6 +390,7 @@ async def _recover_attempt_record(
         # URL is the same on every attempt of a run, so the match also needs
         # this attempt's marker: a re-run never rewrites an earlier attempt's
         # review (which may be an approval).
+        from mergecraft.mcp.review_publish import refused_request_changes_receipt
         from mergecraft.mcp.tool_state import ReviewRecord, primary_repo_state
 
         bound_sha = primary_repo_state(tool_state).checkout_sha
@@ -392,10 +412,14 @@ async def _recover_attempt_record(
             )
             matched = next((item for item in reviews if _is_this_attempts_record(item)), None)
             if matched is not None:
-                review = ReviewRecord(
-                    id=int(matched["id"]),
-                    node_id=str(matched.get("node_id") or ""),
-                    reviewed_sha=str(matched.get("commit_id") or "") or None,
+                review = refused_request_changes_receipt(
+                    ReviewRecord(
+                        id=int(matched["id"]),
+                        node_id=str(matched.get("node_id") or ""),
+                        reviewed_sha=str(matched.get("commit_id") or "") or None,
+                    ),
+                    matched,
+                    requested_event=_requested_review_event(resolved_ctx),
                 )
                 tool_state.review = review
                 break

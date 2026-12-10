@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import importlib.util
+import os
+import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -225,7 +228,7 @@ def test_survivors_are_listed_without_verbose_and_written_to_the_job_summary(
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
     rc = _run_cli_with_exit_codes(module, tmp_path, monkeypatch, [0, 0])
-    assert rc == 1  # 100% escape against the default 45% threshold
+    assert rc == 1  # 100% escape against the default 30% threshold
     out = capsys.readouterr().out
     assert "Surviving mutants" in out
     assert "sample.py L1" in out
@@ -266,9 +269,185 @@ def test_no_module_thresholds_flag_restores_the_overall_gate_only(
     assert rc == 0
 
 
-def test_the_approval_gate_has_a_module_limit_and_a_dedicated_test_file() -> None:
+def test_the_approval_gate_has_a_module_limit_and_mapped_test_packages() -> None:
     module = _load_mutate_module()
     assert "agents/gates.py" in module._load_module_thresholds()
     targets = module._load_module_test_dirs()["agents/gates.py"]
-    assert "tests/agents/test_gates_decision_contract.py" in targets
+    assert targets == ("tests/agents", "tests/evidence")
     assert (REPO_ROOT / "tests/agents/test_gates_decision_contract.py").is_file()
+
+
+# ---------------------------------------------------------------------------
+# Widened mutation map, a 30% default, a complete mirror and a blocking gate
+# ---------------------------------------------------------------------------
+
+
+def test_outcome_and_publication_modules_are_mapped_to_test_packages() -> None:
+    module = _load_mutate_module()
+    mapped = module._load_module_test_dirs()
+    required = (
+        "action/review_verdict.py",
+        "action/review_finalize.py",
+        "main_outcome.py",
+    )
+    assert [name for name in required if name not in mapped] == []
+    targets = [target for values in mapped.values() for target in values]
+    assert [target for target in targets if not (REPO_ROOT / target).exists()] == []
+    assert [target for target in targets if "/" in target.removeprefix("tests/")] == []
+
+
+def test_default_threshold_is_30() -> None:
+    module = _load_mutate_module()
+    assert module.DEFAULT_THRESHOLD_PCT == 30.0
+    result = subprocess.run(
+        ["make", "-n", "mutation-test-decisions"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "--threshold 30" in result.stdout
+
+
+def test_mirror_fallback_contains_every_build_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _load_mutate_module()
+    monkeypatch.setattr(module, "REPO", REPO_ROOT)
+
+    def no_worktree(work_dir: Path) -> None:
+        raise RuntimeError("no worktree in this test")
+
+    monkeypatch.setattr(module, "_add_git_worktree", no_worktree)
+    monkeypatch.setattr(module, "_ensure_sandbox_venv", lambda repo_root: repo_root / "python")
+    monkeypatch.setattr(module.tempfile, "mkdtemp", lambda **kwargs: str(tmp_path))
+
+    _tmp, work_dir, _python, cleanup = module._prepare_mutation_sandbox()
+    try:
+        assert (work_dir / "README.md").is_file(), "the mirror needs the sdist readme"
+        data = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        hatch = data["tool"]["hatch"]["build"]["targets"]
+        includes = list(hatch["sdist"].get("include", []))
+        includes += list(hatch.get("wheel", {}).get("force-include", {}))
+        missing = [
+            relative
+            for relative in includes
+            if (REPO_ROOT / relative.lstrip("/")).exists()
+            and not (work_dir / relative.lstrip("/")).exists()
+        ]
+        assert missing == [], f"mirror is missing {missing}"
+    finally:
+        cleanup()
+
+
+def test_ci_has_a_blocking_gate_mutation_job() -> None:
+    from tests.ci.workflow_support import as_list, job, load_workflow
+
+    ci = load_workflow("ci.yml")
+    gate = job(ci, "mutation-gate")
+    assert gate.get("continue-on-error") is None
+    assert "mutation-gate" in as_list(job(ci, "static")["needs"])
+    scripts = "\n".join(
+        str(step.get("run", "")) for step in gate["steps"] if isinstance(step, dict)
+    )
+    assert "make mutation-test-gates" in scripts
+    assert 'git show "$BASE_SHA:scripts/ci_touches_mutation_gate.py"' in scripts
+
+    advisory = job(ci, "mutation-advisory")
+    assert advisory["continue-on-error"] is True
+    threshold = next(
+        step["env"]["MUTATION_ESCAPE_THRESHOLD_PCT"]
+        for step in advisory["steps"]
+        if isinstance(step, dict) and "MUTATION_ESCAPE_THRESHOLD_PCT" in step.get("env", {})
+    )
+    assert threshold == "30"
+
+
+def test_a_selected_module_with_no_eligible_mutants_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A blocking run that names a module must not pass without scoring it."""
+    module = _load_mutate_module()
+    source = tmp_path / "empty.py"
+    source.write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.setattr(module, "_enumerate_line_mutants", lambda text: [])
+    monkeypatch.setattr(module, "_module_test_dirs", lambda: {"empty.py": ("tests",)})
+    monkeypatch.setattr(module, "resolve_module_path", lambda *args, **kwargs: source)
+    monkeypatch.setattr(
+        module,
+        "_prepare_mutation_sandbox",
+        lambda: (tmp_path, tmp_path, tmp_path / "python", lambda: None),
+    )
+    assert module.main(["--module", "empty.py", "--max-mutants", "1"]) == 2
+
+
+_GIT_ENV = {
+    "GIT_AUTHOR_NAME": "Test",
+    "GIT_AUTHOR_EMAIL": "test@example.invalid",
+    "GIT_COMMITTER_NAME": "Test",
+    "GIT_COMMITTER_EMAIL": "test@example.invalid",
+}
+
+
+def _gate_repo(tmp_path: Path, changed: str) -> Path:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for args in (
+        ("init", "-q", "-b", "main"),
+        ("config", "commit.gpgsign", "false"),
+    ):
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+    seed = repo / "README.md"
+    seed.write_text("base\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "base"],
+        cwd=repo,
+        env={**os.environ, **_GIT_ENV},
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "checkout", "-q", "-b", "feature"], cwd=repo, check=True, capture_output=True
+    )
+    path = repo / changed
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("head\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-q", "-m", "change"],
+        cwd=repo,
+        env={**os.environ, **_GIT_ENV},
+        check=True,
+        capture_output=True,
+    )
+    return repo
+
+
+@pytest.mark.parametrize(
+    ("changed", "expected"),
+    [
+        ("src/mergecraft/agents/gates.py", True),
+        ("tests/agents/test_x.py", True),
+        ("docs/x.md", False),
+    ],
+)
+def test_gate_classifier_scopes_the_blocking_run(
+    tmp_path: Path, changed: str, expected: bool
+) -> None:
+    script = REPO_ROOT / "scripts" / "ci_touches_mutation_gate.py"
+    assert script.is_file(), f"{script.relative_to(REPO_ROOT)} is missing"
+    repo = _gate_repo(tmp_path, changed)
+    output = tmp_path / "github-output"
+    result = subprocess.run(
+        [sys.executable, "-I", str(script), "--event", "pull_request", "--base", "main"],
+        cwd=repo,
+        env={**os.environ, "GITHUB_OUTPUT": str(output)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert f"run={'true' if expected else 'false'}\n" in output.read_text(encoding="utf-8")

@@ -68,6 +68,42 @@ local revision review, enter its diff, or invalidate its result cache. Tracked
 files at those locations still count as source. Other nonignored untracked
 files, including repository configuration, continue to count.
 
+A credential file that is new to the change is never review input, in any local
+review mode (the default merge-base diff, `--staged`, `--unstaged`, both together,
+`--head` and `--range`). New means untracked, staged but not yet committed, or
+committed on the branch under review: any credential file the comparison base
+does not already have. The file's bytes are never read into the diff; a review
+reports each one as `credential file not reviewed: <path>`, and a review whose
+only change is one of them is inconclusive, not a pass. A credential-named file
+that the base already tracks (a test fixture `server.pem`, a checked-in
+`.npmrc`) is in history already and is reviewed like any other file.
+
+Credential files are recognised by name, at any depth and in any letter case,
+with trailing spaces and dots ignored (`.netrc .` counts as `.netrc`):
+
+- `.env*` (`.env`, `.env.local`, `.envrc`, and `.env.example` too);
+- `.netrc`, `_netrc`, `.npmrc`, `.yarnrc.yml`, `.pypirc`, `.git-credentials`,
+  `.pgpass`, `.my.cnf`, `.dockercfg`, `.dev.vars`, `credentials.json`;
+- names starting with `id_rsa`, `id_dsa`, `id_ecdsa` or `id_ed25519`
+  (`id_rsa_deploy` too), except those ending in `.pub`;
+- names ending in `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore` or `.kdbx`;
+- `.docker/config.json`, `.aws/credentials`, `.kube/config`, and every file
+  under an `.ssh` directory except `*.pub` and `known_hosts`;
+- `service-account*.json`, and names starting with `secrets.` and ending in
+  `.yaml`, `.yml`, `.json`, `.toml` or `.env` (`secrets.yaml`,
+  `secrets.prod.yaml`);
+- `.mergecraft/config.local.yaml` and the file `MERGECRAFT_ENV` names.
+
+A changed file whose name is not valid UTF-8 cannot be checked against these
+names, so it is left out the same way and reported as
+`undecodable path not reviewed: <path>`; a deleted file is not affected.
+
+The commands that write a credential to `.env` (`mergecraft auth`, `provider`,
+`tracing logfire`) refuse to write when `.env` is a symbolic link or not a
+regular file, and refuse to add the ignore rule when `.gitignore` is one; the
+message names the relative path and says nothing was written. A `MERGECRAFT_ENV`
+file you named is written wherever it points.
+
 The CLI's local file/environment rules are separate from Action checkout and
 operator-setting snapshots. Bound Action reviews retain their immutable reviewed
 commit for approval and completion. An unbound run can publish a diagnostic

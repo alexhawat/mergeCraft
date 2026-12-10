@@ -33,11 +33,96 @@ All criteria must be met before tagging 1.0.
 
 The [repeated detection harness](README.md#repeated-held-out-detection-campaign)
 implements the campaign and credential-free rescore. Publication depends on
-independent human adjudication and judge calibration
-([#736](https://github.com/alexhawat/mergeCraft/issues/736),
-[#735](https://github.com/alexhawat/mergeCraft/issues/735)) and on recorded
-live runs. [#780](https://github.com/alexhawat/mergeCraft/issues/780), the first
+independent two-rater human adjudication and on recorded live runs. Judge
+calibration ([#736](https://github.com/alexhawat/mergeCraft/issues/736),
+[#735](https://github.com/alexhawat/mergeCraft/issues/735)) gates judge-scored
+claims only; a campaign scored by the deterministic location scorer on
+closed-world, two-rater labels needs no judge receipt. [#780](https://github.com/alexhawat/mergeCraft/issues/780), the first
 adjudication batch, was closed as not planned on 2026-11-23. Batch 002's
 nine candidates were confirmed by one human rater on 2026-11-25
 ([#1551](https://github.com/alexhawat/mergeCraft/issues/1551)); they supply no
 judge calibration. No qualifying detection result has been produced.
+
+## What the published-detection gate checks
+
+`mergecraft eval gate --require-published-detection <campaign dir>` reads the
+campaign directory (`summary.json`, `runs/`, `seals.json`, `attempts.jsonl`)
+and the sealed inputs beside the manifest. Besides the artifact hashes, the
+pinned execution identity, three complete runs per provider and the 30 clean and
+30 defect-bearing cases, it refuses a campaign on any of these four rules:
+
+1. **Recomputed numbers.** The gate rescores every case of every kept run from
+   its raw-findings record and the frozen baseline, and recomputes every number
+   the summary states for each provider: the counts, precision, recall, F1, the
+   two verdict rates, the case-clustered intervals, the per-run values and their
+   spread, latency and cost. A count that differs at all, or a ratio that
+   differs by more than 1e-9, is refused. Each record is listed in its run's
+   result set with its SHA-256 (the result set is itself pinned by the summary
+   and the run receipt); a missing record or one whose hash differs is refused.
+   The gate scores with the campaign's own line slack, not the one a result set
+   states: 3 lines (the scorer's default) unless the manifest declares
+   `line_slack`, which may not exceed 5. A run whose `line_slack` pin differs is
+   refused, and so is a case whose baseline is not scored closed-world.
+2. **Sealed labels and resolution.** Before its first review attempt the
+   campaign records a seal for each rater's label set and for the written
+   resolution in `seals.json`: the SHA-256 of the file's canonical content
+   (JSON with sorted keys and compact separators) and `sealed_at`. The gate
+   refuses a seal that does not match the file, a `sealed_at` that is not
+   before the first attempt and the first run, and a resolution for a case that
+   is not under the seal. A disagreement settled after sealing is accepted only
+   from one second sealed file whose `amends` names the sealed resolution's
+   hash and which settles only cases where the two sealed label sets differ
+   (`python -m evals.repeated_detection seal-addendum`). Every time the gate
+   orders (`sealed_at`, `labeled_at`, each attempt's `at`, each run's
+   `recorded_at`) must carry a timezone; a time without one is refused, and the
+   refusal names the field.
+3. **The recorded draw.** Every case's `selected_by` is
+   `sample:<seed>:<population-sha256>:<n>`, naming one of the manifest's
+   `samples`. Each sample holds its population (pull-request URLs), the seed,
+   the size and any drawn candidate excluded with a written reason. The seed is
+   not chosen: it is `int(sha256("<population-sha256>:<campaign_id>")[:16], 16)`
+   (the first 16 hex digits of the SHA-256 of the population hash, a colon and
+   the manifest's `campaign_id`), so it is fixed before anything is drawn;
+   `python -m evals.repeated_detection draw` (`make -C evals detection-draw`)
+   writes the sample, and the gate refuses any other seed. The gate re-draws `random.Random(seed).sample(sorted(population), n)` and refuses a
+   case list that is not that draw minus the listed exclusions. The population
+   hash is the SHA-256 of the sorted population as compact JSON. All cases of
+   one class come from a single sample. Clean and defect-bearing cases use
+   distinct samples. Each sample is drawn from at least 60 candidates and draws at most
+   half of them: 30 cases of a class need a population of 60 or more. A
+   sample may exclude at most a tenth of its draw (at least one candidate), and
+   each exclusion reason starts with `unavailable`, `not-a-pull-request`,
+   `duplicate` or `labelling-impossible`, optionally followed by `: ` and free
+   text.
+4. **Every attempt.** The campaign appends a line to `attempts.jsonl` before
+   each case's review starts and another when it ends (`completed`, `failed`,
+   or `discarded` with a reason for an interrupted attempt). A completed
+   attempt has exactly one end. Discarding it for a rerun appends a separate
+   `discard` event with the operator's reason. The manifest
+   declares `max_attempts_per_case`, which may not exceed 3 (the runner refuses
+   a larger value too). The gate refuses a missing log, a case whose kept run is
+   not its last logged attempt, an earlier attempt dropped without a reason, and
+   a case attempted more often than the maximum. The summary states each
+   provider's `discarded_attempts` (every logged attempt that was not kept) and
+   the published report shows it; the gate recounts it from the log and refuses
+   a different number.
+
+The operator runbook for the campaign is
+[`docs/dev/live-captures-and-campaign.md`](../docs/dev/live-captures-and-campaign.md).
+
+## Release workflow check
+
+The release workflow's `Eval regression gate` job runs
+`mergecraft eval gate --require-published-detection` against the published
+result at `evals/results/campaigns/published`, with its sealed campaign inputs
+at `evals/campaigns/published`. Neither path exists yet: no published result
+has been produced, so the check refuses today. What a refusal means depends
+on the version being released. A prerelease (a PEP 440 `a`, `b`, `rc` or `dev`
+version) is published with a warning annotation. Any other version, or a
+version that cannot be read, is refused until a campaign run by the operator
+publishes a result that passes the check at those paths. Only the gate's
+refusal (exit 30, what `mergecraft eval gate` exits with when it refuses a
+result) counts as "no passing result". Any other failure of the check, such as
+a crash or a command that cannot start, fails the release step for every
+version, prereleases included
+(`scripts/release_detection_gate.py`).

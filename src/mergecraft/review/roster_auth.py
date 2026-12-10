@@ -118,6 +118,22 @@ def _acceptable_env_keys_for_slug(
     return flat_credential_env_keys(provider_key)
 
 
+def _bound_slot_sources(settings: RepoSettings) -> dict[str, list[str]]:
+    """Return the bound variable names per slug, in roster position order.
+
+    A bound position is keyed by its own variable, so the provider's fixed
+    secrets are not what a run must find for it. The lists are consumed one
+    entry per occurrence so a chain that names one slug twice keeps two slots.
+    """
+    sources: dict[str, list[str]] = {}
+    for binding in settings.agents.values():
+        if not binding.credential_env or not binding.model_chain:
+            continue
+        for slug, source in zip(binding.model_chain, binding.credential_env, strict=False):
+            sources.setdefault(slug, []).append(source)
+    return sources
+
+
 def _empty_secrets_for_roster(
     *,
     settings: RepoSettings,
@@ -130,9 +146,17 @@ def _empty_secrets_for_roster(
         env_to_secret = {
             env_key: secret_name for env_key, secret_name in workflow_secret_bindings(workflow_path)
         }
+    bound = _bound_slot_sources(settings)
     empty: list[str] = []
     seen: set[str] = set()
     for slug in roster_slugs:
+        bound_here = bound.get(slug)
+        if bound_here:
+            # Its own variable is the availability check; a missing one is the
+            # roster's existing missing-credential degradation, not a secret
+            # the workflow must define under the provider's fixed name.
+            bound_here.pop(0)
+            continue
         env_keys = _acceptable_env_keys_for_slug(settings=settings, slug=slug, wired=wired)
         if not env_keys:
             continue

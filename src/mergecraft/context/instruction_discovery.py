@@ -20,6 +20,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import stat
 from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -112,6 +113,8 @@ _DEFAULT_REFERENCE_BYTE_CAP = 16384
 _MIN_CONTENT_BYTES = 32
 _LIMITATION_LABEL = "instruction limitation"
 _REFUSED_LABEL = "refused"
+# Most symbolic links followed to reach one instruction or skill file.
+_MAX_LINK_HOPS = 8
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,26 +181,102 @@ def _scan_instruction_candidates(
 
     The walk prunes excluded directories (``_SKIP_DIR_NAMES``, nested
     worktrees) before descending them and does not follow symlinked
-    directories. A symlinked *file* is still a candidate: one whose resolved
-    location left the resolved root is refused and recorded, never read.
+    directories. A symlinked *file* is still a candidate, resolved hop by hop
+    with :func:`_instruction_link_chain`: one whose chain leaves the checkout,
+    does not resolve or is too long is refused and recorded, never read.
     """
     root = repo_root.resolve()
     extras = frozenset(extra_filenames)
     accepted: list[tuple[Path, str]] = []
     refusals: list[str] = []
     for path in _walk_files(root):
-        if not path.is_file() or _is_skipped(path, root):
+        if _is_skipped(path, root):
             continue
         rel = path.relative_to(root).as_posix()
         if _is_excluded_product_skill(rel):
             continue
         if not _is_instruction_rel(rel, extras=extras):
             continue
-        if not _resolved_within_root(path, root):
-            refusals.append(f"({_REFUSED_LABEL}: {rel} resolves outside the repository root)")
+        chain = _instruction_link_chain(root, rel)
+        if isinstance(chain, str):
+            refusals.append(f"({_REFUSED_LABEL}: {rel} {chain})")
             continue
         accepted.append((path, rel))
     return accepted, refusals
+
+
+def _instruction_link_chain(repo_root: Path, rel_path: str) -> tuple[str, ...] | str:
+    """Return the checkout-relative paths *rel_path* is read through, or why it is refused.
+
+    Each path component is checked with ``os.lstat``; a symbolic link is
+    followed with ``os.readlink``, relative to the directory it sits in (an
+    absolute target must name a path under *repo_root*), for at most eight
+    links in all. No path is resolved before it has been checked, so a link
+    that leaves the checkout is never followed outside it.
+
+    Args:
+        repo_root (Path): The resolved checkout root.
+        rel_path (str): The checkout-relative path a file was discovered at.
+
+    Returns:
+        tuple[str, ...] | str: The discovered path, every link met on the way
+        (a linked directory included) and the final target, in order and
+        without repeats; or, when the file must not be read, a short reason
+        that names no path.
+    """
+    outside = "resolves outside the repository root"
+    unresolved = "does not resolve to a file in the repository"
+    chain: list[str] = [rel_path]
+    resolved: list[str] = []
+    pending = list(PurePosixPath(rel_path).parts)
+    hops = 0
+    while pending:
+        part = pending.pop(0)
+        if part in {"", "."}:
+            continue
+        if part == "..":
+            if not resolved:
+                return outside
+            resolved.pop()
+            continue
+        current = [*resolved, part]
+        candidate = repo_root.joinpath(*current)
+        try:
+            mode = os.lstat(candidate).st_mode
+        except OSError:
+            return unresolved
+        if not stat.S_ISLNK(mode):
+            resolved = current
+            continue
+        hops += 1
+        if hops > _MAX_LINK_HOPS:
+            return f"takes more than {_MAX_LINK_HOPS} symbolic links to resolve"
+        link_rel = "/".join(current)
+        if link_rel not in chain:
+            chain.append(link_rel)
+        try:
+            target = PurePosixPath(os.readlink(candidate))
+        except OSError:
+            return unresolved
+        if target.is_absolute():
+            try:
+                target = target.relative_to(PurePosixPath(repo_root.as_posix()))
+            except ValueError:
+                return outside
+            resolved = []
+        pending = [*target.parts, *pending]
+    final = "/".join(resolved)
+    try:
+        final_is_file = bool(final) and stat.S_ISREG(
+            os.lstat(repo_root.joinpath(*resolved)).st_mode
+        )
+    except OSError:
+        final_is_file = False
+    if not final_is_file:
+        return unresolved
+    if final not in chain:
+        chain.append(final)
+    return tuple(chain)
 
 
 def discover_instruction_paths(
@@ -206,9 +285,9 @@ def discover_instruction_paths(
 ) -> list[Path]:
     """Enumerate instruction and skill paths under ``repo_root``.
 
-    A path is kept only when its resolved location is inside the resolved root,
-    so a symlinked file or a symlinked directory that escapes the checkout is
-    not discovered (U6 / TB-D8).
+    A path is kept only when its chain of symbolic links resolves to a file
+    inside the checkout, so a symlinked file or a symlinked directory that
+    escapes the checkout is not discovered (U6 / TB-D8).
     """
     accepted, _refusals = _scan_instruction_candidates(repo_root, extra_filenames)
     return [path for path, _rel in accepted]
@@ -423,15 +502,31 @@ class _Budget:
         return rendered, bool(truncated)
 
 
-def _listed_as_evidence(untrusted_paths: UntrustedPaths, rel_path: str) -> bool:
-    """Whether ``rel_path`` is listed as evidence for this run.
+def _listed_as_evidence(untrusted_paths: UntrustedPaths, chain: Sequence[str]) -> bool:
+    """Whether any path in ``chain`` is listed as evidence for this run.
 
-    A bare string is read as exactly one path (or ``"*"``), never as a substring:
-    ``"AGENTS.md"`` must not fence ``src/AGENTS.md``.
+    ``chain`` is what :func:`_instruction_link_chain` returns for one file: the
+    path it was discovered at, every link on the way and the final target. A
+    change to any of them changes what the file says, and so does a change to a
+    directory entry that holds one of them (a submodule the pull request moves,
+    say): a listed path that equals a chain entry or is one of its parent
+    directories counts. A bare string is read as exactly one path (or ``"*"``),
+    never as a substring: ``"AGENTS.md"`` must not fence ``src/AGENTS.md``, and
+    ``"sub2"`` is not a parent of ``sub/AGENTS.md``.
     """
     if isinstance(untrusted_paths, str):
-        return untrusted_paths == _UNTRUSTED_ALL or rel_path == untrusted_paths
-    return rel_path in untrusted_paths
+        if untrusted_paths == _UNTRUSTED_ALL:
+            return True
+        listed: Collection[str] = (untrusted_paths,)
+    else:
+        listed = untrusted_paths
+    return any(prefix in listed for entry in chain for prefix in _self_and_parents(entry))
+
+
+def _self_and_parents(rel_path: str) -> tuple[str, ...]:
+    """``a/b/c`` → ``("a/b/c", "a/b", "a")``: the path and each parent directory."""
+    parts = rel_path.split("/")
+    return tuple("/".join(parts[:end]) for end in range(len(parts), 0, -1))
 
 
 def _estimated_section_header_bytes(
@@ -510,7 +605,17 @@ def _assemble_instruction_bundle(
 ) -> _InstructionBundle:
     root = repo_root.resolve()
     accepted, scan_refusals = _scan_instruction_candidates(root, extra_filenames)
-    discovered = [rel for _path, rel in accepted]
+    refusals: list[str] = list(scan_refusals)
+    # Resolved again here rather than carried from the scan: what decides whether
+    # a file is evidence is the chain as it stands when the bundle is assembled.
+    chains: dict[str, tuple[str, ...]] = {}
+    for _path, rel in accepted:
+        chain = _instruction_link_chain(root, rel)
+        if isinstance(chain, str):
+            refusals.append(f"({_REFUSED_LABEL}: {rel} {chain})")
+            continue
+        chains[rel] = chain
+    discovered = [rel for _path, rel in accepted if rel in chains]
     review_rels = [rel for rel in discovered if is_review_skill_path(rel)]
     review_rels.sort(key=review_skill_sort_key)
     scope = _scope_paths(changed_paths)
@@ -525,7 +630,6 @@ def _assemble_instruction_bundle(
     ]
 
     limitations: list[str] = []
-    refusals: list[str] = list(scan_refusals)
     injected: list[str] = []
     resolved_refs: list[str] = []
     dropped: list[str] = []
@@ -558,7 +662,7 @@ def _assemble_instruction_bundle(
         if not header_kept:
             dropped.append(rel_path)
             continue
-        refs, refusals_for_skill, limitations_for_skill, ref_paths = (
+        refs, refusals_for_skill, limitations_for_skill, ref_paths, ref_chain_paths = (
             _render_review_skill_reference_blocks(
                 body=body,
                 skill_dir=skill_dir,
@@ -574,9 +678,9 @@ def _assemble_instruction_bundle(
         skill_references[rel_path] = list(ref_paths)
         block = "\n\n".join([header, *refs]) if refs else header
         injected.append(rel_path)
-        skill_is_evidence = _listed_as_evidence(untrusted_paths, rel_path) or any(
-            _listed_as_evidence(untrusted_paths, ref) for ref in ref_paths
-        )
+        skill_is_evidence = _listed_as_evidence(
+            untrusted_paths, chains[rel_path]
+        ) or _listed_as_evidence(untrusted_paths, ref_chain_paths)
         if trust_tier == "trusted" and not skill_is_evidence:
             review_blocks.append(block)
         else:
@@ -613,7 +717,7 @@ def _assemble_instruction_bundle(
                 untrusted_origins.append(None)
 
     for rel_path in other_rels:
-        is_evidence = _listed_as_evidence(untrusted_paths, rel_path)
+        is_evidence = _listed_as_evidence(untrusted_paths, chains[rel_path])
         instruction_block = _block_for_instruction(
             repo_root=root,
             rel_path=rel_path,
@@ -775,12 +879,20 @@ def _render_review_skill_reference_blocks(
     commit_sha: str,
     reference_byte_cap: int,
     budget: _Budget,
-) -> tuple[list[str], list[str], list[str], list[str]]:
+) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
+    """Render a review skill's ``references/`` links.
+
+    Returns the blocks, refusals, limitations, the kept reference paths, and
+    every checkout-relative path a rendered reference was read through (its
+    link chain), which decides whether the skill is evidence.
+    """
     blocks: list[str] = []
     refusals: list[str] = []
     limitations: list[str] = []
     ref_paths: list[str] = []
+    chain_paths: list[str] = []
     seen_targets: set[str] = set()
+    skill_rel = PurePosixPath(skill_dir.relative_to(repo_root).as_posix())
 
     for raw_target in reference_link_targets(body):
         target = raw_target.strip()
@@ -803,6 +915,13 @@ def _render_review_skill_reference_blocks(
             blocks.append(f"#### `{label}` @ {commit_sha}\n\n{note}")
             continue
 
+        literal_rel = (skill_rel / label).as_posix()
+        chain = _instruction_link_chain(repo_root, literal_rel)
+        if isinstance(chain, str):
+            note = f"({_REFUSED_LABEL}: {literal_rel} {chain})"
+            refusals.append(note)
+            limitations.append(note)
+            continue
         rel_ref = resolved_path.relative_to(repo_root).as_posix()
         ref_body = _instruction_body(resolved_path, rel_ref, repo_root=repo_root)
         if ref_body is None:
@@ -821,8 +940,9 @@ def _render_review_skill_reference_blocks(
             ref_paths.append(rel_ref)
         if ref_block:
             blocks.append(ref_block)
+            chain_paths.extend(chain)
 
-    return blocks, refusals, limitations, ref_paths
+    return blocks, refusals, limitations, ref_paths, chain_paths
 
 
 def _resolve_skill_reference(
