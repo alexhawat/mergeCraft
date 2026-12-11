@@ -12,6 +12,7 @@ import pytest
 
 from mergecraft.action import review_policy
 from mergecraft.config import RepoSettings
+from tests.support.fast_path_policy import assume_policy_evaluated
 from tests.support.run_main_harness import FakeGitHubClient, MainRunRecord, run_main_for_test
 
 
@@ -451,6 +452,9 @@ async def test_draft_lite_uses_base_provider_settings_without_full_dispatch(
     monkeypatch.setattr(FakeGitHubClient, "get", get)
     monkeypatch.setattr(FakeGitHubClient, "get_pull", get_pull, raising=False)
     monkeypatch.setattr(review_policy, "run_lite_review", lite)
+    # The policy step before the capped call is covered in
+    # tests/action/test_draft_lite_policy.py; this test is about provider settings.
+    assume_policy_evaluated(monkeypatch)
     record = await run_main_for_test(
         tmp_path=tmp_path,
         monkeypatch=monkeypatch,
@@ -487,7 +491,12 @@ async def test_draft_lite_uses_base_provider_settings_without_full_dispatch(
 async def test_unavailable_draft_lite_avoids_revision_and_files_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lite: dict[str, bool]
 ) -> None:
+    """Only the policy step runs; the capped call's revision and diff reads do not.
+
+    The policy step itself is covered in tests/action/test_draft_lite_policy.py.
+    """
     reads: list[str] = []
+    policy_steps = assume_policy_evaluated(monkeypatch)
 
     async def get_pull(_self: FakeGitHubClient, *_args: Any) -> dict[str, Any]:
         reads.append("revision")
@@ -515,6 +524,7 @@ async def test_unavailable_draft_lite_avoids_revision_and_files_reads(
     assert record.result.success
     assert record.result.outcome == "inconclusive"
     assert not record.agent_runs
+    assert policy_steps == [7]
     assert reads == []
 
 
