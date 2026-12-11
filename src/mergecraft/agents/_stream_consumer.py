@@ -35,8 +35,12 @@ Per-harness payload coverage (OB3 — recorded, not faked; plan §OB3.1 note):
       ``model_reasoning_effort`` (written into ``config.toml`` by mergeCraft)
       is the one exposed request knob.
     - **gemini** (``--output-format stream-json``): assistant ``message``
-      events carry text → output messages. No reasoning or request-parameter
-      visibility.
+      events carry text (``"delta": true`` chunks, concatenated) → output
+      messages. No reasoning text or request-parameter visibility. The
+      ``result`` stats carry no separate thinking count: ``total_tokens -
+      input_tokens - output_tokens`` is charged at the output rate and stamped
+      as ``mergecraft.usage.reasoning_tokens``, an upper bound for thinking if
+      the CLI folds other tokens (tool-use prompts) into the total.
     - **cursor / other CLI harnesses**: no payload visibility at all — nothing
       is emitted rather than faked.
     In every case the bodies route through OB2's ``capture_text`` under the

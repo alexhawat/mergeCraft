@@ -70,6 +70,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the new pull request: its first review covered every commit since the merged head instead of
   its own diff, could overrun the diff budget and end `neutral`, and counted the earlier runs
   as its own review rounds. A run created before the pull request is now ignored.
+- The Gemini CLI's `stream-json` output is read as the CLI sends it: tool calls and their results
+  (`tool_id`, `tool_name`, `parameters`) open tool spans, token usage is taken from `result.stats`
+  (cached input tokens are counted once), and a `result` with `status: "error"`, which is how an
+  invalid key arrives, fails the run with the provider's message. Before, tool calls and usage were
+  missed and such a result at exit 0 counted as a success. A failed tool call inside a run that
+  succeeds is not a provider error; its tool span is marked failed. Tokens the model spent
+  thinking are charged as output (`total_tokens` minus `input_tokens`, when that exceeds
+  `output_tokens`), so a Gemini run's cost no longer leaves them out and a run near a token or
+  cost limit reaches it sooner, and assistant text sent in several chunks is joined instead of
+  keeping only the last chunk.
 
 ### Internal
 
@@ -124,6 +134,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `make catalog-pins-check` runs on `main` from `.github/workflows/catalog-pins.yml`, which
   keeps a tracking issue open while a copy is stale. `ruff` bumps arrive in their own
   Dependabot group, because its pre-commit hook SHA still has to be moved by hand.
+- `tests/fixtures/recorded/` holds provider and GitHub answers recorded from the live services
+  (Claude Code, Gemini CLI, six GitHub review answers), and the parser tests that waited for them
+  replay the recordings instead of hand-written shapes. `scripts/capture_external_shapes.py`
+  prepares each CLI as the product does, runs `ok` first and skips a provider's other scenarios
+  when its setup does not work, accepts the statuses GitHub sends for a created review, shows
+  why an `ok` run failed on stderr without recording the provider's words, and gives run
+  identifiers, numeric ids and commit ids stable placeholders of the same type. A run of some
+  sources keeps the `index.json` rows of the others (`--providers none` records the GitHub
+  scenarios alone), and a failed re-attempt keeps the earlier capture. The `review_created_201`
+  scenario is now `review_created`.
 
 ### Security
 

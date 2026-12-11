@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "source": "gemini-cli",
+  "scenario": "ok",
+  "tool": "gemini",
+  "tool_version": "0.70.0",
+  "captured_on": "2026-12-10",
+  "command": [
+    "gemini",
+    "-p",
+    "Follow the instructions above.",
+    "--output-format",
+    "stream-json",
+    "--skip-trust"
+  ],
+  "exit_code": 0,
+  "http_status": null,
+  "headers": {},
+  "sanitisation": [
+    {
+      "rule": "path",
+      "count": 3
+    },
+    {
+      "rule": "run_id",
+      "count": 1
+    }
+  ],
+  "truncated_by_capture": false,
+  "notes": ""
+}

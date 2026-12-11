@@ -1,0 +1,327 @@
+"""The capture prepares each CLI as the product does and never records a broken setup.
+
+The first live run showed three gaps: Codex ignored the key in the environment
+and failed every run with 401, Gemini refused to run outside a trusted
+directory, and both failures were then written as the ``auth_error`` and
+``truncated`` scenarios. The fakes here behave like those CLIs: the Codex fake
+reads its key only from ``$CODEX_HOME/auth.json``, the Gemini fake refuses to
+run without the headless trust flag. Every key is an obvious placeholder.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import sys
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from tests.scripts.test_capture_external_shapes import (
+    _capture,
+    _env,
+    _fake_cli,
+    _pinned_versions,
+    _script,
+)
+
+if TYPE_CHECKING:
+    import pytest
+
+_VALID_KEY = "placeholder-openai-key-valid"
+_LIMITED_KEY = "placeholder-openai-key-limited"
+_GEMINI_KEY = "placeholder-gemini-key-valid"
+_THREAD = "5d0c7e1a-2b3c-4d5e-8f90-a1b2c3d4e5f6"
+
+_FAKE_CODEX = r"""
+import json, os, sys
+
+argv = sys.argv[1:]
+if "--version" in argv:
+    sys.stdout.write("codex-cli " + VERSION + "\n")
+    raise SystemExit(0)
+home = os.environ.get("CODEX_HOME", "")
+auth = os.path.join(home, "auth.json") if home else ""
+key = None
+mode = None
+if auth and os.path.isfile(auth):
+    mode = os.stat(auth).st_mode & 0o777
+    with open(auth, encoding="utf-8") as handle:
+        key = json.load(handle).get("OPENAI_API_KEY")
+with open(os.environ["CAPTURE_SETUP_LOG"], "a", encoding="utf-8") as handle:
+    handle.write(json.dumps({"argv": argv, "home": home, "key": key, "mode": mode}) + "\n")
+sys.stdin.read()
+if BROKEN:
+    key = None
+sys.stdout.write(json.dumps({"type": "thread.started", "thread_id": THREAD}) + "\n")
+if key == VALID:
+    for number in range(8):
+        sys.stdout.write(json.dumps({"type": "item.completed", "item": {"id": f"item_{number}"}}) + "\n")
+    sys.stdout.write(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1}}) + "\n")
+    raise SystemExit(0)
+if key == LIMITED:
+    sys.stdout.write(json.dumps({"type": "error", "message": "429 Too Many Requests"}) + "\n")
+    raise SystemExit(1)
+detail = "Missing bearer or basic authentication in header" if key is None else "invalid key"
+sys.stdout.write(json.dumps({"type": "error", "message": "401 Unauthorized: " + detail}) + "\n")
+raise SystemExit(1)
+"""
+
+_FAKE_GEMINI = r"""
+import json, os, sys
+
+argv = sys.argv[1:]
+if "--version" in argv:
+    sys.stdout.write(VERSION + "\n")
+    raise SystemExit(0)
+with open(os.environ["CAPTURE_SETUP_LOG"], "a", encoding="utf-8") as handle:
+    handle.write(json.dumps({"argv": argv, "home": os.environ.get("HOME", "")}) + "\n")
+sys.stdin.read()
+if "--skip-trust" not in argv:
+    sys.stderr.write("Gemini CLI is not running in a trusted directory.\n")
+    raise SystemExit(55)
+sys.stdout.write(json.dumps({"type": "init", "session_id": "s"}) + "\n")
+sys.stdout.write(json.dumps({"type": "message", "role": "assistant", "content": "OK"}) + "\n")
+sys.stdout.write(json.dumps({"type": "result", "status": "success"}) + "\n")
+raise SystemExit(0)
+"""
+
+
+def _write_fake(bin_dir: Path, name: str, body: str, **values: Any) -> None:
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    for placeholder, value in values.items():
+        body = body.replace(placeholder, repr(value))
+    path = bin_dir / name
+    path.write_text("#!" + sys.executable + "\n" + body, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+
+def _fake_codex(bin_dir: Path, *, broken: bool = False) -> None:
+    _write_fake(
+        bin_dir,
+        "codex",
+        _FAKE_CODEX,
+        VERSION=_pinned_versions()["codex"],
+        VALID=_VALID_KEY,
+        LIMITED=_LIMITED_KEY,
+        THREAD=_THREAD,
+        BROKEN=broken,
+    )
+
+
+def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, Path]:
+    """PATH, keys and an isolated cache; return (bin dir, setup log, output dir)."""
+    bin_dir = tmp_path / "bin"
+    _env(bin_dir, monkeypatch, tmp_path)
+    log = tmp_path / "logs" / "setup.log"
+    log.parent.mkdir()
+    monkeypatch.setenv("CAPTURE_SETUP_LOG", str(log))
+    monkeypatch.setenv("OPENAI_API_KEY", _VALID_KEY)
+    monkeypatch.setenv("GEMINI_API_KEY", _GEMINI_KEY)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    for name in ("RUNNER_TEMP", "GITHUB_WORKSPACE", "MERGECRAFT_CODEX_HOME_PARENT", "CI"):
+        monkeypatch.delenv(name, raising=False)
+    return bin_dir, log, tmp_path / "recorded"
+
+
+def _calls(log: Path) -> list[dict[str, Any]]:
+    if not log.exists():
+        return []
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+
+
+def _index(out: Path) -> dict[tuple[str, str], dict[str, Any]]:
+    entries = json.loads((out / "index.json").read_text(encoding="utf-8"))["captures"]
+    keys = [(entry["source"], entry["scenario"]) for entry in entries]
+    assert len(keys) == len(set(keys)), f"the index names a scenario twice: {keys}"
+    return {(entry["source"], entry["scenario"]): entry for entry in entries}
+
+
+def _manifest(out: Path, source: str, scenario: str) -> dict[str, Any]:
+    path = _capture(out, source, scenario) / "manifest.json"
+    loaded: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return loaded
+
+
+def _files_holding(root: Path, value: str, *, skip: tuple[Path, ...]) -> list[Path]:
+    """Files under ``root`` holding ``value``, outside the fakes and their own log."""
+    return [
+        path
+        for path in root.rglob("*")
+        if path.is_file()
+        and not any(path.is_relative_to(directory) for directory in skip)
+        and value in path.read_text(encoding="utf-8", errors="replace")
+    ]
+
+
+# --- 1. Codex reads its key from an isolated home, per scenario -------------------
+
+
+def test_codex_gets_each_scenarios_key_through_an_isolated_auth_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _script()
+    bin_dir, log, out = _setup(tmp_path, monkeypatch)
+    monkeypatch.setenv("CAPTURE_RATE_LIMITED_KEY_CODEX", _LIMITED_KEY)
+    _fake_codex(bin_dir)
+
+    code = module.main(["--providers", "codex", "--out", str(out)])
+
+    assert code == 0
+    rows = _index(out)
+    assert rows[("codex", "ok")]["status"] == "captured", rows[("codex", "ok")]
+    assert rows[("codex", "auth_error")]["status"] == "captured"
+    assert rows[("codex", "rate_limit")]["status"] == "captured"
+    keys = [call["key"] for call in _calls(log)]
+    # ok, auth_error, rate_limit, then error_exit0 (the ok stream carried no error).
+    assert keys == [_VALID_KEY, "invalid-capture-key", _LIMITED_KEY, _VALID_KEY]
+    assert all(call["mode"] == 0o600 for call in _calls(log))
+    assert "401" in (_capture(out, "codex", "auth_error") / "stream.ndjson").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_the_codex_home_and_its_key_do_not_outlive_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _script()
+    bin_dir, log, out = _setup(tmp_path, monkeypatch)
+    monkeypatch.setenv("CAPTURE_RATE_LIMITED_KEY_CODEX", _LIMITED_KEY)
+    _fake_codex(bin_dir)
+
+    assert module.main(["--providers", "codex", "--out", str(out)]) == 0
+
+    homes = {call["home"] for call in _calls(log)}
+    assert homes
+    assert all(home and not Path(home).exists() for home in homes), homes
+    assert os.environ["HOME"] not in {str(Path(home).parent) for home in homes}
+    for value in (_VALID_KEY, _LIMITED_KEY):
+        assert not _files_holding(tmp_path, value, skip=(log.parent, bin_dir)), value
+
+
+# --- 2. Gemini runs headless outside a trusted directory ---------------------------
+
+
+def test_gemini_runs_headless_with_the_trust_flag_and_an_isolated_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _script()
+    bin_dir, log, out = _setup(tmp_path, monkeypatch)
+    _write_fake(bin_dir, "gemini", _FAKE_GEMINI, VERSION=_pinned_versions()["gemini"])
+
+    code = module.main(["--providers", "gemini-cli", "--scenarios", "ok", "--out", str(out)])
+
+    assert code == 0
+    assert _index(out)[("gemini-cli", "ok")]["status"] == "captured"
+    assert "--skip-trust" in _manifest(out, "gemini-cli", "ok")["command"]
+    (call,) = _calls(log)
+    assert call["home"] != os.environ["HOME"]
+    assert not Path(call["home"]).exists()
+
+
+# --- 3. A setup that fails ok records no error scenario ----------------------------
+
+
+def test_a_failed_ok_run_skips_every_scenario_that_needs_a_working_setup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _script()
+    bin_dir, log, out = _setup(tmp_path, monkeypatch)
+    monkeypatch.setenv("CAPTURE_RATE_LIMITED_KEY_CODEX", _LIMITED_KEY)
+    _fake_codex(bin_dir, broken=True)
+
+    code = module.main(["--providers", "codex", "--out", str(out)])
+
+    assert code == 0
+    rows = _index(out)
+    assert rows[("codex", "ok")]["status"] == "not_captured"
+    for scenario in ("auth_error", "rate_limit", "error_exit0", "truncated"):
+        row = rows[("codex", scenario)]
+        assert row["status"] == "not_captured", row
+        assert "ok" in row["reason"], row
+        assert "setup" in row["reason"], row
+        assert not _capture(out, "codex", scenario).exists()
+    assert len(_calls(log)) == 1, "a scenario ran after the ok run had failed"
+
+
+def test_ok_runs_first_whatever_order_the_scenarios_are_named_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _script()
+    bin_dir, log, out = _setup(tmp_path, monkeypatch)
+    _fake_codex(bin_dir, broken=True)
+
+    module.main(["--providers", "codex", "--scenarios", "auth_error,ok", "--out", str(out)])
+
+    assert len(_calls(log)) == 1
+    assert not _capture(out, "codex", "auth_error").exists()
+
+
+def test_an_error_scenario_selected_without_ok_runs_and_says_its_setup_is_unverified(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _script()
+    bin_dir, _log, out = _setup(tmp_path, monkeypatch)
+    _fake_codex(bin_dir)
+
+    code = module.main(["--providers", "codex", "--scenarios", "auth_error", "--out", str(out)])
+
+    assert code == 0
+    assert _index(out)[("codex", "auth_error")]["status"] == "captured"
+    notes = _manifest(out, "codex", "auth_error")["notes"]
+    assert "setup unverified" in notes, notes
+
+
+def test_truncated_is_cut_from_the_ok_stream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _script()
+    bin_dir, log, out = _setup(tmp_path, monkeypatch)
+    _fake_codex(bin_dir)
+
+    code = module.main(["--providers", "codex", "--scenarios", "ok,truncated", "--out", str(out)])
+
+    assert code == 0
+    ok_lines = (_capture(out, "codex", "ok") / "stream.ndjson").read_text(encoding="utf-8")
+    cut_lines = (_capture(out, "codex", "truncated") / "stream.ndjson").read_text(encoding="utf-8")
+    assert 1 <= len(cut_lines.splitlines()) < len(ok_lines.splitlines())
+    assert ok_lines.startswith(cut_lines)
+    assert "turn.completed" not in cut_lines
+    manifest = _manifest(out, "codex", "truncated")
+    assert manifest["truncated_by_capture"] is True
+    assert manifest["kept_lines"] == len(cut_lines.splitlines())
+    assert len(_calls(log)) == 1, "truncated started a second run"
+
+
+def test_a_short_ok_stream_is_still_cut_before_its_last_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Claude's ok stream had three lines; the first live run 'truncated' none of them."""
+    module = _script()
+    bin_dir, _log, out = _setup(tmp_path, monkeypatch)
+    short = "".join(json.dumps({"type": kind}) + "\n" for kind in ("system", "assistant", "result"))
+    _fake_cli(bin_dir, "claude", stdout=short)
+
+    code = module.main(
+        ["--providers", "claude-code", "--scenarios", "ok,truncated", "--out", str(out)]
+    )
+
+    assert code == 0
+    cut = (_capture(out, "claude-code", "truncated") / "stream.ndjson").read_text(encoding="utf-8")
+    assert cut.splitlines() == short.splitlines()[:2]
+
+
+def test_truncated_without_ok_is_skipped_with_a_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = _script()
+    bin_dir, log, out = _setup(tmp_path, monkeypatch)
+    _fake_codex(bin_dir)
+
+    code = module.main(["--providers", "codex", "--scenarios", "truncated", "--out", str(out)])
+
+    assert code == 0
+    row = _index(out)[("codex", "truncated")]
+    assert row["status"] == "not_captured"
+    assert "ok" in row["reason"]
+    assert not _calls(log)

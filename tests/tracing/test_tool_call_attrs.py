@@ -407,13 +407,14 @@ def test_gemini_tool_call_span_has_request_response_attrs(
     events: list[dict[str, Any]] = [
         {
             "type": "tool_use",
-            "id": "tool-gemini-1",
-            "name": "browser",
-            "input": {"q": "gemini-input"},
+            "tool_id": "tool-gemini-1",
+            "tool_name": "browser",
+            "parameters": {"q": "gemini-input"},
         },
         {
             "type": "tool_result",
-            "tool_use_id": "tool-gemini-1",
+            "tool_id": "tool-gemini-1",
+            "status": "success",
             "output": "gemini-output-text",
         },
     ]
@@ -428,6 +429,39 @@ def test_gemini_tool_call_span_has_request_response_attrs(
     assert isinstance(attrs["tool.output_bytes"], int)
     assert attrs["tool.output_bytes"] > 0
     assert attrs["tool.output_kind"] in {"text", "json", "image", "list_of_blocks", "unknown"}
+
+
+def test_gemini_tool_events_with_the_fallback_key_names_open_and_close_a_span(
+    recording_sink: Any,
+) -> None:
+    """``id`` / ``name`` / ``input`` / ``tool_use_id`` still trace one tool call.
+
+    The CLI sends ``tool_id`` / ``tool_name`` / ``parameters``; the handler reads
+    these older names as a fallback for other emitters, and this pins it.
+    """
+    from mergecraft.agents._stream_consumer import StreamSpanAccumulator
+    from mergecraft.agents.gemini import _gemini_stream_event_handler
+
+    tracer = recording_sink["tracer"]
+    handler, close_all = _gemini_stream_event_handler(tracer=tracer, model_id="gemini-2")
+    acc = StreamSpanAccumulator(agent_name="gemini")
+    handler(
+        acc,
+        {"type": "tool_use", "id": "tool-old-1", "name": "read_file", "input": {"p": "x"}},
+    )
+    open_spans = _events_by_kind(recording_sink["sink"]).get("tool.call", [])
+    handler(acc, {"type": "tool_result", "tool_use_id": "tool-old-1", "output": "old-output"})
+    close_all()
+
+    assert open_spans == []
+    tool_calls = _events_by_kind(recording_sink["sink"]).get("tool.call", [])
+    assert len(tool_calls) == 1
+    attrs = tool_calls[0].attrs
+    assert attrs["tool.id"] == "tool-old-1"
+    assert attrs["tool.name"] == "read_file"
+    assert attrs["tool.input"] == {"p": "x"}
+    assert attrs["tool.output"] == "old-output"
+    assert attrs["tool.exit_code"] == "ok"
 
 
 # ---------------------------------------------------------------------------

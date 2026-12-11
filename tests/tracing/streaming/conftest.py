@@ -36,11 +36,15 @@ import pytest
 # Recorded stream fixtures
 # ----------------------------------------------------------------------------
 #
-# Each fixture is a list of dicts that maps 1:1 to a real stream-json line.
-# The test serializes via ``json.dumps`` + newline so the fixture is what an
-# observer of ``stdout`` would see. The Claude shape mirrors
-# ``agents/claude.py``'s documented ``--output-format stream-json`` event set
-# (W0.5 table); the codex shape mirrors ``codex exec --json``.
+# Each fixture is a list of dicts the test serializes via ``json.dumps`` +
+# newline. They are hand-written, not recorded. The Claude one uses the
+# streaming-API vocabulary (``message_start``, ``content_block_*``, a top-level
+# ``tool_result``) the handler matches on; the recorded ``claude-code`` runs
+# show that ``claude --output-format stream-json`` sends none of it (only
+# ``system``, ``assistant`` and ``result`` at the top level), see
+# ``test_recorded_claude_stream_produces_an_llm_call_span``. The codex one is
+# the shape the handler assumes for ``codex exec --json``; no codex run is
+# recorded yet.
 
 # A realistic two-turn Claude stream-json session. Turn 1 reads a file
 # (one tool_use + tool_result); turn 2 produces the final assistant text

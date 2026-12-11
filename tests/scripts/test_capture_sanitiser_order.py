@@ -233,7 +233,12 @@ def test_a_literal_in_another_case_is_refused() -> None:
 def test_an_index_reason_that_holds_a_private_value_is_not_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A CLI whose version output names the user puts it in the index reason."""
+    """A CLI whose version output names the user never puts it in the index.
+
+    The output is shown on stderr, withheld there by label; the index reason
+    is a fixed sentence, so nothing has to be withheld from a written file and
+    the run does not fail for it.
+    """
     module = _script()
     _private_run(monkeypatch, tmp_path)
     bin_dir = tmp_path / "bin"
@@ -245,8 +250,8 @@ def test_an_index_reason_that_holds_a_private_value_is_not_written(
     code = module.main(["--providers", "claude-code", "--scenarios", "ok", "--out", str(out)])
     output = capsys.readouterr()
 
-    assert code != 0
-    assert "user-name" in output.out + output.err
+    assert code == 0
+    assert "user-name" in output.err
     index = (out / "index.json").read_text(encoding="utf-8")
     assert "zq-operator-fixture" not in index
     assert "zq-operator-fixture" not in output.out + output.err

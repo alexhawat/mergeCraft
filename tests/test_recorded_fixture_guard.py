@@ -3,8 +3,9 @@
 A provider stream event or a GitHub error body written inline in a parser test
 is a guess about what the service sends. The corpus under
 ``tests/fixtures/recorded`` and ``tests/support/recorded.py`` are the one place
-an external shape may live; ``tests/support/github_error_bodies.py`` keeps the
-kinds no capture covers yet.
+an external shape may live; ``tests/support/github_error_bodies.py`` serves the
+recorded GitHub answers through the loader and keeps the kinds no capture
+covers yet.
 
 ``ALLOW_LIST`` is the snapshot of files that still build a shape inline, each
 with its reason. It only shrinks: a migrated file is removed from
@@ -79,42 +80,49 @@ ALLOW_LIST: Final[dict[str, str]] = {
     "tests/agents/test_activity_watchdog.py": (
         "TODO(0009 captures): awaiting capture: ok (codex message events)"
     ),
-    "tests/agents/test_cli_runner_parity.py": "awaiting capture: ok (per-CLI usage events)",
+    "tests/agents/test_cli_runner_parity.py": "awaiting capture: codex and opencode ok (usage events)",
     "tests/agents/test_codex_credential_expired.py": "awaiting capture: auth_error",
     "tests/agents/test_cov_codex_paths.py": "awaiting capture: ok, error_exit0",
-    "tests/agents/test_cov_gemini_paths.py": "awaiting capture: ok, error_exit0",
-    "tests/agents/test_driver_exec_recording.py": "awaiting capture: ok (tool events)",
+    "tests/agents/test_cov_gemini_paths.py": (
+        "awaiting capture: a Gemini error event (severity); no recording holds one"
+    ),
+    "tests/agents/test_driver_exec_recording.py": (
+        "awaiting capture: a run that calls tools (claude, codex, opencode)"
+    ),
     "tests/agents/test_large_prompt_transport.py": (
         "TODO(0009 captures): awaiting capture: ok (opencode text events)"
     ),
     "tests/agents/test_opencode_v2_run.py": "awaiting capture: ok, error_exit0",
     "tests/agents/test_provider_error_results.py": (
-        "awaiting capture: auth_error, rate_limit, error_exit0"
+        "awaiting capture: rate_limit (claude, gemini), a provider error at exit 0, "
+        "a Gemini error event, every opencode stream"
     ),
-    "tests/agents/test_provider_span_tokens_hd.py": "awaiting capture: ok",
+    "tests/agents/test_provider_span_tokens_hd.py": "awaiting capture: codex ok (turn.completed)",
     "tests/agents/test_reviewer_resilience_stream_logging.py": "awaiting capture: ok",
-    "tests/agents/test_stream_usage_cache.py": "awaiting capture: ok",
+    "tests/agents/test_stream_usage_cache.py": "awaiting capture: codex ok (turn.completed)",
     "tests/agents_sdk/test_harvest_budget.py": "structural: 502 fails the call",
-    "tests/mcp/test_publication_anchor_recovery.py": ("awaiting capture: review_422_unanchorable"),
-    "tests/mcp/test_review.py": "awaiting capture: review_422_unanchorable",
-    "tests/mcp/test_review_422_recovery_619.py": "awaiting capture: review_422_unanchorable",
-    "tests/mcp/test_review_comment_wire_fields.py": "awaiting capture: review_422_unanchorable",
+    "tests/mcp/test_publication_anchor_recovery.py": "awaiting capture: a 403 on review creation",
+    "tests/mcp/test_review_422_recovery_619.py": (
+        "defensive: a secret planted in a 422 message to test log redaction"
+    ),
+    "tests/mcp/test_review_comment_wire_fields.py": (
+        "awaiting capture: a review refused for an unknown comment field"
+    ),
     "tests/mcp/test_review_write_retry.py": (
         "awaiting capture: secondary_rate_limit_403, server_error_5xx"
     ),
-    "tests/publication_attribution/support.py": "structural: support helper for a refused review",
+    "tests/publication_attribution/support.py": (
+        "structural: the object-form anchor 422 with an index (no capture shows it) "
+        "for parse_comment_422_index"
+    ),
     "tests/review/test_budget_trend.py": "structural: a 422 drives a branch",
-    "tests/review/test_recovered_receipt.py": (
-        "awaiting capture: review_422_unanchorable, server_error_5xx"
-    ),
-    "tests/review_record/test_w16_anchor_422_recovery.py": (
-        "awaiting capture: review_422_unanchorable"
-    ),
     "tests/scm/test_run_data_memo.py": "structural: 403 fails the call",
     "tests/scm/test_run_data_ownership.py": "structural: 403 and 500 fail the call",
     "tests/support/publication.py": "structural: fake publication client",
-    "tests/tracing/streaming/conftest.py": "structural: shared stream fixtures for the suite",
-    "tests/tracing/streaming/test_regression_pins.py": "awaiting capture: ok",
+    "tests/tracing/streaming/conftest.py": (
+        "structural: W5 span fixtures in the streaming-API vocabulary claude stream-json "
+        "does not send; awaiting a recorded run that calls tools"
+    ),
     "tests/utils/test_github_rate_limit_retry.py": "awaiting capture: secondary_rate_limit_403",
     "tests/utils/test_retry_policy.py": "awaiting capture: rate_limit_429",
 }
@@ -124,42 +132,49 @@ FROZEN_ALLOW_LIST: Final[dict[str, str]] = {
     "tests/agents/test_activity_watchdog.py": (
         "TODO(0009 captures): awaiting capture: ok (codex message events)"
     ),
-    "tests/agents/test_cli_runner_parity.py": "awaiting capture: ok (per-CLI usage events)",
+    "tests/agents/test_cli_runner_parity.py": "awaiting capture: codex and opencode ok (usage events)",
     "tests/agents/test_codex_credential_expired.py": "awaiting capture: auth_error",
     "tests/agents/test_cov_codex_paths.py": "awaiting capture: ok, error_exit0",
-    "tests/agents/test_cov_gemini_paths.py": "awaiting capture: ok, error_exit0",
-    "tests/agents/test_driver_exec_recording.py": "awaiting capture: ok (tool events)",
+    "tests/agents/test_cov_gemini_paths.py": (
+        "awaiting capture: a Gemini error event (severity); no recording holds one"
+    ),
+    "tests/agents/test_driver_exec_recording.py": (
+        "awaiting capture: a run that calls tools (claude, codex, opencode)"
+    ),
     "tests/agents/test_large_prompt_transport.py": (
         "TODO(0009 captures): awaiting capture: ok (opencode text events)"
     ),
     "tests/agents/test_opencode_v2_run.py": "awaiting capture: ok, error_exit0",
     "tests/agents/test_provider_error_results.py": (
-        "awaiting capture: auth_error, rate_limit, error_exit0"
+        "awaiting capture: rate_limit (claude, gemini), a provider error at exit 0, "
+        "a Gemini error event, every opencode stream"
     ),
-    "tests/agents/test_provider_span_tokens_hd.py": "awaiting capture: ok",
+    "tests/agents/test_provider_span_tokens_hd.py": "awaiting capture: codex ok (turn.completed)",
     "tests/agents/test_reviewer_resilience_stream_logging.py": "awaiting capture: ok",
-    "tests/agents/test_stream_usage_cache.py": "awaiting capture: ok",
+    "tests/agents/test_stream_usage_cache.py": "awaiting capture: codex ok (turn.completed)",
     "tests/agents_sdk/test_harvest_budget.py": "structural: 502 fails the call",
-    "tests/mcp/test_publication_anchor_recovery.py": ("awaiting capture: review_422_unanchorable"),
-    "tests/mcp/test_review.py": "awaiting capture: review_422_unanchorable",
-    "tests/mcp/test_review_422_recovery_619.py": "awaiting capture: review_422_unanchorable",
-    "tests/mcp/test_review_comment_wire_fields.py": "awaiting capture: review_422_unanchorable",
+    "tests/mcp/test_publication_anchor_recovery.py": "awaiting capture: a 403 on review creation",
+    "tests/mcp/test_review_422_recovery_619.py": (
+        "defensive: a secret planted in a 422 message to test log redaction"
+    ),
+    "tests/mcp/test_review_comment_wire_fields.py": (
+        "awaiting capture: a review refused for an unknown comment field"
+    ),
     "tests/mcp/test_review_write_retry.py": (
         "awaiting capture: secondary_rate_limit_403, server_error_5xx"
     ),
-    "tests/publication_attribution/support.py": "structural: support helper for a refused review",
+    "tests/publication_attribution/support.py": (
+        "structural: the object-form anchor 422 with an index (no capture shows it) "
+        "for parse_comment_422_index"
+    ),
     "tests/review/test_budget_trend.py": "structural: a 422 drives a branch",
-    "tests/review/test_recovered_receipt.py": (
-        "awaiting capture: review_422_unanchorable, server_error_5xx"
-    ),
-    "tests/review_record/test_w16_anchor_422_recovery.py": (
-        "awaiting capture: review_422_unanchorable"
-    ),
     "tests/scm/test_run_data_memo.py": "structural: 403 fails the call",
     "tests/scm/test_run_data_ownership.py": "structural: 403 and 500 fail the call",
     "tests/support/publication.py": "structural: fake publication client",
-    "tests/tracing/streaming/conftest.py": "structural: shared stream fixtures for the suite",
-    "tests/tracing/streaming/test_regression_pins.py": "awaiting capture: ok",
+    "tests/tracing/streaming/conftest.py": (
+        "structural: W5 span fixtures in the streaming-API vocabulary claude stream-json "
+        "does not send; awaiting a recorded run that calls tools"
+    ),
     "tests/utils/test_github_rate_limit_retry.py": "awaiting capture: secondary_rate_limit_403",
     "tests/utils/test_retry_policy.py": "awaiting capture: rate_limit_429",
 }

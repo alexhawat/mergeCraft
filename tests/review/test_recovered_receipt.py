@@ -53,6 +53,7 @@ from tests.support.publication import (
     publication_ctx,
     submit_verdict,
 )
+from tests.support.recorded import recorded_github_error
 from tests.support.tool_context import make_tool_context
 
 if TYPE_CHECKING:
@@ -533,9 +534,8 @@ class _ApproveRejectedGitHub(RecordingReviewGitHub):
     ) -> dict[str, Any]:
         if payload.get("event") == "APPROVE":
             self.review_payloads.append(dict(payload))
-            request = httpx.Request("POST", "https://api.github.com/repos/acme/demo/pulls/7")
-            response = httpx.Response(422, request=request, json={"message": "Unprocessable"})
-            raise httpx.HTTPStatusError("422", request=request, response=response)
+            # GitHub's recorded refusal of an APPROVE on one's own pull request.
+            raise recorded_github_error("review_422_approve_own_pr")
         return await super().create_review(owner, repo, pull_number, **payload)
 
 
