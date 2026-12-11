@@ -113,6 +113,10 @@ dev = [
     "hypothesis==6.170.23",
     "pydantic-evals==2.80.0",
 ]
+langfuse = [
+    # Python SDK v4 — compatible with self-hosted Langfuse OSS v4.x (see docs/compatibility).
+    "langfuse==4.18.0",
+]
 
 [tool.uv]
 # litellm (reached only through the `harbor` extra) caps filelock below 4.0,
