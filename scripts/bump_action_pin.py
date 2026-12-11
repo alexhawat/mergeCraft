@@ -2,7 +2,9 @@
 """Prepare the two reviewed commits C (manifest) then P (consumer pin).
 
 Preparation never commits, pushes Git branches, creates PRs, or claims CI ran. Both phases
-require signed image verification; the pin phase requires C already merged.
+require signed image verification; the pin phase requires C already merged into the
+branch the pin is prepared on. That is normally ``test``, the only branch that merges
+into ``main``: C and P then reach ``main`` with a promotion of ``test``.
 The CI-only publish-canonical phase writes registry tags after strict verification.
 Exports: prepare_manifest, prepare_pin, resolve_images, publish_canonical, main.
 """
@@ -38,6 +40,11 @@ _IMAGE_LINE = re.compile(
 
 _PIN = re.compile(r"(uses:\s*alexhawat/mergeCraft@)[0-9a-f]{40}")
 _ENV_PIN = re.compile(r'(?m)^(\s*MERGECRAFT_ACTION_SHA:\s*["\']?)[0-9a-f]{40}')
+
+# Branches a consumer pin may be prepared on. C must already be in the chosen
+# one, and the pin is cut from a checkout that contains C, so P descends from C
+# and cannot land anywhere without it.
+_PIN_BASE_BRANCHES = ("test", "main", "pre-0.0.1")
 
 
 def _prepared_state(repo: Path, expected: dict[str, str]) -> bool:
@@ -102,8 +109,8 @@ def prepare_pin(repo: Path, manifest: str, base_branch: str = "pre-0.0.1") -> di
     """Prepare literal and environment references to merged C, accepting exact reruns."""
     head = _commit(_git(repo, "rev-parse", "HEAD").strip())
     manifest = _commit(manifest)
-    if base_branch not in ("main", "pre-0.0.1"):
-        raise VerificationError("consumer pins target main or pre-0.0.1 only")
+    if base_branch not in _PIN_BASE_BRANCHES:
+        raise VerificationError("consumer pins target test, main or pre-0.0.1 only")
     _git(repo, "merge-base", "--is-ancestor", manifest, f"origin/{base_branch}")
     _git(repo, "merge-base", "--is-ancestor", manifest, head)
     expected: dict[str, str] = {}

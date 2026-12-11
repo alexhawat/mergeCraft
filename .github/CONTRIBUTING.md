@@ -514,7 +514,9 @@ Local mirrors: `make test-integration`, `make test-integration-live`,
    (`.github/workflows/release.yml`) with `version: auto` or an explicit semver,
    then approve the `pypi` deployment when the run pauses. The workflow publishes
    PyPI via Trusted Publishing, creates the GitHub release, retags the signed GHCR
-   digests to the version tags, and opens the merge-back PR.
+   digests to the version tags, and opens the merge-back PR against `test`.
+   Merge it, then promote `test` into `main` before the next release
+   ([Merge-back](../docs/release-process.md#merge-back)).
 
 That workflow prepares the release branch and
 then dispatches CI/CD on it, because a branch pushed with the workflow's own token

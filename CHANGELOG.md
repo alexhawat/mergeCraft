@@ -73,6 +73,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Internal
 
+- Release and action-pin automation now opens its pull requests against `test`. The release
+  merge-back, the action manifest and the self-review pin each land on `test` and reach `main`
+  with the next promotion; the pin stage is cut from `test`, where the manifest commit was
+  merged. `make action-pin-prepare` accepts `RELEASE_BASE_BRANCH=test`
+  ([Merge-back](docs/release-process.md#merge-back),
+  [Reaching `main` through `test`](docs/release-process.md#reaching-main-through-test)).
+
 - `make setup` no longer downloads and runs the uv installer when uv is already installed,
   which it did on every run, in CI too. When uv is missing it installs the version the
   bootstrap action and the Docker images pin (`UV_VERSION`, which an environment variable
