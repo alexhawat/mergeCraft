@@ -15,7 +15,6 @@ from mergecraft.agents.lenses._definitions import (
     LENS_DEFINITIONS,
     PROMPT_LENS_IDS,
 )
-from mergecraft.agents.lenses._menu import render_lens_menu_block
 from mergecraft.mcp.shared import REVIEWER_ALLOWED_TOOL_CLASSES
 
 if TYPE_CHECKING:
@@ -92,14 +91,8 @@ def bundled_lens_bindings(*, settings: RepoSettings) -> dict[str, AgentBinding]:
 
 
 __all__ = [
-    "BACKLOG_LENS_IDS",
-    "PROMPT_LENS_IDS",
-    "LensCatalog",
-    "LensDefinition",
     "build_subsystem_lens",
-    "bundled_lens_bindings",
     "get_lens",
     "load_lens_catalog",
-    "render_lens_menu_block",
     "resolve_lens_prompt",
 ]
