@@ -124,3 +124,28 @@ test("panelState never restricts another editable stage", async () => {
     assert.deepEqual(panelState(stage, { commented: true }), { readOnly: false });
   }
 });
+
+test("humanise turns settings keys into words", async () => {
+  const { humanise } = await import(FORMS);
+  assert.equal(humanise("maxReviewRounds"), "Max review rounds");
+  assert.equal(humanise("trustedCheckApps"), "Trusted check apps");
+  assert.equal(humanise("skipLLM"), "Skip LLM");
+  assert.equal(humanise("enabled"), "Enabled");
+  assert.equal(humanise("self_review"), "Self review");
+});
+
+test("a generated schema title gives way to the humanised key", async () => {
+  const { fieldModels } = await import(FORMS);
+  const [generated] = fieldModels(
+    { type: "integer", title: "Maxreviewrounds", default: 3 },
+    undefined,
+    "review.maxReviewRounds",
+  );
+  assert.equal(generated.label, "Max review rounds");
+  const [written] = fieldModels(
+    { type: "string", title: "Reviewer model" },
+    undefined,
+    "review.model",
+  );
+  assert.equal(written.label, "Reviewer model");
+});

@@ -17,8 +17,25 @@ can run them offline.
 | `oxlint` | `1.81.0` | same npm tooling package (landmines opt-in only) |
 | `@interfere/landmines` | `0.3.1` | same npm tooling package (landmines opt-in only) |
 
-Pins match the `version:` fields in `src/mergecraft/analyzers/catalog/*.yaml` and
-are locked via `uv.lock` (Python) and `scripts/package-lock.json` (npm). `make setup`
+The Python tools are locked in `uv.lock`, which is their only source: the
+`vulture` and `typos` rows above and the catalog `version:` of `vulture`, `typos`
+and `bandit` are generated from it by `make catalog-pins` (do not edit them by
+hand). A Dependabot bump moves only `pyproject.toml` and the lock, so the copies
+can lag until the regeneration lands; `.github/workflows/catalog-pins.yml` runs
+the check on `main` and keeps a tracking issue open meanwhile.
+`scripts/sync_catalog_pins.py --check` exits 1 for a stale copy and then prints
+`sync_catalog_pins: STALE`, 2 when `uv.lock`, a manifest or this page is
+missing, unreadable or malformed, and 3 on an unexpected error; `--check` never
+writes. The workflow files an issue only for exit 1 with that line, and fails
+on any other result (an import-time crash also exits 1, without the line).
+`make catalog-pins` writes every new copy to a temporary file beside its
+target first (keeping file mode and line endings) and renames them into place
+only when all were written; a read-only target or a failed temporary write
+exits 2 with nothing rewritten. Only a rename that fails part-way can leave
+some copies rewritten, and its message lists them.
+The tests compare the installed binary with `uv.lock`, not with the copy. The npm
+pins match the `version:` fields in `src/mergecraft/analyzers/catalog/*.yaml` and
+are locked via `scripts/package-lock.json`. `make setup`
 runs `uv sync --extra dev` and a **soft** npm install via `make setup-local-analyzers`:
 when `npm` is missing or `npm ci` fails, setup prints a warning and continues —
 `markdownlint` and `jscpd` are skipped locally until `scripts/node_modules` exists.

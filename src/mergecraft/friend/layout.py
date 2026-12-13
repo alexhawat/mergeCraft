@@ -12,7 +12,7 @@ import itertools
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-STAGE_W = 144
+STAGE_W = 176
 STAGE_H = 64
 STAGE_GAP = 48
 MARGIN_LEFT = 32
@@ -39,8 +39,12 @@ def card_height(chain_length: int) -> int:
     return 56 + 20 * max(1, chain_length) + 20
 
 
-def layout(view: Mapping[str, Any]) -> dict[str, Any]:
-    """Return ``{width, height, nodes, paths}`` for one view payload."""
+def layout(view: Mapping[str, Any], *, top_stages: Sequence[str] = TOP_STAGES) -> dict[str, Any]:
+    """Return ``{width, height, nodes, paths}`` for one view payload.
+
+    *top_stages* names the stages drawn in the top row, in order; the hosted
+    view puts ``my-ci`` first, and the default is the laptop's five stages.
+    """
     stages = {
         str(stage["id"]): stage
         for stage in view.get("stages", [])
@@ -50,7 +54,7 @@ def layout(view: Mapping[str, Any]) -> dict[str, Any]:
     edges = [edge for edge in view.get("edges", []) if isinstance(edge, Mapping)]
 
     nodes: dict[str, Box] = {}
-    top_ids = [stage_id for stage_id in TOP_STAGES if stage_id in stages]
+    top_ids = [stage_id for stage_id in top_stages if stage_id in stages]
     for index, stage_id in enumerate(top_ids):
         nodes[stage_id] = {
             "x": MARGIN_LEFT + index * (STAGE_W + STAGE_GAP),
@@ -224,6 +228,16 @@ class _Router:
 
     def _from_stage(self, start: Box, end: Box, target_column: int) -> list[Point]:
         center = start["x"] + start["w"] // 2
+        if end["y"] == ROSTER_TOP + PADDING:
+            # The top card of a column has nothing above it, so the run enters
+            # from above instead of looping round to the card's side.
+            target_center = end["x"] + end["w"] // 2
+            return [
+                (center, start["y"] + start["h"]),
+                (center, self.top_corridor),
+                (target_center, self.top_corridor),
+                (target_center, end["y"]),
+            ]
         if target_column == 0:
             entry_gap = end["x"] + end["w"] + COLUMN_GAP // 2
             edge = end["x"] + end["w"]
@@ -273,14 +287,17 @@ def _paths(
     if "context" in nodes:
         for agent in sorted(agents, key=lambda item: str(item["name"])):
             name = str(agent["name"])
-            if int(agent.get("level", 0)) == 0:
+            # The context feeds the first reviewers; the verifier is fed by the
+            # reviewers, not by the context, whatever its dispatch level says.
+            if int(agent.get("level", 0)) == 0 and str(agent["role"]) != "verifier":
                 add("context", name, "flow")
 
-    dependants = {str(edge["to"]) for edge in edges if str(edge.get("kind")) == "after"}
+    # An agent hands over to the verifier when no other agent runs after it.
+    followed = {str(edge["from"]) for edge in edges if str(edge.get("kind")) == "after"}
     verifiers = [str(agent["name"]) for agent in agents if str(agent["role"]) == "verifier"]
     for agent in sorted(agents, key=lambda item: str(item["name"])):
         name = str(agent["name"])
-        if str(agent["role"]) != "verifier" and name not in dependants:
+        if str(agent["role"]) != "verifier" and name not in followed:
             for verifier in verifiers:
                 add(name, verifier, "flow")
 

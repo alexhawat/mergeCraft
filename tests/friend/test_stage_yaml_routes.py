@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+import yaml
+
+if TYPE_CHECKING:
+    import pytest
 
 
 def test_render_of_a_list_of_mappings_is_block_yaml_that_parses_back(
@@ -86,6 +91,86 @@ def test_parse_of_a_deeply_nested_document_is_422(client: Any, auth: dict[str, s
         json={"text": "[" * 5000 + "]" * 5000},
     )
     assert response.status_code == 422
+
+
+def test_deep_nesting_is_refused_before_the_loader_runs(
+    client: Any, auth: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refusal must not rely on hitting the interpreter's recursion limit."""
+    from mergecraft.friend.api import stages as stages_api
+
+    def never(_text: str) -> Any:
+        raise AssertionError("the loader ran on a document that nests too deeply")
+
+    monkeypatch.setattr(stages_api, "safe_load_unique", never)
+    flow = "[" * (stages_api.MAX_YAML_DEPTH + 1) + "]" * (stages_api.MAX_YAML_DEPTH + 1)
+    levels = stages_api.MAX_YAML_DEPTH + 1
+    block_map = "".join("  " * level + f"k{level}:\n" for level in range(levels))
+    block_map += "  " * levels + "v\n"
+    for text in (flow, "[" * 5000 + "]" * 5000, block_map):
+        response = client.post("/api/stages/parse", headers=auth, json={"text": text})
+        assert response.status_code == 422, text[:40]
+        assert "too deeply" in response.json()["error"]["message"]
+
+
+def test_unindented_block_sequences_count_toward_the_depth(
+    client: Any, auth: dict[str, str]
+) -> None:
+    """``key:`` followed by ``- item`` at the same column still opens a sequence."""
+    from mergecraft.friend.api import stages as stages_api
+
+    pairs = stages_api.MAX_YAML_DEPTH // 2 + 1
+    lines: list[str] = []
+    for level in range(pairs):
+        indent = "  " * level
+        lines.append(f"{indent}k{level}:" if level == 0 else f"{indent[:-2]}- k{level}:")
+    lines.append("  " * (pairs - 1) + "- leaf")
+    text = "\n".join(lines) + "\n"
+
+    loaded = yaml.safe_load(text)
+    depth = 0
+    while isinstance(loaded, (dict, list)):
+        depth += 1
+        loaded = next(iter(loaded.values())) if isinstance(loaded, dict) else loaded[0]
+    assert depth > stages_api.MAX_YAML_DEPTH
+
+    response = client.post("/api/stages/parse", headers=auth, json={"text": text})
+    assert response.status_code == 422
+    assert "too deeply" in response.json()["error"]["message"]
+
+
+def test_depth_hidden_behind_anchors_is_refused(client: Any, auth: dict[str, str]) -> None:
+    from mergecraft.friend.api import stages as stages_api
+
+    half = stages_api.MAX_YAML_DEPTH // 2 + 1
+    text = "a: &a " + "[" * half + "]" * half + "\nb: " + "[" * half + "*a" + "]" * half + "\n"
+    response = client.post("/api/stages/parse", headers=auth, json={"text": text})
+    assert response.status_code == 422
+    assert "too deeply" in response.json()["error"]["message"]
+
+
+def test_shallow_aliases_still_parse(client: Any, auth: dict[str, str]) -> None:
+    response = client.post(
+        "/api/stages/parse",
+        headers=auth,
+        json={"text": "base: &base [1, 2]\nuse: [*base, *base]\n"},
+    )
+    assert response.status_code == 200
+    assert response.json()["value"] == {"base": [1, 2], "use": [[1, 2], [1, 2]]}
+
+
+def test_nesting_at_the_limit_parses(client: Any, auth: dict[str, str]) -> None:
+    from mergecraft.friend.api import stages as stages_api
+
+    depth = stages_api.MAX_YAML_DEPTH
+    response = client.post(
+        "/api/stages/parse", headers=auth, json={"text": "[" * depth + "]" * depth}
+    )
+    assert response.status_code == 200
+    expected: list[Any] = []
+    for _ in range(depth - 1):
+        expected = [expected]
+    assert response.json()["value"] == expected
 
 
 def test_parse_of_an_expanding_anchor_is_422(client: Any, auth: dict[str, str]) -> None:

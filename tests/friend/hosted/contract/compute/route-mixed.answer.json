@@ -1,0 +1,78 @@
+{
+  "body": {
+    "base": [
+      {
+        "field": "required",
+        "kind": "agent.set",
+        "name": "security",
+        "value": true
+      },
+      {
+        "kind": "skipPaths.set",
+        "value": [
+          "docs/**"
+        ]
+      }
+    ],
+    "myCi": [
+      {
+        "chain": [
+          {
+            "credential": "ANTHROPIC_API_KEY",
+            "label": "Backup",
+            "model": "anthropic/claude-sonnet"
+          }
+        ],
+        "index": 1,
+        "kind": "pipeline.add"
+      },
+      {
+        "index": 0,
+        "kind": "slot.set",
+        "reviewer": "reviewer",
+        "slot": {
+          "credential": "OPENAI_API_KEY",
+          "label": "Primary",
+          "model": "openai/gpt-5"
+        }
+      },
+      {
+        "chain": [
+          {
+            "credential": "OPENAI_API_KEY",
+            "label": "Primary",
+            "model": "openai/gpt-5"
+          }
+        ],
+        "kind": "agent.convert",
+        "name": "security"
+      }
+    ],
+    "refused": [
+      {
+        "operation": {
+          "kind": "stage.set",
+          "path": "push",
+          "value": "disabled"
+        },
+        "reason": "stage.set edits an item fixed by my-ci"
+      },
+      {
+        "operation": {
+          "field": "required",
+          "kind": "agent.set",
+          "name": "ghost",
+          "value": true
+        },
+        "reason": "agent.set edits an item fixed by my-ci"
+      },
+      {
+        "operation": {
+          "kind": "mystery.op"
+        },
+        "reason": "unknown operation 'mystery.op'"
+      }
+    ]
+  },
+  "status": 200
+}

@@ -103,12 +103,13 @@ def test_coverage_round_trips_through_json() -> None:
     assert MergeEvidencePacket.model_validate_json(packet.model_dump_json()) == packet
 
 
-def test_the_run_packet_records_a_complete_coverage_for_a_fully_delivered_diff(
+def test_the_run_packet_records_a_complete_coverage_for_a_fully_read_diff(
     tmp_path: Path,
 ) -> None:
     ctx = _make_ctx(tmp_path, diff_text=_AUTHORITATIVE)
     ctx.tool_state.coverage.authoritative_diff = _AUTHORITATIVE
     _mark_read(ctx, "src/a.py")
+    _mark_read(ctx, "src/b.py")
 
     packet = build_run_packet(ctx, run_succeeded=True)
 
@@ -210,6 +211,7 @@ def test_the_run_packet_records_files_the_api_sent_no_patch_for(tmp_path: Path) 
     ctx.tool_state.coverage.authoritative_diff = _AUTHORITATIVE
     ctx.tool_state.coverage.unreviewable_paths = ["big/huge.py"]
     _mark_read(ctx, "src/a.py")
+    _mark_read(ctx, "src/b.py")
 
     packet = build_run_packet(ctx, run_succeeded=True)
 
@@ -225,6 +227,7 @@ def test_the_run_packet_records_a_truncated_files_listing(tmp_path: Path) -> Non
     ctx.tool_state.coverage.authoritative_diff = _AUTHORITATIVE
     ctx.tool_state.coverage.diff_truncated = True
     _mark_read(ctx, "src/a.py")
+    _mark_read(ctx, "src/b.py")
 
     packet = build_run_packet(ctx, run_succeeded=True)
 
@@ -245,6 +248,7 @@ def test_a_mediated_read_recorded_in_the_trajectory_covers_a_missing_hunk(
         arguments={"command": "cat src/b.py"},
         ok=True,
     )
+    _mark_read(ctx, "src/a.py")
 
     packet = build_run_packet(ctx, run_succeeded=True)
 

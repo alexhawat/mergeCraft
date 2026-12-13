@@ -11,7 +11,7 @@ from mergecraft.enterprise.support_bundle import write_support_bundle
 
 app = mergecraft_typer(
     name="support-bundle",
-    help="Write a gzipped support bundle with secret redaction.",
+    help="Experimental, CLI-only: Write a gzipped support bundle with secret redaction.",
     no_args_is_help=False,
 )
 

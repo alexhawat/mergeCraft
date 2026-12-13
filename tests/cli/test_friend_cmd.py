@@ -47,8 +47,8 @@ def _invoke(
     return result, captured, opened
 
 
-def test_root_help_lists_friend() -> None:
-    result = CliRunner().invoke(app, ["--help"], env=ENV)
+def test_help_all_lists_friend() -> None:
+    result = CliRunner().invoke(app, ["--help-all"], env=ENV)
     assert result.exit_code == 0
     assert "Open the local visual editor for review pipelines." in compact_cli_text(result.stdout)
 
@@ -59,7 +59,7 @@ def test_friend_help_has_no_host_option(monkeypatch: pytest.MonkeyPatch) -> None
     text = compact_cli_text(result.stdout)
     for option in ("--port", "--no-open", "--cwd"):
         assert option in text
-    assert "--host" not in text
+    assert re.search(r"--host(?![\w-])", text) is None
 
 
 def test_binds_loopback_only(monkeypatch: pytest.MonkeyPatch) -> None:

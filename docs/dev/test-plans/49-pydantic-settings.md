@@ -63,7 +63,7 @@ mapping)`, `registered_env_models()`, `validate_env_settings()` and
 | Layer | Test file | Asserts |
 | --- | --- | --- |
 | Integration (happy) | `tests/cli/test_provider_env_map.py::test_read_env_map_matches_the_startup_load_on_the_corpus` | `provider`'s reader returns exactly what the startup load exports for a corpus with `export `, an empty value, a bare key, single/double quotes, a comment, an inline comment, interpolation and a quoted `#` |
-| Integration (happy) | `…::test_read_env_map_round_trips_write_env_value_quoting`, `…::test_read_env_map_round_trips_a_single_quoted_multiline_json_blob` | a value written by the auth writer reads back verbatim, whatever quote mode it chose |
+| Integration (happy) | `…::test_read_env_map_round_trips_env_writer_quoting`, `…::test_read_env_map_round_trips_a_single_quoted_multiline_json_blob` | a value written by the auth writer reads back verbatim, whatever quote mode it chose |
 | Integration (edge) | `…::test_read_env_map_ignores_a_missing_file`, `…::test_read_env_map_keeps_a_key_whose_value_is_empty` | a missing file is an empty map; `B=` is present with an empty value |
 | Functional (happy) | `tests/cli/test_local_env_loader.py::test_corpus_loads_exactly_like_load_dotenv` | the startup load produces the same `os.environ` as `load_dotenv(override=False)` |
 | Functional (edge) | `…::test_corpus_pre_set_environment_wins` | a pre-set key wins; interpolation reads the process value |

@@ -71,48 +71,66 @@ def _scope_matches(
     not resolve it for this run and over-approximating keeps the rule from
     silently failing open. The default resolves every dimension strictly, so
     every existing caller keeps its behaviour.
+    """
+    if scope is None:
+        return True
+    return _scope_fields_match(
+        org=scope.org,
+        repo=scope.repo,
+        branch=scope.branch,
+        path=scope.path,
+        language=scope.language,
+        symbol=scope.symbol,
+        context=context,
+        unresolved=unresolved,
+    )
+
+
+def _scope_fields_match(
+    *,
+    org: str | None,
+    repo: str | None,
+    branch: str | None,
+    path: str | None,
+    language: str | None,
+    symbol: str | None,
+    context: ScopeContext,
+    unresolved: frozenset[str] = frozenset(),
+) -> bool:
+    """Return whether these raw scope fields match ``context``.
 
     ``org`` and ``repo`` compare case-insensitively (GitHub owner and repository
     names are). ``path`` reads the repo-path glob dialect shared with
     ``review.ignorePaths`` and declared Scope paths
     (:func:`~mergecraft.classify.path_globs.path_full_matches_glob`): ``*`` stays
     inside one segment and ``**`` spans zero or more directories.
+
+    ``path`` is compared exactly as given. A rule's path was already normalised by
+    ``RuleScope``; a waiver's was not, because normalising a waiver would widen a
+    gate relaxation. Callers keep those two contracts visible instead of routing a
+    waiver through ``RuleScope``.
     """
-    if scope is None:
-        return True
-    if (
-        scope.org is not None
-        and "org" not in unresolved
-        and scope.org.casefold() != context.org.casefold()
-    ):
+    if org is not None and "org" not in unresolved and org.casefold() != context.org.casefold():
+        return False
+    if repo is not None and "repo" not in unresolved and repo.casefold() != context.repo.casefold():
+        return False
+    if branch is not None and "branch" not in unresolved and branch != context.branch:
+        return False
+    if language is not None and "language" not in unresolved and language != context.language:
         return False
     if (
-        scope.repo is not None
-        and "repo" not in unresolved
-        and scope.repo.casefold() != context.repo.casefold()
-    ):
-        return False
-    if scope.branch is not None and "branch" not in unresolved and scope.branch != context.branch:
-        return False
-    if (
-        scope.language is not None
-        and "language" not in unresolved
-        and scope.language != context.language
-    ):
-        return False
-    if (
-        scope.path is not None
+        path is not None
         and "path" not in unresolved
-        and not path_full_matches_glob(scope.path, context.path)
+        and not path_full_matches_glob(path, context.path)
     ):
         return False
-    if scope.symbol is None:
+    if symbol is None:
         return True
     if "symbol" in unresolved:
         return True
     if context.symbol is None:
         return False
-    return fnmatch.fnmatch(context.symbol, scope.symbol)
+    return fnmatch.fnmatch(context.symbol, symbol)
 
 
 def resolve_effective_rules(

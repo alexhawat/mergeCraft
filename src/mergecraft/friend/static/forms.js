@@ -13,12 +13,38 @@ function hasOwn(value, key) {
   return Object.prototype.hasOwnProperty.call(value, key);
 }
 
-function labelFor(path, schema) {
-  if (typeof schema.title === "string" && schema.title) {
-    return schema.title;
+/**
+ * Turn a settings key into words: `someSettingKey` → "Some setting key".
+ */
+export function humanise(key) {
+  const words = String(key)
+    .replace(/[_-]+/g, " ")
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => (/^[A-Z0-9]+$/.test(word) && word.length > 1 ? word : word.toLowerCase()));
+  if (!words.length) {
+    return String(key);
   }
+  words[0] = words[0].charAt(0).toUpperCase() + words[0].slice(1);
+  return words.join(" ");
+}
+
+function labelFor(path, schema) {
   const parts = path.split(".");
-  return parts[parts.length - 1] || path;
+  const key = parts[parts.length - 1] || path;
+  // The schema's generated title is the key with its capitals flattened
+  // ("Somesettingkey"), which reads worse than the key itself. Keep a title
+  // only when someone wrote one.
+  if (typeof schema.title === "string" && schema.title) {
+    const flattened = schema.title.replace(/[\s_-]+/g, "").toLowerCase();
+    if (flattened !== key.replace(/[_-]+/g, "").toLowerCase()) {
+      return schema.title;
+    }
+  }
+  return humanise(key);
 }
 
 function formatDefault(value) {
@@ -265,7 +291,11 @@ function controlNode(model, handlers, wrapper) {
       select.appendChild(unset);
     }
     for (const option of model.options) {
-      const node = element("option", null, option);
+      const label =
+        typeof handlers.optionLabel === "function"
+          ? handlers.optionLabel(model.path, option)
+          : option;
+      const node = element("option", null, label);
       node.value = option;
       select.appendChild(node);
     }
@@ -367,7 +397,12 @@ function fieldNode(model, handlers) {
   const label = element("label", "field-label", model.label);
   label.setAttribute("for", controlId(model.path));
   wrapper.appendChild(label);
-  wrapper.appendChild(controlNode(model, handlers, wrapper));
+  const control = controlNode(model, handlers, wrapper);
+  wrapper.appendChild(control);
+  if (model.locked && model.locked.reason) {
+    control.disabled = true;
+    wrapper.appendChild(element("p", "field-locked", model.locked.reason));
+  }
   if (model.description) {
     wrapper.appendChild(element("p", "field-description", model.description));
   }

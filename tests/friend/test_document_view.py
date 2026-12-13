@@ -102,18 +102,15 @@ def test_view_of_an_invalid_document_falls_back_to_explicit_entries(
     assert [agent["name"] for agent in view["agents"]] == ["reviewer"]
 
 
-def test_chain_entries_carry_slot_slug_provider_and_unknown_credential(
+def test_chain_entries_carry_slot_slug_provider_and_a_credential_state(
     workspace: Any,
 ) -> None:
     agents = _agents(_view(workspace, _document(workspace)))
-    assert agents["reviewer2"]["modelChain"] == [
-        {
-            "slot": "p0",
-            "slug": "anthropic/claude-sonnet",
-            "provider": "anthropic",
-            "credential": "unknown",
-        }
-    ]
+    entry = agents["reviewer2"]["modelChain"][0]
+    assert entry["slot"] == "p0"
+    assert entry["slug"] == "anthropic/claude-sonnet"
+    assert entry["provider"] == "anthropic"
+    assert entry["credential"] in {"wired", "missing", "unknown"}
 
 
 def test_view_has_a_layout_key(workspace: Any) -> None:
@@ -134,3 +131,26 @@ def test_view_of_a_document_with_a_bad_value_still_draws(workspace: Any) -> None
     agents = _agents(_view(workspace, document))
     assert agents["reviewer"]["timeoutS"] == 600
     assert set(agents) == {"reviewer", "reviewer2", "verifier"}
+
+
+def test_credential_is_wired_when_the_workflow_is_wired_and_github_is_unknown(
+    workspace: Any,
+) -> None:
+    """Spec §4.3: a wired workflow with no repository answer reads ``wired``."""
+    agents = _agents(_view(workspace, _document(workspace)))
+    assert agents["reviewer"]["modelChain"][0]["credential"] == "wired"
+
+
+def test_credential_is_missing_when_the_workflow_does_not_wire_the_provider(
+    workspace: Any,
+) -> None:
+    document = _document(workspace)
+    document["agents"]["reviewer"]["modelChain"] = ["deepseek/deepseek-chat"]
+    agents = _agents(_view(workspace, document))
+    assert agents["reviewer"]["modelChain"][0]["credential"] == "missing"
+
+
+def test_credential_is_unknown_without_a_workflow_file(workspace: Any) -> None:
+    workspace.workflow_path.unlink()
+    agents = _agents(_view(workspace, _document(workspace)))
+    assert agents["reviewer"]["modelChain"][0]["credential"] == "unknown"

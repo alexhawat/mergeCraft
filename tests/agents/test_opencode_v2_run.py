@@ -763,7 +763,11 @@ def test_a_failed_2x_turn_without_stderr_names_the_exit_code(
 
 
 def test_a_failed_2x_turn_names_its_stream_error(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
-    """2.x reports the failure on stdout; with empty stderr it is the error."""
+    """2.x reports the failure on stdout; with empty stderr it is the error.
+
+    The message is prefixed with the harness that reported it, so a reader can
+    tell a provider refusal from the driver's own diagnostic.
+    """
     stdout = json.dumps(
         {"type": "error", "sessionID": "ses_9", "error": {"message": "model overloaded"}}
     )
@@ -778,4 +782,4 @@ def test_a_failed_2x_turn_names_its_stream_error(tmp_path: Path, monkeypatch: Mo
     )
 
     assert result.success is False
-    assert result.error == "model overloaded"
+    assert result.error == "opencode reported an error: model overloaded"

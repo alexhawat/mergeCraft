@@ -809,8 +809,10 @@ analyzers:
   enabled: true
   inlineBudget: 10
 staticChecks:
-  - make lint
-  - make test
+  - name: lint
+    command: make lint
+  - name: test
+    command: make test
 ```
 
 ---

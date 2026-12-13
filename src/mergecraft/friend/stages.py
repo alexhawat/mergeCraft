@@ -232,6 +232,18 @@ def _inline(node: Any, defs: Mapping[str, Any], stack: tuple[str, ...] = ()) -> 
     return node
 
 
+def inline_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Return *schema* with every ``$defs`` reference inlined and ``$defs`` removed."""
+    definitions = schema.pop("$defs", None)
+    if not definitions:
+        return schema
+    inlined = _inline(schema, definitions)
+    if not isinstance(inlined, dict):
+        msg = "the inlined schema is not an object"
+        raise TypeError(msg)
+    return inlined
+
+
 @functools.lru_cache(maxsize=1)
 def _inlined_settings_schema() -> dict[str, Any]:
     """Return the whole ``RepoSettings`` schema with every ``$ref`` inlined."""
@@ -281,6 +293,7 @@ __all__ = [
     "analyzers_summary",
     "gates_summary",
     "get_stage",
+    "inline_schema",
     "publish_summary",
     "stage_schema",
     "summaries",

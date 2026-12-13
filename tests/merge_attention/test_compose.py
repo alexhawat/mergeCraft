@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from tests.support.approval import packet_approval
 
-from mergecraft.agents.gates import decide_approval
 from mergecraft.analyzers.finding import make_finding
 from mergecraft.classify.blast_radius import BlastRadiusClassification, LaneReason
 from mergecraft.config.settings_snapshot import capture_repo_settings_snapshot
@@ -284,11 +284,11 @@ def test_merge_attention_on_packet_does_not_change_decide_approval() -> None:
         introduced_by_pr="true",
     )
     packet = _packet(findings=[finding])
-    without = decide_approval(packet, run_succeeded=True, tier="trusted")
+    without = packet_approval(packet, run_succeeded=True, tier="trusted")
     grade = MergeAttentionSection(
         overall="low",
         axes=compose_merge_attention(packet).axes,
     )
     with_grade = packet.model_copy(update={"merge_attention": grade})
-    with_att = decide_approval(with_grade, run_succeeded=True, tier="trusted")
+    with_att = packet_approval(with_grade, run_succeeded=True, tier="trusted")
     assert without.verdict == with_att.verdict

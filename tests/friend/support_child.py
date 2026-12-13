@@ -46,11 +46,24 @@ def read_spec() -> dict[str, Any]:
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def publish(path: str, text: str) -> None:
+    """Write *text* to *path* so a reader that sees the file sees all of it.
+
+    ``Path.write_text`` creates the file empty and then writes it, and the
+    tests poll for the file's existence before reading it. Writing a hidden
+    sibling first and renaming it into place makes existence mean complete.
+    """
+    target = Path(path)
+    partial = target.with_name(f".{target.name}.partial")
+    partial.write_text(text, encoding="utf-8")
+    os.replace(partial, target)
+
+
 def write_record(payload: dict[str, Any]) -> None:
     """Write what this child received to ``SUPPORT_CHILD_RECORD``."""
     path = os.environ.get("SUPPORT_CHILD_RECORD")
     if path:
-        Path(path).write_text(json.dumps(payload), encoding="utf-8")
+        publish(path, json.dumps(payload))
 
 
 def main() -> int:
@@ -74,7 +87,7 @@ def main() -> int:
             [sys.executable, "-c", "import time; time.sleep(60)"],
             start_new_session=bool(spec.get("grandchild_isolated")),
         )
-        Path(grandchild_file).write_text(str(grandchild.pid), encoding="utf-8")
+        publish(grandchild_file, str(grandchild.pid))
     for line in spec.get("stdout", []):
         print(line, flush=True)
     for line in spec.get("stderr", []):

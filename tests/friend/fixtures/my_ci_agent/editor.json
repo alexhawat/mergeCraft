@@ -1,0 +1,37 @@
+{
+  "success": {
+    "request": {
+      "method": "GET",
+      "path": "/api/agent/v1/editor"
+    },
+    "status": 200,
+    "body": {
+      "contract": 1,
+      "editor": {
+        "state": "not-running",
+        "detail": "The editor socket is not there",
+        "contract": null
+      }
+    }
+  },
+  "forbidden": {
+    "request": {
+      "method": "GET",
+      "path": "/api/agent/v1/editor"
+    },
+    "status": 403,
+    "body": {
+      "detail": "Scope 'read' required"
+    }
+  },
+  "addon-off": {
+    "request": {
+      "method": "GET",
+      "path": "/api/agent/v1/editor"
+    },
+    "status": 404,
+    "body": {
+      "detail": "Not Found"
+    }
+  }
+}

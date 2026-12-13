@@ -404,9 +404,10 @@ def test_scaffolded_repository_saves_both_files_in_one_commit(
     assert len(repo.pulls) == 1
 
 
-def test_wire_workflow_still_refused(
+def test_wire_workflow_refuses_an_unregistered_provider(
     client_with_github: Any, github: Any, auth: dict[str, str]
 ) -> None:
+    """The fixture roster names anthropic, but its config registers no provider."""
     github.pipeline_repo("alex/sample")
     workspace = _open(client_with_github, auth)
     document = _edited(_document(client_with_github, auth, workspace["id"])["document"])
@@ -419,8 +420,9 @@ def test_wire_workflow_still_refused(
         "pull-request",
         wireWorkflow=True,
     )
-    assert response.status_code == 400
-    assert response.json()["error"]["code"] == "feature-unavailable"
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "invalid-document"
+    assert any("not registered" in item["message"] for item in response.json()["issues"])
     assert [call for call in github.calls if call[0] != "GET"] == before
 
 

@@ -32,4 +32,10 @@ export const ROUTES = [
     title: "Review and save",
     nav: false,
   },
+  {
+    path: "/my-ci/:owner/:name",
+    module: "pages/my-ci.js",
+    title: "my-ci",
+    nav: false,
+  },
 ];

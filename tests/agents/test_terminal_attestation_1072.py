@@ -32,6 +32,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from tests.support.approval import packet_approval
+
 from mergecraft.agents.gates import decide_approval
 from mergecraft.analyzers.finding import Finding, make_finding
 from mergecraft.evidence.packet import (
@@ -93,7 +95,7 @@ def _blocker() -> Finding:
 def test_terminal_approve_with_read_coverage_attests_clean_review() -> None:
     """The #1072 core case: attested clean review decides ``success`` with no findings."""
     packet = _attested_clean_packet()
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "success"
     assert decision.reason == EXPECTED_REASON
 
@@ -101,7 +103,7 @@ def test_terminal_approve_with_read_coverage_attests_clean_review() -> None:
 def test_untrusted_tier_stays_inert_despite_terminal_attestation() -> None:
     """D14: attestation never widens an untrusted-tier run to ``success``."""
     packet = _attested_clean_packet()
-    decision = decide_approval(packet, run_succeeded=True, tier="untrusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="untrusted")
     assert decision.verdict == "neutral"
     assert "untrusted tier" in decision.reason, (
         "the reason is the fallback chain's only signal that a retry cannot help (#1078)"
@@ -111,7 +113,7 @@ def test_untrusted_tier_stays_inert_despite_terminal_attestation() -> None:
 def test_failed_run_stays_neutral_despite_terminal_attestation() -> None:
     """A crashed / timed-out run must not propagate a permissive outcome (D13)."""
     packet = _attested_clean_packet()
-    decision = decide_approval(packet, run_succeeded=False, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=False, tier="trusted")
     assert decision.verdict == "neutral"
     assert "review attested by terminal verdict" not in decision.reason, (
         "a refused attestation must not be named as the reason for the neutral verdict"
@@ -121,7 +123,7 @@ def test_failed_run_stays_neutral_despite_terminal_attestation() -> None:
 def test_unknown_read_coverage_stays_neutral() -> None:
     """No observed read is *unknown*, not zero — unknown is never green (#1056)."""
     packet = _attested_clean_packet(trajectory=TrajectoryRecord(read_coverage=False))
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "neutral"
     assert decision.reason == "neutral: no typed findings to attest to the review"
 
@@ -129,7 +131,7 @@ def test_unknown_read_coverage_stays_neutral() -> None:
 def test_missing_trajectory_stays_neutral() -> None:
     """No trajectory record at all carries no read evidence."""
     packet = _attested_clean_packet(trajectory=None)
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "neutral"
     assert decision.reason == "neutral: no typed findings to attest to the review"
 
@@ -137,7 +139,7 @@ def test_missing_trajectory_stays_neutral() -> None:
 def test_missing_terminal_verdict_stays_neutral() -> None:
     """Read coverage without a terminal ``approve`` does not attest the review."""
     packet = _attested_clean_packet(agent_terminal_verdict=None)
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "neutral"
     assert decision.reason == "neutral: no typed findings to attest to the review"
 
@@ -145,14 +147,14 @@ def test_missing_terminal_verdict_stays_neutral() -> None:
 def test_blocker_still_wins_over_terminal_attestation() -> None:
     """A typed blocker outvotes terminal attestation — the decision stays monotone."""
     packet = _attested_clean_packet(findings=[_blocker()])
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "failure"
 
 
 def test_request_changes_ratchet_unchanged_with_read_coverage() -> None:
     """#619: ``request_changes`` still binds downward; attestation never applies to it."""
     packet = _attested_clean_packet(agent_terminal_verdict="request_changes")
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "neutral"
     assert decision.reason == (
         "neutral: agent terminal verdict request_changes; no structural blocker attested"
@@ -167,7 +169,7 @@ def test_self_assessment_is_never_an_attestation_input() -> None:
         ),
         trajectory=TrajectoryRecord(read_coverage=True),
     )
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "neutral"
 
 
@@ -179,7 +181,7 @@ def test_self_assessment_is_not_named_as_the_attestation_basis() -> None:
             approved=True, sha="0123456789abcdef0123456789abcdef01234567"
         )
     )
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "success"
     assert decision.reason == EXPECTED_REASON
     assert "self_assessment" not in decision.reason
@@ -209,7 +211,7 @@ def test_attested_clean_review_routes_clean_pass_not_schema_failure() -> None:
         # #1056: a lane only reaches auto_merge when it was measured from changed paths.
         files_changed=["pyproject.toml"],
     )
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "success"
     decided = packet.model_copy(update={"decision": decision})
     assert select_rule_id(decided) == "clean_pass"
@@ -264,6 +266,6 @@ def test_self_published_clean_review_decides_success() -> None:
         trajectory=record,
         run_health=RunHealth(findings=run_findings, conclusion="clean"),
     )
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "success"
     assert decision.reason == EXPECTED_REASON

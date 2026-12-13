@@ -10,8 +10,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from mergecraft.cli.init_cmd import config_template, workflow_template
 from mergecraft.config.yaml_unique import safe_load_unique
-from mergecraft.friend.document import check, preview
-from mergecraft.friend.targets import TARGETS, TargetError, TargetOptions, target_named
+from mergecraft.friend.document import DocumentWriteFailed, NoWorkflowFile, check, preview
+from mergecraft.friend.safe_files import PipelineWriteFailed
+from mergecraft.friend.targets import TARGETS, Target, TargetError, TargetOptions, target_named
 from mergecraft.friend.workspaces import GitHubRequestFailed
 
 if TYPE_CHECKING:
@@ -97,12 +98,26 @@ def save_workspace(request: Request, workspace_id: str, body: SaveTargetRequest)
     workspace = _workspace(request, workspace_id)
     if workspace is None:
         return _error(404, "unknown-workspace", "unknown workspace")
-    if body.wire_workflow:
-        return _error(400, "feature-unavailable", "workflow wiring arrives with a later release")
     target = target_named(body.target)
     if target is None:
         return _error(400, "unknown-target", f"unknown save target {body.target!r}")
+    try:
+        return _run_save(request, workspace, body, target)
+    except (DocumentWriteFailed, PipelineWriteFailed) as exc:
+        return _error(500, "write-failed", str(exc))
+    except OSError:
+        # A read or a GitHub call failed for a reason of its own; do not claim the
+        # pipeline files are unchanged when the failure was not a write.
+        return _error(500, "save-failed", "the save could not be completed; reload the page")
 
+
+def _run_save(
+    request: Request,
+    workspace: Workspace,
+    body: SaveTargetRequest,
+    target: Target,
+) -> Any:
+    """Validate the document and hand it to *target*; unsafe paths escape to the route."""
     errors = [item for item in check(workspace, body.document) if item["severity"] == "error"]
     if errors:
         return JSONResponse(
@@ -116,7 +131,23 @@ def save_workspace(request: Request, workspace_id: str, body: SaveTargetRequest)
             status_code=422,
         )
 
-    files = list(preview(workspace, body.document)["files"])
+    try:
+        previewed = preview(workspace, body.document, wire_workflow=body.wire_workflow)
+    except NoWorkflowFile:
+        return _error(409, "no-workflow", "this workspace has no workflow file")
+    wiring_errors = [item for item in previewed["issues"] if item["severity"] == "error"]
+    if wiring_errors:
+        return JSONResponse(
+            {
+                "error": {
+                    "code": "invalid-document",
+                    "message": "the document has errors and cannot be saved",
+                },
+                "issues": wiring_errors,
+            },
+            status_code=422,
+        )
+    files = list(previewed["files"])
     available, reason = target.probe(workspace, _state(request))
     if not available:
         return _error(409, "target-unavailable", reason or "this target cannot be used")

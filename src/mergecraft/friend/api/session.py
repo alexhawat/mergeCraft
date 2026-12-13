@@ -15,9 +15,14 @@ if TYPE_CHECKING:
 router = APIRouter()
 
 
-def workspace_payload(workspace: Workspace) -> dict[str, Any]:
-    """Return the stable JSON shape of one workspace (spec §5.1)."""
-    return {
+def workspace_payload(workspace: Workspace, *, my_ci: Any = None) -> dict[str, Any]:
+    """Return the stable JSON shape of one workspace (spec §5.1).
+
+    ``my_ci`` adds the ``myCi`` mark when that connection reviews the workspace's
+    repository; the key is absent otherwise, so an unconnected payload is the
+    base's.
+    """
+    payload = {
         "id": workspace.id,
         "kind": workspace.kind,
         "repo": workspace.repo,
@@ -26,6 +31,11 @@ def workspace_payload(workspace: Workspace) -> dict[str, Any]:
         "hasWorkflow": workspace.workflow_path.is_file(),
         "writable": workspace.writable,
     }
+    if my_ci is not None:
+        mark = my_ci.mark(workspace.repo)
+        if mark is not None:
+            payload["myCi"] = mark
+    return payload
 
 
 @router.get("/session")
@@ -35,7 +45,7 @@ def get_session(request: Request) -> dict[str, Any]:
     available = state.github.available()
     return {
         "version": __version__,
-        "workspaces": [workspace_payload(item) for item in state.workspaces],
+        "workspaces": [workspace_payload(item, my_ci=state.my_ci) for item in state.workspaces],
         "github": {
             "available": available,
             "login": state.github.login() if available else None,

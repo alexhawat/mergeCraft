@@ -244,6 +244,10 @@ the same dialect as `review.ignorePaths` and declared Scope paths:
   and `**/migrations/**` matches a root `migrations/` as well as
   `db/migrations/`.
 - A leading `./` is ignored, and `README.md` matches only the root file.
+- For a **rule** scope, a leading `/` is dropped and a trailing `/` means the
+  whole directory: `/infra/**` and `infra/` both match `infra/main.tf`. Waivers
+  are not normalised — write the plain form (`infra/**`) there, or the waiver
+  matches nothing and the run log names it.
 
 Earlier releases matched `scope.path` with `fnmatch`, where `*` also crossed
 `/`. A rule written for that reading, such as `scope.path: "src/*"` meant to cover

@@ -82,12 +82,6 @@ WRITE_CAPABLE_MODE_NAMES: Final[frozenset[str]] = frozenset(
 _WRITE_CAPABLE_MODE_NAMES_CF: Final[frozenset[str]] = frozenset(
     name.casefold() for name in WRITE_CAPABLE_MODE_NAMES
 )
-REVIEWER_SHAPED_MODE_NAMES: Final[frozenset[str]] = frozenset(
-    {
-        Review.NAME,
-        IncrementalReview.NAME,
-    }
-)
 
 # Production registry is review-only.
 _MODE_DEFS: Final[list[tuple[str, str, str]]] = [

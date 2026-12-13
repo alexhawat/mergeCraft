@@ -47,8 +47,24 @@ def test_review_governing_config_is_never_auto_merge_eligible(path: str) -> None
     assert "review_config" in result.categories
 
 
-def test_learnings_and_feedback_state_do_not_count_as_config() -> None:
-    result = _classify([".mergecraft/learnings.md"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".mergecraft/learnings.md",
+        ".mergecraft/feedback.json",
+        ".mergecraft/memory.json",
+    ],
+)
+def test_review_memory_files_count_as_config(path: str) -> None:
+    """Editing review memory changes the review; it is config, not run state."""
+    result = _classify([path])
+
+    assert result.auto_merge_lane != "eligible"
+    assert "review_config" in result.categories
+
+
+def test_analyzers_lock_stays_run_state() -> None:
+    result = _classify([".mergecraft/analyzers.lock"])
 
     assert "review_config" not in result.categories
 

@@ -25,6 +25,7 @@ providers:
   - label: paperinstruments
     url: https://api.paperinstruments.com/v1
     harness: opencode
+    envIndex: 2
     models:
       - id: ultramarine-1-flash
         modelIndex: 1

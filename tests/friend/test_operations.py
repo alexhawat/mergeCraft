@@ -242,6 +242,18 @@ def test_add_duplicate_is_a_no_op(workspace: Any) -> None:
     assert result == document
 
 
+def test_chain_add_on_a_bound_entry_is_refused_with_the_length_message(
+    workspace: Any,
+) -> None:
+    """Adding a model to a chain without a name would split the two lists (D13)."""
+    document = _document()
+    _agents(document)["reviewer2"]["credentialEnv"] = ["REVIEW_KEY_0", "REVIEW_KEY_1"]
+    message = _refusal(workspace, document, KIND_ADD, name="reviewer2", slug=SLUG3)
+    assert "credentialEnv" in message
+    assert "2" in message
+    assert "3" in message
+
+
 def test_remove_compacts_the_chain(workspace: Any) -> None:
     result = _apply(workspace, _document(), KIND_REMOVE, name="reviewer2", slot="p0")
     assert _agents(result)["reviewer2"]["modelChain"] == [SLUG2]
@@ -270,6 +282,51 @@ def test_operation_on_an_implicit_agent_materialises_its_entry_first(
     assert reviewer["modelChain"]
     assert reviewer["timeoutS"] == 300
     assert "verifier" not in _agents(result)
+
+
+def _view_agents(workspace: Any, document: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    from mergecraft.friend.document import view
+
+    return {str(agent["name"]): agent for agent in view(workspace, document)["agents"]}
+
+
+def test_implicit_reviewer_keeps_its_own_chain_beside_a_custom_reviewer(workspace: Any) -> None:
+    """A custom reviewer must not lend its chain or ``after`` to the implicit one."""
+    document = _document()
+    del document["agents"]
+    before = _view_agents(workspace, document)["reviewer"]
+    assert before["modelChain"]
+
+    added = _apply(workspace, document, KIND_CREATE, name="reviewer2", role="reviewer")
+    agents = _view_agents(workspace, added)
+    assert agents["reviewer"]["explicit"] is False
+    assert agents["reviewer"]["modelChain"] == before["modelChain"]
+    assert agents["reviewer"]["after"] is None
+    assert agents["reviewer2"]["modelChain"] == []
+
+
+def test_running_after_the_implicit_reviewer_writes_its_real_chain(workspace: Any) -> None:
+    document = _document()
+    del document["agents"]
+    expected = [
+        entry["slug"] for entry in _view_agents(workspace, document)["reviewer"]["modelChain"]
+    ]
+    assert expected
+
+    added = _apply(workspace, document, KIND_CREATE, name="reviewer2", role="reviewer")
+    result = _apply(workspace, added, KIND_SET, name="reviewer2", field="after", value="reviewer")
+
+    assert _agents(result)["reviewer"]["modelChain"] == expected
+    assert _agents(result)["reviewer2"]["after"] == "reviewer"
+    agents = _view_agents(workspace, result)
+    assert agents["reviewer"]["level"] == 0
+    assert agents["reviewer2"]["level"] == 1
+    roster_errors = [
+        item
+        for item in _check_errors(workspace, result)
+        if item["code"] in {"roster", "graph", "settings"}
+    ]
+    assert roster_errors == []
 
 
 def test_input_document_is_not_mutated(workspace: Any) -> None:

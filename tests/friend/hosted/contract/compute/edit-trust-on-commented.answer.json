@@ -1,0 +1,9 @@
+{
+  "body": {
+    "error": {
+      "code": "writer-refused",
+      "message": "refusing to rewrite .mergecraft/config.yaml: the file contains YAML comments that would be destroyed by the config writer.\nEdit trust settings by hand in the committed config, for example:\n  trust:\n    selfReview: \"off\"\n    agentSandbox: \"dispatch\""
+    }
+  },
+  "status": 409
+}

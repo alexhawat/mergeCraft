@@ -27,7 +27,7 @@ from mergecraft.mcp.context import (
     ResolvedPayload,
     ToolContext,
 )
-from mergecraft.mcp.tool_state import TerminalSubmission, init_tool_state
+from mergecraft.mcp.tool_state import TerminalSubmission, init_tool_state, primary_repo_state
 from mergecraft.modes import compute_modes
 from mergecraft.utils.github import GitHubClient
 from tests.support.tool_context import give_review_scope
@@ -180,6 +180,26 @@ def _attempt(ctx: ToolContext, index: int) -> None:
     from mergecraft.utils.agent_resolve import _prepare_chain_attempt
 
     _prepare_chain_attempt(ctx.tool_state, index)
+
+
+def _read_the_diff(ctx: ToolContext) -> None:
+    """Record the read a fresh attempt makes before it may submit a verdict.
+
+    ``prepare_chain_attempt`` moves ``review_scope_tool_call_start`` to the end of
+    the audit trail, so an earlier attempt's read no longer proves this one saw
+    the diff. The attempt reads the diff file itself: the fixture's diff adds no
+    line, and a hunk that adds nothing is evidenced only by its diff section.
+    """
+    from mergecraft.evidence.trajectory import record_tool_call
+
+    diff_path = primary_repo_state(ctx.tool_state).diff_path
+    assert diff_path is not None
+    record_tool_call(
+        ctx.tool_state,
+        tool="shell",
+        arguments={"command": f"cat {diff_path}"},
+        ok=True,
+    )
 
 
 def test_review_record_new_fields_default_to_none() -> None:
@@ -412,6 +432,7 @@ async def test_an_agent_published_review_with_the_same_verdict_is_not_a_mismatch
         )
         assert published.is_error is False
         _attempt(ctx, 1)
+        _read_the_diff(ctx)
         await submit_verdict(ctx, "request_changes", [finding("Unchecked index.")])
     else:
         await submit_verdict(ctx, "request_changes", [finding("Unchecked index.")])
@@ -544,6 +565,7 @@ async def test_a_same_verdict_publication_gap_is_listed_in_the_record(
     ctx = publication_ctx(tmp_path, github=github, trust_tier="trusted")
     await _publish_attempt_one(ctx, findings=[finding("Unchecked index.", line=12)])
     _prepare_chain_attempt(ctx.tool_state, 1)
+    _read_the_diff(ctx)
     await submit_verdict(
         ctx,
         "request_changes",

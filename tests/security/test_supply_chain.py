@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 import yaml
+from scripts.check_hook_pins import TRACKED_HOOKS
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _DOCKERFILES = ["docker/Dockerfile", "docker/Dockerfile.analyzers"]
@@ -170,6 +171,33 @@ def test_dependabot_batches_tracing_apart_from_python() -> None:
     assert names.index("python-tracing") < names.index("python-patch-minor"), names
     catch_all = dict(groups)["python-patch-minor"]
     assert {"logfire", "opentelemetry-*"} <= set(catch_all.get("exclude-patterns", []))
+
+
+@pytest.mark.parametrize("package", [hook.dep_name for hook in TRACKED_HOOKS])
+def test_dependabot_batches_sha_frozen_hook_pins_apart_from_python(package: str) -> None:
+    """A package whose pre-commit hook is frozen to a SHA bumps in its own group.
+
+    ``scripts/check_hook_pins.py`` fails ``make lint`` until the hook's commit
+    SHA moves with the ``pyproject.toml`` pin, and ``uv.lock`` cannot supply that
+    SHA. In the catch-all, such a bump would hold every other Python package
+    red until someone hand-edited the batch PR (and lost the edit whenever
+    Dependabot superseded it). The tracked set is read from the checker, so a
+    newly tracked hook has to be split out here too.
+    """
+    groups = dict(_python_update()["groups"].items())
+    names = list(groups)
+    own = [
+        name
+        for name, group in groups.items()
+        if group.get("applies-to", "version-updates") == "version-updates"
+        and package in group.get("patterns", [])
+    ]
+    assert own, f"{package}: no version-update group of its own: {names}"
+    assert names.index(own[0]) < names.index("python-patch-minor"), names
+    assert {"patch", "minor"} <= set(groups[own[0]].get("update-types", [])), own[0]
+    assert package in groups["python-patch-minor"].get("exclude-patterns", []), (
+        f"python-patch-minor must exclude {package}"
+    )
 
 
 def test_dependabot_never_groups_major_bumps() -> None:

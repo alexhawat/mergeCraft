@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "source": "claude-code",
+  "scenario": "truncated",
+  "tool": "claude",
+  "tool_version": "2.1.330",
+  "captured_on": "2026-12-10",
+  "command": [
+    "claude",
+    "--print",
+    "--verbose",
+    "--output-format",
+    "stream-json",
+    "--mcp-config",
+    "<MCP_CONFIG>",
+    "--disallowedTools",
+    "<DISALLOWED_TOOLS>",
+    "--agents",
+    "<AGENTS_JSON>",
+    "--effort",
+    "high"
+  ],
+  "exit_code": null,
+  "http_status": null,
+  "headers": {},
+  "sanitisation": [
+    {
+      "rule": "account_id",
+      "count": 3
+    },
+    {
+      "rule": "path",
+      "count": 3
+    },
+    {
+      "rule": "run_id",
+      "count": 3
+    },
+    {
+      "rule": "token",
+      "count": 7
+    }
+  ],
+  "truncated_by_capture": true,
+  "notes": "cut by the capture from the ok run's stream: the first 2 of 3 lines",
+  "kept_lines": 2
+}

@@ -1,0 +1,12 @@
+{
+  "findings": [
+    {
+      "path": "pkg/server.py",
+      "start_line": 4,
+      "end_line": 4,
+      "severity": "Major",
+      "category": "Performance & Scalability",
+      "message": "blocks event loop"
+    }
+  ]
+}

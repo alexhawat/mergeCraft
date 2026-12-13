@@ -1,21 +1,44 @@
 """Keyless validation and publication of bounded two-provider campaigns."""
 
-import hashlib
 import json
 import math
 import re
 import shlex
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, Self
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
-from mergecraft.evals.benchmark import SCORER_VERSION, BenchmarkResultSet, DetectionCaseResult
+from mergecraft.evals.artifacts import resolve_verified as _resolve_verified
+from mergecraft.evals.artifacts import sha256_file as _sha256
+from mergecraft.evals.benchmark import (
+    SCORER_VERSION,
+    BenchmarkResultSet,
+    DetectionCaseResult,
+)
+from mergecraft.evals.campaign import (
+    ALLOWED_CASE_LICENCES,
+    BenchmarkCampaignManifest,
+    CampaignCase,
+    CampaignCaseProvenance,
+)
 from mergecraft.evals.judge_calibration import (
     JudgeCalibrationReport,
     calibration_report_sha256,
     threshold_results_for_metrics,
+)
+from mergecraft.evals.labelling import (
+    DetectionLabelCasePin,
+    DetectionLabelReceipt,
+    LabelAgreement,
+    LabelResolutionPin,
+    LabelSeals,
+    LabelSet,
+    LabelSetCase,
+    LabelSetPin,
+    compute_label_agreement,
+    load_label_receipt,
 )
 from mergecraft.evals.scoring import (
     fold_score_reports,
@@ -25,127 +48,6 @@ from mergecraft.evals.scoring import (
 )
 
 _SHA256_PATTERN = r"^[0-9a-f]{64}$"
-_COMMIT_PATTERN = r"^[0-9a-f]{40}$"
-_SAFE_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
-
-
-class CampaignCase(BaseModel):
-    """One independently adjudicated patch-bearing case."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    case_id: str
-    patch_path: str
-    patch_sha256: str = Field(pattern=_SHA256_PATTERN)
-    baseline_path: str
-    baseline_sha256: str = Field(pattern=_SHA256_PATTERN)
-    closed_world: bool
-    label_status: Literal["independently_adjudicated"]
-
-    @model_validator(mode="after")
-    def _paths_are_relative(self) -> Self:
-        for value in (self.patch_path, self.baseline_path):
-            path = Path(value)
-            if path.is_absolute() or ".." in path.parts:
-                raise ValueError("campaign artifact paths must be confined relative paths")
-        if not self.case_id.strip():
-            raise ValueError("case_id must not be empty")
-        return self
-
-
-class DetectionLabelCasePin(BaseModel):
-    """Human-reviewed interpretation of one exact patch/baseline pair."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    patch_sha256: str = Field(pattern=_SHA256_PATTERN)
-    baseline_sha256: str = Field(pattern=_SHA256_PATTERN)
-    closed_world: bool
-
-
-class DetectionLabelReceipt(BaseModel):
-    """Independent decision that the exact campaign case hashes are eligible."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    schema_version: Literal["1.0.0"]
-    corpus_commit: str = Field(pattern=_COMMIT_PATTERN)
-    case_hashes: dict[str, DetectionLabelCasePin]
-    label_status: Literal["independently_adjudicated"]
-    adjudicator_login: str
-    adjudicated_at: datetime
-
-    @model_validator(mode="after")
-    def _complete_receipt(self) -> Self:
-        if not self.case_hashes or not self.adjudicator_login.strip():
-            raise ValueError("label receipt requires cases and an adjudicator identity")
-        return self
-
-
-class BenchmarkCampaignManifest(BaseModel):
-    """Frozen operator-owned inputs and budget for one no-retry campaign."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    schema_version: Literal["1.0.0"]
-    campaign_id: str
-    corpus_commit: str = Field(pattern=_COMMIT_PATTERN)
-    cases: list[CampaignCase]
-    detection_label_receipt_path: str
-    detection_label_receipt_sha256: str = Field(pattern=_SHA256_PATTERN)
-    judge_calibration_receipt_path: str
-    judge_calibration_receipt_sha256: str = Field(pattern=_SHA256_PATTERN)
-    models: list[str]
-    model_pins: dict[str, str]
-    per_review_timeout_seconds: int = Field(gt=0)
-    per_review_token_limit: int = Field(gt=0)
-    per_review_cost_budget_usd: float = Field(gt=0.0, allow_inf_nan=False)
-    retry_limit: Literal[0]
-    expected_case_count: int = Field(gt=0)
-    total_campaign_spend_ceiling_usd: float = Field(gt=0.0, allow_inf_nan=False)
-
-    @model_validator(mode="after")
-    def _validate_campaign(self) -> Self:
-        if _SAFE_ID_RE.fullmatch(self.campaign_id) is None:
-            raise ValueError("campaign_id must be one safe path component")
-        if len(self.models) != 2 or len(set(self.models)) != 2:
-            raise ValueError("campaign requires exactly two distinct model slugs")
-        providers: list[str] = []
-        for model in self.models:
-            provider, separator, model_id = model.partition("/")
-            if not separator or not provider or not model_id:
-                raise ValueError("campaign models must be full provider/model slugs")
-            providers.append(provider)
-        if len(set(providers)) != 2:
-            raise ValueError("campaign models must use two distinct providers")
-        if set(self.model_pins) != set(self.models) or any(
-            not pin.strip() for pin in self.model_pins.values()
-        ):
-            raise ValueError("model_pins must provide an immutable identity for each model")
-        if any(self.model_pins[model] != model for model in self.models):
-            raise ValueError(
-                "each requested model slug must directly name its declared immutable pin"
-            )
-        case_ids = [case.case_id for case in self.cases]
-        if not case_ids or len(case_ids) != len(set(case_ids)):
-            raise ValueError("campaign cases must be non-empty with unique IDs")
-        if self.expected_case_count != len(self.cases):
-            raise ValueError("expected_case_count must equal the frozen case count")
-        for value in (
-            self.detection_label_receipt_path,
-            self.judge_calibration_receipt_path,
-        ):
-            path = Path(value)
-            if path.is_absolute() or ".." in path.parts:
-                raise ValueError("receipt paths must be confined relative paths")
-        if self.reserved_spend_usd > self.total_campaign_spend_ceiling_usd:
-            raise ValueError("conservative campaign reservation exceeds the spend ceiling")
-        return self
-
-    @property
-    def reserved_spend_usd(self) -> float:
-        """Worst-case reservation for exactly two no-retry provider runs."""
-        return len(self.models) * self.expected_case_count * self.per_review_cost_budget_usd
 
 
 class ArtifactDigest(BaseModel):
@@ -214,11 +116,15 @@ class BenchmarkPublicationSummary(BaseModel):
     generated_at: datetime
     manifest_sha256: str = Field(pattern=_SHA256_PATTERN)
     detection_label_receipt_sha256: str = Field(pattern=_SHA256_PATTERN)
-    judge_calibration_receipt_sha256: str = Field(pattern=_SHA256_PATTERN)
+    # None when the campaign is scored by the deterministic location scorer and
+    # therefore has no judge. Never a fabricated hash.
+    judge_calibration_receipt_sha256: str | None = Field(default=None, pattern=_SHA256_PATTERN)
     manifest_path: str
     input_results: list[InputResultArtifact]
-    judge_candidate_id: str
-    judge_prompt_sha256: str = Field(pattern=_SHA256_PATTERN)
+    # None when no calibrated judge scored the campaign; never a fabricated id
+    # or hash for the deterministic location scorer.
+    judge_candidate_id: str | None = None
+    judge_prompt_sha256: str | None = Field(default=None, pattern=_SHA256_PATTERN)
     judge_pins: dict[str, dict[str, object]]
     mode_prompt_versions: dict[str, str]
     rubric_version: str
@@ -228,29 +134,6 @@ class BenchmarkPublicationSummary(BaseModel):
     total_campaign_spend_ceiling_usd: float
     providers: list[PublishedProviderMetrics]
     limitations: list[str]
-
-
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _resolve_verified(root: Path, relative: str, expected_hash: str) -> Path:
-    """Resolve a regular non-symlink artifact below ``root`` and verify it."""
-    if root.is_symlink():
-        raise ValueError("manifest directory must not be a symlink")
-    candidate = root / relative
-    current = candidate
-    while current != root and current != current.parent:
-        if current.is_symlink():
-            raise ValueError(f"publication artifact must not be a symlink: {relative}")
-        current = current.parent
-    resolved_root = root.resolve()
-    resolved = candidate.resolve()
-    if not resolved.is_relative_to(resolved_root) or not resolved.is_file():
-        raise ValueError(f"publication artifact is missing or escapes manifest root: {relative}")
-    if _sha256(resolved) != expected_hash:
-        raise ValueError(f"publication artifact hash drift: {relative}")
-    return resolved
 
 
 def _wilson(successes: int, total: int) -> tuple[float, float] | None:
@@ -276,40 +159,32 @@ def _percentile(values: list[float], fraction: float) -> float:
     return ordered[lower] + (ordered[upper] - ordered[lower]) * (rank - lower)
 
 
-def _validate_label_receipt(
-    manifest: BenchmarkCampaignManifest,
-    receipt: DetectionLabelReceipt,
-) -> None:
-    if receipt.corpus_commit != manifest.corpus_commit:
-        raise ValueError("detection-label receipt corpus commit mismatch")
-    expected = {
-        case.case_id: DetectionLabelCasePin(
-            patch_sha256=case.patch_sha256,
-            baseline_sha256=case.baseline_sha256,
-            closed_world=case.closed_world,
-        )
-        for case in manifest.cases
-    }
-    if receipt.case_hashes != expected:
-        raise ValueError("detection-label receipt case hashes do not match the manifest")
-
-
 def validate_campaign_artifacts(
     manifest: BenchmarkCampaignManifest,
     *,
     manifest_root: Path,
-) -> JudgeCalibrationReport:
-    """Verify current corpus artifacts and both prerequisite receipts."""
+    first_run_at: datetime | None = None,
+    seals: LabelSeals | None = None,
+) -> JudgeCalibrationReport | None:
+    """Verify current corpus artifacts and the required prerequisite receipts.
+
+    The two-rater label receipt is always required, and checked against the
+    campaign's label seals when ``seals`` is given. The judge-calibration
+    receipt is required only when the campaign is scored by a model judge.
+    """
     for case in manifest.cases:
         _resolve_verified(manifest_root, case.patch_path, case.patch_sha256)
         _resolve_verified(manifest_root, case.baseline_path, case.baseline_sha256)
-    label_path = _resolve_verified(
-        manifest_root,
-        manifest.detection_label_receipt_path,
-        manifest.detection_label_receipt_sha256,
+    load_label_receipt(
+        manifest, manifest_root=manifest_root, first_run_at=first_run_at, seals=seals
     )
-    receipt = DetectionLabelReceipt.model_validate_json(label_path.read_text(encoding="utf-8"))
-    _validate_label_receipt(manifest, receipt)
+    if manifest.scoring == "location":
+        return None
+    if (
+        manifest.judge_calibration_receipt_path is None
+        or manifest.judge_calibration_receipt_sha256 is None
+    ):
+        raise ValueError("judge scoring requires a judge calibration receipt")
     judge_path = _resolve_verified(
         manifest_root,
         manifest.judge_calibration_receipt_path,
@@ -531,9 +406,13 @@ def _provider_metrics(
 
 def _validate_common_protocol(
     results: list[BenchmarkResultSet],
-    judge: JudgeCalibrationReport,
+    judge: JudgeCalibrationReport | None,
 ) -> None:
-    """Require both providers to use one scorer/prompt/judge protocol."""
+    """Require both providers to use one scorer/prompt protocol.
+
+    The judge pins are compared only when a calibrated judge scores the
+    campaign; the location scorer has none.
+    """
     first = results[0].pins
     if first.scorer_version != SCORER_VERSION:
         raise ValueError("result scorer version does not match the running scorer")
@@ -547,7 +426,7 @@ def _validate_common_protocol(
             not key.strip() or not value.strip()
             for key, value in first.mode_prompt_versions.items()
         )
-        or not first.judge_pins
+        or (judge is not None and not first.judge_pins)
     ):
         raise ValueError("result protocol pins are incomplete")
     for result in results[1:]:
@@ -562,6 +441,9 @@ def _validate_common_protocol(
             or pins.mergecraft_version != first.mergecraft_version
         ):
             raise ValueError("provider results do not share one frozen evaluation protocol")
+
+    if judge is None:
+        return
 
     match = re.fullmatch(
         r"(?P<identity>.+)@judge-(?P<judge>[^/]+)/rubric-(?P<rubric>[^/]+)"
@@ -604,6 +486,9 @@ def build_publication(
         BenchmarkResultSet.model_validate_json(path.read_text(encoding="utf-8"))
         for path in result_paths
     ]
+    receipt = load_label_receipt(manifest, manifest_root=manifest_path.parent)
+    if manifest.synthetic or receipt.synthetic or any(result.synthetic for result in results):
+        raise ValueError("synthetic campaign inputs cannot be published")
     by_model: dict[str, BenchmarkResultSet] = {}
     for result in results:
         if result.detection is None:
@@ -630,6 +515,8 @@ def build_publication(
     if known_campaign_cost > manifest.total_campaign_spend_ceiling_usd:
         raise ValueError("reported provider costs exceed the campaign spend ceiling")
     first_pins = results[0].pins
+    judge_candidate_id = judge.candidate_id if judge is not None else None
+    judge_prompt_sha256 = judge.prompt_sha256 if judge is not None else None
     return BenchmarkPublicationSummary(
         campaign_id=manifest.campaign_id,
         generated_at=datetime.now(UTC),
@@ -640,8 +527,8 @@ def build_publication(
         input_results=[
             InputResultArtifact(path=str(path), sha256=_sha256(path)) for path in result_paths
         ],
-        judge_candidate_id=judge.candidate_id,
-        judge_prompt_sha256=judge.prompt_sha256,
+        judge_candidate_id=judge_candidate_id,
+        judge_prompt_sha256=judge_prompt_sha256,
         judge_pins=first_pins.judge_pins,
         mode_prompt_versions=first_pins.mode_prompt_versions,
         rubric_version=first_pins.rubric_version,
@@ -738,9 +625,15 @@ def render_publication_markdown(summary: BenchmarkPublicationSummary) -> str:
             "unknown is never rendered as zero.",
             f"- Conservative reserved ceiling: ${summary.conservative_reserved_spend_usd:.4f} "
             f"of ${summary.total_campaign_spend_ceiling_usd:.4f} approved.",
-            f"- Judge candidate: `{summary.judge_candidate_id}`; prompt "
-            f"`sha256:{summary.judge_prompt_sha256}`; rubric `{summary.rubric_version}`; "
-            f"scorer `{summary.scorer_version}`; line slack `{summary.line_slack}`.",
+            (
+                f"- Judge candidate: `{summary.judge_candidate_id}`; prompt "
+                f"`sha256:{summary.judge_prompt_sha256}`; rubric `{summary.rubric_version}`; "
+                f"scorer `{summary.scorer_version}`; line slack `{summary.line_slack}`."
+                if summary.judge_candidate_id is not None
+                else "- Scored by the deterministic location scorer; no model judge; "
+                f"rubric `{summary.rubric_version}`; scorer `{summary.scorer_version}`; "
+                f"line slack `{summary.line_slack}`."
+            ),
             *[
                 f"- Input result: `{artifact.path}` (`sha256:{artifact.sha256}`)."
                 for artifact in summary.input_results
@@ -778,14 +671,24 @@ def write_publication(
 
 
 __all__ = [
+    "ALLOWED_CASE_LICENCES",
     "ArtifactDigest",
     "BenchmarkCampaignManifest",
     "BenchmarkPublicationSummary",
     "CampaignCase",
+    "CampaignCaseProvenance",
+    "DetectionLabelCasePin",
     "DetectionLabelReceipt",
     "InputResultArtifact",
+    "LabelAgreement",
+    "LabelResolutionPin",
+    "LabelSet",
+    "LabelSetCase",
+    "LabelSetPin",
     "PublishedProviderMetrics",
     "build_publication",
+    "compute_label_agreement",
+    "load_label_receipt",
     "render_publication_markdown",
     "validate_campaign_artifacts",
     "write_publication",

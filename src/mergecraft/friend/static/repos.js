@@ -36,6 +36,25 @@ export function actionFor(row) {
 }
 
 /** Return the primary button text for a target, or for `{target, branch}`. */
+/**
+ * Say what a finished save did, so the page states the outcome and not only a link.
+ */
+export function savedMessage(target) {
+  if (target === "pull-request") {
+    return "Pull request opened.";
+  }
+  if (target === "commit") {
+    return "Committed to the default branch.";
+  }
+  if (target === "clone") {
+    return "Written to the local clone. Nothing was committed.";
+  }
+  if (target === "library") {
+    return "Saved to your library.";
+  }
+  return "Saved.";
+}
+
 export function targetLabel(target) {
   const name = typeof target === "string" ? target : target && target.target;
   if (name === "pull-request") {
@@ -50,6 +69,9 @@ export function targetLabel(target) {
   }
   if (name === "clone") {
     return "Write to local clone";
+  }
+  if (name === "library") {
+    return "Save to library";
   }
   return "Save";
 }
