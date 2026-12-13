@@ -616,6 +616,22 @@ review:
   `review.fastPath.lite` provider configuration and never grants approval.
   Enable and configure that provider to run lite on drafts. If the diff or
   capped call is unavailable, the Action skips the draft without escalating.
+  A draft lite run does not skip policy: before anything else, the
+  repository's policy rules are evaluated on the complete changed-path list,
+  read for the event's head and base commits. A blocking rule fails
+  `mergecraft-approval` and the `mergecraft` check, also when the draft then
+  stops (lite disabled or without a model, a moved revision, an unavailable
+  diff or capped call). When policy cannot be evaluated (a listing that cannot
+  be pinned or is truncated, a head that moved, an evaluation error), the
+  draft is skipped without the capped call and stays inconclusive.
+  The draft run fetches nothing: the normal review fetches the base commit
+  during its own checkout, which a draft lite run does not do. So on a
+  `pull_request` workflow whose checkout does not hold the base commit (the
+  default `actions/checkout` depth of 1), every draft lite run is skipped as
+  inconclusive, even in a repository without a policy file: without the base
+  commit the run cannot tell that no policy applies. Use `fetch-depth: 0` on
+  that checkout, or `pull_request_target`, whose base-side policy snapshot
+  needs no base commit.
 - `review.triggers.frequency` accepts `everyPush`, `oncePerPr`, and
   `onRequest`. With `oncePerPr`, a push is skipped only after a verified
   mergeCraft review has completed. Formal approvals and requests for changes
