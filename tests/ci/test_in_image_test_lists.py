@@ -2,16 +2,19 @@
 
 Three tests are gated by root, a direct ``unshare`` capability, or a live
 flag, and no lane satisfies those gates. The in-image privilege script also
-pins a different ``pytest-asyncio`` than the project it tests. This module
+pinned a different ``pytest-asyncio`` than the project it tests. This module
 pins the end state: the chown test joins the in-image root pass, both in-image
-scripts pin the project's test runner, the disposable host lane runs the
-sandbox test with the privileged-lane flag set, and both guarded tests consult
-that flag and fail rather than skip.
+scripts install the project's test runner (read from ``pyproject.toml`` inside
+the image, never a second literal), the disposable host lane runs the sandbox
+test with the privileged-lane flag set, and both guarded tests consult that
+flag and fail rather than skip.
 """
 
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
 import tomllib
 from typing import Final
 
@@ -27,6 +30,14 @@ from tests.ci.workflow_support import (
 _PYPROJECT: Final = REPO_ROOT / "pyproject.toml"
 _PRIVILEGE_SCRIPT: Final = "docker/e2e/run_in_image_privilege.sh"
 _ADVERSARIAL_SCRIPT: Final = "docker/e2e/run_in_image_adversarial.sh"
+_RUNNER_PINS_HELPER: Final = "docker/e2e/project_test_runner_pins.py"
+_RUNNER_FROM_PYPROJECT: Final = re.compile(
+    r'TEST_RUNNER="\$\(/opt/mergecraft/\.venv/bin/python '
+    r'docker/e2e/project_test_runner_pins\.py pyproject\.toml\)"'
+)
+_INSTALL_DERIVED_RUNNER: Final = re.compile(
+    r'uv pip install --python /opt/mergecraft/\.venv/bin/python "\$\{TEST_RUNNER_PINS\[@\]\}"'
+)
 _PINNED_QUOTED: Final = re.compile(r'"([A-Za-z0-9._-]+)==([^"]+)"')
 _LANE_ENV: Final = "MERGECRAFT_PRIVILEGED_LANE"
 _LANE_SET: Final = re.compile(rf"{_LANE_ENV}\s*[:=]\s*['\"]?1\b")
@@ -71,15 +82,35 @@ def test_privilege_script_runs_the_chown_test_in_the_privileged_lane() -> None:
 
 @pytest.mark.parametrize("relative", [_PRIVILEGE_SCRIPT, _ADVERSARIAL_SCRIPT])
 def test_in_image_scripts_pin_the_project_test_runner(relative: str) -> None:
+    """The image installs exactly the project's pins, read from ``pyproject.toml``.
+
+    A literal ``pytest==`` here would be a second copy of the pin that every
+    Dependabot bump of pytest or pytest-asyncio has to hand-edit.
+    """
+    text = read_text(relative)
+    assert not _script_pins(relative), (
+        f"{relative} carries literal pins {_script_pins(relative)}; install the output of "
+        f"{_RUNNER_PINS_HELPER} instead"
+    )
+    derive = _RUNNER_FROM_PYPROJECT.search(text)
+    install = _INSTALL_DERIVED_RUNNER.search(text)
+    assert derive, f"{relative} must read its test runner pins with {_RUNNER_PINS_HELPER}"
+    assert install, f"{relative} must uv pip install the derived TEST_RUNNER_PINS"
+    assert derive.start() < install.start() < text.index("-m pytest")
+
     project = _dev_pins()
-    script = _script_pins(relative)
-    for package in ("pytest", "pytest-asyncio"):
-        assert package in script, f"{relative} must install {package} into the image venv"
-        assert package in project, f"pyproject.toml no longer pins {package}"
-        assert script[package] == project[package], (
-            f"{relative} installs {package}=={script[package]} but the project pins "
-            f"{package}=={project[package]}"
-        )
+    completed = subprocess.run(
+        [sys.executable, str(REPO_ROOT / _RUNNER_PINS_HELPER), str(_PYPROJECT)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert completed.stdout.split() == [
+        f"pytest=={project['pytest']}",
+        f"pytest-asyncio=={project['pytest-asyncio']}",
+    ]
 
 
 def _privileged_lane_texts() -> list[str]:

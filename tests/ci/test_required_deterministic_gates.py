@@ -26,6 +26,7 @@ _PREREQUISITES = {
     "action-e2e",
     "image-scan-slim",
     "image-scan-analyzers",
+    "mutation-gate",
 }
 
 
@@ -33,7 +34,7 @@ def test_static_work_starts_without_waiting_for_the_final_gate() -> None:
     ci = load_workflow("ci.yml")
     checks = job(ci, "static-checks")
     gate = job(ci, "static")
-    assert as_list(checks["needs"]) == ["changes"]
+    assert as_list(checks["needs"]) == ["changes", "verify-rules"]
     assert checks["strategy"]["matrix"]["python"] == ["3.11", "3.14"]
     assert checks["strategy"]["fail-fast"] is False
     assert not checks.get("continue-on-error", False)
@@ -48,6 +49,13 @@ def test_static_work_starts_without_waiting_for_the_final_gate() -> None:
 
 
 _GATED_ON_RULES = (
+    "coverage-gate",
+    "privileged-proofs",
+    "static-checks",
+    "security",
+    "eval-gate",
+    "eval-rescore-delta",
+    "shadow-comparison",
     "toolchain",
     "test",
     "deterministic-integration",
@@ -137,7 +145,7 @@ def test_image_only_required_guard_still_requires_verified_candidate(verifier: s
     results: dict[str, dict[str, object]] = {name: {"result": "skipped"} for name in _PREREQUISITES}
     results["changes"] = {"result": "success", "outputs": {"image_only": "true"}}
     results["verify-rules"] = {"result": "success"}
-    for name in ("static-checks", "test", "security", "coverage-gate"):
+    for name in ("static-checks", "test", "security", "coverage-gate", "mutation-gate"):
         results[name] = {"result": "success"}
     results["deployment-candidate"] = {"result": verifier}
     run = subprocess.run(

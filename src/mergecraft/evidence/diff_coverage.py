@@ -65,6 +65,37 @@ _HUNK_RE: Final[re.Pattern[str]] = re.compile(
 _SED_RANGE_RE: Final[re.Pattern[str]] = re.compile(r"^(?P<start>\d+),(?P<end>\d+)p$")
 _SED_SINGLE_RE: Final[re.Pattern[str]] = re.compile(r"^(?P<start>\d+)p$")
 _HEAD_N_RE: Final[re.Pattern[str]] = re.compile(r"^(?P<count>\d+)$")
+# Tools whose output is the whole file, so a read of one covers every line of it.
+# A command that chains, pipes or redirects is not one of these: its printed lines
+# are a subset the command line cannot name.
+_WHOLE_FILE_READERS: Final[frozenset[str]] = frozenset({"cat", "bat", "less", "more", "nl"})
+_COMPOUND_SHELL_SYNTAX: Final[tuple[str, ...]] = ("|", ">", "<", ";", "&&", "||", "&")
+# The git subcommand that prints a file the call named. ``git show HEAD:<path>``
+# prints the whole file; ``diff``/``log``/``grep``/``blame`` print a subset the
+# tracker cannot name, and ``cat-file -t|-s|-e`` prints no content at all, so
+# only ``show`` earns whole-file credit.
+_WHOLE_FILE_GIT_SUBCOMMANDS: Final[frozenset[str]] = frozenset({"show"})
+# ``nl`` options that take a value, so the operand parser does not read it as a path.
+_NL_VALUE_OPTIONS: Final[frozenset[str]] = frozenset(
+    {
+        "-b",
+        "--body-numbering",
+        "-f",
+        "--footer-numbering",
+        "-h",
+        "--header-numbering",
+        "-i",
+        "--line-increment",
+        "-n",
+        "--number-format",
+        "-s",
+        "--separator",
+        "-v",
+        "--starting-line-number",
+        "-w",
+        "--width",
+    }
+)
 # Generated artifacts are in the diff but not worth a human read. The nudge
 # names them, as pullfrog does, so the agent can decide to skip deliberately
 # rather than silently.
@@ -156,6 +187,13 @@ class FileDiffCoverage:
     unread: tuple[LineRange, ...]
     deletion_only: bool = False
     read: bool = False
+    section_read: bool = False
+    """True when an observed read showed this file's section of the diff.
+
+    A hunk that adds no line — a deletion — is visible only in the diff, so this
+    is the evidence that covers it. ``read`` also counts a source-file read, which
+    shows the current content but never the removed lines.
+    """
 
     @property
     def line_count(self) -> int:
@@ -209,9 +247,16 @@ class DiffCoverageBreakdown:
         return round(self.covered_lines / total * 100, 2)
 
     def unread_files(self) -> tuple[FileDiffCoverage, ...]:
-        """Return files with unread added lines or an unread deletion."""
+        """Return files with unread added lines or a deletion the diff did not show.
+
+        The deletion branch reads ``section_read`` so this answer matches the
+        coverage gate's: a source read shows the current file, never the removed
+        lines, so it cannot clear a deletion.
+        """
         return tuple(
-            item for item in self.files if item.unread or (item.deletion_only and not item.read)
+            item
+            for item in self.files
+            if item.unread or (item.deletion_only and not item.section_read)
         )
 
 
@@ -285,8 +330,9 @@ def _parse_file_section(
 def parse_diff_toc(diff_text: str) -> tuple[DiffTocEntry, ...]:
     """Parse a unified diff into per-file added-line ranges.
 
-    A file with no added lines (deletion-only, binary, mode change) is omitted:
-    there is nothing on the RIGHT side for a review to account for.
+    A file with no added lines (deletion-only, binary, mode change) is returned
+    with ``deletion_only=True`` and empty ranges: there is nothing on the RIGHT
+    side to read, but coverage still needs to know the section exists.
     """
     lines = diff_lines(diff_text, strip_cr=True)
     # A ``None`` path is a section whose ``diff --git`` header could not be
@@ -361,22 +407,25 @@ def parse_diff_toc(diff_text: str) -> tuple[DiffTocEntry, ...]:
 
 
 def command_line_span(command: str | None) -> tuple[int, int] | None:
-    """Read a line span from the simple read commands a reviewer uses.
+    """Read the line span a simple read command printed.
 
-    Supports ``sed -n 'A,Bp'``, ``sed -n 'Ap'``, ``head -n N`` and
-    ``head -N``. Returns ``None`` when no explicit span was named (whole-file
-    semantics), and ``(0, 0)`` when a span was named but is invalid (an
-    inverted ``sed`` range). The sentinel is distinct from ``None`` so callers
-    do not credit an invalid range as a whole-file read.
+    ``sed -n 'A,Bp'`` / ``sed -n 'Ap'`` and ``head`` return the span they named.
+    A whole-file reader used on its own — ``cat``, ``bat``, ``less``, ``more``,
+    ``nl`` — returns ``None``: its output is the whole file. Every other tool, and
+    any command that pipes, redirects or chains, returns ``(0, 0)``: the lines it
+    printed cannot be told from the command, so it covers nothing. ``None`` and
+    ``(0, 0)`` are distinct so callers never credit an unknown span as whole-file.
     """
     if not command:
         return None
     try:
         argv = shlex.split(command)
     except ValueError:
-        return None
+        return (0, 0)
     if not argv:
-        return None
+        return (0, 0)
+    if any(token in command for token in _COMPOUND_SHELL_SYNTAX):
+        return (0, 0)
     tool = argv[0].rsplit("/", maxsplit=1)[-1]
     if tool == "sed":
         for index, token in enumerate(argv):
@@ -393,26 +442,28 @@ def command_line_span(command: str | None) -> tuple[int, int] | None:
                 start = int(match.group("start"))
                 end = int(match.groupdict().get("end") or start)
                 return (start, end) if end >= start else (0, 0)
-        return None
+        return (0, 0)
     if tool == "head":
         for index, token in enumerate(argv[1:], start=1):
             if token in {"-n", "--lines"} and index + 1 < len(argv):
                 match = _HEAD_N_RE.match(argv[index + 1])
                 if match is None:
-                    return None
+                    return (0, 0)
                 count = int(match.group("count"))
                 return (1, count) if count > 0 else (0, 0)
             if token.startswith("-n") and len(token) > 2:
                 match = _HEAD_N_RE.match(token[2:])
                 if match is None:
-                    return None
+                    return (0, 0)
                 count = int(match.group("count"))
                 return (1, count) if count > 0 else (0, 0)
             if token.startswith("-") and token[1:].isdigit():
                 count = int(token[1:])
                 return (1, count) if count > 0 else (0, 0)
+        return (0, 0)
+    if tool in _WHOLE_FILE_READERS:
         return None
-    return None
+    return (0, 0)
 
 
 def _read_paths(command: str | None) -> list[str]:
@@ -426,7 +477,7 @@ def _read_paths(command: str | None) -> list[str]:
     if not argv:
         return []
     tool = argv[0].rsplit("/", maxsplit=1)[-1]
-    if tool not in {"cat", "bat", "less", "more", "head", "tail", "sed", "awk", "diff"}:
+    if tool not in {"cat", "bat", "less", "more", "nl", "head", "tail", "sed", "awk", "diff"}:
         return []
     operands: list[str] = []
     skip_next = False
@@ -434,6 +485,8 @@ def _read_paths(command: str | None) -> list[str]:
     value_options = (
         {"-e", "--expression", "-f", "--file"}
         if tool in {"sed", "awk"}
+        else _NL_VALUE_OPTIONS
+        if tool == "nl"
         else {"-n", "--lines", "-c", "--bytes"}
     )
     for token in argv[1:]:
@@ -499,10 +552,41 @@ def _diff_read_range(
 
 
 def _source_read_span(call: ToolCallRecord) -> tuple[int, int] | None:
-    """Return the span a call read of its ``paths``: a native read's own, else its command's."""
+    """Return the span a call read of its ``paths``: a native read's own, else its command's.
+
+    The dedicated ``git`` tool passes its subcommand as ``command``: only the
+    subcommands that print a whole file earn whole-file credit, so ``git show
+    HEAD:src/app.py`` covers it while ``git diff``/``git log`` do not.
+    """
     if call.diff_read_path is None and call.diff_read is not None:
         return call.diff_read
+    if call.tool == "git":
+        return None if _git_whole_file_read(call) else (0, 0)
     return command_line_span(call.command)
+
+
+def _git_whole_file_read(call: ToolCallRecord) -> bool:
+    """True when this git-tool call printed a whole file the call named.
+
+    ``show`` prints the file; every other subcommand prints a subset (or, for
+    ``cat-file -t|-s|-e``, no content), so it earns nothing.
+    """
+    if not call.paths:
+        return False
+    parts = (call.command or "").split()
+    if parts and parts[0].rsplit("/", maxsplit=1)[-1] == "git":
+        parts = parts[1:]
+    index = 0
+    while index < len(parts) and parts[index] in {
+        "-C",
+        "--git-dir",
+        "--work-tree",
+        "--namespace",
+    }:
+        index += 2
+    while index < len(parts) and parts[index].startswith("-"):
+        index += 1
+    return index < len(parts) and parts[index] in _WHOLE_FILE_GIT_SUBCOMMANDS
 
 
 def _source_ranges(
@@ -600,6 +684,7 @@ def compute_diff_coverage(
     }
     covered_by_file: dict[str, list[LineRange]] = {entry.path: [] for entry in entries}
     read_files: set[str] = set()
+    section_read: set[str] = set()
     observed = False
     entry_by_path = {entry.path: entry for entry in entries}
     for call in calls:
@@ -617,6 +702,7 @@ def compute_diff_coverage(
                 section = LineRange(entry.diff_start, entry.diff_end)
                 if diff_range.intersect(section) is not None:
                     read_files.add(entry.path)
+                    section_read.add(entry.path)
                 covered_by_file[entry.path].extend(
                     _diff_covered_ranges(entry, diff_range=diff_range)
                 )
@@ -640,6 +726,7 @@ def compute_diff_coverage(
                 unread=_subtract(entry.ranges, covered),
                 deletion_only=entry.deletion_only,
                 read=entry.path in read_files,
+                section_read=entry.path in section_read,
             )
         )
     return DiffCoverageBreakdown(files=tuple(files), observed=observed)

@@ -94,19 +94,44 @@ def _condition(expression: str, context: dict[str, object]) -> bool:
             return not atom()
         if token == "(":
             result = disjunction()
-            assert tokens[index] == ")"
+            assert tokens[index] == ")"  # honesty: allow expression parser shape
             index += 1
             return result
         if token == "startsWith":
-            assert tokens[index] == "("
+            assert tokens[index] == "("  # honesty: allow expression parser shape
             index += 1
             value = atom()
-            assert tokens[index] == ","
+            assert tokens[index] == ","  # honesty: allow expression parser shape
             index += 1
             prefix = atom()
-            assert tokens[index] == ")"
+            assert tokens[index] == ")"  # honesty: allow expression parser shape
             index += 1
             return str(value).startswith(str(prefix))
+        if token == "cancelled":
+            assert tokens[index] == "("  # honesty: allow expression parser shape
+            index += 1
+            assert tokens[index] == ")"  # honesty: allow expression parser shape
+            index += 1
+            return bool(context.get("cancelled", False))
+        if token == "contains":
+            assert tokens[index] == "("  # honesty: allow expression parser shape
+            index += 1
+            haystack = atom()
+            assert tokens[index] == ","  # honesty: allow expression parser shape
+            index += 1
+            needle = atom()
+            assert tokens[index] == ")"  # honesty: allow expression parser shape
+            index += 1
+            return needle in haystack
+        if token == "fromJSON":
+            assert tokens[index] == "("  # honesty: allow expression parser shape
+            index += 1
+            value = atom()
+            assert tokens[index] == ")"  # honesty: allow expression parser shape
+            index += 1
+            import json
+
+            return json.loads(str(value))
         if token.startswith("'"):
             return token[1:-1]
         if token in ("true", "false"):
@@ -166,8 +191,15 @@ def test_release_graph_executes_required_e2e_for_allowed_events(event: str, ref:
     context: dict[str, object] = {
         "github.event_name": event,
         "github.ref": ref,
+        "cancelled": False,
         "inputs.required-security": gate["with"]["required-security"],
+        "needs.verify.result": "success",
+        "needs.e2e-gate.result": "success",
     }
+    # The release gate itself runs on a tag or a dispatch, never on a branch push.
+    assert _condition(gate["if"], context) == (
+        event == "workflow_dispatch" or ref.startswith("refs/tags/")
+    )
     e2e = job(load_workflow("e2e.yml"), "e2e-pr")
     assert _condition(e2e["if"], context)
     build = job(ci, "build-images")
@@ -177,29 +209,23 @@ def test_release_graph_executes_required_e2e_for_allowed_events(event: str, ref:
         "refs/heads/release/1.0",
         "refs/tags/v1.0",
     )
+    # A branch push may carry e2e-gate as skipped: ci.yml's required action-e2e
+    # is inside the ci.yml result `verify` waited for.
+    context["needs.e2e-gate.result"] = "skipped"
     assert _condition(build["if"], context) == expected
     assert not _condition(job(load_workflow("e2e.yml"), "e2e-nightly")["if"], context)
 
 
-@pytest.mark.parametrize("failure", ["failure", "cancelled", "skipped"])
-@pytest.mark.parametrize(
-    "failed_job",
-    [
-        "verify",
-        "e2e-gate",
-        "build-images",
-        "sbom-scan",
-        "sign-attest",
-        "verify-images",
-        "publish-canonical",
-    ],
-)
-def test_release_graph_never_promotes_after_unsuccessful_prerequisite(
-    failure: str, failed_job: str
-) -> None:
-    """Simulate Actions' implicit success gate across the real needs DAG."""
+def _graph_outcome(
+    *, failed_job: str, failure: str, event: str, ref: str, e2e_result: str | None = None
+) -> dict[str, str]:
+    """Simulate Actions' implicit success gate across the real `needs` DAG."""
     ci = load_workflow("ci-cd.yml")
-    context: dict[str, object] = {"github.event_name": "push", "github.ref": "refs/heads/main"}
+    base_context: dict[str, object] = {
+        "github.event_name": event,
+        "github.ref": ref,
+        "cancelled": False,
+    }
     results: dict[str, str] = {}
     for name in (
         "verify",
@@ -215,12 +241,79 @@ def test_release_graph_never_promotes_after_unsuccessful_prerequisite(
         if name == failed_job:
             results[name] = failure
             continue
-        assert "always(" not in str(spec.get("if", "")), (
+        assert "always(" not in str(spec.get("if", "")), (  # honesty: allow DAG invariant
             "publishing cannot bypass failed dependencies"
         )
+        context = {
+            **base_context,
+            "needs.verify.result": results.get("verify", "success"),
+            "needs.e2e-gate.result": (
+                e2e_result
+                if name == "build-images" and e2e_result is not None
+                else results.get("e2e-gate", "success")
+            ),
+        }
         success = all(results[parent] == "success" for parent in as_list(spec.get("needs")))
-        eligible = _condition(spec["if"], context) if spec.get("if") else True
-        results[name] = "success" if success and eligible else "skipped"
+        expression = str(spec["if"]) if spec.get("if") else ""
+        eligible = _condition(expression, context) if expression else True
+        # A status-check function replaces Actions' implicit `success()`.
+        has_status_check = any(
+            marker in expression for marker in ("always(", "success(", "failure(", "cancelled(")
+        )
+        results[name] = (
+            "success" if (eligible if has_status_check else success and eligible) else "skipped"
+        )
+    return results
+
+
+@pytest.mark.parametrize("failure", ["failure", "cancelled", "skipped"])
+@pytest.mark.parametrize(
+    "failed_job",
+    [
+        "verify",
+        "build-images",
+        "sbom-scan",
+        "sign-attest",
+        "verify-images",
+        "publish-canonical",
+    ],
+)
+def test_release_graph_never_promotes_after_unsuccessful_prerequisite(
+    failure: str, failed_job: str
+) -> None:
+    results = _graph_outcome(
+        failed_job=failed_job,
+        failure=failure,
+        event="push",
+        ref="refs/heads/main",
+    )
+    assert results["promote"] == "skipped"
+
+
+def test_a_skipped_e2e_gate_on_a_branch_push_still_reaches_promotion() -> None:
+    """D5: a branch push reuses ci.yml's Action E2E; the release gate is skipped."""
+    results = _graph_outcome(
+        failed_job="(none)",
+        failure="skipped",
+        event="push",
+        ref="refs/heads/main",
+        e2e_result="skipped",
+    )
+    assert results["build-images"] == "success"
+    assert results["promote"] == "success"
+
+
+@pytest.mark.parametrize("failed_job", ["verify", "e2e-gate"])
+def test_release_graph_blocks_a_tag_or_dispatch_without_a_passing_gate(
+    failed_job: str,
+) -> None:
+    results = _graph_outcome(
+        failed_job=failed_job,
+        failure="failure",
+        event="workflow_dispatch",
+        ref="refs/heads/release/1.0",
+    )
+    assert results["build-images"] == "skipped"
     assert results["promote"] == "skipped"
 
 

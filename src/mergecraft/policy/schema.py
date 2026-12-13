@@ -17,6 +17,24 @@ class PolicyConfigError(ValueError):
     """Raised when a policy document violates the schema or carries unknown keys."""
 
 
+def scope_uses_directory_spelling(pattern: str) -> bool:
+    """True when ``pattern`` starts or ends with ``/`` — the two silent spellings."""
+    return pattern.startswith("/") or pattern.endswith("/")
+
+
+def normalise_scope_path(pattern: str) -> str:
+    """Return the rule-scope spelling of ``pattern``.
+
+    A leading ``/`` is dropped and a trailing ``/`` means the whole directory
+    (``infra/`` becomes ``infra/**``). Every other pattern is left exactly as
+    written, so a narrow ``*.tf`` keeps reporting its ``scope_narrowed`` row.
+    """
+    normalised = pattern.removeprefix("/")
+    if normalised.endswith("/"):
+        return f"{normalised.rstrip('/')}/**"
+    return normalised
+
+
 class RuleScope(BaseModel):
     """Optional scope dimensions for a policy rule."""
 
@@ -28,6 +46,12 @@ class RuleScope(BaseModel):
     path: str | None = None
     language: str | None = None
     symbol: str | None = None
+
+    @field_validator("path")
+    @classmethod
+    def _normalise_directory_spelling(cls, value: str | None) -> str | None:
+        """Accept the two directory spellings operators write for a rule scope."""
+        return None if value is None else normalise_scope_path(value)
 
 
 class RuleEvidence(BaseModel):

@@ -1,0 +1,11 @@
+Copied byte for byte from alexhawat/my-ci.
+
+repository: alexhawat/my-ci
+commit: e9bdbce4f9a05e1dfe35c287df5f4e8d636ffbd9
+plan: my-ci plan 0008 (agent editor routes), merged as pull request #109 (74d4835)
+fixtures introduced: c99b13d
+source path: tests/fixtures/editor-contract/agent/
+contract: 1
+
+The five files are the recorded answers of the agent editor routes of my-ci spec §8.
+Each maps a scenario name to {"request", "status", "body"}. Values are synthetic.

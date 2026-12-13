@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from mergecraft.mcp.context import ToolContext
     from mergecraft.mcp.tool_state import ToolState
 
-HarnessName = Literal["claude", "opencode", "codex", "gemini", "cursor"]
+HarnessName = Literal["agents-sdk", "claude", "opencode", "codex", "gemini", "cursor"]
 
 _REVIEWER_DESCRIPTION = (
     "Read-only review subagent for lens-based code review. "
@@ -450,6 +450,17 @@ def render_agents(
         tool_state=tool_state,
     )
 
+    if harness_name == "agents-sdk":
+        payload = {
+            binding.agent_id: {
+                "role": binding.role.value,
+                "instructions": resolve_prompt_text(
+                    binding.prompt_id, version=binding.prompt_version
+                ),
+            }
+            for binding in bindings
+        }
+        return HarnessRenderResult(harness_name, payload, tuple(payload))
     if harness_name == "claude":
         return _render_claude(bindings, ctx=ctx, settings=settings)
     if harness_name == "opencode":
@@ -512,6 +523,30 @@ def _requested_model_head(ctx: AgentRunContext) -> str | None:
     return raw.strip() or None
 
 
+def _reviewer_batches_without_bound(
+    registry: Registry,
+    batches: tuple[tuple[str, ...], ...],
+) -> tuple[tuple[str, ...], ...]:
+    """Drop bound reviewers from the batches the harness is told to dispatch.
+
+    A bound reviewer's key is written by the server for its attempt, so the
+    primary harness must not launch it; an empty level disappears entirely.
+    """
+    from mergecraft.agents.registry import AgentRole
+
+    bound = {
+        binding.agent_id
+        for binding in registry.resolve_roles(AgentRole.reviewer)
+        if binding.credential_env
+    }
+    if not bound:
+        return batches
+    filtered = tuple(
+        tuple(agent_id for agent_id in batch if agent_id not in bound) for batch in batches
+    )
+    return tuple(batch for batch in filtered if batch)
+
+
 def render_for_run(
     ctx: AgentRunContext,
     harness: HarnessName,
@@ -530,7 +565,7 @@ def render_for_run(
     registry = load_registry(
         settings=settings, repo_root=root, model_head=_requested_model_head(ctx)
     )
-    batches = reviewer_dispatch_batches(registry)
+    batches = _reviewer_batches_without_bound(registry, reviewer_dispatch_batches(registry))
     dispatch_instructions = format_reviewer_dispatch_instructions(batches)
     roster = (
         tuple(selected)

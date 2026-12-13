@@ -13,6 +13,7 @@ Exports:
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import shutil
 from pathlib import Path
@@ -60,6 +61,9 @@ def agent_binary_available(slug: str) -> bool:
 
     settings = load_repo_settings(root=Path.cwd(), load_learnings_files=False)
     entry = lookup_registry_entry(settings, provider)
+    selected = AgentRuntimeEnv().agent or settings.harness or (entry.harness if entry else None)
+    if selected == "agents-sdk":
+        return provider == "openai" and importlib.util.find_spec("agents") is not None
     if entry is not None and entry.harness == "opencode":
         return True
 
@@ -98,6 +102,7 @@ def agent_mode_for_slug(slug: str, *, settings: RepoSettings | None = None) -> s
 
 
 NATIVE_HARNESS_PROVIDERS: dict[str, frozenset[str]] = {
+    "agents-sdk": frozenset({"openai"}),
     "codex": frozenset({"openai"}),
     "claude": frozenset({"anthropic"}),
     "gemini": frozenset({"google"}),
@@ -158,6 +163,10 @@ def resolve_harness(settings: RepoSettings, slug: str) -> str:
     from mergecraft.config.runtime_provider_registry import registry_harness_for_provider
 
     provider = agent_provider_for_slug(slug)
+    if AgentRuntimeEnv().agent == "agents-sdk":
+        if provider != "openai":
+            raise ModelFallbackPolicyError("agents-sdk requires an openai/ model")
+        return "agents-sdk"
 
     if settings.harness is not None and settings.harness != "opencode":
         _raise_if_curated_requires_opencode(slug, settings.harness)
@@ -296,6 +305,8 @@ def resolve_runtime_agent(
     """
     env_agent = AgentRuntimeEnv().agent or ""
     if env_agent:
+        if env_agent == "agents-sdk" and model and "/" in model and not model.startswith("openai/"):
+            raise ModelFallbackPolicyError("agents-sdk requires an openai/ model")
         if env_agent in agents:
             return resolve_agent(env_agent)
         logger.warning(
@@ -337,6 +348,9 @@ def resolve_runtime_agent(
         )
 
         if provider == "openai":
+            sdk_entry = lookup_registry_entry(resolved_settings, provider)
+            if sdk_entry is not None and sdk_entry.harness == "agents-sdk":
+                return agents["agents-sdk"]
             if credentials.has_codex_subscription_auth() or credentials.has_openai_api_key_auth():
                 return agents["codex"]
             openai_entry = lookup_registry_entry(resolved_settings, provider)

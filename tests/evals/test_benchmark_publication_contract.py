@@ -54,29 +54,113 @@ def _aggregate() -> AggregateScoreReport:
     )
 
 
-def _write_prerequisites(root: Path, patch_hash: str, baseline_hash: str) -> tuple[str, str]:
-    label_receipt = root / "receipts" / "labels.json"
-    judge_receipt = root / "receipts" / "judge.json"
-    label_receipt.parent.mkdir()
-    label_receipt.write_text(
+def _provenance(number: int, case_class: str = "defective") -> dict[str, Any]:
+    """A valid permissive-licence provenance record for a test-only case."""
+    repo = f"example-org/example-{number:03d}"
+    base = hashlib.sha256(f"base-{number}".encode()).hexdigest()[:40]
+    head = hashlib.sha256(f"head-{number}".encode()).hexdigest()[:40]
+    fix = hashlib.sha256(f"fix-{number}".encode()).hexdigest()[:40]
+    return {
+        "source_repo": repo,
+        "pull_url": f"https://github.com/{repo}/pull/{number}",
+        "base_sha": base,
+        "head_sha": head,
+        "fix_commit_url": (
+            f"https://github.com/{repo}/commit/{fix}" if case_class == "defective" else None
+        ),
+        "licence_spdx": "MIT",
+        "licence_url": f"https://github.com/{repo}/blob/{head}/LICENSE",
+        "selected_by": f"sample:20260922:{number}",
+        "class": case_class,
+        "excluded_reason": None,
+    }
+
+
+def _two_rater_receipt(
+    root: Path,
+    case_hashes: dict[str, dict[str, Any]],
+    labels: dict[str, tuple[str, list[str]]],
+) -> str:
+    """Write two identical synthetic label sets, a resolution and a 1.1.0 receipt."""
+    receipt_dir = root / "receipts"
+    receipt_dir.mkdir(parents=True, exist_ok=True)
+    raters = ("rater-a", "rater-b")
+    pins: dict[str, dict[str, str]] = {}
+    for rater in raters:
+        path = receipt_dir / f"{rater}.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "rater": rater,
+                    "labeled_at": "2026-09-22T09:00:00Z",
+                    "cases": {
+                        case_id: {"class": case_class, "locations": locations}
+                        for case_id, (case_class, locations) in labels.items()
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        pins[rater] = {"path": path.relative_to(root).as_posix(), "sha256": _digest(path)}
+    resolution = root / "receipts" / "resolution.json"
+    resolution.write_text(
         json.dumps(
             {
-                "schema_version": "1.0.0",
-                "corpus_commit": CORPUS_COMMIT,
-                "case_hashes": {
-                    "case-1": {
-                        "patch_sha256": patch_hash,
-                        "baseline_sha256": baseline_hash,
-                        "closed_world": False,
+                "resolved_by": raters[0],
+                "resolved_at": "2026-09-22T10:00:00Z",
+                "cases": {
+                    case_id: {
+                        "raters": {
+                            rater: {"class": case_class, "locations": locations} for rater in raters
+                        },
+                        "final": {"class": case_class, "locations": locations},
+                        "discussion": None,
+                        "agreed_by": list(raters),
+                        "date": "2026-09-22T10:00:00Z",
                     }
+                    for case_id, (case_class, locations) in labels.items()
                 },
+            }
+        ),
+        encoding="utf-8",
+    )
+    receipt = root / "receipts" / "labels.json"
+    receipt.write_text(
+        json.dumps(
+            {
+                "schema_version": "1.1.0",
+                "corpus_commit": CORPUS_COMMIT,
+                "case_hashes": case_hashes,
                 "label_status": "independently_adjudicated",
-                "adjudicator_login": "reviewer",
+                "raters": list(raters),
+                "label_sets": pins,
+                "agreement": {"case_kappa": 1.0, "location_agreement": 1.0},
+                "resolution": {
+                    "path": resolution.relative_to(root).as_posix(),
+                    "sha256": _digest(resolution),
+                },
                 "adjudicated_at": WHEN.isoformat(),
             }
         ),
         encoding="utf-8",
     )
+    return _digest(receipt)
+
+
+def _write_prerequisites(root: Path, patch_hash: str, baseline_hash: str) -> tuple[str, str]:
+    _two_rater_receipt(
+        root,
+        {
+            "case-1": {
+                "patch_sha256": patch_hash,
+                "baseline_sha256": baseline_hash,
+                "closed_world": False,
+            }
+        },
+        {"case-1": ("defective", ["a.py:1"])},
+    )
+    judge_receipt = root / "receipts" / "judge.json"
+    label_receipt = root / "receipts" / "labels.json"
     class_metrics = {
         label: {
             "support": 1,
@@ -291,10 +375,12 @@ def _campaign(tmp_path: Path) -> tuple[Path, list[Path]]:
                 "baseline_sha256": baseline_hash,
                 "closed_world": False,
                 "label_status": "independently_adjudicated",
+                "provenance": _provenance(1),
             }
         ],
         "detection_label_receipt_path": "receipts/labels.json",
         "detection_label_receipt_sha256": label_hash,
+        "scoring": "judge",
         "judge_calibration_receipt_path": "receipts/judge.json",
         "judge_calibration_receipt_sha256": judge_hash,
         "models": list(MODELS),
@@ -408,10 +494,12 @@ def test_manifest_rejects_same_provider_agent_seeded_and_nonfinite_budget() -> N
                 "baseline_sha256": "2" * 64,
                 "closed_world": False,
                 "label_status": "independently_adjudicated",
+                "provenance": _provenance(1),
             }
         ],
         "detection_label_receipt_path": "labels.json",
         "detection_label_receipt_sha256": "3" * 64,
+        "scoring": "judge",
         "judge_calibration_receipt_path": "judge.json",
         "judge_calibration_receipt_sha256": "4" * 64,
         "models": ["openai/a", "openai/b"],
@@ -598,3 +686,19 @@ def test_publication_refuses_a_result_from_a_dirty_working_tree(tmp_path: Path) 
     results[0].write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(ValueError, match="uncommitted changes"):
         build_publication(manifest, results)
+
+
+def test_location_scored_publication_reports_no_judge(tmp_path: Path) -> None:
+    manifest_path, results = _campaign(tmp_path)
+    payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    payload["scoring"] = "location"
+    payload.pop("judge_calibration_receipt_path")
+    payload.pop("judge_calibration_receipt_sha256")
+    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+    summary = build_publication(manifest_path, results)
+    assert summary.judge_candidate_id is None
+    assert summary.judge_prompt_sha256 is None
+    _, report_path = write_publication(summary, output_dir=tmp_path / "published-location")
+    report = report_path.read_text(encoding="utf-8")
+    assert "no model judge" in report
+    assert "Judge candidate" not in report

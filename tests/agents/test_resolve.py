@@ -37,7 +37,7 @@ def test_resolve_agent_claude_opencode_codex_gemini_and_cursor() -> None:
     assert codex_agent.name == "codex"
     assert gemini_agent.name == "gemini"
     assert cursor_agent.name == "cursor"
-    assert set(agents) == {"claude", "codex", "cursor", "gemini", "opencode"}
+    assert set(agents) == {"agents-sdk", "claude", "codex", "cursor", "gemini", "opencode"}
 
 
 def test_resolve_agent_unknown_raises() -> None:

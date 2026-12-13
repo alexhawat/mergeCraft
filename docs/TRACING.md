@@ -208,7 +208,7 @@ explicit purge). A bound `enterprise.retentionDays` overrides it.
 The `enterprise:` block's `telemetry`, `allowedRegions` and `retentionDays`
 apply to trace export:
 
-- `telemetry: off` / `opt-out` builds no `logfire` / `otel` sink.
+- `telemetry: opt-out` is an accepted spelling of `telemetry: off`: both build no `logfire` / `otel` sink and have the same behaviour.
 - A non-empty `allowedRegions` refuses a remote sink whose destination region
   is not allowed (the sink is skipped with a warning; the review continues).
   A `logfire` sink exports to its `region` (`us` by default), so the default
@@ -356,7 +356,9 @@ through to `None`, i.e. only (1) or (2) can lift the cap.
 ```yaml
 tracing:
   enabled: true
-  to: logfire
+  sinks:
+    - type: logfire
+      tokenRef: LOGFIRE_TOKEN
   content: full
   exportUntrustedContent: true
 ```
@@ -854,7 +856,7 @@ file that is missing.
 
 ```text
 mergecraft review --tracing|--no-tracing [--tracing-to <shorthand>] \
-                       [--trace-dir <path>] [--logfire-token <token>] \
+                       [--trace-dir <path>] [--logfire-token -] \
                        [--otel-endpoint <url>] \
                        [--tracing-content off|metadata|redacted|full] \
                        [--tracing-export-untrusted-content]

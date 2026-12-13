@@ -98,7 +98,7 @@ mergecraft review --cwd ../feature-wt --base origin/main # linked worktree vs or
 mergecraft review --repo .                               # explicit local checkout
 mergecraft review --repo owner/repo --head feature --base main   # public GitHub repo at a branch
 mergecraft review --repo owner/repo --head pull/42/head --base main  # open or past GitHub PR
-mergecraft review --repo https://github.com/o/r --token "$GH_TOKEN"  # private repo
+mergecraft review --repo https://github.com/o/r # private repo, reads GH_TOKEN
 mergecraft review --staged                               # staged changes only
 mergecraft review --diff changes.patch --dry-run         # inspect the prompt, no LLM call
 gh pr diff 42 > /tmp/pr-42.diff && mergecraft review --diff /tmp/pr-42.diff
@@ -162,7 +162,7 @@ permissions:
 jobs:
   review:
     steps:
-      - uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+      - uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
         with:
           sarif_upload: enabled
 ```
@@ -180,7 +180,7 @@ Every run can emit a per-request span tree — to local JSONL, to
 default:
 
 ```yaml
-- uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
   with:
     tracing: enabled
     tracing-to: logfire
@@ -217,7 +217,10 @@ issues-showcase-readiness follow-up. -->
   with no mergeCraft-operated service in the path. If `jev.enabled: true` and
   `TYPESAFE_API_KEY` are set, Jev also sends review content to TypeSafe without
   redaction; see [Data sent to TypeSafe](jev-gate-patterns.md#data-sent-to-typesafe).
-  The GitHub Action's PR review does not call Jev in this release.
+  This includes the GitHub Action's PR review: every run that writes its run
+  record (full, lite, or with no accepted verdict, and untrusted runs too)
+  sends the PR diff, the findings and the claims in the review body; the answer
+  is advisory and never changes the approval.
 - **Comment triggers are authorized, not authenticated-by-content** — only
   `OWNER`/`MEMBER`/`COLLABORATOR` associations can invoke; the body is never
   consulted. Two opt-in knobs (`allow_pr_target_comments`,
@@ -226,11 +229,13 @@ issues-showcase-readiness follow-up. -->
   maintainer-associated authors promote to `## Active`, and active entries are
   nonce-fenced before the model reads them.
 - **The approval check is structural** — `success` requires a completed trusted
-  run with no Critical/Major findings; `failure` on any blocker; `neutral` for
-  crashes, timeouts, and untrusted tiers. The agent's narrative approval is
-  advisory only. This check is the merge gate; a formal APPROVE review needs
-  `trust.selfReview: full` plus `prApproveEnabled` — see
-  [trust policy](trust-policy.md).
+  run with no Critical/Major findings **and an accepted review verdict for the
+  reviewed commit**; `failure` on any blocker; `neutral` for crashes, timeouts,
+  untrusted tiers, and runs that accepted no verdict (including Plan mode, no
+  selected mode, a summary-only incremental review and the shadow protocol). The
+  agent's narrative approval is advisory only. This check is the merge gate; a
+  formal APPROVE review needs `trust.selfReview: full` plus `prApproveEnabled` —
+  see [trust policy](trust-policy.md).
 - **Analyzers under low trust run untrusted-only** — no secrets, no network, no
   PR-authored command construction; exclusions are reported as named skips.
 - **Agent subprocess env is an explicit name list, not a prefix allowlist** —
@@ -308,6 +313,124 @@ head branch — the base moved, say — because nothing then re-triggers the run
 A conflicted PR is unmergeable on its own account anyway, so weigh this against
 running with secrets in scope rather than treating it as decisive.
 
+## The `test` integration branch
+
+Every change to this repository lands on the long-lived `test` branch first.
+`test` is the only branch that can merge into `main`.
+
+**A pull request into `test` runs the mergeCraft review and one CI tier.**
+`mergecraft.yml` lists `test` in its `pull_request_target` branch list, so the
+pull request gets `mergecraft review` and the `mergecraft-approval` check.
+`ci-test.yml` runs one job, `Verify (test tier)`: `make lint`, `make typecheck`
+and `make test` on the bootstrap action's default Python, with read-only
+permissions and no secret. A new push to the pull request cancels the run for
+the previous head. A documentation-only change is classified the way `ci.yml`
+classifies it, and the job then reports success without running the steps.
+No other workflow with a `pull_request` or `push` trigger selects `test`:
+`ci.yml`, `integration.yml`, `codeql.yml` and `ci-matrix.yml` do not list it,
+and `agents-sdk-smoke.yml` ignores it, so the full matrix still runs once, on
+the promotion pull request. The review normally waits for the required
+`Verify (…)` jobs of `main` so it can read their results; for a `test` base it
+does not wait when none exist on the head commit. A test in `tests/ci/` fails
+if another workflow starts selecting `test`.
+
+Four other workflows still start for a `test` pull request, and none of them
+does CI work for it:
+
+| Workflow | When it runs | What it does for a `test` pull request |
+|---|---|---|
+| `changelog-preview.yml` | opened, synchronized, edited, labelled | Nothing: its one job is skipped when the base is `test`. The preview is posted on the promotion pull request |
+| `auto-close-fixed-issues.yml` | on close | When the pull request is merged, closes the issues its body names with a closing keyword. This happens before the change reaches `main` |
+| `findings-carryover.yml` | on close | Files an issue for each mergeCraft review finding the pull request left unresolved |
+| `bump-action-pin.yml` | on close | Nothing, unless the merged head branch is `chore/action-manifest-*`. For that branch it checks out `test` and opens the action-pin pull request against it |
+
+**What gates a merge into `test`** is the `protect-test` ruleset: a pull
+request, a passing `mergecraft review` and a passing `Verify (test tier)`, both
+required from GitHub Actions. A documentation-only pull request still reports
+`Verify (test tier)`, so it can merge. No approving review is required, and the
+branch need not be up to date, so a pull request is not reviewed again each time
+another one merges. `protect-test` has no bypass actor: an administrator cannot
+merge past a failed check or push to `test` directly. Bypass actors are not part
+of the ruleset drift check; read them with
+`gh api repos/<owner>/<repo>/rulesets/<id>`.
+
+**Promotion into `main` is a pull request whose head is `test`.** It runs every
+workflow a pull request into `main` runs: the full CI, the review, and
+`merge-source.yml`. That last workflow reports `Merge source (test only)`, which
+`require-ci-on-main` requires. It passes only when the head is the `test` branch
+of this repository, so a pull request into `main` from any other branch, or from
+a fork, cannot merge; change its base to `test` instead. GitHub rulesets cannot
+restrict the head branch of a pull request, which is why a required check does
+it. The workflow uses `pull_request_target` so that its definition is read from
+`main`: a pull request cannot edit the file to pass its own check. It checks out
+nothing, holds no permission and receives no secret.
+
+Merge a promotion with a **merge commit**, then bring `test` level with `main`
+through a pull request from `main` into `test`, merged with a merge commit; it
+needs the same two checks as any other. A direct push to `test`, such as
+`git push origin origin/main:test`, is refused because `protect-test` has no
+bypass actor. `require-ci-on-main` is strict, so the next promotion cannot merge
+until `test` contains the tip of `main`.
+
+The workflows in this repository that open pull requests open them against
+`test`: the release workflow's merge-back pull request, and the manifest and
+action-pin pull requests from `bump-action-pin.yml`. Their commits reach `main`
+with the next promotion; see [Merge-back](release-process.md#merge-back) and
+[Reaching `main` through `test`](release-process.md#reaching-main-through-test).
+A test in `tests/ci/` fails if a workflow opens a pull request against another
+base.
+
+Dependabot security updates still open against `main`. Retarget those pull
+requests to `test` so they can pass the merge-source guard on promotion.
+Open dependency staging pull requests from `dep_test` into `test`.
+
+## The `dep_test` staging branch
+
+This repository stages dependency updates and mechanical refactors on a
+long-lived `dep_test` branch, then promotes them to `main` together. The branch
+gets CI but no mergeCraft review.
+
+**A pull request into `dep_test`, or a push to it, runs:**
+
+- `ci.yml`: every required `Verify (…)` job, with the same tiers as `main`
+  ([CI tiers](ci-tiers.md)). A push publishes the `mergecraft-coverage-json`
+  artifact that a later `dep_test` pull request's coverage-delta step uses as its
+  baseline.
+- `integration.yml`, `codeql.yml` and `ci-matrix.yml`.
+- Workflows with no branch filter, as for any base: `agents-sdk-smoke.yml`
+  (when its paths change), and `bump-action-pin.yml` when a pull request is
+  closed (its job is skipped unless the merged head branch is
+  `chore/action-manifest-*`).
+
+`dep_test` is listed by name in each of those trigger lists, not matched by a
+pattern.
+
+**The review workflow does not run.** `mergecraft.yml` is a
+`pull_request_target` workflow, so it runs with repository secrets, and its
+branch list leaves `dep_test` out on purpose. A pull request into `dep_test`
+gets no `mergecraft review` and no `mergecraft-approval` check, and costs no
+model call. A test in `tests/ci/` fails if any `pull_request_target` workflow's
+branch list names `dep_test` or has a pattern that matches it.
+
+Three `pull_request_target` workflows have no branch filter, so they also run
+for `dep_test` pull requests. None of them checks out or runs pull-request
+code:
+
+| Workflow | When it runs | What it does for a `dep_test` pull request |
+|---|---|---|
+| `changelog-preview.yml` | opened, synchronized, edited, labelled | Posts a changelog preview comment and status. It receives no repository secrets and is not a required check |
+| `auto-close-fixed-issues.yml` | on close | When the pull request is merged, it closes every issue its body references with a closing keyword (`Closes #N`, `Fixes #N`) and comments that the fix was merged into `dep_test`. This happens before the change reaches `main`, so leave closing keywords out of `dep_test` pull requests that should not close an issue yet |
+| `findings-carryover.yml` | on close | Files an issue for each mergeCraft review finding the pull request left unresolved. A `dep_test` pull request is not reviewed, so it has no findings and the sweep files nothing |
+
+**Promotion goes through `test`.** Only `test` can merge into `main`
+([The `test` integration branch](#the-test-integration-branch)), so a
+`dep_test` promotion is a pull request from `dep_test` into `test`, which gets
+the mergeCraft review, and it reaches `main` with the next promotion of `test`.
+What gates that one is `require-ci-on-main`: ten `Verify (…)` checks,
+`mergecraft review` and `Merge source (test only)`, strict and without a bypass. `protect-main` requires a pull request and resolved review
+threads; no approving review is required, and the admin role can still bypass
+that requirement; see [What gates a merge](ci-tiers.md#what-gates-a-merge).
+
 ## Action pin and evidence artifacts
 
 Pin `uses: alexhawat/mergeCraft@…` to a full commit SHA or a release tag
@@ -358,12 +481,21 @@ Full rationale in the collapsible sections of
 
 ### Approval
 
-mergeCraft posts a COMMENT review plus the `mergecraft review` status check; the
-check is the merge gate. A formal APPROVE needs both authority trust (`trust.selfReview: full`) and
+mergeCraft posts a COMMENT review plus the `mergecraft-approval` check when
+`status_checks` is enabled; the check is the merge gate. A formal APPROVE needs both authority trust (`trust.selfReview: full`) and
 `prApproveEnabled: true`. See [trust policy](trust-policy.md#approval-and-the-merge-gate)
 and [App setup](authentication.md#reviewer-app-identity). How this
 repository runs its own self-review is in
 [`docs/dev/self-review.md`](dev/self-review.md).
+
+GitHub refuses `APPROVE` and `REQUEST_CHANGES` from the account that opened the
+pull request, which happens when the review is published with that person's
+token. mergeCraft then posts the same review as a COMMENT. A refused change
+request keeps its inline comments, its first line says that changes were
+requested, and the `mergecraft-approval` check blocks exactly as it does for a
+published `REQUEST_CHANGES`. A refused approval is posted as a comment and the
+run does not pass. To publish the review event itself, publish with a reviewer
+App or another account's token.
 
 ## Ignoring paths
 
@@ -381,7 +513,7 @@ on:
       - "host/evals/**/*.jsonl"
       - "CHANGELOG.md"
 # ...
-      - uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+      - uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
         with:
           # Leave these out of the diff the reviewer sees on a mixed PR.
           # Newline- or comma-separated globs; `**` crosses directories.
@@ -484,6 +616,22 @@ review:
   `review.fastPath.lite` provider configuration and never grants approval.
   Enable and configure that provider to run lite on drafts. If the diff or
   capped call is unavailable, the Action skips the draft without escalating.
+  A draft lite run does not skip policy: before anything else, the
+  repository's policy rules are evaluated on the complete changed-path list,
+  read for the event's head and base commits. A blocking rule fails
+  `mergecraft-approval` and the `mergecraft` check, also when the draft then
+  stops (lite disabled or without a model, a moved revision, an unavailable
+  diff or capped call). When policy cannot be evaluated (a listing that cannot
+  be pinned or is truncated, a head that moved, an evaluation error), the
+  draft is skipped without the capped call and stays inconclusive.
+  The draft run fetches nothing: the normal review fetches the base commit
+  during its own checkout, which a draft lite run does not do. So on a
+  `pull_request` workflow whose checkout does not hold the base commit (the
+  default `actions/checkout` depth of 1), every draft lite run is skipped as
+  inconclusive, even in a repository without a policy file: without the base
+  commit the run cannot tell that no policy applies. Use `fetch-depth: 0` on
+  that checkout, or `pull_request_target`, whose base-side policy snapshot
+  needs no base commit.
 - `review.triggers.frequency` accepts `everyPush`, `oncePerPr`, and
   `onRequest`. With `oncePerPr`, a push is skipped only after a verified
   mergeCraft review has completed. Formal approvals and requests for changes

@@ -52,6 +52,84 @@ def _tier_gated_field(*, default: Any = None, alias: str | None = None, **kwargs
 _SECURITY_RUNTIME_EXTRA: Literal["forbid"] = "forbid"
 _OPTIONAL_FEATURE_EXTRA: Literal["forbid"] = "forbid"
 
+_CREDENTIAL_ENV_NAME_RE: Final = re.compile(r"^[A-Z][A-Z0-9_]{0,100}$")
+_REFUSED_CREDENTIAL_ENV_PREFIXES: Final = (
+    "GITHUB_",
+    "ACTIONS_",
+    "RUNNER_",
+    "INPUT_",
+    "MERGECRAFT_",
+)
+
+
+class CredentialEnvError(ValueError):
+    """Raised when an ``agents:`` entry's ``credentialEnv`` list is invalid."""
+
+
+def _refused_credential_env_reason(name: str) -> str | None:
+    """Return why *name* may not be a bound credential variable, or ``None``."""
+    from mergecraft.utils.secrets import ALWAYS_STRIP_FROM_AGENT_ENV, is_safe_env_var
+
+    if name in ALWAYS_STRIP_FROM_AGENT_ENV:
+        return "it is a runner credential"
+    if name.startswith(_REFUSED_CREDENTIAL_ENV_PREFIXES):
+        return "it is reserved by the runner or mergeCraft"
+    if is_safe_env_var(name):
+        return "it is a non-secret passthrough variable"
+    return None
+
+
+def validate_credential_env(
+    credential_env: object,
+    model_chain: object,
+    model: object,
+    *,
+    role: object = None,
+) -> None:
+    """Validate one ``credentialEnv`` list against its ``modelChain`` (D1, D10).
+
+    A name must match ``^[A-Z][A-Z0-9_]{0,100}$``, must not be a runner
+    credential or a safe passthrough, and the list must be present only beside
+    a ``modelChain`` of the same length. Names may repeat. Only a reviewer
+    binding dispatches a slot-bound chain, so any other role is refused.
+
+    Raises:
+        CredentialEnvError: The list is malformed, refused, or does not match.
+    """
+    if credential_env is None:
+        return
+    if role is not None and str(role).strip().lower() != "reviewer":
+        raise CredentialEnvError(
+            "credentialEnv is only supported on a reviewer binding: "
+            f"role {str(role)!r} does not dispatch a bound model chain"
+        )
+    if model is not None:
+        raise CredentialEnvError("credentialEnv cannot be combined with model: — remove one")
+    if model_chain is None:
+        raise CredentialEnvError("credentialEnv requires modelChain on the same agent entry")
+    if not isinstance(credential_env, list):
+        raise CredentialEnvError(
+            f"credentialEnv must be a list of variable names, got {type(credential_env).__name__}"
+        )
+    if not isinstance(model_chain, (list, tuple)):
+        raise CredentialEnvError("credentialEnv requires modelChain to be a list")
+    if len(credential_env) != len(model_chain):
+        raise CredentialEnvError(
+            "credentialEnv must have the same length as modelChain: "
+            f"got {len(credential_env)} credentialEnv names and "
+            f"{len(model_chain)} modelChain models"
+        )
+    for raw in credential_env:
+        if not isinstance(raw, str):
+            raise CredentialEnvError(f"credentialEnv name {raw!r} must be a string")
+        if not _CREDENTIAL_ENV_NAME_RE.match(raw):
+            raise CredentialEnvError(
+                f"credentialEnv name {raw!r} must match pattern ^[A-Z][A-Z0-9_]{{0,100}}$"
+            )
+        reason = _refused_credential_env_reason(raw)
+        if reason is not None:
+            raise CredentialEnvError(f"credentialEnv name {raw!r} is refused: {reason}")
+
 
 class _OptionalFeatureModel(BaseModel):
     """Optional-feature config models: ``extra="forbid"`` (D8)."""
@@ -155,6 +233,10 @@ class CiEvidenceSettings(_OptionalFeatureModel):
     (mutmut or Stryker JSON) the reviewer may ingest as survivor findings.
     Empty means no ingest and no extra API call (C-D2).
 
+    ``revertProofArtifacts`` lists workflow artifact names whose revert-proof
+    JSON receipts the reviewer may ingest as weak-test findings. Empty means
+    no ingest and no extra API call (C-D2).
+
     Both attribute to changed functions, which resolves Python only: a report
     for a diff with no Python change records ``changed_function_language_unsupported``.
 
@@ -168,6 +250,7 @@ class CiEvidenceSettings(_OptionalFeatureModel):
     sarif_artifacts: list[str] = Field(default_factory=list, alias="sarifArtifacts")
     coverage_artifacts: list[str] = Field(default_factory=list, alias="coverageArtifacts")
     mutation_artifacts: list[str] = Field(default_factory=list, alias="mutationArtifacts")
+    revert_proof_artifacts: list[str] = Field(default_factory=list, alias="revertProofArtifacts")
     red_green: RedGreenReceiptSettings | None = Field(default=None, alias="redGreen")
 
 
@@ -239,6 +322,12 @@ class MutationSettings(_OptionalFeatureModel):
     path_allowlist: list[str] = Field(default_factory=list, alias="pathAllowlist")
 
 
+class RevertProofSettings(_OptionalFeatureModel):
+    """Revert-proof weak-test evidence. Ships in ``shadow`` so rows never reach ``has_blockers`` (C-D5)."""
+
+    mode: GateMode = "shadow"
+
+
 class GatesSettings(BaseModel):
     """Per-gate mode + override config (#46, #50, D12).
 
@@ -299,6 +388,15 @@ class AgentBindingOverride(BaseModel):
     after: str | None = None
     model: str | None = None
     model_chain: list[str] | None = Field(default=None, alias="modelChain")
+    credential_env: list[str] | None = Field(
+        default=None,
+        alias="credentialEnv",
+        description=(
+            "One environment variable name per ``modelChain`` position. Position i "
+            "runs with its provider's API-key variable taken from NAME[i], for that "
+            "attempt only."
+        ),
+    )
     prompt_id: str | None = Field(default=None, alias="promptId")
     prompt_version: str | None = Field(default=None, alias="promptVersion")
     budget: int | None = None
@@ -320,6 +418,16 @@ class AgentBindingOverride(BaseModel):
         if isinstance(value, str):
             return value.lower()
         return value
+
+    @model_validator(mode="after")
+    def _check_credential_env(self) -> AgentBindingOverride:
+        validate_credential_env(
+            self.credential_env,
+            self.model_chain,
+            self.model,
+            role=self.role,
+        )
+        return self
 
 
 class AnalyzersSettings(BaseModel):
@@ -589,6 +697,44 @@ class ReviewBudgetSettings(BaseModel):
     window_size: int = Field(default=20, alias="windowSize", ge=1)
 
 
+class MergeAttentionSettings(_OptionalFeatureModel):
+    """Merge-attention grade display (#1609). Never affects gating."""
+
+    enabled: bool = Field(
+        default=True,
+        description=(
+            "Compute and show the merge-attention grade on the review summary and run "
+            "record. Does not change approval, checks, or exit codes."
+        ),
+    )
+    include_in_packet: bool = Field(
+        default=True,
+        alias="includeInPacket",
+        description="Persist the grade on the merge evidence packet.",
+    )
+    display_in_summary: bool = Field(
+        default=True,
+        alias="displayInSummary",
+        description="Append the grade block to the published review summary.",
+    )
+    user_facing_globs: list[str] = Field(
+        default_factory=list,
+        alias="userFacingGlobs",
+        description=(
+            "Extra path globs treated as user-facing for end-to-end proof (#1611). "
+            "Merged with built-in defaults for UI, CLI, and public API paths."
+        ),
+    )
+    perf_sensitive_globs: list[str] = Field(
+        default_factory=list,
+        alias="perfSensitiveGlobs",
+        description=(
+            "Extra globs for performance-sensitive changes requiring benchmark or "
+            "profiling proof. Merged with built-in perf defaults."
+        ),
+    )
+
+
 class ReviewSettings(BaseModel):
     """Review-depth knobs that are separate from analyzer placement (RC3, D2)."""
 
@@ -600,6 +746,13 @@ class ReviewSettings(BaseModel):
     # RC3 / D2 — how many Critical/Major findings earn a verifier dispatch per run.
     # ``0`` means verify every eligible finding (no cap).
     verification_budget: int = Field(default=24, alias="verificationBudget", ge=0)
+    # Operator pin for the LLM judge (``mergecraft-verifier``) model identity.
+    # ``None`` keeps the harness-keyed ``PINNED_JUDGE_MODELS`` default;
+    # ``MERGECRAFT_JUDGE_MODEL`` in the environment wins over this value, so a
+    # multi-rung CI workflow can pin the judge per rung. Recorded with every
+    # verdict (``model_pinned=True``) and used as the verifier's default chain
+    # head — it is advisory identity, never a gate.
+    judge_model: str | None = Field(default=None, alias="judgeModel")
     # RC10 / D7 — optional adversarial recall pass after aggregation (default off).
     recall_pass: bool = Field(default=False, alias="recallPass")
     # Changed-line coverage gate (default: an incomplete run is ``inconclusive``).
@@ -700,6 +853,10 @@ class ReviewSettings(BaseModel):
         ),
     )
     budget: ReviewBudgetSettings = Field(default_factory=ReviewBudgetSettings)
+    merge_attention: MergeAttentionSettings = Field(
+        default_factory=MergeAttentionSettings,
+        alias="mergeAttention",
+    )
 
 
 # Evidence keys a repository may declare a proof for under ``policy.evidence``.
@@ -1052,6 +1209,11 @@ class RunBoundsSettings(BaseModel):
 
 _JEV_PINNED_MODEL: Final[str] = "jev-1.13.0"
 _JEV_FLOATING_ALIASES: Final[frozenset[str]] = frozenset({"jev-latest", "jev-preview"})
+# Registered floors that no runtime call site reads; config may not set them.
+_JEV_RETIRED_THRESHOLD_KEYS: Final[tuple[str, ...]] = (
+    "align/v1.same_defect",
+    "align/v1.is_withdrawn_reraise",
+)
 _JEV_PACK_IDS: Final[tuple[str, ...]] = (
     "unit/v1",
     "evidence/v1",
@@ -1169,6 +1331,14 @@ class JevSettings(BaseModel):
             "evidence/v1.relation": 0.5,
         }
     )
+    # Per decision-model overrides of the floors above, keyed by versioned
+    # model id. Empty by default, so every model reads ``thresholds``. No
+    # entry is calibrated until it is fit and checked on human-adjudicated
+    # labels (issues #1645, #736).
+    thresholds_by_model: dict[str, dict[str, Annotated[float, Field(ge=0, le=1)]]] = Field(
+        default_factory=dict,
+        alias="thresholdsByModel",
+    )
 
     @field_validator("thresholds", mode="before")
     @classmethod
@@ -1176,7 +1346,7 @@ class JevSettings(BaseModel):
         if not isinstance(value, dict):
             return value
         result = dict(value)
-        for key in ("align/v1.same_defect", "align/v1.is_withdrawn_reraise"):
+        for key in _JEV_RETIRED_THRESHOLD_KEYS:
             if key in result:
                 result.pop(key)
                 logger.warning(
@@ -1197,6 +1367,65 @@ class JevSettings(BaseModel):
         if certain < likely:
             raise ValueError("unit/v1.certain must be greater than or equal to unit/v1.likely")
         return value
+
+    @field_validator("thresholds_by_model")
+    @classmethod
+    def _validate_model_thresholds(
+        cls, value: dict[str, dict[str, float]]
+    ) -> dict[str, dict[str, float]]:
+        from mergecraft.jev.pack_registry import DEFAULT_THRESHOLDS
+
+        settable = DEFAULT_THRESHOLDS.keys() - set(_JEV_RETIRED_THRESHOLD_KEYS)
+        for model, overrides in value.items():
+            if not model or model != model.strip():
+                raise ValueError("jev.thresholdsByModel keys must be non-empty model ids")
+            if model in _JEV_FLOATING_ALIASES:
+                raise ValueError(
+                    f"jev.thresholdsByModel.{model}: use a versioned model id, not a floating alias"
+                )
+            unknown = sorted(set(overrides) - settable)
+            if unknown:
+                raise ValueError(
+                    f"jev.thresholdsByModel.{model}: unknown Jev threshold(s): {', '.join(unknown)}"
+                )
+        return value
+
+    @model_validator(mode="after")
+    def _model_unit_floors_stay_ordered(self) -> JevSettings:
+        from mergecraft.jev.pack_registry import DEFAULT_THRESHOLDS
+
+        def effective(key: str, model: str) -> float:
+            configured = self.threshold(key, model=model)
+            return DEFAULT_THRESHOLDS[key] if configured is None else configured
+
+        for model in self.thresholds_by_model:
+            if effective("unit/v1.certain", model) < effective("unit/v1.likely", model):
+                raise ValueError(
+                    f"jev.thresholdsByModel.{model}: unit/v1.certain must be greater "
+                    "than or equal to unit/v1.likely"
+                )
+        return self
+
+    def threshold(self, key: str, *, model: str | None = None) -> float | None:
+        """Return the configured floor for ``key`` as seen by one decision model.
+
+        Lookup order: the ``thresholdsByModel`` entry for ``model``, then the
+        shared ``thresholds`` map. A model with no entry, or an entry that does
+        not name ``key``, reads the shared value, so an empty
+        ``thresholdsByModel`` leaves every floor where it is today.
+
+        Args:
+            key: ``{pack_id}.{name}`` threshold key, e.g. ``unit/v1.certain``.
+            model: Decision-model id. Defaults to the running ``jev.model``.
+
+        Returns:
+            float | None: The configured floor, or ``None`` when neither map
+            names ``key`` and the caller should use its built-in default.
+        """
+        overrides = self.thresholds_by_model.get(self.model if model is None else model, {})
+        if key in overrides:
+            return overrides[key]
+        return self.thresholds.get(key)
 
     @field_validator("model")
     @classmethod
@@ -1253,7 +1482,7 @@ class RepoSettings(BaseModel):
     schema_version: str = Field(default=CONFIG_SCHEMA_VERSION, alias="schemaVersion")
     # HA3 / D11 — explicit harness selection. When unset, ``utils/agent_resolve``
     # infers the runtime from the model slug (today's behaviour).
-    harness: Literal["opencode", "codex", "claude", "gemini", "cursor"] | None = None
+    harness: Literal["agents-sdk", "opencode", "codex", "claude", "gemini", "cursor"] | None = None
     # Slice 6 — fail an attempt that stops emitting stream events for this many
     # seconds. Distinct from the wall-clock attempt budget: a silent provider is
     # diagnosed as a stall (infra_error), not as a review that ran out of time.
@@ -1324,6 +1553,9 @@ class RepoSettings(BaseModel):
     ci_evidence: CiEvidenceSettings = Field(default_factory=CiEvidenceSettings, alias="ciEvidence")
     coverage: CoverageSettings = Field(default_factory=CoverageSettings)
     mutation: MutationSettings = Field(default_factory=MutationSettings)
+    revert_proof: RevertProofSettings = Field(
+        default_factory=RevertProofSettings, alias="revertProof"
+    )
     analyzers: AnalyzersSettings = Field(default_factory=AnalyzersSettings)
     review: ReviewSettings = Field(default_factory=ReviewSettings)
     agents: dict[str, AgentBindingOverride] = Field(default_factory=dict)
@@ -1614,14 +1846,18 @@ def _workspace_root(explicit: Path | None = None) -> Path:
 
 
 def _read_text(path: Path) -> str | None:
+    """Read one learnings-adjacent text file, replacing undecodable bytes.
+
+    The learnings files inform a review; a bad byte costs that byte, not the run.
+    ``config.yaml`` is not read here and still fails closed on undecodable input.
+    """
     if not path.is_file():
         return None
     try:
-        text = path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         logger.warning("failed to read {}: {}", path, exc)
         return None
-    return text
 
 
 def _known_analyzer_ids_from_catalog() -> frozenset[str]:
@@ -1698,9 +1934,11 @@ def load_learnings(
     learnings_path: Path | str | None = None,
 ) -> tuple[str | None, list[LearningsHeading]]:
     """Load ``.mergecraft/learnings.md`` (or ``learnings_path``) and parse TOC."""
+    from mergecraft.utils.learnings import load_learnings_text
+
     base = _workspace_root(root)
     path = Path(learnings_path) if learnings_path is not None else base / _LEARNINGS_REL
-    body = _read_text(path)
+    body = load_learnings_text(path)
     if body is None:
         return None, []
     return body, parse_learnings_headings(body)

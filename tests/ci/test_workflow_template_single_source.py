@@ -17,7 +17,7 @@ import pytest
 import yaml
 from scripts.render_example_workflows import render_all
 
-from mergecraft.cli.init_cmd import _workflow_template
+from mergecraft.cli.init_cmd import workflow_template
 from tests.ci.workflow_support import REPO_ROOT
 
 _EXPRESSION = re.compile(r"\$\{\{.*?\}\}", re.S)
@@ -36,18 +36,18 @@ def _read(relative: str) -> str:
 
 
 def test_init_scaffold_equals_the_minimal_example() -> None:
-    assert _workflow_template() == _read("examples/workflows/mergecraft.yml")
+    assert workflow_template() == _read("examples/workflows/mergecraft.yml")
 
 
 def test_init_scaffold_equals_the_rendered_minimal_template() -> None:
-    assert _workflow_template() == render_all()["minimal"]
+    assert workflow_template() == render_all()["minimal"]
 
 
 @pytest.mark.parametrize("relative", _CONSUMER_SURFACES)
 def test_no_surface_grants_id_token(relative: str) -> None:
     """mergeCraft never mints OIDC tokens, so no copied workflow should request one."""
     assert "id-token" not in _read(relative)
-    assert "id-token" not in _workflow_template()
+    assert "id-token" not in workflow_template()
 
 
 def test_readme_example_does_not_grant_id_token() -> None:
@@ -59,7 +59,7 @@ def test_readme_example_does_not_grant_id_token() -> None:
 
 def test_minimal_template_has_no_unusable_installation_token_step() -> None:
     """``./get-installation-token`` is a path inside this repo; a consumer cannot use it."""
-    for text in (_workflow_template(), _read("examples/workflows/mergecraft.yml")):
+    for text in (workflow_template(), _read("examples/workflows/mergecraft.yml")):
         assert "./get-installation-token" not in text
         assert "get-installation-token" not in text
 

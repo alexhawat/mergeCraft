@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -60,6 +61,29 @@ _PIP_AUDIT_FINDINGS: dict[str, Any] = {
     "fixes": [],
 }
 _BANDIT_CLEAN: dict[str, Any] = {"results": [], "errors": []}
+_NPM_CLEAN: dict[str, Any] = {"auditReportVersion": 2, "vulnerabilities": {}, "metadata": {}}
+_NPM_HIGH: dict[str, Any] = {
+    "auditReportVersion": 2,
+    "vulnerabilities": {
+        "left-pad": {
+            "name": "left-pad",
+            "severity": "high",
+            "via": [
+                {
+                    "source": 1,
+                    "name": "left-pad",
+                    "title": "Prototype pollution",
+                    "url": "https://github.com/advisories/GHSA-aaaa-bbbb-cccc",
+                    "severity": "high",
+                }
+            ],
+            "range": "<1.3.0",
+            "nodes": ["node_modules/left-pad"],
+            "fixAvailable": False,
+        }
+    },
+    "metadata": {},
+}
 _TRIVY_CLEAN: dict[str, Any] = {
     "Metadata": {"RepoDigests": ["ghcr.io/alexhawat/mergecraft@sha256:" + "a" * 64]},
     "Results": [{"Target": "debian", "Vulnerabilities": None}],
@@ -94,20 +118,29 @@ def _run(
     *,
     pip_audit: Any = _PIP_AUDIT_CLEAN,
     bandit: Any = _BANDIT_CLEAN,
+    npm_audit: Any = _NPM_CLEAN,
     lockcheck: str = "pass",
     latest: Any = _TRIVY_CLEAN,
     analyzers: Any = _TRIVY_CLEAN,
+    waivers: str | None = None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> tuple[dict[str, str], Path]:
     output = tmp_path / "github_output"
     output.write_text("", encoding="utf-8")
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
     body = tmp_path / "body.md"
+    npm_path = (
+        _write(tmp_path, "npm-audit.json", npm_audit)
+        if npm_audit is not None
+        else tmp_path / "absent-npm-audit.json"
+    )
     args = [
         "--pip-audit",
         str(_write(tmp_path, "pip-audit.json", pip_audit) if pip_audit is not None else "x"),
         "--bandit",
         str(_write(tmp_path, "bandit.json", bandit)),
+        "--npm-audit",
+        str(npm_path),
         "--lockcheck",
         lockcheck,
         "--image",
@@ -119,6 +152,10 @@ def _run(
         "--body-out",
         str(body),
     ]
+    if waivers is not None:
+        waivers_path = tmp_path / "scanner-waivers.toml"
+        waivers_path.write_text(waivers, encoding="utf-8")
+        args.extend(["--waivers", str(waivers_path)])
     assert sweep.main(args) == 0
     outputs = dict(
         line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines() if line
@@ -254,3 +291,68 @@ def test_an_unparseable_trivy_report_is_incomplete(
 ) -> None:
     outputs, _ = _run(tmp_path, latest=["not", "an", "object"], monkeypatch=monkeypatch)
     assert outputs["status"] == "incomplete"
+
+
+def test_parse_npm_audit_keeps_high_findings_and_marks_a_missing_fix() -> None:
+    found = sweep.parse_npm_audit(_NPM_HIGH)
+    assert [
+        (row.source, row.package, row.installed, row.fixed, row.advisory_id) for row in found
+    ] == [("npm", "left-pad", "<1.3.0", "none published", "GHSA-aaaa-bbbb-cccc")]
+
+
+def test_parse_npm_audit_marks_an_available_fix() -> None:
+    report = {
+        "vulnerabilities": {
+            "lodash": {
+                "severity": "critical",
+                "range": "<4.17.21",
+                "via": [{"source": 42, "url": "https://github.com/advisories/GHSA-dddd"}],
+                "fixAvailable": True,
+            }
+        }
+    }
+    found = sweep.parse_npm_audit(report)
+    assert found[0].fixed == "next release"
+    assert found[0].advisory_id == "GHSA-dddd"
+
+
+def test_a_waived_npm_advisory_is_not_filed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    expires = (datetime.now(tz=UTC).date() + timedelta(days=30)).isoformat()
+    waivers = (
+        "[[waiver]]\n"
+        'scanner = "npm-audit"\n'
+        'rule = "left-pad"\n'
+        'justification = "fixture only"\n'
+        f"expires = {expires}\n"
+    )
+    outputs, body = _run(tmp_path, npm_audit=_NPM_HIGH, waivers=waivers, monkeypatch=monkeypatch)
+    assert outputs["status"] == "clear"
+    assert not body.exists()
+
+
+def test_a_missing_npm_report_is_incomplete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    outputs, body = _run(tmp_path, npm_audit=None, monkeypatch=monkeypatch)
+    assert outputs["status"] == "incomplete"
+    assert not body.exists()
+    assert "npm-audit" in capsys.readouterr().out
+
+
+def test_an_expired_waiver_makes_the_sweep_incomplete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A waiver that expires after merge must not crash the report job."""
+    waivers = (
+        "[[waiver]]\n"
+        'scanner = "npm-audit"\n'
+        'rule = "left-pad"\n'
+        'justification = "fixture only"\n'
+        "expires = 2020-01-01\n"
+    )
+    outputs, body = _run(tmp_path, npm_audit=_NPM_HIGH, waivers=waivers, monkeypatch=monkeypatch)
+    assert outputs["status"] == "incomplete"
+    assert not body.exists()
+    assert "scanner waivers" in capsys.readouterr().out

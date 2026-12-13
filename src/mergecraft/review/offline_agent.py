@@ -223,6 +223,11 @@ def _prepare_offline_agent(
     setup_script_skip_reason = bind_filtered_execution_settings(settings, resolved_tier, drops)
     if setup_script_skip_reason:
         tool_state.setup_script_skip_reason = setup_script_skip_reason
+    from mergecraft.config.env import AgentRuntimeEnv
+
+    if AgentRuntimeEnv().agents_sdk_harvest_port is not None:
+        # Preparation and dispatch must share the same single-model policy.
+        settings = settings.model_copy(update={"model_pin": True})
     chain = effective_model_chain(settings, head=model, pin=settings.model_pin)
     if not chain:
         raise ConfigurationError(

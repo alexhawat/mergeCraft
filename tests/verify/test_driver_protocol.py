@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import inspect
+import subprocess
+import sys
 from pathlib import Path
 from typing import get_type_hints
 
@@ -29,6 +31,40 @@ PROTOCOL_METHODS: tuple[str, ...] = (
     "set_cookies",
     "console_messages",
 )
+
+_VERIFY_SEAM_MODULES: tuple[str, ...] = (
+    "mergecraft.verify.artifacts",
+    "mergecraft.verify.driver",
+    "mergecraft.verify.extra",
+    "mergecraft.verify.jev_seam",
+    "mergecraft.verify.models",
+    "mergecraft.verify.review",
+    "mergecraft.verify.runner",
+)
+
+# Runs in a fresh interpreter: records every Playwright lookup while the seam
+# modules named in argv are imported, then prints them comma-separated.
+_PLAYWRIGHT_IMPORT_PROBE = """
+import importlib
+import sys
+
+
+class _RecordPlaywright:
+    def __init__(self):
+        self.attempts = []
+
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.split(".", 1)[0] == "playwright":
+            self.attempts.append(fullname)
+        return None
+
+
+probe = _RecordPlaywright()
+sys.meta_path.insert(0, probe)
+for name in sys.argv[1:]:
+    importlib.import_module(name)
+print(",".join(probe.attempts))
+"""
 
 
 def test_protocol_declares_every_driver_method() -> None:
@@ -147,10 +183,19 @@ async def test_unreachable_url_raises_on_protocol_navigate() -> None:
 
 
 def test_protocol_module_does_not_import_playwright() -> None:
-    """Nothing in the verify seam may import Playwright."""
-    import sys
+    """Nothing in the verify seam may import Playwright, even behind ``try``/``except``.
 
-    existing = {name for name in sys.modules if name.split(".", 1)[0] == "playwright"}
-    import_verify("driver")
-    after = {name for name in sys.modules if name.split(".", 1)[0] == "playwright"}
-    assert after == existing
+    The package ``__init__`` re-exports nothing, so importing one submodule no
+    longer loads the rest; every seam module is named explicitly. A fresh
+    interpreter keeps earlier tests from having preloaded them, and the probe
+    records lookups so the check holds whether or not Playwright is installed.
+    """
+    result = subprocess.run(
+        [sys.executable, "-c", _PLAYWRIGHT_IMPORT_PROBE, *_VERIFY_SEAM_MODULES],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "", f"Playwright lookups: {result.stdout.strip()}"

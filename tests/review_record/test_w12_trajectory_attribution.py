@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from mergecraft.agents.gates import decide_approval
 from mergecraft.evidence.build import build_packet
 from mergecraft.evidence.trajectory_audit import TRAJECTORY_CHECKS, audit_trajectory
 from tests.evidence.test_trajectory import _audit, _call, _record
 from tests.review_record.conftest import require_symbol
+from tests.support.approval import packet_approval
 
 _TRAJECTORY_FIXTURES: dict[str, dict[str, object]] = {
     "changed-unread-file": {
@@ -113,7 +113,7 @@ def test_trajectory_only_run_produces_approval_success() -> None:
         deterministic_checks=[],
         self_assessment={"would_approve": False, "sha": "abc123"},
     )
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "success"
 
 

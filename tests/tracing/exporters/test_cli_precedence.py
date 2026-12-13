@@ -168,8 +168,9 @@ def test_cli_logfire_token_flag_wins_over_env(
             str(tmp_path),
             "--dry-run",
             "--logfire-token",
-            "cli-token",
+            "-",
         ],
+        input="cli-token\n",
         env={
             "NO_COLOR": "1",
             "TERM": "dumb",

@@ -10,7 +10,7 @@ import pytest
 from tests.review_policy.test_same_head_review import _completed_body
 from tests.support.publication import HEAD_SHA, RecordingReviewGitHub, publication_ctx
 
-from mergecraft.action.review_policy import _same_head_skip_gate
+from mergecraft.action.review_policy import _same_head_skip_gate, _superseded_head_gate
 from mergecraft.action.review_pull import _resolve_run_risk_config, _resolve_run_risk_grade
 from mergecraft.action.review_state import RunContext
 from mergecraft.config.settings import RepoSettings
@@ -67,6 +67,84 @@ async def test_same_head_gate_requires_authenticated_history_on_bound_head(
     monkeypatch.setattr(RecordingReviewGitHub, "list_reviews", list_reviews)
     assert await _same_head_skip_gate(run) is None
     assert tctx.tool_state.triage is None
+
+
+def _superseded_run(tmp_path: Path, *, event_sha: str) -> tuple[RunContext, Any]:
+    tctx = publication_ctx(tmp_path, github=RecordingReviewGitHub(), trust_tier="trusted")
+    run = RunContext(
+        settings=RepoSettings(),
+        tool_state=tctx.tool_state,
+        tool_context=tctx,
+        gh_event={"pull_request": {"number": 7, "head": {"sha": event_sha}}},
+    )
+    return run, tctx
+
+
+def _live_head(monkeypatch: pytest.MonkeyPatch, sha: str | None) -> list[int]:
+    calls: list[int] = []
+
+    async def get_pull(
+        _self: RecordingReviewGitHub, owner: str, repo: str, pull_number: int
+    ) -> dict[str, Any]:
+        assert (owner, repo) == ("acme", "demo")
+        calls.append(pull_number)
+        if sha is None:
+            raise httpx.ReadTimeout("pull lookup unavailable")
+        return {"number": pull_number, "head": {"sha": sha}}
+
+    monkeypatch.setattr(RecordingReviewGitHub, "get_pull", get_pull)
+    return calls
+
+
+@pytest.mark.parametrize("event_name", ["pull_request", "pull_request_target"])
+async def test_superseded_head_gate_skips_a_run_whose_head_moved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, event_name: str
+) -> None:
+    """A run started for an older head must not review the newer one in its place."""
+    old, new = "a" * 40, "b" * 40
+    run, tctx = _superseded_run(tmp_path, event_sha=old)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event_name)
+    calls = _live_head(monkeypatch, new)
+
+    skipped = await _superseded_head_gate(run)
+
+    assert skipped is not None
+    assert old[:12] in skipped.reason
+    assert new[:12] in skipped.reason
+    assert calls == [7]
+    assert tctx.tool_state.triage is not None
+    assert tctx.tool_state.triage.tier == "skip"
+    assert tctx.tool_state.triage.recognizer == "supersededHead"
+
+
+@pytest.mark.parametrize(
+    ("live", "event_name"),
+    [
+        ("a" * 40, "pull_request_target"),
+        ("A" * 40, "pull_request_target"),
+        (None, "pull_request_target"),
+        ("not-a-sha", "pull_request_target"),
+        ("b" * 40, "workflow_dispatch"),
+    ],
+)
+async def test_superseded_head_gate_keeps_the_normal_path_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, live: str | None, event_name: str
+) -> None:
+    """Same head, an unreadable or malformed live head, or a dispatch: review as usual."""
+    run, tctx = _superseded_run(tmp_path, event_sha="a" * 40)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event_name)
+    _live_head(monkeypatch, live)
+
+    assert await _superseded_head_gate(run) is None
+    assert tctx.tool_state.triage is None
+
+
+async def test_superseded_head_gate_returns_none_without_pull_request(tmp_path: Path) -> None:
+    tctx = publication_ctx(tmp_path, github=RecordingReviewGitHub(), trust_tier="trusted")
+    run = RunContext(
+        settings=RepoSettings(), tool_state=tctx.tool_state, tool_context=tctx, gh_event={}
+    )
+    assert await _superseded_head_gate(run) is None
 
 
 @pytest.mark.asyncio

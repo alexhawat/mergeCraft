@@ -33,8 +33,8 @@ runner = CliRunner()
 _DUMB_ENV = {"TERM": "dumb", "NO_COLOR": "1"}
 
 
-def _invoke(*argv: str) -> object:
-    return runner.invoke(app, list(argv), env=_DUMB_ENV)
+def _invoke(*argv: str, stdin: str | None = None) -> object:
+    return runner.invoke(app, list(argv), env=_DUMB_ENV, input=stdin)
 
 
 def _preferred_slug(provider: str) -> str:
@@ -54,7 +54,7 @@ def test_init_plus_auth_seeds_single_model_chain_entry(
     assert init.exit_code == CLI_SUCCESS_EXIT_CODE, init.stdout + init.stderr
     _patch_api_key_validator(monkeypatch)
     stub_mergecraft_env(monkeypatch, tmp_path)
-    auth = _invoke("provider", "auth", "tokenhub", "--api-key", "test-tokenhub-key")
+    auth = _invoke("provider", "auth", "tokenhub", "--api-key-stdin", stdin="test-tokenhub-key\n")
     assert auth.exit_code == CLI_SUCCESS_EXIT_CODE, auth.stdout + auth.stderr
     config = read_config(tmp_path)
     chain = agents_entry(config, "reviewer").get("modelChain")
@@ -70,7 +70,7 @@ def test_seeded_entry_uses_authenticated_provider_preferred_model(
     assert _invoke("init", "--force").exit_code == CLI_SUCCESS_EXIT_CODE
     _patch_api_key_validator(monkeypatch)
     stub_mergecraft_env(monkeypatch, tmp_path)
-    auth = _invoke("provider", "auth", "tokenhub", "--api-key", "test-tokenhub-key")
+    auth = _invoke("provider", "auth", "tokenhub", "--api-key-stdin", stdin="test-tokenhub-key\n")
     assert auth.exit_code == CLI_SUCCESS_EXIT_CODE, auth.stdout + auth.stderr
     expected = _preferred_slug("tokenhub")
     chain = agents_entry(read_config(tmp_path), "reviewer").get("modelChain", [])
@@ -108,7 +108,7 @@ def test_review_runs_after_init_and_auth_without_third_command(
     assert _invoke("init", "--force").exit_code == CLI_SUCCESS_EXIT_CODE
     _patch_api_key_validator(monkeypatch)
     stub_mergecraft_env(monkeypatch, tmp_path)
-    auth = _invoke("provider", "auth", "tokenhub", "--api-key", "test-tokenhub-key")
+    auth = _invoke("provider", "auth", "tokenhub", "--api-key-stdin", stdin="test-tokenhub-key\n")
     assert auth.exit_code == CLI_SUCCESS_EXIT_CODE, auth.stdout + auth.stderr
     patch = tmp_path / "change.diff"
     patch.write_text(

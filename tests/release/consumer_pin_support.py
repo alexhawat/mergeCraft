@@ -15,6 +15,7 @@ def copy_consumer_pin_inputs(root: Path) -> None:
     paths = {
         METADATA,
         SECURITY_DOC,
+        ".claude-plugin/plugin.json",
         "scripts/consumer_install_pins.py",
         "skills-lock.json",
         "skills/harnesses.yaml",

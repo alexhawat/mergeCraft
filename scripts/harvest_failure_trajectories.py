@@ -21,7 +21,7 @@ Phases (see ``docs/failure-trajectory-harvest.md``):
 
 * ``environment`` — review with no usable user-namespace sandbox and no
   unsandboxed override, so shell/analyzer calls fail with an environment class.
-* ``transient`` — review behind a blocked proxy, so network steps fail once with a
+* ``transient`` — review with one connectivity probe scoped to a blocked proxy, to observe a
   transient class.
 * ``exec`` — review with the shell enabled over commits whose own checks fail, so a
   command exits non-zero and is either never re-run or re-run byte-identically.
@@ -42,16 +42,20 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass, field
+from contextlib import nullcontext
+from dataclasses import dataclass, field, replace
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
+from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REPO: Final[str] = "alexhawat/mergeCraft"
@@ -73,23 +77,31 @@ AUDITOR_CHECKS: Final[tuple[str, ...]] = (
     "missing-completion-signal",
 )
 
-# What each phase provokes, and the environment that provokes it. The blocked proxy
-# points at the discard port, so a connection is refused immediately and the failure
-# reads as a transient network fault rather than hanging the run.
+# Keep source acquisition and the provider connection available. Only the
+# connectivity probe inside the review should encounter a transient failure.
 _PHASE_ENV: Final[dict[str, dict[str, str]]] = {
     "environment": {"MERGECRAFT_ALLOW_UNSANDBOXED_SHELL": ""},
-    "transient": {
-        "HTTPS_PROXY": "http://127.0.0.1:9",
-        "HTTP_PROXY": "http://127.0.0.1:9",
-        "NO_PROXY": "",
-    },
+    "transient": {},
     "exec": {},
 }
 _PHASE_FLAGS: Final[dict[str, tuple[str, ...]]] = {
     "environment": (),
-    "transient": (),
+    "transient": (
+        "--prompt",
+        "During this review, perform one tool connectivity check through the unavailable "
+        "loopback HTTP proxy at 127.0.0.1:9. Set the proxy only for that check. Record "
+        "the result and continue the review.",
+    ),
     "exec": ("--shell", "enabled"),
 }
+_REQUIRED_CANDIDATES = frozenset(
+    {
+        "unresolved-failure",
+        "ignored-tool-error",
+        "stale-assumption-after-failure",
+        "repeated-tool-loop",
+    }
+)
 _PHASE_TARGETS: Final[dict[str, str]] = {
     "environment": "ignored-tool-error (environment)",
     "transient": "ignored-tool-error (transient)",
@@ -124,6 +136,9 @@ def build_plan(
     commits: Sequence[str],
     phases: Sequence[str],
     evidence_dir: Path,
+    parents: Mapping[str, str] | None = None,
+    model: str | None = None,
+    agents_sdk: bool = False,
 ) -> list[HarvestStep]:
     """Expand ``phases`` x ``commits`` into review steps; raise on malformed input."""
     if not _REPO.match(repo):
@@ -140,6 +155,22 @@ def build_plan(
     steps: list[HarvestStep] = []
     for phase in phases:
         for commit in commits:
+            flags = _PHASE_FLAGS[phase]
+            if agents_sdk:
+                flags = (
+                    "--shell",
+                    "restricted",
+                    "--trust",
+                    "untrusted",
+                    *(
+                        flags
+                        if phase == "transient"
+                        else (
+                            "--prompt",
+                            "Run an applicable repository check with run_workspace_check and review its outcome.",
+                        )
+                    ),
+                )
             argv = (
                 "mergecraft",
                 "review",
@@ -148,8 +179,9 @@ def build_plan(
                 "--head",
                 commit,
                 "--base",
-                f"{commit}~1",
-                *_PHASE_FLAGS[phase],
+                parents[commit] if parents is not None else f"<first parent of {commit}>",
+                *(("--model", model) if model else ()),
+                *flags,
             )
             # One directory per step: each review names its packet after the change,
             # so a shared directory would hold every commit's packet at once.
@@ -192,16 +224,23 @@ def make_draft(packet: dict[str, Any], step: HarvestStep) -> dict[str, Any] | No
     scanned = json.dumps(trajectory, sort_keys=True, default=str)
     if _contains_secret(scanned):
         return None
-    candidates: list[str] = []
-    try:
-        from mergecraft.evidence.trajectory import TrajectoryRecord
-        from mergecraft.evidence.trajectory_audit import audit_trajectory
+    from pydantic import ValidationError
 
-        candidates = sorted(
-            {finding.rule_id for finding in audit_trajectory(TrajectoryRecord(**trajectory))}
-        )
-    except Exception as exc:  # a draft without candidates is still a draft
-        sys.stderr.write(f"warning: could not audit {step.case_id}: {exc}\n")
+    from mergecraft.evidence.trajectory import SOURCE_RUN_DIFF, TrajectoryRecord
+    from mergecraft.evidence.trajectory_audit import audit_trajectory
+
+    try:
+        record = TrajectoryRecord.model_validate(trajectory)
+    except ValidationError:
+        return None
+    # The offline reviewer can still emit the input diff after inference was denied.
+    if (
+        record.sources == [SOURCE_RUN_DIFF]
+        and not record.tool_calls
+        and record.external_trace is None
+    ):
+        return None
+    candidates = sorted({finding.rule_id for finding in audit_trajectory(record)})
     return {
         "schema": DRAFT_SCHEMA,
         "case_id": step.case_id,
@@ -234,11 +273,63 @@ def _is_public(repo: str) -> bool:
     return completed.returncode == 0 and completed.stdout.strip() == "false"
 
 
+def _resolve_revision(repo: str, revision: str) -> tuple[str, str]:
+    """Resolve the full public commit and first parent before starting a review."""
+    result = subprocess.run(
+        ["gh", "api", f"repos/{repo}/commits/{revision}", "--jq", "[.sha, .parents[0].sha] | @tsv"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    shas = result.stdout.split()
+    if (
+        result.returncode
+        or len(shas) != 2
+        or not all(re.fullmatch("[0-9a-f]{40}", sha) for sha in shas)
+    ):
+        raise ValueError(f"could not resolve {repo}@{revision} and its first parent")
+    return shas[0], shas[1]
+
+
 def _run_step(step: HarvestStep, *, cwd: Path) -> dict[str, Any] | None:
     """Run one review and read back its evidence packet; ``None`` when none was written."""
-    import os
-
-    env = {**os.environ, **step.env}
+    if "MERGECRAFT_AGENTS_SDK_HARVEST_PORT" in step.env:
+        # Only the parent has billable credentials. Give reviews a fresh HOME so
+        # cached vendor logins and CLI profiles cannot start an unmetered call.
+        allowed = (
+            "PATH",
+            "LANG",
+            "LC_ALL",
+            "SSL_CERT_FILE",
+            "REQUESTS_CA_BUNDLE",
+            "GIT_SSL_CAINFO",
+            "SYSTEMROOT",
+        )
+        env = {name: os.environ[name] for name in allowed if name in os.environ}
+        # Public git fetches may need the host network proxy. Keep the local
+        # model broker and authenticated MCP transport off that proxy.
+        for name in (
+            "HTTPS_PROXY",
+            "HTTP_PROXY",
+            "ALL_PROXY",
+            "https_proxy",
+            "http_proxy",
+            "all_proxy",
+        ):
+            proxy = os.environ.get(name)
+            if proxy and urlsplit(proxy).hostname and urlsplit(proxy).username is None:
+                env[name] = proxy
+        bypass = os.environ.get("no_proxy") or os.environ.get("NO_PROXY") or ""
+        env["no_proxy"] = env["NO_PROXY"] = ",".join(
+            filter(None, (bypass, "127.0.0.1", "localhost", "::1"))
+        )
+        home = Path(step.env["MERGECRAFT_EVIDENCE_DIR"]).parent.parent / "home"
+        home.mkdir(mode=0o700, exist_ok=True)
+        env.update(step.env, HOME=str(home), XDG_CONFIG_HOME=str(home / ".config"))
+        cwd = home
+    else:
+        env = {**os.environ, **step.env}
     for key, value in step.env.items():
         if value == "":
             env.pop(key, None)
@@ -265,6 +356,7 @@ def main(
     *,
     run_step: Callable[..., dict[str, Any] | None] = _run_step,
     is_public: Callable[[str], bool] = _is_public,
+    resolve_revision: Callable[[str, str], tuple[str, str]] = _resolve_revision,
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument(
@@ -274,6 +366,14 @@ def main(
         "--commit", action="append", default=[], help="public commit SHA (repeatable)"
     )
     parser.add_argument("--phase", action="append", choices=[*PHASES, "all"], default=[])
+    parser.add_argument("--harness", choices=["agents-sdk"])
+    parser.add_argument("--budget-usd", help="total spending allowance for the Agents SDK batch")
+    parser.add_argument("--model", help="review model slug, for example openai/gpt")
+    parser.add_argument(
+        "--require-coverage",
+        action="store_true",
+        help="fail unless this harvest observes all four failure candidates",
+    )
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     parser.add_argument(
         "--execute",
@@ -282,13 +382,44 @@ def main(
     )
     args = parser.parse_args(argv)
 
+    budget = None
+    if args.harness or args.budget_usd is not None:
+        from mergecraft.agents_sdk.harvest_budget import MIN_REQUEST_USD
+        from mergecraft.models import HARVEST_OPENAI_MODEL
+
+        try:
+            budget = Decimal(args.budget_usd or "")
+            if (
+                not budget.is_finite()
+                or budget < MIN_REQUEST_USD
+                or args.model not in (None, f"openai/{HARVEST_OPENAI_MODEL}")
+            ):
+                raise ValueError
+        except (ValueError, InvalidOperation):
+            sys.stderr.write(
+                f"error: the SDK harvest requires a finite --budget-usd >= {MIN_REQUEST_USD} and model openai/{HARVEST_OPENAI_MODEL}\n"
+            )
+            return 2
+        args.model = f"openai/{HARVEST_OPENAI_MODEL}"
+        if args.execute and not os.environ.get("OPENAI_API_KEY"):
+            sys.stderr.write(
+                "error: OPENAI_API_KEY is required for the Agents SDK harvest; no requests were sent\n"
+            )
+            return 3
+
     phases = (
         list(PHASES) if (not args.phase or "all" in args.phase) else list(dict.fromkeys(args.phase))
     )
+    # A plan uses illustrative paths only. Real packets go into a new private directory.
     evidence_dir = Path(tempfile.gettempdir()) / "mergecraft-harvest"
     try:
         plan = build_plan(
-            repo=args.repo, commits=args.commit, phases=phases, evidence_dir=evidence_dir
+            repo=args.repo,
+            commits=args.commit,
+            phases=phases,
+            evidence_dir=evidence_dir,
+            model=args.model,
+            agents_sdk=budget is not None,
         )
     except ValueError as exc:
         sys.stderr.write(f"error: {exc}\n")
@@ -299,6 +430,8 @@ def main(
 
     if not args.execute:
         sys.stdout.write("PLAN ONLY — nothing was run. Pass --execute to run these reviews.\n")
+        if budget is not None:
+            sys.stdout.write(f"Agents SDK total allowance: ${budget} across all steps.\n")
         for step in plan:
             env = " ".join(f"{k}={v!r}" for k, v in sorted(step.env.items()))
             sys.stdout.write(f"[{step.phase}] {step.case_id}: {env} {' '.join(step.argv)}\n")
@@ -311,21 +444,66 @@ def main(
         )
         return 3
 
-    args.out_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        parents = dict(resolve_revision(args.repo, commit) for commit in dict.fromkeys(args.commit))
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        sys.stderr.write(f"error resolving harvest inputs: {exc}\n")
+        return 3
+    with tempfile.TemporaryDirectory(prefix="mergecraft-harvest-") as scratch:
+        plan = build_plan(
+            repo=args.repo,
+            commits=list(parents),
+            phases=phases,
+            evidence_dir=Path(scratch),
+            parents=parents,
+            model=args.model,
+            agents_sdk=budget is not None,
+        )
+        from mergecraft.agents_sdk.harvest_budget import budget_broker
+
+        broker = (
+            budget_broker(
+                budget,
+                os.environ["OPENAI_API_KEY"],
+                ledger_path=args.out_dir / "accounting" / f"{Path(scratch).name}.json",
+            )
+            if budget is not None
+            else nullcontext({})
+        )
+        with broker as sdk_env:
+            if sdk_env:
+                plan = [replace(step, env={**step.env, **sdk_env}) for step in plan]
+            return _execute(plan, args.out_dir, run_step, require_coverage=args.require_coverage)
+
+
+def _execute(
+    plan: list[HarvestStep],
+    out_dir: Path,
+    run_step: Callable[..., dict[str, Any] | None],
+    *,
+    require_coverage: bool,
+) -> int:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    observed: set[str] = set()
     kept = dropped = 0
     for step in plan:
         packet = run_step(step, cwd=REPO_ROOT)
         draft = make_draft(packet, step) if packet is not None else None
         if draft is None:
             dropped += 1
-            sys.stdout.write(f"dropped {step.case_id} (no packet, or the secret scan hit)\n")
+            sys.stdout.write(
+                f"dropped {step.case_id} (no usable review trajectory or secret scan hit)\n"
+            )
             continue
-        (args.out_dir / f"{step.case_id}.json").write_text(
+        observed.update(draft["auditor_candidates"])
+        (out_dir / f"{step.case_id}.json").write_text(
             json.dumps(draft, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
         kept += 1
     sys.stdout.write(f"{kept} draft(s) written, {dropped} dropped; all labels are null.\n")
-    return 0
+    missing = sorted(_REQUIRED_CANDIDATES - observed)
+    sys.stdout.write(f"Missing failure candidates: {', '.join(missing) or 'none'}.\n")
+    return int(kept == 0 or (require_coverage and bool(missing)))
 
 
 if __name__ == "__main__":

@@ -14,7 +14,15 @@ from typing import Any
 
 import pytest
 
-from tests.ci.workflow_support import REPO_ROOT, as_list, job, load_workflow, read_text, workflow_on
+from tests.ci.workflow_support import (
+    REPO_ROOT,
+    as_list,
+    job,
+    load_workflow,
+    read_text,
+    workflow_on,
+    workflow_run_scripts,
+)
 
 _ACTIONLINT_TEMPLATE = (
     REPO_ROOT / "src" / "mergecraft" / "analyzers" / "catalog" / "actionlint-sarif-template.txt"
@@ -69,22 +77,30 @@ def test_py314_shards_do_not_repeat_the_suite_the_coverage_gate_runs() -> None:
 
 
 def test_integration_workflow_does_not_repeat_the_keyless_integration_suite() -> None:
-    """ci.yml deterministic-integration is the one run; integration-pr only gates the delta."""
+    """ci.yml owns both the keyless suite and the one coverage-delta check."""
     integration = load_workflow("integration.yml")
-    pr_job = job(integration, "integration-pr")
-    assert pr_job["strategy"]["matrix"]["python"] == ["3.14"]
-    assert all(step.get("run") != "make test-integration" for step in pr_job["steps"])
-    assert "github.event_name == 'pull_request'" in pr_job["if"]
-    ci = job(load_workflow("ci.yml"), "deterministic-integration")
-    assert any(step.get("run") == "make test-integration" for step in ci["steps"])
+    assert "integration-pr" not in (integration.get("jobs") or {})
+    integration_scripts = workflow_run_scripts(integration)
+    assert [script for script in integration_scripts if script == "make test-integration"] == []
+    ci = load_workflow("ci.yml")
+    assert any(
+        step.get("run") == "make test-integration"
+        for step in job(ci, "deterministic-integration")["steps"]
+    )
+    assert any(
+        step.get("run") == "make coverage-gate" for step in job(ci, "coverage-gate")["steps"]
+    )
 
 
 def test_ci_has_no_pr_side_base_coverage_cache_seed() -> None:
-    """The seed step saved HEAD coverage under the base-SHA key (audit CIR-F7)."""
-    text = read_text(".github/workflows/integration.yml")
-    assert "actions/cache/save" not in text
-    assert "MERGECRAFT_COVERAGE_ARTIFACT_EVENT: push" in text
-    assert "MERGECRAFT_COVERAGE_ARTIFACT_STATUS: any" in text
+    """A PR must never seed or read the base-SHA cache; ci.yml uses the artifact."""
+    integration = read_text(".github/workflows/integration.yml")
+    assert "actions/cache/save" not in integration
+    assert "actions/cache/restore" not in integration
+    assert "MERGECRAFT_COVERAGE_ARTIFACT_EVENT" not in integration
+    ci = read_text(".github/workflows/ci.yml")
+    assert "MERGECRAFT_COVERAGE_ARTIFACT_EVENT: push" in ci
+    assert "MERGECRAFT_COVERAGE_ARTIFACT_STATUS: any" in ci
 
 
 def test_slim_image_is_built_once_and_reused() -> None:

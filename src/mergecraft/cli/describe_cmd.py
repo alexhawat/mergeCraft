@@ -161,6 +161,7 @@ def run(
     repo_root: Path = typer.Option(
         Path("."),
         "--repo-root",
+        "--cwd",
         help="Repository root to describe (read-only; nothing is written).",
     ),
     base: str | None = typer.Option(

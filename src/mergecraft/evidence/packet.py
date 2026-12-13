@@ -37,6 +37,7 @@ from mergecraft.analyzers.finding import Finding  # noqa: TC001 — Pydantic res
 from mergecraft.classify import BlastRadiusClassification  # noqa: TC001
 from mergecraft.evals.eval_metadata import EvalMetadata  # noqa: TC001 — Pydantic resolves model fields at runtime
 from mergecraft.evidence.trajectory import TrajectoryRecord  # noqa: TC001 — Pydantic resolves model fields at runtime
+from mergecraft.merge_attention.types import MergeAttentionSection  # noqa: TC001
 
 # D7 — the packet is versioned from day one. Any field-level change (additive
 # or otherwise) that is not accompanied by a bump of this literal must fail
@@ -143,7 +144,14 @@ from mergecraft.evidence.trajectory import TrajectoryRecord  # noqa: TC001 — P
 #   Additive; both default to ``None``. ``run_metrics`` also records what the
 #   verdict pre-flights did (#1516): ``coverage_preflight_refusals``,
 #   ``unread_added_lines_at_first_verdict`` and ``depth_preflight_refused``.
-PACKET_SCHEMA_VERSION = "1.22.0"
+# - 1.23.0 — #1609 adds optional ``merge_attention``: human-attention grade only;
+#   it never feeds ``decide_approval``. Additive; defaults to ``None``.
+# - 1.24.0 — #1623 adds ``draft_notes``: the reviewer's own claims from a review
+#   that ended without a result (no recorded verdict, no review it published, no
+#   structured output). They are partitioned out of ``findings`` at assembly, the
+#   way run-scoped rows go to ``run_health``, so no gate, count or record reads a
+#   claim from an unfinished review as a finding. Additive; defaults to ``[]``.
+PACKET_SCHEMA_VERSION = "1.24.0"
 
 
 class _PinnedRequiredFieldInfo(FieldInfo):  # type: ignore[misc]  # — FieldInfo.__init_subclass__ is not typed in pydantic stubs; subclassing is intentional
@@ -467,6 +475,10 @@ class MergeEvidencePacket(BaseModel):
     agent: AgentMetadata
     files_changed: list[str]
     findings: list[Finding]
+    # #1623 — the reviewer's claims from a review that reached no result. Kept
+    # for diagnosis only: never an input to ``decide_approval``, a finding count
+    # or a fix hand-off. Empty for every run whose review reached a result.
+    draft_notes: list[Finding] = Field(default_factory=list)
     run_health: RunHealth | None = None
     deterministic_checks: list[DeterministicCheck]
     self_assessment: SelfAssessment | None = None
@@ -500,6 +512,8 @@ class MergeEvidencePacket(BaseModel):
     run_metrics: RunMetrics | None = None
     # Opaque identity for detecting multiple stored copies of one invocation.
     run_id: str | None = None
+    # #1609 — merge-attention grade (human heuristic; never a gate input).
+    merge_attention: MergeAttentionSection | None = None
 
 
 __all__ = [

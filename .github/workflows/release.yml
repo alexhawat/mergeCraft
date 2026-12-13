@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 # Craft prepare + workflow publish (PyPI Trusted Publishing, GitHub release, GHCR
-# retag, merge-back PR). Image build / SBOM / scan / sign / promote live in
-# ci-cd.yml (build-once → digest → attest → retag). Dependabot (github-actions)
-# owns bumps of the pinned Craft / checkout SHAs below.
+# retag, merge-back PR into `test`). Image build / SBOM / scan / sign / promote
+# live in ci-cd.yml (build-once → digest → attest → retag). Dependabot
+# (github-actions) owns bumps of the pinned Craft / checkout SHAs below.
 name: Release
 
 on:
@@ -50,7 +50,7 @@ jobs:
       - name: Prepare release (Craft)
         id: craft
         # Pin: getsentry/craft@v2 → 2.30.1; dependabot owns bumps.
-        uses: getsentry/craft@b2a6fa4904f37b46f34b82330e0f3bf02a40f681 # v3.13.0
+        uses: getsentry/craft@e5409592f80c355d192d13124cf2f4359d8fe27f # v3.15.0
         with:
           version: ${{ inputs.version }}
           force: ${{ inputs.force && 'true' || 'false' }}
@@ -149,10 +149,39 @@ jobs:
           gh workflow run ci-cd.yml --ref "${PREPARED_BRANCH}"
           echo "Dispatched CI/CD on ${PREPARED_BRANCH}; its build-dist job uploads artifact-python-dist." >> "$GITHUB_STEP_SUMMARY"
 
+  tier-three:
+    name: Require full CI on the prepared release SHA
+    needs: prepare
+    if: ${{ needs.prepare.outputs.sha != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    steps:
+      - name: Dispatch and verify full CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_BRANCH: ${{ needs.prepare.outputs.branch }}
+          RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
+        run: |
+          set -euo pipefail
+          run_id=$(gh api --method POST "repos/$GH_REPO/actions/workflows/ci.yml/dispatches" \
+            -f ref="$RELEASE_BRANCH" -F return_run_details=true --jq '.workflow_run_id')
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          actual=$(gh api "repos/$GH_REPO/actions/runs/$run_id" --jq '.head_sha')
+          if [[ "$actual" != "$RELEASE_SHA" ]]; then
+            echo "::error::CI run $run_id targets $actual, expected $RELEASE_SHA"
+            exit 1
+          fi
+          echo "Tier 3 for \`$RELEASE_SHA\`: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run_id" >> "$GITHUB_STEP_SUMMARY"
+          gh run watch "$run_id" --exit-status --interval 30
+
   # EV3 eval regression gate — structural replay of the eval bank compared
-  # against the committed baseline with the declared tolerance band
-  # (mergecraft.evals.gate.DEFAULT_GATE_TOLERANCE). Blocking: a metric that
-  # regresses beyond the band fails the release before publish.
+  # against the committed baseline with per-case zero regression on every
+  # baseline-passing case. Blocking: any regression fails the release before publish.
   eval-gate:
     needs: prepare
     if: ${{ needs.prepare.outputs.sha != '' }}
@@ -167,6 +196,21 @@ jobs:
           ref: ${{ needs.prepare.outputs.sha }}
           persist-credentials: false
       - uses: ./.github/actions/bootstrap
+      # The live detection result evals/release-criteria.md asks for, at the
+      # paths it names. The script decides from the prepared version, not
+      # continue-on-error: without a passing result a prerelease continues with
+      # a warning annotation and any other release fails here.
+      - name: Published detection result
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          PUBLISHED_DETECTION: evals/results/campaigns/published
+          PUBLISHED_DETECTION_INPUTS: evals/campaigns/published
+        run: |
+          set -euo pipefail
+          uv run python scripts/release_detection_gate.py --version "$RELEASE_VERSION" -- \
+            uv run mergecraft eval gate \
+              --require-published-detection "$PUBLISHED_DETECTION" \
+              --published-manifest-root "$PUBLISHED_DETECTION_INPUTS"
       - name: Replay eval bank (candidate)
         run: |
           set -euo pipefail
@@ -183,21 +227,17 @@ jobs:
           uv run mergecraft eval gate \
             --baseline evals/results/latest.json \
             --candidate "$RUNNER_TEMP/candidate.json" \
-            --tolerance 0.02 \
+            --structural-zero-regression \
             --require-halves
-        # NOTE: the committed baseline is currently perfect
-        # (unsafe_approval_rate 0.0 / clean_block_rate 0.0 over ~46 cases), so
-        # a single case flipping can exceed the 0.02 band. When the eval bank
-        # changes, regenerate the baseline from the same commit
-        # (`mergecraft eval replay-bank` → `evals/results/latest.json`) so the
-        # gate measures drift, not corpus edits.
+        # When the eval bank grows or fixes land, regenerate the baseline from
+        # the same commit (`mergecraft eval replay-bank` → `evals/results/latest.json`).
 
   # The only publisher. The `pypi` environment's required reviewers are the
   # approval; PyPI uses Trusted Publishing (OIDC, no token), and the GitHub
   # release, GHCR version tags and merge-back PR follow in the same job.
   publish:
     name: Publish release
-    needs: [prepare, dispatch-build, eval-gate]
+    needs: [prepare, dispatch-build, eval-gate, tier-three]
     if: ${{ needs.prepare.outputs.branch != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -213,8 +253,7 @@ jobs:
       RELEASE_BRANCH: ${{ needs.prepare.outputs.branch }}
       RELEASE_SHA: ${{ needs.prepare.outputs.sha }}
     steps:
-      # The merge-back PR and GitHub release use the App token, so the PR runs
-      # the required checks (a job-token PR triggers none).
+      # The App token lets the merge-back PR trigger its required review and CI.
       - name: Mint the App token
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -278,7 +317,7 @@ jobs:
           uv run python scripts/release_publish.py verify-dist --dist dist --version "$RELEASE_VERSION"
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Prepare the release Action tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -365,7 +404,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           uv run python scripts/check_example_defaults_sync.py --refresh-release
           make examples docs pins-check
-          git add pyproject.toml server.json uv.lock README.md docs/ evals/README.md llms-full.txt scripts/example_workflows/defaults.yaml src/mergecraft/data/example_workflows/defaults.yaml src/mergecraft/pins.py examples/workflows/mergecraft.yml tests/pins/fixtures/git_ls_remote_tags.txt
+          git add pyproject.toml server.json uv.lock .claude-plugin/plugin.json README.md docs/ evals/README.md llms-full.txt scripts/example_workflows/defaults.yaml src/mergecraft/data/example_workflows/defaults.yaml src/mergecraft/pins.py examples/workflows/mergecraft.yml tests/pins/fixtures/git_ls_remote_tags.txt
           if git diff --cached --quiet; then
             echo "branch=$RELEASE_BRANCH" >> "$GITHUB_OUTPUT"
             exit 0
@@ -376,28 +415,36 @@ jobs:
           git push --force-with-lease origin "$branch"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
 
+      # The merge-back targets `test`, not `main`: only `test` merges into
+      # `main` (merge-source.yml), so a pull request from this branch into
+      # `main` could never merge. The release commits, the tagged one included,
+      # reach `main` with the next promotion of `test`. Both merges are merge
+      # commits, so the tagged commit keeps its SHA and ends up in `main`'s
+      # history.
       - name: Open the merge-back PR
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
           MERGE_BACK_BRANCH: ${{ steps.post.outputs.branch }}
+          LANDING_BRANCH: test
         run: |
           set -euo pipefail
-          existing="$(gh pr list --base main --head "$MERGE_BACK_BRANCH" --state open --json url -q '.[0].url // empty')"
+          existing="$(gh pr list --base "$LANDING_BRANCH" --head "$MERGE_BACK_BRANCH" --state open --json url -q '.[0].url // empty')"
           if [ -n "$existing" ]; then
             echo "merge-back PR already open: $existing" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           body="$(mktemp)"
           {
-            echo "Merges \`$RELEASE_VERSION\` back into \`main\`."
+            echo "Merges \`$RELEASE_VERSION\` back into \`$LANDING_BRANCH\`. It reaches \`main\` with the"
+            echo "next promotion of \`$LANDING_BRANCH\`; promote before the next release is cut."
             echo
             echo "Published by the release workflow: PyPI (Trusted Publishing), the GitHub"
             echo "release at \`$RELEASE_SHA\`, and the GHCR version tags."
             echo
             echo "Merge with a **merge commit**."
           } > "$body"
-          gh pr create --base main --head "$MERGE_BACK_BRANCH" \
+          gh pr create --base "$LANDING_BRANCH" --head "$MERGE_BACK_BRANCH" \
             --title "chore(release): merge $RELEASE_VERSION back" --body-file "$body"
 
       - name: Summarise the release
@@ -412,7 +459,8 @@ jobs:
             echo "| source | \`$RELEASE_SHA\` |"
             echo "| PyPI | published from the CI/CD dist artifact |"
             echo "| GitHub release | \`v$RELEASE_VERSION\` |"
-            echo "| merge-back | PR from \`$MERGE_BACK_BRANCH\` |"
+            echo "| merge-back | PR from \`$MERGE_BACK_BRANCH\` into \`test\` |"
             echo
-            echo "Merge the merge-back PR with a merge commit."
+            echo "Merge the merge-back PR with a merge commit, then promote \`test\`"
+            echo "into \`main\` before the next release is cut."
           } >> "$GITHUB_STEP_SUMMARY"

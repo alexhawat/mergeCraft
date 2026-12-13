@@ -1,0 +1,25 @@
+id: reviewer-security-lens
+title: Reviewer and security lens
+summary: A reviewer reads the diff, then a security lens looks at it for auth, secrets and privilege bugs.
+shape:
+  - reviewer
+  - lens
+  - verifier
+pipeline:
+  models:
+    - "{primary}"
+  agents:
+    reviewer:
+      role: reviewer
+      modelChain:
+        - "{primary}"
+    security:
+      role: reviewer
+      lens: security
+      after: reviewer
+      modelChain:
+        - "{primary}"
+    verifier:
+      role: verifier
+      modelChain:
+        - "{primary}"

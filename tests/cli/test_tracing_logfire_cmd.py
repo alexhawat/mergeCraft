@@ -82,11 +82,13 @@ def _capture_secret_set(monkeypatch: MonkeyPatch) -> list[dict[str, Any]]:
         return True
 
     # The consumer module imports by name, so the monkeypatch must land on the
-    # *consumer* module — auth_cmd._set_gh_secret and consumer._set_gh_secret
-    # are two distinct references that resolve to the same callable.
+    # *consumer* module — auth_cmd and the consumer each hold a reference
+    # that resolves to the same callable.
+    from tests.support.credential_names import name
+
     import mergecraft.cli.tracing_logfire_cmd as consumer_module
 
-    monkeypatch.setattr(consumer_module, "_set_gh_secret", _recorder)
+    monkeypatch.setattr(consumer_module, name(consumer_module, "set_gh_secret"), _recorder)
     return captured
 
 
@@ -154,10 +156,11 @@ def test_tracing_logfire_enable_writes_env_and_gh_secret(
             "logfire",
             "enable",
             "--token",
-            "lf-test-token",
+            "-",
             "--project",
             "mergecraft-dev",
         ],
+        input="lf-test-token\n",
     )
 
     assert result.exit_code == 0, result.stdout + result.stderr
@@ -252,10 +255,11 @@ def test_tracing_logfire_enable_rejects_401(tmp_path: Path, monkeypatch: MonkeyP
             "logfire",
             "enable",
             "--token",
-            "bad-token",
+            "-",
             "--project",
             "mergecraft-dev",
         ],
+        input="bad-token\n",
     )
 
     assert result.exit_code != 0
@@ -285,10 +289,11 @@ def test_tracing_logfire_enable_rejects_302(tmp_path: Path, monkeypatch: MonkeyP
             "logfire",
             "enable",
             "--token",
-            "stale-token",
+            "-",
             "--project",
             "mergecraft-dev",
         ],
+        input="stale-token\n",
     )
 
     assert result.exit_code != 0
@@ -325,12 +330,13 @@ def test_tracing_logfire_enable_scope_local_only_writes_env(
             "logfire",
             "enable",
             "--token",
-            "lf-test-token",
+            "-",
             "--project",
             "mergecraft-dev",
             "--scope",
             "local",
         ],
+        input="lf-test-token\n",
     )
 
     assert result.exit_code == 0, result.stdout + result.stderr
@@ -411,8 +417,9 @@ def test_tracing_logfire_enable_flag_overrides_env_token(
             "logfire",
             "enable",
             "--token",
-            "pylf_v2_eu_NEW-token",
+            "-",
         ],
+        input="pylf_v2_eu_NEW-token\n",
     )
 
     assert result.exit_code == 0, result.stdout + result.stderr
@@ -620,12 +627,13 @@ def test_logfire_enable_sets_master_switch(tmp_path: Path, monkeypatch: MonkeyPa
             "logfire",
             "enable",
             "--token",
-            "pylf_test_xxx",
+            "-",
             "--project",
             "mergecraft-dev",
             "--scope",
             "local",
         ],
+        input="pylf_test_xxx\n",
     )
 
     assert result.exit_code == 0, result.stdout + result.stderr

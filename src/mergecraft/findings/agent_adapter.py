@@ -109,6 +109,7 @@ def _apply_row_level_precision(
     rule_id: str,
     repo_root: Path | None = None,
     trust_tier: Literal["trusted", "untrusted"] = "trusted",
+    memory_root: Path | None = None,
 ) -> list[tuple[int, Finding]]:
     """Run row transforms and return findings aligned to original draft indices."""
     converted = [agent_finding_to_finding(draft, rule_id=rule_id) for draft in drafts]
@@ -117,6 +118,7 @@ def _apply_row_level_precision(
         dedupe=False,
         repo_root=repo_root,
         trust_tier=trust_tier,
+        memory_root=memory_root,
     )
     return list(zip(refined.kept_indices, refined.findings, strict=True))
 
@@ -128,6 +130,7 @@ def normalize_agent_findings_via_pipeline(
     dedupe: bool = False,
     repo_root: Path | None = None,
     trust_tier: Literal["trusted", "untrusted"] = "trusted",
+    memory_root: Path | None = None,
 ) -> list[Any]:
     """Run the DG1 precision pipeline and map severities back onto agent rows."""
     from mergecraft.agents.verifier import AgentFinding
@@ -141,6 +144,7 @@ def normalize_agent_findings_via_pipeline(
         rule_id=rule_id,
         repo_root=repo_root,
         trust_tier=trust_tier,
+        memory_root=memory_root,
     )
 
     if dedupe:

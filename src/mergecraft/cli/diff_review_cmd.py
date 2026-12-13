@@ -17,6 +17,7 @@ from loguru import logger
 from mergecraft.analyzers.finding import Finding, finding_short_id
 from mergecraft.cli.agent_protocol import AgentProtocolStream, notify_findings
 from mergecraft.cli.consoles import err_console as console
+from mergecraft.cli.errors import cli_bail, credential_option
 from mergecraft.cli.exits import CLI_USAGE_EXIT_CODE, RunOutcome, cli_exit_code_for_review
 from mergecraft.cli.global_surface import get_cli_globals
 from mergecraft.cli.review_output import (
@@ -39,6 +40,7 @@ from mergecraft.review.output import finding_json_records
 from mergecraft.review.snapshot import ReviewSnapshot, ReviewStageName, canonical_review_snapshot
 from mergecraft.types import ShellPermission  # noqa: TC001
 from mergecraft.utils.log import configure_logging
+from mergecraft.utils.offline_diff import refuse_non_diff_text, refuse_option_like_revision
 from mergecraft.utils.source_resolve import SourceResolverSpec, _is_remote_source
 
 _PANEL_SOURCE = "Source"
@@ -97,7 +99,7 @@ Examples — present or past GitHub PR (diff only; no comments posted):
 \b
   mergecraft review --repo owner/repo --head feature --base main
   mergecraft review --repo owner/repo --head pull/42/head --base main
-  mergecraft review --repo owner/repo --head pull/42/head --token "$GH_TOKEN"
+  mergecraft review --repo owner/repo --head pull/42/head  # reads GH_TOKEN
   gh pr checkout 42
   mergecraft review --base origin/main
   gh pr diff 42 > /tmp/pr-42.diff
@@ -319,7 +321,7 @@ def run(
         None,
         "--token",
         help=(
-            "GitHub token for a private --repo clone (wins over GH_TOKEN/GITHUB_TOKEN "
+            "Use GH_TOKEN or pipe a GitHub token into --token - (wins over GH_TOKEN/GITHUB_TOKEN "
             "and `gh auth token`). Not needed for a local checkout."
         ),
         rich_help_panel=_PANEL_SOURCE,
@@ -472,7 +474,7 @@ def run(
         None,
         "--logfire-token",
         help=(
-            "Resolve the logfire token directly. Wins over MERGECRAFT_LOGFIRE_TOKEN "
+            "Use MERGECRAFT_LOGFIRE_TOKEN or pipe a token into --logfire-token -. Wins over MERGECRAFT_LOGFIRE_TOKEN "
             "and the config block."
         ),
         rich_help_panel=_PANEL_TRACING,
@@ -578,6 +580,13 @@ def run(
         run_review_wizard,
     )
 
+    if token == logfire_token == "-":
+        cli_bail("Only one credential can read from standard input.", code=CLI_USAGE_EXIT_CODE)
+    token = credential_option(token, option="--token", alternative="GH_TOKEN")
+    logfire_token = credential_option(
+        logfire_token, option="--logfire-token", alternative="MERGECRAFT_LOGFIRE_TOKEN"
+    )
+
     if is_interactive_session() and command_was_invoked_bare(ctx):
         wizard = run_review_wizard()
         repo = wizard.repo
@@ -595,6 +604,20 @@ def run(
             json_output = wizard.json_output
         if wizard.prompt is not None:
             prompt = wizard.prompt
+    if diff is not None:
+        try:
+            refuse_non_diff_text(diff.read_text(encoding="utf-8"), source=f"--diff file {diff}")
+        except (OSError, ValueError) as exc:
+            _exit_with_message(str(exc), CLI_USAGE_EXIT_CODE)
+    try:
+        if base is not None:
+            refuse_option_like_revision(base, option="--base")
+        if head is not None:
+            refuse_option_like_revision(head, option="--head")
+        if commit_range is not None:
+            refuse_option_like_revision(commit_range, option="--range")
+    except ValueError as exc:
+        _exit_with_message(str(exc), CLI_USAGE_EXIT_CODE)
     configure_logging()
     # HS2 — one explicit opt-in. Setting the Action's own variable before the run
     # starts keeps the read-once-at-run-start contract on both paths.

@@ -31,10 +31,11 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [blast-radius](blast-radius.md) | contributor | Blast-radius lane semantics in the merge evidence packet. |
 | [ci-tiers](ci-tiers.md) | contributor | CI tier inventory — PR, merge-queue, and release gates for this repository. |
 | [cli-examples](cli-examples.md) | consumer | Runnable mergecraft review CLI example trees under examples/cli/. |
-| [cli](cli.md) | consumer | Full mergecraft CLI command reference derived from the live Typer app. |
+| [cli](cli.md) | consumer | Core mergecraft CLI commands; experimental commands listed separately. |
 | [compatibility-matrix](compatibility-matrix.md) | contributor | Harness and provider compatibility notes for maintainers. |
 | [config-failure-policy](config-failure-policy.md) | contributor | setup_failure_policy and setup_timeout runtime behaviour. |
 | [cost](cost.md) | consumer | What a review spends, which settings change it, and where provider prices are recorded. |
+| [live-captures-and-campaign](dev/live-captures-and-campaign.md) | contributor | Operator runbook for live fixture captures and the published detection campaign. |
 | [provider-harness](dev/provider-harness.md) | contributor | Provider harness notes for OpenCode, Codex, and OpenAI-compatible gateways. |
 | [python-version-floor](dev/python-version-floor.md) | contributor | ADR for the Python 3.11 install floor and PEP 758 parenthesize-now strategy. |
 | [self-review](dev/self-review.md) | contributor | How this repository reviews its own PRs - Action pin guards, App tokens, approval lifecycle, and Codex login write-back. |
@@ -45,6 +46,7 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [evidence-packet](evidence-packet.md) | contributor | Merge evidence packet schema emitted as the evidence_packet action output. |
 | [failure-trajectory-harvest](failure-trajectory-harvest.md) | contributor | Recipe for harvesting failure-shaped auditor trajectories from public commits as unlabelled drafts (operator-run). |
 | [findings-carryover](findings-carryover.md) | contributor | Findings carryover and export CLI behaviour for unresolved review items. |
+| [friend](friend.md) | consumer | mergecraft friend: the local pipeline editor server, its page, and its security model. |
 | [glossary](glossary.md) | consumer | Plain-language definitions for landing-page jargon — trust tier, typed findings, and related terms. |
 | [install](install.md) | consumer | Install paths — Python 3.11+ floor, Action vs CLI, Docker fallback. |
 | [jev-architecture-checklist](jev-architecture-checklist.md) | contributor | TypeSafe System One checklist — fan-out routing, state filtering, stakes floors, and jaggedness constraints for Jev call sites. |
@@ -52,11 +54,13 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [language-coverage](language-coverage.md) | contributor | Language coverage matrix, sourced public pull requests per language, and the prioritized fixture work list (research, not a corpus). |
 | [mcp-tools](mcp-tools.md) | consumer | Generated public MCP tool reference from ToolSpec schemas. |
 | [mcp](mcp.md) | consumer | Public MCP install — what agents can do, per-runtime stdio config, and review-only boundaries. |
+| [merge-attention](merge-attention.md) | consumer | Merge-attention grade rubric, proof locations, and config keys — human heuristic only, never a merge gate. |
 | [opencode](opencode.md) | consumer | OpenCode integration — commands, reviewer subagent, plugin, MCP wiring, and JEV/Logfire setup. |
 | [policy-evidence](policy-evidence.md) | consumer | Where each policy evidence key comes from, why a pull request cannot forge it, and the policy.evidence config. |
 | [railway-sandbox-evaluation](railway-sandbox-evaluation.md) | contributor | Evaluation kit for Railway sandboxes as ephemeral review and test runners — spike script, measurement template, go/no-go criteria. |
 | [red-green-receipts](red-green-receipts.md) | consumer | Fail-then-pass receipts that prove a fix pull request — format, bounds, trust, and a CI sketch. |
 | [release-process](release-process.md) | contributor | Release candidates, soak periods, changelog, and per-release migration notes. |
+| [revert-proof-receipts](revert-proof-receipts.md) | consumer | Revert-proof receipts that flag changed tests still passing when production is reverted — format, bounds, and a CI sketch. |
 | [supply-chain](supply-chain.md) | contributor | Supply-chain and SBOM posture for releases and the Action image. |
 | [support-matrix](support-matrix.md) | consumer | Generated six-axis support matrix — OS, SCM, languages, analyzers, providers, models. |
 | [troubleshooting](troubleshooting.md) | consumer | Symptom-first fixes for a missing check, empty secrets, skipped fork runs, and non-zero exit codes. |

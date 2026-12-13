@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict
 
 # ── agent / MCP ───────────────────────────────────────────────────────────────
 
-AgentId = Literal["claude", "codex", "cursor", "gemini", "opencode"]
+AgentId = Literal["agents-sdk", "claude", "codex", "cursor", "gemini", "opencode"]
 
 MERGECRAFT_MCP_NAME = "mergecraft"
 # The second MCP server entry written into mcp.json so verifier subagents
@@ -30,6 +30,8 @@ def format_mcp_tool_ref(agent_id: AgentId, tool_name: str) -> str:
     opencode:    mergecraft_select_mode
     """
     match agent_id:
+        case "agents-sdk":
+            return tool_name
         case "claude":
             return f"mcp__{MERGECRAFT_MCP_NAME}__{tool_name}"
         case "opencode" | "codex" | "cursor":

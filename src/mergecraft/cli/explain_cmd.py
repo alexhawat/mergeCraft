@@ -84,6 +84,7 @@ def run(
     repo_root: Path = typer.Option(
         Path("."),
         "--repo-root",
+        "--cwd",
         help="Repository root to read (output-only; nothing is written).",
     ),
     review_id: str | None = typer.Option(

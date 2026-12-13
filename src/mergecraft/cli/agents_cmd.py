@@ -31,7 +31,11 @@ from mergecraft.cli.provider_cmd import (
 )
 from mergecraft.cli.target_dir import target_dir as resolve_target_dir
 from mergecraft.cli.typer_group import mergecraft_typer
-from mergecraft.config.agent_roster import model_chain_from_entry
+from mergecraft.config.agent_roster import (
+    AgentRosterError,
+    model_chain_from_entry,
+    registered_model_slug,
+)
 from mergecraft.config.io import save_config_dict
 from mergecraft.config.model_registry import allocate_model_index, normalize_model_id
 from mergecraft.config.settings import AgentBindingOverride, load_repo_settings
@@ -130,28 +134,10 @@ def validate_registered_model_slug(
     model_id: str,
 ) -> str:
     """Validate *provider_label* / *model_id* against the operator registry (#480)."""
-    entries = _provider_entries(data)
-    labels = _registered_labels(entries)
-    provider_label = provider_label.strip()
-    provider_idx = _find_provider_index(entries, provider_label)
-    if provider_idx is None:
-        cli_bail(_unknown_provider_message(provider_label, labels), code=CLI_USAGE_EXIT_CODE)
-
-    entry = entries[provider_idx]
-    provider_name = str(entry.get("label", provider_label))
-    normalised_id = normalize_model_id(provider_name, model_id)
-    if not normalised_id:
-        cli_bail("model id must not be empty")
-
-    for row in _model_rows(entry):
-        if _model_id_from_row(row) == normalised_id:
-            return format_model_slug(provider_name, normalised_id)
-
-    msg = (
-        f"unregistered model {normalised_id!r} on provider {provider_name!r} — "
-        "run mergecraft model add first"
-    )
-    cli_bail(msg)
+    try:
+        return registered_model_slug(data, provider_label, model_id)
+    except AgentRosterError as exc:
+        cli_bail(str(exc))
     return ""  # unreachable — cli_bail exits
 
 

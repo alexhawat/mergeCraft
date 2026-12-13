@@ -232,6 +232,9 @@ class BenchmarkMetrics(BaseModel):
     by_corpus_class: dict[str, CorpusClassRollup]
 
 
+ReviewVerdict = Literal["approve", "request_changes", "comment", "none"]
+
+
 class DetectionCase(BaseModel):
     """One patch-bearing detection-corpus case discovered on disk (B3, N5)."""
 
@@ -256,6 +259,9 @@ class DetectionExecutionReceipt(BaseModel):
     elapsed_seconds: float = Field(ge=0.0, allow_inf_nan=False)
     cost_known: bool
     cost_usd: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    # The terminal verdict the review submitted. ``none``
+    # when the run recorded no verdict; older receipts load as ``none``.
+    verdict: ReviewVerdict = "none"
 
     @model_validator(mode="after")
     def _cost_fields_agree(self) -> DetectionExecutionReceipt:
@@ -386,6 +392,10 @@ class BenchmarkResultSet(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     schema_version: str = RESULT_SET_SCHEMA_VERSION
+    # Fixture provenance: a result set produced from synthetic cases (never a
+    # provider run on real pull requests) says so, and publication refuses it.
+    # Defaulted so every committed result set keeps loading unchanged.
+    synthetic: bool = False
     pins: VersionPins
     metrics: BenchmarkMetrics
     case_results: list[CaseReplayRow]

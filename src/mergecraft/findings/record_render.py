@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 from mergecraft.classify.risk import format_risk_line
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
 
 DETERMINISTIC_RECORD_MARKER: str = "<!-- mergecraft-deterministic-record:v1 -->"
@@ -119,6 +119,60 @@ _NO_CREDENTIALED_REVIEWER_NOTE = (
 _TERMINAL_REQUEST_CHANGES_NOTE = (
     "the reviewer's terminal verdict was `request_changes`; this record is not an approval"
 )
+
+
+# #1623 — a review that reached no result has no findings from the reviewer.
+# The record says so where findings would be, and says what to do about it.
+_INCOMPLETE_REVIEW_NOTE = (
+    "**This review did not finish, so the reviewer has no findings to act on.** "
+    "Run the review again; if a token, cost or time budget ran out, raise it first."
+)
+_DRAFT_NOTES_SHOWN = 10
+_DRAFT_NOTE_CHARS = 400
+
+
+def _draft_notes(packet: Any) -> list[Any]:
+    """The packet's draft notes: an unfinished review's own claims (#1623)."""
+    from mergecraft.analyzers.finding import Finding
+
+    return [
+        row if isinstance(row, Finding) else Finding.model_validate(row)
+        for row in list(getattr(packet, "draft_notes", []) or [])
+    ]
+
+
+def _draft_note_lines(draft_notes: Sequence[Any]) -> list[str]:
+    """Render an unfinished review's draft notes, collapsed and never as findings.
+
+    A reader, or a coding agent told to "fix the findings", acts on anything
+    shaped like one. So a note carries no severity, no ``path:line`` anchor and
+    no suggested fix: only the reviewer's sentence, cut to a bounded length and
+    flattened to one line so it cannot open a heading or a list of its own.
+    """
+    if not draft_notes:
+        return []
+    count = len(draft_notes)
+    noun = "note" if count == 1 else "notes"
+    lines = [
+        "",
+        "<details>",
+        f"<summary>Unverified draft notes ({count}) — not findings</summary>",
+        "",
+        f"The reviewer had drafted {count} {noun} when it stopped. Nothing checked them, "
+        "no check or count includes them, and a file or line one names may be wrong. "
+        "Do not change code because of them; run the review again instead.",
+        "",
+    ]
+    for note in draft_notes[:_DRAFT_NOTES_SHOWN]:
+        text = " ".join(str(note.message).split())
+        if len(text) > _DRAFT_NOTE_CHARS:
+            text = text[: _DRAFT_NOTE_CHARS - 1].rstrip() + "…"
+        lines.append(f"- {text}")
+    hidden = count - _DRAFT_NOTES_SHOWN
+    if hidden > 0:
+        lines.append(f"- _and {hidden} more draft notes in the review packet_")
+    lines.extend(["", "</details>"])
+    return lines
 
 
 def _credential_gap_with_verdict_note(model: str) -> str:
@@ -295,6 +349,8 @@ def render_deterministic_review_block(
     image_source_sha: str | None = None,
     review_skills: Sequence[str] | None = None,
     review_mcp_servers: Sequence[str] | None = None,
+    judge_verdicts: Sequence[Mapping[str, Any]] | None = None,
+    jev_advisory: str | None = None,
 ) -> str:
     """Render the authoritative deterministic review record (D6/D7).
 
@@ -401,6 +457,9 @@ def render_deterministic_review_block(
     blast_radius_line = _blast_radius_record_line(getattr(packet, "blast_radius", None))
     if blast_radius_line is not None:
         header_lines.append(blast_radius_line)
+    from mergecraft.merge_attention.render import merge_attention_record_lines
+
+    header_lines.extend(merge_attention_record_lines(getattr(packet, "merge_attention", None)))
     coverage = getattr(packet, "coverage", None)
     if coverage is not None:
         from mergecraft.evidence.coverage import coverage_summary_line
@@ -567,7 +626,12 @@ def render_deterministic_review_block(
             if stripped:
                 pre_merge_lines.append(f"- **Credential gap:** {stripped}")
 
+    draft_notes = _draft_notes(packet)
     finding_lines = ["", "<details>", "<summary>Change-scoped findings</summary>", ""]
+    if draft_notes:
+        # #1623 — say it before any row: what follows (analyzer, CI and policy
+        # rows, if any) is not the reviewer's result, because there is none.
+        finding_lines.extend([_INCOMPLETE_REVIEW_NOTE, ""])
     if change_findings:
         for finding in change_findings[:CHANGE_FINDINGS_SHOWN]:
             line = f":{finding.start_line}" if finding.path and finding.start_line else ""
@@ -578,9 +642,12 @@ def render_deterministic_review_block(
             finding_lines.append(
                 f"- _and {hidden_findings} more change-scoped findings in the review packet_"
             )
-    else:
+    elif not draft_notes:
         finding_lines.append("_No change-scoped findings recorded._")
+    else:
+        finding_lines.append("_No tool reported a change-scoped finding either._")
     finding_lines.extend(["", "</details>"])
+    finding_lines.extend(_draft_note_lines(draft_notes))
 
     run_health_lines: list[str] = []
     if run_findings:
@@ -621,9 +688,24 @@ def render_deterministic_review_block(
             f"**{label} — reason:** `{rejection_reason}`",
         ]
 
+    advisory_lines: list[str] = []
+    if judge_verdicts:
+        from mergecraft.agents.verifier import render_judge_verdicts_section
+
+        judge_section = render_judge_verdicts_section(judge_verdicts)
+        if judge_section:
+            advisory_lines.extend(["", judge_section])
+    if jev_advisory and jev_advisory.strip():
+        advisory_lines.extend(["", jev_advisory.strip()])
+
     return (
         "\n".join(
-            header_lines + pre_merge_lines + finding_lines + run_health_lines + verdict_lines
+            header_lines
+            + pre_merge_lines
+            + finding_lines
+            + run_health_lines
+            + verdict_lines
+            + advisory_lines
         ).rstrip()
         + "\n"
     )

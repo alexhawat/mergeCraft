@@ -23,24 +23,115 @@ column says where it runs today.
   `scripts/ci_select_tests.py` maps from the changed paths, as an early signal.
   It is not a required check, and it does no work when the change cannot be
   narrowed (a dependency change, or nothing that maps to an existing test).
+- **One coverage-delta measurement per PR.** `Verify (coverage gate py3.14)` owns
+  both the changed-line check ("Patch coverage") and the check against the base
+  branch ("Coverage delta vs main"). `integration.yml` no longer measures the
+  delta a second time on the merge ref; it keeps the advisory Ruff families and
+  the OTLP collector check.
+- **`ci.yml` still runs on a push to `main`.** That push publishes the coverage
+  baseline every later PR reads. Binding the merged tree to a PR run's tested
+  tree would mean trusting an artifact a PR writes; that cannot be established
+  safely, so the main push keeps its own run.
 - **Tier 3 still runs on every code PR.** `ci.yml` listens for `merge_group`,
   but the repository has no merge queue yet, so nothing would run or require
   these jobs there. They stay on PRs, and stay required through
   `Verify (static + build …)`, until a merge queue requires them. Moving them
   off PRs is a follow-up that has to land together with the ruleset change.
-- **Tier 4 is planned.** `release.yml` does not yet check that a SHA passed
-  tier 3 before publishing.
+- **A push to `main` reuses that push's CI result.** `ci-cd.yml` `verify` waits
+  for the `ci.yml` run of the same commit and requires success, instead of
+  running `make ci` a second time. Only a tag or a `workflow_dispatch` (the
+  release path, which dispatches this workflow on the prepared branch) runs the
+  full gate there. `Action-image E2E (release gate)` runs on tags and dispatches
+  only: on a branch push the required `action-e2e` in `ci.yml` is part of the
+  result `verify` waits for, so `build-images` accepts `e2e-gate` as skipped.
+- **Mutation testing is blocking where it matters.** `Mutation (approval gate
+  py3.14)` scores the approval gate on a pull request when the gate or its mapped
+  test packages change (and always on a `push`, `merge_group` or dispatch). It is
+  a prerequisite of `Verify (static + build …)`, so it blocks the merge without
+  adding a new required context. The nightly `Verify (mutation advisory py3.14)`
+  keeps scoring the other decision modules at a 30% escape threshold and stays
+  non-blocking. A change to the gate is responsible for killing the mutants it
+  leaves alive; raising the module's ceiling is not the remedy.
+- **A PR's dependency audit follows the change.** `pip-audit` and `npm audit` read
+  a live advisory database, so on `pull_request` they run only when the diff
+  touches a dependency input (a lockfile, `pyproject.toml`, a package file, the
+  scanner waivers, or `ci.yml`). The classifier is read from the base blob, so a
+  pull request cannot classify itself out. Bandit, semgrep, trufflehog and the
+  waiver checks still run on every one, and `push`/`merge_group`/dispatch keep the
+  full audit. Advisories on unchanged dependencies arrive through the daily
+  `security-sweep.yml`, which now covers `npm audit` as well.
+- **The platform matrix follows a push's range.** `ci-matrix.yml` derives `full`
+  on a push from the pushed commit range with the same path list a PR uses. A
+  schedule, a dispatch, a zero `before`, an unreachable commit (force push) or a
+  diff it cannot read runs the full matrix.
+- **The `dep_test` staging branch runs the same tiers as `main`.** `ci.yml`,
+  `integration.yml`, `codeql.yml` and `ci-matrix.yml` list it in both their
+  `pull_request` and `push` branch filters, so their tier 1–3 jobs run on a
+  pull request into `dep_test` and on a push to it as they do for `main`. The
+  `mergecraft.yml` review jobs do not run for `dep_test`, and nothing on it is
+  released or published (`ci-cd.yml` and `release.yml` do not run for it); see
+  [The `dep_test` staging branch](workflows.md#the-dep_test-staging-branch).
+- **The `test` integration branch runs one cheap tier.** Every change lands on
+  `test` first. A pull request into `test` runs the `mergecraft.yml` review and
+  `ci-test.yml`'s `Verify (test tier)`: lint, type check and the unit suite,
+  once, on one Python version. It runs none of the `ci.yml` jobs below, and a
+  push to `test` runs nothing. The full tiers run once, on the promotion pull
+  request from `test` into `main`. `Verify (test tier)` and `mergecraft review`
+  are the required checks of `protect-test`; see
+  [The `test` integration branch](workflows.md#the-test-integration-branch).
+- **Tier 4 requires a passing tier 3.** After Craft prepares the release
+  branch, the release workflow dispatches full CI on that branch, verifies the
+  run ID belongs to the prepared SHA, and waits for success before publishing.
+  GitHub retains the run URL and SHA in the release job summary.
+
+## What gates a merge
+
+`require-ci-on-main` is what lets a pull request into `main` merge. It requires
+these twelve checks on the head commit, all green, on an up-to-date branch
+(`strict_required_status_checks_policy`), and it has no bypass actor:
+
+- `Merge source (test only)`
+- `Verify (rules py3.14)`
+- `Verify (coverage gate py3.14)`
+- `Verify (security audit py3.11)`
+- `Verify (security audit py3.14)`
+- `Verify (static + build py3.11)`
+- `Verify (static + build py3.14)`
+- `Verify (tests py3.11 1/2)`
+- `Verify (tests py3.11 2/2)`
+- `Verify (tests py3.14 1/2)`
+- `Verify (tests py3.14 2/2)`
+- `mergecraft review`
+
+`protect-main` requires a pull request and resolved review threads. No approving
+review is required (`required_approving_review_count: 0`,
+`require_code_owner_review: false`), and the repository's **admin role can still
+bypass** that pull-request requirement (`bypass_mode: always`). The twelve checks
+above, which have no bypass, are what actually gate a merge.
+
+`Merge source (test only)` comes from `merge-source.yml`. It passes only when
+the pull request's head is the `test` branch of this repository, so `test` is
+the only branch that can merge into `main`: a pull request from any other
+branch, or from a fork, has to change its base to `test`. Merges into `test`
+are gated by `protect-test`, which requires a pull request, a passing
+`mergecraft review` and a passing `Verify (test tier)`, both from GitHub
+Actions, on a branch that need not be up to date, and no approving review.
+`protect-test` has no bypass actor, so an administrator cannot merge into `test`
+past a failed check. Bypass actors are not part of the ruleset drift check; read
+them with `gh api repos/<owner>/<repo>/rulesets/<id>` (the API only returns them
+to a caller with write access).
 
 ## Job inventory: `ci.yml`
 
 | Job | Tier | Runs on | Reason |
 |-----|------|---------|--------|
+| `changes` | 1 | All CI events | Classifies code and image-only changes |
 | `Verify (rules py3.14)` | 1 | PR, merge group, push | Cheapest signal; gates the expensive jobs |
 | `Verify (toolchain py*)` | 2 | PR, merge group, push | Lockfile and toolchain match on both Pythons |
 | `Verify (tests …)` | 2 | PR, merge group, push | Full unit lane on py3.11 |
 | `Changed tests (py3.11, fast feedback)` | 2 | PR | Early signal from the tests mapped to the changed paths; not required |
-| `Verify (coverage gate py3.14)` | 2 | PR, merge group, push | Full unit suite plus coverage floors and patch coverage |
-| `Verify (security audit …)` | 2 | PR, merge group, push | Secret and dependency scans |
+| `Verify (coverage gate py3.14)` | 2 | PR, merge group, push | Full unit suite, coverage floors, and the one patch/delta check per PR |
+| `Verify (security audit …)` | 2 | PR, merge group, push | Secret scans always; the dependency audit only when the change touches dependencies |
 | `Static checks (py*)` | 2 | PR, merge group, push | Build, docs and workflow lint |
 | `Verify changed deployment candidates` | 2 | PR, merge group, push | Checks an `action.yml` image pin when one changes |
 | `Privileged boundary proofs` | 2 | PR, merge group, push | Security-sensitive; must stay required on PRs |
@@ -53,15 +144,100 @@ column says where it runs today.
 | `Action-image E2E` | 3 | PR, merge group, push | End-to-end run of the built action image |
 | `Image scan (slim)` / `Image scan (analyzers)` | 3 | PR, merge group, push | Blocking Trivy scans |
 | `Verify (root container privilege py3.14)` | 3 | PR, merge group, push | Root-container proof against the built image |
-| `Verify (mutation advisory py3.14)` | 3 | schedule | Nightly, non-blocking |
+| `Verify (mutation advisory py3.14)` | 3 | schedule | Nightly escape score over the decision modules; threshold 30%, non-blocking |
+| `Mutation (approval gate py3.14)` | 2 | PR when the gate changes, merge group, push | Blocking mutation run for the approval gate |
 
 Docs-only PRs skip the work in the code-only jobs, and image-only PRs (a sole
 `action.yml` image pin) skip everything but the deployment-candidate check; the
 final gate knows which skips each of those allows.
 
-The other workflows (`integration.yml`, `ci-matrix.yml`, `e2e.yml`,
-`docker.yml`, `image-security.yml`, `codeql.yml`, `mergecraft.yml`,
-`ci-cd.yml`, `release.yml`) are not inventoried here yet.
+## Other workflow jobs
+
+Reusable jobs inherit the caller's event. Each row names the job IDs as declared
+in the workflow so that changes can be checked against this inventory.
+
+| Workflow | Job IDs | Tier | Purpose |
+| --- | --- | --- | --- |
+| `classify-pr.yml` | `changes` | 1 | Identify the paths that need checks |
+| `ci-test.yml` | `changes`, `verify` | 1 | Lint, type check and unit tests for a pull request into `test` |
+| `ci-matrix.yml` | `changes`, `scope` | 1 | Select compatibility checks |
+| `ci-matrix.yml` | `compat-smoke`, `extras` | 2 | Check installation and optional dependencies |
+| `ci-matrix.yml` | `compat-unit`, `macos-unit` | 3 | Exercise the supported runtime matrix when platform files change, and nightly |
+| `integration.yml` | `changes` | 1 | Select integration jobs |
+| `integration.yml` | `security-scope`, `otlp-collector-e2e` | 2 | Check Ruff rules and telemetry |
+| `integration.yml` | `random-order` | 3 | Find suite order dependencies |
+| `integration.yml` | `integration-live` | 4 | Exercise live providers |
+| `e2e.yml` | `e2e-pr` | 3 | Exercise the built Action image and security boundary |
+| `e2e.yml` | `e2e-nightly` | 4 | Run broad and live release scenarios |
+| `docker.yml` | `build` | 3 | Build the image on demand |
+| `image-security.yml` | `scan` | 3 | Scan the actual image |
+| `codeql.yml` | `changes` | 1 | Select CodeQL jobs |
+| `codeql.yml` | `analyze` | 2 | Analyze code for security defects |
+| `mergecraft.yml` | `changes` | 1 | Identify changes for review |
+| `mergecraft.yml` | `image-review`, `wait-for-ci`, `review`, `review-codex`, `review-backstop`, `review-sonnet`, `approval-gate` | 2 | Review each PR and enforce its verdict |
+| `ci-cd.yml` | `verify`, `e2e-gate`, `build-images`, `sbom-scan` | 3 | Wait for `ci.yml` on a branch push; verify and scan images |
+| `ci-cd.yml` | `build-dist`, `sign-attest`, `verify-images`, `publish-canonical`, `promote` | 4 | Package and promote verified artifacts |
+| `release.yml` | `prepare`, `dispatch-build`, `tier-three`, `eval-gate`, `publish` | 4 | Bind the release to the prepared, tested revision |
+| `agents-sdk-smoke.yml` | `smoke` | 2 | Run the SDK and MCP integration tests on changes |
+| `agents-sdk-smoke.yml` | `harvest` | Manual evaluation | Collect public failure candidates under a single $10 allowance |
+| `auto-close-fixed-issues.yml` | `close-referenced-issues` | 2 | Reconcile issue state after a PR merges |
+| `changelog-preview.yml` | `changelog-preview` | 2 | Render release notes for a PR |
+| `findings-carryover.yml` | `carryover` | 2 | Carry review findings to the next revision |
+| `ruleset-drift.yml` | `drift` | 3 | Verify protections on the main branch |
+| `security-sweep.yml` | `python-audit`, `image-scan`, `report` | 3 | Check dependencies (pip and npm) and images on a schedule |
+| `test-durations.yml` | `durations` | 3 | Measure the full suite for shard balancing |
+| `action-pin-staleness.yml` | `staleness` | 3 | Check the deployed reviewer's age |
+| `catalog-pins.yml` | `catalog-pins` | 3 | Check the catalog's generated copies of locked tool versions on `main` |
+| `bump-action-pin.yml` | `prepare` | 4 | Prepare deployment of a signed image |
+| `quickstart-smoke.yml` | `smoke` | 4 | Validate the source or published install against a real scratch PR |
+
+## Baseline before enabling a merge queue
+
+On 2026-11-30, the final successful `ci.yml` run on the PR head took
+**9.4 min p50 and 10.2 min p90** across 20 merged PRs. Pull-request workflows
+used **180.1 runner-minutes per PR** on average. The sample contains
+334 `pull_request` and `pull_request_target` runs on those head branches between
+PR creation and merge, including repeated pushes. Wall time runs from workflow
+creation to completion. Runner-minutes sum actual job start-to-finish durations
+over all attempts and operating systems, before billing multipliers or rounding.
+Repeat the same sample selection after 20 PRs merge with the queue active.
+
+| PR | Final CI wall time (min) | Runner-minutes across PR workflows |
+| --- | ---: | ---: |
+| [#1618](https://github.com/alexhawat/mergeCraft/pull/1618) | 9.4 | 347.4 |
+| [#1613](https://github.com/alexhawat/mergeCraft/pull/1613) | 9.0 | 321.1 |
+| [#1615](https://github.com/alexhawat/mergeCraft/pull/1615) | 9.7 | 257.3 |
+| [#1614](https://github.com/alexhawat/mergeCraft/pull/1614) | 10.0 | 61.6 |
+| [#1607](https://github.com/alexhawat/mergeCraft/pull/1607) | 8.0 | 55.9 |
+| [#1606](https://github.com/alexhawat/mergeCraft/pull/1606) | 8.2 | 68.5 |
+| [#1604](https://github.com/alexhawat/mergeCraft/pull/1604) | 8.5 | 69.7 |
+| [#1603](https://github.com/alexhawat/mergeCraft/pull/1603) | 8.7 | 93.1 |
+| [#1600](https://github.com/alexhawat/mergeCraft/pull/1600) | 11.0 | 272.7 |
+| [#1599](https://github.com/alexhawat/mergeCraft/pull/1599) | 9.4 | 449.0 |
+| [#1598](https://github.com/alexhawat/mergeCraft/pull/1598) | 7.8 | 143.4 |
+| [#1597](https://github.com/alexhawat/mergeCraft/pull/1597) | 11.2 | 204.7 |
+| [#1582](https://github.com/alexhawat/mergeCraft/pull/1582) | 9.6 | 139.9 |
+| [#1581](https://github.com/alexhawat/mergeCraft/pull/1581) | 10.1 | 186.2 |
+| [#1580](https://github.com/alexhawat/mergeCraft/pull/1580) | 8.1 | 142.7 |
+| [#1579](https://github.com/alexhawat/mergeCraft/pull/1579) | 9.4 | 214.4 |
+| [#1577](https://github.com/alexhawat/mergeCraft/pull/1577) | 9.7 | 90.8 |
+| [#1575](https://github.com/alexhawat/mergeCraft/pull/1575) | 8.7 | 175.7 |
+| [#1578](https://github.com/alexhawat/mergeCraft/pull/1578) | 10.2 | 140.7 |
+| [#1576](https://github.com/alexhawat/mergeCraft/pull/1576) | 9.0 | 166.3 |
+
+### Runner minutes after removing the duplicate runs
+
+Sum of job durations, before billing multipliers or rounding. The "after"
+column is an estimate from the job changes above, not a new measurement:
+
+| Event | Before | After (estimate) | What changes |
+|---|---:|---:|---|
+| One code-PR push (CI, Integration, CI matrix, CodeQL; review excluded) | 53.4 | ≈ 47.5 | the removed `integration-pr` delta run; audits only when a dependency changes; a small classifier step |
+| One push to `main` | ≈ 99 | ≈ 73 | the platform matrix runs only for a platform-file change (still nightly); `ci-cd.yml` waits for `ci.yml` instead of re-running `make ci` and the Action E2E |
+
+A push to `main` now runs the unit suite on 3.11 (two shards) and with coverage on
+3.14, in `ci.yml`; the other interpreters run only when platform files change, and
+nightly. `ci-cd.yml` adds no second suite run for a branch push.
 
 ## Agents and contributors
 

@@ -9,54 +9,54 @@ requests, and a prioritized work list. It supplies **material**; the mechanisms 
 consume it (batch generalisation of the golden manifest, the detection-corpus
 campaign) are tracked elsewhere.
 
-What this page is not: it creates no repository, forks nothing and vendors no code.
-Auditing the maintainer's own fixture repositories, filling their missing cells and
-making them public are the maintainer's work and are listed in the work list below.
+The [public fixture manifest](../evals/fixtures/languages/cases.json) supplies
+26 reproducible review diffs across 13 languages. Each entry names a public
+upstream PR, license, fixed commit, first parent and affected paths. The fixtures
+are prepared from those public commits independently of the private repositories.
 
 ## Coverage matrix
 
 "Analyzer tools" counts catalog entries that declare the language
 (`mergecraft analyzers list` is the live source). "Golden corpus case" is a case under
-`evals/cases/golden/`. "Planted-defect fixture" records the maintainer's private
-`mergecraft-<lang>-example` repositories as the sweep issue described them on
-2026-09-24; they were not re-read for this page. "Public PRs sourced here" counts the
-entries in the table further down.
+`evals/cases/golden/`. "Planted-defect fixture" counts dedicated example repositories. Their branch
+and PR inventory was checked on 2026-11-30. The separate public fixtures
+include PHP, Swift and Lua. The final column counts the public PR sourcing table.
 
 | Language | Analyzer tools | Golden corpus case | Planted-defect fixture (private) | Public PRs sourced here |
 | --- | --- | --- | --- | --- |
-| batch | 1 | no | no | 0 |
+| batch | 1 | no | no | 1 |
 | c | 4 | no | yes | 2 |
-| cloudformation | 1 | no | no | 0 |
+| cloudformation | 1 | no | no | 1 |
 | cpp | 4 | no | yes | 2 |
-| css | 1 | no | no | 0 |
+| css | 1 | no | no | 1 |
 | docker | 1 | no | no | 2 |
-| ember | 1 | no | no | 0 |
-| fortran | 1 | no | no | 0 |
-| gherkin | 1 | no | no | 0 |
+| ember | 1 | no | no | 1 |
+| fortran | 1 | no | no | 1 |
+| gherkin | 1 | no | no | 1 |
 | go | 6 | yes | yes | 2 |
-| html | 1 | no | no | 0 |
+| html | 1 | no | no | 1 |
 | java | 5 | yes | yes | 2 |
 | javascript | 10 | yes | yes | 2 |
 | kotlin | 1 | no | yes | 2 |
-| liquid | 1 | no | no | 0 |
+| liquid | 1 | no | no | 1 |
 | lua | 1 | no | no | 2 |
-| make | 1 | no | no | 0 |
-| markdown | 2 | no | no | 0 |
+| make | 1 | no | no | 1 |
+| markdown | 2 | no | no | 1 |
 | php | 3 | no | no | 2 |
 | powershell | 1 | no | no | 2 |
-| prisma | 1 | no | no | 0 |
+| prisma | 1 | no | no | 1 |
 | python | 14 | yes | yes | 2 |
-| rego | 1 | no | no | 0 |
+| rego | 1 | no | no | 1 |
 | ruby | 5 | yes | yes | 2 |
 | rust | 7 | yes | yes | 2 |
 | shell | 1 | no | no | 2 |
-| smarty | 1 | no | no | 0 |
-| sql | 1 | no | no | 0 |
+| smarty | 1 | no | no | 1 |
+| sql | 1 | no | no | 1 |
 | swift | 1 | no | no | 2 |
 | terraform | 2 | no | no | 1 |
-| text | 1 | no | no | 0 |
+| text | 1 | no | no | 1 |
 | typescript | 11 | yes | yes | 2 |
-| yaml | 5 | no | no | 0 |
+| yaml | 5 | no | no | 1 |
 
 Totals: 7 of 33 languages have a golden corpus case, 10 have a planted-defect fixture
 (`c`, `cpp` and `kotlin` have a fixture but no golden case), and 23 have neither. Of
@@ -64,18 +64,37 @@ those 23, only `php` (three tools) and `yaml` (five) carry three or more catalog
 
 ### Fixture category and difficulty cells
 
-Each planted-defect fixture is meant to hold one pull request per category and
-difficulty. Categories are `correctness`, `security`, `reliability`, `test-gap` and
-`api-break`; difficulty tiers are `bug`, `medium` and `advanced`. What the sweep
-issue reports:
+All ten private example repositories have ten fixture branches with a matching
+open PR at the branch tip, plus their default branch. All ten carry an upstream
+NOTICE. The table lists **missing** categories at each difficulty. Release tags
+were checked against the upstream GitHub releases on 2026-11-30.
 
-| Tier | correctness | security | reliability | test-gap | api-break |
-| --- | --- | --- | --- | --- | --- |
-| bug | present | missing | present | missing | missing |
-| medium | not audited | not audited | not audited | not audited | not audited |
-| advanced | not audited | not audited | not audited | not audited | missing |
+| Example | Bug tier | Medium | Advanced | Upstream | Vendored tag | Latest release |
+| --- | --- | --- | --- | --- | --- | --- |
+| c | security, test-gap, api-break | test-gap | api-break | [libuv/libuv](https://github.com/libuv/libuv) | `v1.52.1` | `v1.53.0` |
+| cpp | correctness, reliability, security | test-gap | api-break | [nlohmann/json](https://github.com/nlohmann/json) | `v3.12.0` | `v3.12.0` |
+| go | security, test-gap, api-break | test-gap | api-break | [spf13/cobra](https://github.com/spf13/cobra) | `v1.10.2` | `v1.10.2` |
+| java | correctness, security, test-gap | test-gap | api-break | [google/gson](https://github.com/google/gson) | `gson-parent-2.14.0` | `gson-parent-2.15.0` |
+| js | correctness, reliability, test-gap | test-gap | api-break | [expressjs/express](https://github.com/expressjs/express) | `v5.2.1` | `v5.3.0` |
+| kotlin | correctness, security, test-gap | test-gap | api-break | [Kotlin/kotlinx-datetime](https://github.com/Kotlin/kotlinx-datetime) | `v0.8.0` | `v0.8.0` |
+| py | security, test-gap, api-break | test-gap | api-break | [pallets/click](https://github.com/pallets/click) | `8.5.0` | `8.5.1` |
+| ruby | reliability, test-gap, api-break | test-gap | api-break | [ruby/rake](https://github.com/ruby/rake) | `v13.4.2` | `v13.4.2` |
+| rust | correctness, security, api-break | test-gap | api-break | [serde-rs/serde](https://github.com/serde-rs/serde) | `v1.0.229` | `v1.0.229` |
+| ts | reliability, security, api-break | test-gap | api-break | [colinhacks/zod](https://github.com/colinhacks/zod) | `v4.6.5` | `v4.6.7` |
 
-Every "not audited" cell needs a read of the ten repositories; this page does not guess.
+The public fixture manifest supplies a medium test-gap and an advanced API-break
+for each of these languages, plus PHP, Swift and Lua. From an upstream checkout
+containing the pinned commit and first parent, run:
+
+```sh
+python scripts/materialize_language_fixture.py python-medium-test-gap --checkout /path/to/click > /tmp/test-gap.patch
+```
+
+Apply the patch at the manifest's fixed revision in a disposable worktree. The
+medium case withdraws the upstream regression test while retaining the fix.
+The advanced case reverses production changes while retaining the tests. These
+are planted review exercises. The scope and difficulty are fixture metadata.
+Human trajectory labels are collected separately.
 
 ## Sourced public pull requests
 
@@ -123,40 +142,38 @@ fixture must say it is vendored, not an official fork.
 | powershell | `andresharpe/dotbot` | [#57](https://github.com/andresharpe/dotbot/pull/57) | MIT | 3 / 54 | duration accounting |
 | docker | `beringar/addon-influxdbv2` | [#1](https://github.com/beringar/addon-influxdbv2/pull/1) | MIT | 3 / 43 | end-of-life base image / broken download |
 | docker | `mmalyska/containers` | [#367](https://github.com/mmalyska/containers/pull/367) | Apache-2.0 | 4 / 28 | build failure |
+| batch | `microsoft/vcpkg` | [#36115](https://github.com/microsoft/vcpkg/pull/36115) | MIT | 1 / 2 | Fix paths with single quotes in bootstrap. |
+| cloudformation | `aws-cloudformation/aws-cloudformation-templates` | [#485](https://github.com/aws-cloudformation/aws-cloudformation-templates/pull/485) | Apache-2.0 | 1 / 32 | Update private-vpc.yaml -- fix "launch configurations deprecated" problem |
+| css | `necolas/normalize.css` | [#531](https://github.com/necolas/normalize.css/pull/531) | MIT | 1 / 4 | Use inherit to fix legend color |
+| ember | `emberjs/ember.js` | [#21704](https://github.com/emberjs/ember.js/pull/21704) | MIT | 6 / 15 | Fix CI for the router helpers |
+| fortran | `fortran-lang/stdlib` | [#1230](https://github.com/fortran-lang/stdlib/pull/1230) | MIT | 3 / 98 | fix: preserve rectangular sparse-to-dense shapes |
+| gherkin | `cucumber/gherkin` | [#440](https://github.com/cucumber/gherkin/pull/440) | MIT | 10 / 28 | Fix empty token location |
+| html | `twbs/examples` | [#576](https://github.com/twbs/examples/pull/576) | MIT | 1 / 2 | Fix color-modes example by loading the JS script at the right moment |
+| liquid | `jekyll/minima` | [#57](https://github.com/jekyll/minima/pull/57) | MIT | 3 / 21 | Use  new `absolute_url` and `relative_url` filters in minima |
+| make | `prometheus/prometheus` | [#13386](https://github.com/prometheus/prometheus/pull/13386) | Apache-2.0 | 6 / 55 | Fix binary detection in Makefile |
+| markdown | `fastapi/fastapi` | [#14681](https://github.com/fastapi/fastapi/pull/14681) | MIT | 2 / 14 | 📝 Add `await` in `StreamingResponse` code example to allow cancellation |
+| prisma | `prisma/prisma-examples` | [#3574](https://github.com/prisma/prisma-examples/pull/3574) | Apache-2.0 | 1 / 45 | fix: update Prisma schema for rest-nextjs-auth example |
+| rego | `open-policy-agent/gatekeeper-library` | [#621](https://github.com/open-policy-agent/gatekeeper-library/pull/621) | Apache-2.0 | 19 / 438 | fix: procmount should allow empty values |
+| smarty | `s9y/Serendipity` | [#918](https://github.com/s9y/Serendipity/pull/918) | BSD-3-Clause | 4 / 58 | Fix tooltip and language listing in installer |
+| sql | `dbt-labs/dbt-utils` | [#974](https://github.com/dbt-labs/dbt-utils/pull/974) | Apache-2.0 | 4 / 14 | Fix: return 0 in `equal_rowcount` when both models have 0 rows |
+| text | `dwyl/english-words` | [#190](https://github.com/dwyl/english-words/pull/190) | Unlicense | 3 / 3 | feat: Remove invalid word 'unneccesary' |
+| yaml | `alexhawat/mergeCraft` | [#1403](https://github.com/alexhawat/mergeCraft/pull/1403) | MIT | 17 / 360 | fix(ci): one workflow template source; fail review gate when skipped |
 
-Not sourced in this pass: `batch`, `cloudformation`, `css`, `ember`, `fortran`, `html`,
-`liquid`, `make`, `markdown`, `prisma`, `rego`, `smarty`, `sql`, `text`, `yaml`. Search over
-these formats returned configuration churn (dependency bumps, documentation edits) rather
-than defects. They need hand-picked sources, or synthetic fixtures labelled as such.
-
-Two limits of this list. It is a candidate list, not a vetted corpus: the same search
-also returned many dependency bumps and documentation changes, which were discarded by
-hand, and a title is not a diff. And the introducing pull request for each defect, which
-the sweep issue prefers over the fix alone, was not traced.
+The 2026-11-30 additions complete the public-source column for all 33 formats.
+Each is a merged public PR with a relevant changed file. This second pass
+includes format-specific fixtures and larger PRs. Inspect the diff and preserve
+its upstream attribution before vendoring code.
 
 ## Prioritized work list
 
-1. **Golden corpus cases for languages that have none:** `c` and `cpp` (four catalog
-   tools each, and a fixture already), then `php`, then `kotlin` and `swift`. Take the
-   sourced pull requests above as the starting point, trace each to its introducing
-   change, and confirm the defect on the diff. (Agent or operator work; needs no new
-   repository.)
-2. **New planted-defect fixtures for languages without one that have a sourced pull
-   request:** `php`, `swift`, `lua`. Creating a repository is the maintainer's action.
-3. **Audit the ten existing fixtures and `mergecraft-py-example`** (maintainer): list
-   branches with no pull request, pull requests not merged, missing category and
-   difficulty cells (the table above), and vendored upstreams older than the 2026-09-18
-   pin that need refreshing. Add a licence and attribution notice to each and keep the
-   "vendored, not an official fork" wording.
-4. **Fill the missing cells** the audit finds: the `bug` tier has no `security`,
-   `test-gap` or `api-break` case, and `advanced` has no `api-break` case.
-5. **Make the fixtures public** once items 3 and 4 are done. Public fixtures become
-   in-bounds sources for the failure-shaped trajectory harvest
-   ([failure-trajectory-harvest.md](failure-trajectory-harvest.md)); until then their
-   trajectories are out of bounds and must be flagged, not committed.
-6. **Config and format languages** (`terraform`, `docker`, `powershell`, `shell`,
-   `gherkin`, then the rest): hand-pick sources or write labelled synthetic fixtures; the
-   public search is too noisy to mine.
+1. Materialize the two public fixtures per language and review them in the
+   source checkout. Start with C, C++, Kotlin, PHP and Swift, which lack golden cases.
+2. Refresh the dedicated example snapshots with newer upstream releases. Keep
+   the license and NOTICE with each snapshot and document any exclusions.
+3. Fill the remaining bug-tier gaps from the table. Port the public exercises
+   when the refreshed upstream tree contains their prerequisites.
+4. The maintainer can publish the example repositories after inspecting their
+   histories and attributions. Only public inputs qualify for trajectory collection.
 
 ## Constraints that apply to every item
 
