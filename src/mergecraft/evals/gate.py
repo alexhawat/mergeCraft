@@ -331,9 +331,7 @@ def eval_structural_replay_gate(
 
     incomplete = candidate.metrics.cases_total < baseline.metrics.cases_total
     passed = not missing and not regressions and not incomplete
-    baseline_passing = sum(
-        1 for row in baseline.case_results if row.status == CASE_STATUS_PASSED
-    )
+    baseline_passing = sum(1 for row in baseline.case_results if row.status == CASE_STATUS_PASSED)
     return StructuralReplayGateReport(
         passed=passed,
         cases_total_baseline=baseline.metrics.cases_total,

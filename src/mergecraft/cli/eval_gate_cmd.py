@@ -178,9 +178,7 @@ def register_gate_command(app: typer.Typer) -> None:
                     candidate=loaded_candidate,
                     baseline=loaded_baseline,
                 )
-                append_step_summary(
-                    format_structural_replay_gate_summary(structural_gate_report)
-                )
+                append_step_summary(format_structural_replay_gate_summary(structural_gate_report))
                 if require_halves and loaded_baseline.detection is not None:
                     half_check = eval_gate(
                         candidate=loaded_candidate,
@@ -273,9 +271,7 @@ def register_gate_command(app: typer.Typer) -> None:
             if gate_report is not None:
                 payload["regression_gate"] = gate_report.model_dump(mode="json")
             if structural_gate_report is not None:
-                payload["structural_replay_gate"] = structural_gate_report.model_dump(
-                    mode="json"
-                )
+                payload["structural_replay_gate"] = structural_gate_report.model_dump(mode="json")
             emit_cli_json(payload)
         else:
             console.print(f"eval bank: {bank_dir}")
@@ -306,9 +302,7 @@ def register_gate_command(app: typer.Typer) -> None:
                     f"  baseline cases: {structural_gate_report.cases_total_baseline} "
                     f"({structural_gate_report.baseline_passing} passed on baseline)"
                 )
-                console.print(
-                    f"  candidate cases: {structural_gate_report.cases_total_candidate}"
-                )
+                console.print(f"  candidate cases: {structural_gate_report.cases_total_candidate}")
                 console.print(f"  regressions: {len(structural_gate_report.regressions)}")
                 for case_id in structural_gate_report.regressions:
                     console.print(f"    - {case_id}")

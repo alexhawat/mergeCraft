@@ -62,9 +62,7 @@ def test_fix_only_change_passes_and_reports_fixes(tmp_path: Path) -> None:
         update={"status": CASE_STATUS_REGRESSION}
     )
     fixed = was_failing.model_copy(deep=True)
-    fixed.case_results[1] = fixed.case_results[1].model_copy(
-        update={"status": CASE_STATUS_PASSED}
-    )
+    fixed.case_results[1] = fixed.case_results[1].model_copy(update={"status": CASE_STATUS_PASSED})
 
     fix_report = eval_structural_replay_gate(candidate=fixed, baseline=was_failing)
 
