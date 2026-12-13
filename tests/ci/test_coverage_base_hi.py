@@ -32,7 +32,6 @@ from tests.ci.coverage_base_branch import (
 from tests.ci.workflow_support import REPO_ROOT, job, load_workflow, read_text
 
 _FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures" / "workflow_coverage_hi"
-_INTEGRATION_WORKFLOW = "integration.yml"
 _CI_CD_WORKFLOW = "ci-cd.yml"
 _DELTA_SCRIPT = REPO_ROOT / "scripts" / "check_coverage_delta.py"
 
@@ -133,19 +132,13 @@ class TestProductionWorkflows:
         missing = missing_push_coverage_branches(REPO_ROOT)
         assert missing == [], f"push branches missing coverage gate: {missing}"
 
-    def test_integration_pr_coverage_checks_merge_ref(self) -> None:
-        offense = pr_coverage_merge_ref_offense(
-            load_workflow(_INTEGRATION_WORKFLOW),
-            workflow=_INTEGRATION_WORKFLOW,
-        )
-        assert offense is None, f"integration.yml merge ref: {offense}"
-
-    def test_integration_coverage_reports_delta_vs_base(self) -> None:
-        offense = coverage_delta_report_offense(
-            load_workflow(_INTEGRATION_WORKFLOW),
-            workflow=_INTEGRATION_WORKFLOW,
-        )
-        assert offense is None, f"integration.yml delta report: {offense}"
+    def test_ci_coverage_gate_reports_delta_vs_base(self) -> None:
+        """The one PR delta check lives in ci.yml coverage-gate."""
+        gate = job(load_workflow("ci.yml"), "coverage-gate")
+        names = [step.get("name") for step in gate["steps"]]
+        assert "Patch coverage (changed src lines)" in names
+        assert "Coverage delta vs main" in names
+        assert any("check_coverage_delta.py" in str(step.get("run", "")) for step in gate["steps"])
 
 
 class TestCoverageDeltaScript:

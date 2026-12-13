@@ -1,0 +1,26 @@
+{
+  "skip": {
+    "code": "skip-paths",
+    "message": "only paths in review.skipWhenOnly changed"
+  },
+  "pulls": [
+    {
+      "number": 41,
+      "title": "Add the reviewer panel",
+      "author": "octocat",
+      "labels": ["review"]
+    },
+    {
+      "number": 42,
+      "title": "Bump a dependency",
+      "author": "dependabot[bot]",
+      "labels": ["dependencies"]
+    }
+  ],
+  "pull": {
+    "author": "octocat",
+    "labels": ["review"],
+    "paths": [],
+    "bot": false
+  }
+}

@@ -12,7 +12,7 @@ ARG SOURCE_DATE_EPOCH=1700000000
 
 # Build the upstream gh release from its locked source.
 # The archive, Go toolchain and dependency checksums are immutable inputs.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm@sha256:4fa7c968ba93f1635670522dbb01a2c78150443e1385746924566079f36570ea AS gh-builder
+FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS gh-builder
 ARG TARGETARCH
 ENV GOTOOLCHAIN=local CGO_ENABLED=0
 ADD --checksum=sha256:09bc3a29ab105e5cd36589550550ab6246711002b8f53a7237ce316e3482315c \
@@ -23,7 +23,7 @@ RUN tar -xzf /tmp/gh-source.tar.gz --strip-components=1 -C /src/gh \
         -ldflags="-s -w -X github.com/cli/cli/v2/internal/build.Version=2.105.0" \
         -o /out/gh ./cmd/gh
 
-FROM python:3.14-slim-bookworm@sha256:3fe1a0b6c2d6b2ebb572906cdabeca75aeb558c0c17db5ffefbcf8094871c32b
+FROM python:3.14-slim-bookworm@sha256:b295aff0442bf828c71e01c8e6f4eab2076635fd84acc31099132efda6baffb7
 
 ARG SOURCE_DATE_EPOCH
 ARG SOURCE_REVISION=""
@@ -121,9 +121,14 @@ ENV IS_SANDBOX=1
 # root); 1.5.2-6+deb12u3 fixes it, and all four PAM packages are pinned
 # together so their exact-version dependencies resolve. libzstd1 and zlib1g
 # from the slim base lag bookworm-security (CVE-2026-124851, CVE-2026-85091).
+# The base's util-linux packages (2.38.1-5+deb12u3) are vulnerable to
+# CVE-2026-53613 (HIGH); bookworm-security ships 2.38.1-5+deb12u4, pinned for
+# all eight binary packages built from util-linux so they move together. Drop
+# these pins once the pinned base digest carries deb12u4.
 RUN apt-get update -qq \
     && apt-get install -qq -y --no-install-recommends \
         apt=2.6.2 \
+        bsdutils=1:2.38.1-5+deb12u4 \
         ca-certificates \
         curl \
         git \
@@ -131,19 +136,26 @@ RUN apt-get update -qq \
         iptables \
         jq \
         libapt-pkg6.0=2.6.2 \
+        libblkid1=2.38.1-5+deb12u4 \
+        libmount1=2.38.1-5+deb12u4 \
         libpam-modules=1.5.2-6+deb12u3 \
         libpam-modules-bin=1.5.2-6+deb12u3 \
         libpam-runtime=1.5.2-6+deb12u3 \
         libpam0g=1.5.2-6+deb12u3 \
         libpcre2-8-0=10.42-1+deb12u2 \
+        libsmartcols1=2.38.1-5+deb12u4 \
         libssl3=3.0.22-1~deb12u2 \
+        libuuid1=2.38.1-5+deb12u4 \
         libzstd1=1.5.4+dfsg2-5+deb12u1 \
         zlib1g=1:1.2.13.dfsg-1+deb12u1 \
+        mount=2.38.1-5+deb12u4 \
         openssh-client \
         openssl=3.0.22-1~deb12u2 \
         procps \
         sudo \
         unzip \
+        util-linux=2.38.1-5+deb12u4 \
+        util-linux-extra=2.38.1-5+deb12u4 \
     && rm -rf /var/lib/apt/lists/* /var/log/apt /var/log/dpkg.log \
         /var/log/alternatives.log /var/cache/ldconfig /var/cache/apt /tmp/*
 

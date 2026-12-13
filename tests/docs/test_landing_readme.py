@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import re
 
+from typer.testing import CliRunner
+
+from mergecraft.cli.app import app
 from tests.ci.workflow_support import REPO_ROOT, read_text
 from tests.docs.support import action_uses_pattern, git_ref_exists
 
@@ -245,3 +248,69 @@ def test_no_docs_site_badge() -> None:
     text = _readme_text()
     assert _PAGES not in text
     assert "docs-mergecraft.dev" not in text
+
+
+# --- status box (README needs to state alpha status before the quickstart) -----
+
+_STATUS_OPEN = "<!-- mergecraft-status -->"
+_STATUS_CLOSE = "<!-- /mergecraft-status -->"
+_STATUS_COMMAND = re.compile(r"`mergecraft ([a-z][a-z-]*)`")
+_CLI_ENV = {"NO_COLOR": "1", "TERM": "dumb", "COLUMNS": "200"}
+_QUALITY_ISSUE = "https://github.com/alexhawat/mergeCraft/issues/1379"
+
+
+def _status_box() -> str:
+    text = _readme_text()
+    assert text.count(_STATUS_OPEN) == 1, "README needs exactly one status-box opening marker"
+    assert text.count(_STATUS_CLOSE) == 1, "README needs exactly one status-box closing marker"
+    start = text.index(_STATUS_OPEN)
+    end = text.index(_STATUS_CLOSE, start)
+    return text[start:end]
+
+
+def test_status_box_precedes_quickstart_and_secrets() -> None:
+    """The status box must land before a reader meets the quickstart or a secret."""
+    text = _readme_text()
+    assert _status_box()
+    quickstart = text.index("\n## Quickstart")
+    first_secret = text.index("gh secret set")
+    assert text.index(_STATUS_OPEN) < quickstart, (
+        "the mergecraft-status box must sit above the ## Quickstart heading"
+    )
+    assert text.index(_STATUS_OPEN) < first_secret, (
+        "the mergecraft-status box must precede the first gh secret set instruction"
+    )
+    assert text.index(_STATUS_CLOSE) < quickstart
+
+
+def test_status_box_links_quality_issue_and_trust_policy() -> None:
+    """The box's quality claim links the tracking issue and the fork posture links policy."""
+    box = _status_box()
+    lowered = box.lower()
+    assert _QUALITY_ISSUE in box, "the status box must link the review-quality tracking issue"
+    assert "docs/trust-policy.md" in box, "the fork-secret line must link the trust policy"
+    assert "alpha" in lowered, "the status box must say the project is alpha"
+    assert "not yet measured" in lowered, (
+        "the status box must say review quality is not yet measured"
+    )
+    assert "fork" in lowered, "the status box must say fork pull requests get no secrets"
+    assert "no secrets" in lowered, "the status box must say fork pull requests get no secrets"
+    assert "cli-only" in lowered, "the status box must name the CLI-only surfaces"
+
+
+def test_status_box_cli_only_commands_exist() -> None:
+    """Every `mergecraft <command>` the box calls CLI-only is a registered command."""
+    box = _status_box()
+    named = set(_STATUS_COMMAND.findall(box))
+    assert {"context", "verify-behavior", "friend"} <= named, (
+        f"the status box must name the CLI-only commands it describes; found {sorted(named)}"
+    )
+    runner = CliRunner()
+    missing: list[str] = []
+    for command in sorted(named):
+        result = runner.invoke(app, [command, "--help"], env=_CLI_ENV)
+        if result.exit_code != 0:
+            missing.append(command)
+    assert not missing, "the status box names commands the CLI does not register: " + ", ".join(
+        missing
+    )

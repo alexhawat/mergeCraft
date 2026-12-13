@@ -6,13 +6,53 @@
  * itself and writes repository text with `textContent`.
  */
 
-import { classifyDiffLines } from "../diff.js";
 import { inspectorSections, stagePanels, toolbar } from "../extensions.js";
 import { renderGraph } from "../graph.js";
 import { renderInspector } from "../inspector.js";
 import { createStore } from "../store.js";
+import {
+  closeDialog,
+  element,
+  issueList,
+  issuesFor,
+  notice,
+  openDialog,
+  renderDiff,
+  toolbarNode,
+} from "../widgets.js";
 
 const stores = new Map();
+const hashes = new Map();
+
+/** The unsaved document this page holds for *workspaceId*, or `null`. */
+export function storeFor(workspaceId) {
+  return stores.get(workspaceId) || null;
+}
+
+/** Start *workspaceId* with a document that is not on disk yet (scaffolding). */
+export function seedStore(workspaceId, document) {
+  const store = createStore({});
+  store.push(document || {});
+  stores.set(workspaceId, store);
+  hashes.delete(workspaceId);
+}
+
+/** Remember the file hashes the editor loaded for *workspaceId*. */
+export function rememberHashes(workspaceId, value) {
+  hashes.set(workspaceId, value || {});
+}
+
+/** The file hashes the editor loaded for *workspaceId*, or `null`. */
+export function hashesFor(workspaceId) {
+  return hashes.get(workspaceId) || null;
+}
+
+/** Drop the unsaved document and its captured hashes for *workspaceId*. */
+export function forgetStore(workspaceId) {
+  stores.delete(workspaceId);
+  hashes.delete(workspaceId);
+}
+
 const DIFF_PATH = ".mergecraft/config.yaml";
 const DIFF_DEBOUNCE_MS = 400;
 
@@ -26,21 +66,6 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
       }
     }
   });
-}
-
-function element(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) {
-    node.className = className;
-  }
-  if (text !== undefined) {
-    node.textContent = text;
-  }
-  return node;
-}
-
-function notice(text) {
-  return element("p", "notice", text);
 }
 
 function stageList(stages) {
@@ -100,91 +125,6 @@ function agentsByLevel(agents) {
   return container;
 }
 
-function issueList(issues) {
-  if (!issues.length) {
-    return element("p", "muted", "No issues.");
-  }
-  const list = element("ul", "issues");
-  for (const issue of issues) {
-    const item = element("li", "issue");
-    item.setAttribute("data-severity", issue.severity);
-    item.appendChild(element("div", null, `${issue.severity}: ${issue.code}`));
-    if (issue.path) {
-      item.appendChild(element("div", "mono muted", issue.path));
-    }
-    item.appendChild(element("div", null, issue.message));
-    list.appendChild(item);
-  }
-  return list;
-}
-
-function issuesFor(issues, selection, view) {
-  if (!selection) {
-    return issues;
-  }
-  if (selection.kind === "agent") {
-    const prefix = `agents.${selection.id}`;
-    return issues.filter(
-      (issue) => issue.path === prefix || issue.path.startsWith(`${prefix}.`),
-    );
-  }
-  const stage = (view.stages || []).find((item) => item.id === selection.id);
-  const keys = (stage && stage.keys) || [];
-  return issues.filter((issue) =>
-    keys.some((key) => issue.path === key || issue.path.startsWith(`${key}.`)),
-  );
-}
-
-function toolbarNode(entry, context) {
-  if (entry.href) {
-    const link = element("a", "toolbar-item", entry.label);
-    link.setAttribute("href", entry.href(context));
-    return link;
-  }
-  const button = element("button", "toolbar-item", entry.label);
-  button.type = "button";
-  const disabled = typeof entry.disabled === "function" ? entry.disabled(context) : false;
-  if (disabled) {
-    button.disabled = true;
-    button.setAttribute("title", String(disabled));
-  }
-  button.addEventListener("click", () => entry.onClick(context));
-  return button;
-}
-
-function openDialog(dialog) {
-  if (typeof dialog.showModal === "function") {
-    dialog.showModal();
-  } else {
-    dialog.open = true;
-  }
-}
-
-function closeDialog(dialog) {
-  if (typeof dialog.close === "function") {
-    dialog.close();
-  } else {
-    dialog.open = false;
-  }
-}
-
-function renderDiff(container, file, warning) {
-  container.replaceChildren();
-  container.appendChild(element("h3", null, "YAML diff"));
-  if (warning) {
-    container.appendChild(element("p", "warning-line", warning.message));
-  }
-  if (!file || !file.diff) {
-    container.appendChild(element("p", "muted", "No changes to save."));
-    return;
-  }
-  const block = element("div", "diff-block");
-  for (const line of classifyDiffLines(file.diff)) {
-    block.appendChild(element("div", `diff-line diff-${line.kind}`, line.text || " "));
-  }
-  container.appendChild(block);
-}
-
 export async function render({ api, session, workspaceId, reload }) {
   if (!workspaceId) {
     return notice(
@@ -202,6 +142,7 @@ export async function render({ api, session, workspaceId, reload }) {
   if (!store || (data.document && !store.isDirty())) {
     store = createStore(data.document ?? (store && store.current()) ?? {});
     stores.set(workspaceId, store);
+    rememberHashes(workspaceId, data.hashes || {});
   }
 
   const section = element("section");
@@ -238,6 +179,7 @@ export async function render({ api, session, workspaceId, reload }) {
   }
 
   const state = {
+    commented: data.commented === true,
     view: data.view,
     issues: data.issues,
     hashes: data.hashes || {},
@@ -260,23 +202,6 @@ export async function render({ api, session, workspaceId, reload }) {
   workspace.appendChild(graphPane);
   workspace.appendChild(inspectorPane);
   section.appendChild(workspace);
-
-  const saveButton = element("button", null, "Review and save");
-  saveButton.type = "button";
-  header.appendChild(saveButton);
-
-  const dialog = element("dialog", "save-dialog");
-  const dialogTitle = element("h2", null, "Review and save");
-  const dialogError = element("p", "error");
-  const dialogBody = element("div", "save-body");
-  const saveToCheckout = element("button", null, "Save to this checkout");
-  saveToCheckout.type = "button";
-  const closeSave = element("button", "secondary", "Close");
-  closeSave.type = "button";
-  closeSave.addEventListener("click", () => closeDialog(dialog));
-  saveToCheckout.addEventListener("click", () => save());
-  dialog.append(dialogTitle, dialogError, dialogBody, saveToCheckout, closeSave);
-  section.appendChild(dialog);
 
   const lensDialog = element("dialog", "lens-dialog");
   const lensSelect = element("select");
@@ -310,6 +235,7 @@ export async function render({ api, session, workspaceId, reload }) {
   }
 
   async function edit(op) {
+    cancelPendingCheck();
     const seq = store.begin();
     inspectorError.textContent = "";
     try {
@@ -336,6 +262,7 @@ export async function render({ api, session, workspaceId, reload }) {
   }
 
   async function refreshFromHistory() {
+    cancelPendingCheck();
     try {
       const answer = await api(checkPath, {
         method: "POST",
@@ -353,6 +280,57 @@ export async function render({ api, session, workspaceId, reload }) {
   async function undo() {
     if (store.undo()) {
       await refreshFromHistory();
+    }
+  }
+
+  let checkTimer = null;
+  let checkTicket = 0;
+
+  function cancelPendingCheck() {
+    checkTicket += 1;
+    if (checkTimer !== null) {
+      clearTimeout(checkTimer);
+      checkTimer = null;
+    }
+  }
+
+  /**
+   * Compose one stage-form edit into the page: push it onto the history first
+   * so the next edit, the diff and the save all see it, then check it on a
+   * 250 ms debounce. The newest check wins; an answer to an older one is
+   * dropped, and a roster edit or undo/redo cancels it.
+   */
+  function applyDocument(next) {
+    store.push(next);
+    redraw();
+    scheduleDiff();
+    if (checkTimer !== null) {
+      clearTimeout(checkTimer);
+    }
+    const ticket = ++checkTicket;
+    checkTimer = setTimeout(() => {
+      checkTimer = null;
+      void checkDocument(store.current(), ticket);
+    }, 250);
+  }
+
+  async function checkDocument(document, ticket) {
+    try {
+      const answer = await api(checkPath, {
+        method: "POST",
+        body: { document },
+      });
+      if (ticket !== checkTicket) {
+        return;
+      }
+      state.view = answer.view;
+      state.issues = answer.issues;
+      redraw();
+      scheduleDiff();
+    } catch (error) {
+      if (ticket === checkTicket) {
+        inspectorError.textContent = error.message || "The document could not be checked.";
+      }
     }
   }
 
@@ -400,70 +378,6 @@ export async function render({ api, session, workspaceId, reload }) {
     }
   }
 
-  async function openSave() {
-    dialogError.textContent = "";
-    saveToCheckout.disabled = false;
-    try {
-      const preview = await previewDocument();
-      dialogBody.replaceChildren();
-      for (const file of preview.files || []) {
-        if (file.before === file.after) {
-          continue;
-        }
-        const block = element("div", "diff-block");
-        for (const line of classifyDiffLines(file.diff)) {
-          block.appendChild(element("div", `diff-line diff-${line.kind}`, line.text || " "));
-        }
-        dialogBody.appendChild(element("h3", null, file.path));
-        dialogBody.appendChild(block);
-      }
-      dialogBody.appendChild(issueList(preview.issues || []));
-      saveToCheckout.disabled = (preview.issues || []).some(
-        (issue) => issue.severity === "error",
-      );
-    } catch (error) {
-      dialogError.textContent = error.message;
-      saveToCheckout.disabled = true;
-    }
-    openDialog(dialog);
-  }
-
-  async function save() {
-    dialogError.textContent = "";
-    try {
-      const answer = await api(pipelinePath, {
-        method: "PUT",
-        body: { document: store.current(), hashes: state.hashes },
-      });
-      state.hashes = answer.hashes || state.hashes;
-      store.saved(store.current());
-      closeDialog(dialog);
-      redraw();
-    } catch (error) {
-      if (error.status === 409) {
-        dialogError.textContent = "The files changed on disk.";
-        dialogBody.replaceChildren(
-          element("p", "muted", "Reload from disk, or keep the version in this page."),
-        );
-        const reloadNow = element("button", null, "Reload");
-        reloadNow.type = "button";
-        reloadNow.addEventListener("click", () => {
-          closeDialog(dialog);
-          stores.delete(workspaceId);
-          reload();
-        });
-        const keepMine = element("button", "secondary", "Keep my version open");
-        keepMine.type = "button";
-        keepMine.addEventListener("click", () => closeDialog(dialog));
-        dialogBody.append(reloadNow, keepMine);
-        saveToCheckout.disabled = true;
-      } else {
-        dialogError.textContent = error.message;
-        saveToCheckout.disabled = true;
-      }
-    }
-  }
-
   function openLensDialog() {
     lensSelect.replaceChildren();
     for (const lens of (catalog && catalog.lenses) || []) {
@@ -484,9 +398,10 @@ export async function render({ api, session, workspaceId, reload }) {
     undo,
     redo,
     openLensDialog,
+    redraw,
+    scheduleDiff,
+    applyDocument,
   };
-
-  saveButton.addEventListener("click", () => openSave());
 
   function redraw() {
     status.textContent = store.isDirty() ? "Unsaved changes" : "Saved";

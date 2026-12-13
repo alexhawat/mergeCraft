@@ -278,11 +278,11 @@ def _write_env_label(env_index: int, label: str, cwd: Path | None = None) -> Non
     Raises:
         ProviderLabelWriteError: When the ``.env`` write failed.
     """
-    from mergecraft.cli.auth_cmd import _write_env_value
+    from mergecraft.cli.auth_cmd import write_env_value
 
     key = _indexed_label_key(env_index)
     env_path = _env_path(cwd)
-    if not _write_env_value(env_path, key, label):
+    if not write_env_value(env_path, key, label):
         msg = f"could not write {key} to {env_path}"
         raise ProviderLabelWriteError(msg)
 
@@ -653,9 +653,9 @@ def _persist_indexed_credentials(
     """Write ``LLM_PROVIDER_<N>`` label plus indexed credential suffixes."""
     from mergecraft.cli.auth_cmd import (
         _resolve_auth_target,
-        _set_gh_secret,
         _single_line_credential,
-        _write_env_value,
+        set_gh_secret,
+        write_env_value,
     )
     from mergecraft.cli.roster_seed import seed_reviewer_p0_after_auth
 
@@ -669,12 +669,12 @@ def _persist_indexed_credentials(
     any_local_written = False
 
     if target.local:
-        if not _write_env_value(env_path, label_key, label):
+        if not write_env_value(env_path, label_key, label):
             cli_bail(f"could not write {label_key} to {env_path}")
         for suffix, raw_value in credential_map.items():
             key = _indexed_key(env_index, suffix)
             value = _single_line_credential(name=key, value=raw_value)
-            if not _write_env_value(env_path, key, value):
+            if not write_env_value(env_path, key, value):
                 cli_bail(f"could not write {key} to {env_path}")
         # Name the indexed keys actually written, not the bare suffixes: the
         # legacy flat path prints the same suffix names otherwise (#1557).
@@ -689,7 +689,7 @@ def _persist_indexed_credentials(
             key = _indexed_key(env_index, suffix)
             value = _single_line_credential(name=key, value=raw_value)
             console.print(f"saving [cyan]{key}[/cyan] via gh secret set...")
-            if _set_gh_secret(name=key, value=value, repo_slug=target.github.repo_slug):
+            if set_gh_secret(name=key, value=value, repo_slug=target.github.repo_slug):
                 console.print(f"[green]saved {key}[/green] to GitHub Actions secrets")
                 wrote_any_github = True
             elif not target.local:
@@ -1248,7 +1248,7 @@ def apply_provider_migration(
     config_path: Path,
 ) -> None:
     """Apply a migration plan to config and ``.env`` (#483)."""
-    from mergecraft.cli.auth_cmd import _write_env_value
+    from mergecraft.cli.auth_cmd import write_env_value
 
     if not plan.providers and not plan.env_writes:
         return
@@ -1265,7 +1265,7 @@ def apply_provider_migration(
         env_index = int(provider_entry["envIndex"])
         label = str(provider_entry["label"])
         label_key = f"LLM_PROVIDER_{env_index}"
-        if not env_map.get(label_key, "").strip() and _write_env_value(env_path, label_key, label):
+        if not env_map.get(label_key, "").strip() and write_env_value(env_path, label_key, label):
             env_map[label_key] = label
 
     for step in plan.env_writes:
@@ -1276,7 +1276,7 @@ def apply_provider_migration(
         value = env_map.get(source, "").strip()
         if not value:
             continue
-        if not _write_env_value(env_path, target, value):
+        if not write_env_value(env_path, target, value):
             cli_bail(f"could not write {target} to {env_path}")
         env_map[target] = value
 

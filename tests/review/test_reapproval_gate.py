@@ -26,6 +26,7 @@ from mergecraft.classify.reapproval import (
 from mergecraft.config.settings import RepoSettings
 from mergecraft.reapproval import ReapprovalOutcome
 from mergecraft.run_outcome import RunOutcome
+from tests.support.fast_path_policy import assume_policy_evaluated
 from tests.support.run_main_harness import FakeAgent, run_main_for_test
 
 _PRIOR = "a" * 40
@@ -97,6 +98,9 @@ def eligible(monkeypatch: pytest.MonkeyPatch) -> _Evaluator:
         ReapprovalOutcome(verdict=ReapprovalVerdict(record, record.reason()), stamp=_STAMP)
     )
     monkeypatch.setattr(reapproval_mod, "evaluate_reapproval", evaluator)
+    # The policy step before the carry-over is covered in
+    # tests/action/test_reapproval_policy.py; these tests are about what follows it.
+    assume_policy_evaluated(monkeypatch)
     return evaluator
 
 

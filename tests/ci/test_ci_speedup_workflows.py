@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.ci.workflow_support import REPO_ROOT, job, load_workflow, read_text
+from tests.ci.workflow_support import REPO_ROOT, job, load_workflow, read_text, workflow_run_scripts
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -25,24 +25,24 @@ def test_ci_has_pr_classifier_and_sharded_coverage_gate() -> None:
 
 
 def test_integration_reuses_coverage_artifacts() -> None:
-    text = read_text(".github/workflows/integration.yml")
-    assert "ci_fetch_coverage_artifact.sh" in text
-    assert "MERGECRAFT_HEAD_COVERAGE_PATH" in text
-    assert "MERGECRAFT_BASE_COVERAGE_PATH" in text
-    assert "github.event.pull_request.head.sha" in text
-    assert "lookup-only" not in text
-    assert "path: coverage.json" in text
-    assert "mergecraft-coverage-main-${{ github.event.pull_request.base.sha }}" in text
+    """The one PR delta check lives in ci.yml; integration.yml measures none."""
+    integration = read_text(".github/workflows/integration.yml")
+    assert "ci_fetch_coverage_artifact.sh" not in integration
+    assert "MERGECRAFT_HEAD_COVERAGE_PATH" not in integration
+    ci = read_text(".github/workflows/ci.yml")
+    assert "ci_fetch_coverage_artifact.sh" in ci
+    assert "MERGECRAFT_COVERAGE_ARTIFACT_EVENT: push" in ci
+    assert "MERGECRAFT_COVERAGE_ARTIFACT_STATUS: any" in ci
+    assert "mergecraft-coverage-json" in ci
 
 
-def test_integration_waits_for_head_coverage_before_the_ratchet() -> None:
-    steps = job(load_workflow("integration.yml"), "integration-pr")["steps"]
-    names = [step.get("name") for step in steps]
-    assert "Integration suite" not in names, "ci.yml deterministic-integration runs it once"
-    assert names.index("Fetch base coverage (cache or ci-cd artifact)") < names.index(
-        "Coverage ratchet"
-    )
-    assert names.index("Fetch head coverage from ci.yml artifact") < names.index("Coverage ratchet")
+def test_integration_has_no_second_coverage_delta_job() -> None:
+    """`integration-pr` was the duplicate measurement; it must stay gone."""
+    doc = load_workflow("integration.yml")
+    assert "integration-pr" not in (doc.get("jobs") or {})
+    scripts = " ".join(workflow_run_scripts(doc))
+    assert "ci_coverage_delta_gate.sh" not in scripts
+    assert "check_coverage_delta.py" not in scripts
 
 
 def test_delivery_gate_enables_complete_parallel_coverage() -> None:

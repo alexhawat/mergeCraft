@@ -153,6 +153,23 @@ def _anchor_points(
     return ((path, int(line), resolved_side),)
 
 
+def valid_finding_line(value: object) -> int | None:
+    """Return the integer a finding's line field carries, or ``None`` when it is not one.
+
+    Submission validation and publication both use this one rule: a ``bool`` is
+    not an integer even though Python says so; a float with an integral value is
+    that integer; a string, a non-integral float, or anything below 1 is not a
+    line this publisher can anchor.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 1 else None
+    if isinstance(value, float) and value.is_integer():
+        return int(value) if value >= 1 else None
+    return None
+
+
 def format_demoted_inline_comment(comment: Mapping[str, Any]) -> str:
     path = str(comment.get("path") or "")
     line = comment.get("line")
@@ -277,7 +294,11 @@ def _response_json(response: object) -> dict[str, Any] | None:
 
 
 def parse_comment_422_index(response: object) -> int | None:
-    """Return the failing inline-comment index from a GitHub 422 response, if present."""
+    """Return the failing inline-comment index from a GitHub 422 response, if present.
+
+    Only the object form can name an index; a string entry says an anchor was
+    rejected but not which one, so it returns ``None``.
+    """
     payload = _response_json(response)
     if payload is None:
         return None
@@ -295,17 +316,73 @@ def parse_comment_422_index(response: object) -> int | None:
     return None
 
 
+# The messages GitHub uses when it rejects an inline comment's anchor. The
+# string form carries no ``field`` and no index, so the text is the only signal
+# that the 422 is about comment anchors rather than the review body or event.
+_ANCHOR_422_MESSAGES: tuple[str, ...] = (
+    "must be part of the diff",
+    "could not be resolved",
+    "diff hunk can't be blank",
+    "is outside the diff",
+    "path is invalid",
+)
+
+
+def _is_anchor_related_error(error: object) -> bool:
+    """Return whether one ``errors[]`` entry describes an inline-comment anchor."""
+    if isinstance(error, dict):
+        return error.get("field") == "comments"
+    if isinstance(error, str):
+        lowered = error.lower()
+        return any(message in lowered for message in _ANCHOR_422_MESSAGES)
+    return False
+
+
 def is_comments_anchor_422_response(response: object) -> bool:
-    """Return whether a 422 response is about inline comment anchors."""
-    if parse_comment_422_index(response) is not None:
-        return True
+    """Return whether a 422 response is about inline comment anchors.
+
+    Both real GitHub shapes count: the object form (a dict with
+    ``field: comments``) and the string form (a list of messages, for example
+    "Pull request review thread line must be part of the diff").
+    """
     payload = _response_json(response)
     if payload is None:
         return False
     errors = payload.get("errors")
     if not isinstance(errors, list):
         return False
-    return any(isinstance(error, dict) and error.get("field") == "comments" for error in errors)
+    return any(_is_anchor_related_error(error) for error in errors)
+
+
+# GitHub's wording when the account that opened the pull request submits a review
+# event it may not use there. The body and the comments are fine; only the event
+# is refused, so the same review can still be posted with another event.
+_EVENT_NOT_ALLOWED_422_MESSAGES: tuple[tuple[str, str], ...] = (
+    ("can not request changes on your own pull request", "REQUEST_CHANGES"),
+    ("can not approve your own pull request", "APPROVE"),
+)
+
+
+def refused_review_event_422(response: object) -> str | None:
+    """Return the review event a 422 refuses for this account on this pull request.
+
+    Matches GitHub's own messages, case-insensitively, in ``errors[]`` strings
+    and in ``message``. Returns ``"REQUEST_CHANGES"`` or ``"APPROVE"``, or
+    ``None`` for every other 422.
+    """
+    payload = _response_json(response)
+    if payload is None:
+        return None
+    texts = [str(payload.get("message") or "")]
+    errors = payload.get("errors")
+    if isinstance(errors, list):
+        texts.extend(error for error in errors if isinstance(error, str))
+    for text in texts:
+        lowered = text.lower()
+        for message, event in _EVENT_NOT_ALLOWED_422_MESSAGES:
+            if message in lowered:
+                return event
+    return None
 
 
 __all__ = [
@@ -317,4 +394,6 @@ __all__ = [
     "format_demoted_inline_comment",
     "is_comments_anchor_422_response",
     "parse_comment_422_index",
+    "refused_review_event_422",
+    "valid_finding_line",
 ]

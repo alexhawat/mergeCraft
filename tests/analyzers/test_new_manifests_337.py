@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 import pytest
+from scripts.sync_catalog_pins import SYNCED_PINS, lock_versions
 
 from tests.analyzers.support import FIXTURES_DIR, INLINE_BUDGET
 
@@ -260,8 +261,17 @@ def test_tsc_command_is_no_emit_whole_program() -> None:
 
 
 def test_bandit_version_reuses_make_security_pin() -> None:
+    """The catalog's bandit version is generated from the lock ``make security`` installs.
+
+    ``pyproject.toml``'s ``bandit[toml]`` pin and ``uv.lock`` move together in a
+    Dependabot bump, so they are compared with each other here. The catalog
+    ``version:`` is the generated copy (``make catalog-pins``), checked on
+    ``main`` by ``make catalog-pins-check`` rather than on every pull request.
+    """
     manifest = _registry().get_manifest("bandit")
-    assert manifest.version == _make_security_bandit_pin()
+    lock_text = (_PYPROJECT.parent / "uv.lock").read_text(encoding="utf-8")
+    assert lock_versions(lock_text, ("bandit",))["bandit"] == _make_security_bandit_pin()
+    assert ("bandit", "bandit") in {(pin.manifest_id, pin.package) for pin in SYNCED_PINS}
     assert manifest.command[0] == "bandit"
     assert manifest.category == "security"
     assert manifest.parser == "bandit_json"

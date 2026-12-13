@@ -26,6 +26,47 @@ function svgElement(tag, className) {
   return node;
 }
 
+//: The words the graph uses for where an item comes from.
+const ORIGIN_WORDS = {
+  base: "base config",
+  "my-ci": "my-ci",
+  fixed: "fixed by my-ci",
+};
+
+function originLines(agent) {
+  if (!agent.origin) {
+    return [];
+  }
+  const lines = [];
+  const origin = ORIGIN_WORDS[agent.origin];
+  if (origin) {
+    lines.push(origin);
+  }
+  for (const entry of agent.modelChain || []) {
+    if (entry.credential === "stored") {
+      lines.push("key stored");
+    } else if (entry.credential === "missing") {
+      const name = typeof entry.credentialName === "string" ? entry.credentialName.trim() : "";
+      lines.push(name ? `key missing: ${name}` : "key missing");
+    }
+  }
+  return lines;
+}
+
+function blockedSlots(agent, view) {
+  const blocked = new Set();
+  const prefix = `agents.${agent.name}.modelChain.`;
+  for (const issue of view.issues || []) {
+    if (issue.code !== "provider-not-api-key" || typeof issue.path !== "string") {
+      continue;
+    }
+    if (issue.path.startsWith(prefix)) {
+      blocked.add(issue.path.slice(prefix.length));
+    }
+  }
+  return blocked;
+}
+
 /**
  * Return one plain model per stage and agent the layout gives a box.
  */
@@ -38,10 +79,9 @@ export function nodeModels(view, selectedId = null) {
     if (!box) {
       continue;
     }
+    // The document keys a stage owns are listed in the inspector; on the card
+    // they would be a third line the box has no room for.
     const lines = [stage.summary];
-    if (stage.keys && stage.keys.length) {
-      lines.push(stage.keys.join(", "));
-    }
     models.push({
       id: stage.id,
       kind: "stage",
@@ -68,15 +108,26 @@ export function nodeModels(view, selectedId = null) {
     if (!agent.explicit) {
       lines.push("implicit");
     }
+    const extra = originLines(agent);
+    if (extra.length) {
+      const blocked = blockedSlots(agent, view);
+      for (const entry of agent.modelChain || []) {
+        if (blocked.has(String(entry.slot).replace(/^p/, "")) || blocked.has(entry.slot)) {
+          extra.push("not usable with an API key");
+        }
+      }
+      lines.push(...extra);
+    }
     const chain = (agent.modelChain || []).map((entry) => entry.slug).join(", ");
     const role = agent.lens ? `lens ${agent.lens}` : `role ${agent.role}`;
+    const details = [role, `chain ${chain || "empty"}`, ...extra].join(", ");
     models.push({
       id: agent.name,
       kind: "agent",
       box,
       title: agent.name,
       lines,
-      label: `${agent.name}, ${role}, chain ${chain || "empty"}`,
+      label: `${agent.name}, ${details}`,
       selected: agent.name === selectedId,
     });
   }
@@ -207,9 +258,26 @@ export function renderGraph(container, view, selectedId, handlers = {}) {
   svg.setAttribute("width", String(layout.width));
   svg.setAttribute("height", String(layout.height));
   svg.setAttribute("viewBox", `0 0 ${layout.width} ${layout.height}`);
+  const defs = svgElement("defs");
+  for (const kind of ["flow", "after"]) {
+    const marker = svgElement("marker", `edge-head edge-head-${kind}`);
+    marker.setAttribute("id", `edge-head-${kind}`);
+    marker.setAttribute("viewBox", "0 0 8 8");
+    marker.setAttribute("refX", "7");
+    marker.setAttribute("refY", "4");
+    marker.setAttribute("markerWidth", "7");
+    marker.setAttribute("markerHeight", "7");
+    marker.setAttribute("orient", "auto");
+    const head = svgElement("path");
+    head.setAttribute("d", "M0 0 L8 4 L0 8 Z");
+    marker.appendChild(head);
+    defs.appendChild(marker);
+  }
+  svg.appendChild(defs);
   for (const edge of edgeModels(view)) {
     const path = svgElement("path", `edge edge-${edge.kind}`);
     path.setAttribute("d", edge.d);
+    path.setAttribute("marker-end", `url(#edge-head-${edge.kind === "after" ? "after" : "flow"})`);
     path.setAttribute("data-kind", edge.kind);
     svg.appendChild(path);
   }

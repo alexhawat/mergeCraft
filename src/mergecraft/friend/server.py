@@ -2,20 +2,30 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from mergecraft.friend.api import ROUTERS
 from mergecraft.friend.guard import FriendGuard
+from mergecraft.friend.safe_files import UnsafePath
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
     from mergecraft.friend.state import FriendState
 
 _STATIC_PACKAGE = "mergecraft.friend"
+
+
+def unsafe_path_response(_request: Request, exc: Exception) -> JSONResponse:
+    """Answer every route with the same refusal for a linked pipeline path."""
+    return JSONResponse({"error": {"code": "unsafe-path", "message": str(exc)}}, status_code=409)
 
 
 def static_directory() -> Path:
@@ -25,15 +35,28 @@ def static_directory() -> Path:
 
 def create_friend_app(state: FriendState) -> FastAPI:
     """Return the loopback app guarded by *state*'s token and port."""
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        yield
+        await state.runs.close()
+        state.close()
+
     app = FastAPI(
         title="mergecraft friend",
         docs_url=None,
         redoc_url=None,
         openapi_url=None,
+        lifespan=lifespan,
     )
     app.state.friend = state
-    app.state.features = [name for name, _router in ROUTERS]
-    for _name, router in ROUTERS:
+    routers = [
+        (name, router) for name, router in ROUTERS if name != "my-ci" or state.my_ci is not None
+    ]
+    app.state.features = [name for name, _router in routers]
+    app.add_exception_handler(UnsafePath, unsafe_path_response)
+
+    for _name, router in routers:
         app.include_router(router, prefix="/api")
     app.mount("/", StaticFiles(directory=str(static_directory()), html=True), name="static")
     app.add_middleware(FriendGuard, token=state.token, port=state.port)

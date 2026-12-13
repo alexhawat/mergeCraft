@@ -1,5 +1,5 @@
 name: "mergeCraft Action (Python)"
-description: "Execute coding agents with a prompt (standalone BYOK Python runtime)"
+description: "AI pull-request review with your own provider credentials; posts findings and the opt-in mergecraft-approval check"
 author: "Alex Hawat"
 
 inputs:
@@ -273,7 +273,7 @@ runs:
   # Slim image published by ci-cd.yml (SHA tag + digest retag). Pin by digest, never
   # :latest / :rc. Bump with scripts/check_action_image_digest.py after each
   # build-images push for the workflow Action SHA (#526).
-  image: "docker://ghcr.io/alexhawat/mergecraft@sha256:b879649387bdbcbe3856a106c3e6086a60a9bd02113864186d01abcd3628ba65"
+  image: "docker://ghcr.io/alexhawat/mergecraft@sha256:f299dc02f5f8963a3a101f79a7d5b8f8a1fe52913fdc47df3cfb61fa6f865df1"
   entrypoint: "/entrypoint.sh"
   args:
     - "gha"

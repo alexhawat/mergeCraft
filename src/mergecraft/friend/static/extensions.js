@@ -6,8 +6,14 @@
  * `toolbar` entries: `{id, label, onClick(context)}` or `{id, label, href(context)}`,
  * optionally `disabled(context)` returning `false` or a reason string.
  * `inspectorSections` entries: `{id, render(container, context)}`.
+ * `saveSections` entries: `{id, render(container, context)}`, drawn on the save
+ * page between the targets and the primary button.
  * `stagePanels` entries: `{stage, load(context)}`.
  */
+
+import { credentialsInspectorSection, credentialsSaveSection } from "./credentials.js";
+import { stagePanelEntries } from "./stages.js";
+import { openApplyTemplate } from "./pages/library.js";
 
 export const toolbar = [
   {
@@ -22,6 +28,13 @@ export const toolbar = [
     label: "+ Lens",
     onClick: (context) => {
       context.openLensDialog();
+    },
+  },
+  {
+    id: "apply-template",
+    label: "Apply template",
+    onClick: (context) => {
+      void openApplyTemplate(context);
     },
   },
   {
@@ -44,8 +57,20 @@ export const toolbar = [
       context.redo();
     },
   },
+  {
+    id: "dry-run",
+    label: "Dry-run",
+    href: (context) => `#/dryrun/${context.workspaceId}`,
+  },
+  {
+    id: "review-and-save",
+    label: "Review and save",
+    href: (context) => `#/save/${context.workspaceId}`,
+  },
 ];
 
-export const inspectorSections = [];
+export const inspectorSections = [credentialsInspectorSection];
 
-export const stagePanels = [];
+export const stagePanels = [...stagePanelEntries];
+
+export const saveSections = [credentialsSaveSection];

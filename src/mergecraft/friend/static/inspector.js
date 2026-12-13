@@ -261,9 +261,9 @@ function stageSection(stage) {
   if (stage.keys && stage.keys.length) {
     section.appendChild(element("p", "mono muted", stage.keys.join(", ")));
   }
-  section.appendChild(
-    element("p", "muted", "This stage's settings arrive in a later release."),
-  );
+  if (!stage.editable) {
+    section.appendChild(element("p", "muted", "This stage has no editable settings."));
+  }
   return section;
 }
 

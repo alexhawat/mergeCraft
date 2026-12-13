@@ -34,6 +34,11 @@ class _Harness:
 
     async def run(self, ctx: Any) -> AgentResult:
         self.seen.append(ctx.instructions)
+        from mergecraft.mcp.tool_state import record_reviewer_dispatch_run
+
+        record_reviewer_dispatch_run(
+            ctx.tool_state, agent_id="reviewer2", findings=[], model_slug=ctx.resolved_model
+        )
         return AgentResult(success=True, output="ok")
 
 

@@ -1,0 +1,42 @@
+{
+  "id": 1,
+  "node_id": "acct-placeholder-1",
+  "user": {
+    "login": "acct-placeholder-2",
+    "id": 3,
+    "node_id": "acct-placeholder-3",
+    "avatar_url": "https://avatars.githubusercontent.com/in/7?v=4",
+    "gravatar_id": "",
+    "url": "https://api.github.com/users/acct-placeholder-2",
+    "html_url": "https://github.com/apps/app-placeholder-4",
+    "followers_url": "https://api.github.com/users/acct-placeholder-2/followers",
+    "following_url": "https://api.github.com/users/acct-placeholder-2/following{/other_user}",
+    "gists_url": "https://api.github.com/users/acct-placeholder-2/gists{/gist_id}",
+    "starred_url": "https://api.github.com/users/acct-placeholder-2/starred{/owner}{/repo}",
+    "subscriptions_url": "https://api.github.com/users/acct-placeholder-2/subscriptions",
+    "organizations_url": "https://api.github.com/users/acct-placeholder-2/orgs",
+    "repos_url": "https://api.github.com/users/acct-placeholder-2/repos",
+    "events_url": "https://api.github.com/users/acct-placeholder-2/events{/privacy}",
+    "received_events_url": "https://api.github.com/users/acct-placeholder-2/received_events",
+    "type": "Bot",
+    "user_view_type": "public",
+    "site_admin": false
+  },
+  "body": "capture review",
+  "state": "COMMENTED",
+  "html_url": "https://github.com/acme/demo/pull/6#pullrequestreview-1",
+  "pull_request_url": "https://api.github.com/repos/acme/demo/pulls/6",
+  "author_association": "NONE",
+  "is_copilot_code_review": false,
+  "copilot_code_review_effort": null,
+  "_links": {
+    "html": {
+      "href": "https://github.com/acme/demo/pull/6#pullrequestreview-1"
+    },
+    "pull_request": {
+      "href": "https://api.github.com/repos/acme/demo/pulls/6"
+    }
+  },
+  "submitted_at": "2026-12-10T20:29:13Z",
+  "commit_id": "0000000000000000000000000000000000000001"
+}

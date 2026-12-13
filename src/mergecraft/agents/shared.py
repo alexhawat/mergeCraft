@@ -354,6 +354,8 @@ class AgentUsage:
 
 
 INFRA_REASON_KEY: Final[str] = "infra_reason"
+UNUSABLE_WINNER_KEY: Final[str] = "unusable_winner"
+"""Metadata key naming the fallback reason an attempt was unusable at the chain tail."""
 """``AgentResult.metadata`` key a driver sets when a failure is the reviewer's
 infrastructure rather than the review (an expired credential, say). The run
 classifies such a failure as ``RunOutcome.infra_error`` instead of ``failed``."""
@@ -364,6 +366,23 @@ FAILOVER_ELIGIBLE_KEY: Final[str] = "failover_eligible"
 against the same login*). An expired subscription login is the case it exists
 for (#1009): no retry of that login can succeed, but the next vendor's
 credential is independent of it, so the cascade must still fail over."""
+
+
+def provider_error_metadata(*, returncode: int, retryable: bool) -> dict[str, Any]:
+    """Metadata for an attempt that failed on an error the provider reported.
+
+    *retryable* says the same entry may work later. A CLI that exited 0 after
+    reporting the error ended its turn normally: re-issuing against that entry
+    cannot finish the review, but the next chain entry may, so the result is
+    marked failover-eligible. A non-zero exit keeps the previous behaviour —
+    only a retryable failure advances there.
+    """
+    metadata: dict[str, Any] = {}
+    if retryable:
+        metadata["retryable"] = True
+    if returncode == 0:
+        metadata[FAILOVER_ELIGIBLE_KEY] = True
+    return metadata
 
 
 @dataclass(slots=True)

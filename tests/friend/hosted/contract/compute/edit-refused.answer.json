@@ -1,0 +1,9 @@
+{
+  "body": {
+    "error": {
+      "code": "op-refused",
+      "message": "agent 'reviewer' already exists"
+    }
+  },
+  "status": 409
+}

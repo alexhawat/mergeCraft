@@ -746,10 +746,16 @@ async def test_grep_normalization_never_runs_a_refused_option(
     assert recorder.calls == []
 
 
-async def test_grep_ambiguous_long_prefix_is_left_for_git_to_refuse(
+async def test_grep_ambiguous_long_prefix_is_refused_before_git_sees_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``--co`` could be ``--color`` or ``--context``; git refuses it, so pass it through."""
+    """``--co`` could be ``--color``, ``--column``, ``--count`` or ``--context``.
+
+    The tool resolves every long option against its per-subcommand table before
+    running git and refuses an abbreviation with more than one candidate.
+    Forwarding it for git to reject would leave the value class unknown to the
+    guards, so the refusal is the contract.
+    """
     recorder = _RunGitRecorder()
     monkeypatch.setattr("mergecraft.mcp.git._run_git", recorder)
 
@@ -757,9 +763,9 @@ async def test_grep_ambiguous_long_prefix_is_left_for_git_to_refuse(
         {"command": "grep", "args": ["--co=60", "def run"]}
     )
 
-    assert result.is_error is False, result.content[0]["text"]
-    assert recorder.calls == [["grep", "--co=60", "def run"]]
-    assert "note" not in json.loads(result.content[0]["text"])
+    assert result.is_error is True, result.content[0]["text"]
+    assert recorder.calls == []
+    assert "not available through this tool" in result.content[0]["text"]
 
 
 async def test_grep_boolean_expression_still_loses_large_context_in_place(
@@ -1519,8 +1525,11 @@ async def test_non_config_flags_beginning_with_c_still_forwarded(
 ) -> None:
     """A `startswith("-c")`-style fix must not over-block legitimate flags.
 
-    These are real read-only git flags whose names begin with `c`; none of them
-    is a config flag, and blocking them would buy safety by breaking the tool.
+    These are git flags whose names begin with `c`; none of them is a config
+    flag, and blocking them would buy safety by breaking the tool. ``--cached``
+    is the diff-family spelling (git accepts it for ``diff`` and reports its own
+    error for ``log``); the guard's job is only to leave it to git, never to
+    read it as ``-c``.
     """
     recorder = _RunGitRecorder()
     monkeypatch.setattr("mergecraft.mcp.git._run_git", recorder)

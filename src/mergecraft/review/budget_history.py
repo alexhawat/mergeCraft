@@ -173,6 +173,9 @@ def _usage_from_review(
     ):
         return None
 
+    from mergecraft.mcp.review_publish import without_refused_request_changes_line
+
+    body = without_refused_request_changes_line(body)
     record, separator, _ = body.partition(f"\n{REVIEW_BODY_MARKER}")
     if (
         not separator

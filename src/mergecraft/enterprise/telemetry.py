@@ -1,4 +1,7 @@
-"""Configurable telemetry with opt-out and off modes (#381).
+"""Configurable telemetry with on, opt-out and off modes (#381).
+
+``opt-out`` is an accepted spelling of ``off``: both disable remote export and
+behave identically. Only ``on`` builds a sink.
 
 Distinct from D11 local telemetry defaults on ``evidence.run_manifest``.
 

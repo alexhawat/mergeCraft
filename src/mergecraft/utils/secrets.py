@@ -4,8 +4,14 @@ from __future__ import annotations
 
 import os
 import re
+from collections import Counter
+from contextlib import contextmanager
+from typing import TYPE_CHECKING
 
 from loguru import logger
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
 
 from mergecraft.config.runtime_provider_registry import provider_credential_env_names
 from mergecraft.redaction_structured import is_credential_key_name
@@ -202,6 +208,55 @@ def is_safe_env_var(key: str) -> bool:
     return any(key.startswith(prefix) for prefix in SAFE_ENV_PREFIXES)
 
 
+#: Variables a bound model-chain position reads its key from. They are
+#: removed from every child environment for the length of the run, whatever
+#: ``envAllowlist`` says; only the active position's target variable carries a
+#: key, for that attempt. Concurrent peers hold overlapping scopes, so each
+#: name is counted and only a zero count admits it again.
+_BOUND_CREDENTIAL_ENV_NAME_COUNTS: Counter[str] = Counter()
+
+
+@contextmanager
+def bound_credential_env_scope(names: Iterable[str]) -> Iterator[None]:
+    """Remove every bound variable *names* from child environments inside the block.
+
+    The names are runtime configuration, not fixed reads: the scope is the one
+    place that knows them, so ``filter_env`` and ``build_agent_env`` strip them
+    without the process environment ever exposing them to a child. Overlapping
+    scopes are counted, so one peer leaving never re-admits a name another
+    peer still needs hidden.
+    """
+    counted = [name for name in names if isinstance(name, str)]
+    for name in counted:
+        _BOUND_CREDENTIAL_ENV_NAME_COUNTS[name] += 1
+    try:
+        yield
+    finally:
+        for name in counted:
+            remaining = _BOUND_CREDENTIAL_ENV_NAME_COUNTS[name] - 1
+            if remaining > 0:
+                _BOUND_CREDENTIAL_ENV_NAME_COUNTS[name] = remaining
+            else:
+                del _BOUND_CREDENTIAL_ENV_NAME_COUNTS[name]
+
+
+def env_without_bound_credential_names(
+    environ: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Return *environ* (default: the process environment) without bound names.
+
+    A child that is not built by :func:`filter_env` — the trusted setup script,
+    for example — must still never receive a variable a bound position reads its
+    key from. This copies the environment and removes exactly those names.
+    """
+    source = dict(os.environ) if environ is None else dict(environ)
+    return {
+        key: value
+        for key, value in source.items()
+        if _BOUND_CREDENTIAL_ENV_NAME_COUNTS.get(key, 0) <= 0
+    }
+
+
 def filter_env(environ: dict[str, str] | None = None) -> dict[str, str]:
     """Filter env vars using default-deny allowlist: safe set + user allowlist.
 
@@ -216,6 +271,8 @@ def filter_env(environ: dict[str, str] | None = None) -> dict[str, str]:
     source: dict[str, str] = dict(os.environ) if environ is None else environ
     filtered: dict[str, str] = {}
     for key, value in source.items():
+        if _BOUND_CREDENTIAL_ENV_NAME_COUNTS.get(key, 0) > 0:
+            continue
         if key in ALWAYS_STRIP_FROM_AGENT_ENV or is_sensitive_env_name(key):
             continue
         if is_safe_env_var(key) or (_user_allowlist is not None and key in _user_allowlist):

@@ -21,6 +21,11 @@ rules:
       # number reaches the CLI via `env:`, not a `run:` interpolation.
       # Authorization = the merge itself.
       - findings-carryover.yml
+      # Reports whether a pull request into `main` comes from `test`. Runs from
+      # the default branch so a pull request cannot rewrite its own gate; no
+      # checkout, no secrets, `permissions: {}`, and the head branch name
+      # reaches the script via `env:`, not a `run:` interpolation.
+      - merge-source.yml
   cache-poisoning:
     ignore:
       # security job analyzer-cache: step runs only on push (not pull_request);

@@ -41,6 +41,7 @@ from mergecraft.mcp.tool_state import (
 from mergecraft.modes import compute_modes
 from mergecraft.utils.diff_paths import changed_paths_from_diff
 from mergecraft.utils.github import GitHubClient
+from tests.support.publication import record_accepted
 
 _MIGRATION_DIFF = """\
 diff --git a/db/migrations/0007_drop_users.sql b/db/migrations/0007_drop_users.sql
@@ -288,6 +289,7 @@ def test_deterministic_checks_carry_the_catalog_command(tmp_path: Path) -> None:
 def test_resolve_prepared_run_packet_refinalizes_on_outcome_change(tmp_path: Path) -> None:
     """Publish-time success must not stick when finalize reports run failure (cd6ff87c)."""
     ctx = _make_ctx(tmp_path, diff_text=_TRIVIAL_DIFF)
+    record_accepted(ctx)
 
     first = resolve_prepared_run_packet(ctx, run_succeeded=True)
     assert first is not None

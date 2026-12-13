@@ -44,7 +44,9 @@ def test_no_workspace_outside_a_repository(tmp_path: Path, auth: dict[str, str])
     outside = tmp_path / "not-a-repo"
     outside.mkdir()
     assert local_workspace(outside) is None
-    state = FriendState(token=TOKEN, port=PORT, workspaces=())
+    from tests.friend.support_github import UnavailableGitHub
+
+    state = FriendState(token=TOKEN, port=PORT, workspaces=(), github=UnavailableGitHub())
     app = create_friend_app(state)
     with TestClient(app, base_url=f"http://127.0.0.1:{PORT}") as client:
         body = client.get("/api/session", headers=auth).json()

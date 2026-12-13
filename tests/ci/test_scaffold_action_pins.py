@@ -17,7 +17,7 @@ from typing import Any
 import yaml
 from scripts.render_example_workflows import render_all
 
-from mergecraft.cli.init_cmd import _workflow_template
+from mergecraft.cli.init_cmd import workflow_template
 from mergecraft.pins import action_pin_minimal, load_example_defaults
 from tests.ci.workflow_support import REPO_ROOT
 
@@ -54,7 +54,7 @@ def _surfaces() -> list[tuple[str, dict[str, Any]]]:
         ("dogfood artifact", _read("docs/artifacts/dogfood-mergecraft.yml")),
         ("rendered minimal template", _RENDERED["minimal"]),
         ("rendered hardened template", _RENDERED["hardened"]),
-        ("init scaffold", _workflow_template()),
+        ("init scaffold", workflow_template()),
         ("README example", _readme_action_block()),
     ]
     docs: list[tuple[str, dict[str, Any]]] = []
@@ -121,12 +121,12 @@ def test_every_actions_checkout_uses_the_shared_checkout_sha() -> None:
 
 def test_action_sha_minimal_matches_the_published_commit() -> None:
     defaults = load_example_defaults()
-    assert f"alexhawat/mergeCraft@{defaults['action_sha_minimal']}" in _workflow_template()
+    assert f"alexhawat/mergeCraft@{defaults['action_sha_minimal']}" in workflow_template()
     assert defaults.get("action_pin_minimal") == action_pin_minimal()
 
 
 def test_scaffold_serializes_runs_per_pull_request() -> None:
-    scaffold = yaml.safe_load(_workflow_template())
+    scaffold = yaml.safe_load(workflow_template())
     concurrency = scaffold.get("concurrency")
     assert isinstance(concurrency, dict), "init scaffold must declare a concurrency group"
     group = str(concurrency.get("group", ""))
