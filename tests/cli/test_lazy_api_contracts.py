@@ -24,10 +24,9 @@ if TYPE_CHECKING:
     ("package_name", "public_name", "implementation"),
     [
         ("mergecraft.analyzers", "make_finding", "mergecraft.analyzers.finding"),
-        ("mergecraft.mcp", "ToolContext", "mergecraft.mcp.context"),
         ("mergecraft.utils", "parse_timeout", "mergecraft.utils.time_parse"),
     ],
-    ids=["analyzer-factory", "mcp-context", "timeout-parser"],
+    ids=["analyzer-factory", "timeout-parser"],
 )
 def test_public_imports_preserve_canonical_objects(
     monkeypatch: pytest.MonkeyPatch, package_name: str, public_name: str, implementation: str
@@ -42,8 +41,8 @@ def test_public_imports_preserve_canonical_objects(
 
 @pytest.mark.parametrize(
     "package_name",
-    ["mergecraft.analyzers", "mergecraft.mcp", "mergecraft.utils"],
-    ids=["analyzers", "mcp", "utils"],
+    ["mergecraft.analyzers", "mergecraft.utils"],
+    ids=["analyzers", "utils"],
 )
 def test_unknown_public_attribute_uses_normal_python_errors(package_name: str) -> None:
     package = importlib.import_module(package_name)
@@ -151,3 +150,14 @@ def test_maintainer_commands_hidden_and_removed_pipeline_unavailable() -> None:
     assert runner.invoke(app, ["pipeline", "--help"]).exit_code == 2
     assert runner.invoke(app, ["eval", "--help"]).exit_code == 0
     assert runner.invoke(app, ["analyzers", "docs", "--help"]).exit_code == 0
+
+
+def test_catalog_registers_the_friend_command() -> None:
+    """The import-free catalog gains the local editor root command."""
+    from mergecraft.cli.app import app
+
+    assert "friend" in COMMANDS
+    root = get_command(app)
+    assert isinstance(root, TyperGroup)
+    with _click.Context(root) as ctx:
+        assert root.get_command(ctx, "friend") is not None

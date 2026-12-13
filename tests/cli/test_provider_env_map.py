@@ -4,7 +4,7 @@
 ``provider_cmd._read_env_map``, while the CLI startup load (and ``auth``) write
 and export the same file through ``python-dotenv``. Today the two disagree:
 ``_read_env_map`` strips double quotes only, so single-quoted values (the shape
-``auth_cmd._write_env_value`` writes for anything not shell-word-safe),
+``auth_cmd.write_env_value`` writes for anything not shell-word-safe),
 ``export `` prefixes, inline comments and ``${VAR}`` interpolation all mean
 something different to each reader.
 
@@ -54,7 +54,7 @@ _CORPUS_EXPECTED = {
     "H": "hash # inside",
 }
 
-# The three quote shapes ``auth_cmd._write_env_value`` produces: a bare
+# The three quote shapes ``auth_cmd.write_env_value`` produces: a bare
 # shell-word-safe value, a spaced value, and a single-quoted JSON blob with
 # escaped newlines.
 _WRITE_VALUES = {
@@ -88,26 +88,31 @@ def test_read_env_map_matches_the_startup_load_on_the_corpus(
     assert _read_env_map(env_path) == _CORPUS_EXPECTED
 
 
-def test_read_env_map_round_trips_write_env_value_quoting(tmp_path: Path) -> None:
+def test_read_env_map_round_trips_env_writer_quoting(tmp_path: Path) -> None:
     """A value written by ``auth`` reads back verbatim, however it was quoted."""
-    from mergecraft.cli.auth_cmd import _write_env_value
+    from tests.support.credential_names import resolve
+
+    from mergecraft.cli import auth_cmd
     from mergecraft.cli.provider_cmd import _read_env_map
 
+    write_value = resolve(auth_cmd, "write_env_value")
     env_path = tmp_path / ".env"
     for key, value in _WRITE_VALUES.items():
-        assert _write_env_value(env_path, key, value) is True
+        assert write_value(env_path, key, value) is True  # honesty: allow the helper is renamed
 
     assert _read_env_map(env_path) == _WRITE_VALUES
 
 
 def test_read_env_map_round_trips_a_single_quoted_multiline_json_blob(tmp_path: Path) -> None:
     """The credential shape ``auth provider`` writes survives the read intact."""
-    from mergecraft.cli.auth_cmd import _write_env_value
+    from tests.support.credential_names import resolve
+
+    from mergecraft.cli import auth_cmd
     from mergecraft.cli.provider_cmd import _read_env_map
 
     env_path = tmp_path / ".env"
     payload = '{\n  "type": "service_account",\n  "project_id": "demo"\n}'
-    assert _write_env_value(env_path, "SERVICE_ACCOUNT", payload) is True
+    assert resolve(auth_cmd, "write_env_value")(env_path, "SERVICE_ACCOUNT", payload) is True
 
     assert _read_env_map(env_path) == {"SERVICE_ACCOUNT": payload}
 

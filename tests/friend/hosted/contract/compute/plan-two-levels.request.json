@@ -1,0 +1,92 @@
+{
+  "body": {
+    "effective": {
+      "base": {
+        "branch": "main",
+        "commit": "0000000000000000000000000000000000000000",
+        "present": true
+      },
+      "blockers": [],
+      "config": {
+        "agents": {
+          "reviewer": {
+            "credentialEnv": [
+              "OPENAI_API_KEY"
+            ],
+            "modelChain": [
+              "openai/gpt-5"
+            ],
+            "required": true,
+            "role": "reviewer"
+          },
+          "reviewer-2": {
+            "credentialEnv": [
+              "TEAM_B_API_KEY"
+            ],
+            "modelChain": [
+              "anthropic/claude-haiku"
+            ],
+            "required": true,
+            "role": "reviewer"
+          },
+          "security": {
+            "after": "reviewer",
+            "credentialEnv": [
+              "ANTHROPIC_API_KEY"
+            ],
+            "lens": "security",
+            "modelChain": [
+              "anthropic/claude-sonnet"
+            ],
+            "required": false,
+            "role": "reviewer",
+            "timeoutS": 300,
+            "triggers": {
+              "paths": [
+                "src/**"
+              ]
+            }
+          },
+          "verifier": {
+            "modelChain": [
+              "anthropic/claude-sonnet"
+            ],
+            "role": "verifier"
+          }
+        },
+        "push": "disabled"
+      },
+      "fixed": [
+        {
+          "key": "push",
+          "reason": "my-ci reviews never push",
+          "value": "disabled"
+        }
+      ],
+      "origins": {
+        "agents": {
+          "reviewer": "my-ci",
+          "reviewer-2": "my-ci",
+          "security": "my-ci",
+          "verifier": "base"
+        },
+        "keys": {
+          "push": "fixed"
+        }
+      },
+      "secretNames": [
+        "OPENAI_API_KEY"
+      ]
+    },
+    "pull": {
+      "author": "octocat",
+      "bot": false,
+      "labels": [
+        "review"
+      ],
+      "paths": []
+    }
+  },
+  "method": "POST",
+  "path": "/api/hosted/plan"
+}

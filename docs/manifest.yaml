@@ -41,13 +41,19 @@ pages:
     audience: consumer
     template: generated-ref
     generator: reference-docs
-    purpose: Full mergecraft CLI command reference derived from the live Typer app.
+    purpose: Core mergecraft CLI commands; experimental commands listed separately.
 
   - path: docs/cli-examples.md
     audience: consumer
     template: consumer
     generator: null
     purpose: Runnable mergecraft review CLI example trees under examples/cli/.
+
+  - path: docs/friend.md
+    audience: consumer
+    template: consumer
+    generator: null
+    purpose: "mergecraft friend: the local pipeline editor server, its page, and its security model."
 
   - path: docs/verify-behavior.md
     audience: consumer
@@ -216,6 +222,12 @@ pages:
     template: contributor
     generator: null
     purpose: Provider harness notes for OpenCode, Codex, and OpenAI-compatible gateways.
+
+  - path: docs/dev/live-captures-and-campaign.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: Operator runbook for live fixture captures and the published detection campaign.
 
   - path: docs/dev/self-review.md
     audience: contributor

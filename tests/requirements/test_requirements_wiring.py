@@ -76,9 +76,9 @@ def test_requirements_cli_is_a_new_cmd_module() -> None:
     assert "explain" in source
 
 
-def test_root_help_lists_requirements() -> None:
-    """Happy: root help advertises the requirements command group."""
-    result = _invoke("--help")
+def test_help_all_lists_requirements() -> None:
+    """Happy: ``--help-all`` advertises the requirements command group."""
+    result = _invoke("--help-all")
     help_text = _plain(result.stdout + result.stderr).casefold()
     assert result.exit_code == CLI_SUCCESS_EXIT_CODE, help_text
     assert "requirements" in help_text

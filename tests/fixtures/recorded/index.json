@@ -1,0 +1,100 @@
+{
+  "schema": 1,
+  "captures": [
+    {
+      "source": "claude-code",
+      "scenario": "ok",
+      "status": "captured"
+    },
+    {
+      "source": "claude-code",
+      "scenario": "error_exit0",
+      "status": "not_captured",
+      "reason": "no error event with exit 0 in this run"
+    },
+    {
+      "source": "claude-code",
+      "scenario": "auth_error",
+      "status": "captured"
+    },
+    {
+      "source": "claude-code",
+      "scenario": "rate_limit",
+      "status": "not_captured",
+      "reason": "no CAPTURE_RATE_LIMITED_KEY_CLAUDE_CODE; never burst requests to provoke it"
+    },
+    {
+      "source": "claude-code",
+      "scenario": "truncated",
+      "status": "captured"
+    },
+    {
+      "source": "gemini-cli",
+      "scenario": "ok",
+      "status": "captured"
+    },
+    {
+      "source": "gemini-cli",
+      "scenario": "error_exit0",
+      "status": "captured"
+    },
+    {
+      "source": "gemini-cli",
+      "scenario": "auth_error",
+      "status": "captured"
+    },
+    {
+      "source": "gemini-cli",
+      "scenario": "rate_limit",
+      "status": "not_captured",
+      "reason": "no CAPTURE_RATE_LIMITED_KEY_GEMINI_CLI; never burst requests to provoke it"
+    },
+    {
+      "source": "gemini-cli",
+      "scenario": "truncated",
+      "status": "captured"
+    },
+    {
+      "source": "github-rest",
+      "scenario": "review_created",
+      "status": "captured"
+    },
+    {
+      "source": "github-rest",
+      "scenario": "review_422_unanchorable",
+      "status": "captured"
+    },
+    {
+      "source": "github-rest",
+      "scenario": "review_422_mixed",
+      "status": "captured"
+    },
+    {
+      "source": "github-rest",
+      "scenario": "review_422_approve_own_pr",
+      "status": "captured"
+    },
+    {
+      "source": "github-rest",
+      "scenario": "review_stale_commit",
+      "status": "captured"
+    },
+    {
+      "source": "github-rest",
+      "scenario": "review_422_commit_not_in_pr",
+      "status": "captured"
+    },
+    {
+      "source": "github-rest",
+      "scenario": "secondary_rate_limit_403",
+      "status": "not_captured",
+      "reason": "needs --allow-secondary-limit-probe (sequential comment posts)"
+    },
+    {
+      "source": "github-rest",
+      "scenario": "server_error_5xx",
+      "status": "not_captured",
+      "reason": "expected a 5xx status, got 200"
+    }
+  ]
+}

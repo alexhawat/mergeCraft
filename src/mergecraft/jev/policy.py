@@ -480,7 +480,7 @@ def _settings_threshold(
     default: float,
     settings: RepoSettings | None = None,
 ) -> float:
-    value = _repo_settings(settings).jev.thresholds.get(key)
+    value = _repo_settings(settings).jev.threshold(key)
     if isinstance(value, int | float) and not isinstance(value, bool):
         return float(value)
     return default

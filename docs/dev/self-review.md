@@ -48,6 +48,15 @@ so it is the safety net rather than the primary trigger.
 Locally, plain `make action-pin-check` is the PR-scoped set; run
 `make action-pin-staleness-check` for the full picture.
 
+A bump is two pull requests into `test`, the manifest commit and then the pin
+that names it, followed by a promotion of `test` into `main`.
+`.github/workflows/bump-action-pin.yml` opens both pull requests. The pin stage
+is cut from `test`, where the manifest commit was merged, so the pin never
+reaches `main` without the commit it names. The new pin takes effect when the
+promotion merges, because GitHub reads `mergecraft.yml` from `main`.
+[Reaching `main` through `test`](../release-process.md#reaching-main-through-test)
+has the steps and the two checks that read the pin on the way.
+
 ## Self-review App token and approval lifecycle
 
 Each OpenCode Go, Codex or Claude attempt mints its own repository-scoped App token
@@ -57,10 +66,15 @@ avoids reusing a one-hour token throughout the 95-minute fallback cascade.
 Tokens have real post-job revocation through the pinned official token action.
 
 This repository has no separate App approval workflow. Self-review publishes a
-COMMENT review and the `mergecraft review` status check; that check is the merge
-gate, and code-owner review stays a human decision. The reviewer can publish
-reviews and checks, so COMMENT-only configuration and check provenance are not an
-independent approval boundary.
+COMMENT review and the `mergecraft review` job; that job is a required check of
+`require-ci-on-main` (with ten `Verify (…)` checks and
+`Merge source (test only)`) and enforces the gate from
+the run's own verdict. The `mergecraft-approval` check-run corroborates that
+verdict. `protect-main` requires a pull request and resolved review threads, but
+no approving review is required (`required_approving_review_count: 0`), and the
+admin role can still bypass that pull-request requirement (`bypass_mode:
+always`). The reviewer can publish reviews and checks, so COMMENT-only
+configuration and check provenance are not an independent approval boundary.
 
 **Gate provenance.** The approval gate trusts **this run's own evidence-packet
 verdict** — the review job exposes the final `decision.verdict` (`success` /

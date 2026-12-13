@@ -131,10 +131,22 @@ def _render_action_outputs(outputs: dict[str, dict[str, Any]]) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _root_tier(name: str) -> str:
+    """Return the catalog tier of a root command; a missing entry is an error."""
+    from mergecraft.cli.command_catalog import COMMAND_TIERS
+
+    return COMMAND_TIERS[name]
+
+
 def _walk_typer_commands(
     app: typer.Typer, prefix: CommandPath = ()
 ) -> list[tuple[CommandPath, Any]]:
-    """Collect leaf callbacks through Click's lazy-command resolution API."""
+    """Collect leaf callbacks through Click's lazy-command resolution API.
+
+    At the root the catalog tier decides what is public: ``core`` and
+    ``experimental`` commands are collected, ``internal`` ones are not, and
+    only a subcommand's own ``hidden`` flag filters deeper levels.
+    """
     from typer import _click
     from typer.core import TyperGroup
     from typer.main import get_group
@@ -144,7 +156,11 @@ def _walk_typer_commands(
         context = _click.Context(group)
         for name in group.list_commands(context):
             command = group.get_command(context, name)
-            if command is None or command.hidden:
+            if command is None:
+                continue
+            if not path and _root_tier(name) == "internal":
+                continue
+            if path and command.hidden:
                 continue
             if isinstance(command, TyperGroup):
                 commands.extend(walk(command, (*path, name)))
@@ -220,17 +236,28 @@ def _invocation_suffix(callback: Any) -> str:
     return ""
 
 
-def _cli_row(path: CommandPath, callback: Any) -> str:
+def _cli_row(path: CommandPath, callback: Any, *, description_prefix: str = "") -> str:
     invocation = "mergecraft " + " ".join(path) + _invocation_suffix(callback)
     summary = _md_cell(callback.__doc__ or "") if callback is not None else ""
-    return f"| `{invocation}` | {summary} |"
+    return f"| `{invocation}` | {description_prefix}{summary} |"
 
 
-def _render_cli_table(commands: list[tuple[CommandPath, Any]]) -> str:
+def _render_cli_table(
+    commands: list[tuple[CommandPath, Any]], *, description_prefix: str = ""
+) -> str:
     lines = ["| Command | Description |", "|---------|-------------|"]
     for path, callback in sorted(commands, key=lambda item: item[0]):
-        lines.append(_cli_row(path, callback))
+        lines.append(_cli_row(path, callback, description_prefix=description_prefix))
     lines.append("")
+    return "\n".join(lines)
+
+
+def _render_cli_section(commands: list[tuple[CommandPath, Any]]) -> str:
+    """Render the core table, then the experimental table, from one catalog."""
+    core = [item for item in commands if _root_tier(item[0][0]) == "core"]
+    experimental = [item for item in commands if _root_tier(item[0][0]) == "experimental"]
+    lines = [_render_cli_table(core), "### Experimental commands", ""]
+    lines.append(_render_cli_table(experimental, description_prefix="Experimental. "))
     return "\n".join(lines)
 
 
@@ -280,7 +307,7 @@ def _generate_reference_docs(
         cli_doc_text,
         _CLI_COMMANDS_BEGIN,
         _CLI_COMMANDS_END,
-        _render_cli_table(commands),
+        _render_cli_section(commands),
         doc_path=CLI_DOC_PATH,
     )
     return action_doc, cli_doc

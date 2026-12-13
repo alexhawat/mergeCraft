@@ -71,6 +71,14 @@ def test_eval_gate_pr_job_runs_replay_and_regression_comparison() -> None:
     assert STRUCTURAL_BASELINE in job_script_text(ci_eval_gate_job())
 
 
+def test_eval_gate_pr_job_uses_structural_zero_regression_not_tolerance_band() -> None:
+    """CI structural replay compares per case id — no percentage tolerance."""
+    text = job_script_text(ci_eval_gate_job())
+    assert "--structural-zero-regression" in text
+    assert "--tolerance 0.02" not in text
+    assert "0.02 band" not in text.casefold()
+
+
 def test_eval_gate_pr_job_does_not_run_bench_detect() -> None:
     """E-D2 — ``bench-detect`` needs credentials and stays out of the PR gate."""
     text = job_script_text(ci_eval_gate_job()).casefold()

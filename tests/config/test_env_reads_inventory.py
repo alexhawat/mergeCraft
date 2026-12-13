@@ -189,6 +189,7 @@ IN_SCOPE: Final[tuple[InScope, ...]] = (
     InScope("MERGECRAFT_AGENT_PROTOCOL", "PS8", "CliSessionEnv"),
     InScope("MERGECRAFT_MCP_PORT", "PS8", "McpEnv"),
     InScope("MERGECRAFT_MCP_TOKEN", "PS8", "McpEnv"),
+    InScope("MERGECRAFT_MY_CI_TOKEN", "PS8", "MyCiEnv"),
     InScope("MERGECRAFT_API_URL", "PS8", "McpEnv"),
     InScope("MERGECRAFT_CACHE_DIR", "PS8", "PathsEnv"),
     InScope("MERGECRAFT_TEMP_PARENT", "PS8", "PathsEnv"),
@@ -219,6 +220,7 @@ REGISTERED_MODELS: Final[tuple[str, ...]] = (
     "LoggingEnv",
     "CliSessionEnv",
     "McpEnv",
+    "MyCiEnv",
     "PathsEnv",
     "RunInputsEnv",
 )
@@ -230,6 +232,7 @@ SECRET_NAMES: Final[tuple[str, ...]] = (
     "TYPESAFE_API_KEY",
     "MERGECRAFT_CUSTOM_PROVIDER_API_KEY",
     "MERGECRAFT_MCP_TOKEN",
+    "MERGECRAFT_MY_CI_TOKEN",
 )
 
 #: The exact-``"1"`` control switches and the lattice of raw values the model
@@ -545,6 +548,13 @@ ALLOWED_READS: Final[tuple[AllowedRead, ...]] = (
         "MERGECRAFT_CUSTOM_PROVIDER_EXTRA_OPTIONS_{n}",
         "dynamic",
         "the indexed multi-provider slot is enumerated, never a fixed setting",
+    ),
+    AllowedRead(
+        "src/mergecraft/agents/verifier.py",
+        "MERGECRAFT_JUDGE_MODEL",
+        "dynamic",
+        "the judge pin resolves per verdict — env wins over review.judgeModel so a "
+        "multi-rung workflow pins the judge per rung without editing config",
     ),
     AllowedRead(
         "src/mergecraft/cli/gha_cmd.py",

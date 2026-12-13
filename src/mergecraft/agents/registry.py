@@ -19,7 +19,12 @@ from mergecraft.agents.resolution.chain import (
     pick_runnable_slug_from_chain,
 )
 from mergecraft.agents.reviewer import REVIEWER_SYSTEM_PROMPT
-from mergecraft.agents.verifier import VERIFIER_SYSTEM_PROMPT, pinned_judge_model
+from mergecraft.agents.verifier import (
+    VERIFIER_SYSTEM_PROMPT,
+    configured_judge_model,
+    model_reference_valid,
+    pinned_judge_model,
+)
 from mergecraft.config.roster_graph import (
     AfterEdge,
     RosterGraphError,
@@ -40,7 +45,7 @@ from mergecraft.mcp.shared import (
     ToolClass,
     admits_readonly_role,
 )
-from mergecraft.models import AUTO_EFFICIENT, MODEL_ALIASES, resolve_display_alias
+from mergecraft.models import AUTO_EFFICIENT
 from mergecraft.types import RECALL_AGENT_NAME, REVIEWER_AGENT_NAME, VERIFIER_AGENT_NAME
 
 if TYPE_CHECKING:
@@ -115,6 +120,7 @@ class AgentBinding(BaseModel):
     lens: str | None = None
     after: str | None = None
     model_chain: tuple[str, ...]
+    credential_env: tuple[str, ...] = ()
     prompt_id: str
     prompt_version: str
     tool_classes: frozenset[ToolClass]
@@ -158,15 +164,6 @@ def resolve_prompt_text(prompt_id: str, *, version: str | None = None) -> str:
     return text
 
 
-def _model_reference_valid(ref: str) -> bool:
-    if resolve_display_alias(ref) is not None:
-        return True
-    pinned = pinned_judge_model("claude")
-    if pinned is not None and ref == pinned:
-        return True
-    return any(alias.resolve == ref for alias in MODEL_ALIASES)
-
-
 def _parse_role(value: str) -> AgentRole | None:
     try:
         return AgentRole(value)
@@ -184,7 +181,9 @@ def _default_model_chain(
     if not run_chain:
         run_chain = [AUTO_EFFICIENT]
     if role is AgentRole.verifier:
-        pinned = pinned_judge_model("claude")
+        pinned = configured_judge_model(
+            config_model=settings.review.judge_model
+        ) or pinned_judge_model("claude")
         if pinned is None:
             return run_chain
         tail = [entry for entry in run_chain if entry != pinned]
@@ -280,12 +279,24 @@ def _apply_override(
     )
     if override.model is not None and override.model_chain is None:
         model_chain = (override.model, *tuple(base.model_chain))
+    credential_env = (
+        tuple(override.credential_env or ())
+        if override.model_chain is not None
+        else base.credential_env
+    )
+    if credential_env and role is not AgentRole.reviewer:
+        msg = (
+            f"agent {agent_key!r} sets credentialEnv but role {role.value!r} "
+            "does not dispatch a bound model chain"
+        )
+        raise RegistryValidationError(msg)
     return AgentBinding(
         agent_id=agent_key if agent_key not in {r.value for r in AgentRole} else base.agent_id,
         role=role,
         lens=override.lens if override.lens is not None else base.lens,
         after=override.after if override.after is not None else base.after,
         model_chain=model_chain,
+        credential_env=credential_env,
         prompt_id=override.prompt_id or base.prompt_id,
         prompt_version=override.prompt_version or base.prompt_version,
         tool_classes=base.tool_classes,
@@ -315,9 +326,11 @@ class Registry:
         bindings: dict[str, AgentBinding],
         *,
         configured_keys: frozenset[str] = frozenset(),
+        settings: RepoSettings | None = None,
     ) -> None:
         self._bindings = bindings
         self._configured_keys = configured_keys
+        self._settings = settings
         self._by_role: dict[AgentRole, list[tuple[str, AgentBinding]]] = {}
         for key, binding in bindings.items():
             if binding.lens is None:
@@ -348,6 +361,11 @@ class Registry:
     def configured_keys(self) -> frozenset[str]:
         """Return binding keys declared in the repository configuration."""
         return self._configured_keys
+
+    @property
+    def settings(self) -> RepoSettings | None:
+        """Return the settings this registry was loaded from, when known."""
+        return self._settings
 
     def ordered_role_entries(self, role: AgentRole) -> list[tuple[str, AgentBinding]]:
         """Return configuration keys and bindings in role dispatch order."""
@@ -437,9 +455,24 @@ class Registry:
                 msg = f"agent {binding.agent_id!r} has empty model_chain"
                 raise RegistryValidationError(msg)
             for slug in binding.model_chain:
-                if not _model_reference_valid(slug):
+                if not model_reference_valid(slug):
                     msg = f"unresolvable model slug {slug!r} on agent {binding.agent_id!r}"
                     raise RegistryValidationError(msg)
+            if binding.credential_env and self._settings is not None:
+                from mergecraft.agents.resolution.credentials import (
+                    SlotCredentialError,
+                    slot_target,
+                )
+
+                for index, slug in enumerate(binding.model_chain):
+                    try:
+                        slot_target(slug, self._settings)
+                    except SlotCredentialError as exc:
+                        msg = (
+                            f"agent {binding.agent_id!r} slot p{index} ({slug!r}) "
+                            f"cannot bind a credential: {exc}"
+                        )
+                        raise RegistryValidationError(msg) from exc
             if binding.prompt_id not in _PROMPT_CATALOG:
                 msg = f"unknown prompt id {binding.prompt_id!r} on agent {binding.agent_id!r}"
                 raise RegistryValidationError(msg)
@@ -541,7 +574,11 @@ def load_registry(
         raise RegistryValidationError(str(exc)) from exc
     _validate_after_same_role(bindings)
 
-    return Registry(bindings, configured_keys=frozenset(settings.agents.keys()))
+    return Registry(
+        bindings,
+        configured_keys=frozenset(settings.agents.keys()),
+        settings=settings,
+    )
 
 
 def _validate_after_same_role(bindings: dict[str, AgentBinding]) -> None:

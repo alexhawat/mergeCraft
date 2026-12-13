@@ -22,10 +22,12 @@ Depends: hashlib, subprocess, mergecraft.policy.{enforcement,evidence,evidence_p
 Exports:
     Classes:
         PolicyEvaluation — One run's policy rows, keyed by the diff they judge.
+        PolicyBaseUnavailableError — The base commit policy needs is not in the checkout.
         PolicyLoadError — A policy document that could not be read, with its reason.
         PolicySnapshot — The policy documents read for one run, plus provenance.
     Functions:
         ensure_policy_evaluated — Evaluate this run's policy once per diff path.
+        evaluate_policy_without_review_diff — Evaluate policy for a run with no review diff.
         evaluate_review_policy — Turn a snapshot and a change set into policy findings.
         load_repo_policy — Read the policy tree under a repository root.
         load_review_policy — Resolve which copy of the policy judges this pull request.
@@ -493,7 +495,7 @@ def load_review_policy(
     Args:
         snapshot (PolicySnapshot): The policy read at run start.
         base_sha (str | None): The base commit id, or ``None`` when unknown.
-        changed_paths (list[str]): Every path the full-pull-request diff touches.
+        changed_paths (list[str]): Every path the pull request changes.
 
     Returns:
         PolicySnapshot: The snapshot that judges this change, with ``source``,
@@ -597,14 +599,44 @@ def _unreadable_row(error: PolicyLoadError, *, source: str) -> Finding:
     )
 
 
-def _unevaluated_row(diff_path: str, *, detail: str) -> Finding:
+def _unevaluated_row(
+    diff_path: str,
+    *,
+    message: str,
+    evidence: Sequence[str] | None = None,
+) -> Finding:
+    """One ``policy.unevaluated`` row, with the message and evidence its caller knows."""
     return _policy_row(
         rule_id=RULE_UNEVALUATED,
         severity="Major",
-        message=f"Policy rules could not be evaluated: the diff {diff_path} could not be "
-        f"read ({detail})",
+        message=message,
         path=diff_path,
+        evidence=list(evidence or [f"diff: {diff_path}"]),
+    )
+
+
+def _diff_unread_row(diff_path: str, *, detail: str) -> Finding:
+    """The ``policy.unevaluated`` row for a review diff this run could not read."""
+    return _unevaluated_row(
+        diff_path,
+        message=(
+            f"Policy rules could not be evaluated: the diff {diff_path} could not be "
+            f"read ({detail})"
+        ),
         evidence=[f"diff: {diff_path}", f"policy source: unavailable ({detail})"],
+    )
+
+
+def _truncated_listing_row(diff_path: str) -> Finding:
+    """The ``policy.unevaluated`` row for a files-API listing that hit its page cap."""
+    return _unevaluated_row(
+        diff_path,
+        message=(
+            "Policy rules were evaluated on a truncated file listing: the files "
+            "API page cap was reached, so files this pull request changes beyond "
+            "it were not evaluated"
+        ),
+        evidence=[f"diff: {diff_path}", "file listing: truncated at the files-API page cap"],
     )
 
 
@@ -1032,7 +1064,7 @@ def triggered_evidence_keys(
 
     Args:
         snapshot (PolicySnapshot): The snapshot that judges this change.
-        changed_paths (list[str]): Every path the full-pull-request diff touches.
+        changed_paths (list[str]): Every path the pull request changes.
         org (str): Organization slug for scope resolution.
         repo (str): Repository name for scope resolution.
         base_ref (str | None): Base branch name, or ``None`` when unknown.
@@ -1079,7 +1111,7 @@ def evaluate_review_policy(
 
     Args:
         snapshot (PolicySnapshot): The snapshot that judges this change.
-        changed_paths (list[str]): Every path the full-pull-request diff touches.
+        changed_paths (list[str]): Every path the pull request changes.
         org (str): Organization slug for scope resolution.
         repo (str): Repository name for scope resolution.
         base_ref (str | None): Base branch name, or ``None`` when unknown.
@@ -1246,7 +1278,9 @@ def _changed_paths(diff_path: str) -> list[str]:
     return changed_paths_from_diff(Path(diff_path).read_text(encoding="utf-8"))
 
 
-def _policy_source_says_fail_closed(ctx: Any, snapshot: PolicySnapshot, repo_root: Path) -> bool:
+def _policy_source_says_fail_closed(
+    ctx: Any, snapshot: PolicySnapshot, repo_root: Path, *, base_sha: str | None = None
+) -> bool:
     """Return whether an unreadable diff must still produce a policy row.
 
     With nothing loaded from the working tree, a diff that cannot be read is
@@ -1259,7 +1293,7 @@ def _policy_source_says_fail_closed(ctx: Any, snapshot: PolicySnapshot, repo_roo
     """
     if snapshot.operator_owned:
         return False
-    return _base_carries_policy(repo_root, _resolve_base_sha(ctx, repo_root))
+    return _base_carries_policy(repo_root, base_sha or _resolve_base_sha(ctx, repo_root))
 
 
 def _run_sync(awaitable: Coroutine[Any, Any, PolicyEvidence]) -> PolicyEvidence:
@@ -1307,6 +1341,75 @@ def _collect_run_evidence(ctx: Any, keys: Collection[str]) -> PolicyEvidence:
         return PolicyEvidence(present={}, absent=dict.fromkeys(keys, reason))
 
 
+def _has_rules(
+    ctx: Any, snapshot: PolicySnapshot, repo_root: Path, *, base_sha: str | None = None
+) -> bool:
+    """Return whether any rule judges this change set.
+
+    A waiver without a rule waives nothing, so a waiver-only repository has no
+    policy to report as unevaluated; a base commit that carries rules still counts.
+    """
+    return bool(
+        snapshot.rules
+        or _policy_source_says_fail_closed(ctx, snapshot, repo_root, base_sha=base_sha)
+    )
+
+
+def _policy_is_live(
+    ctx: Any, snapshot: PolicySnapshot, repo_root: Path, *, base_sha: str | None = None
+) -> bool:
+    """Return whether this repository has policy that must judge the change set.
+
+    A policy tree in ``snapshot`` counts, even one that could not be loaded: an
+    unreadable document still has to be reported. So does a base commit that
+    carries policy, because a pull request can delete the head copy and leave an
+    empty tree.
+    """
+    return bool(
+        snapshot.rules
+        or snapshot.exceptions
+        or snapshot.load_errors
+        or _policy_source_says_fail_closed(ctx, snapshot, repo_root, base_sha=base_sha)
+    )
+
+
+def _run_change_set(ctx: Any, diff_path: str) -> tuple[list[str], bool]:
+    """Return the paths this run's policy judges, and whether the listing was complete.
+
+    The checkout records every path the pull request changes before the review diff
+    loses files to the ignore globs or the diff-line budget, so policy judges the
+    same change set the merge commit will have. A caller that supplied its own
+    scope has no such record, and the review diff is all this run knows: it is
+    unioned with the paths recorded as ignored or unreviewable, which changed but
+    were never delivered.
+
+    Args:
+        ctx (Any): The run context; ``tool_state`` carries both records.
+        diff_path (str): The review diff this run wrote.
+
+    Returns:
+        tuple[list[str], bool]: The paths to evaluate, and ``False`` when the files
+            API page cap means later paths were never listed.
+    """
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    primary = primary_repo_state(ctx.tool_state)
+    truncated = bool(ctx.tool_state.coverage.diff_truncated)
+    recorded = primary.full_changed_paths
+    if recorded is not None:
+        return list(recorded), not truncated
+    changed = list(
+        dict.fromkeys(
+            [
+                *_changed_paths(diff_path),
+                *ctx.tool_state.ignored_review_paths,
+                *ctx.tool_state.coverage.unreviewable_paths,
+            ]
+        )
+    )
+    return changed, not truncated
+
+
 def _evaluate_run_policy(ctx: Any) -> tuple[list[Finding], PolicyEvidence | None]:
     from mergecraft.mcp.tool_state import primary_repo_state
 
@@ -1318,25 +1421,54 @@ def _evaluate_run_policy(ctx: Any) -> tuple[list[Finding], PolicyEvidence | None
         return [], None
     repo_root = _primary_repo_dir(ctx)
     snapshot = _run_policy_snapshot(ctx, repo_root)
-    nothing_loaded = not snapshot.rules and not snapshot.exceptions and not snapshot.load_errors
     # The change set is read before the "no policy tree" early return, because it
     # is the only thing that tells a pull request which *deletes* the rules file
     # apart from a repository that never had one: both leave an empty head copy.
     try:
-        changed = _changed_paths(diff_path)
+        changed, listing_complete = _run_change_set(ctx, diff_path)
     except (OSError, ValueError) as exc:
-        if nothing_loaded and not _policy_source_says_fail_closed(ctx, snapshot, repo_root):
+        if not _policy_is_live(ctx, snapshot, repo_root):
             # The diff is not a policy input for a repository with no policy
             # tree, so a diff this run cannot read must not fail closed there:
             # it reviews exactly as it did before this feature existed.
             logger.debug("policy: no policy tree and no readable diff, skipping: {}", exc)
             return [], None
         detail = str(exc) or type(exc).__name__
-        return [_unevaluated_row(diff_path, detail=detail)], None
+        return [_diff_unread_row(diff_path, detail=detail)], None
+    return _evaluate_change_set(
+        ctx,
+        changed=changed,
+        listing_complete=listing_complete,
+        label=diff_path,
+        base_sha=None,
+    )
+
+
+def _evaluate_change_set(
+    ctx: Any,
+    *,
+    changed: list[str],
+    listing_complete: bool,
+    label: str,
+    base_sha: str | None,
+) -> tuple[list[Finding], PolicyEvidence | None]:
+    """Evaluate this run's policy on ``changed``: the one evaluator every path uses.
+
+    ``label`` names the change set in log lines and synthesised rows (the review
+    diff, or the files listing of a run that has none). ``base_sha`` is the base
+    commit the caller pinned; ``None`` resolves it from the run state.
+    """
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    primary = primary_repo_state(ctx.tool_state)
+    repo_root = _primary_repo_dir(ctx)
+    snapshot = _run_policy_snapshot(ctx, repo_root)
+    nothing_loaded = not snapshot.rules and not snapshot.exceptions and not snapshot.load_errors
+    resolved_base = base_sha or _resolve_base_sha(ctx, repo_root)
     if (
         nothing_loaded
         and not _policy_paths_in(changed)
-        and not _policy_source_says_fail_closed(ctx, snapshot, repo_root)
+        and not _policy_is_live(ctx, snapshot, repo_root, base_sha=resolved_base)
     ):
         # No policy tree, no change: a repository without a policy tree reviews
         # exactly as it did before this feature existed, and an untouched empty
@@ -1347,7 +1479,7 @@ def _evaluate_run_policy(ctx: Any) -> tuple[list[Finding], PolicyEvidence | None
 
     resolved = load_review_policy(
         snapshot,
-        base_sha=_resolve_base_sha(ctx, repo_root),
+        base_sha=resolved_base,
         changed_paths=changed,
     )
     exceptions_trusted = (
@@ -1373,14 +1505,79 @@ def _evaluate_run_policy(ctx: Any) -> tuple[list[Finding], PolicyEvidence | None
         now=datetime.now(UTC),
         evidence=evidence,
     )
+    if not listing_complete and _has_rules(ctx, resolved, repo_root, base_sha=resolved_base):
+        # The files API page cap means later paths were never listed. The known
+        # paths are still judged; this row says the rest were not.
+        rows = [*rows, _truncated_listing_row(label)]
     if rows:
         logger.info(
-            "policy: {} row(s) from {} for diff {}",
+            "policy: {} row(s) from {} for {}",
             len(rows),
             resolved.source,
-            diff_path,
+            label,
         )
     return rows, evidence
+
+
+#: Cache key of a policy evaluation made without a review diff: a run whose
+#: agent is skipped (every changed path ignored, a ``skip`` or ``lite`` triage
+#: tier, a re-approval, a draft ``lite`` run) never writes one.
+_NO_REVIEW_DIFF = "(no review diff: the agent did not review)"
+
+
+class PolicyBaseUnavailableError(RuntimeError):
+    """The base commit whose policy judges the change is not in this checkout."""
+
+
+def evaluate_policy_without_review_diff(
+    ctx: Any, *, changed_paths: list[str], base_sha: str | None
+) -> list[Finding]:
+    """Evaluate policy for a run that skips the agent before any review diff exists.
+
+    A pull request the agent never sees (every path ignored, a ``skip`` or
+    ``lite`` triage tier, a re-approval, a draft ``lite`` run) is still judged
+    by its rules: the complete
+    changed-path list goes through the same evaluator the review path uses, and
+    the rows are cached on the run so the evidence packet and the approval
+    check read them as they read any policy row.
+
+    Nothing on such a run has fetched the base commit. Unless the policy is the
+    operator's own snapshot, the rules are read from ``base_sha``; when that
+    commit is not in the checkout the loader would fall back to the workspace
+    copy, which need not be the pull request's base branch. That is refused
+    rather than evaluated, so the caller can run the review instead.
+
+    Args:
+        ctx (Any): The run's ``ToolContext``.
+        changed_paths (list[str]): Every path the pull request changes, from a
+            complete listing pinned to the run's head and base.
+        base_sha (str | None): The pull request's base commit.
+
+    Returns:
+        list[Finding]: The policy rows for the change set; empty when the
+            repository has no policy that judges it.
+
+    Raises:
+        PolicyBaseUnavailableError: The policy is not operator-owned and
+            ``base_sha`` names no commit in the checkout.
+    """
+    repo_root = _primary_repo_dir(ctx)
+    if not _run_policy_snapshot(ctx, repo_root).operator_owned and not _commit_exists(
+        repo_root, (base_sha or "").strip()
+    ):
+        msg = "the pull request's base commit is not in the checkout"
+        raise PolicyBaseUnavailableError(msg)
+    rows, evidence = _evaluate_change_set(
+        ctx,
+        changed=list(changed_paths),
+        listing_complete=True,
+        label="the pull request's files listing",
+        base_sha=base_sha,
+    )
+    ctx.tool_state.policy_evaluation = PolicyEvaluation(
+        diff_path=_NO_REVIEW_DIFF, rows=tuple(rows), evidence=evidence
+    )
+    return rows
 
 
 def ensure_policy_evaluated(ctx: Any) -> list[Finding]:
@@ -1414,9 +1611,13 @@ def ensure_policy_evaluated(ctx: Any) -> list[Finding]:
     from mergecraft.mcp.tool_state import primary_repo_state
 
     diff_path = primary_repo_state(state).diff_path
-    if not diff_path:
-        return []
     cached = state.policy_evaluation
+    if not diff_path:
+        # A run that skipped the agent (every path ignored, a fast-path tier)
+        # has no review diff; its policy was evaluated on the complete listing.
+        if isinstance(cached, PolicyEvaluation) and cached.diff_path == _NO_REVIEW_DIFF:
+            return list(cached.rows)
+        return []
     if isinstance(cached, PolicyEvaluation) and cached.diff_path == diff_path:
         return list(cached.rows)
     rows, evidence = _evaluate_run_policy(ctx)
@@ -1435,10 +1636,12 @@ __all__ = [
     "RULE_UNEVALUATED",
     "RULE_UNREADABLE",
     "RULE_UNVERIFIABLE_SOURCE",
+    "PolicyBaseUnavailableError",
     "PolicyEvaluation",
     "PolicyLoadError",
     "PolicySnapshot",
     "ensure_policy_evaluated",
+    "evaluate_policy_without_review_diff",
     "evaluate_review_policy",
     "load_repo_policy",
     "load_review_policy",

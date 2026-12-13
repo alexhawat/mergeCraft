@@ -66,20 +66,23 @@ when Actions still has the PR checkout as the outer workspace.
 
 ### Coverage gate contract (#432 / #536)
 
-On ``pull_request``, ``scripts/ci_coverage_delta_gate.sh``:
+On ``pull_request``, ``ci.yml`` ``Verify (coverage gate py3.14)`` is the one
+coverage-delta check:
 
-1. measures coverage on the merge-base worktree (signal only)
-2. runs ``make coverage-gate`` on the **PR checkout** (hard gate — always)
-3. compares head vs base when ``coverage-base.json`` exists
+1. ``make coverage-gate`` runs on the **PR checkout** (hard gate — always)
+2. ``Patch coverage`` bounds the changed ``src`` lines
+3. ``Coverage delta vs main`` compares against the base branch's published
+   artifact when the base run produced one
 
 | Step | On failure |
 |------|------------|
-| Base measurement | **No** ``coverage-base.json``; delta **skipped** with an Actions ``::warning::`` and a job-summary line naming ``GITHUB_BASE_REF`` and the reason |
-| Head ``make coverage-gate`` | Run **fails** — the ratchet stays on |
-| Delta comparison | Runs only when base measurement succeeded |
+| ``make coverage-gate`` | Run **fails** — the floors and the ratchet stay on |
+| Patch coverage | Run **fails** on an unexercised changed line |
+| Coverage delta | A missing base artifact is a **warning** (floors, ratchet and patch coverage still gate); a regression fails |
 
-On ``push`` / ``workflow_dispatch`` the script runs the head gate only (no
-merge-base worktree).
+No workflow calls ``scripts/ci_coverage_delta_gate.sh`` any more; it is kept only
+because its wrapper tests pin the non-PR ``make coverage-gate`` path, and the PR
+merge-base worktree measurement it used to orchestrate is gone.
 
 ### Coverage shards
 
@@ -237,6 +240,14 @@ Live-provider and mutation advisory jobs remain outside this required graph.
 They provide different evidence and are not a substitute for deterministic
 acceptance. Keep the existing required static check names in branch protection.
 
+What gates a merge to ``main`` today is ``require-ci-on-main``: ten ``Verify (…)``
+checks and ``mergecraft review``, strict and without a bypass. ``protect-main``
+requires a pull request and resolved review threads, but no approving review is
+required (``required_approving_review_count: 0``, ``require_code_owner_review:
+false``); the repository's admin role can still bypass that pull-request
+requirement (``bypass_mode: always``). See ``docs/ci-tiers.md`` § What gates a
+merge.
+
 A workflow that fails at startup (`startup_failure`) may produce no check
 runs, for example when reusable-workflow permissions are incompatible. Missing
 required contexts must block merges too. Workflow changes do not install or
@@ -246,12 +257,15 @@ in the repository ruleset.
 ### Ruleset drift check (#1298)
 
 `.github/rulesets.expected.json` is the committed expectation of the repository
-rulesets (`protect-main`, `require-ci-on-main`): per ruleset its enforcement,
+rulesets (`protect-main`, `require-ci-on-main`, `protect-test`,
+`protect-dep-test`): per ruleset its enforcement,
 target, ref include/exclude, and every rule with its parameters (required
 status-check contexts, the strict up-to-date policy, pull-request review
 settings, `deletion`, `non_fast_forward`). Lists are sorted, so ordering never
 counts as drift; ids, timestamps, links and bypass actors are left out
-(bypass actors are only returned to callers with write access).
+(bypass actors are only returned to callers with write access, and they are not a
+rule a pull request can fix). Read them with
+``gh api repos/<owner>/<repo>/rulesets/<id>``.
 
 `.github/workflows/ruleset-drift.yml` runs
 `scripts/check_ruleset_drift.py --check` on push to `main`, daily, and on
@@ -279,6 +293,49 @@ changed.
 `make lint` now includes ``scripts/check_called_workflow_permissions.py`` to catch
 the permissions mismatch at authoring time.
 
+### Dependabot code-owner approval
+
+`protect-main` no longer requires a code-owner approval on a pull request: the
+review rule needs a pull request and resolved threads, with no approving review
+required. `.github/workflows/dependabot-approve.yml` is retained for branches
+that still require one; it approves Dependabot pull requests with a code-owner
+user account's token, hourly and on demand, and an App review never counts as a
+code-owner approval (`.github/CODEOWNERS`).
+
+It approves only a pull request whose net diff is exactly Dependabot's own signed
+commit. A maintainer's "Update branch" merge is fine; any other commit is not.
+`scripts/approve_dependabot_prs.py` lists every condition.
+
+Required checks, conversation resolution and the human merge are unchanged. To
+hold a pull request back (a major whose changelog needs reading, say), request
+changes. Every push dismisses the approval (`dismiss_stale_reviews_on_push`),
+and the next run approves the new head.
+
+Merging the workflow configures nothing. One-time operator setup:
+
+1. As a code-owner user account (one named in `.github/CODEOWNERS`), create a
+   token that can submit reviews on this repository. Prefer a fine-grained token
+   limited to this repository, with **Pull requests: read and write** and
+   **Contents: read**. A fine-grained token only reaches repositories owned by
+   its resource owner. If the account is a collaborator and cannot select this
+   repository, use a classic token with only the `public_repo` scope.
+2. In **Settings → Environments**, create the environment `dependabot-approval`.
+   Under **Deployment branches and tags**, choose **Selected branches and tags**
+   and add `main` only. Add the token as the environment secret
+   `DEPENDABOT_APPROVER_TOKEN`. Do not make it a repository secret: a
+   repository secret reaches every workflow on every branch, including one a
+   pull request adds.
+3. In **Actions → Dependabot approve → Run workflow**, run it on `main` with
+   **dry_run** checked. The log lists each open Dependabot pull request as
+   "would approve" or "skipped" with the reason. After that, the schedule takes
+   over.
+
+The approving account must not push to Dependabot branches.
+`require_last_push_approval` ignores an approval from whoever pushed last, so
+the sweep skips a pull request whose head commit that account authored. Without
+the secret the workflow only logs a notice. An expired or revoked token fails
+the run, with exit code 2.
+
 ## CLI startup
 
 The installed `mergecraft --version` and `mergecraft -v` forms report the
@@ -296,6 +353,76 @@ must use Click's `list_commands` and `get_command` APIs to resolve lazy groups.
 
 Use [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:`,
 `docs:`, `chore:`, `test:`, `ci:`, `refactor:`. Subject ≤ 72 characters.
+
+### Bisecting `main`
+
+Pull requests normally land on `main` as merge commits, sometimes squashed.
+CI gates the pull request as a whole, not each commit on its branch, so a plain
+`git bisect` can stop on a commit from inside a branch that fails for reasons
+unrelated to the bug you are hunting. Bisect along `main`'s first-parent line
+instead. It visits only the commits that landed on `main` itself: merge results,
+or the single commit of a squashed pull request.
+
+```bash
+git bisect start --first-parent <bad> <good>
+# or: git bisect start --first-parent, then git bisect bad / git bisect good
+```
+
+`--first-parent` needs Git 2.29 or newer.
+
+For authors: the pull request as a whole must pass CI; the commits on your
+branch need not each pass on their own. If you want every commit on your branch
+to stand alone, squash or rework them locally before you push.
+
+## Integration branch
+
+Open every pull request against `test`, not `main`. `test` is the only branch
+that can merge into `main`: a pull request into `main` from any other branch
+fails the required `Merge source (test only)` check.
+
+- **What runs on your pull request.** The mergeCraft review, and
+  `Verify (test tier)`: `make lint`, `make typecheck` and `make test` on one
+  Python version. Run `make ci` locally before you open it; the full CI runs
+  once, on the promotion pull request.
+- **What lets it merge.** The `protect-test` ruleset: a pull request, a
+  passing `mergecraft review` and a passing `Verify (test tier)`. No approving
+  review is required and the branch need not be up to date. The ruleset has no
+  bypass actor, so nobody, an administrator included, merges past a failed
+  check.
+- **How it reaches `main`.** A maintainer opens a promotion pull request from
+  `test` into `main`. It runs every check, is merged with a merge commit, and
+  `test` is then brought level with `main`.
+
+[The `test` integration branch](../docs/workflows.md#the-test-integration-branch)
+lists which workflows run for it.
+
+## Staging branch
+
+`dep_test` is a long-lived branch for dependency updates and mechanical
+refactors. It is `main` plus the changes of that kind not yet promoted.
+
+- **What goes there.** Dependabot's version updates open against `dep_test`
+  (`.github/dependabot.yml`). A refactor pull request with the `refactor` label
+  is moved there too. Everything else, features and fixes included, targets
+  `test` ([Integration branch](#integration-branch)).
+- **Who merges.** Nobody pushes to `dep_test` directly; its ruleset blocks it.
+  Pull requests into it run the same CI as `main` but get no mergeCraft review
+  and need no approval. The maintainer's lane automation (my-ci, which runs
+  outside this repository) merges them once the required `Verify (…)` checks
+  pass.
+- **How it reaches `main`.** Through `test`, the only branch that can merge
+  into `main`. A promotion pull request from `dep_test` into `test` gets the
+  mergeCraft review, and its changes reach `main` with the next promotion of
+  `test`, which runs every check. Promotions are merged with a merge commit,
+  and `main` is then merged back into `dep_test` so the two stay level.
+
+Dependabot **security** updates ignore its target branch and still open against
+`main`. They cannot merge there: a `dependabot/*` head fails the required
+`Merge source (test only)` job. Change the pull request's base to `test`, or to
+`dep_test` to have CI run on it first. Nothing in this repository does that for
+you; the lane automation (my-ci) moves them only if it is set up to.
+[The `dep_test` staging branch](../docs/workflows.md#the-dep_test-staging-branch)
+lists which workflows run for it.
 
 ## Layout
 
@@ -387,7 +514,9 @@ Local mirrors: `make test-integration`, `make test-integration-live`,
    (`.github/workflows/release.yml`) with `version: auto` or an explicit semver,
    then approve the `pypi` deployment when the run pauses. The workflow publishes
    PyPI via Trusted Publishing, creates the GitHub release, retags the signed GHCR
-   digests to the version tags, and opens the merge-back PR.
+   digests to the version tags, and opens the merge-back PR against `test`.
+   Merge it, then promote `test` into `main` before the next release
+   ([Merge-back](../docs/release-process.md#merge-back)).
 
 That workflow prepares the release branch and
 then dispatches CI/CD on it, because a branch pushed with the workflow's own token

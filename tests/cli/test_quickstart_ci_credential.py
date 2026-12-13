@@ -79,7 +79,9 @@ def stored_secrets(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
         return True
 
     monkeypatch.setattr(auth_cmd, "_resolve_auth_target", _target)
-    monkeypatch.setattr(auth_cmd, "_set_gh_secret", _set)
+    from tests.support.credential_names import name
+
+    monkeypatch.setattr(auth_cmd, name(auth_cmd, "set_gh_secret"), _set)
     monkeypatch.setattr(provider_cmd, "_validate_api_key_for_label", lambda *_a: True)
     monkeypatch.setattr(doctor_cmd, "repository_secret_names", lambda _root: frozenset(stored))
     return stored

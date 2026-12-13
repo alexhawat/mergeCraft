@@ -19,6 +19,7 @@ from mergecraft.run_outcome import (
     outcome_with_disposition_ledger,
 )
 from mergecraft.utils.github import GitHubClient
+from tests.support.publication import record_accepted
 
 
 def hit_id_for(finding: Finding) -> str:
@@ -175,6 +176,7 @@ def test_a_closed_ledger_does_not_degrade_a_successful_run(tmp_path: Path) -> No
     ctx = _ctx(tmp_path)
     kept = [_hit(line=3)]
     _record(ctx, kept, _closed_ledger(kept))
+    record_accepted(ctx)
 
     packet = prepare_run_packet(ctx, run_succeeded=True)
 
@@ -214,6 +216,7 @@ def test_the_cached_re_finalization_keeps_a_closed_ledger_successful(tmp_path: P
     ctx = _ctx(tmp_path)
     kept = [_hit(line=3)]
     _record(ctx, kept, _closed_ledger(kept))
+    record_accepted(ctx)
 
     resolve_prepared_run_packet(ctx, run_succeeded=True)
     cached = resolve_prepared_run_packet(ctx, run_succeeded=True)

@@ -1,0 +1,9 @@
+{
+  "body": {
+    "error": {
+      "code": "settings",
+      "message": "timeoutSeconds: Input should be greater than or equal to 60"
+    }
+  },
+  "status": 422
+}

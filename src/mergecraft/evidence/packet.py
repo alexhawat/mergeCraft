@@ -146,7 +146,12 @@ from mergecraft.merge_attention.types import MergeAttentionSection  # noqa: TC00
 #   ``unread_added_lines_at_first_verdict`` and ``depth_preflight_refused``.
 # - 1.23.0 — #1609 adds optional ``merge_attention``: human-attention grade only;
 #   it never feeds ``decide_approval``. Additive; defaults to ``None``.
-PACKET_SCHEMA_VERSION = "1.23.0"
+# - 1.24.0 — #1623 adds ``draft_notes``: the reviewer's own claims from a review
+#   that ended without a result (no recorded verdict, no review it published, no
+#   structured output). They are partitioned out of ``findings`` at assembly, the
+#   way run-scoped rows go to ``run_health``, so no gate, count or record reads a
+#   claim from an unfinished review as a finding. Additive; defaults to ``[]``.
+PACKET_SCHEMA_VERSION = "1.24.0"
 
 
 class _PinnedRequiredFieldInfo(FieldInfo):  # type: ignore[misc]  # — FieldInfo.__init_subclass__ is not typed in pydantic stubs; subclassing is intentional
@@ -470,6 +475,10 @@ class MergeEvidencePacket(BaseModel):
     agent: AgentMetadata
     files_changed: list[str]
     findings: list[Finding]
+    # #1623 — the reviewer's claims from a review that reached no result. Kept
+    # for diagnosis only: never an input to ``decide_approval``, a finding count
+    # or a fix hand-off. Empty for every run whose review reached a result.
+    draft_notes: list[Finding] = Field(default_factory=list)
     run_health: RunHealth | None = None
     deterministic_checks: list[DeterministicCheck]
     self_assessment: SelfAssessment | None = None

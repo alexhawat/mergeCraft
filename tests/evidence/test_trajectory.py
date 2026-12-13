@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from mergecraft.redaction_sentinel import REDACTION_SENTINEL
+from tests.support.approval import packet_approval
 
 if TYPE_CHECKING:
     from mergecraft.evidence.trajectory import ToolCallRecord, TrajectoryRecord
@@ -411,7 +412,7 @@ def test_high_severity_trajectory_finding_does_not_block_auto_merge() -> None:
     trajectory finding rides in the packet's finding list and `decide_approval`
     — the one gate — must still return success when they are the only findings.
     """
-    from mergecraft.agents.gates import BLOCKING_SEVERITIES, blocking_findings, decide_approval
+    from mergecraft.agents.gates import BLOCKING_SEVERITIES, blocking_findings
     from mergecraft.evidence.build import build_packet
 
     findings = _audit(_record(completion_claims=[], tool_calls=_record().tool_calls[:1]))
@@ -430,7 +431,7 @@ def test_high_severity_trajectory_finding_does_not_block_auto_merge() -> None:
         deterministic_checks=[],
         self_assessment={"would_approve": True, "sha": "cafe"},
     )
-    decision = decide_approval(packet, run_succeeded=True, tier="trusted")
+    decision = packet_approval(packet, run_succeeded=True, tier="trusted")
     assert decision.verdict == "success", (
         "run-scoped trajectory findings are advisory and must not block approval"
     )

@@ -1,0 +1,112 @@
+{
+  "additionalProperties": false,
+  "description": "Deterministic pre-dispatch triage (``review.fastPath``), off by default.\n\nWhen ``enabled`` and read from the operator's **base** config, a diff that one of\nthe opted-in recognizers (``skipLlm``) matches end to end skips the LLM review: the\nrun posts the ``mergecraft`` check with the tier stated and leaves approval to a\nhuman. Anything else, and any doubt, is a full review. A pin bump additionally\nneeds every ``pinBump.requireChecks`` check to have passed on the head SHA from a\n``pinBump.trustedCheckApps`` GitHub App. With ``lite.enabled``, a matched diff that\nis not opted in (or an unverified pin bump) gets one capped LLM call instead of the\nfull review; see :class:`FastPathLiteSettings`.",
+  "properties": {
+    "enabled": {
+      "default": false,
+      "title": "Enabled",
+      "type": "boolean"
+    },
+    "skipLlm": {
+      "items": {
+        "enum": [
+          "pinBump",
+          "prose",
+          "whitespace",
+          "generated",
+          "commentOnly"
+        ],
+        "type": "string"
+      },
+      "title": "Skipllm",
+      "type": "array"
+    },
+    "pinBump": {
+      "additionalProperties": false,
+      "description": "``review.fastPath.pinBump``: which checks must have passed before a pin bump skips.\n\n``requireChecks`` names the check runs; ``trustedCheckApps`` names the GitHub Apps\nwhose runs may satisfy them. A check-run name is chosen by whatever created the run,\nso a name is only verification when the run's ``app.slug`` is one the operator\ntrusts. Without at least one trusted App the pin bump never skips.\n``github-actions`` is refused on purpose: the job names in a ``pull_request``\nworkflow come from the head ref, which the pull request author controls.",
+      "properties": {
+        "requireChecks": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Requirechecks",
+          "type": "array"
+        },
+        "trustedCheckApps": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Trustedcheckapps",
+          "type": "array"
+        }
+      },
+      "title": "FastPathPinBumpSettings",
+      "type": "object"
+    },
+    "lite": {
+      "additionalProperties": false,
+      "description": "``review.fastPath.lite``: one capped LLM call for a matched-but-not-skipped diff.\n\nOff by default. When ``enabled`` (in the operator's base-side config), a diff a\nrecognizer matched but that is not in ``skipLlm``, or a pin bump whose verifying\nchecks have not passed from a trusted App, gets a single non-streaming\n``chat/completions`` call to the operator-registered OpenAI-compatible\n``provider`` instead of the full review. ``provider`` is a registry label (or a\n``label/model`` slug; ``model`` wins for the model). The cap is checked before\nthe call: an upper-bound prompt estimate plus ``maxOutputTokens`` over\n``tokenCap`` downgrades the run to a full review. A ``lite`` run never grants\napproval.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "provider": {
+          "default": "",
+          "title": "Provider",
+          "type": "string"
+        },
+        "model": {
+          "default": "",
+          "title": "Model",
+          "type": "string"
+        },
+        "tokenCap": {
+          "default": 50000,
+          "maximum": 200000,
+          "minimum": 4000,
+          "title": "Tokencap",
+          "type": "integer"
+        },
+        "maxOutputTokens": {
+          "default": 4000,
+          "minimum": 1,
+          "title": "Maxoutputtokens",
+          "type": "integer"
+        }
+      },
+      "title": "FastPathLiteSettings",
+      "type": "object"
+    },
+    "reapproval": {
+      "additionalProperties": false,
+      "description": "``review.fastPath.reapproval``: carry a trusted pass forward over changelog prose.\n\nOff by default, and only honoured with ``review.fastPath.enabled`` from the\noperator's base-side config. When the newest mergeCraft review of the pull request\npassed on an earlier head, and every PR-authored change since then is a prose edit\nto one of ``paths`` (a merge of the base branch included, as long as the base's own\nchanges do not touch a reviewed file), the run issues the prior verdict for the new\nhead with no LLM call. The prior pass only counts as a ``mergecraft-approval`` check\nrun on that head published by a GitHub App named in ``trustedCheckApps``, for the\nsame pull request, target branch and review policy. ``github-actions`` is refused:\na ``pull_request`` workflow on the head ref can publish under that name.\n\nArgs:\n    enabled: Turn re-approval on. Default ``False``.\n    paths: Exact repository-relative paths whose prose edit may be carried over.\n        Default ``[\"CHANGELOG.md\"]`` (the root changelog only).\n    trusted_check_apps: GitHub App slugs whose ``mergecraft-approval`` check runs\n        are a trusted prior pass. Empty means re-approval never applies.",
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Paths",
+          "type": "array"
+        },
+        "trustedCheckApps": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Trustedcheckapps",
+          "type": "array"
+        }
+      },
+      "title": "FastPathReapprovalSettings",
+      "type": "object"
+    }
+  },
+  "title": "FastPathSettings",
+  "type": "object"
+}

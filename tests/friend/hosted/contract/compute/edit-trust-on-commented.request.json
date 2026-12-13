@@ -1,0 +1,17 @@
+{
+  "body": {
+    "configText": "# pipeline for the fixture repository\ntrust:\n  # never run the reviewer on its own output\n  selfReview: \"off\"\n  agentSandbox: dispatch\n\nagents:\n  reviewer:\n    role: reviewer\n    modelChain:\n      - openai/gpt-5\n",
+    "operations": [
+      {
+        "kind": "stage.set",
+        "path": "trust",
+        "value": {
+          "agentSandbox": "dispatch",
+          "selfReview": "on"
+        }
+      }
+    ]
+  },
+  "method": "POST",
+  "path": "/api/hosted/edit"
+}

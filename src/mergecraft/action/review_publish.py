@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -35,7 +34,7 @@ if TYPE_CHECKING:
     from mergecraft.mcp.context import ToolContext
     from mergecraft.memory.feedback import FeedbackReport
 
-from mergecraft.action.review_policy import _lite_completion_conclusion
+from mergecraft.action.review_policy import _lite_completion_conclusion, bind_skip_head
 from mergecraft.action.review_record import (
     _cost_summary,
     _token_summary,
@@ -165,23 +164,29 @@ async def _publish(
         return str(written) if written else None
 
 
+def _has_blocking_policy_row(packet: MergeEvidencePacket) -> bool:
+    """Whether the packet carries a policy row that blocks approval."""
+    from mergecraft.agents.gates import blocking_findings
+
+    return bool(blocking_findings([row for row in packet.findings if row.tool == "policy"]))
+
+
 async def _publish_policy_skip(ctx: RunContext, reason: str) -> MainResult:
-    """Publish a head-bound record of a deliberate no-op and neutral checks."""
+    """Publish a head-bound record of a deliberate no-op and neutral checks.
+
+    A stopped draft ``lite`` run whose policy step recorded a blocking row is
+    not a no-op: its packet is published and both checks fail.
+    """
     tool_context = ctx.tool_context
     assert tool_context is not None
-    from mergecraft.config.trust_policy import bound_head_sha
-    from mergecraft.mcp.tool_state import primary_repo_state
 
-    head_sha = bound_head_sha(
-        ctx.gh_event or {}, event_name=os.environ.get("GITHUB_EVENT_NAME", "")
-    )
-    if not head_sha:
+    head_sha = bind_skip_head(tool_context, ctx.gh_event)
+    if head_sha is None:
         return MainResult(
             success=False,
             error="Cannot record a review policy skip without a bound PR head.",
             outcome=RunOutcome.inconclusive,
         )
-    primary_repo_state(tool_context.tool_state).checkout_sha = head_sha
     # Unavailable draft-lite work stays inconclusive and cannot use the
     # workflow exception for an explicit policy decision to run no review.
     triage = (
@@ -194,14 +199,26 @@ async def _publish_policy_skip(ctx: RunContext, reason: str) -> MainResult:
     sink_error = _scan_sinks_after_run(ctx)
     packet_path = None
     packet = None
+    blocked = False
     if sink_error is None:
         packet = resolve_prepared_run_packet(tool_context, run_succeeded=False)
-        if (
-            packet is not None
+        verdict = (
+            packet.decision.verdict
+            if packet is not None
             and packet.decision is not None
-            and packet.decision.verdict == "neutral"
             and packet.reviewed_head_sha == head_sha
-        ):
+            else None
+        )
+        # A draft lite run that stopped after its policy step keeps the rows that
+        # step recorded; a blocking one fails both checks with the packet. Any
+        # other failure verdict keeps the unrecorded-skip failure below.
+        blocked = (
+            verdict == "failure"
+            and ctx.automatic_review == "lite"
+            and packet is not None
+            and _has_blocking_policy_row(packet)
+        )
+        if packet is not None and (verdict == "neutral" or blocked):
             packet_path = await asyncio.to_thread(emit_run_packet, tool_context, packet=packet)
             if packet_path is not None:
                 sink_error = _scan_sinks_after_run(
@@ -218,6 +235,23 @@ async def _publish_policy_skip(ctx: RunContext, reason: str) -> MainResult:
             approval_failure_reason=sink_error,
         )
         return MainResult(success=False, error=error, outcome=RunOutcome.failed)
+
+    if blocked:
+        assert packet is not None
+        assert packet.decision is not None
+        await report_status_checks(
+            tool_context,
+            run_succeeded=False,
+            conclusion="failure",
+            failure_reason=f"{reason} {packet.decision.reason}",
+            packet=packet,
+        )
+        return MainResult(
+            success=False,
+            error=packet.decision.reason,
+            outcome=RunOutcome.failed,
+            evidence_packet_path=str(packet_path),
+        )
 
     await report_status_checks(
         tool_context,

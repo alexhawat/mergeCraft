@@ -42,7 +42,7 @@ def _analyze_step(doc: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_analysis_failure_fails_the_job_without_gating_the_repo() -> None:
-    """No ``continue-on-error``; the write permission and triggers stay put."""
+    """No ``continue-on-error``; the write permission and the schedule stay put."""
     doc = load_workflow("codeql.yml")
     offenders = [mapping for mapping in _mappings(doc) if "continue-on-error" in mapping]
     assert not offenders, (
@@ -56,14 +56,19 @@ def test_analysis_failure_fails_the_job_without_gating_the_repo() -> None:
         "the analyse job must keep the security-events: write token"
     )
 
-    triggers = workflow_on(doc)
-    assert set(triggers["push"]["branches"]) == {"main", "pre-0.0.1"}
+    assert workflow_on(doc)["schedule"], "the weekly CodeQL schedule must stay"
+
+
+def test_triggers_are_the_release_bases_plus_the_staging_branch() -> None:
+    """CodeQL scans pushes to and pull requests into the release bases and ``dep_test``."""
+    triggers = workflow_on(load_workflow("codeql.yml"))
+    assert set(triggers["push"]["branches"]) == {"main", "pre-0.0.1", "dep_test"}
     assert set(triggers["pull_request"]["branches"]) == {
         "main",
         "pre-0.0.1",
         "codex/audit-remediation",
+        "dep_test",
     }
-    assert triggers["schedule"], "the weekly CodeQL schedule must stay"
 
 
 def test_upload_is_conditional_on_write_capable_events() -> None:

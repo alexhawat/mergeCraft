@@ -1,0 +1,344 @@
+# Live captures and the detection campaign
+
+How an operator records the provider and GitHub shapes the parser tests load,
+and how a published detection campaign is run so that the release gate accepts
+it. This is maintainer material for this repository.
+
+**Both need real credentials and people.** A capture calls the provider APIs
+with the operator's own keys and opens a pull request on the operator's own
+scratch repository. A campaign needs two people who label every case
+independently, a third who settles the disagreements in writing, an approved
+spend ceiling and provider keys for the reviews. Neither runs in CI, and no
+file either writes may be produced any other way: a capture or a campaign
+result made without the live service is a fabricated record.
+
+## Captures
+
+### Prerequisites
+
+- The Action image, or a machine with the CLI versions pinned in
+  `docker/agent-clis/package.json`. A different version is refused unless
+  `--allow-version-drift` is passed; the drift is recorded in the manifest's
+  `notes`.
+- Provider keys in the environment: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+  `GEMINI_API_KEY`, `OPENCODE_ZEN_API_KEY`. The script never reads a key from
+  a file and never prints one. Codex does not read `OPENAI_API_KEY` from the
+  environment: for each Codex scenario the script writes the key into an
+  owner-only `auth.json` in a temporary `CODEX_HOME` and removes that home
+  when the scenario ends. The home goes where the product puts it
+  (`MERGECRAFT_CODEX_HOME_PARENT`, `RUNNER_TEMP`, the workspace, then the
+  user cache), because Codex refuses a home under `/tmp`. A home that cannot
+  be removed is named on stderr, the run stops and exits non-zero: remove it
+  by hand, it holds the key. Gemini runs with a
+  temporary `HOME` and `--skip-trust`, without which it refuses to run
+  headless in an untrusted directory.
+- Optional: `CAPTURE_RATE_LIMITED_KEY_<PROVIDER>` (for example
+  `CAPTURE_RATE_LIMITED_KEY_CLAUDE_CODE`), a key that is already
+  rate-limited, for the `rate_limit` scenario.
+- `GH_TOKEN` with write access to a scratch repository the operator owns. The
+  script refuses `alexhawat/mergeCraft`. Pick an owner and repository name
+  that do not occur in the placeholder vocabulary the sanitiser writes
+  (`acme`, `demo`, `example`, `invalid`, `placeholder`): they are registered
+  as private values, and a name the sanitiser itself writes would refuse every
+  capture.
+
+### Commands
+
+```bash
+# What would run, with no request made
+uv run python scripts/capture_external_shapes.py --dry-run --providers all \
+    --github-repo <owner>/<scratch-repo>
+
+# Every provider and GitHub scenario
+uv run python scripts/capture_external_shapes.py --providers all \
+    --github-repo <owner>/<scratch-repo>
+
+# Selected scenarios only
+uv run python scripts/capture_external_shapes.py --github-repo <owner>/<scratch-repo> \
+    --scenarios review_422_unanchorable,review_422_approve_own_pr
+
+# The GitHub scenarios alone, keeping every provider row of the index
+uv run python scripts/capture_external_shapes.py --providers none \
+    --github-repo <owner>/<scratch-repo>
+```
+
+A run that selects only some sources or scenarios keeps what it did not
+attempt. It replaces the `index.json` rows of the (source, scenario) pairs it
+attempted, and keeps every other row unchanged when that capture's directory
+exists in `--out` (or when the row is `not_captured`). An earlier `captured`
+row whose directory is gone becomes `not selected for this run`. An existing
+`index.json` the script cannot read refuses the run before any request.
+
+A failed attempt never leaves the index and the disk disagreeing. A capture's
+files are written into a hidden staging directory beside it, which replaces
+the earlier directory only once every file is written; a refusal or a failed
+write leaves the earlier capture as it was. When an attempt fails (refused,
+skipped, an unexpected status) and `--out` still holds an intact earlier
+capture (its `manifest.json` present, which is what the tests load), the row
+stays `captured` and stderr says that this run's attempt failed and the
+earlier capture was kept. Only when no earlier capture is there does the row
+read `not_captured` with this run's reason.
+
+Provider scenarios: `ok`, `auth_error`, `rate_limit`, `error_exit0`,
+`truncated`. GitHub scenarios: `review_created`,
+`review_422_unanchorable`, `review_422_mixed`, `review_422_approve_own_pr`,
+`review_stale_commit`, `review_422_commit_not_in_pr`,
+`secondary_rate_limit_403` (only with `--allow-secondary-limit-probe`, which
+deliberately trips the limit on the scratch repository) and
+`server_error_5xx`.
+
+Provider scenarios run with `ok` first, and `ok` decides what follows:
+
+- When `ok` is selected and not captured, `auth_error`, `rate_limit`,
+  `error_exit0` and `truncated` are skipped for that CLI, with a reason that
+  names the `ok` failure. A failure there is a setup problem (no credential
+  reaching the CLI, an untrusted directory, an account the provider refuses),
+  and recording it would label it as an auth error or a truncated stream. Fix
+  the setup and re-run. The cause is printed on stderr for the operator: the
+  message of the last `error` event on stdout, else the last stderr line,
+  sanitised, cut to 300 characters, and withheld (naming only the label) when
+  it holds a registered value. It is never written to `index.json`, which is
+  committed to a public repository and a provider's message can carry
+  account-specific text no registered value covers (a billing arrangement, a
+  project number). The `ok` row records the exit code and that the cause was
+  shown on stderr and not recorded.
+- A scenario can be re-run without `ok` (for example `--scenarios
+  auth_error`). It runs, and its manifest's `notes` says the setup was not
+  verified in that run; check the capture by eye.
+- `truncated` is cut from the captured `ok` stream before its last line (at
+  most five lines), with no exit code, so it needs `ok` in the same run.
+- `rate_limit` runs only with `CAPTURE_RATE_LIMITED_KEY_<PROVIDER>`, and
+  `error_exit0` is filed from the `ok` run when that run carried an error
+  event with exit code 0, else run once more on its own.
+
+Each GitHub scenario records only the statuses it names, and the manifest's
+`http_status` is the status GitHub sent. `review_created` accepts 200 or 201:
+GitHub answered a created review with 200 in the first live run.
+`review_stale_commit` names the pull request's first commit after a second
+commit has moved its head; GitHub accepts that review (200 in the first live
+run), so the scenario records the accepted review, not a refusal. The four
+`review_422_*` scenarios record a 422 only.
+
+Before its first request the script registers the run's private values as
+forbidden literals, each under a label: `github-token`, every provider key,
+`repository-owner`, `repository-name`, `api-host` (when the GitHub API is not
+api.github.com), `user-name`, `home-directory`, `host-name` and each
+`--forbid-literal <value>`. Every capture is rewritten by
+`scripts/capture_sanitiser.py` and then checked: if the rewritten text still
+holds a registered value, in any letter case, the whole run is refused, and the
+message names the label only. Every other file the run writes is checked the
+same way: each `manifest.json` (its `notes` included) and `index.json`, whose
+reasons can carry exception text; a reason that holds a registered value is
+replaced by a notice naming the label, and the run fails. A CLI's output is
+never quoted in a reason: when `--version` prints no version, the output is
+shown on stderr (sanitised, withheld by label when it holds a registered
+value) and the reason says only that it was shown and not recorded, the same
+rule as a failed `ok`.
+
+A refused capture writes none of its files. Its index row reads `refused:`
+with the rule or label that refused it, the scenarios after it still run, and
+the run exits with 2.
+
+Two kinds of value are skipped with a notice that names only the label: one
+shorter than four characters, and one that equals, in any letter case, a key
+or enum word of the captured formats (`user`, `admin`, `runner`, `root`,
+`owner`, `name`, `login`, `type`, `bot` and the rest of `FORMAT_WORDS` in the
+script). A login named `user` would otherwise refuse every GitHub capture,
+whose review bodies hold a `"user"` key. **A skipped value is not checked:
+search the written files for it by eye before committing them.**
+
+The check has two known gaps; read for them by eye as well:
+
+- a registered value inside a larger base64 blob (for example the token in an
+  encoded `user:token` pair) is not found: only the value's own base64 forms
+  are compared;
+- a value split across lines (a wrapped header or a chunked stream) is not
+  found.
+
+The sanitiser also leaves these, so read for them by eye:
+
+- a short commit SHA (7 to 12 hex digits, as in "fixed in a1b2c3d4e5f6"):
+  only the full 40-hex form is replaced;
+- an id in a JSON document embedded in a larger text (`response: {"id": …}`):
+  only a string that is a whole JSON document is rewritten. A long id after an
+  id key is still refused anywhere (the post-check's raw-text backstop), but a
+  short one is not.
+
+### What it writes
+
+Under `--out` (default `tests/fixtures/recorded`):
+
+- `<source>/<scenario>/manifest.json` with the tool version, command, exit code or
+  HTTP status, and sanitiser rule counts;
+- `stream.ndjson` and `stderr.txt` for a provider capture, or `response.json`
+  for a GitHub capture;
+- `index.json`, naming every (source, scenario) as `captured` or
+  `not_captured` with a reason, also when the run is refused part-way.
+
+The GitHub scenarios open and close a pull request and delete their branch on
+the scratch repository.
+
+Run identifiers are replaced, not redacted: each UUID (Claude Code's
+`session_id` and `uuid`, Codex's `thread_id`) becomes a numbered UUID of the
+form `00000000-0000-4000-8000-<n>`, and each prefixed provider id (`req_…`,
+`ses_…`, `msg_…`) becomes `<prefix>-placeholder-<n>`. The same value gets the
+same placeholder everywhere in one capture, its `stderr.txt` included, and the
+manifest counts the UUIDs under the `run_id` rule.
+
+A numeric id (an integer, an integral float or a digit-only string under a key
+that is `id` or ends in `_id`, in any letter case and any nesting: a review's
+or a user's `id`, `app_id`, `repository_id`, `run_id: "…"`) keeps its JSON
+type: it becomes a small number that is the same in the field, in the avatar
+link, in the review permalink (`#pullrequestreview-<n>`, GitHub's own form) and
+wherever the original value is a whole segment of a URL path or the number that
+ends a URL fragment (`/comments/<id>`, `#issuecomment-<id>`). It equals no
+number any file of the capture holds (the pull request number included): the
+stream and stderr of a provider capture are sanitised together. A string that
+is a whole JSON document (a tool's output that prints GitHub API JSON) is
+rewritten the same way: each id is replaced in place, and every other byte of
+the string is kept. A capture is refused when an id key still holds a number
+above 999 (also inside such a string, and in raw text wherever an id key, with
+plain or backslash-escaped quotes, is followed by four or more digits), when a
+replaced id of
+four or more digits still occurs anywhere, or when a replaced id of one to
+three digits still occurs as a standalone number in text. A short id equal to a
+number the capture legitimately holds (a non-id integer field, a pull or issue
+number in a URL) is not searched for, because the two cannot be told apart;
+neither is a number inside a word, a clock time or a version (`v12`, `19:42`,
+`1.42.0`), nor an id that never appears under an id key or in an avatar or
+permalink (a project number only in an error message). Read for those by eye.
+
+A 40-hex commit SHA (the scratch repository's `commit_id`) becomes a valid
+40-hex placeholder, `0` repeated 32 times and a number in the last eight
+digits; the same SHA gets the same placeholder within one capture, and the
+manifest counts them under the `commit_sha` rule. The all-zero SHA the script
+sends for a commit outside the pull request stays as it is. A capture in which
+any other 40-hex string survives is refused.
+
+### What to commit
+
+Read every written file before committing it; the sanitiser is a check, not a
+review. Commit the scenario directories and `index.json` under
+`tests/fixtures/recorded/`. Then migrate the parser tests that wait on that
+scenario to `tests/support/recorded.py`, and remove their entries from
+`ALLOW_LIST` and `FROZEN_ALLOW_LIST` in `tests/test_recorded_fixture_guard.py`
+(entries marked `TODO(0009 captures)` included). The allow-list only shrinks. A
+file that still builds a shape no capture covers stays listed; reword its
+reason in both lists to name what it still waits for.
+
+For a GitHub answer, also switch the matching kind in
+`tests/support/github_error_bodies.py` from its hand-written body to
+`_recorded_entry("<scenario>")`, so the tests that use that kind answer with the
+recording.
+
+Migrating means comparing. Wherever the recorded shape differs from the
+hand-written one a test used (a field name, a message, an event type, an exit
+code), run the product's parser on the recording. If it takes a different path
+or misreads the real shape, that is a product defect: fix it, or pin it with a
+test on the recording marked `xfail(strict=True)` that names the defect.
+
+## Detection campaign
+
+### Prerequisites
+
+- Two raters and a third person to settle disagreements; none of them sees
+  reviewer output before labelling.
+- Provider keys for the two pinned reviewers, and a spend ceiling approved
+  after the pilot.
+- The operator checklist in [evals/README.md](../../evals/README.md) and the
+  bar in [evals/release-criteria.md](../../evals/release-criteria.md).
+
+### Commands
+
+Inputs live in `evals/campaigns/<id>/`; results in
+`evals/results/campaigns/<id>/`.
+
+The release workflow checks one campaign: the directories
+`evals/campaigns/published/` and `evals/results/campaigns/published/`
+([evals/release-criteria.md](../../evals/release-criteria.md), "Release workflow
+check"). Run the campaign a release should rest on with `<id>` = `published`.
+Until those two directories hold a passing campaign, a prerelease is published
+with a warning and any other release is refused. A check that crashes instead
+of refusing fails every release, prereleases included.
+
+```bash
+# 1. Case list against the manifest
+make -C evals campaign-cases-check CASES=evals/campaigns/<id>/cases.json \
+    MANIFEST=evals/campaigns/<id>/manifest.json
+
+# 2. Labelling: one blank sheet per rater, compare, settle in writing, freeze
+make -C evals adjudication-blank CASES=… RATER=<rater> OUTPUT=…
+make -C evals adjudication-compare LABELS_A=… LABELS_B=… OUTPUT=…
+make -C evals adjudication-freeze MANIFEST=… CASES=… LABELS_A=… LABELS_B=… \
+    RESOLUTION=… OUTPUT=…
+
+# 3. Context digests for the manifest
+make -C evals detection-context-sha256 CONTEXT=<case>/repo
+
+# 4. The runs (three repetitions per provider)
+make -C evals detection-run PROTOCOL=evals/campaigns/<id>/protocol.json \
+    RESULTS=evals/results/campaigns/<id>/runs
+
+# 5. Summary, report and gate
+make -C evals detection-summarize PROTOCOL=… RESULTS=… \
+    > evals/results/campaigns/<id>/summary.json
+make -C evals quality-report SUMMARY=evals/results/campaigns/<id>/summary.json \
+    CASES=evals/campaigns/<id>/cases.json OUTPUT=evals/results/campaigns/<id>/report.md
+uv run mergecraft eval gate --require-published-detection evals/results/campaigns/<id> \
+    --published-manifest-root evals/campaigns/<id>
+```
+
+Before step 4 the manifest records the draw: each class's `samples` entry
+(population of pull-request URLs, seed, size, and every drawn candidate
+excluded with a written reason), each case's `selected_by` as
+`sample:<seed>:<population-sha256>:<n>`, and `max_attempts_per_case`. The
+seed is not chosen. Fix `campaign_id` and the population, then write the
+entry with
+`make -C evals detection-draw POPULATION=<urls.json> CAMPAIGN_ID=<id> SIZE=<n>`,
+which derives the seed from the population hash and the campaign id; the gate
+refuses any other seed. `max_attempts_per_case` may be at most 3. The
+runner refuses a case list that is not that draw. Draw each class from one
+population of at least 60 candidates, and draw at most half of it. Exclude
+at most a tenth of a draw (at least one candidate), each with a reason that
+starts with `unavailable`, `not-a-pull-request`, `duplicate` or
+`labelling-impossible` (for example
+`labelling-impossible: documentation-only change`).
+
+If a run fails or is incomplete, move its run directory aside, keep
+`seals.json` and `attempts.jsonl`, and re-run with a written reason:
+
+```bash
+make -C evals detection-run PROTOCOL=… RESULTS=… DISCARD_REASON="provider outage"
+```
+
+A disagreement settled after the seals were written goes in one addendum file
+below the manifest, sealed with
+`make -C evals detection-seal-addendum PROTOCOL=… RESULTS=… ADDENDUM=<path>`;
+it may only settle cases where the two sealed label sets differ.
+
+### What it writes
+
+- `runs/`: one result set and one receipt per provider and repetition, and the
+  per-case raw-findings records the gate rescores;
+- `seals.json`: the hash and time of each label set and of the resolution,
+  written before the first review attempt;
+- `attempts.jsonl` records each attempt's start and end. Discarding a completed
+  attempt for a rerun appends a separate `discard` line with the reason.
+- `summary.json` and `report.md` from step 5.
+
+### What to commit
+
+The sealed inputs under `evals/campaigns/<id>/` (manifest, protocol, cases,
+both label sets, the resolution and any sealed addendum) and everything under
+`evals/results/campaigns/<id>/` exactly as written, including the attempt lines
+of discarded runs in `attempts.jsonl`. Never edit a recorded result, a seal
+or the attempt log; the gate recomputes the numbers and refuses any of these
+that do not match.
+
+## See also
+
+- [evals/release-criteria.md](../../evals/release-criteria.md) — the
+  publication bar and the rules the gate checks
+- [evals/README.md](../../evals/README.md) — the campaign harness and the
+  operator checklist
+- [Test honesty lint](test-honesty.md) — other mechanical checks on `tests/`

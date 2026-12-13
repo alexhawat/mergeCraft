@@ -1148,12 +1148,16 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
         return AgentResult(success=False, error=str(err))
 
     credential_env = _resolved_parent_credentials(ctx)
+    resolved_api_key = credential_env.get(OPENAI_API_KEY_ENV, "")
     initial_posture = resolve_codex_broker_posture(
         codex_auth_json=credential_env.get(CODEX_AUTH_ENV, ""),
-        openai_api_key=credential_env.get(OPENAI_API_KEY_ENV, ""),
+        openai_api_key=resolved_api_key,
     )
     try:
-        broker_session = begin_broker_session(posture=initial_posture)
+        broker_session = begin_broker_session(
+            openai_api_key=resolved_api_key,
+            posture=initial_posture,
+        )
     except RuntimeError as err:
         failed_posture = CodexBrokerPosture(
             active=False,

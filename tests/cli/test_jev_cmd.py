@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 import yaml
 from dotenv import dotenv_values
+from tests.support.credential_names import name
 from typer.testing import CliRunner
 
 from mergecraft.cli import jev_cmd
@@ -117,6 +118,96 @@ def test_set_writes_a_valid_nested_pack_value(tmp_path: Path) -> None:
     loaded = yaml.safe_load(config.read_text(encoding="utf-8"))
     assert loaded["jev"]["packs"]["unit/v1"] is False
     assert loaded["jev"]["enabled"] is True
+
+
+def test_set_writes_a_threshold_for_one_decision_model(tmp_path: Path) -> None:
+    """Model ids and threshold names both contain dots (#1645)."""
+    config = _write_config(
+        tmp_path,
+        "jev:\n  thresholdsByModel:\n    jev-1.13.0:\n      unit/v1.likely: 0.7\n",
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "jev",
+            "set",
+            "thresholdsByModel.jev-1.13.0.unit/v1.certain",
+            "0.95",
+            "--cwd",
+            str(tmp_path),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    loaded = yaml.safe_load(config.read_text(encoding="utf-8"))
+    assert loaded["jev"] == {
+        "thresholdsByModel": {"jev-1.13.0": {"unit/v1.likely": 0.7, "unit/v1.certain": 0.95}}
+    }
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        pytest.param("thresholdsByModel.jev-1.13.0.unit/v1.certain", "1.5", id="out-of-range"),
+        pytest.param("thresholdsByModel.jev-1.13.0.unit/v1.certian", "0.9", id="unknown-name"),
+        pytest.param("thresholdsByModel.jev-latest.unit/v1.certain", "0.9", id="floating-alias"),
+        pytest.param("thresholdsByModel.unit/v1.certain", "0.9", id="no-model"),
+        pytest.param("thresholdsByModel.jev-1.13.0", "0.9", id="no-name"),
+        pytest.param("thresholdsByModel", "0.9", id="bare-key"),
+    ],
+)
+def test_set_refuses_an_invalid_model_threshold_before_writing(
+    tmp_path: Path, key: str, value: str
+) -> None:
+    config = _write_config(tmp_path, "jev:\n  enabled: true\n")
+    before = config.read_text(encoding="utf-8")
+
+    result = runner.invoke(app, ["jev", "set", key, value, "--cwd", str(tmp_path)])
+
+    assert result.exit_code != 0
+    assert config.read_text(encoding="utf-8") == before
+
+
+def test_status_lists_model_thresholds_as_uncalibrated(tmp_path: Path) -> None:
+    _write_config(
+        tmp_path,
+        "jev:\n"
+        "  thresholdsByModel:\n"
+        "    jev-1.13.0:\n"
+        "      unit/v1.certain: 0.95\n"
+        "    decider-flash-2.1:\n"
+        "      unit/v1.certain: 0.8\n",
+    )
+
+    result = runner.invoke(app, ["jev", "status", "--cwd", str(tmp_path)], env=_DUMB_ENV)
+
+    assert result.exit_code == 0, result.output
+    # The console wraps long lines, so compare on re-joined text.
+    flat = " ".join(result.output.split())
+    lines = {
+        entry.split(" ", 1)[0]: entry
+        for entry in flat.replace("thresholdsByModel.", "\nthresholdsByModel.").splitlines()
+        if entry.startswith("thresholdsByModel.")
+    }
+    running = lines["thresholdsByModel.jev-1.13.0"]
+    other = lines["thresholdsByModel.decider-flash-2.1"]
+    assert "unit/v1.certain=0.95" in running
+    assert "replaces the shared values" in running
+    assert "unit/v1.certain=0.8" in other
+    assert "not the running model" in other
+    assert "uncalibrated" in running
+    assert "uncalibrated" in other
+    assert "thresholds: " in result.output
+
+
+def test_status_prints_no_model_threshold_line_by_default(tmp_path: Path) -> None:
+    _write_config(tmp_path, "jev:\n  enabled: true\n")
+
+    result = runner.invoke(app, ["jev", "status", "--cwd", str(tmp_path)], env=_DUMB_ENV)
+
+    assert result.exit_code == 0, result.output
+    assert "thresholdsByModel" not in result.output
 
 
 def test_status_reports_effective_values_and_advisory_note(tmp_path: Path) -> None:
@@ -490,7 +581,7 @@ def test_enable_github_sets_secret_when_key_available_and_secret_absent(
         captured.append({"name": name, "value": value, "repo_slug": repo_slug})
         return True
 
-    monkeypatch.setattr(jev_cmd, "_set_gh_secret", _recorder)
+    monkeypatch.setattr(jev_cmd, name(jev_cmd, "set_gh_secret"), _recorder)
 
     result = runner.invoke(app, ["jev", "enable", "--cwd", str(tmp_path), "--github"])
 
@@ -514,7 +605,7 @@ def test_enable_github_leaves_existing_secret(
     monkeypatch.setattr(jev_cmd, "_github_secret_present", lambda **_kw: True)
     monkeypatch.setattr(
         jev_cmd,
-        "_set_gh_secret",
+        name(jev_cmd, "set_gh_secret"),
         lambda **_kw: (_ for _ in ()).throw(AssertionError("must not overwrite a present secret")),
     )
 
@@ -537,7 +628,7 @@ def test_enable_github_does_not_write_when_secret_lookup_fails(
     monkeypatch.setattr(jev_cmd, "_github_secret_present", lambda **_kw: None)
     monkeypatch.setattr(
         jev_cmd,
-        "_set_gh_secret",
+        name(jev_cmd, "set_gh_secret"),
         lambda **_kw: (_ for _ in ()).throw(
             AssertionError("must not write when secret presence is unknown")
         ),
@@ -566,7 +657,7 @@ def test_enable_github_prints_set_command_when_key_and_secret_absent(
     monkeypatch.setattr(jev_cmd, "_github_secret_present", lambda **_kw: False)
     monkeypatch.setattr(
         jev_cmd,
-        "_set_gh_secret",
+        name(jev_cmd, "set_gh_secret"),
         lambda **_kw: (_ for _ in ()).throw(AssertionError("no key to store")),
     )
 

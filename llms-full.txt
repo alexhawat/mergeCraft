@@ -28,6 +28,23 @@ No SaaS account. No dashboard. Your repo, your keys, your reviewers.
 
 ---
 
+<!-- mergecraft-status -->
+> **Alpha.** mergeCraft is pre-1.0; its interfaces and configuration may change between releases.
+>
+> **Review quality is not yet measured.** No published precision or recall figure exists yet; the
+> [review-quality tracking issue](https://github.com/alexhawat/mergeCraft/issues/1379) records the
+> work to produce one.
+>
+> **Fork pull requests get no secrets.** mergeCraft withholds repository secrets from a fork PR —
+> the default `pull_request` scaffold receives none from GitHub, and the hardened
+> `pull_request_target` template's same-repo guard withholds them — so no review runs and the
+> workflow must not report a passing check. See the [trust policy](docs/trust-policy.md).
+>
+> **Some features are experimental and CLI-only.** The repository map and call graph
+> (`mergecraft context`), behaviour verification (`mergecraft verify-behavior`), and the `friend`
+> editor (`mergecraft friend`) are experimental and run from the CLI, not in the Action.
+<!-- /mergecraft-status -->
+
 ## Quickstart
 
 Five minutes, one repository, one provider credential.
@@ -47,7 +64,7 @@ and Claude Code for `anthropic`
 1. **Install the CLI and scaffold the repo:**
 
 ```bash
-uv tool install mergecraft-action==0.1.0a7
+uv tool install mergecraft-action==0.1.0a8
 mergecraft init   # writes .mergecraft/config.yaml + .github/workflows/mergecraft.yml, no secrets
 ```
 
@@ -84,7 +101,7 @@ mergecraft doctor   # git, providers, analyzers, auth, config, workflow auth, MC
    `@mergecraft review` comments.
 
 Docs on `main` may describe unreleased behavior; the
-[Release documentation](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a7/docs) match
+[Release documentation](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a8/docs) match
 this install. Offline first: `mergecraft review --dry-run` prints the review prompt
 with no credential. Something wrong? [`docs/troubleshooting.md`](docs/troubleshooting.md).
 
@@ -102,7 +119,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+      - uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
 ```
 
 For ignore paths, comment triggers and hardened workflows, see the [workflow guide](docs/workflows.md).
@@ -142,6 +159,10 @@ mergecraft review --agent --diff changes.patch   # orchestrator mode: JSONL on s
 
 Runnable trees: [`examples/cli/`](examples/cli/), tour in [`docs/cli-examples.md`](docs/cli-examples.md).
 
+Every experimental command keeps its name, flags, exit codes, and shell
+completion; `mergecraft --help-all` lists them, and the
+[CLI reference](docs/cli.md#experimental-commands) groups them separately.
+
 ## Features
 
 | | |
@@ -150,7 +171,8 @@ Runnable trees: [`examples/cli/`](examples/cli/), tour in [`docs/cli-examples.md
 | ✅ **[Structural approval gate](docs/glossary.md#structural-approval-gate)** | `mergecraft-approval` is a pure function of typed findings |
 | 🛡️ **Trust tiers** | Fork PRs degrade to untrusted: no secrets, read-only analyzers; `mergecraft review` also works offline |
 | 🤖 **Agent-native** | `--agent` JSONL protocol, contractual exit codes, MCP server, shipped skill + plugin |
-| 🌐 **Opt-in extras** | SARIF upload, tracing ([`docs/TRACING.md`](docs/TRACING.md)), behaviour verification ([`docs/verify-behavior.md`](docs/verify-behavior.md)) |
+| 🌐 **Opt-in extras** | SARIF upload, tracing ([`docs/TRACING.md`](docs/TRACING.md)) |
+| 💻 **CLI only** | The repository map and call graph (`mergecraft context`), behaviour verification ([`docs/verify-behavior.md`](docs/verify-behavior.md)), and the `friend` editor ([`docs/friend.md`](docs/friend.md)) are experimental and not available in the Action |
 
 ## Authentication
 
@@ -252,12 +274,12 @@ Use this when asked to add AI PR review to another repository.
    CLI binary is still `mergecraft`:
 
    ```bash
-   uv tool install mergecraft-action==0.1.0a7
+   uv tool install mergecraft-action==0.1.0a8
    mergecraft --install-completion   # optional shell completion
    ```
 
    Docs on `main` may describe unreleased behavior. Use the
-   [matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a7/docs)
+   [matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a8/docs)
    for this install; do not assume newer CLI flags or fixes are included.
 
    To run an unreleased commit instead, pin the distribution to the repository:
@@ -340,6 +362,9 @@ make ci         # full pre-merge gate
 - **Review behaviour:** read [`docs/REVIEW-DOCTRINE.md`](docs/REVIEW-DOCTRINE.md) before
   editing review logic under `modes/`, `agents/`, or `analyzers/`
 - **Examples:** generated under `examples/` — edit templates in `scripts/`, not generated files
+- **Friend UI:** `src/mergecraft/friend/static/app.css` is normative; its palette, type and
+  states are summarised in [`taste/friend/`](taste/friend/README.md). Change the canvas with
+  the stylesheet — `make design-tokens-check` fails when the two disagree
 - **MCP:** `mergecraft mcp serve` (HTTP, Bearer-required per-run token on an ephemeral port;
   reviewer role at `/mcp/reviewer`) and `mergecraft mcp list` — see [`docs/cli.md`](docs/cli.md)
 
@@ -363,6 +388,8 @@ Do not set these in CI or production workflows.
 - Do not weaken trust-tier or fail-closed security behaviour
   ([`docs/workflows.md`](docs/workflows.md), [`SECURITY.md`](SECURITY.md)).
 - Conventional Commits; subject ≤ 72 characters; no `--no-verify` unless the operator allows it.
+- A change to the friend stylesheet must touch `taste/friend/`; the design-token check runs in
+  `make ci-static` and fails when a canvas token and its CSS counterpart disagree.
 
 ===== FILE: docs/REVIEW-CHECKS.md =====
 
@@ -533,9 +560,14 @@ with its own reason. Each fresh run still posts its own review.
 
 **Changed-line coverage.** A verdict is only worth reading if the whole change
 reached the reviewer. At the end of the run mergeCraft accounts for every
-changed hunk of the PR diff: a hunk is *covered* when it was in the diff the
-reviewer was handed, or when an observed read covered part of it. Absence of
-read evidence counts as uncovered, not unknown. Files GitHub sent line counts for but no patch (`no_inline_patch`)
+changed hunk of the PR diff: a hunk is *covered* only when an observed read
+returned lines inside it. Receiving the diff is not evidence that it was read, so
+reading another file covers nothing, and neither does a command whose printed
+lines cannot be told from the command line — `tail`, `grep`, `rg`, `awk`, `git diff`/
+`git log`/`git grep` and any pipeline. A whole-file read (`cat`, `bat`, `less`, `more`,
+`nl`, `git show HEAD:<path>`) or an explicit span (`sed -n 'A,Bp'`, `head -n N`) covers
+the lines it returned.
+Absence of read evidence counts as uncovered, not unknown. Files GitHub sent line counts for but no patch (`no_inline_patch`)
 and files beyond the files-API page cap (`diff_truncated`) are listed and can
 never be cleared, because there are no lines to hand back; generated, minified
 and vendored hunks removed by policy are listed as `excluded_generated` and do
@@ -549,10 +581,9 @@ even though a verdict was submitted; a Critical or Major finding still makes
 `mergecraft-approval` conclude `failure`. The checks and the run record state
 it (`Coverage: 41/44 hunks, 3 uncovered → inconclusive`) and the packet's
 `coverage` section carries the detail. Set `review.coverage.onIncomplete: warn`
-to keep the verdict and only report the gap. This proves delivery, not
-comprehension: given one observed read, a delivered hunk is covered however closely it
-was read. Claude's, Gemini's and Cursor's native reads are not observed, so a reviewer
-that reads only that way ends `not_observed` and `inconclusive`.
+to keep the verdict and only report the gap. Claude's, Gemini's and Cursor's
+native reads are not observed, so a reviewer that reads only that way ends
+`not_observed` and `inconclusive`.
 
 **Deterministic triage before dispatch (`review.fastPath`).** Off by default.
 When enabled in the operator's base-side config (a `pull_request_target`
@@ -613,7 +644,13 @@ the cap and the tokens used in the evidence packet, and **never grants
 Critical or Major finding, and usage over the cap or a malformed answer is
 `inconclusive`. Any read
 failure, truncated listing or file without a patch is a full review. The PR
-title, body and labels are never inputs.
+title, body and labels are never inputs. Neither tier skips policy: before a
+`skip` or `lite` tier takes the agent's place, the repository's policy rules are
+evaluated on the complete changed-path list, read for the run's own head and
+base commits, and a blocking rule (one scoped over `**/*.lock`, say) fails
+`mergecraft-approval`. When that cannot be done (a listing that cannot be
+pinned or is truncated, a base commit the checkout does not hold, an evaluation
+error) the run gets the full review instead.
 
 **Re-approval over changelog prose (`review.fastPath.reapproval`).** Off by
 default; needs `review.fastPath.enabled` in the operator's base-side config.
@@ -648,7 +685,13 @@ a reviewed file is reviewed. File modes, which the compare API omits, must
 match at `P`/`H` and at both merge bases. A source edit hidden in a merge
 resolution, a new or deleted file, a mode change, a changed policy or target
 branch, a force-push that rewrote `P`, a 300-file compare listing, or any read
-failure is the normal review. The result is published on the exact new head:
+failure is the normal review. Re-approval does not skip policy either: before
+the prior pass is reused, the repository's policy rules are evaluated on the
+pull request's complete changed-path list, read for the run's own head and base
+commits, with the operator's base-side policy snapshot that re-approval
+already requires. Any policy row on that list, or a policy check that cannot be
+done (a listing that cannot be pinned or is truncated, an evaluation error), is
+the normal review. The result is published on the exact new head:
 both checks state `Tier: skip (reapproval)`, the prior review link, the
 compared SHAs and merge bases, the qualifying path, how every changed path was
 accounted for, what ran on this head, what was reused and what was skipped;
@@ -676,7 +719,17 @@ half is read from the operator's side only — the base snapshot of a
 so a pull request cannot ignore its own files. When the complete file listing of
 a `pull_request` / `pull_request_target` run is ignored, the agent never starts:
 the run passes with `Tier: skip (ignorePaths) — no LLM review ran`, "nothing to
-review", and `mergecraft-approval` is left to a human. A run the gate does not
+review", and `mergecraft-approval` is left to a human. Ignored paths are not
+reviewed by the agent, but they are still subject to policy: before the skip,
+the repository's policy rules are evaluated on the complete changed-path list,
+exactly as on a reviewed pull request, and a blocking rule (one scoped over
+`**/*.lock`, say) fails `mergecraft-approval` instead of leaving it neutral. If
+policy cannot be evaluated there, the agent runs; that includes a checkout that
+does not hold the pull request's base commit (a shallow checkout of the default
+branch), unless the policy is the operator's own base-side snapshot. The listing that proves every
+path is ignored is read for the run's own head and base commits; a run whose
+event does not name both, a pull request that moved meanwhile, or a truncated
+listing is not proof, and the agent runs. A run the gate does not
 skip — a comment-driven review, or a failed or truncated listing — is never
 handed an empty scope it could approve: when the checkout's complete diff holds
 only ignored files, it records the same skip tier, so `mergecraft-approval` stays
@@ -779,11 +832,11 @@ Reference: [`docs/ANALYZERS.md`](ANALYZERS.md) (generated from manifests; CI-enf
 Contributor path: [`docs/CONTRIBUTING-ANALYZERS.md`](CONTRIBUTING-ANALYZERS.md).
 Offline inspection: `mergecraft analyzers list|detect|run|explain|export --sarif|lock`.
 
-**Execution preference:** `repo-native` → existing CI result → managed pinned binary → container → **skip with a named reason**. Skipped is skipped — never a finding, never a failed pre-merge row.
+**Execution preference:** `repo-native` → existing CI result → managed pinned binary → container → **skip with a named reason**. A `managed` analyzer runs only when its manifest pins a download for the platform; container analyzers are not run by the Action or the CLI, so a `container` row is always skipped; a skipped analyzer is skipped — never a finding, never a failed pre-merge row. The provisioning state of each analyzer is on the generated [catalogue page](ANALYZERS.md).
 
 **Trust tiers:** `trusted` (same-repo PR, `workflow_dispatch`, offline `diff-review`) vs `untrusted` (fork PR / `pull_request_target` — no secrets, network deny-by-default, no PR-authored command construction; trusted-only manifests skip with reasons). Offline `diff-review` runs analyzers at trusted tier without shell.
 
-**`shell: disabled` (#35):** hardening the workflow no longer costs you the catalog. Repo-declared gates stay withheld — they run command strings the PR author controls — but mergeCraft's own **`managed` / `container` analyzers still run**, because their argv comes verbatim from a manifest mergeCraft ships and a repo-provided binary may not stand in for the pinned one. `repo-native` manifests are withheld, each with a named reason, since they exist to run the repo's own tool against the repo's own config. What a consumer sees on a `pull_request_target` + `shell: disabled` run: analyzer rows for the managed tools that matched the diff, `unavailable` rows naming why each other manifest was withheld, and the `staticChecks` gates reported as `declared-but-cannot-run`. The full runtime × shell × trust matrix is generated into [`docs/ANALYZERS.md`](ANALYZERS.md).
+**`shell: disabled` (#35):** hardening the workflow no longer costs you the catalog. Repo-declared gates stay withheld — they run command strings the PR author controls — but mergeCraft's own **`managed` analyzers still run when their manifest pins a download for the platform**; a managed analyzer without pinned provenance is reported `unavailable` for that reason. Container analyzers are not run by the Action or the CLI, so Presidio's `container` row is always skipped. `repo-native` manifests are withheld, each with a named reason, since they exist to run the repo's own tool against the repo's own config. What a consumer sees on a `pull_request_target` + `shell: disabled` run: analyzer rows for the managed tools that matched the diff, `unavailable` rows naming why each other manifest was withheld, and the `staticChecks` gates reported as `declared-but-cannot-run`. The full runtime × shell × trust matrix and each analyzer's provisioning state are generated into [`docs/ANALYZERS.md`](ANALYZERS.md).
 
 **Scoping:** analyzers run on **head** by default; findings outside the diff hunks are dropped unless the path is an explicit exception (new file, dependency manifest, lockfile, workflow, migration). `introduced_by_pr: unknown` when no base run happened — never implied `true`. Every drop is recorded against the hit with the stage and a reason (see **Disposition ledger** below).
 
@@ -967,15 +1020,40 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
 
 ## 7. Memory across runs
 
-- **Withdrawn findings** — a **`drop` verdict** from the verifier writes the verifier's *reason* in
-  `.mergecraft/learnings.md` under `## Withdrawn review findings (known non-issues)`, keyed by the
-  finding's own fingerprint. That is the path production runs: a finding refuted *before
-  publishing* is refuted permanently, and the same claim is skipped before verification on every
-  later run. Later reviews read that section first and treat it as binding, so a false positive is
-  argued once instead of on every PR.
+- **Withdrawn findings** — a **`drop` verdict** from the verifier records the verifier's *reason*
+  in the run's learnings file, keyed by the finding's own fingerprint, and later verification in
+  the same run skips that claim. In the Action the run's new entries are routed into the staging
+  section of `.mergecraft/learnings.md` in the job's checkout and are lost when the job ends; a
+  maintainer keeps a curated `## Withdrawn review findings (known non-issues)` section by
+  committing the file, and a later run treats the entries in that section as binding only when the
+  checkout carries them. `mergecraft memory` edits the same file in your local checkout;
+  `mergecraft review` does not read or write it.
 - **Finding fingerprints** — each inline comment is stamped server-side with a content hash of its path and body (`<!-- mergecraft-finding:v1:… -->`). Whitespace and case are normalized, so a re-raised finding is recognizable across runs even when reworded.
 - **Open-PR finding ledger** — mergeCraft's formal reviews carry `<!-- mergecraft-ledger:v2:<fingerprint>:<state>:<metadata> -->` markers (metadata is URL-encoded JSON: `round_index`, `recorded_at`, `source`, `reason`) for every finding this pull request's reviews considered, including published inline findings (`open`), deferred overflow, verifier drops (`withdrawn`), and over-budget verifications (`unpublished`). A legacy sticky progress comment is read only for migration. Persistence is GitHub-only; inspect with `mergecraft findings ledger --pr N`. The ledger never files GitHub issues — post-merge carryover owns issue filing, and it skips ledger fingerprints only while the pull request is still open ([findings carryover](findings-carryover.md#open-pr-finding-ledger)).
-- **Repo learnings** — test commands, conventions, gotchas, and architecture notes persist in the same file and are loaded into every run.
+- **Repo learnings** — test commands, conventions, gotchas, and architecture notes are written to the same file. They have the same lifetime as the section above: in the Action the copy is workspace-local and a maintainer must commit `.mergecraft/learnings.md` for a later run to see it; the CLI writes it in the local checkout. On a pull-request event the run reads the base commit's copy, as described next.
+- **Review memory is read from the base commit** — on a pull-request event,
+  `.mergecraft/learnings.md`, `.mergecraft/xrepo-learnings.md`,
+  `.mergecraft/xrepo-brief.md`, `.mergecraft/memory.json` and `.mergecraft/feedback.json`
+  are read from the base commit, on every trust tier; a pull request's own edits to them
+  apply only after merge. An operator-owned `pull_request_target` run reads the base
+  checkout, and a run with no pull request reads its own workspace. When the base copy
+  cannot be read the input is empty — never the pull request's copy.
+- **Instruction files a pull request changes are evidence** — on a pull-request event, an
+  instruction or review-skill file the pull request added or changed (`AGENTS.md`,
+  `CLAUDE.md`, Copilot instructions, Cursor rules, a `SKILL.md` or one of its references)
+  is shown in a nonce-fenced evidence block, never as an instruction, on every trust
+  tier. Unchanged files keep their normal rendering. When the run cannot prove which
+  files changed, every instruction file is shown as evidence.
+- **Instruction files behind symbolic links** — a file read through a symbolic link counts
+  as changed when the pull request changed the path it is read at, any link on the way
+  (a linked directory included), the file the links end at, or a directory that holds one
+  of them (a submodule the pull request moves, say): `CLAUDE.md -> AGENTS.md` is evidence
+  when the pull request edits `AGENTS.md`, and `CLAUDE.md -> sub/AGENTS.md` is evidence
+  when it moves the submodule `sub`. Links are followed one at a time
+  inside the checkout, at most eight of them. A link that leaves the checkout, does not
+  end at a file or needs more links than that is not read at all, and the run records a
+  notice naming its repository-relative path. A link inside the checkout whose whole
+  chain the pull request left alone is read as an instruction, as before.
 
 ## 8. Output shape
 
@@ -1083,7 +1161,13 @@ The block always contains, in order:
    static checks from `deterministic_checks`, CI intelligence pointer, trust
    tier.
 3. **Change-scoped findings** — typed packet rows (`scope="change"`); `_No
-   change-scoped findings recorded._` when empty.
+   change-scoped findings recorded._` when empty. When the review stopped
+   before the reviewer stated a result, the block opens by saying that the
+   review did not finish and has to be run again, and what the reviewer had
+   drafted by then is listed after it in a separate collapsed **Unverified
+   draft notes — not findings** block: plain sentences with no severity,
+   location or suggested fix (see
+   [`draft_notes`](evidence-packet.md#draft_notes--listfinding-added-in-1240)).
 4. **Run health** — collapsed `<details>` with `scope="run"` findings when
    present; omitted when none.
 5. **Agent summary or rejection** — when a verdict exists, the agent's summary
@@ -1130,8 +1214,9 @@ review enforces them at the approval gate. This is **policy rules**
 (policy-as-code). It is not *gate policy* — what to do with a decision
 (`gates.gateAction`). The two share a word and nothing else.
 
-**What triggers a rule.** A rule applies when a changed file in the full pull
-request diff matches its `scope`. There is no content detector: the scope match
+**What triggers a rule.** A rule applies when any path the pull request changes
+matches its `scope` — including files left out of the review diff by the ignore
+globs or the diff-line budget. There is no content detector: the scope match
 *is* the trigger. A `blocking` rule scoped over `src/billing/**` therefore means
 "a pull request touching these paths needs a waiver or a policy change", not
 "the code contains a secret". Write scope tightly — a rule scoped `src/**` gates
@@ -1218,78 +1303,78 @@ Shipped mergeCraft catalog analyzers. Rows are generated from manifests — run 
 
 > **Provider configuration (catalog slugs, credential detection, `mergecraft auth <provider>`) is documented in [Authentication](../docs/authentication.md).** This page is the *analyzer* catalog — the rows below are deterministic, manifest-driven tools (`actionlint`, `zizmor`, `ShellCheck`, `Hadolint`, …) the reviewer runs mechanically. Model providers are not analyzers; they live in the [Authentication table](../docs/authentication.md).
 
-| id | category | languages | default | runtime | trust | exclusive group | notes |
-|----|----------|-----------|---------|---------|-------|-----------------|-------|
-| `actionlint` | ci | — | auto | managed | untrusted | — | — |
-| `agentsec` | security | — | enabled | repo-native | untrusted | — | — |
-| `antislop` | quality | python, javascript, typescript | disabled | repo-native | trusted | — | — |
-| `ast-grep` | security | python, javascript, typescript, go, java, rust, c, cpp, yaml | auto | managed | untrusted | pattern-scanner | Substrate for a future native policy engine — not built in C3. |
-| `bandit` | security | python | auto | repo-native | trusted | — | — |
-| `basedpyright` | lint | python | auto | repo-native | trusted | python-typecheck | — |
-| `biome` | lint | javascript, typescript | auto | repo-native | trusted | js-lint | — |
-| `blinter` | lint | batch | auto | managed | trusted | — | requires non-Linux runner — Windows batch lint not supported on Linux (C6) |
-| `brakeman` | security | ruby | auto | repo-native | trusted | — | — |
-| `buf` | contract | — | auto | managed | untrusted | — | — |
-| `bundler-audit` | vuln | ruby | auto | repo-native | trusted | — | — |
-| `cargo-audit` | vuln | rust | auto | repo-native | trusted | — | — |
-| `cargo-deny` | license | rust | auto | repo-native | trusted | — | — |
-| `checkmake` | lint | make | auto | managed | trusted | — | — |
-| `checkov` | security | terraform, cloudformation | auto | managed | untrusted | — | manifest-only — checkov binary not bundled for linux-amd64 (provisioning gap; use repo-native install or wait for pinned provenance) |
-| `circleci` | lint | yaml | disabled | managed | untrusted | — | — |
-| `clang-tidy` | lint | c, cpp | disabled | container | trusted | — | requires compile_commands.json — mergeCraft never guesses compiler flags (C4) |
-| `clippy` | lint | rust | auto | repo-native | trusted | rust-lint | — |
-| `cppcheck` | lint | c, cpp | auto | managed | trusted | — | — |
-| `detekt` | lint | kotlin | auto | repo-native | trusted | — | — |
-| `dotenv-linter` | lint | — | disabled | managed | trusted | — | Values never printed in findings. |
-| `ember-template-lint` | lint | ember | auto | repo-native | trusted | — | — |
-| `eslint` | lint | javascript, typescript | auto | repo-native | trusted | js-lint | — |
-| `flake8` | lint | python | disabled | repo-native | trusted | python-lint | Legacy opt-in — disabled by default; enable via config override. |
-| `fortitude` | lint | fortran | auto | managed | trusted | — | manifest-only — Fortitude not bundled on Linux runners (C6 out of scope) |
-| `gherkin-lint` | lint | gherkin | disabled | repo-native | trusted | — | Syntax/structure only — never runs scenarios or step definitions. Opt-in: runs the repo's own pinned gherkin-lint (no managed npm runtime). No .gherkin-lintrc → structure-only fallback config. |
-| `golangci-lint` | lint | go | auto | managed | trusted | go-lint | — |
-| `govulncheck` | vuln | go | auto | repo-native | trusted | — | — |
-| `hadolint` | lint | docker | auto | managed | untrusted | — | — |
-| `htmlhint` | lint | html | auto | repo-native | trusted | — | — |
-| `infer` | security | java, c, cpp | disabled | container | trusted | — | requires compilation database and build — container-only heavyweight (C4) |
-| `jscpd` | quality | javascript, typescript, python | auto | repo-native | trusted | — | — |
-| `knip` | quality | javascript, typescript | auto | repo-native | trusted | — | — |
-| `languagetool` | lint | text | disabled | container | trusted | — | manifest-only — LanguageTool runtime not bundled on Linux runners (C6 out of scope) |
-| `luacheck` | lint | lua | auto | repo-native | trusted | — | — |
-| `markdownlint` | lint | markdown | auto | repo-native | trusted | — | No markdownlint config → shipped fallback disables MD060 (table-column-style) only. |
-| `mypy` | lint | python | auto | repo-native | trusted | python-typecheck | — |
-| `oasdiff` | contract | — | auto | managed | untrusted | — | — |
-| `opengrep` | security | python, javascript, typescript, go, java, ruby, rust, yaml | disabled | managed | untrusted | pattern-scanner | — |
-| `osv-scanner` | vuln | — | auto | managed | untrusted | dependency-vuln | — |
-| `oxlint` | lint | javascript, typescript | auto | repo-native | trusted | js-lint | — |
-| `phpcs` | lint | php | disabled | repo-native | trusted | php-lint | Legacy opt-in — disabled by default; phpstan is the default PHP signal. |
-| `phpmd` | lint | php | disabled | repo-native | trusted | — | Legacy opt-in — disabled by default; phpstan is the default PHP signal. |
-| `phpstan` | lint | php | auto | repo-native | trusted | — | No phpstan.neon/neon.dist → runs at --level=0. |
-| `pmd` | lint | java | auto | managed | trusted | — | — |
-| `presidio` | security | — | disabled | container | trusted | — | Container-only; high-confidence entity types only. |
-| `prisma-lint` | lint | prisma | auto | repo-native | trusted | — | — |
-| `psscriptanalyzer` | lint | powershell | auto | managed | trusted | — | requires non-Linux runner — Windows/macOS only (C6 out of scope) |
-| `pylint` | lint | python | disabled | managed | trusted | python-lint | Legacy opt-in — disabled by default; enable via config override. |
-| `pyright` | lint | python | auto | repo-native | trusted | python-typecheck | — |
-| `regal` | lint | rego | auto | managed | trusted | — | — |
-| `rubocop` | lint | ruby | auto | repo-native | trusted | ruby-lint | — |
-| `ruff` | lint | python | auto | repo-native | trusted | python-lint | — |
-| `self-silencing` | security | — | enabled | repo-native | untrusted | — | In-process, diff-only: reports added suppression markers and loosened analyzer/linter config; a PR's own analyzer config is never applied to its own review. |
-| `semgrep` | security | python, javascript, typescript, go, java, ruby, rust, yaml | enabled | managed | untrusted | pattern-scanner | — |
-| `shellcheck` | lint | shell | auto | managed | untrusted | — | — |
-| `shopify-theme-check` | lint | liquid | auto | repo-native | trusted | — | manifest-only — Shopify Theme Check not bundled on Linux runners (C6 out of scope) |
-| `smarty-lint` | lint | smarty | auto | repo-native | trusted | — | manifest-only — Smarty Lint not bundled on Linux runners (C6 out of scope) *.tpl extension is ambiguous (Go templates, Terraform, Smarty) — enable only when .smarty-lint.json confirms Smarty intent. |
-| `sqlfluff` | lint | sql | auto | managed | trusted | — | Dialect is mandatory — skip when repo declares none. |
-| `squawk` | migration | — | auto | managed | untrusted | — | — |
-| `stylelint` | lint | css | auto | repo-native | trusted | — | — |
-| `swiftlint` | lint | swift | auto | managed | trusted | — | requires non-Linux runner — SwiftLint needs macOS (C6 out of scope) |
-| `tflint` | lint | terraform | auto | managed | untrusted | — | — |
-| `trivy` | vuln | — | auto | managed | untrusted | dependency-vuln | — |
-| `trufflehog` | secrets | — | auto | managed | untrusted | — | verify off by default; impossible on fork PRs (C2). |
-| `tsc` | lint | typescript | auto | repo-native | trusted | — | — |
-| `typos` | lint | python, javascript, typescript, rust, go, markdown | auto | repo-native | trusted | — | — |
-| `vulture` | quality | python | auto | repo-native | trusted | — | — |
-| `yamllint` | lint | yaml | auto | managed | untrusted | — | manifest-only — yamllint binary not bundled for linux-amd64 (provisioning gap; use repo-native install or wait for pinned provenance) |
-| `zizmor` | ci | — | auto | managed | untrusted | — | — |
+| id | category | languages | default | runtime | provisioning | trust | exclusive group | notes |
+|----|----------|-----------|---------|---------|--------------|-------|-----------------|-------|
+| `actionlint` | ci | — | auto | managed | pinned download | untrusted | — | — |
+| `agentsec` | security | — | enabled | repo-native | repo-native | untrusted | — | — |
+| `antislop` | quality | python, javascript, typescript | disabled | repo-native | repo-native | trusted | — | — |
+| `ast-grep` | security | python, javascript, typescript, go, java, rust, c, cpp, yaml | auto | managed | pinned download | untrusted | pattern-scanner | Substrate for a future native policy engine — not built in C3. |
+| `bandit` | security | python | auto | repo-native | repo-native | trusted | — | — |
+| `basedpyright` | lint | python | auto | repo-native | repo-native | trusted | python-typecheck | — |
+| `biome` | lint | javascript, typescript | auto | repo-native | repo-native | trusted | js-lint | — |
+| `blinter` | lint | batch | auto | managed | declared unavailable | trusted | — | requires non-Linux runner — Windows batch lint not supported on Linux (C6) |
+| `brakeman` | security | ruby | auto | repo-native | repo-native | trusted | — | — |
+| `buf` | contract | — | auto | managed | pinned download | untrusted | — | — |
+| `bundler-audit` | vuln | ruby | auto | repo-native | repo-native | trusted | — | — |
+| `cargo-audit` | vuln | rust | auto | repo-native | repo-native | trusted | — | — |
+| `cargo-deny` | license | rust | auto | repo-native | repo-native | trusted | — | — |
+| `checkmake` | lint | make | auto | managed | not provisioned — repo install (trusted tier) or CI SARIF only | trusted | — | — |
+| `checkov` | security | terraform, cloudformation | auto | managed | declared unavailable | untrusted | — | manifest-only — checkov binary not bundled for linux-amd64 (provisioning gap; use repo-native install or wait for pinned provenance) |
+| `circleci` | lint | yaml | disabled | managed | not provisioned — repo install (trusted tier) or CI SARIF only | untrusted | — | — |
+| `clang-tidy` | lint | c, cpp | disabled | container | declared unavailable | trusted | — | requires compile_commands.json — mergeCraft never guesses compiler flags (C4) |
+| `clippy` | lint | rust | auto | repo-native | repo-native | trusted | rust-lint | — |
+| `cppcheck` | lint | c, cpp | auto | managed | not provisioned — repo install (trusted tier) or CI SARIF only | trusted | — | — |
+| `detekt` | lint | kotlin | auto | repo-native | repo-native | trusted | — | — |
+| `dotenv-linter` | lint | — | disabled | managed | not provisioned — repo install (trusted tier) or CI SARIF only | trusted | — | Values never printed in findings. |
+| `ember-template-lint` | lint | ember | auto | repo-native | repo-native | trusted | — | — |
+| `eslint` | lint | javascript, typescript | auto | repo-native | repo-native | trusted | js-lint | — |
+| `flake8` | lint | python | disabled | repo-native | repo-native | trusted | python-lint | Legacy opt-in — disabled by default; enable via config override. |
+| `fortitude` | lint | fortran | auto | managed | declared unavailable | trusted | — | manifest-only — Fortitude not bundled on Linux runners (C6 out of scope) |
+| `gherkin-lint` | lint | gherkin | disabled | repo-native | repo-native | trusted | — | Syntax/structure only — never runs scenarios or step definitions. Opt-in: runs the repo's own pinned gherkin-lint (no managed npm runtime). No .gherkin-lintrc → structure-only fallback config. |
+| `golangci-lint` | lint | go | auto | managed | not provisioned — repo install (trusted tier) or CI SARIF only | trusted | go-lint | — |
+| `govulncheck` | vuln | go | auto | repo-native | repo-native | trusted | — | — |
+| `hadolint` | lint | docker | auto | managed | pinned download | untrusted | — | — |
+| `htmlhint` | lint | html | auto | repo-native | repo-native | trusted | — | — |
+| `infer` | security | java, c, cpp | disabled | container | declared unavailable | trusted | — | requires compilation database and build — container-only heavyweight (C4) |
+| `jscpd` | quality | javascript, typescript, python | auto | repo-native | repo-native | trusted | — | — |
+| `knip` | quality | javascript, typescript | auto | repo-native | repo-native | trusted | — | — |
+| `languagetool` | lint | text | disabled | container | declared unavailable | trusted | — | manifest-only — LanguageTool runtime not bundled on Linux runners (C6 out of scope) |
+| `luacheck` | lint | lua | auto | repo-native | repo-native | trusted | — | — |
+| `markdownlint` | lint | markdown | auto | repo-native | repo-native | trusted | — | No markdownlint config → shipped fallback disables MD060 (table-column-style) only. |
+| `mypy` | lint | python | auto | repo-native | repo-native | trusted | python-typecheck | — |
+| `oasdiff` | contract | — | auto | managed | pinned download | untrusted | — | — |
+| `opengrep` | security | python, javascript, typescript, go, java, ruby, rust, yaml | disabled | managed | pinned download | untrusted | pattern-scanner | — |
+| `osv-scanner` | vuln | — | auto | managed | pinned download | untrusted | dependency-vuln | — |
+| `oxlint` | lint | javascript, typescript | auto | repo-native | repo-native | trusted | js-lint | — |
+| `phpcs` | lint | php | disabled | repo-native | repo-native | trusted | php-lint | Legacy opt-in — disabled by default; phpstan is the default PHP signal. |
+| `phpmd` | lint | php | disabled | repo-native | repo-native | trusted | — | Legacy opt-in — disabled by default; phpstan is the default PHP signal. |
+| `phpstan` | lint | php | auto | repo-native | repo-native | trusted | — | No phpstan.neon/neon.dist → runs at --level=0. |
+| `pmd` | lint | java | auto | managed | not provisioned — repo install (trusted tier) or CI SARIF only | trusted | — | — |
+| `presidio` | security | — | disabled | container | not provisioned — repo install (trusted tier) or CI SARIF only | trusted | — | Container-only; high-confidence entity types only. |
+| `prisma-lint` | lint | prisma | auto | repo-native | repo-native | trusted | — | — |
+| `psscriptanalyzer` | lint | powershell | auto | managed | declared unavailable | trusted | — | requires non-Linux runner — Windows/macOS only (C6 out of scope) |
+| `pylint` | lint | python | disabled | managed | not provisioned — repo install (trusted tier) or CI SARIF only | trusted | python-lint | Legacy opt-in — disabled by default; enable via config override. |
+| `pyright` | lint | python | auto | repo-native | repo-native | trusted | python-typecheck | — |
+| `regal` | lint | rego | auto | managed | not provisioned — repo install (trusted tier) or CI SARIF only | trusted | — | — |
+| `rubocop` | lint | ruby | auto | repo-native | repo-native | trusted | ruby-lint | — |
+| `ruff` | lint | python | auto | repo-native | repo-native | trusted | python-lint | — |
+| `self-silencing` | security | — | enabled | repo-native | repo-native | untrusted | — | In-process, diff-only: reports added suppression markers and loosened analyzer/linter config; a PR's own analyzer config is never applied to its own review. |
+| `semgrep` | security | python, javascript, typescript, go, java, ruby, rust, yaml | enabled | managed | pinned PyPI version, no hash | untrusted | pattern-scanner | — |
+| `shellcheck` | lint | shell | auto | managed | pinned download | untrusted | — | — |
+| `shopify-theme-check` | lint | liquid | auto | repo-native | declared unavailable | trusted | — | manifest-only — Shopify Theme Check not bundled on Linux runners (C6 out of scope) |
+| `smarty-lint` | lint | smarty | auto | repo-native | declared unavailable | trusted | — | manifest-only — Smarty Lint not bundled on Linux runners (C6 out of scope) *.tpl extension is ambiguous (Go templates, Terraform, Smarty) — enable only when .smarty-lint.json confirms Smarty intent. |
+| `sqlfluff` | lint | sql | auto | managed | not provisioned — repo install (trusted tier) or CI SARIF only | trusted | — | Dialect is mandatory — skip when repo declares none. |
+| `squawk` | migration | — | auto | managed | pinned download | untrusted | — | — |
+| `stylelint` | lint | css | auto | repo-native | repo-native | trusted | — | — |
+| `swiftlint` | lint | swift | auto | managed | declared unavailable | trusted | — | requires non-Linux runner — SwiftLint needs macOS (C6 out of scope) |
+| `tflint` | lint | terraform | auto | managed | not provisioned — repo install (trusted tier) or CI SARIF only | untrusted | — | — |
+| `trivy` | vuln | — | auto | managed | pinned download | untrusted | dependency-vuln | — |
+| `trufflehog` | secrets | — | auto | managed | pinned download | untrusted | — | verify off by default; impossible on fork PRs (C2). |
+| `tsc` | lint | typescript | auto | repo-native | repo-native | trusted | — | — |
+| `typos` | lint | python, javascript, typescript, rust, go, markdown | auto | repo-native | repo-native | trusted | — | — |
+| `vulture` | quality | python | auto | repo-native | repo-native | trusted | — | — |
+| `yamllint` | lint | yaml | auto | managed | declared unavailable | untrusted | — | manifest-only — yamllint binary not bundled for linux-amd64 (provisioning gap; use repo-native install or wait for pinned provenance) |
+| `zizmor` | ci | — | auto | managed | pinned download | untrusted | — | — |
 
 ## Runtime x shell x trust x mode
 
@@ -1444,9 +1529,7 @@ Counts below are analyzers passing selection, out of 70 shipped, with
 
 Passing these axes is necessary, not sufficient: a `container` manifest
 is eligible but still reports `unavailable` wherever no container runtime is
-present, and the seven `declared_unavailable` manifests keep their own skip
-reason. In the shipped Action image that leaves the `managed` rows as the
-analyzers a `shell: disabled` run actually executes.
+present, and the 11 `declared_unavailable` manifests keep their own skip reason. In the shipped Action image that leaves the `pinned download` and `pinned PyPI version` rows as the analyzers a `shell: disabled` run actually executes.
 
 Repo-declared `staticChecks` are a third thing and are **always** withheld
 under `shell: disabled`, on every event: they run command strings the PR
@@ -1462,7 +1545,9 @@ blocks on a full pipe. The limit is enforced **while the output is read** and
 counts bytes: a stream of multi-byte text can be cut below 32 Mi characters.
 The retained head is then cut on a redaction-safe boundary, redacted, and capped
 for display; an over-cap stream's outcome carries an "exceeded … per stream"
-notice.
+notice. A stream that carries bytes which are not valid UTF-8 is drained to
+end-of-stream anyway and reports a separate invalid-UTF-8 notice, never the
+over-cap one.
 
 ## Overrides
 
@@ -1649,7 +1734,8 @@ rule id, severity, and `scope="run"` (advisory, never a gate) are unchanged; wha
 changed is what counts as read. Reads of the diff file itself count, via the
 `diff_read_path` / `diff_read` marker recorded from the raw command before the
 redactor can rewrite a run-temp path. Deletion-only and mode-only sections have
-no added lines but stay in scope until their path is read. Absent read evidence
+no added lines and their removed lines are visible only in the diff, so they stay
+in scope until an observed read shows their section of the diff. Absent read evidence
 is still *unknown*, not zero: a run whose reads never reach mergeCraft gets no
 nudge and no finding.
 
@@ -1859,6 +1945,18 @@ attestation metadata is available there. Absent read evidence stays
 *unknown*, not zero: `read_coverage=False` never attests (#1056 — unknown
 is never green).
 
+Attestation is necessary but not sufficient. Every form above also needs an
+**accepted review verdict**: a `submit_review_verdict` `approve` that was
+accepted for the run's current attempt and is bound to the commit the packet
+reviewed, recorded under the `enforce` terminal-verdict protocol. Without it
+the conclusion is capped at `neutral`, with a reason that names the missing
+verdict. That is the same rule for every mode and protocol, so a run in Plan
+mode, a run in which the model selected no mode, an incremental review that
+wrote only a summary, and a shadow-protocol run all end `neutral` — each
+produced evidence, none approved the change. A `Critical` or `Major` finding
+still yields `failure`, and the re-approval carry-over (#1284) remains the one
+path that reuses an approval proved on an earlier commit.
+
 The gate-action routing table gained the matching pair of named rules:
 
 - **`clean_pass` → `auto_merge`** — a blocker-free packet with a trusted
@@ -1975,7 +2073,11 @@ treats any failure to read the pull request as a reason to review.
 it reuses a trusted earlier pass, never invents one. The same-head skip carries
 only a block: it reuses requested changes from the newest verified review of the
 same head SHA as a failing check, and a head whose newest review passed is
-reviewed again. It applies only when the new
+reviewed again. A run whose pull request has moved past the head it was started
+for is superseded and reviews nothing: before dispatch it skips, and once the
+agent runs `checkout_pr` refuses any head but the one the run was started for, so
+an older run still in flight never reviews or publishes on the newer head in
+place of that head's own run. The re-approval path applies only when the new
 head's PR-authored changes are the reviewed ones byte for byte plus changelog
 prose, proven against the base, the reviewed head and the new head, and it says
 on the check which pass it reused and what it skipped.
@@ -2167,7 +2269,11 @@ mergeCraft separates three layers that older review flows conflated:
    is idempotent, a conflicting payload is rejected.
 2. **Structural verdict** — `decide_approval(findings, *, run_succeeded, tier)`
    is a pure function of typed findings and run state. It never reads agent
-   prose, `result.output`, or `ApprovalRecord.would_approve`.
+   prose, `result.output`, or `ApprovalRecord.would_approve`. The packet
+   overload takes one more input, `accepted_verdict`: the terminal verdict the
+   run accepted, bound to the commit it reviewed. `success` additionally
+   requires an accepted `approve` for that commit under the `enforce`
+   protocol; without one the conclusion is capped at `neutral`.
 3. **Publication** — `publish_pull_request_review` is the internal publisher
    (not an MCP tool), and the run calls it: once the final attempt's
    submission is accepted, the orchestrator publishes it before classifying
@@ -2461,7 +2567,7 @@ explicit purge). A bound `enterprise.retentionDays` overrides it.
 The `enterprise:` block's `telemetry`, `allowedRegions` and `retentionDays`
 apply to trace export:
 
-- `telemetry: off` / `opt-out` builds no `logfire` / `otel` sink.
+- `telemetry: opt-out` is an accepted spelling of `telemetry: off`: both build no `logfire` / `otel` sink and have the same behaviour.
 - A non-empty `allowedRegions` refuses a remote sink whose destination region
   is not allowed (the sink is skipped with a warning; the review continues).
   A `logfire` sink exports to its `region` (`us` by default), so the default
@@ -2609,7 +2715,9 @@ through to `None`, i.e. only (1) or (2) can lift the cap.
 ```yaml
 tracing:
   enabled: true
-  to: logfire
+  sinks:
+    - type: logfire
+      tokenRef: LOGFIRE_TOKEN
   content: full
   exportUntrustedContent: true
 ```
@@ -3265,7 +3373,7 @@ PyPI carries the pre-release `mergecraft-action` (the CLI binary stays
 `mergecraft`):
 
 ```bash
-uv tool install mergecraft-action==0.1.0a7
+uv tool install mergecraft-action==0.1.0a8
 mergecraft --install-completion   # bash/zsh/fish — see --show-completion
 mergecraft init   # writes .mergecraft/config.yaml + .github/workflows/mergecraft.yml
 ```
@@ -3275,7 +3383,7 @@ interpreter paths where the console script is not on `PATH`.
 
 Docs on `main` may describe unreleased behavior, including CLI selection rules
 and review fixes that this alpha does not contain. Use the
-[matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a7/docs)
+[matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a8/docs)
 for the installed version.
 
 For intentional development testing, replace `<full-commit-sha>` below with
@@ -3354,6 +3462,9 @@ shims kept for existing scripts.
 The default `mergecraft init` workflow does not listen for `@mergecraft review`
 comments — reviews run on `pull_request` (opened / ready_for_review /
 synchronize) and `workflow_dispatch`.
+
+To set or inspect a provider key from the local editor, see
+[`docs/friend.md`](friend.md#credentials).
 
 ## Provider reference
 
@@ -3496,14 +3607,24 @@ single probe — `credential_status_for_slug` in
 | `source` | Which route won, or `None` when absent |
 | `looked_for` | Env var names consulted, for operator-facing skip messages |
 
-Four detection routes are consulted in order (first match wins):
+A bound reviewer slot answers before these four provider routes; otherwise the
+four detection routes are consulted in order (first match wins):
 
 | `source` | When it applies |
 |----------|-----------------|
+| the bound variable's name (for example `REVIEW_KEY_0`) | A reviewer binding's `credentialEnv` names a variable for this position; its own variable is the only credential consulted |
 | `registry-indexed` | `providers:` registry entry with a populated indexed credential env pair |
 | `gateway-singleton` | Singleton or indexed `MERGECRAFT_CUSTOM_PROVIDER_*` gateway env vars |
 | `cli-auth` | Subscription auth state for built-in providers (`claude`, `codex`, `gemini`, …) |
 | `legacy-env` | Flat per-provider secrets (`TOKENHUB_API_KEY`, preset gateway env aliases) |
+
+A reviewer binding with `credentialEnv` answers before these four routes: the
+position's own named variable is the only credential consulted for it, so a
+provider's default key never satisfies a bound slot. The probe's `source` is
+that variable's name, and the looked-for name in a skip message is the same
+variable. Only a reviewer binding may set `credentialEnv`; a verifier, recall,
+judge or classifier entry that carries it is refused, because those roles do
+not dispatch a slot-bound model chain.
 
 When a roster slot is skipped for missing credentials, the run record and PR
 summary name the agent, slot, provider, and the env vars from `looked_for`.
@@ -3540,7 +3661,7 @@ For the common single-provider case, two top-level `with:` inputs map
 onto the singleton env vars — no need to name them in `env:`:
 
 ```yaml
-- uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
   with:
     model: default/your-model-id
     provider_base_url: https://api.example.com/v1
@@ -3607,7 +3728,7 @@ Two distinct OpenAI-compatible providers in one workflow (e.g. MiniMax
 and Nous alongside OpenAI):
 
 ```yaml
-- uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
   with:
     model: provider_1/deepseek-v4-flash           # active provider_1
   env:
@@ -3687,7 +3808,7 @@ modelFallbacks:
 ```yaml
 # .github/workflows/mergecraft.yml — a single ``uses:`` step walks the
 # chain. ``model:`` is the head; the configured tail follows.
-- uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
   with:
     model: anthropic/claude-sonnet        # ← chain head (your pick)
     # model_pin: enabled                 # ← uncomment to collapse to one model
@@ -3718,7 +3839,7 @@ semantics, set `model_pin: enabled` on the `with:` block, or
 `modelPin: true` in `.mergecraft/config.yaml` (the action input wins):
 
 ```yaml
-- uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # v0.1.0a7
+- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
   with:
     model: anthropic/claude-sonnet
     model_pin: enabled                 # ← chain collapses to [claude-sonnet]

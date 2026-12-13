@@ -60,11 +60,16 @@ class SuppressionResult:
 
 @dataclass(frozen=True, slots=True)
 class BaseCollectionResult:
-    """Outcome of running analyzers at the base ref."""
+    """Outcome of running analyzers at the base ref.
+
+    ``failures`` names each analyzer whose base run raised, with the exception
+    type, so the run can record its base comparison as incomplete.
+    """
 
     findings: list[Finding]
     collected: bool
     succeeded_manifest_ids: frozenset[str] = frozenset()
+    failures: tuple[tuple[str, str], ...] = ()
 
 
 def _touched_paths(diff_text: str, *, scope: DiffScope | None = None) -> set[str]:
@@ -174,7 +179,13 @@ def collect_base_analyzer_findings(
     allow_repo_binaries: bool = True,
     analyzers_settings: AnalyzersSettings | None = None,
 ) -> BaseCollectionResult:
-    """Run the same enabled analyzers at ``base_ref`` and return their findings."""
+    """Run the same enabled analyzers at ``base_ref`` and return their findings.
+
+    Each analyzer's base run is contained on its own: any ``Exception`` it
+    raises (its parser included) costs that analyzer its base findings and is
+    recorded in ``failures``; the others still run. ``BaseException``
+    (cancellation, interrupt) propagates.
+    """
     from mergecraft.analyzers.adapters import run_adapter
     from mergecraft.analyzers.contracts import resolve_analyzer_base_ref
 
@@ -199,6 +210,7 @@ def collect_base_analyzer_findings(
 
     base_findings: list[Finding] = []
     succeeded: set[str] = set()
+    failures: list[tuple[str, str]] = []
     try:
         for manifest in manifests:
             if manifest.id in DIFF_ONLY_ANALYZER_IDS:
@@ -214,12 +226,13 @@ def collect_base_analyzer_findings(
                     allow_repo_binaries=allow_repo_binaries,
                     analyzers_settings=analyzers_settings,
                 )
-            except (KeyError, OSError, ValueError) as exc:
+            except Exception as exc:  # one analyzer's base run never aborts the others
                 logger.info(
-                    "baseline suppression: analyzer {} unavailable at base: {}",
+                    "baseline suppression: analyzer {} failed at base: {}",
                     manifest.id,
-                    exc,
+                    type(exc).__name__,
                 )
+                failures.append((manifest.id, type(exc).__name__))
                 continue
             if result.skipped:
                 continue
@@ -232,6 +245,7 @@ def collect_base_analyzer_findings(
         findings=base_findings,
         collected=bool(succeeded_ids),
         succeeded_manifest_ids=succeeded_ids,
+        failures=tuple(failures),
     )
 
 
