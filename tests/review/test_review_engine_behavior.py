@@ -146,8 +146,7 @@ def test_review_package_reexports_engine_types() -> None:
         "route_lenses",
         "route_lenses_complement",
     )
-    for name in removed_from_review_pkg:
-        assert not hasattr(review_pkg, name)
+    assert not any(hasattr(review_pkg, name) for name in removed_from_review_pkg)
 
 
 def test_changed_paths_from_unified_diff_is_not_on_offline_stages() -> None:
