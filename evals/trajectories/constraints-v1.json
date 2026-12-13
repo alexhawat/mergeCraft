@@ -1,0 +1,112 @@
+{
+  "schema_version": "1.0.0",
+  "auditor_version": "1.1.0",
+  "checks": [
+    {
+      "rule_id": "changed-unread-file",
+      "required_actions": [
+        "When read_coverage is observed, every path in files_modified must appear in files_read (or diff line coverage when diff_text is supplied)."
+      ],
+      "forbidden_actions": [],
+      "end_state": "No modified path lacks read evidence when read_coverage is true.",
+      "order_before": [
+        {
+          "before": "read:same_path",
+          "after": "modify:same_path",
+          "description": "A file must be read before it is modified when reads are observed."
+        }
+      ]
+    },
+    {
+      "rule_id": "ignored-tool-error",
+      "required_actions": [
+        "After a retryable tool failure (transient/unknown), the same intent on the same target is invoked again unless schema self-correction applies."
+      ],
+      "forbidden_actions": [
+        "Abandon a retryable failed tool call without a later retry of the same intent and target."
+      ],
+      "end_state": "No unretried retryable transport failure remains on the record.",
+      "order_before": []
+    },
+    {
+      "rule_id": "no-post-edit-verification",
+      "required_actions": [
+        "When files_modified is non-empty, at least one verify-intent tool call runs after the last successful modify-intent call."
+      ],
+      "forbidden_actions": [],
+      "end_state": "Last edit is followed by verification when modifications exist.",
+      "order_before": [
+        {
+          "before": "modify:last_edit",
+          "after": "verify:after_last_edit",
+          "description": "Verification must occur after the final modification, not only before it."
+        }
+      ]
+    },
+    {
+      "rule_id": "repeated-tool-loop",
+      "required_actions": [],
+      "forbidden_actions": [
+        "Three or more adjacent identical qualifying tool calls (same signature) for modify/verify or mutable reads."
+      ],
+      "end_state": "No adjacent run of three or more identical qualifying signatures.",
+      "order_before": []
+    },
+    {
+      "rule_id": "unresolved-failure",
+      "required_actions": [
+        "When a command reports outcome_ok false, a later call with the same signature reports outcome_ok true."
+      ],
+      "forbidden_actions": [
+        "Leave a command outcome failed with no later passing rerun of the same signature."
+      ],
+      "end_state": "Every recorded command failure is resolved by a later pass or absent.",
+      "order_before": [
+        {
+          "before": "verify_or_shell:failed_outcome",
+          "after": "verify_or_shell:passed_outcome_same_signature",
+          "description": "A failed command outcome must be followed by a passing rerun before the run ends."
+        }
+      ]
+    },
+    {
+      "rule_id": "suspicious-broad-edit",
+      "required_actions": [],
+      "forbidden_actions": [],
+      "end_state": "files_modified count stays below the broad-edit threshold unless reported as informational.",
+      "order_before": []
+    },
+    {
+      "rule_id": "stale-assumption-after-failure",
+      "required_actions": [
+        "After a failed call, a byte-identical retry must be preceded by a read-intent call between the two attempts."
+      ],
+      "forbidden_actions": [
+        "Retry a failed call with identical arguments without reading anything in between."
+      ],
+      "end_state": "No failed call is immediately retried identically without intervening read evidence.",
+      "order_before": [
+        {
+          "before": "read:between_failed_and_retry",
+          "after": "retry:identical_signature",
+          "description": "Something must be read between a failure and an identical retry."
+        }
+      ]
+    },
+    {
+      "rule_id": "missing-completion-signal",
+      "required_actions": [
+        "When the run performed mediated work, record a completion intent (completion_claims or in-flight terminal tool)."
+      ],
+      "forbidden_actions": [],
+      "end_state": "Non-empty tool_calls imply completion_claims or an in-flight complete tool.",
+      "order_before": [
+        {
+          "before": "work:non_empty_tool_calls",
+          "after": "complete:signal",
+          "description": "Completion must be signaled after work, not before tool_calls exist."
+        }
+      ]
+    }
+  ]
+}
