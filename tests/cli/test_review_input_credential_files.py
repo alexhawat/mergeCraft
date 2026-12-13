@@ -9,6 +9,7 @@ already tracked at the base is ordinary input: it is already in history.
 
 from __future__ import annotations
 
+import errno
 import os
 import subprocess
 from pathlib import Path
@@ -205,7 +206,18 @@ def _undecodable_notice(raw: bytes) -> str:
 
 
 def _write_bytes_name(repo: Path, raw: bytes, text: str = f"{SENTINEL}\n") -> None:
-    (repo / os.fsdecode(raw)).write_bytes(text.encode())
+    """Create a file whose name is not UTF-8, or skip where that cannot exist.
+
+    Some filesystems (APFS on macOS) refuse such a name with ``EILSEQ``, so the
+    situation these tests cover cannot arise on a checkout there. Any other
+    error is a real failure and is raised.
+    """
+    try:
+        (repo / os.fsdecode(raw)).write_bytes(text.encode())
+    except OSError as exc:
+        if exc.errno != errno.EILSEQ:
+            raise
+        pytest.skip("this filesystem refuses file names that are not UTF-8")
 
 
 @pytest.mark.parametrize("mode", list(WORKING_TREE_MODES))

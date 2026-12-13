@@ -230,7 +230,7 @@ def test_a_github_web_repository_url_becomes_acme_demo() -> None:
 
     rendered = json.loads(_content(module, payload))
 
-    assert rendered["html_url"] == "https://github.com/acme/demo/pull/7#review-1"
+    assert rendered["html_url"] == "https://github.com/acme/demo/pull/7#pullrequestreview-1"
     assert rendered["repository_url"] == "https://api.github.com/repos/acme/demo"
     login = rendered["user"]["login"]
     assert login.startswith("acct-placeholder-")
@@ -300,7 +300,7 @@ def test_an_avatar_url_loses_its_account_id() -> None:
 
     avatar = rendered["user"]["avatar_url"]
     assert "4242" not in json.dumps(rendered)
-    assert avatar.rsplit("/u/", 1)[-1].split("?")[0].startswith("id-placeholder-")
+    assert int(avatar.rsplit("/u/", 1)[-1].split("?")[0]) == rendered["user"]["id"]
 
 
 def test_a_non_empty_gravatar_id_becomes_a_placeholder() -> None:

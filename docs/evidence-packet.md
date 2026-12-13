@@ -94,7 +94,7 @@ to ship a schema change. The rules are:
    a typo) do **not** require a bump. The version is the contract, not
    the prose around it.
 
-The current version is `1.23.0`.
+The current version is `1.24.0`.
 
 Wiring a consumer is **not** a shape change: #96 gave these models their first
 runtime caller without touching a single field, so `PACKET_SCHEMA_VERSION` did
@@ -183,6 +183,9 @@ not move.
 - `1.23.0` — adds optional `merge_attention` (#1609): categorical low/medium/high
   human-attention grade per axis. Additive; defaults to `null`. Never an input to
   `decide_approval`.
+- `1.24.0` — adds `draft_notes` (#1623): the reviewer's own claims from a review
+  that reached no result, moved out of `findings` at assembly. Additive; defaults
+  to `[]`. Never an input to `decide_approval`.
 
 ## Top-level fields
 
@@ -226,7 +229,8 @@ is the per-PR evidence record; this list is its scope.
 ### `findings` — required (`list[Finding]`)
 
 Change-scoped findings only. Run-scoped trajectory and environment
-observations live under `run_health` instead (plan 12 W7). The packet
+observations live under `run_health` instead (plan 12 W7), and the claims of a
+review that reached no result live under `draft_notes` (#1623). The packet
 **composes** the existing `Finding` model from
 `mergecraft.analyzers.finding`, not a parallel finding model. The
 wire shape is governed by the [`Finding` schema](ANALYZERS.md); the
@@ -241,6 +245,34 @@ deliberately absent from the agent-facing `submit_review_verdict` schema and
 from the typed `Finding` model here — an agent-supplied provenance field would
 be forgeable. Packet consumers that need reviewer attribution should read the
 published review or the run-record preamble, not `findings[]`.
+
+### `draft_notes` — `list[Finding]` (added in `1.24.0`)
+
+What the reviewer had drafted when a review stopped without a result. A review
+reaches a result when the run passes, or when the reviewer records a terminal
+verdict, publishes a review, or returns its structured output. A run that did
+none of these (a budget ran out, the provider failed, the attempt was killed)
+has no findings from the reviewer. The rows it filed for verification by then
+(`tool: agent`, for example `rule_id: agent:draft`) are moved here from
+`findings` when the packet is assembled.
+
+Draft notes are kept for diagnosis only:
+
+- `decide_approval` does not read them, so a drafted `Major` does not turn the
+  decision into `failure`. The run's own outcome still keeps it from `success`.
+- No finding count includes them, and no fix brief is written for such a run.
+- The run record lists them in a collapsed block of their own, as plain
+  sentences with no severity, location or suggested fix.
+
+A publisher that renders a packet must do the same: never show a draft note as
+a finding, and say that the review is incomplete and has to be run again. One
+drafted entry published as a `Major` finding named line 13244 of a 1275-line
+file: the reviewer had read the line number off its diff input, and stopped
+before anything checked the claim.
+
+Analyzer, CI and policy rows are not drafts. A tool reported them, so they stay
+in `findings` whether or not the review finished. The list is empty for every
+run whose review reached a result.
 
 ### `run_health` — `RunHealth | None` (added in plan 12 W7)
 

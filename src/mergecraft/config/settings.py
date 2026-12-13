@@ -1209,6 +1209,11 @@ class RunBoundsSettings(BaseModel):
 
 _JEV_PINNED_MODEL: Final[str] = "jev-1.13.0"
 _JEV_FLOATING_ALIASES: Final[frozenset[str]] = frozenset({"jev-latest", "jev-preview"})
+# Registered floors that no runtime call site reads; config may not set them.
+_JEV_RETIRED_THRESHOLD_KEYS: Final[tuple[str, ...]] = (
+    "align/v1.same_defect",
+    "align/v1.is_withdrawn_reraise",
+)
 _JEV_PACK_IDS: Final[tuple[str, ...]] = (
     "unit/v1",
     "evidence/v1",
@@ -1326,6 +1331,14 @@ class JevSettings(BaseModel):
             "evidence/v1.relation": 0.5,
         }
     )
+    # Per decision-model overrides of the floors above, keyed by versioned
+    # model id. Empty by default, so every model reads ``thresholds``. No
+    # entry is calibrated until it is fit and checked on human-adjudicated
+    # labels (issues #1645, #736).
+    thresholds_by_model: dict[str, dict[str, Annotated[float, Field(ge=0, le=1)]]] = Field(
+        default_factory=dict,
+        alias="thresholdsByModel",
+    )
 
     @field_validator("thresholds", mode="before")
     @classmethod
@@ -1333,7 +1346,7 @@ class JevSettings(BaseModel):
         if not isinstance(value, dict):
             return value
         result = dict(value)
-        for key in ("align/v1.same_defect", "align/v1.is_withdrawn_reraise"):
+        for key in _JEV_RETIRED_THRESHOLD_KEYS:
             if key in result:
                 result.pop(key)
                 logger.warning(
@@ -1354,6 +1367,65 @@ class JevSettings(BaseModel):
         if certain < likely:
             raise ValueError("unit/v1.certain must be greater than or equal to unit/v1.likely")
         return value
+
+    @field_validator("thresholds_by_model")
+    @classmethod
+    def _validate_model_thresholds(
+        cls, value: dict[str, dict[str, float]]
+    ) -> dict[str, dict[str, float]]:
+        from mergecraft.jev.pack_registry import DEFAULT_THRESHOLDS
+
+        settable = DEFAULT_THRESHOLDS.keys() - set(_JEV_RETIRED_THRESHOLD_KEYS)
+        for model, overrides in value.items():
+            if not model or model != model.strip():
+                raise ValueError("jev.thresholdsByModel keys must be non-empty model ids")
+            if model in _JEV_FLOATING_ALIASES:
+                raise ValueError(
+                    f"jev.thresholdsByModel.{model}: use a versioned model id, not a floating alias"
+                )
+            unknown = sorted(set(overrides) - settable)
+            if unknown:
+                raise ValueError(
+                    f"jev.thresholdsByModel.{model}: unknown Jev threshold(s): {', '.join(unknown)}"
+                )
+        return value
+
+    @model_validator(mode="after")
+    def _model_unit_floors_stay_ordered(self) -> JevSettings:
+        from mergecraft.jev.pack_registry import DEFAULT_THRESHOLDS
+
+        def effective(key: str, model: str) -> float:
+            configured = self.threshold(key, model=model)
+            return DEFAULT_THRESHOLDS[key] if configured is None else configured
+
+        for model in self.thresholds_by_model:
+            if effective("unit/v1.certain", model) < effective("unit/v1.likely", model):
+                raise ValueError(
+                    f"jev.thresholdsByModel.{model}: unit/v1.certain must be greater "
+                    "than or equal to unit/v1.likely"
+                )
+        return self
+
+    def threshold(self, key: str, *, model: str | None = None) -> float | None:
+        """Return the configured floor for ``key`` as seen by one decision model.
+
+        Lookup order: the ``thresholdsByModel`` entry for ``model``, then the
+        shared ``thresholds`` map. A model with no entry, or an entry that does
+        not name ``key``, reads the shared value, so an empty
+        ``thresholdsByModel`` leaves every floor where it is today.
+
+        Args:
+            key: ``{pack_id}.{name}`` threshold key, e.g. ``unit/v1.certain``.
+            model: Decision-model id. Defaults to the running ``jev.model``.
+
+        Returns:
+            float | None: The configured floor, or ``None`` when neither map
+            names ``key`` and the caller should use its built-in default.
+        """
+        overrides = self.thresholds_by_model.get(self.model if model is None else model, {})
+        if key in overrides:
+            return overrides[key]
+        return self.thresholds.get(key)
 
     @field_validator("model")
     @classmethod

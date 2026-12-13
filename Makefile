@@ -487,6 +487,9 @@ TRAJECTORY_LABELS ?= evals/trajectories/development
 eval-trajectory: ## Score saved trajectories; development labels remain advisory (#735)
 	$(UV) run mergecraft eval trajectory-score --labels "$(TRAJECTORY_LABELS)" --json
 
+eval-trajectory-bank: ## Score development + valid-bank trajectories; prints false_blocks in JSON
+	$(UV) run python -c 'from pathlib import Path; import json; from mergecraft.evals.trajectory_scoring import load_trajectory_case_bank, score_trajectory_labels; report = score_trajectory_labels(load_trajectory_case_bank(repo_root=Path("."))); print(json.dumps({"false_blocks": report.false_blocks, "cases_total": report.cases_total, "advisory": report.eligibility.advisory}))'
+
 TRAJECTORY_PROTOCOL ?= evals/trajectories/protocol-v1.json
 TRAJECTORY_BASELINE ?= evals/trajectories/baseline.json
 TRAJECTORY_CANDIDATE ?= evals/trajectories/candidate.json
