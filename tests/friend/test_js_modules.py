@@ -43,7 +43,7 @@ def test_store_module_under_node() -> None:
 
 
 def test_graph_module_under_node() -> None:
-    _run("graph.test.js")
+    _run("graph.test.js", "motion.test.js")
 
 
 def test_diff_module_under_node() -> None:

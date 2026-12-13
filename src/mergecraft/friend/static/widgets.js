@@ -5,6 +5,7 @@
  */
 
 import { classifyDiffLines } from "./diff.js";
+import { motionAllowed } from "./motion.js";
 
 /** Return a new element of *tag* with an optional class and text. */
 export function element(tag, className, text) {
@@ -80,6 +81,7 @@ export function toolbarNode(entry, context) {
 
 /** Open *dialog* modally where the platform supports it. */
 export function openDialog(dialog) {
+  dialog.classList.add("motion-dialog");
   if (typeof dialog.showModal === "function") {
     dialog.showModal();
   } else {
@@ -107,9 +109,14 @@ export function renderDiff(container, file, warning) {
     container.appendChild(element("p", "muted", "No changes to save."));
     return;
   }
-  const block = element("div", "diff-block");
-  for (const line of classifyDiffLines(file.diff)) {
-    block.appendChild(element("div", `diff-line diff-${line.kind}`, line.text || " "));
-  }
+  const block = element("div", "diff-block motion-reveal");
+  const lines = classifyDiffLines(file.diff);
+  lines.forEach((line, index) => {
+    const row = element("div", `diff-line diff-${line.kind}`, line.text || " ");
+    if (motionAllowed() && index < 24) {
+      row.style.animationDelay = `${Math.min(index, 12) * 18}ms`;
+    }
+    block.appendChild(row);
+  });
   container.appendChild(block);
 }

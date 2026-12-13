@@ -228,11 +228,19 @@ function previewPanel(state, context) {
       heading.appendChild(
         element("span", "plan-level-label", `Level ${row.level + 1}`),
       );
-      current = element("ul", preview.skip ? "plan-rows skipped" : "plan-rows");
+      current = element(
+        "ul",
+        preview.skip ? "plan-rows skipped motion-reveal" : "plan-rows motion-reveal",
+      );
       heading.appendChild(current);
       list.appendChild(heading);
     }
-    current.appendChild(element("li", "plan-row", row.text));
+    const item = element("li", "plan-row", row.text);
+    const siblings = current.querySelectorAll(".plan-row").length;
+    if (siblings < 16) {
+      item.style.animationDelay = `${siblings * 24}ms`;
+    }
+    current.appendChild(item);
   }
   card.appendChild(list);
   if (!state.readOnly && !state.absent.try) {

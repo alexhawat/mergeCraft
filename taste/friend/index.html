@@ -21,6 +21,11 @@
     --taste-code-ground: #1c1917;
     --taste-code-ink: #ece7e1;
     --taste-code-muted: #c9c1b7;
+    --taste-motion-duration-fast: 150ms;
+    --taste-motion-duration-medium: 220ms;
+    --taste-motion-duration-slow: 320ms;
+    --taste-motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --taste-motion-ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
   }
   [data-taste="dark"] {
     --taste-ground: #1c1917;
@@ -35,6 +40,11 @@
     --taste-code-ground: #100f0e;
     --taste-code-ink: #ece7e1;
     --taste-code-muted: #c9c1b8;
+    --taste-motion-duration-fast: 150ms;
+    --taste-motion-duration-medium: 220ms;
+    --taste-motion-duration-slow: 320ms;
+    --taste-motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --taste-motion-ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
   }
 </style>
 <script src="canvas.js"></script>
@@ -50,7 +60,7 @@ Rules:
   - Type: system-ui 1rem/1.5; headings 1.05rem and 1.4rem at 600; mono 0.8rem for code, ids and counts
   - Radii: 0.25rem chips, 0.375rem buttons, 0.5rem panels, 0.75rem pills; no shadow except the 2px focus ring
   - Density: page padding 1.5rem, panel padding 1rem, sections separated by 1px lines and 0.5rem gaps
-  - Motion: none — 0 transitions and 0 transforms; state is shown by colour and a 1px border
+  - Motion: short and functional — graph/inspector/diff/stream use --motion-duration-* (150–320ms) and --motion-ease-*; off when prefers-reduced-motion
 Swaps:    none — the source already uses system-ui and ui-monospace
 Avoid:  gradients, drop shadows, a second accent, radii above 0.75rem, colour behind body text
 -->
@@ -233,6 +243,45 @@ Avoid:  gradients, drop shadows, a second accent, radii above 0.75rem, colour be
     <div class="cell focus"><div class="k">Focus</div><div class="note">2px accent ring</div></div>
     <div class="cell hover"><div class="k">Hover</div><div class="note">accent at 8%</div></div>
     <div class="cell"><div class="k">Link</div><a href="#states">Open in hitl</a></div>
+  </div>
+</template>
+
+<!-- Motion: timing tokens and one example of purposeful enter motion. -->
+<template id="motion" data-name="Motion · tokens and a graph card enter" data-w="520">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink);
+            font: 13px/18px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .wrap { padding: 24px; }
+    .tokens { display: grid; gap: 6px; margin-bottom: 16px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+              font-size: .78rem; color: var(--taste-muted); }
+    .demo { position: relative; min-height: 88px; border: 1px solid var(--taste-border); border-radius: .5rem;
+            background: var(--taste-surface); overflow: hidden; }
+    .demo::before { content: ""; position: absolute; inset: 0;
+      background-image: radial-gradient(var(--taste-border) 1px, transparent 1px); background-size: 12px 12px; opacity: .55; }
+    .card { position: absolute; left: 28px; top: 22px; width: 200px; padding: 10px 12px;
+            border: 1px solid var(--taste-accent); border-radius: .5rem; background: var(--taste-surface);
+            box-shadow: 0 0 0 2px color-mix(in srgb, var(--taste-accent) 35%, transparent);
+            animation: taste-card-enter 220ms cubic-bezier(0.22, 1, 0.36, 1); }
+  .title { font-weight: 600; }
+  .line { margin-top: 2px; font-size: .78rem; color: var(--taste-muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    @keyframes taste-card-enter { from { opacity: 0; transform: scale(0.98) translateY(4px); } }
+    @media (prefers-reduced-motion: reduce) {
+      .card { animation: none; }
+    }
+  </style>
+  <div class="wrap">
+    <div class="tokens">
+      <div>--motion-duration-fast · 150ms</div>
+      <div>--motion-duration-medium · 220ms</div>
+      <div>--motion-duration-slow · 320ms</div>
+      <div>--motion-ease-out · cubic-bezier(0.22, 1, 0.36, 1)</div>
+    </div>
+    <div class="demo">
+      <div class="card">
+        <div class="title">reviewer</div>
+        <div class="line">p0 anthropic/claude-sonnet</div>
+      </div>
+    </div>
   </div>
 </template>
 

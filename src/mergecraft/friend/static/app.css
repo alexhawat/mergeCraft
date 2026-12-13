@@ -11,6 +11,11 @@
   --code-ground: #1c1917;
   --code-ink: #ece7e1;
   --code-muted: #c9c1b7;
+  --motion-duration-fast: 150ms;
+  --motion-duration-medium: 220ms;
+  --motion-duration-slow: 320ms;
+  --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
   color-scheme: light dark;
 }
 
@@ -28,6 +33,27 @@
     --code-ground: #100f0e;
     --code-ink: #ece7e1;
     --code-muted: #c9c1b8;
+    --motion-duration-fast: 150ms;
+    --motion-duration-medium: 220ms;
+    --motion-duration-slow: 320ms;
+    --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+    --motion-ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-duration-fast: 0ms;
+    --motion-duration-medium: 0ms;
+    --motion-duration-slow: 0ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }
 
@@ -261,6 +287,9 @@ main:has(.editor) {
   border: 1px solid var(--border);
   border-radius: 0.5rem;
   font: inherit;
+  transition:
+    border-color var(--motion-duration-fast) var(--motion-ease-out),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 .graph-node:hover {
@@ -337,6 +366,20 @@ a.toolbar-item:hover {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
+  opacity: 0.72;
+  transform: translateX(6px);
+  transition:
+    opacity var(--motion-duration-medium) var(--motion-ease-out),
+    transform var(--motion-duration-medium) var(--motion-ease-out);
+}
+
+.inspector-pane--open {
+  opacity: 1;
+  transform: none;
+}
+
+.inspector.motion-swap {
+  animation: motion-rise var(--motion-duration-medium) var(--motion-ease-out);
 }
 
 .field {
@@ -898,4 +941,85 @@ label.target .muted {
   border-radius: 999px;
   color: var(--accent);
   font-size: 0.85em;
+}
+
+/* Route changes, streamed output, diff reveal and dialogs. */
+@keyframes motion-rise {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes page-leave {
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes run-line-enter {
+  from {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+}
+
+@keyframes graph-node-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+@keyframes dialog-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+}
+
+@keyframes dialog-backdrop {
+  from {
+    opacity: 0;
+  }
+}
+
+.app-swap.page-enter {
+  animation: page-enter var(--motion-duration-medium) var(--motion-ease-out);
+}
+
+.app-swap.page-leave {
+  animation: page-leave var(--motion-duration-fast) var(--motion-ease-out) forwards;
+}
+
+.graph-node-enter {
+  animation: graph-node-enter var(--motion-duration-medium) var(--motion-ease-out);
+}
+
+.diff-block.motion-reveal .diff-line {
+  animation: motion-rise var(--motion-duration-fast) var(--motion-ease-out) backwards;
+}
+
+.run-line-enter {
+  animation: run-line-enter var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.plan-rows.motion-reveal > li {
+  animation: motion-rise var(--motion-duration-medium) var(--motion-ease-out) backwards;
+}
+
+dialog.motion-dialog[open] {
+  animation: dialog-enter var(--motion-duration-medium) var(--motion-ease-out);
+}
+
+dialog.motion-dialog[open]::backdrop {
+  animation: dialog-backdrop var(--motion-duration-fast) var(--motion-ease-out);
 }
