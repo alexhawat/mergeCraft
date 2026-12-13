@@ -30,12 +30,15 @@ function readMs(name, fallback) {
     return fallback;
   }
   if (raw.endsWith("ms")) {
-    return Number.parseFloat(raw) || fallback;
+    const value = Number.parseFloat(raw);
+    return Number.isNaN(value) ? fallback : value;
   }
   if (raw.endsWith("s")) {
-    return (Number.parseFloat(raw) || fallback / 1000) * 1000;
+    const value = Number.parseFloat(raw);
+    return Number.isNaN(value) ? fallback : value * 1000;
   }
-  return Number.parseFloat(raw) || fallback;
+  const value = Number.parseFloat(raw);
+  return Number.isNaN(value) ? fallback : value;
 }
 
 /** Duration in milliseconds from a `--motion-duration-*` token. */

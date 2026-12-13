@@ -8,6 +8,7 @@
 import { humanise } from "../forms.js";
 import { missingKeys, ownerOf, pipelinesEqual } from "../hosted-model.js";
 import { freeTierWarning, previewRows } from "../preview.js";
+import { motionAllowed } from "../motion.js";
 import { element, notice, renderDiff } from "../widgets.js";
 
 const MY_CI_EFFECT =
@@ -237,7 +238,7 @@ function previewPanel(state, context) {
     }
     const item = element("li", "plan-row", row.text);
     const siblings = current.querySelectorAll(".plan-row").length;
-    if (siblings < 16) {
+    if (motionAllowed() && siblings < 16) {
       item.style.animationDelay = `${siblings * 24}ms`;
     }
     current.appendChild(item);

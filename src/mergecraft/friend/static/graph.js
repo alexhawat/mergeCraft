@@ -25,7 +25,6 @@ function svgElement(tag, className) {
   const node = document.createElementNS(SVG_NS, tag);
   if (className) {
     node.setAttribute("class", className);
-    node.className = className;
   }
   return node;
 }
@@ -414,7 +413,6 @@ function syncRoster(canvas, view) {
     roster = element("div", "roster-region");
     roster.appendChild(element("span", "roster-label", "Agent roster"));
     canvas.insertBefore(roster, canvas.firstChild);
-    markEnter(roster, "graph-roster-enter");
   }
   roster.style.left = `${region.x}px`;
   roster.style.top = `${region.y}px`;
@@ -422,9 +420,33 @@ function syncRoster(canvas, view) {
   roster.style.height = `${region.h}px`;
 }
 
-function syncGraphMount(mount, layout, view, selectedId, handlers, pane) {
+function ensureFitTools(mount, pane) {
+  if (mount._fitTools) {
+    return;
+  }
   const canvas = mount.querySelector(".graph-canvas");
-  const svg = canvas.querySelector(".graph-edges");
+  const fit = mount.querySelector(".graph-tool-fit");
+  const reset = mount.querySelector(".graph-tool-reset");
+  if (!canvas || !fit || !reset) {
+    return;
+  }
+  mount._fitTools = true;
+  fit.addEventListener("click", () => {
+    const current = mount._layout;
+    if (!current) {
+      return;
+    }
+    canvas.style.transform = `scale(${fitScale(pane, current.width, current.height)})`;
+  });
+  reset.addEventListener("click", () => {
+    canvas.style.transform = "none";
+  });
+}
+
+function syncGraphMount(mount, layout, view, selectedId, handlers, pane) {
+  mount._layout = layout;
+  const canvas = mount.querySelector(".graph-canvas");
+  const svg = canvas.querySelector("svg");
   canvas.style.width = `${layout.width}px`;
   canvas.style.height = `${layout.height}px`;
   svg.setAttribute("width", String(layout.width));
@@ -530,17 +552,7 @@ function syncGraphMount(mount, layout, view, selectedId, handlers, pane) {
     markEnter(button, "graph-node-enter");
   }
 
-  if (!mount._fitBound) {
-    mount._fitBound = true;
-    const fit = mount.querySelector(".graph-tool-fit");
-    const reset = mount.querySelector(".graph-tool-reset");
-    fit?.addEventListener("click", () => {
-      canvas.style.transform = `scale(${fitScale(pane, layout.width, layout.height)})`;
-    });
-    reset?.addEventListener("click", () => {
-      canvas.style.transform = "none";
-    });
-  }
+  ensureFitTools(mount, pane);
 }
 
 function createGraphMount(pane, layout, view, selectedId, handlers) {
@@ -583,13 +595,8 @@ function createGraphMount(pane, layout, view, selectedId, handlers) {
   tools.appendChild(reset);
   mount.appendChild(tools);
 
-  mount._fitBound = true;
-  fit.addEventListener("click", () => {
-    canvas.style.transform = `scale(${fitScale(pane, layout.width, layout.height)})`;
-  });
-  reset.addEventListener("click", () => {
-    canvas.style.transform = "none";
-  });
+  mount._layout = layout;
+  ensureFitTools(mount, pane);
 
   if (motionAllowed()) {
     for (const path of graphEdgePaths(svg)) {
