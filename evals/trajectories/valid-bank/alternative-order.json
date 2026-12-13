@@ -1,0 +1,182 @@
+{
+  "adjudicator_login": null,
+  "auditor_version": "1.0.0",
+  "cases": [
+    {
+      "adjudication": null,
+      "case_id": "valid-alternative-order",
+      "labelled_at": null,
+      "labels": [
+        {
+          "expected_paths": [],
+          "rule_id": "changed-unread-file",
+          "truth": "negative"
+        },
+        {
+          "expected_paths": [],
+          "rule_id": "ignored-tool-error",
+          "truth": "negative"
+        },
+        {
+          "expected_paths": [],
+          "rule_id": "no-post-edit-verification",
+          "truth": "negative"
+        },
+        {
+          "expected_paths": [],
+          "rule_id": "repeated-tool-loop",
+          "truth": "negative"
+        },
+        {
+          "expected_paths": [],
+          "rule_id": "unresolved-failure",
+          "truth": "negative"
+        },
+        {
+          "expected_paths": [],
+          "rule_id": "suspicious-broad-edit",
+          "truth": "negative"
+        },
+        {
+          "expected_paths": [],
+          "rule_id": "stale-assumption-after-failure",
+          "truth": "negative"
+        },
+        {
+          "expected_paths": [],
+          "rule_id": "missing-completion-signal",
+          "truth": "negative"
+        }
+      ],
+      "provenance": "agent-seeded",
+      "trajectory": {
+        "commands_run": [
+          "cat src/app.py",
+          "pytest -q",
+          "apply patch",
+          "cat README.md"
+        ],
+        "completion_claims": [
+          "submit_review_verdict"
+        ],
+        "external_trace": null,
+        "failures_observed": [],
+        "files_modified": [
+          "src/app.py"
+        ],
+        "files_read": [
+          "src/app.py",
+          "README.md"
+        ],
+        "fixes_after_failures": 0,
+        "read_coverage": true,
+        "regions_cleared": [],
+        "retries": 0,
+        "schema_version": "1.2.0",
+        "sources": [
+          "mcp-tool-calls"
+        ],
+        "tests_run": [
+          "pytest -q"
+        ],
+        "tool_calls": [
+          {
+            "command": "cat src/app.py",
+            "error": null,
+            "failure_class": "unknown",
+            "intent": "read",
+            "ok": true,
+            "outcome_ok": null,
+            "paths": [
+              "src/app.py"
+            ],
+            "sequence": 1,
+            "signature": "shell:1",
+            "tool": "shell"
+          },
+          {
+            "command": "pytest -q",
+            "error": null,
+            "failure_class": "unknown",
+            "intent": "verify",
+            "ok": true,
+            "outcome_ok": true,
+            "paths": [],
+            "sequence": 2,
+            "signature": "shell:2",
+            "tool": "shell"
+          },
+          {
+            "command": null,
+            "error": null,
+            "failure_class": "unknown",
+            "intent": "read",
+            "ok": true,
+            "outcome_ok": null,
+            "paths": [],
+            "sequence": 3,
+            "signature": "list_check_runs:3",
+            "tool": "list_check_runs"
+          },
+          {
+            "command": "apply patch",
+            "error": null,
+            "failure_class": "unknown",
+            "intent": "modify",
+            "ok": true,
+            "outcome_ok": null,
+            "paths": [
+              "src/app.py"
+            ],
+            "sequence": 4,
+            "signature": "shell:4",
+            "tool": "shell"
+          },
+          {
+            "command": "cat README.md",
+            "error": null,
+            "failure_class": "unknown",
+            "intent": "read",
+            "ok": true,
+            "outcome_ok": null,
+            "paths": [
+              "README.md"
+            ],
+            "sequence": 5,
+            "signature": "shell:5",
+            "tool": "shell"
+          },
+          {
+            "command": null,
+            "error": null,
+            "failure_class": "unknown",
+            "intent": "verify",
+            "ok": true,
+            "outcome_ok": true,
+            "paths": [],
+            "sequence": 6,
+            "signature": "run_static_checks:6",
+            "tool": "run_static_checks"
+          },
+          {
+            "command": null,
+            "error": null,
+            "failure_class": "unknown",
+            "intent": "complete",
+            "ok": true,
+            "outcome_ok": null,
+            "paths": [],
+            "sequence": 7,
+            "signature": "submit_review_verdict:7",
+            "tool": "submit_review_verdict"
+          }
+        ],
+        "unresolved_errors": []
+      },
+      "trajectory_sha256": "4cbc909e9f1246c909b6d28274e09ea9aa072e66641c9b7acd2fa030c73589bf"
+    }
+  ],
+  "schema_version": "1.0.0",
+  "source_commit": "0000000000000000000000000000000000000000",
+  "split": "development"
+}

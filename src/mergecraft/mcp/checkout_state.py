@@ -18,6 +18,7 @@ RESET_REPO_FIELDS = (
     "last_reviewed_sha",
     "incremental_diff_path",
     "incremental_changed_paths",
+    "full_changed_paths",
 )
 
 RESET_TOOL_FIELDS = (
@@ -39,6 +40,8 @@ RESET_TOOL_FIELDS = (
     "publication_incomplete",
     "reviewer_dispatch_errors",
     "reviewer_dispatch_runs",
+    "reviewer_running_models",
+    "slot_credential_locks",
     "active_file_groups",
     "file_group_row_owners",
     "confirmed_findings",

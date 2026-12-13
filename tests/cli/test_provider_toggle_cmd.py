@@ -540,11 +540,13 @@ def test_local_partial_failure_bails(tmp_path: Path, monkeypatch: MonkeyPatch) -
 
     # Patch the module OBJECT, not the dotted string: the string form resolves
     # by walking package attributes, which is not guaranteed to be the same
-    # object ``from mergecraft.cli.auth_cmd import _write_env_value`` reaches
+    # object ``from mergecraft.cli.auth_cmd import write_env_value`` reaches
     # through ``sys.modules``. This mirrors tests/cli/test_auth_scope_cmd.py.
+    from tests.support.credential_names import name, resolve
+
     import mergecraft.cli.auth_cmd as auth_cmd
 
-    real_write = auth_cmd._write_env_value
+    real_write = resolve(auth_cmd, "write_env_value")
     calls: list[str] = []
 
     def _flaky(env_path: Path, key: str, value: str) -> bool:
@@ -553,7 +555,7 @@ def test_local_partial_failure_bails(tmp_path: Path, monkeypatch: MonkeyPatch) -
             return False
         return bool(real_write(env_path, key, value))
 
-    monkeypatch.setattr(auth_cmd, "_write_env_value", _flaky)
+    monkeypatch.setattr(auth_cmd, name(auth_cmd, "write_env_value"), _flaky)
 
     result = runner.invoke(
         app, ["provider", "disable", "tokenhub", "--scope", "local", "--cwd", str(tmp_path)]

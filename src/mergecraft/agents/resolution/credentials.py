@@ -14,7 +14,9 @@ Exports:
 
 from __future__ import annotations
 
+import asyncio
 import os
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -23,7 +25,177 @@ from mergecraft.config.env import CUSTOM_PROVIDER_API_KEY_ENV
 from mergecraft.models import BEDROCK_MODEL_ID_ENV, VERTEX_MODEL_ID_ENV, get_model_provider
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from mergecraft.agents.registry import Registry
     from mergecraft.config.settings import RepoSettings
+
+
+class SlotCredentialError(ValueError):
+    """Raised when a bound model-chain position has no API-key target."""
+
+
+@dataclass(frozen=True, slots=True)
+class SlotBinding:
+    """One bound model-chain position: a slug and the variable that keys it."""
+
+    slug: str
+    source: str
+    agent_id: str = "reviewer"
+
+
+def slot_target(slug: str, settings: RepoSettings) -> str:
+    """Return the provider variable a bound position for *slug* writes.
+
+    A ``providers:`` row with ``authKind: api_key`` targets its indexed key; a
+    built-in provider targets its API-key variable. Anything else — a
+    non-API-key ``authKind``, ``bedrock``/``vertex``, or an unregistered label —
+    has no API-key target and raises.
+
+    Raises:
+        SlotCredentialError: The provider has no API-key variable to bind.
+    """
+    from mergecraft.config.runtime_provider_registry import (
+        builtin_api_key_env,
+        indexed_env_key,
+        lookup_registry_entry,
+    )
+
+    try:
+        provider = get_model_provider(slug)
+    except ValueError as exc:
+        raise SlotCredentialError(f"cannot resolve a provider for {slug!r}") from exc
+    entry = lookup_registry_entry(settings, provider)
+    if entry is not None:
+        auth_kind = (entry.auth_kind or "api_key").strip().lower()
+        if auth_kind != "api_key":
+            raise SlotCredentialError(
+                f"provider {provider!r} authenticates with authKind {auth_kind!r}, not an API key"
+            )
+        return indexed_env_key(entry.env_index, "API_KEY")
+    target = builtin_api_key_env(provider)
+    if target is None:
+        raise SlotCredentialError(
+            f"provider {provider!r} has no API-key variable; "
+            "register it with authKind: api_key or use a built-in provider"
+        )
+    return target
+
+
+def slot_status(slot: SlotBinding, settings: RepoSettings | None = None) -> CredentialStatus:
+    """Return whether a bound position's own variable is set to a non-blank value.
+
+    The provider's own variables are deliberately not consulted: a bound slot
+    is keyed only by the variable the entry names.
+    """
+    del settings  # the answer is the bound variable alone
+    raw = os.environ.get(slot.source)
+    available = isinstance(raw, str) and bool(raw.strip())
+    return CredentialStatus(
+        available=available,
+        source=slot.source if available else None,
+        looked_for=(slot.source,),
+    )
+
+
+#: Competing credential names hidden by the active attempts, with the value
+#: saved the first time and a holder count. Peers on different targets can
+#: share a name (a gateway alias), so only the last holder restores it.
+_HIDDEN_CREDENTIAL_NAMES: dict[str, tuple[int, str | None]] = {}
+#: Target variables currently written by an active attempt. A name another
+#: attempt owns as its target is a slot key, never an ambient credential, so
+#: this attempt must not hide it.
+_ACTIVE_CREDENTIAL_TARGETS: set[str] = set()
+
+
+@contextmanager
+def slot_credential(slot: SlotBinding, settings: RepoSettings) -> Iterator[None]:
+    """Write one position's key for the length of one attempt, then restore.
+
+    The bound variable is read exactly once. The provider's target variable
+    carries its value; every other credential name the provider consults is
+    removed so an ambient credential cannot outrank the slot. Every touched
+    name is restored to its earlier value or absence on every exit path.
+    Overlapping attempts on different targets share the hidden names by
+    reference count, so one attempt leaving never re-admits a name another
+    still needs hidden.
+    """
+    provider = get_model_provider(slot.slug)
+    target = slot_target(slot.slug, settings)
+    raw = os.environ.get(slot.source)
+    if raw is None or not raw.strip():
+        yield
+        return
+    competing = [
+        name for name in _credential_looked_for_envs(provider, settings=settings) if name != target
+    ]
+    if target in _ACTIVE_CREDENTIAL_TARGETS:
+        msg = (
+            f"target variable {target!r} is already written by another attempt; "
+            "same-target attempts must serialize on its lock"
+        )
+        raise SlotCredentialError(msg)
+    target_previous = os.environ.get(target)
+    _ACTIVE_CREDENTIAL_TARGETS.add(target)
+    hidden: list[str] = []
+    for name in competing:
+        if name in _ACTIVE_CREDENTIAL_TARGETS:
+            continue
+        count, previous = _HIDDEN_CREDENTIAL_NAMES.get(name, (0, os.environ.get(name)))
+        if count == 0:
+            os.environ.pop(name, None)
+        _HIDDEN_CREDENTIAL_NAMES[name] = (count + 1, previous)
+        hidden.append(name)
+    os.environ[target] = raw
+    try:
+        yield
+    finally:
+        if target_previous is None:
+            os.environ.pop(target, None)
+        else:
+            os.environ[target] = target_previous
+        for name in hidden:
+            count, previous = _HIDDEN_CREDENTIAL_NAMES[name]
+            if count <= 1:
+                del _HIDDEN_CREDENTIAL_NAMES[name]
+                if previous is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = previous
+            else:
+                _HIDDEN_CREDENTIAL_NAMES[name] = (count - 1, previous)
+        _ACTIVE_CREDENTIAL_TARGETS.discard(target)
+
+
+def bound_credential_env_names(settings: RepoSettings) -> frozenset[str]:
+    """Return every variable a bound agent entry reads its key from."""
+    return frozenset(
+        name for entry in settings.agents.values() for name in (entry.credential_env or [])
+    )
+
+
+def slot_locks_for_registry(registry: Registry) -> dict[str, asyncio.Lock]:
+    """Return one shared lock per target variable, or ``{}`` when nothing is bound.
+
+    A run whose registry has at least one bound reviewer serialises attempts
+    that share a provider target variable; a run with none creates no lock.
+    """
+    from mergecraft.agents.registry import AgentRole
+
+    settings = registry.settings
+    if settings is None:
+        return {}
+    locks: dict[str, asyncio.Lock] = {}
+    for binding in registry.all_bindings():
+        if binding.role is not AgentRole.reviewer or not binding.credential_env:
+            continue
+        for slug in binding.model_chain:
+            try:
+                target = slot_target(slug, settings)
+            except SlotCredentialError:
+                continue
+            locks.setdefault(target, asyncio.Lock())
+    return locks
 
 
 def _has_env(name: str) -> bool:
@@ -272,18 +444,24 @@ def build_missing_credential_degradation(
     wired: bool = True,
     settings: RepoSettings | None = None,
     cwd: Path | None = None,
+    status: CredentialStatus | None = None,
 ) -> str:
-    """Build a loud degradation line for a roster slot skipped for missing credentials (D10)."""
+    """Build a loud degradation line for a roster slot skipped for missing credentials (D10).
+
+    ``status`` lets a bound position supply the answer its own variable gave,
+    so the line names that variable instead of the provider's default probe.
+    """
     from mergecraft.config.settings import load_repo_settings
 
     root = cwd or Path.cwd()
     resolved_settings = settings or load_repo_settings(root=root, load_learnings_files=False)
-    status = credential_status_for_slug(
-        slug,
-        settings=resolved_settings,
-        cwd=root,
-        wired=wired,
-    )
+    if status is None:
+        status = credential_status_for_slug(
+            slug,
+            settings=resolved_settings,
+            cwd=root,
+            wired=wired,
+        )
     try:
         provider = get_model_provider(slug)
     except ValueError:
@@ -343,6 +521,34 @@ def collect_roster_credential_degradations(
             # A pinned run executes exactly the named head, so the default
             # binding's configured tail is not a slot this run can reach.
             chain = (pinned_head,)
+        if binding.credential_env:
+            # A bound position is available only when its own variable is set.
+            sources: tuple[str, ...] = binding.credential_env
+            if pinned_head is not None:
+                chain = chain[:1]
+                sources = sources[:1]
+            for index, (slug, source) in enumerate(zip(chain, sources, strict=True)):
+                slot = SlotBinding(slug=slug, source=source)
+                status = slot_status(slot, settings)
+                if status.available:
+                    continue
+                try:
+                    provider = get_model_provider(slug)
+                except ValueError:
+                    continue
+                is_wired = provider.lower() in wired
+                degradations.append(
+                    build_missing_credential_degradation(
+                        agent_id=agent_key,
+                        slot=f"p{index}",
+                        slug=slug,
+                        wired=is_wired,
+                        settings=settings,
+                        cwd=cwd,
+                        status=status,
+                    )
+                )
+            continue
         for index, slug in enumerate(chain):
             try:
                 provider = get_model_provider(slug)
@@ -386,6 +592,8 @@ def has_credentials_for_slug(slug: str) -> bool:
 
 __all__ = [
     "CredentialStatus",
+    "SlotBinding",
+    "SlotCredentialError",
     "build_missing_credential_degradation",
     "cli_auth_available",
     "collect_roster_credential_degradations",
@@ -400,4 +608,8 @@ __all__ = [
     "has_openai_api_key_auth",
     "has_opencode_zen_auth",
     "has_vertex_auth",
+    "slot_credential",
+    "slot_locks_for_registry",
+    "slot_status",
+    "slot_target",
 ]

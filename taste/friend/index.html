@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taste · mergeCraft friend</title>
+<style>
+  /* The canvas around the pieces, never the pieces themselves. */
+  :root { --canvas: #eeeae4; --canvas-ink: #6b625a; }
+  /* The taste's values, named by role. Pieces use these, so a builder lifts them in one go. */
+  :root {
+    --taste-ground: #fbf9f6;
+    --taste-surface: #ffffff;
+    --taste-ink: #1c1917;
+    --taste-muted: #57504a;
+    --taste-border: #ddd5c9;
+    --taste-accent: #1f6aa8;
+    --taste-danger: #a3360f;
+    --taste-success: #1e6b3a;
+    --taste-warning: #8a4b00;
+    --taste-code-ground: #1c1917;
+    --taste-code-ink: #ece7e1;
+    --taste-code-muted: #c9c1b7;
+  }
+  [data-taste="dark"] {
+    --taste-ground: #1c1917;
+    --taste-surface: #262220;
+    --taste-ink: #ece7e1;
+    --taste-muted: #c9c1b8;
+    --taste-border: #44403b;
+    --taste-accent: #7ab6e6;
+    --taste-danger: #f08a68;
+    --taste-success: #7ec89a;
+    --taste-warning: #e0a75a;
+    --taste-code-ground: #100f0e;
+    --taste-code-ink: #ece7e1;
+    --taste-code-muted: #c9c1b8;
+  }
+</style>
+<script src="canvas.js"></script>
+</head>
+<body>
+<!--
+TASTE · MERGECRAFT FRIEND
+Source:   src/mergecraft/friend/static/app.css · captured 2026-12-06 (values read from the stylesheet)
+Feels:    warm paper, one blue accent, dense but quiet; tables, code and evidence carry the weight, nothing floats
+Rules:
+  - Ground #fbf9f6 and surface #ffffff sit on a 1px #ddd5c9 border; dark flips to #1c1917 / #262220 / #44403b
+  - One accent (#1f6aa8, #7ab6e6 in dark) for links and the 2px focus ring; status keeps three colours of its own
+  - Type: system-ui 1rem/1.5; headings 1.05rem and 1.4rem at 600; mono 0.8rem for code, ids and counts
+  - Radii: 0.25rem chips, 0.375rem buttons, 0.5rem panels, 0.75rem pills; no shadow except the 2px focus ring
+  - Density: page padding 1.5rem, panel padding 1rem, sections separated by 1px lines and 0.5rem gaps
+  - Motion: none — 0 transitions and 0 transforms; state is shown by colour and a 1px border
+Swaps:    none — the source already uses system-ui and ui-monospace
+Avoid:  gradients, drop shadows, a second accent, radii above 0.75rem, colour behind body text
+-->
+
+<!-- Palette: one strip per theme, each band as wide as its share; below, a key per colour. -->
+<template id="palette" data-name="Palette · paper, ink and one accent, light and dark" data-w="640">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink);
+            font: 13px/18px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .wrap { padding: 24px; }
+    .theme { margin-top: 18px; }
+    .theme:first-child { margin-top: 0; }
+    .theme h3 { margin: 0 0 8px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase;
+                font-weight: 600; color: var(--taste-muted); }
+    .strip { display: flex; height: 76px; border-radius: .5rem; overflow: hidden;
+             outline: 1px solid var(--taste-border); }
+    .keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 14px; margin-top: 12px; }
+    .keys i { display: block; width: 12px; height: 12px; border-radius: .25rem;
+              margin-bottom: 5px; outline: 1px solid var(--taste-border); }
+    .role { color: var(--taste-muted); }
+  </style>
+  <div class="wrap">
+    <div class="theme">
+      <h3>Light</h3>
+      <div class="strip">
+        <div style="flex:50;background:#fbf9f6"></div>
+        <div style="flex:26;background:#ffffff"></div>
+        <div style="flex:8;background:#1c1917"></div>
+        <div style="flex:6;background:#57504a"></div>
+        <div style="flex:6;background:#ddd5c9"></div>
+        <div style="flex:4;background:#1f6aa8"></div>
+      </div>
+      <div class="keys">
+        <div><i style="background:#fbf9f6"></i>#fbf9f6<div class="role">ground · page</div></div>
+        <div><i style="background:#ffffff"></i>#ffffff<div class="role">surface · panels</div></div>
+        <div><i style="background:#1c1917"></i>#1c1917<div class="role">ink · text, code</div></div>
+        <div><i style="background:#57504a"></i>#57504a<div class="role">muted · secondary</div></div>
+        <div><i style="background:#ddd5c9"></i>#ddd5c9<div class="role">border · 1px only</div></div>
+        <div><i style="background:#1f6aa8"></i>#1f6aa8<div class="role">accent · link, focus</div></div>
+      </div>
+    </div>
+    <div class="theme" data-taste="dark">
+      <h3>Dark</h3>
+      <div class="strip">
+        <div style="flex:50;background:#1c1917"></div>
+        <div style="flex:26;background:#262220"></div>
+        <div style="flex:8;background:#ece7e1"></div>
+        <div style="flex:6;background:#c9c1b8"></div>
+        <div style="flex:6;background:#44403b"></div>
+        <div style="flex:4;background:#7ab6e6"></div>
+      </div>
+      <div class="keys">
+        <div><i style="background:#1c1917"></i>#1c1917<div class="role">ground · page</div></div>
+        <div><i style="background:#262220"></i>#262220<div class="role">surface · panels</div></div>
+        <div><i style="background:#ece7e1"></i>#ece7e1<div class="role">ink · text</div></div>
+        <div><i style="background:#c9c1b8"></i>#c9c1b8<div class="role">muted · secondary</div></div>
+        <div><i style="background:#44403b"></i>#44403b<div class="role">border · 1px only</div></div>
+        <div><i style="background:#7ab6e6"></i>#7ab6e6<div class="role">accent · link, focus</div></div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<!-- Fonts: a card per family, with the weights in use and what they are for. -->
+<template id="fonts" data-name="Fonts · system sans, system mono" data-w="560">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink);
+            font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .card { padding: 24px; display: grid; grid-template-columns: auto 1fr; gap: 8px 24px; align-items: end; }
+    .aa { font-size: 96px; line-height: .8; font-weight: 600; }
+    .set { font-size: 13px; line-height: 20px; color: var(--taste-muted); word-break: break-all; }
+    .weights { grid-column: 1 / -1; margin-top: 18px; border-top: 1px solid var(--taste-border); }
+    .weights div { display: flex; justify-content: space-between; align-items: baseline;
+                   padding: 9px 0; border-bottom: 1px solid var(--taste-border); font-size: 20px; }
+    .weights span { font-size: 12px; font-weight: 400; color: var(--taste-muted); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 16px; }
+    .name { grid-column: 1 / -1; margin-top: 12px; font-size: 12px; color: var(--taste-muted); }
+  </style>
+  <div class="card">
+    <div class="aa">Aa</div>
+    <div class="set">ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789</div>
+    <div class="weights">
+      <div style="font-weight:600">Review run <span>600 · headings, verdicts</span></div>
+      <div style="font-weight:400">Review run <span>400 · body, table cells</span></div>
+      <div class="mono" style="font-weight:400">review_run_1573 <span style="font-family: system-ui">400 · code, ids, counts</span></div>
+    </div>
+    <div class="name">system-ui + ui-monospace · no webfont is loaded</div>
+  </div>
+</template>
+
+<!-- Type scale: every style in use, largest first, at real size, labelled. -->
+<template id="type-scale" data-name="Type scale · display to caption" data-w="620">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink);
+            font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .wrap { padding: 24px; display: grid; gap: 14px; }
+    .row { display: flex; align-items: baseline; justify-content: space-between; gap: 20px;
+           padding-bottom: 12px; border-bottom: 1px solid var(--taste-border); }
+    .label { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
+             color: var(--taste-muted); white-space: nowrap; }
+    .muted { color: var(--taste-muted); }
+  </style>
+  <div class="wrap">
+    <div class="row"><span style="font-size:1.4rem;font-weight:600;line-height:1.2">Run 1573 · blocked</span><span class="label">h1 · 600 · 22.4/26.9 · 0</span></div>
+    <div class="row"><span style="font-size:1.05rem;font-weight:600;line-height:1.2">Findings</span><span class="label">h2 · 600 · 16.8/20.2 · 0</span></div>
+    <div class="row"><span style="font-size:1rem">The diff changes the review order.</span><span class="label">body · 400 · 16/24 · 0</span></div>
+    <div class="row"><span style="font-size:.85rem">Blocked at change scope · 2 findings</span><span class="label">small · 400 · 13.6/20.4 · 0</span></div>
+    <div class="row"><span class="muted" style="font-size:.8rem;font-family:ui-monospace,SFMono-Regular,Menlo,monospace">analyzer:import-layers</span><span class="label">mono · 400 · 12.8/20.5 · 0</span></div>
+    <div class="row" style="border-bottom:0"><span class="muted" style="font-size:.75rem">3 minutes ago</span><span class="label">caption · 400 · 12/18 · 0</span></div>
+  </div>
+</template>
+
+<!-- Signature: the moment people remember — one run, read top to bottom, evidence attached. -->
+<template id="signature" data-name="Signature · the run verdict with its evidence" data-w="880">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink);
+            font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .wrap { padding: 28px; }
+    .panel { background: var(--taste-surface); border: 1px solid var(--taste-border);
+             border-radius: .5rem; padding: 24px 26px; }
+    .top { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+    .verdict { font-size: 1.4rem; font-weight: 600; line-height: 1.2; }
+    .pill { font-size: .75rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+            color: var(--taste-danger); border: 1px solid var(--taste-danger);
+            border-radius: .75rem; padding: 2px 10px; }
+    .meta { margin-top: 4px; font-size: .85rem; color: var(--taste-muted); }
+    .findings { margin: 20px 0 0; padding: 0; list-style: none; }
+    .findings li { display: grid; grid-template-columns: 172px 1fr auto; gap: 16px; align-items: baseline;
+                   padding: 12px 0; border-top: 1px solid var(--taste-border); font-size: .9rem; }
+    .where { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8rem;
+             color: var(--taste-muted); overflow-wrap: anywhere; }
+    .scope { font-size: .75rem; color: var(--taste-muted); }
+    .evidence { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--taste-border);
+                display: flex; gap: 18px; font-size: .8rem; color: var(--taste-muted); }
+    .evidence b { color: var(--taste-ink); font-weight: 600; }
+  </style>
+  <div class="wrap">
+    <div class="panel">
+      <div class="top">
+        <div>
+          <div class="verdict">The review order changed</div>
+          <div class="meta">mergeCraft run 1573 · 3 findings · 2 blocking</div>
+        </div>
+        <span class="pill">Blocked</span>
+      </div>
+      <ul class="findings">
+        <li><span class="where">analyzers/order.py:88</span><span>Verification runs before the diff is scoped.</span><span class="scope">change</span></li>
+        <li><span class="where">agents/verify.py:214</span><span>Typed finding is dropped when the gate retries.</span><span class="scope">change</span></li>
+        <li><span class="where">mode: review</span><span>Second pass re-read the same diff twice.</span><span class="scope">run</span></li>
+      </ul>
+      <div class="evidence"><span><b>Evidence</b> · job log</span><span><b>Model</b> · independent</span><span><b>Tests</b> · 2 failed, 118 passed</span></div>
+    </div>
+  </div>
+</template>
+
+<!-- An element with its states side by side. -->
+<template id="states" data-name="States · status, focus, hover" data-w="560">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink);
+            font: 13px/18px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px 16px; padding: 24px; }
+    .cell { background: var(--taste-surface); border: 1px solid var(--taste-border);
+            border-radius: .375rem; padding: 10px 12px; }
+    .cell .k { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; }
+    .note { margin-top: 2px; font-size: .78rem; color: var(--taste-muted); }
+    .ok { background: var(--taste-success); }
+    .warn { background: var(--taste-warning); }
+    .bad { background: var(--taste-danger); }
+    a { display: inline-block; margin-top: 6px; font-size: .85rem; color: var(--taste-accent);
+        text-decoration: underline; text-underline-offset: 2px; }
+    a:focus-visible { outline: 2px solid var(--taste-accent); outline-offset: 2px; border-radius: .25rem; }
+    .focus { outline: 2px solid var(--taste-accent); outline-offset: 1px; }
+    .hover { background: color-mix(in srgb, var(--taste-accent) 8%, var(--taste-surface)); }
+  </style>
+  <div class="grid">
+    <div class="cell"><div class="k"><span class="dot ok"></span>Reviewed</div><div class="note">checks passed</div></div>
+    <div class="cell"><div class="k"><span class="dot warn"></span>Partial</div><div class="note">analyzer skipped</div></div>
+    <div class="cell"><div class="k"><span class="dot bad"></span>Blocked</div><div class="note">scope: change</div></div>
+    <div class="cell focus"><div class="k">Focus</div><div class="note">2px accent ring</div></div>
+    <div class="cell hover"><div class="k">Hover</div><div class="note">accent at 8%</div></div>
+    <div class="cell"><div class="k">Link</div><a href="#states">Open in hitl</a></div>
+  </div>
+</template>
+
+<!-- Application: the taste on an element the source does not have. -->
+<template id="application" data-name="Application · a dispatch card for one plan" data-w="620">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink);
+            font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .wrap { padding: 24px; }
+    .card { background: var(--taste-surface); border: 1px solid var(--taste-border);
+            border-radius: .5rem; padding: 16px 18px; }
+    .head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+    .plan { font-weight: 600; }
+    .id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8rem;
+          color: var(--taste-muted); }
+    .row { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+    .chip { font-size: .75rem; padding: 2px 8px; border-radius: .25rem;
+            border: 1px solid var(--taste-border); color: var(--taste-muted); }
+    .chip.live { color: var(--taste-success); border-color: var(--taste-success); }
+    .foot { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--taste-border);
+            font-size: .8rem; color: var(--taste-muted); display: flex; justify-content: space-between; }
+    .foot a { color: var(--taste-accent); text-decoration: underline; text-underline-offset: 2px; }
+    .foot a:focus-visible { outline: 2px solid var(--taste-accent); outline-offset: 2px; border-radius: .25rem; }
+  </style>
+  <div class="wrap">
+    <div class="card">
+      <div class="head"><span class="plan">Replace the review order</span><span class="id">plan 0014</span></div>
+      <div class="row"><span class="chip live">working</span><span class="chip">mini-ams2</span><span class="chip">claude</span><span class="chip">2 of 3</span></div>
+      <div class="foot"><span>branch design/review-order</span><a href="#application">Open PR</a></div>
+    </div>
+  </div>
+</template>
+
+<!-- Code: the one dark surface in a light page. -->
+<template id="code" data-name="Code · terminal block, dark on paper" data-w="560">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink);
+            font: 13px/18px system-ui, -apple-system, "Segoe UI", sans-serif; }
+    .wrap { padding: 24px; }
+    pre { margin: 0; padding: 14px 16px; border-radius: .5rem;
+          background: var(--taste-code-ground); color: var(--taste-code-ink);
+          font: .8rem/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .dim { color: var(--taste-code-muted); }
+  </style>
+  <div class="wrap">
+    <pre><span class="dim">$</span> mergecraft review --pr 1573
+<span class="dim">scope: change · 3 findings · 2 blocking</span>
+<span class="dim">evidence: job-log, model, tests</span></pre>
+  </div>
+</template>
+</body>
+</html>

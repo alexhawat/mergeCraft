@@ -14,6 +14,10 @@ from mergecraft.analyzers.registry import get_manifest
 from mergecraft.config import RepoSettings
 
 
+class _FatalCollectorError(BaseException):
+    """A collector failure outside ``Exception`` — an ordinary one is contained."""
+
+
 def test_adapters_overlap_and_keep_manifest_order(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -53,7 +57,11 @@ def test_adapters_overlap_and_keep_manifest_order(
 def test_fatal_adapter_failure_reaps_only_its_pipeline_children(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fatal_tool: str
 ) -> None:
-    """A collector failure cancels worker processes before propagating."""
+    """A collector failure that escapes ``Exception`` cancels worker processes first.
+
+    An ordinary ``Exception`` from an adapter is contained as a tool error; only
+    a ``BaseException`` (cancellation, interpreter shutdown) still propagates.
+    """
     import subprocess
     import sys
 
@@ -83,7 +91,7 @@ def test_fatal_adapter_failure_reaps_only_its_pipeline_children(
     def run_adapter(**kwargs: Any) -> adapters.AdapterRunResult:
         if kwargs["tool_id"] == fatal_tool:
             assert ready.wait(5), "the other workers must start before the fatal result"
-            raise RuntimeError("fatal adapter failure")
+            raise _FatalCollectorError("fatal adapter failure")
         _run_in_own_session(
             [sys.executable, "-c", "import time; time.sleep(30)"],
             cwd=tmp_path,
@@ -97,7 +105,7 @@ def test_fatal_adapter_failure_reaps_only_its_pipeline_children(
     monkeypatch.setattr(adapters, "run_adapter", run_adapter)
     started = time.monotonic()
     try:
-        with pytest.raises(RuntimeError, match="fatal adapter failure"):
+        with pytest.raises(_FatalCollectorError, match="fatal adapter failure"):
             pipeline.run_analyzer_pipeline(
                 repo_root=tmp_path,
                 changed_files=["a.py"],

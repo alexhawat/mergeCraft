@@ -201,8 +201,10 @@ async def _dismiss_unpassed_approval(
     and an agent can publish mid-run. When the final outcome is not ``passed``
     and the review this run holds was posted as an APPROVE, it is dismissed
     with the reason, so the pull request never keeps an approval from a run
-    that did not pass. Total: a failed dismissal is logged and recorded in the
-    trajectory, never raised.
+    that did not pass. A review published as a COMMENT is never dismissed: a
+    comment-only run has no approval, and a recorded downgrade proves none.
+    Total: a failed dismissal is logged and recorded in the trajectory, never
+    raised.
     """
     tool_context = ctx.tool_context
     if tool_context is None:
@@ -212,6 +214,16 @@ async def _dismiss_unpassed_approval(
     if review is None or review.verdict != "approve" or review.reviewed_sha is None:
         return False
     if not _approve_event_eligible(tool_context):
+        return False
+    if tool_context.comment_only_review:
+        # ``review_event: comment`` publishes the review as COMMENT even when the
+        # verdict is approve, so GitHub holds no approval to withdraw. Attempting
+        # the dismissal would only record a failure in the trajectory.
+        return False
+    if review.published_event not in (None, "APPROVE"):
+        # A receipt that proves a different published event is not an approval
+        # receipt. A recovered receipt leaves the field unset and keeps its
+        # dismissal path.
         return False
     if review is not review_before_publication and ctx.approval_withheld_reason is not None:
         # Published at finalize as a comment: there is no approval to dismiss.

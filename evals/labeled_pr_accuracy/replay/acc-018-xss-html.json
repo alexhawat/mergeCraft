@@ -1,0 +1,12 @@
+{
+  "findings": [
+    {
+      "path": "pkg/render.py",
+      "start_line": 2,
+      "end_line": 2,
+      "severity": "Critical",
+      "category": "Security & Privacy",
+      "message": "XSS via HTML concatenation"
+    }
+  ]
+}

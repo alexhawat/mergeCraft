@@ -9,7 +9,9 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -22,6 +24,7 @@ from tests.docs.support import (
     git_ref_exists,
     readme_agent_section_region,
 )
+from tests.release.consumer_pin_support import copy_consumer_pin_inputs
 
 AGENTS_MD = REPO_ROOT / "AGENTS-mergecraft.md"
 SKILL_MD = REPO_ROOT / "skills" / "mergecraft" / "SKILL.md"
@@ -150,6 +153,56 @@ def test_plugin_manifests() -> None:
 def test_slash_commands_exist() -> None:
     assert SETUP_CMD.is_file(), f"missing {SETUP_CMD.relative_to(REPO_ROOT)} (RD3.2)"
     assert REVIEW_CMD.is_file(), f"missing {REVIEW_CMD.relative_to(REPO_ROOT)} (RD3.2)"
+
+
+# --- plugin version (the manifest must track the package) ---------------------
+
+_RELEASE_TREE_FILES = (
+    "pyproject.toml",
+    "server.json",
+    "uv.lock",
+    "scripts/bump-version.sh",
+)
+
+
+def _copy_release_tree(destination: Path) -> None:
+    for relative in _RELEASE_TREE_FILES:
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(REPO_ROOT / relative, target)
+    copy_consumer_pin_inputs(destination)
+
+
+def test_plugin_version_matches_pyproject() -> None:
+    """The plugin manifest's version is the package version, not a second source."""
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    plugin = json.loads(_read(PLUGIN_JSON))
+    assert plugin.get("version") == project["project"]["version"], (
+        ".claude-plugin/plugin.json version must equal pyproject.toml project.version"
+    )
+
+
+def test_bump_version_script_updates_the_plugin_manifest(tmp_path: Path) -> None:
+    """A release bump rewrites the plugin manifest like server.json."""
+    _copy_release_tree(tmp_path)
+    documented = json.loads(
+        (tmp_path / "docs" / "consumer-release.json").read_text(encoding="utf-8")
+    )["version"]
+    new_version = "9.9.9.dev0"
+    result = subprocess.run(
+        ["bash", str(tmp_path / "scripts" / "bump-version.sh"), documented, new_version],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    plugin = json.loads((tmp_path / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+    assert plugin["version"] == new_version, (
+        "scripts/bump-version.sh must rewrite .claude-plugin/plugin.json version"
+    )
+    server = json.loads((tmp_path / "server.json").read_text(encoding="utf-8"))
+    assert server["version"] == new_version, "the script must still rewrite server.json"
 
 
 def test_copilot_instructions_point_at_agents_md() -> None:

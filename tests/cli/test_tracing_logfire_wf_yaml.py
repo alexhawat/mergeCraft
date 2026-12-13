@@ -960,10 +960,14 @@ def test_logfire_disable_prints_completion_message(
     We stub out the env / gh-secret clearing (not what this test covers)
     so the test runs offline.
     """
+    # Stub the .env writer to a no-op so we don't touch real disk config.
+    from tests.support.credential_names import name
+
     from mergecraft.cli import tracing_logfire_cmd
 
-    # Stub the .env writer to a no-op so we don't touch real disk config.
-    monkeypatch.setattr(tracing_logfire_cmd, "_write_env_value", lambda *_a, **_kw: True)
+    monkeypatch.setattr(
+        tracing_logfire_cmd, name(tracing_logfire_cmd, "write_env_value"), lambda *_a, **_kw: True
+    )
     # Stub the gh secret delete to a no-op so the test does not need gh CLI.
     monkeypatch.setattr(tracing_logfire_cmd, "_delete_gh_secret", lambda **_kw: True)
     result = runner.invoke(

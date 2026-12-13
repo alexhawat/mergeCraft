@@ -8,8 +8,15 @@ Exports:
         RepeatProtocol — Operator-approved held-out context and repeat schedule.
     Functions:
         context_sha256 — Fingerprint the exact pre-patch repository inputs.
+        draw_sample — Record one draw with the seed derived from its population.
         run_campaign — Record each provider's live runs with existing eval receipts.
+        seal_resolution_addendum — Seal one late resolution of sealed disagreements.
         summarize_campaign — Verify and rescore the saved campaign without credentials.
+
+The campaign directory is the parent of the results directory. Before the
+first review attempt the run records the label seals there (``seals.json``),
+and it appends every attempt to the attempt log (``attempts.jsonl``) before the
+review starts and again when it ends. Both are published with the runs.
 """
 
 from __future__ import annotations
@@ -19,24 +26,51 @@ import asyncio
 import hashlib
 import json
 import math
-import random
 import re
-import statistics
 import tempfile
-from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Literal, NamedTuple
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from mergecraft.config import load_repo_settings
+from mergecraft.evals.artifacts import resolve_verified as _resolve_verified
 from mergecraft.evals.benchmark import (
     BenchmarkResultSet,
     DetectionCase,
     run_structural_replay,
     write_result_set,
+)
+from mergecraft.evals.campaign import (
+    MAX_SAMPLE_FRACTION,
+    MIN_SAMPLE_POPULATION,
+    CampaignAttemptEvent,
+    CampaignSample,
+    append_attempt_event,
+    attempt_history,
+    case_draw_error,
+    discarded_attempts,
+    read_attempt_log,
+    sample_seed,
+)
+from mergecraft.evals.campaign_metrics import (
+    BOOTSTRAP_SAMPLES,
+    BOOTSTRAP_SEED,
+    CaseRecord,
+    RunRecords,
+    provider_metrics,
+    score_case,
+)
+from mergecraft.evals.campaign_metrics import _ratio as _ratio
+from mergecraft.evals.labelling import (
+    LabelSeal,
+    LabelSeals,
+    canonical_sha256,
+    load_label_receipt,
+    seal_labels,
+    verify_seal_content,
 )
 from mergecraft.evals.live_run import (
     ReviewBudget,
@@ -48,17 +82,11 @@ from mergecraft.evals.live_run import (
 )
 from mergecraft.evals.publication import (
     BenchmarkCampaignManifest,
-    _percentile,
     _provider_metrics,
-    _resolve_verified,
     _validate_common_protocol,
     validate_campaign_artifacts,
 )
-from mergecraft.evals.scoring import (
-    load_baseline_issues,
-    load_reported_findings,
-    score_findings,
-)
+from mergecraft.evals.scoring import load_baseline_issues, load_reported_findings
 from mergecraft.evidence.packet import MergeEvidencePacket
 from mergecraft.run_outcome import RunOutcome
 from mergecraft.tracing.sinks import read_jsonl_events
@@ -67,13 +95,14 @@ from mergecraft.utils.atomic_write import write_text_atomically
 from mergecraft.utils.run_bounds import round_budget_multiplier
 
 if TYPE_CHECKING:
+    from mergecraft.evals.campaign import AttemptKey, AttemptOutcome, AttemptRecord
     from mergecraft.evals.judge_calibration import JudgeCalibrationReport
     from mergecraft.evals.live_run import ReviewFn
     from mergecraft.evals.publication import CampaignCase
 
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
-_BOOTSTRAP_SAMPLES = 2000
-_BOOTSTRAP_SEED = 1379
+SEALS_FILENAME = "seals.json"
+ATTEMPT_LOG_FILENAME = "attempts.jsonl"
 RecordedCost = Annotated[float, Field(ge=0, allow_inf_nan=False)]
 
 
@@ -102,6 +131,7 @@ class _RunReceipt(BaseModel):
     context_sha256: dict[str, Sha256]
     single_attempt_cases: list[str]
     recorded_costs: dict[str, RecordedCost]
+    case_attempts: dict[str, int] = Field(default_factory=dict)
 
 
 @dataclass
@@ -121,7 +151,7 @@ class _Campaign:
     manifest_path: Path
     manifest: BenchmarkCampaignManifest
     cases: list[DetectionCase]
-    judge: JudgeCalibrationReport
+    judge: JudgeCalibrationReport | None
 
 
 @dataclass
@@ -135,17 +165,6 @@ class _Spend:
     def exhausted(self) -> bool:
         """Return whether the reported spend has reached the global ceiling."""
         return self.known_usd >= self.ceiling_usd
-
-
-class _Counts(NamedTuple):
-    """One case attempt's counts for the clustered statistics."""
-
-    found: int
-    issues: int
-    reported: int
-    clean_reviews: int
-    clean_reviews_with_findings: int
-    clean_findings: int
 
 
 def context_sha256(root: Path) -> str:
@@ -195,7 +214,13 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _load_campaign(protocol_path: Path) -> _Campaign:
+def _recorded_seals(results_dir: Path) -> LabelSeals | None:
+    """The label seals recorded beside ``results_dir``, if the campaign has sealed yet."""
+    path = results_dir.resolve().parent / SEALS_FILENAME
+    return LabelSeals.model_validate_json(path.read_bytes()) if path.is_file() else None
+
+
+def _load_campaign(protocol_path: Path, *, seals: LabelSeals | None = None) -> _Campaign:
     """Verify the published campaign prerequisites and each held-out input."""
     protocol_bytes = protocol_path.read_bytes()
     protocol = RepeatProtocol.model_validate_json(protocol_bytes)
@@ -213,7 +238,12 @@ def _load_campaign(protocol_path: Path) -> _Campaign:
         for model in manifest.models
     ):
         raise ValueError("provider names must be safe path components")
-    judge = validate_campaign_artifacts(manifest, manifest_root=manifest_path.parent)
+    if manifest.max_attempts_per_case is None:
+        raise ValueError("the campaign manifest declares no max_attempts_per_case")
+    draw_error = case_draw_error(manifest)
+    if draw_error is not None:
+        raise ValueError(draw_error)
+    judge = validate_campaign_artifacts(manifest, manifest_root=manifest_path.parent, seals=seals)
 
     cases = []
     defect_cases = clean_cases = 0
@@ -388,7 +418,11 @@ def _review_fn(
             if any(not isinstance(row, dict) for row in findings):
                 raise ReviewRunFailed(f"{case.case_id}: invalid structured findings")
             load_reported_findings(payload)
-            return ReviewOutcome(findings=findings, cost_usd=cost)
+            return ReviewOutcome(
+                findings=findings,
+                cost_usd=cost,
+                verdict=packet.agent_terminal_verdict or "none",
+            )
 
     return review
 
@@ -398,12 +432,120 @@ def _result_path(results_dir: Path, repetition: int, provider: str) -> Path:
     return results_dir / f"repeat-{repetition:03d}-{provider}.json"
 
 
-def run_campaign(protocol_path: Path, results_dir: Path) -> None:
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _sealed(campaign: _Campaign, campaign_dir: Path) -> LabelSeals | None:
+    """Return the recorded seals after checking them, or ``None`` when none exist yet."""
+    path = campaign_dir / SEALS_FILENAME
+    if not path.exists():
+        return None
+    seals = LabelSeals.model_validate_json(path.read_bytes())
+    verify_seal_content(seals, manifest_root=campaign.manifest_path.parent)
+    current = seal_labels(
+        campaign.manifest, manifest_root=campaign.manifest_path.parent, sealed_at=_now()
+    )
+    if {rater: seal.path for rater, seal in seals.label_sets.items()} != {
+        rater: seal.path for rater, seal in current.label_sets.items()
+    } or seals.resolution.path != current.resolution.path:
+        raise ValueError("the recorded seals do not name the receipt's label files")
+    return seals
+
+
+def _attempt_plan(
+    campaign: _Campaign, campaign_dir: Path, discard_reason: str | None
+) -> tuple[dict[AttemptKey, list[AttemptRecord]], dict[AttemptKey, int]]:
+    """Read the attempt log and number the attempt each case gets in this run."""
+    path = campaign_dir / ATTEMPT_LOG_FILENAME
+    history = attempt_history(read_attempt_log(path)) if path.exists() else {}
+    ceiling = campaign.manifest.max_attempts_per_case
+    assert ceiling is not None
+    open_attempts = [
+        key
+        for key, attempts in history.items()
+        if attempts[-1].outcome not in ("failed", "discarded")
+    ]
+    if open_attempts and not (discard_reason or "").strip():
+        raise ValueError(
+            "the attempt log holds earlier attempts; re-running discards them and needs a reason"
+        )
+    planned: dict[AttemptKey, int] = {}
+    for repetition in range(1, campaign.protocol.repetitions + 1):
+        for model in campaign.manifest.models:
+            for case in campaign.cases:
+                key = (model, repetition, case.case_id)
+                planned[key] = len(history.get(key, [])) + 1
+                if planned[key] > ceiling:
+                    raise ValueError(
+                        f"{case.case_id} would exceed max_attempts_per_case ({ceiling}) "
+                        f"for {model} run {repetition}"
+                    )
+    return history, planned
+
+
+def _logged_review(
+    review: ReviewFn,
+    *,
+    log_path: Path,
+    model: str,
+    repetition: int,
+    planned: dict[AttemptKey, int],
+    kept: dict[str, int],
+) -> ReviewFn:
+    """Append each attempt to the log before the review starts and when it ends."""
+
+    def logged(case: DetectionCase) -> ReviewOutcome | list[dict[str, Any]]:
+        start = CampaignAttemptEvent(
+            model=model,
+            repetition=repetition,
+            case_id=case.case_id,
+            attempt=planned[(model, repetition, case.case_id)],
+            event="start",
+            at=_now(),
+        )
+        append_attempt_event(log_path, start)
+
+        def ended(outcome: AttemptOutcome, reason: str | None = None) -> None:
+            append_attempt_event(
+                log_path,
+                start.model_copy(
+                    update={"event": "end", "at": _now(), "outcome": outcome, "reason": reason}
+                ),
+            )
+
+        try:
+            outcome = review(case)
+        except ReviewRunFailed as exc:
+            ended("failed", f"ReviewRunFailed: {exc}")
+            raise
+        except Exception as exc:
+            ended("failed", type(exc).__name__)
+            raise
+        ended("completed")
+        kept[case.case_id] = start.attempt
+        return outcome
+
+    return logged
+
+
+def run_campaign(
+    protocol_path: Path, results_dir: Path, *, discard_reason: str | None = None
+) -> None:
     """Run the exact recorded schedule in a new results directory.
+
+    The label seals are recorded in the campaign directory (the parent of
+    ``results_dir``) before the first attempt, and every attempt is appended to
+    the attempt log there. Re-running after a discarded run keeps the log; the
+    earlier attempts are marked discarded with ``discard_reason``, and no case
+    may exceed the manifest's ``max_attempts_per_case``.
 
     Args:
         protocol_path (Path): Approved protocol document pinning the inputs.
         results_dir (Path): A new directory for raw findings and result sets.
+        discard_reason (str | None): Why earlier attempts in the log are
+            discarded; required when the log holds an attempt not yet failed or
+            discarded.
 
     Raises:
         ValueError: If evidence, credentials, budgets, or execution pins do not qualify.
@@ -414,7 +556,7 @@ def run_campaign(protocol_path: Path, results_dir: Path) -> None:
         ...
         FileNotFoundError: ...
     """
-    campaign = _load_campaign(protocol_path)
+    campaign = _load_campaign(protocol_path, seals=_recorded_seals(results_dir))
     manifest = campaign.manifest
     template = run_structural_replay()
     if template.pins.working_tree_clean is not True:
@@ -424,7 +566,31 @@ def run_campaign(protocol_path: Path, results_dir: Path) -> None:
         raise ValueError("live credentials must be available for each pinned model")
 
     results_dir = results_dir.resolve()
+    campaign_dir = results_dir.parent
+    seals = _sealed(campaign, campaign_dir)
+    history, planned = _attempt_plan(campaign, campaign_dir, discard_reason)
     results_dir.mkdir(parents=True)
+    log_path = campaign_dir / ATTEMPT_LOG_FILENAME
+    if seals is None:
+        seals = seal_labels(manifest, manifest_root=campaign.manifest_path.parent, sealed_at=_now())
+        write_text_atomically(campaign_dir / SEALS_FILENAME, seals.model_dump_json(indent=2) + "\n")
+    for (model, repetition, case_id), attempts in sorted(history.items()):
+        last = attempts[-1]
+        if last.outcome in ("failed", "discarded"):
+            continue
+        append_attempt_event(
+            log_path,
+            CampaignAttemptEvent(
+                model=model,
+                repetition=repetition,
+                case_id=case_id,
+                attempt=last.attempt,
+                event="discard" if last.outcome == "completed" else "end",
+                at=_now(),
+                outcome=None if last.outcome == "completed" else "discarded",
+                reason=(discard_reason or "").strip(),
+            ),
+        )
     budget = ReviewBudget(
         per_review_timeout_seconds=manifest.per_review_timeout_seconds,
         per_review_token_limit=manifest.per_review_token_limit,
@@ -437,15 +603,28 @@ def run_campaign(protocol_path: Path, results_dir: Path) -> None:
                 raise ValueError("reported campaign spend ceiling reached before all runs")
             provider = model.split("/", 1)[0]
             pins = template.pins.model_copy(
-                update={"corpus_commit": manifest.corpus_commit, "recorded_at": datetime.now(UTC)}
+                update={
+                    "corpus_commit": manifest.corpus_commit,
+                    "recorded_at": datetime.now(UTC),
+                    "line_slack": manifest.scoring_line_slack,
+                }
             )
             observations = _ReviewObservations()
+            kept: dict[str, int] = {}
             detection = run_live_detection(
                 campaign.cases,
                 provider=provider,
                 model=model,
-                review_fn=_review_fn(model, budget, campaign, spend, observations),
+                review_fn=_logged_review(
+                    _review_fn(model, budget, campaign, spend, observations),
+                    log_path=log_path,
+                    model=model,
+                    repetition=repetition,
+                    planned=planned,
+                    kept=kept,
+                ),
                 results_dir=results_dir,
+                slack=manifest.scoring_line_slack,
                 immutable_model_pin=model,
                 budget=budget,
             )
@@ -462,62 +641,11 @@ def run_campaign(protocol_path: Path, results_dir: Path) -> None:
                 context_sha256=campaign.protocol.context_sha256,
                 single_attempt_cases=observations.single_attempt_cases,
                 recorded_costs=observations.recorded_costs,
+                case_attempts=kept,
             )
             write_text_atomically(path.with_suffix(".receipt.json"), receipt.model_dump_json())
     if spend.known_usd > spend.ceiling_usd:
         raise ValueError("reported campaign spend exceeded the approved ceiling")
-
-
-def _sum_counts(rows: list[_Counts]) -> _Counts:
-    """Pool counts before taking a ratio."""
-    return (
-        _Counts(*(sum(column) for column in zip(*rows, strict=True)))
-        if rows
-        else _Counts(0, 0, 0, 0, 0, 0)
-    )
-
-
-def _ratio(numerator: int, denominator: int) -> float | None:
-    """Keep undefined rates null."""
-    return numerator / denominator if denominator else None
-
-
-def _intervals(clusters: list[_Counts]) -> dict[str, tuple[float, float] | None]:
-    """Draw whole case IDs with replacement, carrying all their attempts."""
-    randomizer = random.Random(_BOOTSTRAP_SEED)
-    precision: list[float] = []
-    recall: list[float] = []
-    if len(clusters) >= 2:
-        for _ in range(_BOOTSTRAP_SAMPLES):
-            counts = _sum_counts(randomizer.choices(clusters, k=len(clusters)))
-            if counts.reported:
-                precision.append(counts.found / counts.reported)
-            if counts.issues:
-                recall.append(counts.found / counts.issues)
-    return {
-        f"{name}_interval_95": (_percentile(values, 0.025), _percentile(values, 0.975))
-        if values
-        else None
-        for name, values in (("precision", precision), ("recall", recall))
-    }
-
-
-def _score_case(raw: bytes, case: DetectionCase, slack: int) -> _Counts:
-    """Rescore verified raw findings after dropping same-location duplicates."""
-    issues = load_baseline_issues(json.loads(case.baseline_path.read_bytes()))
-    findings = load_reported_findings(json.loads(raw))
-    duplicates = set(score_findings([], findings, slack=0).duplicate_finding_indexes)
-    unique = [row for index, row in enumerate(findings) if index not in duplicates]
-    scored = score_findings(issues, unique, closed_world=case.closed_world, slack=slack)
-    clean = not issues
-    return _Counts(
-        scored.found,
-        len(issues),
-        len(unique),
-        int(clean),
-        int(clean and bool(unique)),
-        len(unique) if clean else 0,
-    )
 
 
 def _summarize_provider(
@@ -525,11 +653,7 @@ def _summarize_provider(
 ) -> dict[str, object]:
     """Use the existing raw artifact validator before duplicate-aware scoring."""
     cases = {case.case_id: case for case in campaign.cases}
-    clusters: dict[str, list[_Counts]] = defaultdict(list)
-    per_run: list[dict[str, float | None]] = []
-    costs: list[float] = []
-    lower_bound_costs: list[float] = []
-    latencies: list[float] = []
+    records: list[RunRecords] = []
     for result, run_receipt in runs:
         _provider_metrics(
             campaign.manifest, result, model, manifest_root=campaign.manifest_path.parent
@@ -543,58 +667,33 @@ def _summarize_provider(
             cost > campaign.manifest.per_review_cost_budget_usd for cost in recorded_costs.values()
         ):
             raise ValueError(f"invalid recorded review costs for {model}")
-        lower_bound_costs.extend(recorded_costs.values())
-        run_rows: list[_Counts] = []
+        rows: list[CaseRecord] = []
         for row in sorted(detection.case_results, key=lambda row: row.case_id):
             receipt = row.execution_receipt
             assert receipt is not None
             raw = Path(receipt.raw_findings_path).read_bytes()
             if hashlib.sha256(raw).hexdigest() != receipt.raw_findings_sha256:
                 raise ValueError(f"case {row.case_id} raw findings hash drift")
-            counts = _score_case(raw, cases[row.case_id], result.pins.line_slack)
-            run_rows.append(counts)
-            clusters[row.case_id].append(counts)
-            latencies.append(receipt.elapsed_seconds)
-            if receipt.cost_usd is not None:
-                if recorded_costs.get(row.case_id) != receipt.cost_usd:
-                    raise ValueError(f"case {row.case_id} recorded cost disagrees with receipt")
-                costs.append(receipt.cost_usd)
-        run = _sum_counts(run_rows)
-        per_run.append(
-            {
-                "precision": _ratio(run.found, run.reported),
-                "recall": _ratio(run.found, run.issues),
-            }
-        )
-    count_clusters = [_sum_counts(rows) for _, rows in sorted(clusters.items())]
-    total = _sum_counts(count_clusters)
-    stdev = {}
-    for metric in ("precision", "recall"):
-        values = [value for row in per_run if (value := row[metric]) is not None]
-        stdev[f"{metric}_run_stdev"] = statistics.stdev(values) if len(values) > 1 else None
-    reviews = len(latencies)
-    cost_complete = len(costs) == reviews
-    f1 = _ratio(2 * total.found, total.issues + total.reported)
-    return {
-        "model": model,
-        "provider": model.split("/", 1)[0],
-        "completed_reviews": reviews,
-        "counts": total._asdict(),
-        "precision": _ratio(total.found, total.reported),
-        "recall": _ratio(total.found, total.issues),
-        "f1": f1,
-        **_intervals(count_clusters),
-        **stdev,
-        "per_run": per_run,
-        "clean_case_fp_rate": _ratio(total.clean_reviews_with_findings, total.clean_reviews),
-        "findings_per_clean_review": _ratio(total.clean_findings, total.clean_reviews),
-        "median_latency_seconds": statistics.median(latencies),
-        "cost_known_reviews": len(costs),
-        "cost_partial_reviews": len(lower_bound_costs) - len(costs),
-        "known_spend_usd": math.fsum(lower_bound_costs) if lower_bound_costs else None,
-        "total_cost_usd": math.fsum(costs) if cost_complete else None,
-        "median_cost_usd": statistics.median(costs) if cost_complete else None,
-    }
+            case = cases[row.case_id]
+            counts = score_case(
+                json.loads(raw),
+                load_baseline_issues(json.loads(case.baseline_path.read_bytes())),
+                closed_world=case.closed_world,
+                slack=campaign.manifest.scoring_line_slack,
+                verdict=receipt.verdict,
+            )
+            if receipt.cost_usd is not None and recorded_costs.get(row.case_id) != receipt.cost_usd:
+                raise ValueError(f"case {row.case_id} recorded cost disagrees with receipt")
+            rows.append(
+                CaseRecord(
+                    case_id=row.case_id,
+                    counts=counts,
+                    elapsed_seconds=receipt.elapsed_seconds,
+                    cost_usd=receipt.cost_usd,
+                )
+            )
+        records.append(RunRecords(rows=rows, recorded_costs=recorded_costs))
+    return provider_metrics(model, records)
 
 
 def summarize_campaign(protocol_path: Path, results_dir: Path) -> dict[str, object]:
@@ -616,7 +715,8 @@ def summarize_campaign(protocol_path: Path, results_dir: Path) -> dict[str, obje
         ...
         FileNotFoundError: ...
     """
-    campaign = _load_campaign(protocol_path)
+    seals = _recorded_seals(results_dir)
+    campaign = _load_campaign(protocol_path, seals=seals)
     all_results: dict[str, list[tuple[BenchmarkResultSet, _RunReceipt]]] = {}
     result_hashes = {}
     raw_dirs: set[Path] = set()
@@ -628,6 +728,8 @@ def summarize_campaign(protocol_path: Path, results_dir: Path) -> dict[str, obje
             result = BenchmarkResultSet.model_validate_json(data)
             if result.detection is None or result.pins.working_tree_clean is not True:
                 raise ValueError(f"{path.name}: missing clean-checkout detection result")
+            if result.pins.line_slack != campaign.manifest.scoring_line_slack:
+                raise ValueError(f"{path.name}: line slack is not the campaign's line slack")
             raw_dir = Path(result.detection.raw_findings_dir).resolve()
             if raw_dir in raw_dirs or raw_dir.parent != (results_dir / "raw-findings").resolve():
                 raise ValueError(f"{path.name}: repeated or out-of-campaign raw findings directory")
@@ -647,11 +749,27 @@ def summarize_campaign(protocol_path: Path, results_dir: Path) -> dict[str, obje
             all_results[model].append((result, receipt))
             result_hashes[path.name] = result_sha256
             result_hashes[receipt_path.name] = hashlib.sha256(receipt_bytes).hexdigest()
-    _validate_common_protocol(
-        [result for runs in all_results.values() for result, _ in runs], campaign.judge
+    loaded_runs = [result for runs in all_results.values() for result, _ in runs]
+    _validate_common_protocol(loaded_runs, campaign.judge)
+    # Convention 14: the labels were frozen before the first provider call.
+    label_receipt = load_label_receipt(
+        campaign.manifest,
+        manifest_root=campaign.manifest_path.parent,
+        first_run_at=min(result.pins.recorded_at for result in loaded_runs),
+        seals=seals,
+    )
+    log_path = results_dir.resolve().parent / ATTEMPT_LOG_FILENAME
+    if not log_path.is_file():
+        raise ValueError("the campaign attempt log is missing")
+    discarded = discarded_attempts(
+        attempt_history(read_attempt_log(log_path)), campaign.manifest.models
     )
     providers = [
-        _summarize_provider(campaign, model, results) for model, results in all_results.items()
+        {
+            **_summarize_provider(campaign, model, results),
+            "discarded_attempts": discarded[model],
+        }
+        for model, results in all_results.items()
     ]
     spend = math.fsum(
         float(value) for row in providers if isinstance(value := row["known_spend_usd"], float)
@@ -671,18 +789,111 @@ def summarize_campaign(protocol_path: Path, results_dir: Path) -> dict[str, obje
         "input_result_sha256": result_hashes,
         "case_count": len(campaign.cases),
         "repetitions": campaign.protocol.repetitions,
-        "bootstrap_samples": _BOOTSTRAP_SAMPLES,
-        "bootstrap_seed": _BOOTSTRAP_SEED,
+        "bootstrap_samples": BOOTSTRAP_SAMPLES,
+        "bootstrap_seed": BOOTSTRAP_SEED,
+        "label_receipt": {
+            "raters": label_receipt.raters,
+            "case_kappa": label_receipt.agreement.case_kappa if label_receipt.agreement else None,
+            "location_agreement": (
+                label_receipt.agreement.location_agreement if label_receipt.agreement else None
+            ),
+        },
         "providers": providers,
     }
+
+
+def seal_resolution_addendum(protocol_path: Path, results_dir: Path, addendum: str) -> LabelSeal:
+    """Seal one late resolution file and record it beside the campaign's seals.
+
+    The addendum (a path relative to the manifest's directory) must name the
+    sealed resolution's hash in ``amends``; which cases it may settle is checked
+    by the summary and by the release gate.
+
+    Args:
+        protocol_path (Path): The approved protocol.
+        results_dir (Path): The campaign's results directory.
+        addendum (str): The addendum's path relative to the manifest directory.
+
+    Returns:
+        LabelSeal: The addendum's seal.
+
+    Raises:
+        ValueError: No seals exist yet, one is already sealed, or it names
+            another resolution.
+    """
+    protocol = RepeatProtocol.model_validate_json(protocol_path.read_bytes())
+    manifest_path = _resolve_verified(
+        protocol_path.parent, protocol.campaign_manifest, protocol.campaign_sha256
+    )
+    seals_path = results_dir.resolve().parent / SEALS_FILENAME
+    if not seals_path.is_file():
+        raise ValueError("no label seals are recorded for this campaign")
+    seals = LabelSeals.model_validate_json(seals_path.read_bytes())
+    if seals.addendum is not None:
+        raise ValueError("the campaign already has a sealed resolution addendum")
+    relative = Path(addendum)
+    path = manifest_path.parent / relative
+    if relative.is_absolute() or ".." in relative.parts or not path.is_file():
+        raise ValueError("the addendum must be a file below the manifest directory")
+    document = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(document, dict) or document.get("amends") != seals.resolution.sha256:
+        raise ValueError("the addendum does not name the sealed resolution")
+    seal = LabelSeal(path=relative.as_posix(), sha256=canonical_sha256(path), sealed_at=_now())
+    sealed = seals.model_copy(update={"addendum": seal})
+    write_text_atomically(seals_path, sealed.model_dump_json(indent=2) + "\n")
+    return seal
+
+
+def draw_sample(population_path: Path, campaign_id: str, size: int) -> CampaignSample:
+    """Record one draw of ``size`` candidates from a population file.
+
+    The population is a JSON list of pull-request URLs. The seed is derived
+    from the population and the campaign id (``sample_seed``), so it is fixed
+    before anything is drawn.
+
+    Args:
+        population_path (Path): JSON list of candidate pull-request URLs.
+        campaign_id (str): The campaign id the manifest will carry.
+        size (int): How many candidates to draw.
+
+    Returns:
+        CampaignSample: The ``samples`` entry for the manifest, with no exclusions.
+
+    Raises:
+        ValueError: The population or the size is outside what the gate accepts.
+    """
+    population = json.loads(population_path.read_text(encoding="utf-8"))
+    if not isinstance(population, list) or not all(isinstance(url, str) for url in population):
+        raise ValueError("the population must be a JSON list of pull-request URLs")
+    if len(population) < MIN_SAMPLE_POPULATION:
+        raise ValueError(f"the population must hold at least {MIN_SAMPLE_POPULATION} candidates")
+    if size > MAX_SAMPLE_FRACTION * len(population):
+        raise ValueError("a draw may take at most half of its population")
+    return CampaignSample(
+        seed=sample_seed(population, campaign_id), population=sorted(population), size=size
+    )
 
 
 def _main() -> None:
     """Expose operator-only live execution and credential-free rescore."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
-    parser.add_argument("command", choices=["run", "summarize", "context-sha256"])
-    parser.add_argument("path", type=Path, help="Repeat protocol, or repo/ for context-sha256.")
+    parser.add_argument(
+        "command", choices=["run", "summarize", "context-sha256", "seal-addendum", "draw"]
+    )
+    parser.add_argument(
+        "path",
+        type=Path,
+        help="Repeat protocol, repo/ for context-sha256, or the population file for draw.",
+    )
     parser.add_argument("results_dir", type=Path, nargs="?")
+    parser.add_argument("addendum", nargs="?", help="seal-addendum: path below the manifest.")
+    parser.add_argument("--campaign-id", default=None, help="draw: the campaign id.")
+    parser.add_argument("--size", type=int, default=None, help="draw: candidates to draw.")
+    parser.add_argument(
+        "--discard-reason",
+        default=None,
+        help="run: why the attempts already in the attempt log are discarded.",
+    )
     args = parser.parse_args()
     try:
         import sys
@@ -692,10 +903,21 @@ def _main() -> None:
                 parser.error("context-sha256 expects only the repository directory")
             sys.stdout.write(context_sha256(args.path) + "\n")
             return
+        if args.command == "draw":
+            if args.campaign_id is None or args.size is None:
+                parser.error("draw requires --campaign-id and --size")
+            sample = draw_sample(args.path, args.campaign_id, args.size)
+            sys.stdout.write(sample.model_dump_json(indent=2) + "\n")
+            return
         if args.results_dir is None:
             parser.error(f"{args.command} requires a results directory")
         if args.command == "run":
-            run_campaign(args.path, args.results_dir)
+            run_campaign(args.path, args.results_dir, discard_reason=args.discard_reason)
+        elif args.command == "seal-addendum":
+            if args.addendum is None:
+                parser.error("seal-addendum requires the addendum path")
+            seal = seal_resolution_addendum(args.path, args.results_dir, args.addendum)
+            sys.stdout.write(seal.model_dump_json() + "\n")
         else:
             json.dump(summarize_campaign(args.path, args.results_dir), sys.stdout, indent=2)
             sys.stdout.write("\n")

@@ -1,0 +1,12 @@
+{
+  "findings": [
+    {
+      "path": "pkg/cache.py",
+      "start_line": 2,
+      "end_line": 2,
+      "severity": "Major",
+      "category": "Functional Correctness",
+      "message": "None.upper when key missing"
+    }
+  ]
+}

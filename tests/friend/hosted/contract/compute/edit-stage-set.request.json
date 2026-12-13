@@ -1,0 +1,14 @@
+{
+  "body": {
+    "configText": "providers:\n  - label: openai\n    harness: opencode\n    envIndex: 1\n    models:\n      - id: gpt-5\n        modelIndex: 1\n  - label: anthropic\n    harness: opencode\n    envIndex: 2\n    models:\n      - id: claude-sonnet\n        modelIndex: 1\nmodels:\n  - openai/gpt-5\n  - anthropic/claude-sonnet\nagents:\n  reviewer:\n    role: reviewer\n    modelChain:\n      - openai/gpt-5\n  verifier:\n    role: verifier\n    modelChain:\n      - anthropic/claude-sonnet\n",
+    "operations": [
+      {
+        "kind": "stage.set",
+        "path": "review.maxReviewRounds",
+        "value": 2
+      }
+    ]
+  },
+  "method": "POST",
+  "path": "/api/hosted/edit"
+}

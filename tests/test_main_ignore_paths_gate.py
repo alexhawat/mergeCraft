@@ -8,6 +8,7 @@ passes with "nothing to review" and approval is left to a human. Any doubt revie
 from __future__ import annotations
 
 import base64
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -17,6 +18,15 @@ from mergecraft.config.settings import RepoSettings
 from mergecraft.main import SkipAgentReview, _ignore_paths_gate
 from mergecraft.mcp.tool_state import init_tool_state
 from mergecraft.review_policy.ignore_paths import ReviewIgnore
+from tests.support.policy_fixtures import commit_all, init_git_repo
+
+#: The run's checkout: a real repository whose one commit is the event's base, as
+#: the skip path needs (policy is read from the base commit, which must be there).
+_CHECKOUT: dict[str, str] = {}
+
+
+def _base_sha() -> str:
+    return _CHECKOUT["base"]
 
 
 class _Scm:
@@ -26,10 +36,18 @@ class _Scm:
         *,
         fail: bool = False,
         renames: dict[str, str] | None = None,
+        head_sha: str = "a" * 40,
     ) -> None:
         self.files = files
         self.fail = fail
         self.renames = renames or {}
+        self.head_sha = head_sha
+
+    async def get_pull(self, owner: str, repo: str, pull_number: int) -> dict[str, Any]:
+        # The listing is pinned to the run's head and base: the live pull request
+        # answers with the same identity the event carries.
+        del owner, repo, pull_number
+        return {"head": {"sha": self.head_sha}, "base": {"sha": _base_sha()}}
 
     async def get(self, path: str, **kwargs: Any) -> Any:
         if path.endswith("/files"):
@@ -58,15 +76,24 @@ def _ctx(
         tool_context=SimpleNamespace(
             repo=SimpleNamespace(owner="acme", name="demo"),
             scm=_Scm(files, fail=fail, renames=renames),
+            tool_state=state,
         ),
-        gh_event={"pull_request": {"number": 3, "base": {"sha": "b" * 40}}},
+        gh_event={
+            "pull_request": {"number": 3, "base": {"sha": _base_sha()}, "head": {"sha": "a" * 40}}
+        },
         settings_snapshot_operator_owned=True,
     )
 
 
 @pytest.fixture(autouse=True)
-def _pr_event(monkeypatch: pytest.MonkeyPatch) -> None:
+def _pr_event(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request_target")
+    # Policy is evaluated on an all-ignored pull request; the run's checkout
+    # holds the base commit and no policy tree.
+    checkout = init_git_repo(tmp_path / "checkout")
+    (checkout / "README.md").write_text("base\n", encoding="utf-8")
+    _CHECKOUT["base"] = commit_all(checkout, "base")
+    monkeypatch.chdir(checkout)
     monkeypatch.delenv("INPUT_IGNORE_PATHS", raising=False)
 
 
@@ -145,15 +172,14 @@ async def test_renaming_between_ignored_names_is_still_all_ignored() -> None:
 # a broad glob the pull request adds to its own config never takes its other files out
 # of review.
 _BROAD_HEAD_CONFIG = "review:\n  ignorePaths:\n    - '**'\n"
-_HEAD_SHA = "h" * 40
-_BASE_SHA = "b" * 40
+_HEAD_SHA = "e" * 40
 
 
 class _RefScm(_Scm):
     """Serves ``.mergecraft/config.yaml`` per ref: plain at base, broad at head."""
 
     def __init__(self, files: list[str]) -> None:
-        super().__init__(files)
+        super().__init__(files, head_sha=_HEAD_SHA)
         self.config_refs: list[str] = []
 
     async def get(self, path: str, **kwargs: Any) -> Any:
@@ -174,7 +200,7 @@ def _config_edit_ctx(*, operator_owned: bool, settings: RepoSettings | None = No
     ctx = _ctx(files, settings=settings)
     ctx.tool_context.scm = _RefScm(files)
     ctx.gh_event = {
-        "pull_request": {"number": 3, "base": {"sha": _BASE_SHA}, "head": {"sha": _HEAD_SHA}}
+        "pull_request": {"number": 3, "base": {"sha": _base_sha()}, "head": {"sha": _HEAD_SHA}}
     }
     ctx.settings_snapshot_operator_owned = operator_owned
     return ctx
@@ -196,8 +222,8 @@ async def test_a_broad_ignore_glob_added_by_the_pr_does_not_make_it_all_ignored(
 
     assert ctx.tool_state.triage is None
     assert _HEAD_SHA not in ctx.tool_context.scm.config_refs, "head config is never read"
-    if not operator_owned:
-        assert ctx.tool_context.scm.config_refs == [_BASE_SHA]
+    base_reads = [] if operator_owned else [_base_sha()]
+    assert ctx.tool_context.scm.config_refs == base_reads
     assert ctx.tool_state.review_ignore.is_ignored("src/app.py") is False
 
 

@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: MIT
+# The cheap tier for pull requests into `test`: lint, type check and the unit
+# suite, once, on the bootstrap action's default interpreter. The full ci.yml
+# matrix still runs once, on the promotion pull request from `test` into
+# `main`. A workflow of its own, so ci.yml's job names (required contexts on
+# `main`) cannot change with it.
+name: CI (test tier)
+
+on:
+  pull_request:
+    branches: [test]
+
+permissions:
+  contents: read
+
+concurrency:
+  # A new push to the pull request replaces the run for the previous head.
+  group: ci-test-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    uses: ./.github/workflows/classify-pr.yml
+    with:
+      classify-code: true
+
+  verify:
+    name: Verify (test tier)
+    # No job-level `if`: a skipped job reports no result, so a
+    # documentation-only pull request runs the job and skips its steps, as
+    # ci.yml's jobs do.
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Docs-only skip
+        if: needs.changes.outputs.code != 'true'
+        run: echo "::notice title=Verify skipped::Documentation-only change; lint, type check and unit tests skipped."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.changes.outputs.code == 'true'
+        with:
+          # Ref-resolution checks ask git whether a tag or branch exists, as in
+          # ci.yml's unit shards; a shallow fetch answers "no".
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/bootstrap
+        if: needs.changes.outputs.code == 'true'
+        env:
+          # Exporter unit tests need logfire/otel installed, as in ci.yml.
+          MERGECRAFT_UV_EXTRAS: tracing
+      - name: Lint
+        if: needs.changes.outputs.code == 'true'
+        run: make lint
+      - name: Type check
+        if: needs.changes.outputs.code == 'true'
+        run: make typecheck
+      - name: Unit tests
+        if: needs.changes.outputs.code == 'true'
+        run: make test

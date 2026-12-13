@@ -1,0 +1,192 @@
+{
+  "success": {
+    "request": {
+      "method": "PUT",
+      "path": "/api/agent/v1/editor/repos/o/r/review",
+      "body": {
+        "revision": "a4ff1559f95837bf",
+        "settings": {
+          "review": true,
+          "failureThreshold": "major",
+          "ciRequiresReview": false,
+          "timeoutSeconds": 3000,
+          "tokenCeiling": null,
+          "publishWorkflowReview": false,
+          "runBotPrs": false
+        },
+        "pipeline": [
+          [
+            {
+              "label": "Primary",
+              "model": "openai/gpt-5",
+              "credential": "OPENAI_API_KEY"
+            }
+          ]
+        ]
+      }
+    },
+    "status": 200,
+    "body": {
+      "revision": "c3b1cdadbfd1fc9a"
+    }
+  },
+  "forbidden": {
+    "request": {
+      "method": "PUT",
+      "path": "/api/agent/v1/editor/repos/o/r/review",
+      "body": {
+        "revision": "a4ff1559f95837bf",
+        "settings": {
+          "review": true,
+          "failureThreshold": "major",
+          "ciRequiresReview": false,
+          "timeoutSeconds": 3000,
+          "tokenCeiling": null,
+          "publishWorkflowReview": false,
+          "runBotPrs": false
+        },
+        "pipeline": [
+          [
+            {
+              "label": "Primary",
+              "model": "openai/gpt-5",
+              "credential": "OPENAI_API_KEY"
+            }
+          ]
+        ]
+      }
+    },
+    "status": 403,
+    "body": {
+      "detail": "Scope 'write-config' required"
+    }
+  },
+  "stale": {
+    "request": {
+      "method": "PUT",
+      "path": "/api/agent/v1/editor/repos/o/r/review",
+      "body": {
+        "revision": "a4ff1559f95837bf",
+        "settings": {
+          "review": true,
+          "failureThreshold": "major",
+          "ciRequiresReview": false,
+          "timeoutSeconds": 3000,
+          "tokenCeiling": null,
+          "publishWorkflowReview": false,
+          "runBotPrs": false
+        },
+        "pipeline": [
+          [
+            {
+              "label": "Primary",
+              "model": "openai/gpt-5",
+              "credential": "OPENAI_API_KEY"
+            }
+          ]
+        ]
+      }
+    },
+    "status": 409,
+    "body": {
+      "detail": "The review settings changed since they were loaded",
+      "code": "stale",
+      "revision": "c3b1cdadbfd1fc9a"
+    }
+  },
+  "read-only": {
+    "request": {
+      "method": "PUT",
+      "path": "/api/agent/v1/editor/repos/o/watch/review",
+      "body": {
+        "revision": "0000000000000000",
+        "settings": {
+          "review": true,
+          "failureThreshold": "major",
+          "ciRequiresReview": false,
+          "timeoutSeconds": 3000,
+          "tokenCeiling": null,
+          "publishWorkflowReview": false,
+          "runBotPrs": false
+        },
+        "pipeline": [
+          [
+            {
+              "label": "Primary",
+              "model": "openai/gpt-5",
+              "credential": "OPENAI_API_KEY"
+            }
+          ]
+        ]
+      }
+    },
+    "status": 409,
+    "body": {
+      "detail": "Only a repository my-ci runs can change its review settings",
+      "code": "read-only"
+    }
+  },
+  "unknown": {
+    "request": {
+      "method": "PUT",
+      "path": "/api/agent/v1/editor/repos/o/missing/review",
+      "body": {
+        "revision": "0000000000000000",
+        "settings": {
+          "review": true,
+          "failureThreshold": "major",
+          "ciRequiresReview": false,
+          "timeoutSeconds": 3000,
+          "tokenCeiling": null,
+          "publishWorkflowReview": false,
+          "runBotPrs": false
+        },
+        "pipeline": [
+          [
+            {
+              "label": "Primary",
+              "model": "openai/gpt-5",
+              "credential": "OPENAI_API_KEY"
+            }
+          ]
+        ]
+      }
+    },
+    "status": 404,
+    "body": {
+      "detail": "Unknown repository",
+      "code": "unknown-repo"
+    }
+  },
+  "addon-off": {
+    "request": {
+      "method": "PUT",
+      "path": "/api/agent/v1/editor/repos/o/r/review",
+      "body": {
+        "revision": "0000000000000000",
+        "settings": {
+          "review": true,
+          "failureThreshold": "major",
+          "ciRequiresReview": false,
+          "timeoutSeconds": 3000,
+          "tokenCeiling": null,
+          "publishWorkflowReview": false,
+          "runBotPrs": false
+        },
+        "pipeline": [
+          [
+            {
+              "label": "Primary",
+              "model": "openai/gpt-5",
+              "credential": "OPENAI_API_KEY"
+            }
+          ]
+        ]
+      }
+    },
+    "status": 404,
+    "body": {
+      "detail": "Not Found"
+    }
+  }
+}

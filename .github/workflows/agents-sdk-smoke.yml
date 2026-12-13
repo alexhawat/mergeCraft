@@ -16,6 +16,9 @@ on:
         type: string
         default: "10"
   pull_request:
+    # A pull request into `test` runs the mergeCraft review and no CI; this
+    # smoke runs for it on the promotion pull request into `main`.
+    branches-ignore: [test]
     paths:
       - "src/mergecraft/agents_sdk/**"
       - "src/mergecraft/agents/sdk.py"

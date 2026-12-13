@@ -1,6 +1,12 @@
 .DEFAULT_GOAL := help
 
 UV ?= $(shell command -v uv 2>/dev/null || echo $(HOME)/.local/bin/uv)
+# The uv version `ensure-uv` installs when uv is missing. Keep it equal to the
+# bootstrap action's `uv-version` default and the uv image tag in docker/Dockerfile*;
+# tests/ci/test_ensure_uv.py fails otherwise. `:=`, so an environment variable
+# cannot move the pin; an explicit `make UV_VERSION=<version> ...` still overrides it.
+UV_VERSION := 0.11.29
+UV_INSTALL_PAGE := https://docs.astral.sh/uv/getting-started/installation/
 UV_SYNC_FLAGS ?=
 RUFF ?= $(UV) run ruff
 # Non-blocking advisory families (#146 / W8) — surfaced in CI via lint-ruff-advisory.
@@ -10,7 +16,7 @@ PYTEST ?= $(UV) run pytest
 MERGECRAFT_PYTEST_JOBS ?= auto
 UV_PROJECT_ENVIRONMENT ?= $(CURDIR)/.venv-dev
 export UV_PROJECT_ENVIRONMENT
-MUTATION_ESCAPE_THRESHOLD_PCT ?= 45
+MUTATION_ESCAPE_THRESHOLD_PCT ?= 30
 PYTEST_XDIST := $(if $(filter 0,$(MERGECRAFT_PYTEST_JOBS)),,$(if $(MERGECRAFT_PYTEST_JOBS),-n $(MERGECRAFT_PYTEST_JOBS),))
 BANDIT ?= $(UV) run bandit
 PIP_AUDIT ?= $(UV) run pip-audit
@@ -19,16 +25,17 @@ PRE_COMMIT ?= $(UV) run pre-commit
 # test-integration uses pipefail and PIPESTATUS (bash-only); GNU make defaults to /bin/sh (dash on Ubuntu CI).
 SHELL := /bin/bash
 
-.PHONY: help setup install lockcheck npm-lockcheck lint format typecheck pyright test security \
-	precommit build ci ci-static ci-steps ci-resume ci-reset catalog-check docker-build clean \
+.PHONY: help setup install lockcheck npm-lockcheck lint format typecheck pyright test security security-bandit security-deps \
+	precommit build ci ci-static ci-steps ci-resume ci-reset catalog-check catalog-pins catalog-pins-check docker-build clean \
 	lint-test-honesty \
 	mutation-test-decisions \
+	mutation-test-gates \
 	examples example-workflows-check agent-packages agent-packages-check cli-examples cli-examples-check docs docs-check llms llms-check mcp-server-json mcp-server-json-check reference-docs reference-docs-check bench-review eval-skill-corpus eval-cases-sync eval-cases-sync-check eval-gate eval-replay eval-convergence eval-harvest-failures eval-trajectory eval-trajectory-gate shadow-compare \
 	review-skill-taxonomy-check review-skill-spec-check \
 	bench-detect evals-check diagrams diagrams-check \
 	test-integration test-integration-live test-otlp-collector test-durations test-durations-check coverage-measure coverage-combine-gate coverage-gate npm-audit workflow-lint \
 	lint-ruff-advisory hook-pins-check pins-check action-pin-check action-pin-staleness-check action-image-digest-check action-image-structure-check action-candidate-check action-images-resolve action-images-verify action-images-publish-canonical action-manifest-prepare action-pin-prepare \
-	tracked-markdown-check dead-code-check import-layer-check
+	tracked-markdown-check dead-code-check import-layer-check hosted-contract
 
 PIPELINE_D2 := docs/diagrams/pipeline.d2
 PIPELINE_LIGHT := docs/assets/diagrams/pipeline-light.svg
@@ -37,11 +44,17 @@ PIPELINE_DARK := docs/assets/diagrams/pipeline-dark.svg
 help: ## Show this help
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-ensure-uv: ## Install uv on PATH when missing
-	@if [ -x "$(UV)" ] || command -v uv >/dev/null 2>&1; then exit 0; fi
-	@echo "uv not found — installing via astral.sh/install.sh ..."
-	curl -LsSf https://astral.sh/uv/install.sh | sh
-	@test -x "$(HOME)/.local/bin/uv" || (echo "uv install failed" >&2; exit 1)
+# One shell: an `exit 0` on a recipe line of its own would end only that line.
+ensure-uv: ## Install the pinned uv when missing (MERGECRAFT_NO_UV_INSTALL=1 stops instead)
+	@set -eu -o pipefail; \
+	if [ -x "$(UV)" ] || command -v uv >/dev/null 2>&1; then exit 0; fi; \
+	if [ "$${MERGECRAFT_NO_UV_INSTALL:-0}" != "0" ]; then \
+	  echo "uv not found. Install uv $(UV_VERSION): $(UV_INSTALL_PAGE)" >&2; \
+	  exit 1; \
+	fi; \
+	echo "uv not found — installing uv $(UV_VERSION) from astral.sh ..."; \
+	curl -LsSf "https://astral.sh/uv/$(UV_VERSION)/install.sh" | sh; \
+	test -x "$(HOME)/.local/bin/uv" || { echo "uv $(UV_VERSION) install failed; see $(UV_INSTALL_PAGE)" >&2; exit 1; }
 
 setup: ensure-uv ## Fresh checkout: sync deps and pre-commit hooks
 	$(UV) sync $(UV_SYNC_FLAGS) --extra dev $(if $(MERGECRAFT_UV_EXTRAS),--extra $(MERGECRAFT_UV_EXTRAS),)
@@ -75,6 +88,9 @@ npm-lockcheck: ## Fail when npm lockfiles drift from package.json
 	@command -v npm >/dev/null 2>&1 || { echo "npm not found on PATH" >&2; exit 2; }
 	cd scripts && npm ci --dry-run --ignore-scripts --no-audit --no-fund
 	cd docker/agent-clis && npm ci --dry-run --ignore-scripts --no-audit --no-fund
+
+design-tokens-check: ## Fail when the friend UI drifts from the taste canvas
+	$(UV) run python scripts/check_design_tokens.py
 
 lint: dead-code-check import-layer-check ## Ruff check + formatting + loguru-only + action-yml-hygiene + tracked-markdown + hook-pins-check + privilege-drop chown + type-ignore reasons + called-workflow permissions + import layers
 	$(RUFF) check src tests scripts
@@ -175,6 +191,12 @@ pyright-new-tests: ## Gate Python test modules added since MERGECRAFT_TEST_TYPE_
 catalog-check: ## Manifest fixture/doc/severity gate (C5/C6)
 	$(UV) run python -m mergecraft.analyzers.catalog_docs
 
+catalog-pins: ## Regenerate the typos/vulture/bandit catalog versions and doc rows from uv.lock
+	$(UV) run python scripts/sync_catalog_pins.py
+
+catalog-pins-check: ## Fail when those catalog copies lag uv.lock; scheduled on main, never a required PR check
+	$(UV) run python scripts/sync_catalog_pins.py --check
+
 agents-check: ## Agent registry model/prompt/tool validation gate (AP1)
 	$(UV) run python -m mergecraft.agents.catalog_docs
 
@@ -266,6 +288,9 @@ coverage-gate: ## Unit tests + coverage floors (global + critical paths; xpass r
 mutation-test-decisions: ## Decision-module mutation harness (advisory; D15 / §2.6)
 	$(UV) run python scripts/mutate_decision_modules.py --threshold $(MUTATION_ESCAPE_THRESHOLD_PCT)
 
+mutation-test-gates: ## Blocking mutation of the approval gate (ci.yml gate job)
+	$(UV) run python scripts/mutate_decision_modules.py --module agents/gates.py --threshold $(MUTATION_ESCAPE_THRESHOLD_PCT)
+
 npm-audit: ## npm audit over docker/agent-clis lockfile (W12.3 / #27)
 	@command -v npm >/dev/null 2>&1 || { echo "npm not found on PATH" >&2; exit 2; }
 	cd docker/agent-clis && npm ci --ignore-scripts && python3 ../../scripts/ci_npm_audit_gate.py
@@ -274,9 +299,11 @@ workflow-lint: ## actionlint + zizmor over .github/workflows (W12.3 / #27)
 	@chmod +x scripts/workflow_lint.sh
 	@./scripts/workflow_lint.sh
 
-security: ## Bandit (medium+) + dependency audit
+security: security-bandit security-deps ## Bandit (medium+) + dependency audit
+security-bandit: ## Bandit (medium+) over src/mergecraft
 	$(if $(BANDIT_JSON),mkdir -p $(dir $(BANDIT_JSON)))
 	$(BANDIT) -c pyproject.toml -ll -r src/mergecraft $(if $(BANDIT_JSON),-f json -o $(BANDIT_JSON))
+security-deps: ## pip-audit against OSV, with retries
 	@for attempt in 1 2 3; do \
 	  if $(PIP_AUDIT) --vulnerability-service=osv --timeout 60 --cache-dir $(PIP_AUDIT_CACHE); then \
 	    exit 0; \
@@ -315,6 +342,9 @@ cli-examples: ## Regenerate examples/cli expected-output fixtures
 
 cli-examples-check: ## Fail when examples/cli fixtures drift from run.sh output
 	$(UV) run python scripts/check_cli_examples.py --check
+
+hosted-contract: ## Regenerate the recorded hosted compute answers
+	$(UV) run python -m tests.friend.hosted.contract_cases --write
 
 docs: ## Regenerate generated doc pages (CLI, action ref, docs index, llms-full)
 	$(UV) run python scripts/gen_docs.py
@@ -362,11 +392,11 @@ reference-docs-check: docs-check ## Fail when README reference tables drift (ali
 evals-check: ## Lint, typecheck, and test the repeated detection harness
 	$(MAKE) -C evals check UV="$(UV)"
 
-ci-static: lockcheck lint typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check test-durations-check mcp-server-json-check ## Static/build tier
+ci-static: lockcheck lint design-tokens-check typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check test-durations-check mcp-server-json-check ## Static/build tier
 	@echo "ci-static OK"
 
 # Ordered expansion of `make ci`, consumed by the resumable runner (scripts/ci_resume.sh).
-CI_STEPS := lockcheck lint typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check test-durations-check pyright-new-tests security coverage-gate mcp-server-json-check
+CI_STEPS := lockcheck lint design-tokens-check typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check test-durations-check pyright-new-tests security coverage-gate mcp-server-json-check
 
 ci-steps: ## Print the ordered `make ci` step list (consumed by ci-resume)
 	@echo $(CI_STEPS)
@@ -436,7 +466,7 @@ eval-publish-benchmark: ## Validate and publish two saved provider benchmark res
 	  --output "$(BENCHMARK_CAMPAIGN_OUTPUT)"
 
 eval-gate: eval-cases-sync-check ## Check eval-bank integrity (structural; see 'mergecraft eval gate --help')
-	$(UV) run mergecraft eval gate
+	$(UV) run mergecraft eval gate $(if $(EVAL_REQUIRE_DETECTION),--require-published-detection "$(EVAL_REQUIRE_DETECTION)" $(if $(EVAL_REQUIRE_DETECTION_ROOT),--published-manifest-root "$(EVAL_REQUIRE_DETECTION_ROOT)",),)
 
 eval-replay: ## Replay structural eval-bank integrity; keyless, not live detection scores
 	$(UV) run mergecraft eval replay-bank
@@ -456,6 +486,9 @@ eval-convergence: ## Score multi-round convergence metric; write result set (RC6
 TRAJECTORY_LABELS ?= evals/trajectories/development
 eval-trajectory: ## Score saved trajectories; development labels remain advisory (#735)
 	$(UV) run mergecraft eval trajectory-score --labels "$(TRAJECTORY_LABELS)" --json
+
+eval-trajectory-bank: ## Score development + valid-bank trajectories; prints false_blocks in JSON
+	$(UV) run python -c 'from pathlib import Path; import json; from mergecraft.evals.trajectory_scoring import load_trajectory_case_bank, score_trajectory_labels; report = score_trajectory_labels(load_trajectory_case_bank(repo_root=Path("."))); print(json.dumps({"false_blocks": report.false_blocks, "cases_total": report.cases_total, "advisory": report.eligibility.advisory}))'
 
 TRAJECTORY_PROTOCOL ?= evals/trajectories/protocol-v1.json
 TRAJECTORY_BASELINE ?= evals/trajectories/baseline.json

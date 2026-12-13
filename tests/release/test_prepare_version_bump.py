@@ -67,6 +67,7 @@ _GENERATOR_SCRIPT = "scripts/gen_mcp_server_json.py"
 _PYPROJECT = "pyproject.toml"
 _SERVER_JSON = "server.json"
 _UV_LOCK = "uv.lock"
+_PLUGIN_JSON = ".claude-plugin/plugin.json"
 
 # The locked prepare command and the post-release hook it sits beside.
 _PRE_RELEASE_COMMAND = "bash scripts/bump-version.sh"
@@ -80,7 +81,7 @@ _EMPTY_OLD_VERSION = "0.0.0"
 
 # The inputs a prepare run rewrites, plus the files it must leave alone: the
 # changelog Craft writes itself and the generator's sibling page.
-_PREPARE_INPUTS = (_PYPROJECT, _SERVER_JSON, _UV_LOCK)
+_PREPARE_INPUTS = (_PYPROJECT, _SERVER_JSON, _UV_LOCK, _PLUGIN_JSON)
 _WATCHED_SIBLINGS = ("CHANGELOG.md", "docs/mcp-tools.md")
 
 
@@ -211,7 +212,7 @@ def _uv_lock_version(root: Path) -> str:
 
 
 def _assert_bumped(root: Path, new_version: str) -> None:
-    """Assert all four version fields moved to *new_version*."""
+    """Assert every version field, including the plugin manifest, moved to *new_version*."""
     assert _pyproject_version(root) == new_version
     data = _server_json(root)
     assert data.get("version") == new_version, data.get("version")
@@ -220,6 +221,8 @@ def _assert_bumped(root: Path, new_version: str) -> None:
     assert packages, data.get("packages")
     assert packages[0].get("version") == new_version, packages[0]
     assert _uv_lock_version(root) == new_version
+    plugin = json.loads((root / _PLUGIN_JSON).read_text(encoding="utf-8"))
+    assert plugin.get("version") == new_version, plugin.get("version")
 
 
 def _drop_top_level_version(data: dict[str, Any]) -> None:
@@ -353,6 +356,7 @@ def test_prepare_bump_touches_only_the_versioned_files(tmp_path: Path) -> None:
             _PYPROJECT,
             _SERVER_JSON,
             _UV_LOCK,
+            _PLUGIN_JSON,
             METADATA,
             SECURITY_DOC,
             "skills-lock.json",
@@ -423,6 +427,25 @@ def test_prepare_bump_fails_loudly_when_server_json_drops_a_version_field(
         f"{completed.stdout}{completed.stderr}"
     )
     assert (root / _SERVER_JSON).read_bytes() == before
+
+
+def test_prepare_bump_fails_loudly_when_the_plugin_manifest_lacks_a_version(
+    tmp_path: Path,
+) -> None:
+    """Error: the plugin manifest is validated like server.json before anything is written."""
+    root = _prepare_tree(tmp_path)
+    path = root / _PLUGIN_JSON
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["version"]
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    before = (root / _PYPROJECT).read_text(encoding="utf-8")
+
+    completed = _run_bump(root, _OLD_VERSION, _NEW_VERSION)
+    assert completed.returncode != 0, (
+        "a plugin manifest without its version field must fail the prepare step: "
+        f"{completed.stdout}{completed.stderr}"
+    )
+    assert (root / _PYPROJECT).read_text(encoding="utf-8") == before
 
 
 def test_prepare_bump_fails_loudly_when_uv_lock_lacks_the_package_block(tmp_path: Path) -> None:

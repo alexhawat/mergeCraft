@@ -88,6 +88,16 @@ def _read_env_value(key: str) -> str | None:
     return value or None
 
 
+def builtin_api_key_env(label: str) -> str | None:
+    """Return a built-in provider's API-key variable, or ``None`` when it has none.
+
+    The single public answer for "which variable carries this built-in
+    provider's API key", used by a bound model-chain position to name the
+    variable its slot writes.
+    """
+    return _BUILTIN_LABEL_TO_HARNESS_API_KEY.get(label.strip().lower())
+
+
 def indexed_env_key(env_index: int, suffix: str) -> str:
     """Return ``LLM_PROVIDER_<N>_<SUFFIX>``."""
     return f"LLM_PROVIDER_{env_index}_{suffix}"
@@ -464,6 +474,7 @@ def _opencode_zen_credentials_present() -> bool:
 
 __all__ = [
     "SEED_PROVIDER_URLS",
+    "builtin_api_key_env",
     "credential_env_keys_for_entry",
     "harness_env_for_active_provider",
     "has_registry_credentials",

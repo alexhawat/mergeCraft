@@ -1,0 +1,33 @@
+{
+  "type": "object",
+  "title": "Deep",
+  "properties": {
+    "a": {
+      "type": "object",
+      "title": "A",
+      "properties": {
+        "b": {
+          "type": "object",
+          "title": "B",
+          "properties": {
+            "c": {
+              "type": "object",
+              "title": "C",
+              "properties": {
+                "d": {
+                  "type": "object",
+                  "title": "D",
+                  "properties": {
+                    "e": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

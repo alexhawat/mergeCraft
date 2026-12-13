@@ -1,0 +1,30 @@
+{
+  "stale": {
+    "status": 409,
+    "body": {
+      "error": {
+        "code": "stale",
+        "message": "The review settings changed since they were loaded"
+      },
+      "revision": "c3b1cdadbfd1fc9a"
+    }
+  },
+  "read-only": {
+    "status": 409,
+    "body": {
+      "error": {
+        "code": "read-only",
+        "message": "Only a repository my-ci runs can change its review settings"
+      }
+    }
+  },
+  "invalid": {
+    "status": 422,
+    "body": {
+      "error": {
+        "code": "invalid",
+        "message": "not valid"
+      }
+    }
+  }
+}

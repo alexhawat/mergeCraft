@@ -348,6 +348,8 @@ async def test_review_publication_goes_through_the_protocol(tmp_path: Path) -> N
         attempt_id=1,
     )
     primary_repo_state(ctx.tool_state).issue_number = 7
+    # A review is never published unbound; this test pins the ScmProvider route.
+    primary_repo_state(ctx.tool_state).checkout_sha = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 
     object.__setattr__(ctx, "scm", recording)
     if hasattr(ctx, "github"):

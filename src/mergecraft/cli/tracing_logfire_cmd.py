@@ -19,9 +19,9 @@ from mergecraft.cli.auth_cmd import (
     LOGFIRE_PROJECT_ENV,
     LOGFIRE_RUNTIME_TOKEN_ENV,
     LOGFIRE_TOKEN_SECRET,
-    _set_gh_secret,
     _validate_logfire_token,
-    _write_env_value,
+    set_gh_secret,
+    write_env_value,
 )
 from mergecraft.cli.consoles import err_console as console
 from mergecraft.cli.errors import cli_bail, credential_option
@@ -251,18 +251,18 @@ def logfire_enable(
     wrote_local = False
     if target in {"local", "both"}:
         env_path = local_env_path_for_process_cwd()
-        env_token_ok = _write_env_value(env_path, LOGFIRE_RUNTIME_TOKEN_ENV, token)
-        env_project_ok = _write_env_value(env_path, LOGFIRE_PROJECT_ENV, project)
+        env_token_ok = write_env_value(env_path, LOGFIRE_RUNTIME_TOKEN_ENV, token)
+        env_project_ok = write_env_value(env_path, LOGFIRE_PROJECT_ENV, project)
         # ``--region`` (when given) is persisted so ``config tracing`` and the
         # sink factory pick it up through the same ``MERGECRAFT_*`` seam as
         # the token; it never lands in the model dump / config on disk.
         env_region_ok = True
         if region is not None:
-            env_region_ok = _write_env_value(env_path, LOGFIRE_REGION_ENV, region)
+            env_region_ok = write_env_value(env_path, LOGFIRE_REGION_ENV, region)
         # Flips the master switch so ``mergecraft config tracing`` reports
         # enabled after this command runs (the env layer's ``MERGECRAFT_TRACING``
         # is the only local-side knob that sets ``enabled=true``).
-        env_enable_ok = _write_env_value(env_path, "MERGECRAFT_TRACING", "true")
+        env_enable_ok = write_env_value(env_path, "MERGECRAFT_TRACING", "true")
         wrote_local = env_token_ok and env_project_ok and env_region_ok and env_enable_ok
         if wrote_local:
             console.print(
@@ -284,7 +284,7 @@ def logfire_enable(
     if target in {"github", "both"}:
         repo_slug = _parse_repo_slug()
         console.print(f"saving [cyan]{LOGFIRE_TOKEN_SECRET}[/cyan] via gh secret set...")
-        wrote_github = _set_gh_secret(name=LOGFIRE_TOKEN_SECRET, value=token, repo_slug=repo_slug)
+        wrote_github = set_gh_secret(name=LOGFIRE_TOKEN_SECRET, value=token, repo_slug=repo_slug)
         if wrote_github:
             console.print(f"[green]saved {LOGFIRE_TOKEN_SECRET}[/green] to GitHub Actions secrets")
         else:
@@ -330,11 +330,11 @@ def logfire_disable(
         env_path = local_env_path_for_process_cwd()
         # ``set_key`` with an empty value still rewrites the line, so the key
         # is present (for re-enable) but blank.
-        env_token_ok = _write_env_value(env_path, LOGFIRE_RUNTIME_TOKEN_ENV, "")
-        env_project_ok = _write_env_value(env_path, LOGFIRE_PROJECT_ENV, "")
+        env_token_ok = write_env_value(env_path, LOGFIRE_RUNTIME_TOKEN_ENV, "")
+        env_project_ok = write_env_value(env_path, LOGFIRE_PROJECT_ENV, "")
         # Clear the master switch too so ``mergecraft config tracing`` reports
         # disabled again.
-        env_enable_ok = _write_env_value(env_path, "MERGECRAFT_TRACING", "")
+        env_enable_ok = write_env_value(env_path, "MERGECRAFT_TRACING", "")
         wrote_local = env_token_ok and env_project_ok and env_enable_ok
         if wrote_local:
             console.print(

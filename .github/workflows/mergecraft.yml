@@ -58,8 +58,8 @@
 # - CLAUDE_CODE_OAUTH_TOKEN — Claude Pro/Max subscription (`mergecraft auth claude`) — backstop
 # - ANTHROPIC_API_KEY — Anthropic API key (same claude harness as CLAUDE_CODE_OAUTH_TOKEN)
 # - ANTHROPIC_OPUS_API_KEY — Anthropic API key (name kept from the Opus era) for the advisory Claude Sonnet 5.5
-#   reviewer (`review-sonnet` job). It reviews every same-repo PR in addition to the
-#   cascade, publishes with the job token (not the reviewer App), posts no
+#   reviewer (`review-sonnet` job). It reviews every same-repo PR into `main` in
+#   addition to the cascade, publishes with the job token (not the reviewer App), posts no
 #   check-runs, asks for COMMENT-only reviews (`review_event: comment`, live once
 #   the action pin includes it), and never feeds the approval gate.
 # The job skips gracefully when none are set (e.g. fork PRs). Without
@@ -135,7 +135,10 @@ on:
     # .coderabbit.yaml `pre-.*` coverage).
     # fix/review-pipeline-hardening is the stacked hardening base; each layer
     # PR must get the same auto-review a main-targeted PR gets.
-    branches: [main, develop, test-pre, "pre-*", fix/review-pipeline-hardening]
+    # `test` is the integration branch every change lands on before `main`: a
+    # pull request into it gets this review and no CI (no CI workflow lists it),
+    # and the promotion pull request from `test` into `main` gets both.
+    branches: [main, develop, test-pre, "pre-*", fix/review-pipeline-hardening, test]
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
@@ -155,7 +158,7 @@ env:
   # Single Action SHA for all three review rungs (D10 / #532). Bump here only;
   # every `uses: alexhawat/mergeCraft@…` below must match — enforced by
   # `make action-pin-check`.
-  MERGECRAFT_ACTION_SHA: "ca65b4c95c7afbbefa58033cea1b31b1197d0372"
+  MERGECRAFT_ACTION_SHA: "f27774e62afbd0396a24a4bb258074e6a0d836f3"
 
 concurrency:
   # pull_request_target resolves github.ref to the default branch; key on PR number
@@ -246,8 +249,11 @@ jobs:
           # pinning a runner for the job's full 25.
           WAIT_BUDGET_SECONDS: "1200"
           # If no Verify job has even appeared by then, assume CI is not running
-          # for this PR and stop waiting.
-          APPEAR_BUDGET_SECONDS: "300"
+          # for this PR and stop waiting. No CI workflow runs for a pull request
+          # into `test`, so there the first poll already decides: Verify runs left
+          # on the head commit from an earlier base are still used, and none at
+          # all means `absent` without the five-minute wait.
+          APPEAR_BUDGET_SECONDS: ${{ github.event.pull_request.base.ref == 'test' && '0' || '300' }}
         run: |
           set -uo pipefail
           # Only the branch-protection required Verify checks — not advisory jobs
@@ -630,7 +636,7 @@ jobs:
         id: mergecraft_opencode_go
         continue-on-error: true
         # Match env.MERGECRAFT_ACTION_SHA (make action-pin-check). See CHANGELOG.md for history.
-        uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372
+        uses: alexhawat/mergeCraft@f27774e62afbd0396a24a4bb258074e6a0d836f3
 
         with:
           prompt: ${{ steps.prompt.outputs.text }}
@@ -661,6 +667,10 @@ jobs:
           # OpenCode Go is registered in .mergecraft/config.yaml with envIndex 9.
           LLM_PROVIDER_9_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          # Pin the recorded judge identity to this rung's own model — the
+          # verifier falls back to it anyway, so the pin records reality
+          # instead of model_pinned=false. Env wins over review.judgeModel.
+          MERGECRAFT_JUDGE_MODEL: opencode-go/deepseek-v4.1-flash
           MERGECRAFT_TRACING_PROJECT: mergecraft-dev
           MERGECRAFT_TRACING_REGION: eu
 
@@ -895,7 +905,7 @@ jobs:
         id: mergecraft_codex
         continue-on-error: true
         # Match env.MERGECRAFT_ACTION_SHA (make action-pin-check). See CHANGELOG.md for history.
-        uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372
+        uses: alexhawat/mergeCraft@f27774e62afbd0396a24a4bb258074e6a0d836f3
 
         with:
           prompt: ${{ needs.review.outputs.prompt }}
@@ -922,6 +932,8 @@ jobs:
           CODEX_AUTH_JSON: ${{ secrets.CODEX_AUTH_JSON }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          # Same per-rung judge pin as the Nous rung — see that step's comment.
+          MERGECRAFT_JUDGE_MODEL: openai/gpt-terra
           MERGECRAFT_TRACING_PROJECT: mergecraft-dev
           MERGECRAFT_TRACING_REGION: eu
           # Codex rotates the subscription's refresh token on use and rewrites
@@ -1318,7 +1330,7 @@ jobs:
         id: mergecraft_claude
         continue-on-error: true
         # Match env.MERGECRAFT_ACTION_SHA (make action-pin-check). See CHANGELOG.md for history.
-        uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372
+        uses: alexhawat/mergeCraft@f27774e62afbd0396a24a4bb258074e6a0d836f3
 
         with:
           prompt: ${{ needs.review.outputs.prompt }}
@@ -1341,6 +1353,10 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          # Same per-rung judge pin as the Nous rung — see that step's comment.
+          # anthropic/claude-sonnet resolves to claude-sonnet-5, matching the
+          # claude-harness verifier subagent entry.
+          MERGECRAFT_JUDGE_MODEL: anthropic/claude-sonnet
           MERGECRAFT_TRACING_PROJECT: mergecraft-dev
           MERGECRAFT_TRACING_REGION: eu
 
@@ -1470,8 +1486,8 @@ jobs:
 
   # A second, independent reviewer: Claude Sonnet 5.5 on the Anthropic API. It is
   # NOT a rung of the cascade above and does not replace DeepSeek — it reviews
-  # every PR in addition to whichever rung recorded the verdict, and posts its
-  # own inline comments and summary review.
+  # every PR into `main` in addition to whichever rung recorded the verdict, and
+  # posts its own inline comments and summary review.
   #
   # Advisory only. `status_checks: disabled` keeps it from posting a
   # `mergecraft` / `mergecraft-approval` check-run: the approval gate takes the
@@ -1527,11 +1543,19 @@ jobs:
     # review of the superseded head. It also needs the review job to have
     # succeeded, because that job composes the prompt passed below; a failed
     # prep step would otherwise hand the action an empty prompt.
+    #
+    # Only pull requests into `main` get the second opinion. A change is
+    # reviewed by the cascade on its way into `test` (or any other listed base)
+    # and again, by the cascade and by Sonnet, in the promotion pull request
+    # into `main`; a Sonnet review at every hop added a third review to each
+    # pull request without adding a reviewed line. A manual `workflow_dispatch`
+    # carries no base ref and is an explicit request, so it still runs.
     if: >-
       !cancelled() &&
       needs.review.result == 'success' &&
       needs.changes.outputs.image_only != 'true' &&
       (github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false) &&
+      (github.event_name == 'workflow_dispatch' || github.event.pull_request.base.ref == 'main') &&
       github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     # > 1× MERGECRAFT_REVIEW_ATTEMPT_TIMEOUT_MINUTES + checkout/setup slack (D8).
@@ -1573,7 +1597,7 @@ jobs:
         # Advisory: a failed Sonnet review must not fail the workflow run.
         continue-on-error: true
         # Same mandatory full-SHA pin as the cascade rungs — keep in lockstep.
-        uses: alexhawat/mergeCraft@ca65b4c95c7afbbefa58033cea1b31b1197d0372 # env.MERGECRAFT_ACTION_SHA / digest commit / pin 10
+        uses: alexhawat/mergeCraft@f27774e62afbd0396a24a4bb258074e6a0d836f3 # env.MERGECRAFT_ACTION_SHA / digest commit / pin 10
         with:
           # The same composed prompt the cascade used (PR number, base ref, CI
           # outcome) — repo-controlled values only.

@@ -1,0 +1,52 @@
+{
+  "settings": {
+    "review": true,
+    "failureThreshold": "major",
+    "ciRequiresReview": true,
+    "timeoutSeconds": 600,
+    "tokenCeiling": null,
+    "publishWorkflowReview": false,
+    "runBotPrs": false
+  },
+  "pipeline": [
+    {
+      "name": "reviewer",
+      "label": "Primary",
+      "after": null,
+      "lens": null,
+      "required": true,
+      "timeoutSeconds": null,
+      "chain": [
+        {
+          "label": "Primary",
+          "model": "openai/gpt-5",
+          "credential": "OPENAI_API_KEY"
+        }
+      ]
+    },
+    {
+      "name": "security",
+      "label": "Security lens",
+      "after": "reviewer",
+      "lens": "security",
+      "required": false,
+      "timeoutSeconds": 300,
+      "chain": [
+        {
+          "label": "Primary",
+          "model": "anthropic/claude-sonnet",
+          "credential": "TEAM_B_API_KEY"
+        }
+      ]
+    }
+  ],
+  "revision": "b7d1ce8a2f4f0d31",
+  "baseText": "agents:\n  verifier: {role: verifier}\nproviders:\n  - {label: acme, envIndex: 3}\nrunBounds: {tokenBudget: 2000000, tokenBudgetTolerance: 0.1}\n",
+  "base": {
+    "branch": "main",
+    "commit": "cccccccccccccccccccccccccccccccccccccccc",
+    "present": true,
+    "error": null
+  },
+  "secretNames": ["OPENAI_API_KEY"]
+}
