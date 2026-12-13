@@ -1547,15 +1547,14 @@ def _private_literals(github_repo: str | None, extra: Sequence[str]) -> dict[str
 
 def _print_dry_run(providers: Sequence[str], github_repo: str | None) -> None:
     for source in providers:
-        stdin_note = f" stdin={PROMPT_PLACEHOLDER}" if source in STDIN_SOURCES else ""
-        home = ISOLATED_HOME_ENV.get(source)
-        home_note = f"{home}=<temporary> " if home else ""
-        command = " ".join(_capture_argv(source))
+        # Show the CLI and option names without logging argument values or home paths.
+        executable, *args = _capture_argv(source)
+        flags = " ".join(arg for arg in args if arg.startswith("-") and arg != "-")
         for scenario in PROVIDER_SCENARIOS:
             if scenario == "truncated":
                 print(f"{source}/{scenario}: cut from the {source}/ok stream")
                 continue
-            print(f"{source}/{scenario}: {home_note}{command}{stdin_note}")
+            print(f"{source}/{scenario}: {executable} {flags} {PROMPT_PLACEHOLDER}")
     if github_repo:
         for scenario in GITHUB_SCENARIOS:
             print(f"{GITHUB_SOURCE}/{scenario}: POST /repos/{github_repo}/pulls/<n>/reviews")

@@ -42,24 +42,25 @@ class LangfuseSdkClient:
         task_results: list[dict[str, Any]],
         metadata: dict[str, str] | None = None,
     ) -> dict[str, Any]:
+        from langfuse.experiment import Evaluation
+
         dataset = self._client.get_dataset(dataset_name)
 
-        def task(*, item: Any) -> dict[str, Any]:
+        def task(*, item: Any, **_kwargs: Any) -> dict[str, Any]:
             case_id = item.id if hasattr(item, "id") else item.get("id")
             for row in task_results:
                 if row.get("case_id") == case_id:
                     return row
             return {"case_id": case_id, "status": "missing"}
 
-        def pass_evaluator(*, output: dict[str, Any], **_kwargs: Any) -> float:
-            if not output.get("evaluated"):
-                return 0.0
-            return 1.0 if output.get("status") == "passed" else 0.0
+        def pass_evaluator(*, output: dict[str, Any], **_kwargs: Any) -> Evaluation:
+            passed = bool(output.get("evaluated")) and output.get("status") == "passed"
+            return Evaluation(name="passed", value=float(passed))
 
         result = dataset.run_experiment(
             name=name,
-            task=task,  # type: ignore[arg-type]
-            evaluators=[pass_evaluator],  # type: ignore[list-item]
+            task=task,
+            evaluators=[pass_evaluator],
             metadata=metadata,
         )
         return {"experiment": str(result)}
