@@ -257,6 +257,15 @@ inconclusive on every run, which put a fixed floor under `inconclusive_rate`
 that no behaviour change could lower. Convergence across the later rounds is still
 scored separately by `mergecraft eval convergence`.
 
+CI compares structural replay to `evals/results/latest.json` with **zero regression**
+on every baseline-passing case (per case id, not percentage bands). Any new passes
+are reported as fixes; refresh the baseline from the same commit when those fixes
+are intentional.
+
+**Future live or LLM-judged metrics:** establish a noise floor with at least three
+repeated runs on a frozen corpus before attaching any pass/fail threshold, and do
+not use percentage tolerances when the corpus has fewer than 100 cases.
+
 Each result set records:
 
 - `rubric_version` (`VERIFIER_RUBRIC_VERSION`)

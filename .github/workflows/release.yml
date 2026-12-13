@@ -180,9 +180,8 @@ jobs:
           gh run watch "$run_id" --exit-status --interval 30
 
   # EV3 eval regression gate — structural replay of the eval bank compared
-  # against the committed baseline with the declared tolerance band
-  # (mergecraft.evals.gate.DEFAULT_GATE_TOLERANCE). Blocking: a metric that
-  # regresses beyond the band fails the release before publish.
+  # against the committed baseline with per-case zero regression on every
+  # baseline-passing case. Blocking: any regression fails the release before publish.
   eval-gate:
     needs: prepare
     if: ${{ needs.prepare.outputs.sha != '' }}
@@ -228,14 +227,10 @@ jobs:
           uv run mergecraft eval gate \
             --baseline evals/results/latest.json \
             --candidate "$RUNNER_TEMP/candidate.json" \
-            --tolerance 0.02 \
+            --structural-zero-regression \
             --require-halves
-        # NOTE: the committed baseline is currently perfect
-        # (unsafe_approval_rate 0.0 / clean_block_rate 0.0 over ~46 cases), so
-        # a single case flipping can exceed the 0.02 band. When the eval bank
-        # changes, regenerate the baseline from the same commit
-        # (`mergecraft eval replay-bank` → `evals/results/latest.json`) so the
-        # gate measures drift, not corpus edits.
+        # When the eval bank grows or fixes land, regenerate the baseline from
+        # the same commit (`mergecraft eval replay-bank` → `evals/results/latest.json`).
 
   # The only publisher. The `pypi` environment's required reviewers are the
   # approval; PyPI uses Trusted Publishing (OIDC, no token), and the GitHub
