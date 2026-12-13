@@ -12,17 +12,24 @@ Exports:
         LabelSet — One rater's complete, independently written label set.
         LabelSetCase — One rater's label for one case.
         LabelSetPin — One rater's label file, pinned by content hash.
+        LabelSeal — One sealed file: its canonical hash and when it was sealed.
+        LabelSeals — The seals the campaign records before its first run.
     Functions:
+        canonical_sha256 — SHA-256 of a JSON document's canonical form.
         compute_label_agreement — Agreement between two label sets.
+        seal_labels — Seal a receipt's label sets and resolution.
+        verify_seal_content — Refuse a sealed file whose content changed.
         load_label_receipt — Load and validate a publishable two-rater receipt.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
 from collections.abc import Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
@@ -31,7 +38,6 @@ from mergecraft.evals.artifacts import resolve_verified
 
 if TYPE_CHECKING:
     from datetime import datetime
-    from pathlib import Path
 
     from mergecraft.evals.campaign import BenchmarkCampaignManifest
 from mergecraft.evals.scoring import DEFAULT_LINE_SLACK, load_baseline_issues
@@ -67,6 +73,40 @@ class LabelResolutionPin(BaseModel):
 
     path: str
     sha256: str = Field(pattern=_SHA256_PATTERN)
+
+
+class LabelSeal(BaseModel):
+    """One sealed file: its canonical-content hash and when it was sealed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str
+    sha256: str = Field(pattern=_SHA256_PATTERN)
+    sealed_at: AwareDatetime
+
+
+class LabelSeals(BaseModel):
+    """The seals a campaign records before its first run.
+
+    ``label_sets`` and ``resolution`` seal the files the label receipt pins.
+    ``addendum`` seals at most one later resolution file: it names the sealed
+    resolution's hash in ``amends`` and settles only cases where the two sealed
+    label sets differ.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["1.0.0"] = "1.0.0"
+    label_sets: dict[str, LabelSeal]
+    resolution: LabelSeal
+    addendum: LabelSeal | None = None
+
+
+def canonical_sha256(path: Path) -> str:
+    """Return the SHA-256 of a JSON file re-serialised with sorted keys and compact separators."""
+    document = json.loads(path.read_text(encoding="utf-8"))
+    text = json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 class LabelAgreement(BaseModel):
@@ -260,12 +300,152 @@ def _validate_label_receipt(
         raise ValueError("detection-label receipt case hashes do not match the manifest")
 
 
+def _receipt_for_sealing(
+    manifest: BenchmarkCampaignManifest, manifest_root: Path
+) -> DetectionLabelReceipt:
+    label_path = resolve_verified(
+        manifest_root,
+        manifest.detection_label_receipt_path,
+        manifest.detection_label_receipt_sha256,
+    )
+    receipt = DetectionLabelReceipt.model_validate_json(label_path.read_text(encoding="utf-8"))
+    if receipt.label_sets is None or receipt.resolution is None:
+        raise ValueError("only a two-rater receipt with a written resolution can be sealed")
+    return receipt
+
+
+def seal_labels(
+    manifest: BenchmarkCampaignManifest, *, manifest_root: Path, sealed_at: datetime
+) -> LabelSeals:
+    """Seal the label sets and the resolution the manifest's receipt pins.
+
+    Args:
+        manifest: The campaign manifest.
+        manifest_root: Directory the manifest's relative paths resolve under.
+        sealed_at: The sealing time; the campaign passes the time before its
+            first review attempt.
+
+    Returns:
+        LabelSeals: One seal per label set and one for the resolution.
+    """
+    receipt = _receipt_for_sealing(manifest, manifest_root)
+    assert receipt.label_sets is not None
+    assert receipt.resolution is not None
+    label_sets = {
+        rater: LabelSeal(
+            path=pin.path,
+            sha256=canonical_sha256(resolve_verified(manifest_root, pin.path, pin.sha256)),
+            sealed_at=sealed_at,
+        )
+        for rater, pin in receipt.label_sets.items()
+    }
+    resolution_path = resolve_verified(
+        manifest_root, receipt.resolution.path, receipt.resolution.sha256
+    )
+    return LabelSeals(
+        label_sets=label_sets,
+        resolution=LabelSeal(
+            path=receipt.resolution.path,
+            sha256=canonical_sha256(resolution_path),
+            sealed_at=sealed_at,
+        ),
+    )
+
+
+def _sealed_path(manifest_root: Path, seal: LabelSeal, what: str) -> Path:
+    """Resolve a sealed file under ``manifest_root`` and check its canonical hash."""
+    path = manifest_root / seal.path
+    candidate = Path(seal.path)
+    if (
+        candidate.is_absolute()
+        or ".." in candidate.parts
+        or path.is_symlink()
+        or not path.is_file()
+    ):
+        raise ValueError(f"{what} named by its seal is missing")
+    try:
+        digest = canonical_sha256(path)
+    except ValueError as exc:
+        raise ValueError(f"{what} named by its seal is not JSON") from exc
+    if digest != seal.sha256:
+        raise ValueError(f"{what} does not match its seal")
+    return path
+
+
+def verify_seal_content(seals: LabelSeals, *, manifest_root: Path) -> None:
+    """Refuse when a sealed label set, resolution or addendum changed since sealing.
+
+    Raises:
+        ValueError: A sealed file is missing or its canonical hash drifted.
+    """
+    for rater, seal in sorted(seals.label_sets.items()):
+        _sealed_path(manifest_root, seal, f"label set for {rater}")
+    _sealed_path(manifest_root, seals.resolution, "the written resolution")
+    if seals.addendum is not None:
+        _sealed_path(manifest_root, seals.addendum, "the resolution addendum")
+
+
+def _sealed_entries(
+    receipt: DetectionLabelReceipt,
+    resolution: dict[str, Any],
+    label_sets: dict[str, LabelSet],
+    seals: LabelSeals,
+    *,
+    manifest_root: Path,
+    first_run_at: datetime | None,
+) -> dict[str, Any]:
+    """Check the seals against the receipt and return every sealed resolution entry."""
+    assert receipt.raters is not None
+    assert receipt.label_sets is not None
+    assert receipt.resolution is not None
+    if set(seals.label_sets) != set(receipt.raters):
+        raise ValueError("the label seals do not name the receipt's raters")
+    for rater in receipt.raters:
+        seal = seals.label_sets[rater]
+        if seal.path != receipt.label_sets[rater].path:
+            raise ValueError(f"label set for {rater} is not the sealed file")
+    if seals.resolution.path != receipt.resolution.path:
+        raise ValueError("the written resolution is not the sealed file")
+    verify_seal_content(seals, manifest_root=manifest_root)
+    if first_run_at is not None:
+        for rater, seal in sorted(seals.label_sets.items()):
+            if seal.sealed_at >= first_run_at:
+                raise ValueError(f"label set for {rater} was not sealed before the first run")
+        if seals.resolution.sealed_at >= first_run_at:
+            raise ValueError("the written resolution was not sealed before the first run")
+    entries = dict(resolution.get("cases") or {})
+    if seals.addendum is None:
+        return entries
+    addendum = json.loads((manifest_root / seals.addendum.path).read_text(encoding="utf-8"))
+    if not isinstance(addendum, dict) or addendum.get("amends") != seals.resolution.sha256:
+        raise ValueError("the resolution addendum does not name the sealed resolution")
+    if seals.addendum.sealed_at < seals.resolution.sealed_at:
+        raise ValueError("the resolution addendum was sealed before the resolution it amends")
+    late = addendum.get("cases")
+    if not isinstance(late, dict) or not late:
+        raise ValueError("the resolution addendum resolves no case")
+    first_login, second_login = receipt.raters
+    for case_id, entry in sorted(late.items()):
+        if case_id in entries:
+            raise ValueError(f"the resolution addendum re-resolves {case_id}")
+        first = label_sets[first_login].cases.get(case_id)
+        second = label_sets[second_login].cases.get(case_id)
+        if first is None or second is None or first == second:
+            raise ValueError(
+                "the resolution addendum may only settle cases where the two sealed label "
+                f"sets differ: {case_id}"
+            )
+        entries[case_id] = entry
+    return entries
+
+
 def load_label_receipt(
     manifest: BenchmarkCampaignManifest,
     *,
     manifest_root: Path,
     first_run_at: datetime | None = None,
     slack: int = DEFAULT_LINE_SLACK,
+    seals: LabelSeals | None = None,
 ) -> DetectionLabelReceipt:
     """Load and validate the publishable two-rater label receipt.
 
@@ -275,6 +455,10 @@ def load_label_receipt(
         first_run_at: Timestamp of the first campaign run, when known; a label
             file written after it is refused.
         slack: Campaign line slack for the location agreement.
+        seals: The seals the campaign recorded. When given, each label set and
+            the resolution must match its seal, every seal must predate
+            ``first_run_at``, and a case the sealed resolution leaves open may
+            only be settled by the sealed addendum.
 
     Returns:
         DetectionLabelReceipt: The validated ``1.1.0`` receipt.
@@ -334,7 +518,21 @@ def load_label_receipt(
     if not str(resolution.get("resolved_at") or "").strip():
         raise ValueError("the written resolution must record when it was resolved")
     entries = resolution.get("cases")
-    if not isinstance(entries, dict) or not set(receipt.case_hashes) <= set(entries):
+    if not isinstance(entries, dict):
+        raise ValueError("the written resolution must resolve every campaign case")
+    if seals is not None:
+        entries = _sealed_entries(
+            receipt,
+            resolution,
+            label_sets,
+            seals,
+            manifest_root=manifest_root,
+            first_run_at=first_run_at,
+        )
+        unsealed = sorted(set(receipt.case_hashes) - set(entries))
+        if unsealed:
+            raise ValueError(f"resolution for {unsealed[0]} is not under the seal")
+    if not set(receipt.case_hashes) <= set(entries):
         raise ValueError("the written resolution must resolve every campaign case")
     for extra_id in set(entries) - set(receipt.case_hashes):
         if not entries[extra_id].get("excluded"):
@@ -391,10 +589,15 @@ __all__ = [
     "DetectionLabelReceipt",
     "LabelAgreement",
     "LabelResolutionPin",
+    "LabelSeal",
+    "LabelSeals",
     "LabelSet",
     "LabelSetCase",
     "LabelSetInput",
     "LabelSetPin",
+    "canonical_sha256",
     "compute_label_agreement",
     "load_label_receipt",
+    "seal_labels",
+    "verify_seal_content",
 ]

@@ -43,6 +43,7 @@ def test_the_page_reports_every_metric_with_its_interval(tmp_path: Path) -> None
         "clean-case false-positive",
         "between-run",
         "failed attempts",
+        "discarded attempts",
         "cost",
         "model pin",
         "mergecraft commit",

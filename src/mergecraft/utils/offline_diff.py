@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 from loguru import logger
 
-from mergecraft.diff import diff_lines
+from mergecraft.diff import DiffFile, diff_lines, parse_diff
+from mergecraft.diff.quoting import unquote_git_path_bytes
 from mergecraft.utils.credential_files import is_credential_file
 from mergecraft.utils.git_hardening import git_argv
 from mergecraft.utils.runtime_artifacts import is_untracked_runtime_artifact
@@ -139,6 +141,115 @@ def _revision_exists(cwd: Path, revision: str) -> bool:
     return probe.returncode == 0
 
 
+def _commit_of(cwd: Path, revision: str) -> str | None:
+    """Return the commit id *revision* names, or ``None`` when it names none."""
+    probe = _run_git(
+        ["rev-parse", "--verify", "--quiet", "--end-of-options", f"{revision}^{{commit}}"],
+        cwd=cwd,
+    )
+    return probe.stdout.strip() or None if probe.returncode == 0 else None
+
+
+def _merge_base_of(cwd: Path, left: str, right: str) -> str | None:
+    """Return the merge base of two revisions, or ``None`` when git finds none."""
+    probe = _run_git(["merge-base", "--end-of-options", left, right], cwd=cwd)
+    return probe.stdout.strip() or None if probe.returncode == 0 else None
+
+
+def _present_at(cwd: Path, commit: str | None, rel: str) -> bool:
+    """Return whether the tree of *commit* has *rel*; no commit has nothing."""
+    if commit is None:
+        return False
+    probe = _run_git(["cat-file", "-e", "--end-of-options", f"{commit}:{rel}"], cwd=cwd)
+    return probe.returncode == 0
+
+
+def withhold_new_credential_files(
+    text: str, *, cwd: Path, base_commit: str | None
+) -> tuple[str, tuple[str, ...]]:
+    """Drop every credential file the diff adds relative to *base_commit*.
+
+    A credential-named file (:func:`~mergecraft.utils.credential_files.is_credential_file`)
+    whose post-image path is absent from the comparison base is new to this
+    change: staged, committed on the branch under review, or edited after being
+    staged. Its whole section leaves the diff and the path is reported as a
+    coverage limitation. A credential-named file that the base already has is
+    left in: it is in history already, and the secret analyzers judge it.
+    A section whose file cannot be named (its path is not UTF-8, so the name
+    rules cannot be applied) is withheld as well; a deletion is kept.
+
+    Args:
+        text (str): The unified diff git produced.
+        cwd (Path): Repository the diff was taken in.
+        base_commit (str | None): The commit the diff compares against;
+            ``None`` (an unborn branch, an unresolvable base) means every
+            credential-named file is new.
+
+    Returns:
+        tuple[str, tuple[str, ...]]: The diff without those sections, and one
+            ``credential file not reviewed: <path>`` or
+            ``undecodable path not reviewed: <path>`` line per withheld path.
+    """
+    parsed = parse_diff(text)
+    kept = [parsed.preamble]
+    withheld: list[str] = []
+    for section in parsed.files:
+        if _path_unknown(section):
+            withheld.append(_undecodable_section_notice(section))
+            continue
+        rel = section.new_path
+        if (
+            rel is not None
+            and is_credential_file(rel, root=cwd)
+            and not _present_at(cwd, base_commit, rel)
+        ):
+            withheld.append(f"credential file not reviewed: {rel}")
+            continue
+        kept.append(section.text)
+    return "".join(kept), tuple(dict.fromkeys(withheld))
+
+
+def _run_git_raw(args: list[str], *, cwd: Path) -> subprocess.CompletedProcess[bytes]:
+    """Run git and keep its output as bytes (path listings need not be UTF-8)."""
+    from mergecraft.utils.run_bounds import timeout_for_external_operation
+
+    return subprocess.run(
+        git_argv(args),
+        cwd=cwd,
+        check=False,
+        capture_output=True,
+        timeout=timeout_for_external_operation("git_diff"),
+    )
+
+
+def _undecodable_notice(raw: bytes) -> str:
+    """Name a path whose bytes are not UTF-8 as left out of the review."""
+    return f"undecodable path not reviewed: {raw.decode('utf-8', 'backslashreplace')}"
+
+
+def _path_unknown(section: DiffFile) -> bool:
+    """Return whether a section's file cannot be named (a deletion can be)."""
+    if section.new_path is not None:
+        return False
+    return not (section.status == "deleted" and section.old_path is not None)
+
+
+def _undecodable_section_notice(section: DiffFile) -> str:
+    """Name a section whose path is not UTF-8, from its header's post-image token."""
+    header = section.text.split("\n", 1)[0].rstrip("\r")
+    body = header.removeprefix("diff --git ")
+    start = body.rfind(' "')
+    raw = unquote_git_path_bytes(body[start + 1 :]) if start >= 0 else None
+    if raw is not None and raw.startswith(b"b/"):
+        return _undecodable_notice(raw[2:])
+    return f"undecodable path not reviewed: {body}"
+
+
+def _head_commit(cwd: Path) -> str | None:
+    """Return ``HEAD``'s commit, or ``None`` before the first commit."""
+    return _commit_of(cwd, "HEAD")
+
+
 def git_merge_base_diff(
     *,
     cwd: Path,
@@ -148,8 +259,21 @@ def git_merge_base_diff(
     """Return unified diff of working tree + commits since merge-base with ``base``.
 
     Uses ``git diff --merge-base <base>`` so uncommitted edits are included and
-    base-branch noise is excluded (same form mergecraft-reviewer expects).
+    base-branch noise is excluded (same form mergecraft-reviewer expects). New
+    credential files are withheld (:func:`withhold_new_credential_files`).
     """
+    text, _ = git_merge_base_diff_with_limitations(cwd=cwd, base=base, git_dir=git_dir)
+    return text
+
+
+def git_merge_base_diff_with_limitations(
+    *,
+    cwd: Path,
+    base: str,
+    git_dir: Path | None = None,
+) -> tuple[str, tuple[str, ...]]:
+    """Return :func:`git_merge_base_diff`'s text and the credential files it withheld."""
+    _ = git_dir
     refuse_option_like_revision(base, option="--base")
     # Ensure base ref exists locally when it looks like origin/<name>.
     if base.startswith("origin/"):
@@ -175,7 +299,9 @@ def git_merge_base_diff(
     if result.returncode != 0:
         msg = f"failed to compute diff against {base!r}: {result.stderr.strip()}"
         raise RuntimeError(msg)
-    return result.stdout
+    return withhold_new_credential_files(
+        result.stdout, cwd=cwd, base_commit=_merge_base_of(cwd, base, "HEAD")
+    )
 
 
 def git_ref_diff(
@@ -185,7 +311,19 @@ def git_ref_diff(
     head: str,
     git_dir: Path | None = None,
 ) -> str:
-    """Return unified diff between ``base`` and ``head``."""
+    """Return unified diff between ``base`` and ``head``, new credential files withheld."""
+    text, _ = git_ref_diff_with_limitations(cwd=cwd, base=base, head=head, git_dir=git_dir)
+    return text
+
+
+def git_ref_diff_with_limitations(
+    *,
+    cwd: Path,
+    base: str,
+    head: str,
+    git_dir: Path | None = None,
+) -> tuple[str, tuple[str, ...]]:
+    """Return :func:`git_ref_diff`'s text and the credential files it withheld."""
     _ = git_dir
     refuse_option_like_revision(base, option="--base")
     refuse_option_like_revision(head, option="--head")
@@ -205,21 +343,46 @@ def git_ref_diff(
             "Fetch sufficient shared history before retrying; endpoint comparison is not equivalent."
         )
         raise RuntimeError(msg)
-    return result.stdout
+    return withhold_new_credential_files(
+        result.stdout, cwd=cwd, base_commit=_merge_base_of(cwd, resolved_base, head)
+    )
 
 
 def git_staged_diff(*, cwd: Path) -> str:
-    """Return staged diff via ``git diff --cached``."""
+    """Return staged diff via ``git diff --cached``, new credential files withheld."""
+    text, _ = git_staged_diff_with_limitations(cwd=cwd)
+    return text
+
+
+def git_staged_diff_with_limitations(*, cwd: Path) -> tuple[str, tuple[str, ...]]:
+    """Return the staged diff and the credential files it withheld.
+
+    A credential file staged for the first time is absent from ``HEAD`` and is
+    withheld; a staged edit of a file ``HEAD`` already tracks is kept.
+    """
     result = _run_git(["diff", "--cached"], cwd=cwd)
     if result.returncode != 0:
         msg = f"failed to compute staged diff: {result.stderr.strip()}"
         raise RuntimeError(msg)
-    return result.stdout
+    return withhold_new_credential_files(result.stdout, cwd=cwd, base_commit=_head_commit(cwd))
 
 
-def _nul_paths(data: str) -> list[str]:
-    """Split a NUL-delimited ``git ls-files -z`` listing into paths."""
-    return [item for item in data.split("\0") if item]
+def _nul_paths(data: bytes) -> list[str]:
+    """Split a NUL-delimited ``-z`` listing into paths.
+
+    A name that is not UTF-8 keeps its bytes as surrogate escapes, so it can
+    still be passed back to git and to the file system.
+    """
+    return [os.fsdecode(item) for item in data.split(b"\0") if item]
+
+
+def _is_undecodable(rel: str) -> bool:
+    """Return whether *rel* (from :func:`_nul_paths`) holds bytes that are not UTF-8."""
+    try:
+        rel.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
 
 
 def _discover_untracked_additions(
@@ -236,7 +399,7 @@ def _discover_untracked_additions(
     diff even when an ignore pattern matches them. Paths in ``skip`` are
     already covered by the caller's patch and are left out.
     """
-    listing = _run_git(["ls-files", "--others", "--exclude-standard", "-z"], cwd=cwd)
+    listing = _run_git_raw(["ls-files", "--others", "--exclude-standard", "-z"], cwd=cwd)
     patches: list[str] = []
     limitations: list[str] = []
     if listing.returncode == 0:
@@ -244,6 +407,11 @@ def _discover_untracked_additions(
             # Runtime output must not become input to the next review. Tracked
             # paths at these locations still arrive through the ordinary diff.
             if is_untracked_runtime_artifact(rel) or rel in skip:
+                continue
+            # A name that is not UTF-8 cannot be checked against the name rules
+            # (nor written into a diff the review can read): fail closed.
+            if _is_undecodable(rel):
+                limitations.append(_undecodable_notice(os.fsencode(rel)))
                 continue
             # Credential files are named as a coverage limitation and never
             # opened: their bytes must not reach the review input (D1/D2).
@@ -295,15 +463,20 @@ def git_unstaged_diff_with_limitations(*, cwd: Path) -> tuple[str, tuple[str, ..
     if result.returncode != 0:
         msg = f"failed to compute unstaged diff: {result.stderr.strip()}"
         raise RuntimeError(msg)
+    # The index is what ``git diff`` compares against, but a credential file
+    # staged and then edited is still new relative to ``HEAD``.
+    tracked_text, withheld = withhold_new_credential_files(
+        result.stdout, cwd=cwd, base_commit=_head_commit(cwd)
+    )
     untracked_text, limitations = _discover_untracked_additions(cwd)
-    return result.stdout + untracked_text, limitations
+    return tracked_text + untracked_text, withheld + limitations
 
 
 def _git_names(args: list[str], *, cwd: Path, what: str) -> set[str]:
     """Return the NUL-separated path list of one ``git diff --name-only -z`` call."""
-    result = _run_git(["diff", "--no-renames", "--name-only", "-z", *args], cwd=cwd)
+    result = _run_git_raw(["diff", "--no-renames", "--name-only", "-z", *args], cwd=cwd)
     if result.returncode != 0:
-        msg = f"failed to list {what} paths: {result.stderr.strip()}"
+        msg = f"failed to list {what} paths: {os.fsdecode(result.stderr).strip()}"
         raise RuntimeError(msg)
     return set(_nul_paths(result.stdout))
 
@@ -328,8 +501,8 @@ def git_uncommitted_diff_with_limitations(*, cwd: Path) -> tuple[str, tuple[str,
     every path is classified on its own. Before the first commit the empty
     tree stands in for ``HEAD``.
     """
-    head = _run_git(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], cwd=cwd)
-    if head.returncode == 0:
+    head_commit = _head_commit(cwd)
+    if head_commit is not None:
         base = "HEAD"
     else:
         empty = _run_git(["hash-object", "-t", "tree", "/dev/null"], cwd=cwd)
@@ -358,14 +531,33 @@ def git_uncommitted_diff_with_limitations(*, cwd: Path) -> tuple[str, tuple[str,
             msg = f"failed to compute staged diff: {kept.stderr.strip()}"
             raise RuntimeError(msg)
         text += kept.stdout
+    text, withheld = withhold_new_credential_files(text, cwd=cwd, base_commit=head_commit)
     # A path the index deletes can reappear untracked (a rename put back);
     # its staged patch already stands for it.
     untracked_text, limitations = _discover_untracked_additions(cwd, skip=frozenset(from_index))
-    return text + untracked_text, limitations
+    return text + untracked_text, withheld + limitations
+
+
+def _range_base_commit(cwd: Path, range_spec: str) -> str | None:
+    """Return the commit a range's diff compares against.
+
+    ``left...right`` compares against their merge base; ``left..right`` and a
+    single revision compare against ``left``.
+    """
+    if "..." in range_spec:
+        left, right = range_spec.split("...", 1)
+        return _merge_base_of(cwd, left, right)
+    return _commit_of(cwd, _split_range_parts(range_spec)[0])
 
 
 def git_range_diff(*, cwd: Path, range_spec: str) -> str:
-    """Return unified diff for an explicit ``left..right`` range."""
+    """Return unified diff for an explicit ``left..right`` range, credential files withheld."""
+    text, _ = git_range_diff_with_limitations(cwd=cwd, range_spec=range_spec)
+    return text
+
+
+def git_range_diff_with_limitations(*, cwd: Path, range_spec: str) -> tuple[str, tuple[str, ...]]:
+    """Return :func:`git_range_diff`'s text and the credential files it withheld."""
     refuse_option_like_revision(range_spec, option="--range")
     for part in _split_range_parts(range_spec):
         if not _revision_exists(cwd, part):
@@ -374,7 +566,9 @@ def git_range_diff(*, cwd: Path, range_spec: str) -> str:
     if result.returncode != 0:
         msg = f"failed to compute diff for range {range_spec!r}: {result.stderr.strip()}"
         raise RuntimeError(msg)
-    return result.stdout
+    return withhold_new_credential_files(
+        result.stdout, cwd=cwd, base_commit=_range_base_commit(cwd, range_spec)
+    )
 
 
 def refuse_non_diff_text(text: str, *, source: str) -> None:
@@ -433,13 +627,16 @@ def materialize_diff(
         base_ref = None
     else:
         base_ref = base or detect_default_base(cwd, git_dir=git_dir)
-        text = git_merge_base_diff(cwd=cwd, base=base_ref, git_dir=git_dir)
+        text, withheld = git_merge_base_diff_with_limitations(
+            cwd=cwd, base=base_ref, git_dir=git_dir
+        )
         # ``--merge-base`` never lists untracked files by construction, so a new
         # source file would otherwise be invisible to the default review (N7/D11).
         if text and not text.endswith("\n"):
             text = f"{text}\n"
-        untracked_text, coverage_limitations = _discover_untracked_additions(cwd)
+        untracked_text, untracked_limitations = _discover_untracked_additions(cwd)
         text += untracked_text
+        coverage_limitations = withheld + untracked_limitations
 
     # Normalize trailing newline for stable line counts.
     if text and not text.endswith("\n"):
@@ -488,9 +685,13 @@ __all__ = [
     "DiffMaterialization",
     "detect_default_base",
     "git_merge_base_diff",
+    "git_merge_base_diff_with_limitations",
     "git_range_diff",
+    "git_range_diff_with_limitations",
     "git_ref_diff",
+    "git_ref_diff_with_limitations",
     "git_staged_diff",
+    "git_staged_diff_with_limitations",
     "git_uncommitted_diff_with_limitations",
     "git_unstaged_diff",
     "git_unstaged_diff_with_limitations",
@@ -498,4 +699,5 @@ __all__ = [
     "refuse_non_diff_text",
     "refuse_option_like_revision",
     "summarize_diff",
+    "withhold_new_credential_files",
 ]

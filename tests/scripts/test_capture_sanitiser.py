@@ -172,23 +172,31 @@ def test_the_result_reports_each_rule_with_a_count() -> None:
     assert all(isinstance(entry["count"], int) for entry in result.rules)
 
 
-@pytest.mark.parametrize(
-    "shape",
-    ["plain", "json", "url", "base64"],
-    ids=["plain", "json", "url", "base64"],
-)
+@pytest.mark.parametrize("shape", ["plain", "json", "url"], ids=["plain", "json", "url"])
 def test_a_forbidden_literal_anywhere_refuses_the_write(shape: str) -> None:
     module = _sanitiser()
     literal = "capture secret/value"
     rendered = {
         "plain": literal,
         "json": json.dumps({"notes": literal}),
+        "url": f"seen {urllib.parse.quote(literal, safe='')} done",
+    }[shape]
+
+    with pytest.raises(module.SanitisationError, match="forbidden literal"):
+        module.sanitise_capture(rendered, forbid_literals=(literal,))
+
+
+@pytest.mark.parametrize("shape", ["url", "base64"])
+def test_verify_clean_refuses_an_encoded_forbidden_literal(shape: str) -> None:
+    module = _sanitiser()
+    literal = "capture secret/value"
+    rendered = {
         "url": urllib.parse.quote(literal, safe=""),
         "base64": base64.b64encode(literal.encode()).decode(),
     }[shape]
 
     with pytest.raises(module.SanitisationError, match="forbidden literal"):
-        module.sanitise_capture(rendered, forbid_literals=(literal,))
+        module.verify_clean(rendered, forbid_literals=(literal,))
 
 
 def test_verify_clean_refuses_residue_and_accepts_placeholders() -> None:
@@ -222,7 +230,7 @@ def test_a_github_web_repository_url_becomes_acme_demo() -> None:
 
     rendered = json.loads(_content(module, payload))
 
-    assert rendered["html_url"] == "https://github.com/acme/demo/pull/7#review-1"
+    assert rendered["html_url"] == "https://github.com/acme/demo/pull/7#pullrequestreview-1"
     assert rendered["repository_url"] == "https://api.github.com/repos/acme/demo"
     login = rendered["user"]["login"]
     assert login.startswith("acct-placeholder-")
@@ -292,7 +300,7 @@ def test_an_avatar_url_loses_its_account_id() -> None:
 
     avatar = rendered["user"]["avatar_url"]
     assert "4242" not in json.dumps(rendered)
-    assert avatar.rsplit("/u/", 1)[-1].split("?")[0].startswith("id-placeholder-")
+    assert int(avatar.rsplit("/u/", 1)[-1].split("?")[0]) == rendered["user"]["id"]
 
 
 def test_a_non_empty_gravatar_id_becomes_a_placeholder() -> None:

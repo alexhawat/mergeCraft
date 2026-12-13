@@ -1,0 +1,12 @@
+{
+  "findings": [
+    {
+      "path": "pkg/ledger.py",
+      "start_line": 2,
+      "end_line": 3,
+      "severity": "Major",
+      "category": "Data Integrity & Atomicity",
+      "message": "non-atomic balance update"
+    }
+  ]
+}

@@ -19,6 +19,7 @@ import pytest
 from mergecraft.action import review_policy
 from mergecraft.config.settings import RepoSettings
 from mergecraft.run_outcome import RunOutcome
+from tests.support.fast_path_policy import assume_policy_evaluated
 from tests.support.publication import record_accepted
 from tests.support.run_main_harness import FakeAgent, run_main_for_test
 
@@ -76,6 +77,7 @@ def triage_inputs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
         return TriageInputs(diff_text=_PIN_DIFF, head_files={}, passed_checks=(_VERIFIER,))
 
     monkeypatch.setattr(review_policy, "load_triage_inputs", _fake_inputs, raising=False)
+    assume_policy_evaluated(monkeypatch)
     return calls
 
 

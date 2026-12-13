@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import importlib
+import json
 import subprocess
 import sys
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from tests.agents.conftest import make_agent_run_context
+from tests.support.recorded import recorded_stream
 
 from mergecraft.utils.process_group import active_process_groups
 
@@ -81,37 +83,64 @@ def _invoke_driver(backend: str, ctx: Any) -> Any:
     return getattr(module, f"_run_{backend}_streaming")(cmd=[backend], ctx=ctx, model=None)
 
 
-_USAGE_EVENTS = {
-    "claude": {
-        "type": "result",
-        "result": "done",
-        "usage": {"input_tokens": 7, "output_tokens": 3},
-    },
-    "codex": {"type": "turn.completed", "usage": {"input_tokens": 7, "output_tokens": 3}},
-    "gemini": {
-        "type": "result",
-        "response": "done",
-        "usage": {"input_tokens": 7, "output_tokens": 3},
-    },
-    "opencode": {"type": "step_finish", "part": {"tokens": {"input": 7, "output": 3}, "cost": 0.1}},
+def _recorded_result_line(source: str) -> str:
+    """Return the terminal ``result`` line of the recorded ``ok`` run of ``source``."""
+    return next(
+        line for line in recorded_stream(source, "ok") if json.loads(line).get("type") == "result"
+    )
+
+
+def _claude_recorded_tokens() -> tuple[int, int]:
+    usage = json.loads(_recorded_result_line("claude-code"))["usage"]
+    # Anthropic counts cache reads and writes outside ``input_tokens``.
+    tokens_in = (
+        usage["input_tokens"]
+        + usage["cache_read_input_tokens"]
+        + usage["cache_creation_input_tokens"]
+    )
+    return tokens_in, usage["output_tokens"]
+
+
+def _gemini_recorded_tokens() -> tuple[int, int]:
+    stats = json.loads(_recorded_result_line("gemini-cli"))["stats"]
+    # ``total_tokens - input_tokens`` counts the thinking tokens ``output_tokens`` leaves out.
+    return stats["input_tokens"], stats["total_tokens"] - stats["input_tokens"]
+
+
+# One usage-bearing stdout line per driver and the tokens it must yield. Claude
+# and Gemini are the recorded ``ok`` runs' ``result`` lines; no Codex or
+# OpenCode run is recorded yet, so theirs are written in the shape the driver
+# assumes.
+_USAGE_LINES: dict[str, tuple[str, tuple[int, int]]] = {
+    "claude": (_recorded_result_line("claude-code"), _claude_recorded_tokens()),
+    "codex": (
+        json.dumps({"type": "turn.completed", "usage": {"input_tokens": 7, "output_tokens": 3}}),
+        (7, 3),
+    ),
+    "gemini": (_recorded_result_line("gemini-cli"), _gemini_recorded_tokens()),
+    "opencode": (
+        json.dumps(
+            {"type": "step_finish", "part": {"tokens": {"input": 7, "output": 3}, "cost": 0.1}}
+        ),
+        (7, 3),
+    ),
 }
 
 
-@pytest.mark.parametrize("backend", list(_USAGE_EVENTS), ids=str)
+@pytest.mark.parametrize("backend", list(_USAGE_LINES), ids=str)
 @pytest.mark.parametrize("outcome", ["success", "failure", "timeout"], ids=str)
 def test_driver_preserves_usage_across_attempt_outcomes(
     backend: str, outcome: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import json
-
     module = importlib.import_module(f"mergecraft.agents.{backend}")
     if backend != "opencode":
         monkeypatch.setattr(module, "_build_env", lambda _ctx: {})
     ctx = make_agent_run_context(tmp_path, resolved_model=None)
     monkeypatch.setenv("MERGECRAFT_AGENT_TIMEOUT", "1")
+    line, (tokens_in, tokens_out) = _USAGE_LINES[backend]
     script = (
         "import sys,time\n"
-        f"print({json.dumps(_USAGE_EVENTS[backend])!r}, flush=True)\n"
+        f"print({line!r}, flush=True)\n"
         "sys.stderr.write('HTTP 503 Service Unavailable\\n')\n"
         "sys.stderr.flush()\n"
         + ("time.sleep(30)\n" if outcome == "timeout" else "")
@@ -130,8 +159,8 @@ def test_driver_preserves_usage_across_attempt_outcomes(
         result = _invoke_driver(backend, ctx)
         assert result.success is (outcome == "success")
         assert result.usage is not None
-        assert result.usage.input_tokens == 7
-        assert result.usage.output_tokens == 3
+        assert result.usage.input_tokens == tokens_in
+        assert result.usage.output_tokens == tokens_out
         if outcome != "success":
             assert result.metadata["retryable"] is True
         assert result.metadata.get("timeout", False) is (outcome == "timeout")
@@ -148,7 +177,7 @@ def test_driver_preserves_usage_across_attempt_outcomes(
                     stream.close()
 
 
-@pytest.mark.parametrize("backend", list(_USAGE_EVENTS), ids=str)
+@pytest.mark.parametrize("backend", list(_USAGE_LINES), ids=str)
 @pytest.mark.parametrize(
     "failure_boundary", ["consume_stream", "start_stderr_drain", "watchdog_for_process"]
 )

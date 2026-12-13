@@ -24,7 +24,106 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through the existing save targets. Keys are shown as stored or missing and are set in my-ci's
   own tab.
 
+- `jev.thresholdsByModel`: Jev confidence floors can be set per decision model, beside the
+  shared `jev.thresholds`. A model without an entry reads the shared value, the map is empty
+  by default, and the pinned `jev.model` is unchanged, so existing configs behave as before.
+  `mergecraft jev set thresholdsByModel.<model-id>.<name> <value>` writes one entry and
+  `mergecraft jev status` lists them. No per-model value is calibrated yet (#1645).
+
+### Fixed
+
+- A review that stops before the reviewer states a result (a token budget ran out, the
+  provider failed) no longer reports what the reviewer had drafted as findings. Those entries
+  were listed under "Change-scoped findings" with a severity and a location, counted by the
+  approval decision, and handed to publishers in the evidence packet and in the incomplete
+  `--json` report; one of them named line 13244 of a 1275-line file. They now go to a separate
+  `draft_notes` list (evidence packet `1.24.0`, and a `draft_notes` key in the incomplete
+  report). The run record says the review did not finish and has to be run again, and shows
+  the notes in a collapsed block as plain sentences with no severity, location or suggested
+  fix. Analyzer, CI and policy findings are unchanged, and so is a review that recorded a
+  verdict. A publisher that reads the packet no longer finds the drafts in `findings`.
+- Blocking findings are no longer lost when the reviewing account opened the pull request.
+  GitHub refuses a change request from that account; the review is now posted as a comment
+  with the same body and inline comments, under a first line saying that changes were
+  requested. The tool result reports the changed event as `eventDowngraded`, and the
+  `mergecraft-approval` check blocks exactly as it does for a published change request. No
+  other 422 changes a change request's event.
+- The first pull request after `mergecraft init` is no longer blocked by a self-silencing
+  finding on the empty `.mergecraft/learnings.md` that `init` wrote. Adding the file with
+  anything but the lines `init` writes, editing it or deleting it is reported as before.
+- `SECURITY.md`, `docs/workflows.md` and `docs/jev-gate-patterns.md` said the Action's PR
+  review does not call Jev. It does when `jev.enabled` is on: every run that writes its run
+  record, including lite runs, runs with no accepted verdict and untrusted runs, sends the
+  diff, the findings and the review's claims. The pages now say so, and
+  `docs/architecture.md` no longer says the Jev gate runs before the reviewer.
+- A `pull_request` or `pull_request_target` run no longer reviews a newer head when the pull
+  request moves after the run starts reviewing (#1704). The 0.1.0a8 skip compared heads only
+  before the agent started; `checkout_pr` still followed the pull request, so an agent, or a
+  fallback agent, that checked out later reviewed the newer commit and posted the
+  `mergecraft` and `mergecraft-approval` checks there. The run that was started for the older
+  commit then had no checks of its own. `checkout_pr` now refuses any head but the one the run
+  was started for, and the run ends with the same neutral `supersededHead` skip, posted on its
+  own commit. Runs started by a comment or a dispatch still review the pull request as it is.
+- A pull request opened from a head branch that an earlier, merged pull request also used no
+  longer inherits that pull request's review checkpoint. GitHub lists a workflow run under the
+  pull requests currently open on its head branch, so the earlier runs were read as reviews of
+  the new pull request: its first review covered every commit since the merged head instead of
+  its own diff, could overrun the diff budget and end `neutral`, and counted the earlier runs
+  as its own review rounds. A run created before the pull request is now ignored.
+- The Gemini CLI's `stream-json` output is read as the CLI sends it: tool calls and their results
+  (`tool_id`, `tool_name`, `parameters`) open tool spans, token usage is taken from `result.stats`
+  (cached input tokens are counted once), and a `result` with `status: "error"`, which is how an
+  invalid key arrives, fails the run with the provider's message. Before, tool calls and usage were
+  missed and such a result at exit 0 counted as a success. A failed tool call inside a run that
+  succeeds is not a provider error; its tool span is marked failed. Tokens the model spent
+  thinking are charged as output (`total_tokens` minus `input_tokens`, when that exceeds
+  `output_tokens`), so a Gemini run's cost no longer leaves them out and a run near a token or
+  cost limit reaches it sooner, and assistant text sent in several chunks is joined instead of
+  keeping only the last chunk.
+
 ### Internal
+
+- Release and action-pin automation now opens its pull requests against `test`. The release
+  merge-back, the action manifest and the self-review pin each land on `test` and reach `main`
+  with the next promotion; the pin stage is cut from `test`, where the manifest commit was
+  merged. `make action-pin-prepare` accepts `RELEASE_BASE_BRANCH=test`
+  ([Merge-back](docs/release-process.md#merge-back),
+  [Reaching `main` through `test`](docs/release-process.md#reaching-main-through-test)).
+
+- `make setup` no longer downloads and runs the uv installer when uv is already installed,
+  which it did on every run, in CI too. When uv is missing it installs the version the
+  bootstrap action and the Docker images pin (`UV_VERSION`, which an environment variable
+  cannot override), or stops with instructions when
+  `MERGECRAFT_NO_UV_INSTALL=1` is set.
+- Pull requests into `test` run lint, the type check and the unit suite once, in the new
+  `CI (test tier)` workflow. The full matrix still runs on the promotion into `main`. The
+  `protect-test` ruleset requires the check, next to `mergecraft review`, and has no bypass
+  actor.
+- The review-quality release gate (`mergecraft eval gate --require-published-detection`)
+  recomputes every number it compares from the per-case records with the campaign's own line
+  slack (the default, or a declared value of at most 5), and refuses a campaign whose
+  labels or resolution were not sealed before the first run, whose cases are not the recorded
+  random draw (one sample per case class, from at least 60 candidates, drawing at most half,
+  excluding at most a tenth of the draw for a listed reason, with a seed derived from the
+  population and the campaign id),
+  or whose attempt log is missing or shows more attempts than declared (at most 3 per case
+  and run). The campaign runner writes the seals and the attempt log and asks for a reason
+  before a re-run; the summary and the published report state each provider's discarded
+  attempts.
+- The release workflow runs that gate. No published result exists yet, so a prerelease is
+  published with a warning and any other release is refused until a campaign is published
+  under `evals/results/campaigns/published`. Only the gate's refusal is treated that way: a
+  check that crashes or cannot start fails every release, prereleases included.
+- The capture tooling checks its private values, in any letter case, on every file it is
+  about to write (captures, manifests, the index and its reasons), registers the token,
+  repository, user and host names of the run before any request, skips a value that is a
+  word of the captured formats (such as a login named `user`) with a notice, and names only a
+  value's label when it refuses a file. The recorded-fixture guard catches more hand-written
+  provider and GitHub shapes. `docs/dev/live-captures-and-campaign.md` is the operator runbook
+  for recording captures and running the campaign; both need real credentials.
+- The advisory Claude Sonnet 5.5 review in this repository's own `mergecraft.yml` now runs only
+  on pull requests into `main`. A pull request into `test` or another base gets the cascade
+  review alone; the change is reviewed by Sonnet once, in the promotion pull request.
 
 - A Dependabot bump of `typos`, `vulture`, `bandit`, `pytest`, `pytest-asyncio` or an agent
   CLI no longer needs a hand edit to pass CI. The tests compare the installed tools with
@@ -35,6 +134,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `make catalog-pins-check` runs on `main` from `.github/workflows/catalog-pins.yml`, which
   keeps a tracking issue open while a copy is stale. `ruff` bumps arrive in their own
   Dependabot group, because its pre-commit hook SHA still has to be moved by hand.
+- `tests/fixtures/recorded/` holds provider and GitHub answers recorded from the live services
+  (Claude Code, Gemini CLI, six GitHub review answers), and the parser tests that waited for them
+  replay the recordings instead of hand-written shapes. `scripts/capture_external_shapes.py`
+  prepares each CLI as the product does, runs `ok` first and skips a provider's other scenarios
+  when its setup does not work, accepts the statuses GitHub sends for a created review, shows
+  why an `ok` run failed on stderr without recording the provider's words, and gives run
+  identifiers, numeric ids and commit ids stable placeholders of the same type. A run of some
+  sources keeps the `index.json` rows of the others (`--providers none` records the GitHub
+  scenarios alone), and a failed re-attempt keeps the earlier capture. The `review_created_201`
+  scenario is now `review_created`.
+
+### Security
+
+- An instruction or skill file reached through a symbolic link is treated as changed by the
+  pull request when the link, any link on the way, the file it points to or a directory that
+  holds one of them (a submodule, say) is changed. Its text is then shown to the reviewer as
+  evidence, never as an instruction. A link that leaves the checkout or does not resolve is not
+  read.
+- A model-chain attempt that fails no longer leaves its secondary reviewers' findings and runs
+  behind. The next attempt publishes only what it produced, and a required reviewer must run in
+  the attempt whose verdict is published.
+- An analyzer that fails while the base commit is analysed no longer stops the analyzer
+  pipeline. Only that analyzer loses the comparison with the base, the run says the comparison
+  is incomplete, and every analyzer's findings on the pull request are still reported.
+  Analyzer output that cannot be parsed is reported as a tool error, not as a clean scan.
+- `mergecraft review` withholds more credential files from the diff it sends to the provider:
+  `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, SSH private keys, key and keystore files
+  (`.pem`, `.key`, `.p12`, ...) and `id_rsa*`-style key names, cloud and container credential
+  files, `service-account*.json` and `secrets.*` data files (`secrets.prod.yaml` too), whatever
+  trailing spaces or dots the name carries. A file with such a name is withheld when it is
+  untracked, staged or added on the branch under review; one already present at the comparison
+  base is reviewed as before. A file whose name is not valid UTF-8 is withheld too, since its
+  name cannot be checked. The review names each withheld path. `mergecraft auth` refuses to
+  write a `.env` or a `.gitignore` that is a symbolic link.
+- A pull request whose every changed file is ignored by `review.ignorePaths` is still judged by
+  the repository's policy. The agent review is skipped as before; a blocking policy rule is
+  reported and fails the `mergecraft-approval` check. When the policy cannot be read from the
+  pull request's base commit there, the review runs instead.
+- A pull request that `review.fastPath` skips or sends to the `lite` tier is still judged by the
+  repository's policy: a blocking rule fails the `mergecraft-approval` check. When the policy
+  cannot be evaluated on the pull request's complete file list, the full review runs instead.
+- A re-approval and a draft `lite` run evaluate the repository's policy on the complete list
+  of changed paths before they finish without a full review. A re-approval is used only when
+  the policy was evaluated and matched nothing; otherwise the pull request gets the normal
+  review. A draft with a blocking rule fails both checks, also when the capped review is
+  switched off or unavailable. A draft whose policy cannot be evaluated ends inconclusive; on
+  a `pull_request` event this includes the default shallow checkout, which `fetch-depth: 0`
+  or `pull_request_target` avoids.
 
 ## 0.1.0a8
 ### Security

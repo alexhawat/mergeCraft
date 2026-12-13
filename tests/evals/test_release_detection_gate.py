@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -272,11 +273,10 @@ def test_a_separate_manifest_root_is_accepted(tmp_path: Path) -> None:
 
     campaign = _published(tmp_path)
     results = tmp_path / "published"
-    (results / "runs").mkdir(parents=True)
-    (results / "summary.json").write_bytes(campaign.summary_path.read_bytes())
-    for path in campaign.results_dir.iterdir():
-        if path.is_file():
-            (results / "runs" / path.name).write_bytes(path.read_bytes())
+    results.mkdir()
+    for name in ("summary.json", "seals.json", "attempts.jsonl"):
+        (results / name).write_bytes((campaign.root / name).read_bytes())
+    shutil.copytree(campaign.results_dir, results / "runs")
     check = check_published_detection(results, manifest_root=campaign.root)
     assert check.passed is False
     assert check.reason.startswith("below_release_bar")
