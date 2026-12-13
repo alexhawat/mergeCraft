@@ -1,9 +1,10 @@
 """Declarative contracts for the eight trajectory auditor checks (#49).
 
-The executable evaluators live in ``trajectory_audit``.  This module loads the
-versioned JSON contract (required / forbidden actions, end state, pairwise order)
-used by evals and CI reporting.  Checks do not require a single global tool-call
-order — only the ``order_before`` pairs are ordering constraints.
+The executable evaluators live in ``trajectory_audit`` and stay pure (no I/O).
+This module loads the versioned JSON contract (required / forbidden actions,
+end state, pairwise order) used by eval scoring to validate alignment and report
+false blocks.  Checks do not require a single global tool-call order — only the
+``order_before`` pairs are ordering constraints.
 """
 
 from __future__ import annotations
@@ -76,7 +77,17 @@ def validate_contracts(contracts: TrajectoryConstraintSet) -> None:
     for contract in contracts.checks:
         if not contract.end_state.strip():
             raise ValueError(f"{contract.rule_id} must declare end_state")
-        _ = contract.required_actions, contract.forbidden_actions, contract.order_before
+        if contract.rule_id == "suspicious-broad-edit":
+            continue
+        documented = (
+            contract.required_actions or contract.forbidden_actions or contract.order_before
+        )
+        if not documented:
+            msg = (
+                f"{contract.rule_id} must declare required_actions, "
+                "forbidden_actions, or order_before"
+            )
+            raise ValueError(msg)
 
 
 def read_between(calls: list[ToolCallRecord], lower: int, upper: int) -> bool:

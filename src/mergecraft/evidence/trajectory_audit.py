@@ -45,7 +45,7 @@ __all__ = [
     "place_trajectory_findings",
 ]
 
-TRAJECTORY_AUDITOR_VERSION: Final[str] = "1.1.0"
+TRAJECTORY_AUDITOR_VERSION: Final[str] = "1.0.0"
 """Version the check table and matching policy as one scoring contract."""
 
 # A run touching more files than this in one pass is reported for a human look.
@@ -615,10 +615,10 @@ def audit_trajectory(
     ``scope_record`` limits current read/completion proof to the latest checkout,
     while errors, writes and unsafe retries remain audited over the complete record.
 
-    Checks are constraint-based: required actions, forbidden actions, and end
-    state (see ``evals/trajectories/constraints-v1.json``).  Global tool-call
-    order is not fixed; only explicit pairwise constraints (for example verify
-    after the last edit) are ordering-sensitive.
+    The eight evaluators encode required/forbidden actions and end-state rules
+    documented in ``evals/trajectories/constraints-v1.json`` for scoring and CI
+    reporting.  Global tool-call order is not fixed; only explicit pairwise
+    constraints (for example verify after the last edit) are ordering-sensitive.
 
     Returns findings in check order. An empty list means every check was either
     satisfied or had no evidence to judge on — the two are deliberately
