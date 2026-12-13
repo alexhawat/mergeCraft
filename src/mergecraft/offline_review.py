@@ -275,12 +275,14 @@ def _write_incomplete_report(result: OfflineReviewResult, json_path: Path) -> Of
     from mergecraft.utils.atomic_write import write_text_atomically
 
     findings = []
+    draft_notes = []
     if result.evidence_packet_path:
         try:
             packet = MergeEvidencePacket.model_validate_json(
                 Path(result.evidence_packet_path).read_bytes()
             )
             findings = [item.model_dump(mode="json") for item in packet.findings]
+            draft_notes = [item.model_dump(mode="json") for item in packet.draft_notes]
         except (ValueError, OSError) as exc:
             logger.warning(
                 "Incomplete report could not load the evidence packet: {}", type(exc).__name__
@@ -294,6 +296,9 @@ def _write_incomplete_report(result: OfflineReviewResult, json_path: Path) -> Of
         "error": redact_secrets(result.error or "review did not complete"),
         "evidence_packet_path": result.evidence_packet_path,
         "findings": findings,
+        # #1623 — what the reviewer had drafted when it stopped. Unverified, and
+        # not findings: a publisher must not render or count them as such.
+        "draft_notes": draft_notes,
     }
     try:
         json_path.parent.mkdir(parents=True, exist_ok=True)

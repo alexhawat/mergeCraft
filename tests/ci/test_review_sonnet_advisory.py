@@ -11,14 +11,16 @@ state, and each is one copy-paste away from regressing:
   never treat the cascade's App-authored reviews as its own;
 - it asks for COMMENT-only reviews (``review_event: comment``), so a
   request_changes verdict cannot block a merge once the pin includes it;
-- it does not start in a cancelled run or without the review job's prompt.
+- it does not start in a cancelled run or without the review job's prompt;
+- it reviews pull requests into ``main`` only, so a change gets one Sonnet
+  review at promotion rather than one at every hop on the way there.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from tests.ci.workflow_support import as_list, job, load_workflow
+from tests.ci.workflow_support import as_list, job, load_workflow, workflow_on
 
 _JOB = "review-sonnet"
 
@@ -86,4 +88,26 @@ def test_sonnet_skips_cancelled_runs_and_a_failed_prompt_job() -> None:
     assert "!cancelled()" in condition
     assert "needs.review.result == 'success'" in condition, (
         "the prompt comes from the review job; without its success the action gets none"
+    )
+
+
+def test_sonnet_reviews_only_pull_requests_into_main() -> None:
+    """A pull request into ``test`` (or any other listed base) gets the cascade alone.
+
+    The base-ref clause must be a top-level conjunct: or-ed with anything but the
+    manual-dispatch escape it would let other bases through again.
+    """
+    condition = " ".join(str(_sonnet_job().get("if") or "").split())
+    clauses = [clause.strip() for clause in condition.split(" && ")]
+    assert (
+        "(github.event_name == 'workflow_dispatch' || github.event.pull_request.base.ref == 'main')"
+    ) in clauses, (
+        "review-sonnet must be gated on the pull request's base being main "
+        f"(a manual dispatch excepted); got {condition!r}"
+    )
+    triggers = workflow_on(load_workflow("mergecraft.yml")) or {}
+    bases = as_list((triggers.get("pull_request_target") or {}).get("branches"))
+    assert "main" in bases, "the gate names a base the workflow no longer triggers on"
+    assert len(bases) > 1, (
+        "the workflow triggers on main alone, so the base-ref clause is dead; drop it"
     )

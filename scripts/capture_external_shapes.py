@@ -15,21 +15,52 @@ Build or pull the Action image (it carries the pinned CLIs), then::
         --github-repo <owner>/<scratch-repo>
     uv run python scripts/capture_external_shapes.py --github-repo <owner>/<scratch-repo> \\
         --scenarios review_422_unanchorable,review_422_approve_own_pr
+    uv run python scripts/capture_external_shapes.py --providers none \\
+        --github-repo <owner>/<scratch-repo>
 
 Environment
 -----------
 ``ANTHROPIC_API_KEY``, ``OPENAI_API_KEY``, ``GEMINI_API_KEY`` and
-``OPENCODE_ZEN_API_KEY`` authenticate the provider CLIs (unchanged: the CLIs
-read them). ``CAPTURE_RATE_LIMITED_KEY_<PROVIDER>`` is optional and supplies a
-key that is already rate-limited. ``GH_TOKEN`` authenticates the GitHub calls
-against the operator's scratch repository.
+``OPENCODE_ZEN_API_KEY`` authenticate the provider CLIs.
+``CAPTURE_RATE_LIMITED_KEY_<PROVIDER>`` is optional and supplies a key that is
+already rate-limited. ``GH_TOKEN`` authenticates the GitHub calls against the
+operator's scratch repository.
+
+Each scenario hands its CLI one key: the valid key for ``ok`` and
+``error_exit0``, ``invalid-capture-key`` for ``auth_error``, the rate-limited
+key for ``rate_limit``. Claude Code, Gemini and OpenCode read it from their key
+variable. Codex does not read ``OPENAI_API_KEY`` from the environment, so it
+gets an isolated ``CODEX_HOME`` holding only an owner-only ``auth.json`` with
+the key; Gemini gets an isolated ``HOME`` and ``--skip-trust``
+(``CAPTURE_ONLY_FLAGS``), without which it refuses to run headless. Both homes
+are temporary directories removed when the scenario ends; a Codex home that
+cannot be removed (it holds the key) is reported on stderr and fails the run.
+
+Order and guards
+----------------
+``ok`` runs first. When it is selected and not captured, ``auth_error``,
+``rate_limit``, ``error_exit0`` and ``truncated`` are skipped for that source:
+a CLI that fails for a setup reason would otherwise be recorded as one of
+them. When ``ok`` is not selected the others still run, and each manifest's
+``notes`` says the setup was not verified in that run. ``truncated`` is cut
+from the captured ``ok`` stream (before its last line, at most
+``TRUNCATE_LINES`` lines), so it needs ``ok`` in the same run.
 
 What it writes
 --------------
 ``<out>/<source>/<scenario>/`` with ``manifest.json`` and either
 ``stream.ndjson`` + ``stderr.txt`` (provider) or ``response.json`` (GitHub),
 plus ``<out>/index.json`` naming every (source, scenario) as ``captured`` or
-``not_captured`` with a reason. Version pins come from
+``not_captured`` with a reason. A run that selects only some sources or
+scenarios (``--providers none`` runs the GitHub scenarios alone) replaces the
+rows it attempted and keeps, unchanged, every earlier row it did not attempt
+whose capture directory exists in ``--out`` (or that is ``not_captured``); an
+``index.json`` it cannot read refuses the run. A capture's files replace the
+earlier directory only once all are written; when an attempt fails and an
+intact earlier capture is in ``--out``, its row stays ``captured`` and stderr
+says the earlier capture was kept. When ``ok`` fails, the cause the
+CLI reported is printed on stderr, sanitised, and the index records only the
+exit code and that the cause was not recorded. Version pins come from
 ``docker/agent-clis/package.json``; a different CLI version is refused unless
 ``--allow-version-drift`` is passed and recorded in ``notes``.
 
@@ -52,17 +83,21 @@ vocabulary (``acme``, ``demo``, ``example``, ``invalid``, ``placeholder``).
 What it never does
 ------------------
 It never reads a credential from a file, never prints one, never targets
-``alexhawat/mergeCraft``, and never writes outside ``--out``. It is an
+``alexhawat/mergeCraft``, and never writes outside ``--out`` except the
+temporary CLI homes above, which it removes (the Codex ``auth.json`` is the
+only file a key is written to). It is an
 operator tool run by hand outside CI, so ``CAPTURE_INVOCATIONS`` carries the
 non-CI argv: the CI-only ``-y`` and ``--dangerously-skip-permissions`` flags are
 not part of a capture.
 
 Module: scripts.capture_external_shapes
-Depends: argparse, getpass, json, os, re, shutil, signal, socket, subprocess, urllib.parse,
-    httpx, mergecraft.agents
+Depends: argparse, getpass, json, os, re, shutil, socket, subprocess, urllib.parse,
+    httpx, mergecraft.agents, mergecraft.security.private_files
 
 Exports:
     CAPTURE_INVOCATIONS — the argv each CLI is captured with (D5).
+    CAPTURE_ONLY_FLAGS — flags the capture adds to the product's argv.
+    ISOLATED_HOME_ENV — the home variable the product isolates for each CLI.
     main — CLI entry; returns a process exit code.
 """
 
@@ -76,7 +111,6 @@ import os
 import re
 import secrets
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -85,12 +119,14 @@ import urllib.parse
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import httpx
 
-from mergecraft.agents import gemini
+from mergecraft.agents import codex, gemini
 from mergecraft.agents.claude import CLAUDE_DISALLOWED_TOOLS, build_agents_json
+from mergecraft.security.private_files import write_private_file
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR) not in sys.path:
@@ -101,10 +137,13 @@ from capture_sanitiser import (  # noqa: E402
     SanitisationError,
     check_literals,
     sanitise_capture,
+    sanitise_files,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
+
+    from mergecraft.agents.shared import AgentRunContext
 
 REPO_ROOT: Final[Path] = Path(__file__).resolve().parents[1]
 PINS_FILE: Final[Path] = REPO_ROOT / "docker" / "agent-clis" / "package.json"
@@ -159,6 +198,20 @@ CAPTURE_INVOCATIONS: Final[dict[str, tuple[str, ...]]] = {
         PROMPT_PLACEHOLDER,
     ),
 }
+
+#: Flags a capture adds to the product's argv. The Gemini CLI refuses to run
+#: headless in a directory it does not trust and names ``--skip-trust`` as the
+#: way out (the first live run stopped there with exit 55). The product does not
+#: pass the flag; ``tests/scripts/test_capture_invocations.py`` fails once it
+#: does, and the flag then moves into ``CAPTURE_INVOCATIONS``.
+CAPTURE_ONLY_FLAGS: Final[dict[str, tuple[str, ...]]] = {"gemini-cli": ("--skip-trust",)}
+
+#: The variable the product points at an isolated per-run home for each CLI
+#: (``codex._build_env`` sets ``CODEX_HOME``, ``gemini._build_env`` sets
+#: ``HOME``). The capture isolates the same one in a temporary directory that is
+#: removed after the run, so the operator's own CLI state takes no part in it;
+#: ``tests/scripts/test_capture_invocations.py`` keeps the two in step.
+ISOLATED_HOME_ENV: Final[dict[str, str]] = {"codex": "CODEX_HOME", "gemini-cli": "HOME"}
 
 PROVIDER_SOURCES: Final[tuple[str, ...]] = tuple(CAPTURE_INVOCATIONS)
 
@@ -221,6 +274,7 @@ KEY_ENV_BY_SOURCE: Final[dict[str, str]] = {
     "opencode": "OPENCODE_ZEN_API_KEY",
 }
 
+#: Run in this order: ``ok`` first, because it shows the CLI's setup works.
 PROVIDER_SCENARIOS: Final[tuple[str, ...]] = (
     "ok",
     "auth_error",
@@ -229,9 +283,20 @@ PROVIDER_SCENARIOS: Final[tuple[str, ...]] = (
     "truncated",
 )
 
+#: Scenarios whose capture only means what its name says when the setup works.
+#: When ``ok`` is selected and not captured they are skipped: a CLI that fails
+#: for a setup reason (no credential reaching it, an untrusted directory) would
+#: otherwise be recorded as an auth error or a truncated stream.
+SETUP_DEPENDENT_SCENARIOS: Final[frozenset[str]] = frozenset(
+    {"auth_error", "rate_limit", "error_exit0", "truncated"}
+)
+
+#: The key the ``auth_error`` scenario hands the CLI.
+INVALID_CAPTURE_KEY: Final[str] = "invalid-capture-key"
+
 GITHUB_SOURCE: Final[str] = "github-rest"
 GITHUB_SCENARIOS: Final[tuple[str, ...]] = (
-    "review_created_201",
+    "review_created",
     "review_422_unanchorable",
     "review_422_mixed",
     "review_422_approve_own_pr",
@@ -243,7 +308,7 @@ GITHUB_SCENARIOS: Final[tuple[str, ...]] = (
 
 #: The review each GitHub scenario posts, and the status it expects back.
 _GITHUB_REVIEWS: Final[dict[str, tuple[str, str]]] = {
-    "review_created_201": ("COMMENT", "anchorable"),
+    "review_created": ("COMMENT", "anchorable"),
     "review_422_unanchorable": ("COMMENT", "unanchorable"),
     "review_422_mixed": ("COMMENT", "mixed"),
     "review_422_approve_own_pr": ("APPROVE", "anchorable"),
@@ -264,6 +329,9 @@ MAX_CAPTURE_BYTES: Final[int] = 256 * 1024
 TRUNCATE_LINES: Final[int] = 5
 CLI_TIMEOUT_SECONDS: Final[int] = 180
 
+#: The longest cause of a failed ok run the operator is shown.
+MAX_CAUSE_CHARACTERS: Final[int] = 300
+_ANSI_ESCAPE: Final[re.Pattern[str]] = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _SEMVER = re.compile(r"\d+\.\d+\.\d+")
 _ERROR_MARKERS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(r'"type"\s*:\s*"error"'),
@@ -272,19 +340,47 @@ _ERROR_MARKERS: Final[tuple[re.Pattern[str], ...]] = (
 )
 
 
+#: The index reason of a scenario a run did not attempt and no earlier row covers.
+NOT_SELECTED: Final[str] = "not selected for this run"
+
+#: ``--providers none`` runs the GitHub scenarios alone.
+NO_PROVIDERS: Final[str] = "none"
+
+
 class CaptureError(RuntimeError):
     """The capture cannot proceed; the operator must fix the environment."""
 
 
+class CaptureWriteError(RuntimeError):
+    """A capture's files could not be written; the earlier capture, if any, is kept."""
+
+
 @dataclass(slots=True)
 class _Index:
+    """One row per (source, scenario); a later outcome replaces an earlier one."""
+
     entries: list[dict[str, Any]] = field(default_factory=list)
+    #: Set when a capture was refused; the run then exits 2.
+    refused: bool = False
+    #: The rows of this run that only say "not selected": the run did not
+    #: attempt them, so an earlier run's row for them is kept (``_merged_rows``).
+    unselected: set[tuple[str, str]] = field(default_factory=set)
+
+    def not_selected(self, source: str, scenario: str) -> None:
+        self.skipped(source, scenario, NOT_SELECTED)
+        self.unselected.add((source, scenario))
+
+    def refuse(self, source: str, scenario: str, message: str) -> None:
+        """Record a refused capture; its message names a rule or a label, never a value."""
+        print(f"capture refused: {source}/{scenario}: {message}", file=sys.stderr)
+        self.refused = True
+        self.skipped(source, scenario, f"refused: {message}")
 
     def captured(self, source: str, scenario: str) -> None:
-        self.entries.append({"source": source, "scenario": scenario, "status": "captured"})
+        self._put({"source": source, "scenario": scenario, "status": "captured"})
 
     def skipped(self, source: str, scenario: str, reason: str) -> None:
-        self.entries.append(
+        self._put(
             {
                 "source": source,
                 "scenario": scenario,
@@ -293,6 +389,20 @@ class _Index:
             }
         )
 
+    def row(self, source: str, scenario: str) -> dict[str, Any] | None:
+        for entry in self.entries:
+            if entry["source"] == source and entry["scenario"] == scenario:
+                return entry
+        return None
+
+    def _put(self, entry: dict[str, Any]) -> None:
+        self.unselected.discard((entry["source"], entry["scenario"]))
+        for position, existing in enumerate(self.entries):
+            if (existing["source"], existing["scenario"]) == (entry["source"], entry["scenario"]):
+                self.entries[position] = entry
+                return
+        self.entries.append(entry)
+
 
 def _pins() -> dict[str, str]:
     data = json.loads(PINS_FILE.read_text(encoding="utf-8"))
@@ -300,7 +410,12 @@ def _pins() -> dict[str, str]:
     return {name: str(version) for name, version in dependencies.items()}
 
 
-def _binary_version(binary: str) -> str:
+def _binary_version(binary: str, *, forbid_literals: Mapping[str, str]) -> str:
+    """The CLI's version; raise ``CaptureError`` with a fixed reason when there is none.
+
+    Unparsable ``--version`` output is shown to the operator on stderr,
+    sanitised, and never quoted in the index (the same rule as a failed ``ok``).
+    """
     path = shutil.which(binary)
     if path is None:
         raise CaptureError(f"{binary} is not on PATH; run inside the Action image")
@@ -309,7 +424,15 @@ def _binary_version(binary: str) -> str:
     )
     match = _SEMVER.search(completed.stdout or completed.stderr)
     if match is None:
-        raise CaptureError(f"{binary} --version printed no version: {completed.stdout!r}")
+        shown = _operator_text(
+            " ".join(_ANSI_ESCAPE.sub("", completed.stdout or completed.stderr).split()),
+            forbid_literals=forbid_literals,
+        )
+        print(f"{binary} --version printed: {shown or '(nothing)'}", file=sys.stderr)
+        raise CaptureError(
+            f"{binary} --version printed no version; its output was shown to the operator "
+            "on stderr and is not recorded"
+        )
     return match.group()
 
 
@@ -326,12 +449,12 @@ def _resolve_argv(source: str, *, mcp_config_path: Path) -> list[str]:
             argv.append(CAPTURE_PROMPT)
         else:
             argv.append(token)
-    return argv
+    return [*argv, *CAPTURE_ONLY_FLAGS.get(source, ())]
 
 
 def _capture_argv(source: str) -> list[str]:
     """Return the argv as it is recorded in a manifest (placeholders kept)."""
-    return list(CAPTURE_INVOCATIONS[source])
+    return [*CAPTURE_INVOCATIONS[source], *CAPTURE_ONLY_FLAGS.get(source, ())]
 
 
 def _size_capped(lines: Sequence[str]) -> tuple[list[str], bool]:
@@ -353,16 +476,153 @@ def _write(path: Path, content: str, *, forbid_literals: Mapping[str, str]) -> N
     path.write_bytes(content.encode("utf-8"))
 
 
-def _write_index(out: Path, index: _Index, forbid_literals: Mapping[str, str]) -> bool:
+def _write_capture(
+    directory: Path, files: Mapping[str, str], *, forbid_literals: Mapping[str, str]
+) -> None:
+    """Write one capture's files as a whole, or leave ``directory`` as it was.
+
+    Every file is checked first, then written into a hidden staging directory
+    beside ``directory``, which replaces it only once every file is written. A
+    refusal or a failed write therefore never leaves a half-written capture in
+    place of an earlier one; a failed write raises ``CaptureWriteError``.
+    """
+    for content in files.values():
+        check_literals(content, forbid_literals=forbid_literals)
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=f".{directory.name}.new-", dir=directory.parent))
+    previous: Path | None = None
+    try:
+        staging.chmod(0o755)
+        for name, content in files.items():
+            _write(staging / name, content, forbid_literals=forbid_literals)
+        if directory.exists():
+            previous = directory.parent / f".{directory.name}.old-{secrets.token_hex(4)}"
+            directory.rename(previous)
+        staging.rename(directory)
+    except OSError as exc:
+        if previous is not None and not directory.exists():
+            previous.rename(directory)
+        shutil.rmtree(staging, ignore_errors=True)
+        raise CaptureWriteError(f"writing the capture failed ({type(exc).__name__})") from exc
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    if previous is not None:
+        try:
+            shutil.rmtree(previous)
+        except OSError as exc:
+            print(
+                f"the replaced capture {previous} could not be removed "
+                f"({type(exc).__name__}); remove it before committing",
+                file=sys.stderr,
+            )
+
+
+def _capture_intact(out: Path, source: str, scenario: str) -> bool:
+    """True when ``out`` holds a loadable capture (``tests/support/recorded.capture_exists``)."""
+    return (out / source / scenario / "manifest.json").is_file()
+
+
+def _read_earlier_index(out: Path) -> list[dict[str, Any]]:
+    """The rows of the ``index.json`` already in ``out``; raise when it cannot be read.
+
+    A partial run keeps the rows it does not attempt, so an index it cannot
+    read refuses the run before any request instead of being overwritten.
+    """
+    path = out / "index.json"
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise CaptureError(f"{path} cannot be read ({type(exc).__name__}); fix or move it") from exc
+    rows = data.get("captures") if isinstance(data, dict) and data.get("schema") == 1 else None
+    if not isinstance(rows, list) or not all(
+        isinstance(row, dict)
+        and isinstance(row.get("source"), str)
+        and isinstance(row.get("scenario"), str)
+        and row.get("status") in {"captured", "not_captured"}
+        for row in rows
+    ):
+        raise CaptureError(f"{path} is not a schema 1 capture index; fix or move it")
+    return rows
+
+
+def _merged_rows(
+    out: Path, index: _Index, earlier: Sequence[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """This run's rows merged into the earlier index.
+
+    A (source, scenario) this run attempted gets this run's row, except when
+    the attempt failed and ``out`` still holds an intact earlier capture: the
+    row then stays ``captured`` (index and disk agree) and stderr says the
+    earlier capture was kept. One it did not attempt keeps its earlier row
+    unchanged when its capture directory exists in ``out``, or when the earlier
+    row is ``not_captured`` (still true); an earlier ``captured`` row whose
+    directory is gone becomes "not selected".
+    """
+    attempted = {
+        (entry["source"], entry["scenario"])
+        for entry in index.entries
+        if (entry["source"], entry["scenario"]) not in index.unselected
+    }
+    merged: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for row in earlier:
+        key = (row["source"], row["scenario"])
+        if key in seen:
+            continue
+        seen.add(key)
+        if key in attempted:
+            merged.append(_attempted_row(out, cast("dict[str, Any]", index.row(*key))))
+        elif (out / key[0] / key[1]).is_dir() or row["status"] == "not_captured":
+            merged.append(row)
+        else:
+            merged.append(
+                {
+                    "source": key[0],
+                    "scenario": key[1],
+                    "status": "not_captured",
+                    "reason": NOT_SELECTED,
+                }
+            )
+    merged.extend(
+        _attempted_row(out, entry) if (entry["source"], entry["scenario"]) in attempted else entry
+        for entry in index.entries
+        if (entry["source"], entry["scenario"]) not in seen
+    )
+    return merged
+
+
+def _attempted_row(out: Path, row: dict[str, Any]) -> dict[str, Any]:
+    """This run's row, or ``captured`` when a failed attempt left an earlier capture intact."""
+    source, scenario = row["source"], row["scenario"]
+    if row["status"] == "captured" or not _capture_intact(out, source, scenario):
+        return row
+    print(
+        f"{source}/{scenario}: this run's attempt failed ({row.get('reason', 'no reason')}); "
+        "the earlier capture was kept",
+        file=sys.stderr,
+    )
+    return {"source": source, "scenario": scenario, "status": "captured"}
+
+
+def _write_index(
+    out: Path,
+    index: _Index,
+    forbid_literals: Mapping[str, str],
+    earlier: Sequence[dict[str, Any]] = (),
+) -> bool:
     """Write ``index.json``; return ``False`` when a reason had to be withheld.
 
+    The rows of ``earlier`` this run did not attempt are kept (``_merged_rows``).
     Each reason (exception text, ``--version`` output) is checked for the
     registered values. A reason that holds one is replaced by a notice naming
     the value's label, and the run fails.
     """
     clean = True
     entries: list[dict[str, Any]] = []
-    for entry in index.entries:
+    for entry in _merged_rows(out, index, earlier):
         reason = entry.get("reason")
         if reason is not None:
             try:
@@ -400,11 +660,14 @@ def _write_provider_capture(
     notes: str,
     forbid_literals: Mapping[str, str],
 ) -> None:
-    stream = sanitise_capture(stdout, forbid_literals=forbid_literals)
-    errors = sanitise_capture(stderr, forbid_literals=forbid_literals)
-    rules: dict[str, int] = {}
-    for entry in (*stream.rules, *errors.rules):
-        rules[entry["rule"]] = rules.get(entry["rule"], 0) + int(entry["count"])
+    # Both files together: a run identifier in the stream and in stderr gets
+    # the same placeholder, no numeric placeholder equals a number either file
+    # holds, and the counts cover the whole capture.
+    files = sanitise_files(
+        {"stream.ndjson": stdout, "stderr.txt": stderr}, forbid_literals=forbid_literals
+    )
+    stream, errors = files["stream.ndjson"], files["stderr.txt"]
+    rules = {entry["rule"]: int(entry["count"]) for entry in errors.rules}
     manifest = {
         "schema": 1,
         "source": source,
@@ -424,10 +687,15 @@ def _write_provider_capture(
         manifest["kept_lines"] = kept_lines
     directory = out / source / scenario
     manifest_text = json.dumps(manifest, indent=2) + "\n"
-    check_literals(manifest_text, forbid_literals=forbid_literals)
-    _write(directory / "stream.ndjson", stream.content, forbid_literals=forbid_literals)
-    _write(directory / "stderr.txt", errors.content, forbid_literals=forbid_literals)
-    _write(directory / "manifest.json", manifest_text, forbid_literals=forbid_literals)
+    _write_capture(
+        directory,
+        {
+            "stream.ndjson": stream.content,
+            "stderr.txt": errors.content,
+            "manifest.json": manifest_text,
+        },
+        forbid_literals=forbid_literals,
+    )
 
 
 def _today() -> str:
@@ -452,50 +720,184 @@ def _run_cli(
     return completed.returncode, completed.stdout, completed.stderr
 
 
-def _run_truncated(
-    argv: Sequence[str],
-    *,
-    env: dict[str, str],
-    stdin_text: str | None,
-) -> tuple[list[str], str, int]:
-    process = subprocess.Popen(
-        list(argv),
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        env=env,
-        start_new_session=True,
-    )
-    lines: list[str] = []
-    try:
-        if stdin_text is not None and process.stdin is not None:
-            process.stdin.write(stdin_text)
-            process.stdin.close()
-        stdout = process.stdout
-        if stdout is None:
-            return [], "", -1
-        for _ in range(TRUNCATE_LINES):
-            line = stdout.readline()
-            if not line:
-                break
-            lines.append(line.rstrip("\n"))
-    finally:
-        try:
-            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            process.kill()
-        try:
-            process.wait(timeout=30)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=30)
-    stderr = process.stderr.read() if process.stderr is not None else ""
-    return lines, stderr, int(process.returncode or 0)
-
-
 def _has_error_event(stdout: str) -> bool:
     return any(pattern.search(stdout) for pattern in _ERROR_MARKERS)
+
+
+def _event_error_message(event: Any) -> str:
+    """The message of an ``error``-type stream event, else an empty string."""
+    if not isinstance(event, dict) or event.get("type") != "error":
+        return ""
+    message = event.get("message")
+    if not isinstance(message, str):
+        nested = event.get("error")
+        message = nested.get("message") if isinstance(nested, dict) else None
+    return message if isinstance(message, str) else ""
+
+
+def _failure_cause(stdout: str, stderr: str, *, forbid_literals: Mapping[str, str]) -> str:
+    """The last error the CLI reported, sanitised and cut, for the operator's terminal.
+
+    The last ``error``-type event's message on stdout, else the last non-blank
+    stderr line. It goes through the sanitiser like a capture and through the
+    registered-value check; a cause that fails either is withheld, naming the
+    rule or label only. It is never written to a file: a provider's message can
+    carry account-specific text (a billing arrangement, a project number) that
+    no registered value covers.
+    """
+    message = ""
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        message = _event_error_message(event).strip() or message
+    if not message:
+        lines = [line for line in _ANSI_ESCAPE.sub("", stderr).splitlines() if line.strip()]
+        message = lines[-1] if lines else ""
+    message = " ".join(_ANSI_ESCAPE.sub("", message).split())
+    return _operator_text(message, forbid_literals=forbid_literals)
+
+
+def _operator_text(message: str, *, forbid_literals: Mapping[str, str]) -> str:
+    """``message`` sanitised, checked and cut for the operator's terminal; never for a file."""
+    if not message:
+        return ""
+    try:
+        clean = sanitise_capture(message).content
+        check_literals(clean, forbid_literals=forbid_literals)
+    except SanitisationError as exc:
+        return f"(withheld: {exc})"
+    if len(clean) > MAX_CAUSE_CHARACTERS:
+        clean = clean[: MAX_CAUSE_CHARACTERS - 1].rstrip() + "…"
+    return clean
+
+
+def _failed_ok_reason(
+    source: str, exit_code: int, stdout: str, stderr: str, *, forbid_literals: Mapping[str, str]
+) -> str:
+    """Show the operator why ``ok`` failed; return the fixed reason the index records."""
+    cause = _failure_cause(stdout, stderr, forbid_literals=forbid_literals)
+    if cause:
+        print(f"{source}/ok: the CLI reported: {cause}", file=sys.stderr)
+        return (
+            f"the ok run exited {exit_code}; the cause the CLI reported was shown to the "
+            "operator on stderr and is not recorded"
+        )
+    return f"the ok run exited {exit_code}; the CLI reported no cause"
+
+
+def _rate_limited_key_env(source: str) -> str:
+    return f"CAPTURE_RATE_LIMITED_KEY_{source.upper().replace('-', '_')}"
+
+
+def _scenario_key(source: str, scenario: str) -> str:
+    """The key ``scenario`` hands the CLI: the valid key, the placeholder, or the limited key."""
+    if scenario == "auth_error":
+        return INVALID_CAPTURE_KEY
+    if scenario == "rate_limit":
+        return os.environ.get(_rate_limited_key_env(source), "")
+    return os.environ.get(KEY_ENV_BY_SOURCE[source], "")
+
+
+def _codex_auth_json(api_key: str) -> str:
+    """The ``auth.json`` ``codex login --with-api-key`` writes for an API key."""
+    return json.dumps(
+        {"auth_mode": "apikey", "OPENAI_API_KEY": api_key, "tokens": None, "last_refresh": None}
+    )
+
+
+@contextlib.contextmanager
+def _isolated_codex_home(scratch: Path, api_key: str) -> Iterator[Path]:
+    """Yield a ``CODEX_HOME`` holding only ``auth.json``; remove it on exit.
+
+    Codex does not read ``OPENAI_API_KEY`` from the environment (the first live
+    run got 401 "Missing bearer" on every scenario), so the key goes into an
+    owner-only ``auth.json``. Its parent is chosen by the product's own
+    ``codex._safe_codex_home_parent``: Codex refuses a home under ``/tmp``.
+    """
+    context = cast("AgentRunContext", SimpleNamespace(tmpdir=str(scratch)))
+    parent = codex._safe_codex_home_parent(context)
+    # Outside ``scratch`` the parent is ``<runner temp or cache>/<scratch name>``,
+    # unique to this run and removed with everything under it.
+    root = parent if not parent.is_relative_to(scratch) else parent / ".codex"
+    home = parent / ".codex" / "capture"
+    if root.exists():
+        raise CaptureError("the isolated Codex home already exists; refusing to reuse it")
+    try:
+        home.mkdir(mode=0o700, parents=True)
+        write_private_file(home / "auth.json", _codex_auth_json(api_key))
+        yield home
+    finally:
+        _remove_codex_home(root)
+
+
+def _remove_codex_home(root: Path) -> None:
+    """Remove the isolated Codex home; raise ``CaptureError`` when any of it stays.
+
+    The home holds the key in ``auth.json``, so a failed removal is reported on
+    stderr and fails the run instead of being ignored.
+    """
+    try:
+        shutil.rmtree(root)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        print(
+            f"capture refused: the temporary Codex home {root} could not be removed "
+            f"({type(exc).__name__}); it holds the key in auth.json: remove it by hand",
+            file=sys.stderr,
+        )
+        raise CaptureError("the temporary Codex home could not be removed") from exc
+    if root.exists():
+        print(
+            f"capture refused: the temporary Codex home {root} is still present; "
+            "it holds the key in auth.json: remove it by hand",
+            file=sys.stderr,
+        )
+        raise CaptureError("the temporary Codex home could not be removed")
+
+
+@contextlib.contextmanager
+def _prepared_environment(source: str, scenario: str, scratch: Path) -> Iterator[dict[str, str]]:
+    """Yield the CLI's environment for ``scenario``, set up as the product sets it up.
+
+    Each scenario gets its own key (``_scenario_key``). Codex reads it from an
+    isolated ``CODEX_HOME``; the other CLIs read it from their key variable.
+    Gemini gets an isolated ``HOME``, as the product gives it. Every directory
+    is removed when the block exits, so no key outlives the run.
+    """
+    env = dict(os.environ)
+    key_env = KEY_ENV_BY_SOURCE[source]
+    key = _scenario_key(source, scenario)
+    if source == "codex":
+        env.pop(key_env, None)
+        env.pop(codex.CODEX_AUTH_ENV, None)
+        with _isolated_codex_home(scratch, key) as home:
+            env[ISOLATED_HOME_ENV[source]] = str(home)
+            yield env
+        return
+    if scenario in {"auth_error", "rate_limit"}:
+        env[key_env] = key
+    if source in ISOLATED_HOME_ENV:
+        home = scratch / "home"
+        home.mkdir(mode=0o700)
+        env[ISOLATED_HOME_ENV[source]] = str(home)
+    yield env
+
+
+@dataclass(frozen=True, slots=True)
+class _OkRun:
+    """What a captured ``ok`` run leaves for ``truncated`` to be cut from."""
+
+    stdout: str
+    version: str
+    argv: tuple[str, ...]
+    notes: str
+
+
+def _join_notes(*parts: str) -> str:
+    return "; ".join(part for part in parts if part)
 
 
 def _capture_provider(
@@ -508,32 +910,28 @@ def _capture_provider(
     allow_version_drift: bool,
     forbid_literals: Mapping[str, str],
     index: _Index,
-) -> None:
+) -> _OkRun | None:
+    """Run one scenario; return the ``ok`` run when it was captured."""
     binary = CAPTURE_INVOCATIONS[source][0]
     try:
-        version = _binary_version(binary)
+        version = _binary_version(binary, forbid_literals=forbid_literals)
     except CaptureError as exc:
         index.skipped(source, scenario, str(exc))
-        return
+        return None
     if version != pin:
         message = f"{binary} {version} differs from the pin {pin}"
         if not allow_version_drift:
             index.skipped(source, scenario, message + "; re-run with --allow-version-drift")
             raise CaptureError(message)
-        notes = (notes + "; " if notes else "") + f"version drift: {message}"
+        notes = _join_notes(notes, f"version drift: {message}")
 
-    if scenario == "rate_limit":
-        rate_key = f"CAPTURE_RATE_LIMITED_KEY_{source.upper().replace('-', '_')}"
-        if not os.environ.get(rate_key):
-            index.skipped(source, scenario, f"no {rate_key}; never burst requests to provoke it")
-            return
-
-    env = dict(os.environ)
-    if scenario == "auth_error":
-        env[KEY_ENV_BY_SOURCE[source]] = "invalid-capture-key"
-    elif scenario == "rate_limit":
-        rate_key = f"CAPTURE_RATE_LIMITED_KEY_{source.upper().replace('-', '_')}"
-        env[KEY_ENV_BY_SOURCE[source]] = os.environ[rate_key]
+    if scenario == "rate_limit" and not os.environ.get(_rate_limited_key_env(source)):
+        index.skipped(
+            source,
+            scenario,
+            f"no {_rate_limited_key_env(source)}; never burst requests to provoke it",
+        )
+        return None
 
     recorded_argv = _capture_argv(source)
     stdin_text: str | None = None
@@ -543,19 +941,20 @@ def _capture_provider(
         mcp_config = Path(scratch) / "mcp.json"
         mcp_config.write_text('{"mcpServers": {}}', encoding="utf-8")
         argv = _resolve_argv(source, mcp_config_path=mcp_config)
-        _capture_provider_with_argv(
-            source,
-            scenario,
-            argv=argv,
-            env=env,
-            recorded_argv=recorded_argv,
-            stdin_text=stdin_text,
-            version=version,
-            out=out,
-            notes=notes,
-            forbid_literals=forbid_literals,
-            index=index,
-        )
+        with _prepared_environment(source, scenario, Path(scratch)) as env:
+            return _capture_provider_with_argv(
+                source,
+                scenario,
+                argv=argv,
+                env=env,
+                recorded_argv=recorded_argv,
+                stdin_text=stdin_text,
+                version=version,
+                out=out,
+                notes=notes,
+                forbid_literals=forbid_literals,
+                index=index,
+            )
 
 
 def _capture_provider_with_argv(
@@ -571,35 +970,20 @@ def _capture_provider_with_argv(
     notes: str,
     forbid_literals: Mapping[str, str],
     index: _Index,
-) -> None:
+) -> _OkRun | None:
     try:
-        if scenario == "truncated":
-            lines, stderr, exit_code = _run_truncated(argv, env=env, stdin_text=stdin_text)
-            _write_provider_capture(
-                out,
-                source,
-                scenario,
-                tool_version=version,
-                argv=recorded_argv,
-                exit_code=exit_code,
-                stdout="\n".join(lines) + ("\n" if lines else ""),
-                stderr=stderr,
-                truncated=True,
-                kept_lines=len(lines),
-                notes=notes,
-                forbid_literals=forbid_literals,
-            )
-            index.captured(source, scenario)
-            return
         exit_code, stdout, stderr = _run_cli(argv, env=env, stdin_text=stdin_text)
     except (OSError, subprocess.SubprocessError) as exc:
         index.skipped(source, scenario, f"the CLI could not run: {exc}")
-        return
+        return None
 
     if scenario == "ok":
         if exit_code != 0:
-            index.skipped(source, "ok", f"the ok run exited {exit_code}")
-            return
+            reason = _failed_ok_reason(
+                source, exit_code, stdout, stderr, forbid_literals=forbid_literals
+            )
+            index.skipped(source, "ok", reason)
+            return None
         lines = stdout.splitlines()
         kept, truncated = _size_capped(lines)
         _write_provider_capture(
@@ -617,7 +1001,7 @@ def _capture_provider_with_argv(
             forbid_literals=forbid_literals,
         )
         index.captured(source, "ok")
-        if exit_code == 0 and _has_error_event(stdout):
+        if _has_error_event(stdout):
             _write_provider_capture(
                 out,
                 source,
@@ -629,20 +1013,15 @@ def _capture_provider_with_argv(
                 stderr=stderr,
                 truncated=False,
                 kept_lines=None,
-                notes=(notes + "; " if notes else "") + "derived from the ok run",
+                notes=_join_notes(notes, "derived from the ok run"),
                 forbid_literals=forbid_literals,
             )
             index.captured(source, "error_exit0")
-        elif not any(
-            entry["source"] == source and entry["scenario"] == "error_exit0"
-            for entry in index.entries
-        ):
-            index.skipped(
-                source,
-                "error_exit0",
-                "the ok run carried no error event with exit 0",
-            )
-        return
+        else:
+            index.skipped(source, "error_exit0", "the ok run carried no error event with exit 0")
+        return _OkRun(
+            stdout="\n".join(kept), version=version, argv=tuple(recorded_argv), notes=notes
+        )
     if scenario == "error_exit0":
         if exit_code == 0 and _has_error_event(stdout):
             _write_provider_capture(
@@ -662,7 +1041,7 @@ def _capture_provider_with_argv(
             index.captured(source, scenario)
         else:
             index.skipped(source, scenario, "no error event with exit 0 in this run")
-        return
+        return None
 
     lines = stdout.splitlines()
     kept, truncated = _size_capped(lines)
@@ -681,6 +1060,118 @@ def _capture_provider_with_argv(
         forbid_literals=forbid_literals,
     )
     index.captured(source, scenario)
+    return None
+
+
+def _capture_truncated(
+    source: str,
+    ok_run: _OkRun,
+    *,
+    out: Path,
+    forbid_literals: Mapping[str, str],
+    index: _Index,
+) -> None:
+    """Write ``truncated``: the ok run's stream cut before its last line.
+
+    A stream cut from a run that was working is what a parser meets when a CLI
+    dies mid-run. Cutting the captured ok stream guarantees that, where a second
+    live run could fail for its own reasons or finish before the cut (the first
+    live run's Claude Code stream had three lines and ended on its own).
+    """
+    lines = [line for line in ok_run.stdout.splitlines() if line.strip()]
+    if len(lines) < 2:
+        index.skipped(source, "truncated", "the ok stream has fewer than two lines; nothing to cut")
+        return
+    kept = lines[: min(TRUNCATE_LINES, len(lines) - 1)]
+    _write_provider_capture(
+        out,
+        source,
+        "truncated",
+        tool_version=ok_run.version,
+        argv=ok_run.argv,
+        exit_code=None,
+        stdout="\n".join(kept) + "\n",
+        stderr="",
+        truncated=True,
+        kept_lines=len(kept),
+        notes=_join_notes(
+            ok_run.notes,
+            f"cut by the capture from the ok run's stream: the first {len(kept)} "
+            f"of {len(lines)} lines",
+        ),
+        forbid_literals=forbid_literals,
+    )
+    index.captured(source, "truncated")
+
+
+def _capture_source(
+    source: str,
+    selected: Sequence[str],
+    *,
+    out: Path,
+    pin: str,
+    allow_version_drift: bool,
+    forbid_literals: Mapping[str, str],
+    index: _Index,
+) -> None:
+    """Run the selected scenarios of one provider, ``ok`` first.
+
+    When ``ok`` is selected and not captured, every setup-dependent scenario is
+    skipped without starting the CLI. When ``ok`` is not selected, the other
+    scenarios still run (an operator may re-run one), and each capture's
+    ``notes`` says its setup was not verified in this run; ``truncated`` is
+    skipped, because it is cut from the ok stream.
+    """
+    scenarios = [scenario for scenario in PROVIDER_SCENARIOS if scenario in selected]
+    ok_selected = "ok" in scenarios
+    notes = "" if ok_selected else "setup unverified: the ok scenario was not part of this run"
+    ok_run: _OkRun | None = None
+    for scenario in scenarios:
+        if scenario in SETUP_DEPENDENT_SCENARIOS and ok_selected and ok_run is None:
+            ok_row = index.row(source, "ok") or {}
+            index.skipped(
+                source,
+                scenario,
+                f"skipped: the ok run was not captured ({ok_row.get('reason', 'no reason')}), "
+                "so the CLI's setup is not shown to work and this capture would record "
+                "the setup failure; fix the setup and re-run with ok",
+            )
+            continue
+        if scenario == "truncated":
+            if ok_run is None:
+                index.skipped(
+                    source,
+                    scenario,
+                    "truncated is cut from the ok run's stream; select ok as well",
+                )
+            else:
+                try:
+                    _capture_truncated(
+                        source, ok_run, out=out, forbid_literals=forbid_literals, index=index
+                    )
+                except (SanitisationError, CaptureWriteError) as exc:
+                    index.refuse(source, scenario, str(exc))
+            continue
+        row = index.row(source, scenario)
+        if scenario == "error_exit0" and row is not None and row["status"] == "captured":
+            continue  # derived from this run's ok stream
+        try:
+            result = _capture_provider(
+                source,
+                scenario,
+                out=out,
+                pin=pin,
+                notes=notes,
+                allow_version_drift=allow_version_drift,
+                forbid_literals=forbid_literals,
+                index=index,
+            )
+        except (SanitisationError, CaptureWriteError) as exc:
+            # Nothing of this capture was written; the scenarios after it still run.
+            index.refuse(source, scenario, str(exc))
+            result = None
+        if scenario == "ok":
+            ok_run = result
 
 
 def _make_client(token: str) -> httpx.Client:
@@ -757,9 +1248,44 @@ def _write_github_capture(
     }
     directory = out / GITHUB_SOURCE / scenario
     manifest_text = json.dumps(manifest, indent=2) + "\n"
-    check_literals(manifest_text, forbid_literals=forbid_literals)
-    _write(directory / "response.json", body.content, forbid_literals=forbid_literals)
-    _write(directory / "manifest.json", manifest_text, forbid_literals=forbid_literals)
+    _write_capture(
+        directory,
+        {"response.json": body.content, "manifest.json": manifest_text},
+        forbid_literals=forbid_literals,
+    )
+
+
+def _record_github_capture(
+    out: Path,
+    scenario: str,
+    *,
+    response: httpx.Response,
+    notes: str,
+    forbid_literals: Mapping[str, str],
+    index: _Index,
+) -> None:
+    """Write one GitHub capture; a refusal is recorded and the next scenario still runs.
+
+    A refusal happens before any file of the capture is written (the sanitiser
+    and the literal check run first), so the scenarios after it are unaffected.
+    The run still fails: ``_Index.refused`` turns its exit code to 2.
+    """
+    try:
+        _write_github_capture(
+            out,
+            scenario,
+            version="2022-11-28",
+            response=response,
+            notes=notes,
+            forbid_literals=forbid_literals,
+        )
+    except (SanitisationError, CaptureWriteError) as exc:
+        index.refuse(GITHUB_SOURCE, scenario, str(exc))
+        return
+    except ValueError:
+        index.skipped(GITHUB_SOURCE, scenario, "the response body is not JSON")
+        return
+    index.captured(GITHUB_SOURCE, scenario)
 
 
 def _capture_github(
@@ -831,15 +1357,14 @@ def _capture_github(
                             GITHUB_SOURCE, scenario, "no 403 after at most 100 comment posts"
                         )
                         continue
-                    _write_github_capture(
+                    _record_github_capture(
                         out,
                         scenario,
-                        version="2022-11-28",
                         response=response,
                         notes=notes,
                         forbid_literals=forbid_literals,
+                        index=index,
                     )
-                    index.captured(GITHUB_SOURCE, scenario)
                     continue
                 stale_head: str | None = None
                 if scenario == "review_stale_commit":
@@ -868,18 +1393,17 @@ def _capture_github(
                     index.skipped(
                         GITHUB_SOURCE,
                         scenario,
-                        f"expected a different status, got {response.status_code}",
+                        f"expected {_expected_status_text(scenario)}, got {response.status_code}",
                     )
                     continue
-                _write_github_capture(
+                _record_github_capture(
                     out,
                     scenario,
-                    version="2022-11-28",
                     response=response,
                     notes=notes,
                     forbid_literals=forbid_literals,
+                    index=index,
                 )
-                index.captured(GITHUB_SOURCE, scenario)
         finally:
             _cleanup(client, repo, pull=pull, branch=created_branch)
 
@@ -931,22 +1455,34 @@ def _probe_secondary_limit(client: httpx.Client, repo: str, pull: int) -> httpx.
     return response
 
 
-_EXPECTED_REVIEW_STATUS: Final[dict[str, int]] = {
-    "review_created_201": 201,
-    "review_422_unanchorable": 422,
-    "review_422_mixed": 422,
-    "review_422_approve_own_pr": 422,
-    "review_stale_commit": 422,
-    "review_422_commit_not_in_pr": 422,
+#: The statuses each review scenario records. A created review is answered with
+#: 200 (the first live run) or 201; a review that names an earlier commit of the
+#: pull request is accepted like any other (the first live run got 200, not 422).
+#: The manifest records the status GitHub actually sent.
+_ACCEPTED: Final[frozenset[int]] = frozenset({200, 201})
+_EXPECTED_REVIEW_STATUS: Final[dict[str, frozenset[int]]] = {
+    "review_created": _ACCEPTED,
+    "review_422_unanchorable": frozenset({422}),
+    "review_422_mixed": frozenset({422}),
+    "review_422_approve_own_pr": frozenset({422}),
+    "review_stale_commit": _ACCEPTED,
+    "review_422_commit_not_in_pr": frozenset({422}),
 }
 
 
 def _matches_expected_status(scenario: str, status: int) -> bool:
-    """Return True when ``status`` is the one ``scenario`` names."""
+    """Return True when ``status`` is one ``scenario`` records."""
     if scenario == "server_error_5xx":
         return status >= 500
     expected = _EXPECTED_REVIEW_STATUS.get(scenario)
-    return expected is not None and status == expected
+    return expected is not None and status in expected
+
+
+def _expected_status_text(scenario: str) -> str:
+    if scenario == "server_error_5xx":
+        return "a 5xx status"
+    expected = sorted(_EXPECTED_REVIEW_STATUS.get(scenario, frozenset()))
+    return " or ".join(str(status) for status in expected) or "no status"
 
 
 def _b64(text: str) -> str:
@@ -958,6 +1494,8 @@ def _b64(text: str) -> str:
 def _parse_list(value: str | None, *, everything: Sequence[str]) -> list[str]:
     if not value or value == "all":
         return list(everything)
+    if value == NO_PROVIDERS:
+        return []
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
@@ -1010,9 +1548,14 @@ def _private_literals(github_repo: str | None, extra: Sequence[str]) -> dict[str
 def _print_dry_run(providers: Sequence[str], github_repo: str | None) -> None:
     for source in providers:
         stdin_note = f" stdin={PROMPT_PLACEHOLDER}" if source in STDIN_SOURCES else ""
-        command = " ".join(CAPTURE_INVOCATIONS[source])
+        home = ISOLATED_HOME_ENV.get(source)
+        home_note = f"{home}=<temporary> " if home else ""
+        command = " ".join(_capture_argv(source))
         for scenario in PROVIDER_SCENARIOS:
-            print(f"{source}/{scenario}: {command}{stdin_note}")
+            if scenario == "truncated":
+                print(f"{source}/{scenario}: cut from the {source}/ok stream")
+                continue
+            print(f"{source}/{scenario}: {home_note}{command}{stdin_note}")
     if github_repo:
         for scenario in GITHUB_SCENARIOS:
             print(f"{GITHUB_SOURCE}/{scenario}: POST /repos/{github_repo}/pulls/<n>/reviews")
@@ -1021,7 +1564,11 @@ def _print_dry_run(providers: Sequence[str], github_repo: str | None) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the captures selected on the command line; return a process exit code."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--providers", default="all")
+    parser.add_argument(
+        "--providers",
+        default="all",
+        help="comma-separated provider sources, 'all', or 'none' to run the GitHub scenarios alone",
+    )
     parser.add_argument("--scenarios", default="all")
     parser.add_argument("--github-repo")
     parser.add_argument("--allow-secondary-limit-probe", action="store_true")
@@ -1044,6 +1591,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     out = Path(args.out)
+    try:
+        earlier = _read_earlier_index(out)
+    except CaptureError as exc:
+        print(f"capture refused: {exc}", file=sys.stderr)
+        return 2
     forbid_literals = _private_literals(args.github_repo, args.forbid_literal)
     index = _Index()
     code = 2
@@ -1051,9 +1603,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         code = _run_captures(args, providers, out=out, forbid_literals=forbid_literals, index=index)
     finally:
         # A run that refuses part-way still explains itself: the index names every
-        # (source, scenario) it attempted, captured or not (D2, W5.1). Its reasons
-        # are checked like every other file the run writes.
-        if not _write_index(out, index, forbid_literals):
+        # (source, scenario) it attempted, captured or not (D2, W5.1), and keeps
+        # the earlier rows it did not attempt. Its reasons are checked like every
+        # other file the run writes.
+        if not _write_index(out, index, forbid_literals, earlier):
             code = 2
     return code
 
@@ -1079,22 +1632,18 @@ def _run_captures(
                         source, scenario, "no version pin in docker/agent-clis/package.json"
                     )
                 continue
-            notes = ""
-            for scenario in scenarios:
-                _capture_provider(
-                    source,
-                    scenario,
-                    out=out,
-                    pin=pin,
-                    notes=notes,
-                    allow_version_drift=args.allow_version_drift,
-                    forbid_literals=forbid_literals,
-                    index=index,
-                )
-            captured = {entry["scenario"] for entry in index.entries if entry["source"] == source}
+            _capture_source(
+                source,
+                scenarios,
+                out=out,
+                pin=pin,
+                allow_version_drift=args.allow_version_drift,
+                forbid_literals=forbid_literals,
+                index=index,
+            )
             for scenario in PROVIDER_SCENARIOS:
-                if scenario not in scenarios and scenario not in captured:
-                    index.skipped(source, scenario, "not selected for this run")
+                if index.row(source, scenario) is None:
+                    index.not_selected(source, scenario)
         if args.github_repo:
             selected = _parse_list(args.scenarios, everything=GITHUB_SCENARIOS)
             scenarios = [scenario for scenario in selected if scenario in GITHUB_SCENARIOS]
@@ -1108,12 +1657,12 @@ def _run_captures(
                 notes="",
             )
             for scenario in GITHUB_SCENARIOS:
-                if scenario not in {entry["scenario"] for entry in index.entries}:
-                    index.skipped(GITHUB_SOURCE, scenario, "not selected for this run")
+                if index.row(GITHUB_SOURCE, scenario) is None:
+                    index.not_selected(GITHUB_SOURCE, scenario)
     except (CaptureError, SanitisationError, httpx.HTTPError) as exc:
         print(f"capture refused: {exc}", file=sys.stderr)
         return 2
-    return 0
+    return 2 if index.refused else 0
 
 
 if __name__ == "__main__":
