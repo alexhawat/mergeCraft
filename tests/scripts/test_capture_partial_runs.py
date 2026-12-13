@@ -201,10 +201,13 @@ def test_a_codex_home_that_cannot_be_removed_fails_the_run(
     module = _script()
     bin_dir, _log, out = _setup(tmp_path, monkeypatch)
     _fake_codex(bin_dir)
+    # macOS can use the scratch directory directly instead of the Linux cache fallback.
+    parent = tmp_path / "isolated-codex"
+    monkeypatch.setattr(module.codex, "_safe_codex_home_parent", lambda _ctx: parent)
     real_rmtree = shutil.rmtree
 
     def _refusing_rmtree(path: Any, *args: Any, **kwargs: Any) -> None:
-        if str(path).startswith(str(tmp_path / "cache")):
+        if path == parent:
             raise PermissionError(13, "Permission denied")
         real_rmtree(path, *args, **kwargs)
 
