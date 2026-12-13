@@ -25,6 +25,7 @@ function svgElement(tag, className) {
   const node = document.createElementNS(SVG_NS, tag);
   if (className) {
     node.setAttribute("class", className);
+    node.className = className;
   }
   return node;
 }
@@ -173,19 +174,34 @@ function rosterRegion(view) {
   return { x: left, y: top, w: right - left + 48, h: bottom - top + 24 };
 }
 
+function connectAnchor(canvas, sourceId) {
+  const button = canvas.querySelector(`[data-node="${sourceId}"]`);
+  if (!button) {
+    return null;
+  }
+  const left = Number.parseFloat(button.style.left) || 0;
+  const top = Number.parseFloat(button.style.top) || 0;
+  const width = Number.parseFloat(button.style.width) || 0;
+  const height = Number.parseFloat(button.style.height) || 0;
+  return {
+    x: left + width,
+    y: top + Math.floor(height / 2),
+  };
+}
+
 /**
  * Start a pointer connection from one agent's handle; drop on an agent button.
  */
-function startConnect(event, model, canvas, svg, handlers) {
+function startConnect(event, sourceId, canvas, svg, handlers) {
   if (event.preventDefault) {
     event.preventDefault();
   }
+  const start = connectAnchor(canvas, sourceId);
+  if (!start) {
+    return;
+  }
   const preview = svgElement("path", "edge edge-preview");
   svg.appendChild(preview);
-  const start = {
-    x: model.box.x + model.box.w,
-    y: model.box.y + Math.floor(model.box.h / 2),
-  };
   const point = (pointerEvent) => {
     const rect =
       typeof canvas.getBoundingClientRect === "function"
@@ -223,8 +239,8 @@ function startConnect(event, model, canvas, svg, handlers) {
       return;
     }
     const targetId = target.getAttribute("data-node");
-    if (targetId && targetId !== model.id && handlers.connect) {
-      handlers.connect(model.id, targetId);
+    if (targetId && targetId !== sourceId && handlers.connect) {
+      handlers.connect(sourceId, targetId);
     }
   };
   const cancel = () => finish({ type: "pointercancel" });
@@ -246,6 +262,10 @@ function fitScale(container, width, height) {
 
 function edgeMarker(endKind) {
   return `url(#edge-head-${endKind === "after" ? "after" : "flow"})`;
+}
+
+function graphEdgePaths(svg) {
+  return [...svg.querySelectorAll("path")].filter((path) => path.getAttribute("data-edge"));
 }
 
 function ensureEdgeDefs(svg) {
@@ -329,11 +349,16 @@ function createNodeButton(model, canvas, svg, handlers) {
     handle.style.left = `${model.box.x + model.box.w - 18}px`;
     handle.style.top = `${model.box.y - 10}px`;
     handle.addEventListener("pointerdown", (event) =>
-      startConnect(event, model, canvas, svg, handlers),
+      startConnect(event, model.id, canvas, svg, handlers),
     );
     canvas.appendChild(handle);
   }
   return button;
+}
+
+function clearEdgeDash(path) {
+  path.style.strokeDasharray = "";
+  path.style.strokeDashoffset = "";
 }
 
 function animateEdgeDraw(path) {
@@ -347,6 +372,18 @@ function animateEdgeDraw(path) {
   path.style.strokeDasharray = String(length);
   path.style.strokeDashoffset = String(length);
   animateMotion(path, { strokeDashoffset: 0 }, { duration: motionMs("--motion-duration-medium", 220) });
+}
+
+function setEdgePath(path, d) {
+  clearEdgeDash(path);
+  path.setAttribute("d", d);
+  if (motionAllowed()) {
+    animateMotion(path, { opacity: 0.55 }, { duration: motionMs("--motion-duration-fast", 150) }).finished.then(
+      () => {
+        animateMotion(path, { opacity: 1 }, { duration: motionMs("--motion-duration-fast", 150) });
+      },
+    );
+  }
 }
 
 function removeGraphNode(canvas, button) {
@@ -399,7 +436,7 @@ function syncGraphMount(mount, layout, view, selectedId, handlers, pane) {
 
   const edges = edgeModels(view);
   const edgeById = new Map(edges.map((edge) => [edge.id, edge]));
-  for (const path of [...svg.querySelectorAll("path.edge")]) {
+  for (const path of graphEdgePaths(svg)) {
     const id = path.getAttribute("data-edge");
     const next = id ? edgeById.get(id) : null;
     if (!next) {
@@ -413,11 +450,7 @@ function syncGraphMount(mount, layout, view, selectedId, handlers, pane) {
       continue;
     }
     if (path.getAttribute("d") !== next.d) {
-      if (motionAllowed()) {
-        animateMotion(path, { d: next.d }, { duration: motionMs("--motion-duration-medium", 220) });
-      } else {
-        path.setAttribute("d", next.d);
-      }
+      setEdgePath(path, next.d);
     }
     path.setAttribute("class", `edge edge-${next.kind}`);
     path.setAttribute("marker-end", edgeMarker(next.kind));
@@ -559,7 +592,7 @@ function createGraphMount(pane, layout, view, selectedId, handlers) {
   });
 
   if (motionAllowed()) {
-    for (const path of svg.querySelectorAll("path.edge")) {
+    for (const path of graphEdgePaths(svg)) {
       animateEdgeDraw(path);
     }
     for (const button of canvas.querySelectorAll(".graph-node")) {
