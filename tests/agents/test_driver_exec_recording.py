@@ -444,15 +444,23 @@ def _spill_layout(tmp_path: Path) -> dict[str, Path]:
     own = project / session_id / "tool-results"
     other = project / "00000000-0000-4000-8000-0000000000ff" / "tool-results"
     outside = tmp_path / "outside.txt"
-    for directory in (own, other):
+    beside = project / session_id / "subagents"
+    for directory in (own, other, beside):
         directory.mkdir(parents=True)
-    for path in (own / "spill.txt", other / "spill.txt", project / f"{session_id}.jsonl", outside):
+    for path in (
+        own / "spill.txt",
+        other / "spill.txt",
+        beside / "x.txt",
+        project / f"{session_id}.jsonl",
+        outside,
+    ):
         path.write_text("x\n", encoding="utf-8")
     (own / "link.txt").symlink_to(outside)
     return {
         "own": own / "spill.txt",
         "other_session": other / "spill.txt",
         "transcript": project / f"{session_id}.jsonl",
+        "beside_tool_results": beside / "x.txt",
         "symlink_out": own / "link.txt",
         "dot_dot": own / ".." / f"{session_id}.jsonl",
         "dot_dot_session": own / ".." / ".." / f"{session_id}.jsonl",
@@ -497,7 +505,15 @@ def test_claude_read_of_its_own_tool_result_spill_is_recorded_but_no_violation(
 
 
 @pytest.mark.parametrize(
-    "case", ["other_session", "transcript", "symlink_out", "dot_dot", "dot_dot_session"]
+    "case",
+    [
+        "other_session",
+        "transcript",
+        "beside_tool_results",
+        "symlink_out",
+        "dot_dot",
+        "dot_dot_session",
+    ],
 )
 def test_claude_read_beside_or_out_of_its_spill_is_a_violation(tmp_path: Path, case: str) -> None:
     path = str(_spill_layout(tmp_path)[case])
@@ -518,6 +534,71 @@ def test_claude_spill_is_not_exempt_without_a_session_id_in_the_init_event(
     _, violations = _claude_audit_run(tmp_path, _read_stream(path, init=init))
 
     assert violations == [path]
+
+
+def test_claude_spill_follows_the_first_init_event_only(tmp_path: Path) -> None:
+    """A second ``system`` init announcing another session id exempts nothing of its own."""
+    layout = _spill_layout(tmp_path)
+    recorded = recorded_stream("claude-code", "ok")
+    second_init = json.loads(recorded[0])
+    second_init["session_id"] = "00000000-0000-4000-8000-0000000000ff"
+    own, other = str(layout["own"]), str(layout["other_session"])
+    body = _lines(
+        second_init,
+        _claude_tool_use("spill-1", "Read", {"file_path": own}),
+        _claude_tool_result("spill-1", "x", is_error=False),
+        _claude_tool_use("spill-2", "Read", {"file_path": other}),
+        _claude_tool_result("spill-2", "x", is_error=False),
+    )
+
+    audited, violations = _claude_audit_run(
+        tmp_path, recorded[0] + "\n" + body + recorded[-1] + "\n"
+    )
+
+    assert audited == [[own], [other]]
+    assert violations == [other]
+
+
+def test_claude_config_dir_is_the_absolute_one_the_cli_would_use() -> None:
+    from pathlib import Path
+
+    from mergecraft.agents.claude import claude_config_dir
+
+    assert claude_config_dir({"HOME": "/home/agent"}) == Path("/home/agent/.claude")
+    assert claude_config_dir({"HOME": "/home/agent", "CLAUDE_CONFIG_DIR": "/srv/cc"}) == Path(
+        "/srv/cc"
+    )
+    assert claude_config_dir({"HOME": "/home/agent", "CLAUDE_CONFIG_DIR": "relative/cc"}) is None
+    assert claude_config_dir({"HOME": "relative"}) is None
+    assert claude_config_dir({}) is None
+
+
+@pytest.mark.parametrize("session_id", ["..", ".", "", "a/b"])
+def test_claude_spill_exempts_nothing_for_a_session_id_that_is_not_one_segment(
+    tmp_path: Path, session_id: str
+) -> None:
+    """``<project>/<session id>/tool-results/…`` with such an id is never inside the spill."""
+    from mergecraft.agents.claude import ToolResultSpill, audit_read_boundary
+    from mergecraft.evidence.trajectory import ToolCallRecord
+
+    config = tmp_path / "home" / ".claude"
+    project = config / "projects" / "-placeholder-project"
+    (project / "a" / "b" / "tool-results").mkdir(parents=True)
+    (project / "tool-results").mkdir(parents=True)
+    (config / "projects" / "tool-results").mkdir(parents=True)
+    read = f"{project}/{session_id}/tool-results/y.txt"
+    record = ToolCallRecord(
+        sequence=1, tool="Read", signature="Read:s", intent="read", ok=True, paths=[read]
+    )
+
+    violations = audit_read_boundary(
+        [record],
+        checkout=tmp_path / "repo",
+        tmpdir=tmp_path / "run",
+        tool_result_spill=ToolResultSpill(config_dir=config, session_id=session_id),
+    )
+
+    assert violations == [read]
 
 
 def test_claude_spill_is_judged_against_the_home_the_driver_passes(tmp_path: Path) -> None:

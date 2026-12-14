@@ -445,10 +445,6 @@ class ToolResultSpill:
     session_id: str
 
 
-# A session id usable as one path segment: Claude Code's are UUIDs.
-_CLAUDE_SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
-
-
 def claude_config_dir(env: Mapping[str, str]) -> Path | None:
     """The config dir the CLI uses under ``env``; ``None`` when it cannot be told."""
     configured = (env.get("CLAUDE_CONFIG_DIR") or "").strip()
@@ -469,7 +465,9 @@ def _is_own_tool_result_spill(resolved: Path, spill: ToolResultSpill | None) -> 
     inside. Transcripts, memory, settings and another session's directory are
     not exempt.
     """
-    if spill is None or not _CLAUDE_SESSION_ID_RE.fullmatch(spill.session_id):
+    # The id is compared with one real path component, so an id that is not
+    # one plain segment (``..``, ``a/b``, empty) can never match.
+    if spill is None or not spill.session_id:
         return False
     try:
         projects = (spill.config_dir / "projects").resolve()
