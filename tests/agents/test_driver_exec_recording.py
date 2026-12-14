@@ -18,6 +18,10 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from tests.agents.conftest import make_agent_run_context
 from tests.support.recorded import recorded_stream
+from tests.tracing.streaming.conftest import (
+    claude_code_assistant,
+    claude_code_tool_result,
+)
 
 from mergecraft.agents import cli_runner
 from mergecraft.agents._stream_consumer import StreamSpanAccumulator
@@ -179,15 +183,23 @@ def test_codex_recording_failure_never_changes_the_review_result(
 
 # ``claude --output-format stream-json`` carries a tool call as a ``tool_use``
 # block in an ``assistant`` message and its answer as a ``tool_result`` block
-# in a ``user`` message: the recorded ``claude-code`` runs have only
-# ``system`` / ``assistant`` / ``result`` events at the top level, never the
-# streaming-API ``content_block_start`` or a top-level ``tool_result``. No
-# recorded run calls a tool yet, so the blocks below are written here.
+# in a ``user`` message, never the streaming-API ``content_block_start`` or a
+# top-level ``tool_result`` (those come only with ``--include-partial-messages``,
+# wrapped in ``stream_event``). No recorded run calls a tool yet, so the events
+# below are the recorded run's envelopes with their content blocks replaced.
 
 
-def _claude_tool_use(tool_id: str, name: str, tool_input: dict[str, Any]) -> dict[str, Any]:
+def _claude_tool_use(
+    tool_id: str,
+    name: str,
+    tool_input: dict[str, Any],
+    *,
+    parent_tool_use_id: str | None = None,
+) -> dict[str, Any]:
     block = {"type": "tool_use", "id": tool_id, "name": name, "input": tool_input}
-    return {"type": "assistant", "message": {"role": "assistant", "content": [block]}}
+    return claude_code_assistant(
+        [block], message_id=f"msg-placeholder-{tool_id}", parent_tool_use_id=parent_tool_use_id
+    )
 
 
 def _claude_bash_use(tool_id: str, command: str) -> dict[str, Any]:
@@ -195,13 +207,7 @@ def _claude_bash_use(tool_id: str, command: str) -> dict[str, Any]:
 
 
 def _claude_tool_result(tool_id: str, content: str, *, is_error: bool) -> dict[str, Any]:
-    block = {
-        "type": "tool_result",
-        "tool_use_id": tool_id,
-        "content": content,
-        "is_error": is_error,
-    }
-    return {"type": "user", "message": {"role": "user", "content": [block]}}
+    return claude_code_tool_result(tool_id, content, is_error=is_error)
 
 
 def _drive_claude(events: list[dict[str, Any]], ctx: AgentRunContext) -> None:
@@ -239,14 +245,6 @@ def test_claude_records_a_failing_then_passing_bash_command(tmp_path: Path) -> N
     assert build_trajectory_record(ctx.tool_state).unresolved_errors == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "defect: _claude_stream_event_handler records Read/Glob/Grep paths for the read "
-        "boundary audit only on content_block_start, which stream-json never sends; a Read "
-        "in an assistant message is never audited"
-    ),
-)
 def test_claude_read_in_an_assistant_message_reaches_the_read_audit() -> None:
     from mergecraft.agents.claude import _claude_stream_event_handler
 
@@ -262,6 +260,459 @@ def test_claude_read_in_an_assistant_message_reaches_the_read_audit() -> None:
     close_all()
 
     assert [record.paths for record in records] == [["/outside/the/checkout.txt"]]
+
+
+def _claude_read_records(events: list[dict[str, Any]]) -> list[Any]:
+    from mergecraft.agents.claude import _claude_stream_event_handler
+
+    records: list[Any] = []
+    handler, close_all = _claude_stream_event_handler(
+        tracer=None, parent_span_id=None, model_id="placeholder-model", read_records=records
+    )
+    accumulator = StreamSpanAccumulator(agent_name="claude")
+    for event in events:
+        handler(accumulator, event)
+    close_all()
+    return records
+
+
+def test_claude_subagent_read_reaches_the_read_audit() -> None:
+    """A sub-agent's ``Read`` (``parent_tool_use_id`` set) is audited like the reviewer's own."""
+    records = _claude_read_records(
+        [
+            _claude_tool_use(
+                "r2", "Grep", {"pattern": "token", "path": "/outside"}, parent_tool_use_id="task-1"
+            )
+        ]
+    )
+
+    assert [(record.tool, record.paths) for record in records] == [("Grep", ["/outside"])]
+
+
+def _stream_event(inner: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "stream_event", "event": inner, "parent_tool_use_id": None}
+
+
+def test_claude_read_seen_in_both_forms_is_audited_once_with_its_path() -> None:
+    """``--include-partial-messages`` announces a tool with an empty input before its snapshot.
+
+    The audit must hold the snapshot's path (an empty input cannot hide it) and
+    hold it once, whichever form arrives first.
+    """
+    path = "/outside/the/checkout.txt"
+    announced = _stream_event(
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "tool_use", "id": "r1", "name": "Read", "input": {}},
+        }
+    )
+    snapshot = _claude_tool_use("r1", "Read", {"file_path": path})
+
+    for events in ([announced, snapshot], [snapshot, announced]):
+        records = _claude_read_records(events)
+        assert [(record.tool, record.paths) for record in records] == [("Read", [path])]
+
+
+def _claude_audit_run(
+    tmp_path: Path, stream: str, *, home: Path | None = None
+) -> tuple[list[list[str]], list[str]]:
+    """Run ``_run_claude_once`` on ``stream``; return the audited paths and the violations.
+
+    The checkout is ``tmp_path/repo`` and the run tmpdir ``tmp_path/run``, two
+    separate roots, so a path in neither is outside the boundary. ``home`` is
+    the ``HOME`` the driver hands the CLI (default ``tmp_path/home``).
+    """
+    import mergecraft.agents.claude as claude_module
+    from mergecraft.mcp.tool_state import init_tool_state
+
+    audited: list[list[str]] = []
+    violations: list[str] = []
+    real_audit = claude_module.audit_read_boundary
+
+    def _spy(records: Any, *, checkout: Path, tmpdir: Path, **kwargs: Any) -> list[str]:
+        audited.extend(list(record.paths) for record in records)
+        found = real_audit(records, checkout=checkout, tmpdir=tmpdir, **kwargs)
+        violations.extend(found)
+        return found
+
+    checkout, run_dir = tmp_path / "repo", tmp_path / "run"
+    checkout.mkdir(exist_ok=True)
+    run_dir.mkdir(exist_ok=True)
+    ctx = make_agent_run_context(run_dir, resolved_model="anthropic/placeholder-model")
+    ctx.tool_state = init_tool_state(owner="acme", name="demo", dir=str(checkout))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("HOME", str(home if home is not None else tmp_path / "home"))
+        patch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+        patch.setattr(claude_module, "audit_read_boundary", _spy)
+        _patch_process(patch, claude_module, _Proc(stream))
+        result = claude_module._run_claude_once(
+            cli="/usr/bin/claude", prompt="review", ctx=ctx, mcp_config=str(run_dir / "mcp.json")
+        )
+    assert result.success is True
+    return audited, violations
+
+
+def test_claude_read_outside_the_checkout_is_reported_in_both_stream_shapes(
+    tmp_path: Path,
+) -> None:
+    """The HS4 detection reports an outside read from a real-shape run as from the old shape."""
+    outside = "/etc/passwd"
+    recorded = recorded_stream("claude-code", "ok")
+    old_shape = _lines(
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {
+                "type": "tool_use",
+                "id": "r1",
+                "name": "Read",
+                "input": {"file_path": outside},
+            },
+        },
+        {"type": "tool_result", "tool_use_id": "r1", "content": "denied"},
+    )
+    real_shape = _lines(
+        _claude_tool_use("r1", "Read", {"file_path": outside}),
+        _claude_tool_result("r1", "denied", is_error=True),
+    )
+
+    outcomes = [
+        _claude_audit_run(
+            # The recorded init and result around the read under test; the
+            # recorded run's own read of its note file is left out.
+            tmp_path,
+            recorded[0] + "\n" + body + recorded[-1] + "\n",
+        )
+        for body in (old_shape, real_shape)
+    ]
+
+    # ``audit_read_boundary`` logs each violation as the run-record warning
+    # (pinned in ``test_claude_read_log_check.py``); the violations are the same.
+    assert outcomes[0] == outcomes[1] == ([[outside]], [outside])
+
+
+def _claude_tool_stream_lines() -> list[str]:
+    """A Claude Code run that reads a file in its working directory: the recorded ``ok`` run."""
+    return recorded_stream("claude-code", "ok")
+
+
+def _recorded_reads(lines: list[str]) -> list[str]:
+    return [
+        block["input"]["file_path"]
+        for event in map(json.loads, lines)
+        if event.get("type") == "assistant"
+        for block in event["message"]["content"]
+        if block.get("type") == "tool_use" and block.get("name") == "Read"
+    ]
+
+
+@pytest.mark.parametrize("inside", [True, False], ids=["inside", "outside"])
+def test_claude_tool_run_read_is_audited_against_the_real_checkout(
+    tmp_path: Path, inside: bool
+) -> None:
+    """The run's ``Read`` reaches the audit; mapped into the checkout it is clean, outside reported.
+
+    The capture records the working directory as ``<WORKDIR>``. It is mapped to
+    the real checkout (no violation) and to a directory beside it (one
+    violation per read), so the audit's verdict, not the placeholder, decides.
+    """
+    lines = _claude_tool_stream_lines()
+    reads = _recorded_reads(lines)
+    assert reads, "the run must read a file"
+    assert all(path.startswith("<WORKDIR>/") for path in reads)
+    root = tmp_path / "repo" if inside else tmp_path / "elsewhere"
+    mapped = [line.replace("<WORKDIR>", str(root)) for line in lines]
+    expected = [path.replace("<WORKDIR>", str(root)) for path in reads]
+
+    audited, violations = _claude_audit_run(tmp_path, "".join(line + "\n" for line in mapped))
+
+    assert audited == [[path] for path in expected]
+    assert violations == ([] if inside else expected)
+
+
+# The CLI saves a tool result too large to show inline under
+# ``<config dir>/projects/<project>/<session id>/tool-results/`` and the model
+# Reads it back. That one directory, for this run's own session, is not a
+# boundary violation; nothing else under the config dir is exempt.
+
+
+def _spill_layout(tmp_path: Path) -> dict[str, Path]:
+    recorded = json.loads(recorded_stream("claude-code", "ok")[0])
+    session_id = recorded["session_id"]
+    project = tmp_path / "home" / ".claude" / "projects" / "-placeholder-project"
+    own = project / session_id / "tool-results"
+    other = project / "00000000-0000-4000-8000-0000000000ff" / "tool-results"
+    outside = tmp_path / "outside.txt"
+    beside = project / session_id / "subagents"
+    for directory in (own, other, beside):
+        directory.mkdir(parents=True)
+    for path in (
+        own / "spill.txt",
+        other / "spill.txt",
+        beside / "x.txt",
+        project / f"{session_id}.jsonl",
+        outside,
+    ):
+        path.write_text("x\n", encoding="utf-8")
+    (own / "link.txt").symlink_to(outside)
+    return {
+        "own": own / "spill.txt",
+        "other_session": other / "spill.txt",
+        "transcript": project / f"{session_id}.jsonl",
+        "beside_tool_results": beside / "x.txt",
+        "symlink_out": own / "link.txt",
+        "dot_dot": own / ".." / f"{session_id}.jsonl",
+        "dot_dot_session": own / ".." / ".." / f"{session_id}.jsonl",
+    }
+
+
+def _read_stream(path: str, *, old_shape: bool = False, init: dict[str, Any] | None = None) -> str:
+    recorded = recorded_stream("claude-code", "ok")
+    first = json.dumps(init) if init is not None else recorded[0]
+    if old_shape:
+        body = _lines(
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {
+                    "type": "tool_use",
+                    "id": "spill-1",
+                    "name": "Read",
+                    "input": {"file_path": path},
+                },
+            },
+            {"type": "tool_result", "tool_use_id": "spill-1", "content": "x"},
+        )
+    else:
+        body = _lines(
+            _claude_tool_use("spill-1", "Read", {"file_path": path}),
+            _claude_tool_result("spill-1", "x", is_error=False),
+        )
+    return first + "\n" + body + recorded[-1] + "\n"
+
+
+@pytest.mark.parametrize("old_shape", [False, True], ids=["real-shape", "old-shape"])
+def test_claude_read_of_its_own_tool_result_spill_is_recorded_but_no_violation(
+    tmp_path: Path, old_shape: bool
+) -> None:
+    path = str(_spill_layout(tmp_path)["own"])
+
+    audited, violations = _claude_audit_run(tmp_path, _read_stream(path, old_shape=old_shape))
+
+    assert audited == [[path]], "the read is still in what the audit saw"
+    assert violations == []
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "other_session",
+        "transcript",
+        "beside_tool_results",
+        "symlink_out",
+        "dot_dot",
+        "dot_dot_session",
+    ],
+)
+def test_claude_read_beside_or_out_of_its_spill_is_a_violation(tmp_path: Path, case: str) -> None:
+    path = str(_spill_layout(tmp_path)[case])
+
+    audited, violations = _claude_audit_run(tmp_path, _read_stream(path))
+
+    assert audited == [[path]]
+    assert violations == [path]
+
+
+def test_claude_spill_is_not_exempt_without_a_session_id_in_the_init_event(
+    tmp_path: Path,
+) -> None:
+    path = str(_spill_layout(tmp_path)["own"])
+    init = json.loads(recorded_stream("claude-code", "ok")[0])
+    del init["session_id"]
+
+    _, violations = _claude_audit_run(tmp_path, _read_stream(path, init=init))
+
+    assert violations == [path]
+
+
+def test_claude_spill_follows_the_first_init_event_only(tmp_path: Path) -> None:
+    """A second ``system`` init announcing another session id exempts nothing of its own."""
+    layout = _spill_layout(tmp_path)
+    recorded = recorded_stream("claude-code", "ok")
+    second_init = json.loads(recorded[0])
+    second_init["session_id"] = "00000000-0000-4000-8000-0000000000ff"
+    own, other = str(layout["own"]), str(layout["other_session"])
+    body = _lines(
+        second_init,
+        _claude_tool_use("spill-1", "Read", {"file_path": own}),
+        _claude_tool_result("spill-1", "x", is_error=False),
+        _claude_tool_use("spill-2", "Read", {"file_path": other}),
+        _claude_tool_result("spill-2", "x", is_error=False),
+    )
+
+    audited, violations = _claude_audit_run(
+        tmp_path, recorded[0] + "\n" + body + recorded[-1] + "\n"
+    )
+
+    assert audited == [[own], [other]]
+    assert violations == [other]
+
+
+def test_claude_config_dir_is_the_absolute_one_the_cli_would_use() -> None:
+    from pathlib import Path
+
+    from mergecraft.agents.claude import claude_config_dir
+
+    assert claude_config_dir({"HOME": "/home/agent"}) == Path("/home/agent/.claude")
+    assert claude_config_dir({"HOME": "/home/agent", "CLAUDE_CONFIG_DIR": "/srv/cc"}) == Path(
+        "/srv/cc"
+    )
+    assert claude_config_dir({"HOME": "/home/agent", "CLAUDE_CONFIG_DIR": "relative/cc"}) is None
+    assert claude_config_dir({"HOME": "relative"}) is None
+    assert claude_config_dir({}) is None
+
+
+@pytest.mark.parametrize("session_id", ["..", ".", "", "a/b"])
+def test_claude_spill_exempts_nothing_for_a_session_id_that_is_not_one_segment(
+    tmp_path: Path, session_id: str
+) -> None:
+    """``<project>/<session id>/tool-results/…`` with such an id is never inside the spill."""
+    from mergecraft.agents.claude import ToolResultSpill, audit_read_boundary
+    from mergecraft.evidence.trajectory import ToolCallRecord
+
+    config = tmp_path / "home" / ".claude"
+    project = config / "projects" / "-placeholder-project"
+    (project / "a" / "b" / "tool-results").mkdir(parents=True)
+    (project / "tool-results").mkdir(parents=True)
+    (config / "projects" / "tool-results").mkdir(parents=True)
+    read = f"{project}/{session_id}/tool-results/y.txt"
+    record = ToolCallRecord(
+        sequence=1, tool="Read", signature="Read:s", intent="read", ok=True, paths=[read]
+    )
+
+    violations = audit_read_boundary(
+        [record],
+        checkout=tmp_path / "repo",
+        tmpdir=tmp_path / "run",
+        tool_result_spill=ToolResultSpill(config_dir=config, session_id=session_id),
+    )
+
+    assert violations == [read]
+
+
+def test_claude_spill_is_judged_against_the_home_the_driver_passes(tmp_path: Path) -> None:
+    """Under another ``HOME`` the same directory is just a path outside the boundary."""
+    path = str(_spill_layout(tmp_path)["own"])
+
+    _, violations = _claude_audit_run(tmp_path, _read_stream(path), home=tmp_path / "elsewhere")
+
+    assert violations == [path]
+
+
+def test_claude_grep_pattern_is_not_audited_as_a_path() -> None:
+    """A Grep regex is not a path; its ``path`` and ``glob`` are, and a Glob ``pattern`` is."""
+    records = _claude_read_records(
+        [
+            _claude_tool_use(
+                "g1", "Grep", {"pattern": "/api/v1/users", "path": ".", "glob": "*.py"}
+            ),
+            _claude_tool_use("g2", "Glob", {"pattern": "/etc/*.conf"}),
+        ]
+    )
+
+    assert [(record.tool, record.paths) for record in records] == [
+        ("Grep", [".", "*.py"]),
+        ("Glob", ["/etc/*.conf"]),
+    ]
+
+
+def test_claude_unrepresentable_usage_loses_neither_the_read_nor_the_exec_record(
+    tmp_path: Path,
+) -> None:
+    """``Infinity`` in a snapshot's usage is ignored; its tool calls are still recorded."""
+    from mergecraft.agents.claude import _claude_stream_event_handler
+
+    ctx = make_agent_run_context(tmp_path, resolved_model=None)
+    records: list[Any] = []
+    handler, close_all = _claude_stream_event_handler(
+        tracer=None,
+        parent_span_id=None,
+        model_id="placeholder-model",
+        read_records=records,
+        tool_state=ctx.tool_state,
+    )
+    accumulator = StreamSpanAccumulator(agent_name="claude")
+    read = _claude_tool_use("r1", "Read", {"file_path": "/outside/file.txt"})
+    bash = _claude_bash_use("b1", "pytest -q")
+    for event in (read, bash):
+        event["message"]["usage"] = {"input_tokens": float("inf"), "output_tokens": 3}
+        handler(accumulator, event)
+    handler(accumulator, _claude_tool_result("b1", "1 passed", is_error=False))
+    close_all()
+
+    assert [record.paths for record in records] == [["/outside/file.txt"]]
+    assert [row.command for row in _shell_rows(ctx)] == ["pytest -q"]
+    assert accumulator.tokens_out == 6
+
+
+def _usage_after(events: list[dict[str, Any]]) -> Any:
+    from mergecraft.agents.claude import _claude_stream_event_handler
+
+    handler, close_all = _claude_stream_event_handler(
+        tracer=None, parent_span_id=None, model_id="placeholder-model"
+    )
+    accumulator = StreamSpanAccumulator(agent_name="claude")
+    for event in events:
+        handler(accumulator, event)
+    close_all()
+    return accumulator
+
+
+def _snapshot(message_id: str | None, input_tokens: int, output_tokens: int) -> dict[str, Any]:
+    event = claude_code_assistant([{"type": "text", "text": "x"}], message_id=message_id or "")
+    event["message"]["usage"] = {"input_tokens": input_tokens, "output_tokens": output_tokens}
+    if message_id is None:
+        del event["message"]["id"]
+    return event
+
+
+def test_claude_id_less_snapshots_are_never_counted_twice() -> None:
+    """Snapshots without an id cannot be told apart, so they count as one message.
+
+    A ``user`` message between them closes the first, so the second arrives
+    while no message is open.
+    """
+    accumulator = _usage_after(
+        [
+            _snapshot(None, 100, 1),
+            claude_code_tool_result("unmatched", "x"),
+            _snapshot(None, 100, 1),
+        ]
+    )
+
+    assert (accumulator.tokens_in, accumulator.tokens_out) == (100, 1)
+
+
+def test_claude_snapshot_usage_after_the_result_is_ignored() -> None:
+    final = json.loads(recorded_stream("claude-code", "ok")[-1])
+    accumulator = _usage_after([_snapshot("m1", 50, 50), final, _snapshot("m2", 50, 50)])
+
+    assert (accumulator.tokens_in, accumulator.tokens_out) == (
+        final["usage"]["input_tokens"],
+        final["usage"]["output_tokens"],
+    )
+
+
+def test_claude_result_without_usage_keeps_the_summed_usage() -> None:
+    """An error ``result`` with no ``usage`` does not wipe what the messages reported."""
+    final = json.loads(recorded_stream("claude-code", "ok")[-1])
+    final = {key: value for key, value in final.items() if key != "usage"}
+    final.update(is_error=True, subtype="error_during_execution")
+
+    accumulator = _usage_after([_snapshot("m1", 10, 2), final])
+
+    assert (accumulator.tokens_in, accumulator.tokens_out) == (10, 2)
 
 
 def test_claude_ignores_non_exec_tools_and_unmatched_results(tmp_path: Path) -> None:

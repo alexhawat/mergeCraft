@@ -1,9 +1,22 @@
 """Sanitise one captured provider stream or GitHub response before it is written.
 
-Rules (D8), applied in this order: an account id keyed by name, run
-identifiers (UUIDs and prefixed provider ids), commit SHAs, tokens, email
-addresses, repository slugs, local paths, private IPv4 addresses and URLs whose
-host is not a public API. GitHub web URLs
+Rules (D8), applied in this order: the capture's registered working
+directories (``workdirs``; each becomes ``<WORKDIR>`` and the rest of its paths
+is kept), an account id keyed by name, run identifiers (UUIDs and prefixed
+provider ids, ``msg_…`` and ``toolu_…`` included), commit SHAs, other local
+paths (the directory becomes a stable ``<PATH-n>``, a file name with an
+extension is kept; every kept segment, and every segment after ``<WORKDIR>``,
+gets the whole-string secret judgement plus long-hex, named-shape and
+dense-random-run rules and becomes ``<redacted>`` when it trips), tokens, email addresses, repository slugs, private IPv4
+addresses and URLs whose host is not a public API. Paths go before tokens:
+a temporary directory's random suffix makes ``redact_secrets`` redact the
+whole path, and the placeholders read as plain path roots when it runs. One
+original string gets one placeholder wherever it occurs, under any key, as a
+dictionary key (keys get the identifier rules and the named-shape, long-hex
+and dense-run rules, not the whole-string check, which trips on ordinary keys;
+a key that trips becomes ``<SECRET-KEY-n>``) and in
+text: a provider id under ``id`` gets its provider-id placeholder, and a
+placeholder is kept as it is when a capture is sanitised again. GitHub web URLs
 (``github.com/<owner>/<repo>``, ``github.com/<login>``), API account paths
 (``users/<login>``, a bot's ``users/<login>%5Bbot%5D`` included, and
 ``orgs/<org>``), App pages (``github.com/apps/<slug>``) and avatar paths
@@ -32,7 +45,9 @@ field, or a pull or issue number in a URL), and any 40-hex string that is not
 a placeholder. Sanitise the files of one capture together with
 ``sanitise_files`` so they share the placeholders and the reserved numbers.
 
-``verify_clean`` re-runs every rule's detection pattern and every forbidden
+``verify_clean`` also refuses a kept path segment or a dictionary key that
+still holds a named credential shape, 32 or more hex digits or a dense run of
+32 or more characters at 4.3 bits per character or more. It re-runs every rule's detection pattern and every forbidden
 literal (in any letter case, also JSON-escaped and URL-encoded, and in its exact
 base64 forms) over the result and raises ``SanitisationError`` on the first residue. Forbidden literals are
 checked on the rewritten text only, and a refusal names the literal's label,
@@ -57,13 +72,15 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import re
 import urllib.parse
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
-from mergecraft.analyzers.redact import redact_secrets
+from mergecraft.analyzers.redact import redact_known_secret_patterns, redact_secrets
 
 #: Hosts a capture keeps: the public APIs the product talks to and the public
 #: documentation sites a stream may cite.
@@ -113,7 +130,7 @@ _TOKEN_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
 )
 
 _PROVIDER_ID_PATTERN: Final[re.Pattern[str]] = re.compile(
-    r"\b(?P<prefix>org|user|req|sess|ses|thr|msg|prt)(?:-|_)[A-Za-z0-9]{4,}"
+    r"\b(?P<prefix>org|user|req|sess|ses|thr|msg|prt|toolu|srvtoolu)(?:-|_)[A-Za-z0-9]{4,}"
 )
 
 #: A UUID in any version: Claude Code's ``session_id`` and ``uuid``, Codex's
@@ -266,6 +283,40 @@ _HOME_PATH_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"(?:/(?:home|Users)/[^\s\"'<>]+|/tmp/[^\s\"'<>]+)"
 )
 
+#: A key made of lowercase words joined by underscores is a format key.
+_FORMAT_WORD_KEY_PATTERN: Final[re.Pattern[str]] = re.compile(r"[a-z]+(?:_[a-z]+)+")
+
+#: A run of 32 or more hex digits: ``redact_secrets`` keeps pure hex, a common
+#: secret form (an API key, an HMAC). A SHA placeholder is not one.
+_LONG_HEX_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{32,}(?![0-9A-Fa-f])"
+)
+
+#: Credential shapes neither ``_TOKEN_PATTERNS`` nor ``redact_known_secret_patterns``
+#: names, checked in what the path rule keeps and in dictionary keys.
+_EXTRA_SECRET_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
+    re.compile(r"glpat-[A-Za-z0-9_-]{20,}"),
+    re.compile(r"\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}"),
+    re.compile(r"\bhf_[A-Za-z0-9]{30,}"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+)
+
+#: A dense run of token characters this long whose entropy reaches
+#: ``_MIN_DENSE_ENTROPY`` bits per character reads as a credential. Random base62
+#: or base64 of 32 characters scores about 4.6 to 4.7; ordinary keys and file
+#: names score below 4.2 (``cacheCreationEphemeral5mInputTokens`` 4.1).
+_DENSE_RUN_PATTERN: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9+/=_-]{32,}")
+_MIN_DENSE_ENTROPY: Final[float] = 4.3
+
+#: What follows a path placeholder: the segments the path rule kept.
+_KEPT_PATH_PATTERN: Final[re.Pattern[str]] = re.compile(r"(?:<WORKDIR>|<PATH-\d+>)(/[^\s\"'<>\\]*)")
+
+#: The placeholders the path rules write.
+_PATH_PLACEHOLDER_PATTERN: Final[re.Pattern[str]] = re.compile(r"<WORKDIR>|<PATH-\d+>")
+
+#: The last segment of a path that is a file name with an extension.
+_FILE_NAME_PATTERN: Final[re.Pattern[str]] = re.compile(r"[\w.-]*\w\.[A-Za-z0-9]{1,8}")
+
 _PRIVATE_IP_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
     r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
@@ -288,6 +339,10 @@ _PLACEHOLDER_HOST = "example.invalid"
 _DOCUMENTATION_IP = "192.0.2."
 
 
+#: What replaces a kept path segment that carries a secret.
+REDACTED_SEGMENT: Final[str] = "<redacted>"
+
+
 class SanitisationError(RuntimeError):
     """A capture cannot be written: a secret shape or a forbidden literal survives."""
 
@@ -307,7 +362,16 @@ class CaptureState:
     keeps their placeholders consistent; its counts then cover all of them.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, workdirs: Iterable[str] = ()) -> None:
+        #: The capture's working directories, longest first: each becomes
+        #: ``<WORKDIR>`` wherever it occurs, the rest of its paths kept.
+        self.workdirs: tuple[str, ...] = tuple(
+            sorted(
+                {str(path).rstrip("/") for path in workdirs if str(path).strip("/")},
+                key=len,
+                reverse=True,
+            )
+        )
         self._counts: dict[str, int] = {}
         self._placeholders: dict[tuple[str, str, str], str] = {}
         self._next: dict[str, int] = {}
@@ -491,10 +555,36 @@ def _collect_document(text_or_json: str | dict[str, Any] | list[Any], state: Cap
         _collect_value(parsed, state)
 
 
+def _redact_around_path_placeholders(text: str) -> str:
+    """``redact_secrets`` with the path placeholders read as plain path roots.
+
+    Its whole-string check redacts a single token it cannot classify, and
+    ``<WORKDIR>/capture-note.txt`` is one: the angle brackets make it no known
+    benign shape. Each placeholder (this sanitiser's own output) stands in as a
+    short lowercase path root while ``redact_secrets`` judges the text, so
+    every other byte is judged exactly as before, and is put back afterwards.
+    """
+    found = list(dict.fromkeys(_PATH_PLACEHOLDER_PATTERN.findall(text)))
+    if not found:
+        return redact_secrets(text)
+    stand_ins: dict[str, str] = {}
+    for index, placeholder in enumerate(found):
+        stand_in = f"/zzph{index}"
+        while stand_in in text or stand_in in stand_ins.values():
+            stand_in = "/z" + stand_in[1:]
+        stand_ins[placeholder] = stand_in
+    for placeholder, stand_in in stand_ins.items():
+        text = text.replace(placeholder, stand_in)
+    text = redact_secrets(text)
+    for placeholder, stand_in in sorted(stand_ins.items(), key=lambda item: -len(item[1])):
+        text = re.sub(re.escape(stand_in) + r"(?![0-9])", placeholder, text)
+    return text
+
+
 def _replace_tokens(text: str, state: CaptureState) -> str:
     if not text:
         return text
-    redacted = redact_secrets(text)
+    redacted = _redact_around_path_placeholders(text)
     if redacted != text:
         state.bump("token")
         text = redacted
@@ -622,13 +712,82 @@ def _replace_github_web_urls(text: str, state: CaptureState) -> str:
     return _GITHUB_WEB_URL_PATTERN.sub(_sub, text)
 
 
+def _entropy(value: str) -> float:
+    counts = Counter(value)
+    return -sum(n / len(value) * math.log2(n / len(value)) for n in counts.values())
+
+
+def _holds_secret_shape(text: str) -> bool:
+    """True when ``text`` holds a named credential shape, long hex or a dense random run."""
+    if any(
+        not _SHA_PLACEHOLDER_PATTERN.fullmatch(match.group().lower())
+        for match in _LONG_HEX_PATTERN.finditer(text)
+    ):
+        return True
+    if any(pattern.search(text) for pattern in (*_TOKEN_PATTERNS, *_EXTRA_SECRET_PATTERNS)):
+        return True
+    if redact_known_secret_patterns(text) != text:
+        return True
+    return any(_entropy(run) >= _MIN_DENSE_ENTROPY for run in _DENSE_RUN_PATTERN.findall(text))
+
+
+def _kept_segment_is_secret(segment: str) -> bool:
+    """The judgement a whole string gets, applied to one segment the path rule keeps.
+
+    ``redact_secrets`` judges a lone token as a whole (a name with an extension
+    is also judged without it), and ``_holds_secret_shape`` adds long hex and
+    the shapes it does not name. ``capture-note.txt`` passes.
+    """
+    if segment in {"", ".", "..", REDACTED_SEGMENT}:
+        return False
+    if _holds_secret_shape(segment):
+        return True
+    stem = segment.rsplit(".", 1)[0] if _FILE_NAME_PATTERN.fullmatch(segment) else segment
+    return any(redact_secrets(piece) != piece for piece in {segment, stem} if piece)
+
+
+def _judge_kept_segments(rest: str, state: CaptureState) -> str:
+    """``rest`` (``/a/b.txt``) with every segment that carries a secret replaced."""
+    segments = rest.split("/")
+    for index, segment in enumerate(segments):
+        if _kept_segment_is_secret(segment):
+            segments[index] = REDACTED_SEGMENT
+            state.bump("token")
+    return "/".join(segments)
+
+
+def _replace_workdirs(text: str, state: CaptureState) -> str:
+    """Rewrite each registered working directory to ``<WORKDIR>``, keeping what follows it.
+
+    It runs before every other rule: a temporary directory's random suffix looks
+    like a secret to ``redact_secrets``, which would otherwise redact the whole
+    path (``<redacted>.txt``) and lose the file the call named.
+    """
+    for workdir in state.workdirs:
+        pattern = re.compile(re.escape(workdir) + r"(?=[/\s\"'<>]|$)(?P<rest>[^\s\"'<>]*)")
+        text, count = pattern.subn(
+            lambda match: "<WORKDIR>" + _judge_kept_segments(match.group("rest"), state), text
+        )
+        state.bump("path", count)
+    return text
+
+
 def _replace_paths(text: str, state: CaptureState) -> str:
+    """Rewrite any other local path to a stable ``<PATH-n>``; a file keeps its name.
+
+    The directory part becomes the placeholder (one per directory in a
+    capture) and a last segment with an extension is kept, so a socket or log
+    file still reads as one. The kept name then goes through the token rule
+    like any text.
+    """
+
     def _sub(match: re.Match[str]) -> str:
         value = match.group()
-        if value.startswith("<WORKDIR>"):
-            return value
-        state.bump("path")
-        return "<WORKDIR>"
+        directory, _, name = value.rpartition("/")
+        if directory and _FILE_NAME_PATTERN.fullmatch(name):
+            kept = _judge_kept_segments(name, state)
+            return state.placeholder("path", directory, "<PATH-{n}>") + "/" + kept
+        return state.placeholder("path", value, "<PATH-{n}>")
 
     return _HOME_PATH_PATTERN.sub(_sub, text)
 
@@ -680,6 +839,7 @@ def _apply_rules(text: str, state: CaptureState) -> str:
 def _apply_text_rules(text: str, state: CaptureState) -> str:
     if not text:
         return text
+    text = _replace_workdirs(text, state)
     # Web URLs go first, before redact_secrets can replace a whole URL.
     text = _replace_github_app_urls(text, state)
     text = _replace_github_web_urls(text, state)
@@ -692,18 +852,68 @@ def _apply_text_rules(text: str, state: CaptureState) -> str:
     text = _replace_uuids(text, state)
     text = _replace_provider_ids(text, state)
     text = _replace_shas(text, state)
+    # Paths go before tokens for the same reason: a random temporary directory
+    # name would make redact_secrets redact the whole path.
+    text = _replace_paths(text, state)
     text = _replace_tokens(text, state)
     text = _replace_emails(text, state)
     text = _replace_repositories(text, state)
-    text = _replace_paths(text, state)
     text = _replace_ips(text, state)
     text = _replace_hosts(text, state)
     return _replace_bare_hosts(text, state)
 
 
+def _account_placeholder(value: str, state: CaptureState) -> str:
+    """The placeholder of a string under an account key.
+
+    A prefixed provider id (``msg_…``, ``toolu_…``) gets the provider-id
+    placeholder, the same one it gets under any other key or in text, so a
+    call still leads to its result. A placeholder is kept as it is.
+    """
+    if "-placeholder-" in value:
+        return value
+    if _PROVIDER_ID_PATTERN.fullmatch(value):
+        return _replace_provider_ids(value, state)
+    return state.placeholder("account_id", value, "acct-placeholder-{n}")
+
+
+def _rewrite_key(name: str, state: CaptureState) -> str:
+    """A dictionary key gets the identifier rules of a value: an id used as a key is an id.
+
+    The working directory, run ids, provider ids (``toolu_…`` as the key of
+    ``wire_tool_inputs``), SHAs, paths, named token shapes and e-mail
+    addresses are rewritten with the placeholders they get as values.
+    ``redact_secrets``'s whole-string entropy check is not applied: it
+    rewrites ordinary keys (``user_view_type``). The post-check scans keys
+    like any other text.
+    """
+    if _UUID_PATTERN.fullmatch(name):
+        return _replace_uuids(name, state)
+    name = _replace_workdirs(name, state)
+    name = _replace_uuids(name, state)
+    if not _FORMAT_WORD_KEY_PATTERN.fullmatch(name):
+        # ``user_view_type`` is a format key, not a ``user_…`` id.
+        name = _replace_provider_ids(name, state)
+    name = _replace_shas(name, state)
+    name = _replace_paths(name, state)
+    for pattern in _TOKEN_PATTERNS:
+        name = pattern.sub(
+            lambda match: state.placeholder("token", match.group(), "<TOKEN-{n}>"), name
+        )
+    name = _replace_emails(name, state)
+    # A key that still holds a credential shape (named, long hex, a dense random
+    # run) is replaced whole, one placeholder per key so keys stay distinct.
+    if _holds_secret_shape(_PATH_PLACEHOLDER_PATTERN.sub("", name)):
+        return state.placeholder("token", name, "<SECRET-KEY-{n}>")
+    return name
+
+
 def _rewrite_value(value: Any, state: CaptureState, key: str | None = None) -> Any:
     if isinstance(value, dict):
-        return {name: _rewrite_value(item, state, key=name) for name, item in value.items()}
+        return {
+            _rewrite_key(name, state): _rewrite_value(item, state, key=name)
+            for name, item in value.items()
+        }
     if isinstance(value, list):
         return [_rewrite_value(item, state, key=key) for item in value]
     if isinstance(value, str) and _UUID_PATTERN.fullmatch(value):
@@ -714,7 +924,7 @@ def _rewrite_value(value: Any, state: CaptureState, key: str | None = None) -> A
         # An id keeps its JSON type: the product reads a number as a number.
         return _placeholder_like(value, state.number(digits))
     if _is_account_key(key) and isinstance(value, str) and value != "":
-        return state.placeholder("account_id", value, "acct-placeholder-{n}")
+        return _account_placeholder(value, state)
     if isinstance(value, str):
         return _apply_rules(_rewrite_embedded(value, state), state)
     return value
@@ -732,7 +942,7 @@ def _rewrite_ids(value: Any, state: CaptureState, key: str | None = None) -> Any
     if isinstance(value, str) and _UUID_PATTERN.fullmatch(value):
         return value  # the text rule replaces it in place
     if _is_account_key(key) and isinstance(value, str) and value != "":
-        return state.placeholder("account_id", value, "acct-placeholder-{n}")
+        return _account_placeholder(value, state)
     if isinstance(value, str):
         return _rewrite_embedded(value, state)
     return value
@@ -897,6 +1107,25 @@ def _json_documents(content: str) -> list[Any]:
     return documents
 
 
+def _keys_of(value: Any) -> Iterable[str]:
+    if isinstance(value, dict):
+        for name, item in value.items():
+            yield str(name)
+            yield from _keys_of(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _keys_of(item)
+    elif isinstance(value, str):
+        embedded = _embedded_document(value)
+        if embedded is not None:
+            yield from _keys_of(embedded)
+
+
+def _document_keys(content: str) -> list[str]:
+    """Every dictionary key of ``content``'s JSON documents, embedded ones included."""
+    return [key for document in _json_documents(content) for key in _keys_of(document)]
+
+
 def _large_account_numbers(value: Any, key: str | None = None) -> bool:
     """True when an id key holds an id above the placeholder range, at any depth.
 
@@ -1024,6 +1253,12 @@ def verify_clean(
         for match in _GITHUB_APP_URL_PATTERN.finditer(content)
     ):
         residue.append("account_id")
+    if any(
+        _holds_secret_shape(segment)
+        for match in _KEPT_PATH_PATTERN.finditer(content)
+        for segment in match.group(1).split("/")
+    ) or any(_holds_secret_shape(key) for key in _document_keys(content)):
+        residue.append("token")
     if _HOME_PATH_PATTERN.search(content):
         residue.append("path")
     if any(
@@ -1072,6 +1307,7 @@ def sanitise_capture(
     *,
     forbid_literals: ForbiddenLiterals = (),
     state: CaptureState | None = None,
+    workdirs: Iterable[str] = (),
 ) -> SanitisedCapture:
     """Rewrite one capture file and verify the result; raise when it is not clean.
 
@@ -1084,7 +1320,7 @@ def sanitise_capture(
     goes through ``sanitise_files``; a ``state`` shared across calls refuses a
     later file that holds a number already given as a placeholder.
     """
-    state = state if state is not None else CaptureState()
+    state = state if state is not None else CaptureState(workdirs=workdirs)
     state.reserve_numbers(_serialised(text_or_json))
     _collect_document(text_or_json, state)
     content = _rewrite_document(text_or_json, state)
@@ -1096,6 +1332,7 @@ def sanitise_files(
     files: Mapping[str, Document],
     *,
     forbid_literals: ForbiddenLiterals = (),
+    workdirs: Iterable[str] = (),
 ) -> dict[str, SanitisedCapture]:
     """Rewrite every file of one capture together; raise when any is not clean.
 
@@ -1104,7 +1341,7 @@ def sanitise_files(
     an id is replaced (or refused) in every file it occurs in. Each result
     carries the rule counts over the whole capture.
     """
-    state = CaptureState()
+    state = CaptureState(workdirs=workdirs)
     for document in files.values():
         state.reserve_numbers(_serialised(document))
     for document in files.values():
