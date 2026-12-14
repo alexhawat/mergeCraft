@@ -108,6 +108,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   paths into `<PATH-n>` with the file name kept, judges every kept path segment and every
   dictionary key for secrets, and refuses a capture in which a tool-call id or such a secret
   survives.
+- `make evals-check` passes whether or not the `langfuse` extra is installed (the type check
+  failed without it), and the capture script's dry-run listing no longer trips a code-scanning
+  rule on a variable name. No behaviour changes.
 - Release and action-pin automation now opens its pull requests against `test`. The release
   merge-back, the action manifest and the self-review pin each land on `test` and reach `main`
   with the next promotion; the pin stage is cut from `test`, where the manifest commit was

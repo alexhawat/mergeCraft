@@ -1633,13 +1633,13 @@ def _print_dry_run(providers: Sequence[str], github_repo: str | None) -> None:
     for source in providers:
         stdin_note = f" stdin={PROMPT_PLACEHOLDER}" if source in STDIN_SOURCES else ""
         home = ISOLATED_HOME_ENV.get(source)
-        home_note = f"{home}=<temporary> " if home else ""
+        isolated_note = f"{home}=<temporary> " if home else ""
         command = " ".join(_capture_argv(source))
         for scenario in PROVIDER_SCENARIOS:
             if scenario == "truncated":
                 print(f"{source}/{scenario}: cut from the {source}/ok stream")
                 continue
-            print(f"{source}/{scenario}: {home_note}{command}{stdin_note}")
+            print(f"{source}/{scenario}: {isolated_note}{command}{stdin_note}")
     if github_repo:
         for scenario in GITHUB_SCENARIOS:
             print(f"{GITHUB_SOURCE}/{scenario}: POST /repos/{github_repo}/pulls/<n>/reviews")
