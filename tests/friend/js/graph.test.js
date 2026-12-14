@@ -148,3 +148,25 @@ test("renderGraph sync updates edge geometry via the d attribute", async () => {
   assert.ok(expected);
   assert.equal(path.getAttribute("d"), expected.d);
 });
+
+test("renderGraph sync keeps fit scale layout current on the mount", async () => {
+  installDom();
+  globalThis.matchMedia = (query) => ({
+    matches: query.includes("reduce"),
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  const { renderGraph } = await graph();
+  const container = globalThis.document.createElement("div");
+  const initial = structuredClone(VIEW);
+  renderGraph(container, initial, null, {});
+  const mount = container.querySelector("[data-graph-mount]");
+  assert.ok(mount);
+  assert.equal(mount._layout.width, initial.layout.width);
+  const taller = structuredClone(VIEW);
+  taller.layout.height = 920;
+  renderGraph(container, taller, null, {});
+  assert.equal(mount._layout.height, 920);
+  assert.equal(mount._fitTools, true);
+});

@@ -420,18 +420,20 @@ export async function render({ api, session, workspaceId, reload }) {
     inspectorPane.replaceChildren();
     inspectorPane.appendChild(inspectorError);
     const selection = selectionModel();
-    renderInspector(inspectorPane, selection, state.view, catalog, { edit });
-    for (const block of inspectorPane.querySelectorAll(".inspector")) {
+    const selectionPane = element("div", "inspector-selection");
+    inspectorPane.appendChild(selectionPane);
+    renderInspector(selectionPane, selection, state.view, catalog, { edit });
+    for (const block of selectionPane.querySelectorAll(".inspector")) {
       block.classList.add("motion-swap");
     }
     for (const extra of inspectorSections) {
-      extra.render(inspectorPane, { ...context, selection });
+      extra.render(selectionPane, { ...context, selection });
     }
     for (const panel of stagePanels) {
       if (panel.stage === selectedId) {
         const node = panel.load({ ...context, selection });
         if (node) {
-          inspectorPane.appendChild(node);
+          selectionPane.appendChild(node);
         }
       }
     }
