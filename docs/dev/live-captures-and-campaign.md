@@ -107,6 +107,20 @@ Provider scenarios run with `ok` first, and `ok` decides what follows:
   verified in that run; check the capture by eye.
 - `truncated` is cut from the captured `ok` stream before its last line (at
   most five lines), with no exit code, so it needs `ok` in the same run.
+- Claude Code runs in a fresh working directory inside the scenario's
+  temporary directory, removed when the scenario ends. Its `ok` prompt asks
+  for one `Read` of `capture-note.txt`, a short note the script writes there,
+  and then the word OK, so the recording holds a tool call: a `tool_use` block
+  in an `assistant` message and its `tool_result` block in a `user` message.
+  The argv is the product's (the `--disallowedTools` deny list keeps writes,
+  commands and web tools out; no permission-skipping flag), so the run stays
+  non-interactive and read-only. The sanitiser rewrites the note's path,
+  file name included, to `<WORKDIR>`; a working-directory path it does not
+  rewrite refuses the capture. Check the stream by eye: one `Read` `tool_use`,
+  its `tool_result`, the answer and the `result`. Its `truncated` cut is the
+  stream without the `result`, or the first five lines of a longer stream.
+  To record it alone:
+  `uv run python scripts/capture_external_shapes.py --providers claude-code --scenarios ok,truncated`.
 - `rate_limit` runs only with `CAPTURE_RATE_LIMITED_KEY_<PROVIDER>`, and
   `error_exit0` is filed from the `ok` run when that run carried an error
   event with exit code 0, else run once more on its own.

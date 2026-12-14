@@ -325,3 +325,102 @@ def test_truncated_without_ok_is_skipped_with_a_reason(
     assert row["status"] == "not_captured"
     assert "ok" in row["reason"]
     assert not _calls(log)
+
+
+# --- 4. Claude Code's ok run reads one file the capture wrote ----------------------
+
+_FAKE_CLAUDE = r"""
+import json, os, sys
+
+argv = sys.argv[1:]
+if "--version" in argv:
+    sys.stdout.write(VERSION + " (Claude Code)\n")
+    raise SystemExit(0)
+prompt = sys.stdin.read()
+cwd = os.getcwd()
+note = os.path.join(cwd, NOTE)
+seen = open(note, encoding="utf-8").read() if os.path.isfile(note) else None
+with open(os.environ["CAPTURE_SETUP_LOG"], "a", encoding="utf-8") as handle:
+    handle.write(json.dumps({"argv": argv, "cwd": cwd, "prompt": prompt, "note": seen}) + "\n")
+message = {"id": "msg_1", "role": "assistant", "usage": {"input_tokens": 1, "output_tokens": 1}}
+use = {"type": "tool_use", "id": "toolu_1", "name": "Read", "input": {"file_path": note}}
+answer = {"type": "tool_result", "tool_use_id": "toolu_1", "content": seen or "", "is_error": False}
+events = [
+    {"type": "system", "subtype": "init", "cwd": cwd},
+    {"type": "assistant", "message": dict(message, content=[use]), "parent_tool_use_id": None},
+    {"type": "user", "message": {"role": "user", "content": [answer]}, "parent_tool_use_id": None},
+    {"type": "assistant", "message": dict(message, id="msg_2", content=[{"type": "text", "text": "OK"}])},
+    {"type": "result", "subtype": "success", "result": "OK", "is_error": False},
+]
+for event in events:
+    sys.stdout.write(json.dumps(event) + "\n")
+raise SystemExit(0)
+"""
+
+
+def _fake_claude(bin_dir: Path, module: Any) -> None:
+    _write_fake(
+        bin_dir,
+        "claude",
+        _FAKE_CLAUDE,
+        VERSION=_pinned_versions()["claude"],
+        NOTE=module.CLAUDE_OK_READ_FILE,
+    )
+
+
+def test_claude_ok_reads_a_note_the_capture_wrote_into_its_own_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The recorded ok run holds one harmless Read, so the tool-call shapes are recorded too.
+
+    The CLI runs in the scenario's temporary directory, holding a note the
+    capture wrote and nothing else, with the product's own argv: the
+    ``--disallowedTools`` deny list keeps writes, commands and the web out of
+    the run, and no permission-skipping flag is passed.
+    """
+    module = _script()
+    bin_dir, log, out = _setup(tmp_path, monkeypatch)
+    _fake_claude(bin_dir, module)
+
+    code = module.main(
+        ["--providers", "claude-code", "--scenarios", "ok,truncated", "--out", str(out)]
+    )
+
+    assert code == 0
+    (call,) = _calls(log)
+    assert call["note"] == module.CLAUDE_OK_READ_CONTENT
+    assert Path(call["cwd"]) != Path.cwd()
+    assert not Path(call["cwd"]).exists(), "the working directory outlived the run"
+    assert sorted(path.name for path in tmp_path.rglob(module.CLAUDE_OK_READ_FILE)) == []
+    assert module.CLAUDE_OK_READ_FILE in call["prompt"]
+    assert "Read" in call["prompt"]
+    denied = call["argv"][call["argv"].index("--disallowedTools") + 1].split(",")
+    assert {"Bash", "Write", "Edit", "WebFetch"} <= set(denied)
+    assert "--dangerously-skip-permissions" not in call["argv"]
+    assert _manifest(out, "claude-code", "ok")["command"] == list(
+        module.CAPTURE_INVOCATIONS["claude-code"]
+    )
+
+    stream = (_capture(out, "claude-code", "ok") / "stream.ndjson").read_text(encoding="utf-8")
+    assert call["cwd"] not in stream
+    types = [json.loads(line)["type"] for line in stream.splitlines()]
+    assert types == ["system", "assistant", "user", "assistant", "result"]
+    cut = (_capture(out, "claude-code", "truncated") / "stream.ndjson").read_text(encoding="utf-8")
+    assert cut.splitlines() == stream.splitlines()[:-1], "truncated must lose the result"
+
+
+def test_only_the_claude_code_ok_run_is_asked_to_read_a_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Other scenarios and other CLIs keep the one-word prompt."""
+    module = _script()
+    bin_dir, log, out = _setup(tmp_path, monkeypatch)
+    _fake_claude(bin_dir, module)
+
+    claude_args = ["--providers", "claude-code", "--scenarios", "auth_error", "--out", str(out)]
+    assert module.main(claude_args) == 0
+
+    (call,) = _calls(log)
+    assert module.CLAUDE_OK_READ_FILE not in call["prompt"]
+    for source in ("codex", "gemini-cli", "opencode"):
+        assert module._capture_prompt(source, "ok") == module.CAPTURE_PROMPT
