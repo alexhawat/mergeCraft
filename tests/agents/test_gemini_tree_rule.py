@@ -707,3 +707,47 @@ def test_a_peers_live_background_process_refuses_the_run(
     result = _run_driver(ctx, monkeypatch, _no_cli)
 
     _assert_refused(result, "background process")
+
+
+def test_a_background_process_of_another_user_counts_as_running(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """Signalling a process another user owns is denied; the process still exists."""
+    import os
+
+    from mergecraft.mcp import gemini_tree_guard
+    from mergecraft.mcp.tool_state import BackgroundProcess
+
+    ctx = _ctx(tmp_path)
+    ctx.tool_state.background_processes["bg-1"] = BackgroundProcess(
+        pid=4242, output_path="", pid_path=""
+    )
+
+    def _denied(pid: int, signal: int) -> None:
+        assert (pid, signal) == (4242, 0)
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "kill", _denied)
+
+    assert gemini_tree_guard._live_background_processes(ctx.tool_state) is True
+
+
+def test_a_background_process_that_exited_does_not_count(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    import os
+
+    from mergecraft.mcp import gemini_tree_guard
+    from mergecraft.mcp.tool_state import BackgroundProcess
+
+    ctx = _ctx(tmp_path)
+    ctx.tool_state.background_processes["bg-1"] = BackgroundProcess(
+        pid=4242, output_path="", pid_path=""
+    )
+
+    def _gone(_pid: int, _signal: int) -> None:
+        raise ProcessLookupError(3, "No such process")
+
+    monkeypatch.setattr(os, "kill", _gone)
+
+    assert gemini_tree_guard._live_background_processes(ctx.tool_state) is False

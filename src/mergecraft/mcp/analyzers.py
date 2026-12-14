@@ -303,7 +303,6 @@ def run_analyzers_tool(ctx: ToolContext) -> ToolSpec:
                 GEMINI_READ_ONLY_REASON,
                 gemini_reads_only,
                 in_place_operation,
-                note_peer_in_place_run,
             )
 
             tier = _resolve_tier(ctx, Path(repo_root))
@@ -312,9 +311,8 @@ def run_analyzers_tool(ctx: ToolContext) -> ToolSpec:
             elif tier != "untrusted":
                 # Another reviewer's analyzers run in place (writable checkout)
                 # exactly as they would without a Gemini run; a Gemini run on
-                # this tree ends.
-                note_peer_in_place_run(ctx, Path(repo_root), "run_analyzers")
-                scope = in_place_operation(ctx)
+                # this tree ends when they register.
+                scope = in_place_operation(ctx, Path(repo_root), "run_analyzers")
             else:
                 scope = contextlib.nullcontext()
             with scope:

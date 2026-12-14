@@ -321,7 +321,6 @@ def run_static_checks_tool(ctx: ToolContext) -> ToolSpec:
         from mergecraft.mcp.gemini_tree_guard import (
             gemini_reads_only,
             in_place_operation,
-            note_peer_in_place_run,
         )
 
         if tier == "untrusted" or gemini_reads_only():
@@ -333,17 +332,17 @@ def run_static_checks_tool(ctx: ToolContext) -> ToolSpec:
         # Trusted gates run in place and may write build output into the checkout.
         # Re-pin the read-only integrity baseline around them, as ``checkout_pr``
         # does, after first checking the agent changed nothing before the call.
-        # In place: a Gemini run on this tree ends (its tree may now change).
-        note_peer_in_place_run(ctx, root, "run_static_checks")
-        baseline = ctx.tool_state.review_tree_baseline
-        if baseline is not None:
-            await run_blocking(baseline.before_boundary, "run_static_checks")
-        try:
-            with in_place_operation(ctx):
-                outcomes = await run_blocking(run_checks, checks, root=root, tier=tier)
-        finally:
+        # In place: registering ends a Gemini run on this tree (its tree may
+        # now change), or makes a later Gemini run wait for the gates.
+        with in_place_operation(ctx, root, "run_static_checks"):
+            baseline = ctx.tool_state.review_tree_baseline
             if baseline is not None:
-                await run_blocking_cleanup(baseline.after_boundary)
+                await run_blocking(baseline.before_boundary, "run_static_checks")
+            try:
+                outcomes = await run_blocking(run_checks, checks, root=root, tier=tier)
+            finally:
+                if baseline is not None:
+                    await run_blocking_cleanup(baseline.after_boundary)
         outcomes, substitutions = await _apply_ci_evidence(ctx, outcomes)
         executed = [o for o in outcomes if o.ran]
         logger.info(

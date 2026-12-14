@@ -45,11 +45,15 @@ from mergecraft.context.cli_context_files import (
 from mergecraft.utils.git_hardening import git_argv, hardened_git_env
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Sequence
 
     from mergecraft.mcp.context import ToolContext
 
 _GEMINI_CALLER: ContextVar[bool] = ContextVar("mergecraft_gemini_caller", default=False)
+
+# Guards both the Gemini guard table and the count of in-place operations, so
+# taking a guard and registering an operation are ordered one way or the other.
+_IN_PLACE_LOCK = threading.Lock()
 
 
 @contextlib.contextmanager
@@ -82,19 +86,27 @@ def refused_gemini_call(ctx: ToolContext | None, body: dict[str, Any]) -> dict[s
 
 
 def enter_gemini_run(tool_state: Any, workdir: Path) -> str:
-    """Guard ``workdir`` for one more Gemini run; return the key to leave with."""
+    """Guard ``workdir`` for one more Gemini run; return the key to leave with.
+
+    Taken under the lock in-place operations register under, so each such
+    operation either registered first (the run waits for it, see
+    :func:`settle_in_place_operations`) or sees this guard (see
+    :func:`begin_in_place`).
+    """
     key = str(workdir)
-    tool_state.gemini_tree_guards[key] = tool_state.gemini_tree_guards.get(key, 0) + 1
+    with _IN_PLACE_LOCK:
+        tool_state.gemini_tree_guards[key] = tool_state.gemini_tree_guards.get(key, 0) + 1
     return key
 
 
 def leave_gemini_run(tool_state: Any, key: str) -> None:
     """End one Gemini run's guard; the tree stays guarded while others use it."""
-    remaining = tool_state.gemini_tree_guards.get(key, 0) - 1
-    if remaining > 0:
-        tool_state.gemini_tree_guards[key] = remaining
-    else:
-        tool_state.gemini_tree_guards.pop(key, None)
+    with _IN_PLACE_LOCK:
+        remaining = tool_state.gemini_tree_guards.get(key, 0) - 1
+        if remaining > 0:
+            tool_state.gemini_tree_guards[key] = remaining
+        else:
+            tool_state.gemini_tree_guards.pop(key, None)
 
 
 def _record(ctx: ToolContext, reason: str) -> str:
@@ -103,13 +115,18 @@ def _record(ctx: ToolContext, reason: str) -> str:
     return reason
 
 
-def _gemini_workdirs(ctx: ToolContext) -> list[Path]:
+def _gemini_workdirs(ctx: ToolContext, workdirs: Sequence[Path] | None = None) -> list[Path]:
     """The trees Gemini CLIs run in, or ``[]`` when no Gemini call is concerned.
 
     A call marked as a Gemini call with no run in progress is checked against
-    the primary checkout, so it is never let through unchecked.
+    the primary checkout, so it is never let through unchecked. ``workdirs``
+    is the guard snapshot :func:`begin_in_place` took; ``None`` reads it now.
     """
-    guarded = [Path(key) for key in ctx.tool_state.gemini_tree_guards]
+    guarded = (
+        [Path(key) for key in ctx.tool_state.gemini_tree_guards]
+        if workdirs is None
+        else list(workdirs)
+    )
     if guarded:
         return guarded
     if caller_is_gemini():
@@ -162,16 +179,24 @@ def gemini_reads_only() -> bool:
     return caller_is_gemini()
 
 
-def note_peer_in_place_run(ctx: ToolContext, path: Path, operation: str) -> None:
+def note_peer_in_place_run(
+    ctx: ToolContext, path: Path, operation: str, workdirs: Sequence[Path] | None = None
+) -> None:
     """Record that another reviewer is about to write into a tree a Gemini run uses.
 
     Called by tools that run in place (writable checkout) for a caller that is
     not the Gemini run; the operation proceeds unchanged, and the Gemini run
-    ends because its tree may now change.
+    ends because its tree may now change. ``workdirs`` is the guard snapshot
+    :func:`begin_in_place` took; ``None`` reads the guards now.
     """
     if caller_is_gemini():
         return
-    if any(_same_tree(path, Path(workdir)) for workdir in ctx.tool_state.gemini_tree_guards):
+    guarded = (
+        [Path(key) for key in ctx.tool_state.gemini_tree_guards]
+        if workdirs is None
+        else list(workdirs)
+    )
+    if any(_same_tree(path, workdir) for workdir in guarded):
         _record(
             ctx,
             f"{REFUSAL_PREFIX} another reviewer ran {operation} in place on the tree the "
@@ -180,7 +205,6 @@ def note_peer_in_place_run(ctx: ToolContext, path: Path, operation: str) -> None
         )
 
 
-_IN_PLACE_LOCK = threading.Lock()
 _IN_FLIGHT_WAIT_S = 600.0
 _IN_FLIGHT_POLL_S = 0.1
 
@@ -194,9 +218,10 @@ def _live_background_processes(tool_state: Any) -> bool:
             continue
         try:
             os.kill(pid, 0)
-        except (ProcessLookupError, PermissionError):
+        except ProcessLookupError:
             continue
         except OSError:
+            # PermissionError included: the process exists under another user.
             return True
         return True
     return False
@@ -230,30 +255,63 @@ async def settle_in_place_operations(
     return None
 
 
-@contextlib.contextmanager
-def in_place_operation(ctx: ToolContext) -> Iterator[None]:
-    """Count an operation that may write into the checkout while it runs.
+def begin_in_place(ctx: ToolContext) -> list[Path]:
+    """Register an operation that may write into a checkout; return the guards it must honour.
 
-    A Gemini run registers its guard first and then waits for the count to
-    drop to zero before its pre-run check, so an operation that started
-    before the guard existed has finished, and its writes are seen.
+    Registering and reading the Gemini guards happen together under the lock
+    :func:`enter_gemini_run` takes, so either the operation registered first
+    (the Gemini run waits for it before its pre-run check) or the guard
+    existed first and is in the returned snapshot (the operation decides on
+    it before writing). Every call is paired with :func:`end_in_place`.
     """
     with _IN_PLACE_LOCK:
         ctx.tool_state.in_place_operations += 1
+        return [Path(key) for key in ctx.tool_state.gemini_tree_guards]
+
+
+def end_in_place(ctx: ToolContext) -> None:
+    """Unregister an operation registered with :func:`begin_in_place`."""
+    with _IN_PLACE_LOCK:
+        ctx.tool_state.in_place_operations -= 1
+
+
+_IN_PLACE_DEFAULT = "an operation that writes in place"
+
+
+@contextlib.contextmanager
+def in_place_operation(
+    ctx: ToolContext, path: Path | None = None, operation: str | None = _IN_PLACE_DEFAULT
+) -> Iterator[list[Path]]:
+    """Register an operation that may write into the checkout while it runs.
+
+    Yields the guard snapshot :func:`begin_in_place` took. With an
+    ``operation`` (the default), another reviewer's operation on a guarded
+    tree (``path``, the primary checkout when omitted) ends the Gemini run
+    before anything is written; pass ``None`` when the caller makes its own
+    decision on the snapshot.
+    """
+    workdirs = begin_in_place(ctx)
     try:
-        yield
+        if operation is not None:
+            if path is None:
+                from mergecraft.mcp.tool_state import primary_repo_state
+
+                path = Path(primary_repo_state(ctx.tool_state).dir or ".")
+            note_peer_in_place_run(ctx, path, operation, workdirs)
+        yield workdirs
     finally:
-        with _IN_PLACE_LOCK:
-            ctx.tool_state.in_place_operations -= 1
+        end_in_place(ctx)
 
 
-def refuse_uninspectable(ctx: ToolContext, operation: str) -> None:
+def refuse_uninspectable(
+    ctx: ToolContext, operation: str, workdirs: Sequence[Path] | None = None
+) -> None:
     """Handle an operation whose effect on the tree cannot be checked beforehand.
 
     Raises:
         RuntimeError: For a Gemini caller, whenever a Gemini run is concerned.
     """
-    if not _gemini_workdirs(ctx):
+    if not _gemini_workdirs(ctx, workdirs):
         return
     _decide(
         ctx,
@@ -283,7 +341,9 @@ def _commit_tree_names(cwd: str, commit: str) -> list[str] | None:
     ]
 
 
-def refuse_checkout_target(ctx: ToolContext, *, cwd: str, commit: str) -> None:
+def refuse_checkout_target(
+    ctx: ToolContext, *, cwd: str, commit: str, workdirs: Sequence[Path] | None = None
+) -> None:
     """Check a checkout of ``commit`` in ``cwd`` against the rule.
 
     Checks the commit's tree by name, then what is on disk now (untracked and
@@ -294,7 +354,7 @@ def refuse_checkout_target(ctx: ToolContext, *, cwd: str, commit: str) -> None:
     Raises:
         RuntimeError: For a Gemini caller, when the rule trips.
     """
-    for workdir in _gemini_workdirs(ctx):
+    for workdir in _gemini_workdirs(ctx, workdirs):
         if not caller_is_gemini() and not _same_tree(Path(cwd), workdir):
             continue
         reason = _checkout_reason(ctx, workdir, cwd=cwd, commit=commit)
@@ -320,13 +380,15 @@ def _checkout_reason(ctx: ToolContext, workdir: Path, *, cwd: str, commit: str) 
     return reason if reason is not None else tree_refusal(workdir, Path(ctx.tmpdir))
 
 
-def refuse_checkout_into_tree(ctx: ToolContext, target: Path) -> None:
+def refuse_checkout_into_tree(
+    ctx: ToolContext, target: Path, workdirs: Sequence[Path] | None = None
+) -> None:
     """Check a clone into ``target`` when it lies in the tree the Gemini CLI runs in.
 
     Raises:
         RuntimeError: For a Gemini caller, when ``target`` is inside that tree.
     """
-    for workdir in _gemini_workdirs(ctx):
+    for workdir in _gemini_workdirs(ctx, workdirs):
         root = repository_root(workdir) or workdir
         try:
             target.resolve().relative_to(root.resolve())

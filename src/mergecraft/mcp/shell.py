@@ -488,10 +488,17 @@ def _run_foreground(
 def shell_tool(ctx: ToolContext) -> ToolSpec:
     async def _run(params: dict[str, Any]) -> dict[str, Any]:
         # A shell command can write anywhere in the checkout; during a Gemini
-        # CLI run what it writes cannot be checked beforehand.
-        from mergecraft.mcp.gemini_tree_guard import refuse_uninspectable
+        # CLI run what it writes cannot be checked beforehand. Register the
+        # command first, then decide on the guards seen at registration; it
+        # stays registered until a foreground command ends or a background
+        # one is recorded (a Gemini run refuses while that one lives).
+        from mergecraft.mcp.gemini_tree_guard import in_place_operation, refuse_uninspectable
 
-        refuse_uninspectable(ctx, "the shell tool")
+        with in_place_operation(ctx, operation=None) as guards:
+            refuse_uninspectable(ctx, "the shell tool", guards)
+            return await _run_registered(params)
+
+    async def _run_registered(params: dict[str, Any]) -> dict[str, Any]:
         command = str(params["command"])
         tmpdir = os.environ.get("MERGECRAFT_TEMP_DIR") or ctx.tmpdir
         if _is_git_command(command):
@@ -554,17 +561,14 @@ def shell_tool(ctx: ToolContext) -> ToolSpec:
 
         # Spawn + wait are blocking; run them off the event loop so a slow
         # command does not stall every other MCP request on this loop.
-        from mergecraft.mcp.gemini_tree_guard import in_place_operation
-
-        with in_place_operation(ctx):
-            stdout_b, stderr_b, returncode, timed_out = await run_blocking(
-                _run_foreground,
-                command,
-                env=env,
-                cwd=cwd,
-                timeout_s=timeout_ms / 1000,
-                isolate_network=isolate_network,
-            )
+        stdout_b, stderr_b, returncode, timed_out = await run_blocking(
+            _run_foreground,
+            command,
+            env=env,
+            cwd=cwd,
+            timeout_s=timeout_ms / 1000,
+            isolate_network=isolate_network,
+        )
         stdout = (stdout_b or b"").decode("utf-8", errors="replace")
         stderr = (stderr_b or b"").decode("utf-8", errors="replace")
         output = f"{stdout}\n{stderr}".strip() if stderr else stdout.strip()
