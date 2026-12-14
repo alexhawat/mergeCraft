@@ -436,9 +436,14 @@ def resolve_instructions(
     changed_paths: Sequence[str] = (),
     review_instruction_settings: ReviewSettings | None = None,
     approved_feedback: Sequence[ApprovedFeedback] = (),
-    untrusted_paths: UntrustedPaths = (),
+    untrusted_paths: UntrustedPaths | None = (),
 ) -> ResolvedInstructions:
-    """Assemble the full agent prompt from payload + modes + learnings."""
+    """Assemble the full agent prompt from payload + modes + learnings.
+
+    ``untrusted_paths`` is relative to the repository root; it is mapped onto
+    ``repo_root`` (the run's working directory, which may be a subdirectory)
+    before instruction files are matched against it.
+    """
     headings = learnings_headings or []
     xrepo_headings = xrepo_learnings_headings or []
     event = payload.get("event") if isinstance(payload.get("event"), dict) else {}
@@ -762,7 +767,12 @@ Trust the tools — do not repeatedly verify after successful operations.
                 review_instruction_settings.instruction_extra_filenames
             )
             path_instructions = review_instruction_settings.path_instructions
+        from pathlib import Path as _Path
+
+        from mergecraft.context.instruction_discovery import listing_relative_to
+
         commit_sha = str(event.get("headSha") or event.get("head_sha") or "")
+        mapped_untrusted = listing_relative_to(untrusted_paths, _Path(repo_root))
         review_context, review_skill_paths, review_skill_ledger = _render_review_context_bundle(
             repo_root,
             trust_tier=trust_tier,
@@ -772,7 +782,7 @@ Trust the tools — do not repeatedly verify after successful operations.
             extra_filenames=instruction_extra_filenames,
             changed_paths=changed_paths,
             path_instructions=path_instructions,
-            untrusted_paths=untrusted_paths,
+            untrusted_paths=mapped_untrusted,
         )
     mcp_note = ""
     if review_mcp_names:
