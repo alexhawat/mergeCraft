@@ -18,6 +18,11 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from tests.agents.conftest import make_agent_run_context
 from tests.support.recorded import recorded_stream
+from tests.tracing.streaming.conftest import (
+    claude_code_assistant,
+    claude_code_tool_result,
+    claude_code_tool_stream_lines,
+)
 
 from mergecraft.agents import cli_runner
 from mergecraft.agents._stream_consumer import StreamSpanAccumulator
@@ -179,15 +184,23 @@ def test_codex_recording_failure_never_changes_the_review_result(
 
 # ``claude --output-format stream-json`` carries a tool call as a ``tool_use``
 # block in an ``assistant`` message and its answer as a ``tool_result`` block
-# in a ``user`` message: the recorded ``claude-code`` runs have only
-# ``system`` / ``assistant`` / ``result`` events at the top level, never the
-# streaming-API ``content_block_start`` or a top-level ``tool_result``. No
-# recorded run calls a tool yet, so the blocks below are written here.
+# in a ``user`` message, never the streaming-API ``content_block_start`` or a
+# top-level ``tool_result`` (those come only with ``--include-partial-messages``,
+# wrapped in ``stream_event``). No recorded run calls a tool yet, so the events
+# below are the recorded run's envelopes with their content blocks replaced.
 
 
-def _claude_tool_use(tool_id: str, name: str, tool_input: dict[str, Any]) -> dict[str, Any]:
+def _claude_tool_use(
+    tool_id: str,
+    name: str,
+    tool_input: dict[str, Any],
+    *,
+    parent_tool_use_id: str | None = None,
+) -> dict[str, Any]:
     block = {"type": "tool_use", "id": tool_id, "name": name, "input": tool_input}
-    return {"type": "assistant", "message": {"role": "assistant", "content": [block]}}
+    return claude_code_assistant(
+        [block], message_id=f"msg-placeholder-{tool_id}", parent_tool_use_id=parent_tool_use_id
+    )
 
 
 def _claude_bash_use(tool_id: str, command: str) -> dict[str, Any]:
@@ -195,13 +208,7 @@ def _claude_bash_use(tool_id: str, command: str) -> dict[str, Any]:
 
 
 def _claude_tool_result(tool_id: str, content: str, *, is_error: bool) -> dict[str, Any]:
-    block = {
-        "type": "tool_result",
-        "tool_use_id": tool_id,
-        "content": content,
-        "is_error": is_error,
-    }
-    return {"type": "user", "message": {"role": "user", "content": [block]}}
+    return claude_code_tool_result(tool_id, content, is_error=is_error)
 
 
 def _drive_claude(events: list[dict[str, Any]], ctx: AgentRunContext) -> None:
@@ -239,14 +246,6 @@ def test_claude_records_a_failing_then_passing_bash_command(tmp_path: Path) -> N
     assert build_trajectory_record(ctx.tool_state).unresolved_errors == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "defect: _claude_stream_event_handler records Read/Glob/Grep paths for the read "
-        "boundary audit only on content_block_start, which stream-json never sends; a Read "
-        "in an assistant message is never audited"
-    ),
-)
 def test_claude_read_in_an_assistant_message_reaches_the_read_audit() -> None:
     from mergecraft.agents.claude import _claude_stream_event_handler
 
@@ -262,6 +261,146 @@ def test_claude_read_in_an_assistant_message_reaches_the_read_audit() -> None:
     close_all()
 
     assert [record.paths for record in records] == [["/outside/the/checkout.txt"]]
+
+
+def _claude_read_records(events: list[dict[str, Any]]) -> list[Any]:
+    from mergecraft.agents.claude import _claude_stream_event_handler
+
+    records: list[Any] = []
+    handler, close_all = _claude_stream_event_handler(
+        tracer=None, parent_span_id=None, model_id="placeholder-model", read_records=records
+    )
+    accumulator = StreamSpanAccumulator(agent_name="claude")
+    for event in events:
+        handler(accumulator, event)
+    close_all()
+    return records
+
+
+def test_claude_subagent_read_reaches_the_read_audit() -> None:
+    """A sub-agent's ``Read`` (``parent_tool_use_id`` set) is audited like the reviewer's own."""
+    records = _claude_read_records(
+        [
+            _claude_tool_use(
+                "r2", "Grep", {"pattern": "token", "path": "/outside"}, parent_tool_use_id="task-1"
+            )
+        ]
+    )
+
+    assert [(record.tool, record.paths) for record in records] == [("Grep", ["/outside", "token"])]
+
+
+def _stream_event(inner: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "stream_event", "event": inner, "parent_tool_use_id": None}
+
+
+def test_claude_read_seen_in_both_forms_is_audited_once_with_its_path() -> None:
+    """``--include-partial-messages`` announces a tool with an empty input before its snapshot.
+
+    The audit must hold the snapshot's path (an empty input cannot hide it) and
+    hold it once, whichever form arrives first.
+    """
+    path = "/outside/the/checkout.txt"
+    announced = _stream_event(
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "tool_use", "id": "r1", "name": "Read", "input": {}},
+        }
+    )
+    snapshot = _claude_tool_use("r1", "Read", {"file_path": path})
+
+    for events in ([announced, snapshot], [snapshot, announced]):
+        records = _claude_read_records(events)
+        assert [(record.tool, record.paths) for record in records] == [("Read", [path])]
+
+
+def _claude_audit_run(tmp_path: Path, stream: str) -> tuple[list[list[str]], list[str]]:
+    """Run ``_run_claude_once`` on ``stream``; return the audited paths and the violations."""
+    import mergecraft.agents.claude as claude_module
+
+    audited: list[list[str]] = []
+    violations: list[str] = []
+    real_audit = claude_module.audit_read_boundary
+
+    def _spy(records: Any, *, checkout: Path, tmpdir: Path) -> list[str]:
+        audited.extend(list(record.paths) for record in records)
+        found = real_audit(records, checkout=checkout, tmpdir=tmpdir)
+        violations.extend(found)
+        return found
+
+    ctx = make_agent_run_context(tmp_path, resolved_model="anthropic/placeholder-model")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(claude_module, "audit_read_boundary", _spy)
+        _patch_process(patch, claude_module, _Proc(stream))
+        result = claude_module._run_claude_once(
+            cli="/usr/bin/claude", prompt="review", ctx=ctx, mcp_config=str(tmp_path / "mcp.json")
+        )
+    assert result.success is True
+    return audited, violations
+
+
+def test_claude_read_outside_the_checkout_is_reported_in_both_stream_shapes(
+    tmp_path: Path,
+) -> None:
+    """The HS4 detection reports an outside read from a real-shape run as from the old shape."""
+    outside = "/etc/passwd"
+    recorded = recorded_stream("claude-code", "ok")
+    old_shape = _lines(
+        {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {
+                "type": "tool_use",
+                "id": "r1",
+                "name": "Read",
+                "input": {"file_path": outside},
+            },
+        },
+        {"type": "tool_result", "tool_use_id": "r1", "content": "denied"},
+    )
+    real_shape = _lines(
+        _claude_tool_use("r1", "Read", {"file_path": outside}),
+        _claude_tool_result("r1", "denied", is_error=True),
+    )
+
+    outcomes = [
+        _claude_audit_run(
+            tmp_path, recorded[0] + "\n" + body + "".join(line + "\n" for line in recorded[1:])
+        )
+        for body in (old_shape, real_shape)
+    ]
+
+    # ``audit_read_boundary`` logs each violation as the run-record warning
+    # (pinned in ``test_claude_read_log_check.py``); the violations are the same.
+    assert outcomes[0] == outcomes[1] == ([[outside]], [outside])
+
+
+def _claude_tool_stream_lines() -> list[str]:
+    """A Claude Code run that reads a file in its working directory.
+
+    Derived from the recorded ``ok`` run until a recorded run calls a tool;
+    then this returns ``recorded_stream("claude-code", "ok")``.
+    """
+    return claude_code_tool_stream_lines()
+
+
+def test_claude_tool_run_read_reaches_the_audit_inside_the_boundary(tmp_path: Path) -> None:
+    """Every ``Read`` of the run is audited with its path; one inside the checkout is no violation."""
+    lines = _claude_tool_stream_lines()
+    reads = [
+        block["input"]["file_path"]
+        for event in map(json.loads, lines)
+        if event.get("type") == "assistant"
+        for block in event["message"]["content"]
+        if block.get("type") == "tool_use" and block.get("name") == "Read"
+    ]
+    assert reads, "the run must read a file"
+
+    audited, violations = _claude_audit_run(tmp_path, "".join(line + "\n" for line in lines))
+
+    assert audited == [[path] for path in reads]
+    assert violations == []
 
 
 def test_claude_ignores_non_exec_tools_and_unmatched_results(tmp_path: Path) -> None:

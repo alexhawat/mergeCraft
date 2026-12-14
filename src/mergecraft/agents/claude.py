@@ -117,6 +117,27 @@ _CLAUDE_EXIT_CODE_RE = re.compile(r"^\s*Exit code (-?\d+)\b")
 # The one native exec tool whose result the trajectory records (#858). Monitor,
 # REPL and Workflow are not command runs with an exit status.
 _CLAUDE_RECORDED_EXEC_TOOLS: frozenset[str] = frozenset({"Bash"})
+# The per-message usage counters an ``assistant`` snapshot or a streaming-API
+# event reports (each the message's total so far, not an increment).
+_CLAUDE_MESSAGE_USAGE_COUNTERS: tuple[str, ...] = (
+    "input_tokens",
+    "output_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+)
+# Anthropic's streaming-API events: top-level in the older shape, wrapped in
+# ``stream_event`` when the CLI runs with ``--include-partial-messages``.
+_CLAUDE_STREAMING_API_EVENTS: frozenset[str] = frozenset(
+    {
+        "message_start",
+        "message_delta",
+        "message_stop",
+        "content_block_start",
+        "content_block_delta",
+        "content_block_stop",
+        "tool_result",
+    }
+)
 
 
 def _claude_result_text(content: object) -> str:
@@ -579,11 +600,28 @@ def _claude_stream_event_handler(
 ) -> tuple[Any, Callable[[], None]]:
     """Build a per-event handler that emits ``tool.call`` / ``llm.call`` spans.
 
-    The handler tracks in-flight ``llm.call`` spans keyed by ``message.id`` so
-    ``message_delta`` events update the same span rather than opening a new
-    one. Per-message usage is tracked separately from the run-wide
-    accumulator so each ``llm.call`` span's ``cost.*`` attributes reflect the
-    per-message tokens, not the running total (W5.2 contract).
+    ``claude --print --output-format stream-json`` sends a ``system`` init,
+    ``assistant`` message snapshots (a full message with ``content`` blocks
+    and ``usage``; one API message can arrive as several snapshots with the
+    same ``message.id``), ``user`` messages carrying ``tool_result`` blocks,
+    and a final ``result``. With ``--include-partial-messages`` it also sends
+    Anthropic's streaming-API events (``message_start``,
+    ``content_block_start``, ``message_delta``, ``message_stop``) wrapped in
+    ``stream_event``; the same events unwrapped, and a top-level
+    ``tool_result``, are the older shape the W5 fixtures pin. Every form
+    drives the same bookkeeping:
+
+    - one ``provider.call`` / ``llm.call`` pair per ``message.id``, opened by
+      whichever form names the message first and never opened twice;
+    - per-message usage folded into the run accumulator by increase only, so
+      a message seen as several snapshots, or in both forms, is counted once
+      (the ``result`` event's ``usage`` still replaces the run totals);
+    - one ``tool.call`` span per ``tool_use`` id, closed by the matching
+      ``tool_result`` (failed when ``is_error``);
+    - one read-audit record per ``Read`` / ``Glob`` / ``Grep`` ``tool_use``
+      id (HS4), whose paths are completed when a later form carries the input
+      an earlier one left empty. Sub-agent calls (``parent_tool_use_id`` set)
+      are recorded like the reviewer's own.
 
     Returns:
         tuple: ``(handler, close_all)`` where ``handler`` is the per-event
@@ -596,15 +634,28 @@ def _claude_stream_event_handler(
     """
     from mergecraft.evidence.trajectory import ToolCallRecord
 
-    # W5 / H1 / M2 — one ``ProviderLLMPair`` per attempt, not two
+    # W5 / H1 / M2 — one ``ProviderLLMPair`` per API message, not two
     # independent dicts keyed by the same id. Opening the provider span and
     # the LLM span is atomic: they share a ``parent_span_id`` and both
     # enter before the first event. The close path is symmetric: the inner
     # ``llm.call`` span closes first (LIFO), then the outer
     # ``provider.call`` span.
     open_pairs: dict[str, ProviderLLMPair | None] = {}
-    open_pair_bookkeeping: dict[str, dict[str, Any]] = {}
+    # Messages in the order they opened (still open), every message id ever
+    # opened (a later form of a closed message must not reopen it), and the
+    # usage of each message already folded into the accumulator.
+    open_messages: list[str] = []
+    known_messages: set[str] = set()
+    message_usage: dict[str, dict[str, int]] = {}
+    # The tool calls each open message made; it closes once they are answered.
+    message_tools: dict[str, list[str]] = {}
+    unanswered_tools: set[str] = set()
+    streamed_message: list[str] = []  # the last ``message_start`` id, if any
+    anonymous_count = [0]
     open_tool_spans: dict[str, Any] = {}
+    tool_spans_with_input: set[str] = set()
+    seen_tools: set[str] = set()
+    read_record_by_tool: dict[str, ToolCallRecord] = {}
     # #858 — Bash calls awaiting their result, by tool_use id.
     pending_execs: dict[str, str] = {}
 
@@ -617,262 +668,366 @@ def _claude_stream_event_handler(
         if tool_id and isinstance(command, str) and command:
             pending_execs.setdefault(tool_id, command)
 
-    def _note_message_blocks(event: dict[str, Any]) -> None:
-        """Handle the ``stream-json`` shapes: tool_use in ``assistant``, results in ``user``."""
+    def _note_read(tool_id: str, tool_name: str, tool_input: object) -> None:
+        """HS4 — record a read tool's paths whether or not a tracer is live.
+
+        The post-run audit (``audit_read_boundary``) consumes this list; it is
+        detection over the reads that actually happened. One record per tool
+        id: a later form of the same call adds the paths an earlier form did
+        not carry (the streaming API announces a ``tool_use`` with an empty
+        input). A call without an id cannot be matched and is always recorded.
+        """
+        if read_records is None or tool_name not in _CLAUDE_READ_AUDIT_TOOLS:
+            return
+        paths = _read_paths_from_tool_input(tool_input)
+        record = read_record_by_tool.get(tool_id) if tool_id else None
+        if record is None:
+            record = ToolCallRecord(
+                sequence=len(read_records) + 1,
+                tool=tool_name,
+                signature=f"{tool_name}:{tool_id}",
+                intent="read",
+                ok=True,
+                paths=paths,
+            )
+            read_records.append(record)
+            if tool_id:
+                read_record_by_tool[tool_id] = record
+            return
+        missing = [path for path in paths if path not in record.paths]
+        if missing:
+            record.paths = [*record.paths, *missing]
+
+    def _stamp_tool_input(span: Any, tool_input: Any) -> None:
+        span.set_attribute("tool.input", tool_input)
+        enrich_tool_request(span, arguments=tool_input)
+        span.set_attribute("gen_ai.tool.input", redact_tool_payload(tool_input))
+
+    def _note_tool_use(
+        block: dict[str, Any], message_id: str | None, *, read_noted: bool = False
+    ) -> None:
+        """Handle one ``tool_use`` block, from a snapshot or a ``content_block_start``."""
+        tool_id = str(block.get("id") or "")
+        tool_name = str(block.get("name") or "unknown")
+        tool_input = block.get("input") or {}
+        _note_exec_use(block)
+        if not read_noted:
+            _note_read(tool_id, tool_name, tool_input)
+        if tool_id and tool_id in seen_tools:
+            span = open_tool_spans.get(tool_id)
+            if span is not None and tool_input and tool_id not in tool_spans_with_input:
+                _stamp_tool_input(span, tool_input)
+                tool_spans_with_input.add(tool_id)
+            return
+        if tool_id:
+            seen_tools.add(tool_id)
+            unanswered_tools.add(tool_id)
+            if message_id is not None and message_id in message_tools:
+                message_tools[message_id].append(tool_id)
+        if tracer is None:
+            return
+        span = tracer.start_span(
+            "tool.call",
+            parent_span_id=parent_span_id,
+        )
+        span.set_attribute("tool.name", tool_name)
+        span.set_attribute("tool.id", tool_id)
+        span.set_attribute("tool.server", "claude")
+        span.set_attribute("gen_ai.operation.name", "execute_tool")
+        span.set_attribute("gen_ai.tool.name", tool_name)
+        span.set_attribute("gen_ai.tool.call.id", tool_id)
+        _stamp_tool_input(span, tool_input)
+        if tool_input:
+            tool_spans_with_input.add(tool_id)
+        span.ts_start_ns = time.time_ns()
+        span.__enter__()
+        open_tool_spans[tool_id] = span
+
+    def _note_tool_result(tool_use_id: str, content: object, is_error: object) -> None:
+        """Handle one ``tool_result``, from a ``user`` message or the older top-level event."""
+        _record_claude_exec_result(tool_state, pending_execs, tool_use_id, content, is_error)
+        unanswered_tools.discard(tool_use_id)
+        span = open_tool_spans.pop(tool_use_id, None)
+        if span is None:
+            return
+        output = content or ""
+        span.ts_end_ns = time.time_ns()
+        enrich_tool_response(span, output=output)
+        span.set_attribute("tool.output", output)
+        span.set_attribute("gen_ai.tool.output", redact_tool_payload(output))
+        # A failed call is a failed span, as in the other drivers. It is the
+        # tool's failure, not the turn's: no stream error is set.
+        if is_error is True:
+            span.set_attribute("tool.exit_code", "error")
+            span.set_status("error", "tool result reported failure")
+        span.close()
+        # T1 / D5 — known-verb tools also emit a verb-specific child
+        # span (tool.browse for ``browser``, etc.) for finer-grained
+        # Logfire grouping. Fire-and-forget; no new bookkeeping.
+        tool_name = str(span._attrs.get("tool.name", "unknown"))
+        emit_verb_subevent(
+            tracer,
+            parent_span_id=span.span_id,
+            tool_name=tool_name,
+            attrs=dict(span._attrs),
+        )
+
+    def _anonymous_message_id() -> str:
+        anonymous_count[0] += 1
+        return f"<unidentified message {anonymous_count[0]}>"
+
+    def _fold_message_usage(
+        accumulator: StreamSpanAccumulator, message_id: str, usage_payload: object
+    ) -> dict[str, int]:
+        """Fold a message's usage into the run totals by increase only.
+
+        Each form of a message reports its usage so far (a later snapshot or
+        ``message_delta`` repeats or extends it), so only the increase over
+        what this message already contributed is absorbed: a message is
+        counted once however many times, and in however many forms, it
+        arrives.
+        """
+        seen = message_usage.setdefault(message_id, {})
+        if not isinstance(usage_payload, dict):
+            return seen
+        increase: dict[str, int] = {}
+        for key in _CLAUDE_MESSAGE_USAGE_COUNTERS:
+            try:
+                value = int(usage_payload.get(key) or 0)
+            except (TypeError, ValueError):
+                continue
+            if value > seen.get(key, 0):
+                increase[key] = value - seen.get(key, 0)
+                seen[key] = value
+        if increase:
+            accumulator.absorb_usage(increase)
+        return seen
+
+    def _stamp_message_usage(message_id: str) -> None:
+        pair = open_pairs.get(message_id)
+        if not isinstance(pair, ProviderLLMPair):
+            return
+        seen = message_usage.get(message_id, {})
+        tokens_in = seen.get("input_tokens", 0)
+        tokens_out = seen.get("output_tokens", 0)
+        pair.llm.set_attribute("cost.tokens_in", tokens_in)
+        pair.llm.set_attribute("cost.tokens_out", tokens_out)
+        pair.llm.set_attribute("gen_ai.usage.input_tokens", tokens_in)
+        pair.llm.set_attribute("gen_ai.usage.output_tokens", tokens_out)
+
+    def _open_message(message_id: str, *, model_event: str) -> None:
+        """Open the message's pair unless any form of it opened one already."""
+        if message_id in known_messages:
+            return
+        known_messages.add(message_id)
+        open_messages.append(message_id)
+        message_tools[message_id] = []
+        if tracer is None:
+            return
+        # T2 / D10 — ``provider.call`` is a real span kind, not an attr. It
+        # opens with the message and closes when the message is done, so the
+        # Logfire tree groups every Anthropic request under one row with its
+        # transport family on it; the ``llm.call`` span emitted below becomes
+        # the parent of any ``http.client.request`` row for visibility into
+        # the actual wire call. W5 / H1 — open via the shared pair helper so
+        # the provider + llm attrs + ts_start_ns + ``__enter__`` are applied
+        # atomically; the resulting ``ProviderLLMPair`` is the single state
+        # unit per attempt.
+        pair = _open_provider_llm_pair(
+            tracer,
+            model_id=model_id,
+            family="anthropic",
+            provider_id="anthropic",
+            parent_span_id=parent_span_id,
+        )
+        span = pair.llm if pair is not None else None
+        if span is not None:
+            # W6 / L3 — ``_open_provider_llm_pair`` already stamps
+            # ``model.id`` on the parent ``provider.call`` span (the
+            # canonical home per the helper docstring). The llm span
+            # inherits the value through the OTel/mergeCraft parent
+            # chain; do not re-stamp here.
+            span.set_attribute("model.event", model_event)
+            span.set_attribute("gen_ai.operation.name", "chat")
+            span.set_attribute("gen_ai.system", "anthropic")
+            tracing_model = resolved_model or model_id
+            span.set_attribute("gen_ai.request.model", tracing_model)
+            for key, value in response_attrs(model=tracing_model).items():
+                span.set_attribute(key, value)
+            # O4 (OB3) — the one request knob the claude harness
+            # exposes: the effort level mergeCraft itself passes as
+            # ``--effort``. No stable OTel name → mergecraft.*.
+            for attr_key, attr_value in request_attrs(
+                model=None,
+                params=ModelParams(reasoning_effort=_CLAUDE_EFFORT),
+            ).items():
+                span.set_attribute(attr_key, attr_value)
+            if capture_policy is not None and input_prompt:
+                for attr_key, attr_value in input_messages_attrs(
+                    [{"role": "user", "content": input_prompt}],
+                    policy=capture_policy,
+                ).items():
+                    span.set_attribute(attr_key, attr_value)
+        open_pairs[message_id] = pair
+
+    def _close_message(message_id: str) -> None:
+        if message_id in open_messages:
+            open_messages.remove(message_id)
+        message_tools.pop(message_id, None)
+        # W4 / M6 — ``Span.close`` inside the helper owns end-time +
+        # active-context reset.
+        _close_provider_llm_pair(open_pairs.pop(message_id, None))
+
+    def _close_answered_messages() -> None:
+        """Close the most recently opened messages whose tool calls are all answered.
+
+        Closing stops at the first message still waiting on a tool (a ``Task``
+        whose sub-agent is running), so spans close in LIFO order and a
+        sub-agent's messages nest under the tool call that started them.
+        """
+        for message_id in reversed(list(open_messages)):
+            if any(tool_id in unanswered_tools for tool_id in message_tools.get(message_id, ())):
+                return
+            _close_message(message_id)
+
+    def _snapshot_message_id(message: dict[str, Any]) -> str:
+        raw = message.get("id")
+        if isinstance(raw, str) and raw:
+            return raw
+        # No id to key on: the sole open message is the one it belongs to.
+        return open_messages[0] if len(open_messages) == 1 else _anonymous_message_id()
+
+    def _handle_snapshot(accumulator: StreamSpanAccumulator, event: dict[str, Any]) -> None:
+        """An ``assistant`` message snapshot: the stream-json form of a model turn."""
+        message = event.get("message")
+        if not isinstance(message, dict):
+            return
+        blocks = message.get("content")
+        blocks = blocks if isinstance(blocks, list) else []
+        # HS4 first: the read audit must not depend on the span bookkeeping below.
+        for block in blocks:
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                _note_read(
+                    str(block.get("id") or ""), str(block.get("name") or ""), block.get("input")
+                )
+        message_id = _snapshot_message_id(message)
+        if message_id not in known_messages:
+            _close_answered_messages()
+            _open_message(message_id, model_event="assistant")
+        _fold_message_usage(accumulator, message_id, message.get("usage"))
+        _stamp_message_usage(message_id)
+        for block in blocks:
+            if isinstance(block, dict) and block.get("type") == "tool_use":
+                _note_tool_use(block, message_id, read_noted=True)
+        # O5/O6 (OB3) — full assistant message snapshot; the harness's
+        # only payload visibility. ``capture_policy=None`` keeps the
+        # pre-OB3 attribute surface byte-identical.
+        if tracer is not None and capture_policy is not None:
+            _capture_claude_assistant_message(
+                event, {message_id: open_pairs.get(message_id)}, capture_policy
+            )
+
+    def _handle_user(event: dict[str, Any]) -> None:
+        """A ``user`` message: the answers to earlier tool calls."""
         message = event.get("message")
         blocks = message.get("content") if isinstance(message, dict) else None
         if not isinstance(blocks, list):
             return
         for block in blocks:
-            if not isinstance(block, dict):
-                continue
-            if block.get("type") == "tool_use":
-                _note_exec_use(block)
-            elif block.get("type") == "tool_result":
-                _record_claude_exec_result(
-                    tool_state,
-                    pending_execs,
-                    str(block.get("tool_use_id") or ""),
-                    block.get("content"),
-                    block.get("is_error"),
+            if isinstance(block, dict) and block.get("type") == "tool_result":
+                _note_tool_result(
+                    str(block.get("tool_use_id") or ""), block.get("content"), block.get("is_error")
                 )
+        _close_answered_messages()
 
-    def _handler(accumulator: StreamSpanAccumulator, event: dict[str, Any]) -> None:
-        nonlocal open_pairs, open_pair_bookkeeping, open_tool_spans
+    def _streamed_message_id(event: dict[str, Any], hint: object) -> str | None:
+        for candidate in (
+            event.get("message_id"),
+            (event.get("message") or {}).get("id")
+            if isinstance(event.get("message"), dict)
+            else None,
+            hint,
+        ):
+            if isinstance(candidate, str) and candidate:
+                return candidate
+        if streamed_message:
+            return streamed_message[-1]
+        return open_messages[-1] if open_messages else None
+
+    def _handle_streaming_api_event(
+        accumulator: StreamSpanAccumulator, event: dict[str, Any], hint: object = None
+    ) -> None:
+        """Anthropic's streaming-API events, top-level or unwrapped from ``stream_event``."""
         event_type = event.get("type")
-
-        if event_type in {"assistant", "user"}:
-            _note_message_blocks(event)
 
         if event_type == "message_start":
             message = event.get("message") or {}
-            message_id = str(message.get("id") or "")
-            usage_payload = message.get("usage") or {}
-            accumulator.absorb_usage(usage_payload)
-            if tracer is None:
-                # Still track the open-span bookkeeping so message_stop can
-                # find and clear it.
-                open_pair_bookkeeping[message_id] = {
-                    "tokens_in": int(usage_payload.get("input_tokens") or 0),
-                    "tokens_out": int(usage_payload.get("output_tokens") or 0),
-                }
-                return
-            # T2 / D10 — ``provider.call`` is a real span kind, not an attr.
-            # It opens on ``message_start`` and closes on ``message_stop``
-            # so the Logfire tree groups every Anthropic request under one
-            # row with its transport family on it; the ``llm.call`` span
-            # emitted below becomes the parent of any
-            # ``http.client.request`` row for visibility into the actual
-            # wire call. W5 / H1 — open via the shared pair helper so the
-            # provider + llm attrs + ts_start_ns + ``__enter__`` are
-            # applied atomically; the resulting ``ProviderLLMPair`` is
-            # the single state unit per attempt.
-            pair = _open_provider_llm_pair(
-                tracer,
-                model_id=model_id,
-                family="anthropic",
-                provider_id="anthropic",
-                parent_span_id=parent_span_id,
-            )
-            span = pair.llm if pair is not None else None
-            if span is not None:
-                # W6 / L3 — ``_open_provider_llm_pair`` already stamps
-                # ``model.id`` on the parent ``provider.call`` span (the
-                # canonical home per the helper docstring). The llm span
-                # inherits the value through the OTel/mergeCraft parent
-                # chain; do not re-stamp here.
-                span.set_attribute("model.event", "message_start")
-                span.set_attribute(
-                    "cost.tokens_in",
-                    int(usage_payload.get("input_tokens") or 0),
-                )
-                span.set_attribute(
-                    "cost.tokens_out",
-                    int(usage_payload.get("output_tokens") or 0),
-                )
-                span.set_attribute("gen_ai.operation.name", "chat")
-                span.set_attribute("gen_ai.system", "anthropic")
-                tracing_model = resolved_model or model_id
-                span.set_attribute("gen_ai.request.model", tracing_model)
-                for key, value in response_attrs(model=tracing_model).items():
-                    span.set_attribute(key, value)
-                # O4 (OB3) — the one request knob the claude harness
-                # exposes: the effort level mergeCraft itself passes as
-                # ``--effort``. No stable OTel name → mergecraft.*.
-                for attr_key, attr_value in request_attrs(
-                    model=None,
-                    params=ModelParams(reasoning_effort=_CLAUDE_EFFORT),
-                ).items():
-                    span.set_attribute(attr_key, attr_value)
-                if capture_policy is not None and input_prompt:
-                    for attr_key, attr_value in input_messages_attrs(
-                        [{"role": "user", "content": input_prompt}],
-                        policy=capture_policy,
-                    ).items():
-                        span.set_attribute(attr_key, attr_value)
-                span.set_attribute(
-                    "gen_ai.usage.input_tokens", int(usage_payload.get("input_tokens") or 0)
-                )
-                span.set_attribute(
-                    "gen_ai.usage.output_tokens", int(usage_payload.get("output_tokens") or 0)
-                )
-            open_pairs[message_id] = pair
-            open_pair_bookkeeping[message_id] = {
-                "tokens_in": int(usage_payload.get("input_tokens") or 0),
-                "tokens_out": int(usage_payload.get("output_tokens") or 0),
-            }
+            message_id = str(message.get("id") or "") or _anonymous_message_id()
+            streamed_message[:] = [message_id]
+            _open_message(message_id, model_event="message_start")
+            _fold_message_usage(accumulator, message_id, message.get("usage"))
+            _stamp_message_usage(message_id)
             return
 
         if event_type == "message_delta":
+            # The usage sits beside ``delta`` in the streaming API; the W5
+            # fixture puts it inside. The stream does not always carry the
+            # message id; the message being streamed is the one it updates.
             delta = event.get("delta") or {}
-            usage_payload = delta.get("usage") or {}
-            accumulator.absorb_usage(usage_payload)
-            # The claude stream does not always carry the message id on
-            # ``message_delta``; find the only open span (the W5 fixture is
-            # single-turn-per-delta, multi-turn sessions are still safely
-            # updated because each delta updates the latest open span).
-            message_id = ""
-            for candidate in (
-                event.get("message_id"),
-                (event.get("message") or {}).get("id")
-                if isinstance(event.get("message"), dict)
-                else None,
-            ):
-                if isinstance(candidate, str) and candidate:
-                    message_id = candidate
-                    break
-            target = (
-                open_pair_bookkeeping.get(message_id)
-                if message_id and message_id in open_pair_bookkeeping
-                else (
-                    next(iter(open_pair_bookkeeping.values()), None)
-                    if open_pair_bookkeeping
-                    else None
-                )
-            )
-            if target is None:
+            usage_payload = event.get("usage")
+            if not isinstance(usage_payload, dict):
+                usage_payload = delta.get("usage") if isinstance(delta, dict) else None
+            streamed_id = _streamed_message_id(event, hint)
+            if streamed_id is None:
                 return
-            delta_out = int(usage_payload.get("output_tokens") or 0)
-            target["tokens_out"] += delta_out
-            pair_for_msg_id = (
-                open_pairs.get(message_id)
-                if message_id and message_id in open_pairs
-                else next(iter(open_pairs.values()), None)
-            )
-            if isinstance(pair_for_msg_id, ProviderLLMPair):
-                pair_for_msg_id.llm.set_attribute("cost.tokens_out", target["tokens_out"])
-                pair_for_msg_id.llm.set_attribute(
-                    "gen_ai.usage.output_tokens", target["tokens_out"]
-                )
+            _fold_message_usage(accumulator, streamed_id, usage_payload)
+            _stamp_message_usage(streamed_id)
             return
 
         if event_type == "message_stop":
-            # Close any in-flight pairs. The claude stream does not always
+            # Close the in-flight pairs. The claude stream does not always
             # carry the message id on stop, so close all open pairs —
-            # typical shape is one open pair at a time. W5 / H1 — the
-            # ``ProviderLLMPair`` owns the close discipline (inner llm
-            # span first, outer provider span second), so the driver just
-            # iterates and calls the helper. W4 / M6 — ``Span.close``
-            # inside the helper owns end-time + active-context reset.
-            for pair in list(open_pairs.values()):
-                _close_provider_llm_pair(pair)
-            open_pairs.clear()
-            open_pair_bookkeeping.clear()
-            return
-
-        if event_type == "assistant":
-            # O5/O6 (OB3) — full assistant message snapshot; the harness's
-            # only payload visibility. ``capture_policy=None`` keeps the
-            # pre-OB3 attribute surface byte-identical.
-            if tracer is not None and capture_policy is not None:
-                _capture_claude_assistant_message(event, open_pairs, capture_policy)
+            # typical shape is one open message at a time. W5 / H1 — the
+            # ``ProviderLLMPair`` owns the close discipline (inner llm span
+            # first, outer provider span second).
+            for message_id in reversed(list(open_messages)):
+                _close_message(message_id)
+            streamed_message.clear()
             return
 
         if event_type == "content_block_start":
             content_block = event.get("content_block") or {}
-            if content_block.get("type") != "tool_use":
-                return
-            tool_id = str(content_block.get("id") or "")
-            tool_name = str(content_block.get("name") or "unknown")
-            tool_input = content_block.get("input") or {}
-            _note_exec_use(content_block)
-            # HS4 — record the read tool's paths whether or not a tracer is
-            # live. The post-run audit (``audit_read_boundary``) consumes this
-            # list; it is detection over the reads that actually happened.
-            if read_records is not None and tool_name in _CLAUDE_READ_AUDIT_TOOLS:
-                read_records.append(
-                    ToolCallRecord(
-                        sequence=len(read_records) + 1,
-                        tool=tool_name,
-                        signature=f"{tool_name}:{tool_id}",
-                        intent="read",
-                        ok=True,
-                        paths=_read_paths_from_tool_input(tool_input),
-                    )
-                )
-            if tracer is None:
-                return
-            span = tracer.start_span(
-                "tool.call",
-                parent_span_id=parent_span_id,
-            )
-            span.set_attribute("tool.name", tool_name)
-            span.set_attribute("tool.id", tool_id)
-            span.set_attribute("tool.server", "claude")
-            span.set_attribute("tool.input", tool_input)
-            span.set_attribute("gen_ai.operation.name", "execute_tool")
-            span.set_attribute("gen_ai.tool.name", tool_name)
-            span.set_attribute("gen_ai.tool.call.id", tool_id)
-            enrich_tool_request(span, arguments=tool_input)
-            span.set_attribute("gen_ai.tool.input", redact_tool_payload(tool_input))
-            span.ts_start_ns = time.time_ns()
-            span.__enter__()
-            open_tool_spans[tool_id] = span
-            return
-
-        if event_type == "content_block_stop":
-            # The claude stream does not always emit a separate tool_result
-            # event with the tool_use_id. The W5 fixture does, but older
-            # streams may not — closing on content_block_stop is a safe
-            # approximation; the tool_result handler below overrides when
-            # an explicit tool_result arrives later.
-            index = event.get("index")
-            if not open_tool_spans:
-                return
-            # We do not know which tool id maps to which block index, so
-            # leave the actual close to the tool_result handler. This is a
-            # no-op for the W5 fixture which always carries an explicit
-            # tool_result.
-            del index
+            if isinstance(content_block, dict) and content_block.get("type") == "tool_use":
+                _note_tool_use(content_block, _streamed_message_id(event, hint))
             return
 
         if event_type == "tool_result":
-            tool_use_id = str(event.get("tool_use_id") or "")
-            _record_claude_exec_result(
-                tool_state,
-                pending_execs,
-                tool_use_id,
-                event.get("content"),
-                event.get("is_error"),
+            # The older shape's top-level answer; stream-json carries it as a
+            # block in a ``user`` message. ``content_block_stop`` closes
+            # nothing: a block index does not name a tool id.
+            _note_tool_result(
+                str(event.get("tool_use_id") or ""), event.get("content"), event.get("is_error")
             )
-            span = open_tool_spans.pop(tool_use_id, None)
-            if span is not None:
-                output = event.get("content") or ""
-                span.ts_end_ns = time.time_ns()
-                enrich_tool_response(span, output=output)
-                span.set_attribute("tool.output", output)
-                span.set_attribute("gen_ai.tool.output", redact_tool_payload(output))
-                span.close()
-                # T1 / D5 — known-verb tools also emit a verb-specific child
-                # span (tool.browse for ``browser``, etc.) for finer-grained
-                # Logfire grouping. Fire-and-forget; no new bookkeeping.
-                tool_name = str(span._attrs.get("tool.name", "unknown"))
-                emit_verb_subevent(
-                    tracer,
-                    parent_span_id=span.span_id,
-                    tool_name=tool_name,
-                    attrs=dict(span._attrs),
-                )
+
+    def _handler(accumulator: StreamSpanAccumulator, event: dict[str, Any]) -> None:
+        event_type = event.get("type")
+
+        if event_type == "assistant":
+            _handle_snapshot(accumulator, event)
+            return
+
+        if event_type == "user":
+            _handle_user(event)
+            return
+
+        if event_type == "stream_event":
+            inner = event.get("event")
+            if isinstance(inner, dict):
+                _handle_streaming_api_event(accumulator, inner, event.get("api_message_id"))
+            return
+
+        if event_type in _CLAUDE_STREAMING_API_EVENTS:
+            _handle_streaming_api_event(accumulator, event)
             return
 
         if event_type == "result":
@@ -895,14 +1050,15 @@ def _claude_stream_event_handler(
                 accumulator.set_stream_error(message)
             # The ``result`` event's ``usage`` is the authoritative final
             # total — replacing (not absorbing) avoids double-counting the
-            # token usage that ``message_start`` / ``message_delta`` events
-            # already folded into the accumulator. W5.7's equivalence test
-            # pins this: the streaming ``AgentResult.usage`` must match the
-            # legacy blob parser's last-line JSON parse.
+            # token usage the per-message events already folded into the
+            # accumulator. W5.7's equivalence test pins this: the streaming
+            # ``AgentResult.usage`` must match the legacy blob parser's
+            # last-line JSON parse.
             accumulator.replace_usage(event.get("usage") or {})
             cost = event.get("total_cost_usd")
             if isinstance(cost, (int, float)):
                 accumulator.cost_usd = float(cost)
+            _close_answered_messages()
 
     def close_all() -> None:
         """Close any still-open spans in LIFO order.
@@ -925,14 +1081,12 @@ def _claude_stream_event_handler(
             if span is not None:
                 if span._context_token is not None:
                     span.close()
-        # W5 / H1 / M2 — one ``ProviderLLMPair`` per attempt owns both
+        # W5 / H1 / M2 — one ``ProviderLLMPair`` per message owns both
         # the inner ``llm.call`` span and the outer ``provider.call`` span
-        # close path. LIFO on the pair dict mirrors the close discipline
-        # the inner ``_close_provider_llm_pair`` already enforces.
-        for key in list(reversed(list(open_pairs.keys()))):
-            pair = open_pairs.pop(key)
-            _close_provider_llm_pair(pair)
-        open_pair_bookkeeping.clear()
+        # close path. LIFO over the open messages mirrors the close
+        # discipline the inner ``_close_provider_llm_pair`` already enforces.
+        for message_id in reversed(list(open_messages)):
+            _close_message(message_id)
         # Defensive: the streaming event order can leave ``_ACTIVE_SPAN``
         # pointing at a closed span because individual ``close`` calls
         # popped the wrong ContextVar frame. Clear the slot so the next

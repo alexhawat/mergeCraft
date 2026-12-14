@@ -22,6 +22,7 @@ The conftest is intentionally additive — it does **not** shadow the parent
 
 from __future__ import annotations
 
+import copy
 import importlib
 import io
 import json
@@ -178,6 +179,181 @@ MALFORMED_STREAM: list[dict[str, Any] | str] = [
     {"type": "message_stop"},
     {"type": "result", "result": "ok", "usage": {"input_tokens": 10, "output_tokens": 0}},
 ]
+
+
+# ----------------------------------------------------------------------------
+# Claude Code stream-json shapes derived from the recorded run
+# ----------------------------------------------------------------------------
+#
+# The recorded ``claude-code/ok`` run calls no tool. The builders below take its
+# real envelopes (``system`` init, the ``assistant`` message snapshot, the
+# ``result``) and replace only the content blocks, so a test can drive a run
+# that calls a tool without inventing the envelope. Once a recorded run that
+# calls a tool exists, a test switches from ``claude_code_tool_stream_lines()``
+# to ``recorded_stream("claude-code", "ok")``.
+
+CLAUDE_CODE_TOOL_ID = "toolu-placeholder-read-1"
+CLAUDE_CODE_TOOL_MESSAGE_ID = "msg-placeholder-tool-turn"
+#: The sanitiser rewrites the capture's working directory, file name included,
+#: to ``<WORKDIR>``; a recorded Read of the note file names this path.
+CLAUDE_CODE_READ_PATH = "<WORKDIR>"
+
+
+def _recorded_claude_code_events() -> dict[str, dict[str, Any]]:
+    from tests.support.recorded import recorded_stream
+
+    events: dict[str, dict[str, Any]] = {}
+    for line in recorded_stream("claude-code", "ok"):
+        event = json.loads(line)
+        events.setdefault(str(event.get("type")), event)
+    return events
+
+
+def claude_code_assistant(
+    blocks: list[dict[str, Any]],
+    *,
+    message_id: str,
+    parent_tool_use_id: str | None = None,
+) -> dict[str, Any]:
+    """The recorded ``assistant`` snapshot with its content blocks replaced."""
+    event = copy.deepcopy(_recorded_claude_code_events()["assistant"])
+    event["message"]["id"] = message_id
+    event["message"]["content"] = blocks
+    event["parent_tool_use_id"] = parent_tool_use_id
+    return event
+
+
+def claude_code_tool_result(
+    tool_use_id: str,
+    content: str,
+    *,
+    is_error: bool = False,
+    parent_tool_use_id: str | None = None,
+) -> dict[str, Any]:
+    """A ``user`` message carrying one ``tool_result`` block, in the recorded envelope."""
+    envelope = _recorded_claude_code_events()["assistant"]
+    return {
+        "type": "user",
+        "message": {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": tool_use_id,
+                    "content": content,
+                    "is_error": is_error,
+                }
+            ],
+        },
+        "parent_tool_use_id": parent_tool_use_id,
+        "session_id": envelope["session_id"],
+        "uuid": "00000000-0000-4000-8000-0000000000aa",
+    }
+
+
+def claude_code_read_use(tool_id: str, file_path: str) -> dict[str, Any]:
+    return {"type": "tool_use", "id": tool_id, "name": "Read", "input": {"file_path": file_path}}
+
+
+def claude_code_tool_stream(
+    *, read_path: str = CLAUDE_CODE_READ_PATH, is_error: bool = False
+) -> list[dict[str, Any]]:
+    """A run that reads one file: the recorded run with a tool turn in front of its answer.
+
+    The tool turn is one API message delivered as two ``assistant`` snapshots
+    (a text block, then the ``tool_use`` block) with the same ``message.id``
+    and the same ``usage``, the way Claude Code sends a multi-block message.
+    """
+    events = _recorded_claude_code_events()
+    text = {"type": "text", "text": "Reading the note."}
+    return [
+        events["system"],
+        claude_code_assistant([text], message_id=CLAUDE_CODE_TOOL_MESSAGE_ID),
+        claude_code_assistant(
+            [claude_code_read_use(CLAUDE_CODE_TOOL_ID, read_path)],
+            message_id=CLAUDE_CODE_TOOL_MESSAGE_ID,
+        ),
+        claude_code_tool_result(
+            CLAUDE_CODE_TOOL_ID,
+            "File does not exist." if is_error else "     1\tmergeCraft capture note\n",
+            is_error=is_error,
+        ),
+        events["assistant"],
+        events["result"],
+    ]
+
+
+def claude_code_tool_stream_lines() -> list[str]:
+    """``claude_code_tool_stream()`` as stdout lines (the shape ``recorded_stream`` returns)."""
+    return [json.dumps(event) for event in claude_code_tool_stream()]
+
+
+def claude_code_partial_messages_stream() -> list[dict[str, Any]]:
+    """The tool run as ``--include-partial-messages`` sends it: both forms of each message.
+
+    Each streaming-API event is wrapped in a ``stream_event`` envelope (as the
+    pinned CLI's bundle builds it: ``event``, ``session_id``,
+    ``parent_tool_use_id``, ``uuid``), and the full ``assistant`` snapshots
+    still follow. The ``content_block_start`` of a ``tool_use`` carries an empty
+    ``input``, as the streaming API sends it; the input arrives in deltas and in
+    the snapshot.
+    """
+    events = _recorded_claude_code_events()
+    session_id = events["assistant"]["session_id"]
+    usage = events["assistant"]["message"]["usage"]
+
+    def wrap(inner: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "type": "stream_event",
+            "event": inner,
+            "session_id": session_id,
+            "parent_tool_use_id": None,
+            "uuid": "00000000-0000-4000-8000-0000000000bb",
+        }
+
+    tool_turn = claude_code_tool_stream()
+    answer_id = str(events["assistant"]["message"]["id"])
+    tool_block_start = {"type": "tool_use", "id": CLAUDE_CODE_TOOL_ID, "name": "Read", "input": {}}
+    return [
+        events["system"],
+        wrap(
+            {
+                "type": "message_start",
+                "message": {"id": CLAUDE_CODE_TOOL_MESSAGE_ID, "role": "assistant", "usage": usage},
+            }
+        ),
+        wrap({"type": "content_block_start", "index": 0, "content_block": tool_block_start}),
+        wrap(
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {
+                    "type": "input_json_delta",
+                    "partial_json": json.dumps({"file_path": CLAUDE_CODE_READ_PATH}),
+                },
+            }
+        ),
+        wrap({"type": "content_block_stop", "index": 0}),
+        tool_turn[2],
+        wrap(
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": "tool_use"},
+                "usage": {"output_tokens": usage["output_tokens"]},
+            }
+        ),
+        wrap({"type": "message_stop"}),
+        tool_turn[3],
+        wrap(
+            {
+                "type": "message_start",
+                "message": {"id": answer_id, "role": "assistant", "usage": usage},
+            }
+        ),
+        events["assistant"],
+        wrap({"type": "message_stop"}),
+        events["result"],
+    ]
 
 
 def serialize_stream(stream: list[dict[str, Any] | str]) -> str:
