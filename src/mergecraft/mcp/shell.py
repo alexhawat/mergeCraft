@@ -487,6 +487,11 @@ def _run_foreground(
 
 def shell_tool(ctx: ToolContext) -> ToolSpec:
     async def _run(params: dict[str, Any]) -> dict[str, Any]:
+        # A shell command can write anywhere in the checkout; during a Gemini
+        # CLI run what it writes cannot be checked beforehand.
+        from mergecraft.mcp.gemini_tree_guard import refuse_uninspectable
+
+        refuse_uninspectable(ctx, "the shell tool")
         command = str(params["command"])
         tmpdir = os.environ.get("MERGECRAFT_TEMP_DIR") or ctx.tmpdir
         if _is_git_command(command):

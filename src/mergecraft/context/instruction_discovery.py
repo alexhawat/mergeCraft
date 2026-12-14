@@ -19,10 +19,8 @@ from __future__ import annotations
 
 import hashlib
 import os
-import posixpath
 import re
 import stat
-import time
 from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -295,37 +293,25 @@ def discover_instruction_paths(
     return [path for path, _rel in accepted]
 
 
-def git_root_of(path: Path) -> Path | None:
-    """Return the nearest directory at or above ``path`` holding a ``.git`` entry.
+def _repository_root(working_dir: Path) -> Path | None:
+    """Nearest plain checkout root at or above ``working_dir``, or ``None``.
 
-    This is the boundary the Gemini CLI uses for context files and their
-    imports. ``None`` when there is none.
+    A ``.git`` file (a submodule or linked worktree) or link leaves open which
+    repository a pull request's paths are relative to, so only a real ``.git``
+    directory counts.
     """
     try:
-        current = path.resolve()
+        current = working_dir.resolve()
     except (OSError, ValueError):
         return None
     for directory in (current, *current.parents):
-        if os.path.lexists(directory / ".git"):
-            return directory
+        git = directory / ".git"
+        if os.path.lexists(git):
+            return directory if git.is_dir() and not git.is_symlink() else None
     return None
 
 
-def _is_repository_root(root: Path | None) -> bool:
-    """Whether ``root`` is a plain checkout root: its ``.git`` is a real directory.
-
-    A ``.git`` file (a submodule or linked worktree) or link leaves open which
-    repository a pull request's paths are relative to.
-    """
-    if root is None:
-        return False
-    git = root / ".git"
-    return git.is_dir() and not git.is_symlink()
-
-
-def listing_relative_to(
-    untrusted_paths: UntrustedPaths | None, working_dir: Path
-) -> UntrustedPaths:
+def listing_relative_to(untrusted_paths: UntrustedPaths, working_dir: Path) -> UntrustedPaths:
     """Map a repository-relative evidence listing onto paths relative to ``working_dir``.
 
     A pull request lists its files relative to the repository root, while a
@@ -335,17 +321,13 @@ def listing_relative_to(
     directory or holds it (a moved submodule, say) changes everything below,
     so the result is ``"*"``. A listing that cannot be mapped (no repository
     root, or one that is not a plain checkout root) is ``"*"`` as well.
-    ``None`` (never computed) is passed on as an empty listing; callers that
-    must fail closed on it check for ``None`` first.
     """
-    if untrusted_paths is None:
-        return ()
     if not untrusted_paths or untrusted_paths == _UNTRUSTED_ALL:
         return untrusted_paths
     if isinstance(untrusted_paths, str):
         untrusted_paths = (untrusted_paths,)
-    root = git_root_of(working_dir)
-    if root is None or not _is_repository_root(root):
+    root = _repository_root(working_dir)
+    if root is None:
         return _UNTRUSTED_ALL
     try:
         prefix = working_dir.resolve().relative_to(root).as_posix()
@@ -361,228 +343,6 @@ def listing_relative_to(
         if path.startswith(prefix + "/"):
             mapped.add(path[len(prefix) + 1 :])
     return frozenset(mapped)
-
-
-class ContextScanUnprovable(Exception):
-    """The context-file scan hit a limit or input it cannot read with certainty."""
-
-
-# Characters the Gemini CLI's context-file import parser ends a path at.
-_IMPORT_RUN_RE = re.compile(r"[^ \t\n\r]+")
-# Trailing punctuation a prose mention may carry; the stripped form is also tried.
-_IMPORT_TRAILING_PUNCT = ".,;:!?)]}>'\"`*_"
-# Limits of the scan. Past any of them the file, or the whole scan, counts as
-# unprovable: the caller refuses rather than trust what it did not read.
-_MAX_IMPORT_FILES = 512
-_MAX_IMPORT_CANDIDATE_CHARS = 4096
-_MAX_IMPORTS_PER_RUN = 64
-_MAX_CONTEXT_FILE_BYTES = 1 << 20
-_MAX_SCAN_BYTES = 64 << 20
-_MAX_SCAN_SECONDS = 30.0
-
-
-def context_import_candidates(text: str) -> set[str]:
-    """Return every path an ``@`` import in ``text`` could name, over-approximated.
-
-    The Gemini CLI expands ``@path`` in a context file when the ``@`` starts the
-    text or follows a space, tab or line break, the path runs to the next such
-    character and starts with ``.``, ``/`` or an ASCII letter, and the ``@`` is
-    outside a backtick code span. This reading is wider on every point: any
-    ``@`` counts, whatever precedes it and whether or not it sits in a code
-    span; any first character counts; and the path is also tried with
-    trailing punctuation stripped and cut at any other whitespace. A path the
-    CLI would take is always in the result.
-
-    The text is scanned once: it is split into runs between the CLI's path
-    delimiters, and every ``@`` inside a run starts a candidate that ends with
-    the run. A candidate longer than any real path, one holding a NUL, or a
-    run with more ``@`` than any real text holds raises
-    :class:`ContextScanUnprovable`, which keeps the work linear in the text.
-    """
-    candidates: set[str] = set()
-    for match in _IMPORT_RUN_RE.finditer(text):
-        run = match.group()
-        count = run.count("@")
-        if not count:
-            continue
-        if count > _MAX_IMPORTS_PER_RUN:
-            raise ContextScanUnprovable("too many import triggers without whitespace")
-        at = run.find("@")
-        while at != -1:
-            raw = run[at + 1 :]
-            if len(raw) > _MAX_IMPORT_CANDIDATE_CHARS or "\x00" in raw:
-                raise ContextScanUnprovable("an import candidate cannot be read with certainty")
-            cut = raw.split(maxsplit=1)[0] if raw.strip() else ""
-            for form in (
-                raw,
-                raw.rstrip(_IMPORT_TRAILING_PUNCT),
-                cut,
-                cut.rstrip(_IMPORT_TRAILING_PUNCT),
-            ):
-                if form:
-                    candidates.add(form)
-            at = run.find("@", at + 1)
-    return candidates
-
-
-class _ScanBudget:
-    def __init__(self) -> None:
-        self.deadline = time.monotonic() + _MAX_SCAN_SECONDS
-        self.bytes_left = _MAX_SCAN_BYTES
-
-    def charge(self, size: int) -> None:
-        self.bytes_left -= size
-        if self.bytes_left < 0 or time.monotonic() > self.deadline:
-            raise ContextScanUnprovable("the context-file scan exceeded its time or size limit")
-
-
-def _read_bounded(path: Path, budget: _ScanBudget) -> str:
-    """Read a context or imported file, or raise when it is over the per-file cap."""
-    try:
-        with path.open("rb") as handle:
-            data = handle.read(_MAX_CONTEXT_FILE_BYTES + 1)
-    except (OSError, ValueError):
-        return ""
-    if len(data) > _MAX_CONTEXT_FILE_BYTES:
-        raise ContextScanUnprovable("a context or imported file is larger than the scan reads")
-    budget.charge(len(data))
-    return data.decode("utf-8", errors="replace")
-
-
-def _import_target_rel(root: Path, base_rel: str, candidate: str) -> str | None:
-    """Checkout-relative path a relative import resolves to, lexically.
-
-    ``None`` for a path that names a file outside the root by its spelling
-    only after normalising. An absolute import, or one that leaves the root,
-    raises :class:`ContextScanUnprovable`: the CLI accepts any spelling whose
-    real path lies under the root, and this check does not try to follow them.
-    """
-    if candidate.startswith(("/", "\\")):
-        raise ContextScanUnprovable("an absolute import cannot be checked")
-    root_text = root.as_posix()
-    joined = posixpath.normpath(posixpath.join(root_text, base_rel, candidate))
-    if joined == root_text:
-        return None
-    if not joined.startswith(root_text + "/"):
-        raise ContextScanUnprovable("an import leaves the repository")
-    return joined[len(root_text) + 1 :]
-
-
-def _safe_link_chain(root: Path, rel: str) -> tuple[str, ...] | str:
-    try:
-        return _instruction_link_chain(root, rel)
-    except ValueError as exc:
-        raise ContextScanUnprovable("a path cannot be read with certainty") from exc
-
-
-def _imports_untrusted(
-    root: Path,
-    untrusted_paths: UntrustedPaths,
-    rel: str,
-    chain: Sequence[str],
-    budget: _ScanBudget,
-) -> bool:
-    """Whether the import closure of the context file at ``rel`` reaches a listed path.
-
-    Imports resolve against the directory of the path a file was read at, the
-    way the CLI resolves them, and are followed transitively with a visited
-    set; depth is not limited. An import counts when the path it names, a link
-    on the way, or its target is listed; one that does not resolve to a file in
-    the checkout counts when the path it names is listed. An import whose
-    links leave the checkout, or anything past the scan's limits, raises
-    :class:`ContextScanUnprovable`.
-    """
-    pending: list[tuple[str, str]] = [(posixpath.dirname(rel), chain[-1])]
-    visited: set[str] = {chain[-1]}
-    while pending:
-        if len(visited) > _MAX_IMPORT_FILES:
-            raise ContextScanUnprovable("a context file imports more files than the scan follows")
-        base_rel, target = pending.pop()
-        for candidate in context_import_candidates(_read_bounded(root / target, budget)):
-            imported = _import_target_rel(root, base_rel, candidate)
-            if imported is None:
-                continue
-            imported_chain = _safe_link_chain(root, imported)
-            if isinstance(imported_chain, str):
-                if _listed_as_evidence(untrusted_paths, (imported,)):
-                    return True
-                if "outside" in imported_chain or "symbolic links" in imported_chain:
-                    raise ContextScanUnprovable(
-                        "an import is read through a link that cannot be followed"
-                    )
-                continue
-            if _listed_as_evidence(untrusted_paths, imported_chain):
-                return True
-            final = imported_chain[-1]
-            if final not in visited:
-                visited.add(final)
-                pending.append((posixpath.dirname(imported), final))
-    return False
-
-
-def untrusted_context_files(
-    repo_root: Path,
-    untrusted_paths: UntrustedPaths,
-    filenames: Collection[str],
-) -> tuple[str, ...]:
-    """Return the files named like a CLI context file that this run must treat as evidence.
-
-    ``repo_root`` is the repository root the listing is relative to. A
-    provider CLI that loads context files by name reads them from anywhere in
-    its working tree, including directories this module's own discovery never
-    descends, and imports reach anywhere under the root. So the walk covers
-    the whole repository except ``.git``; symlinked directories are not
-    descended. Names match without regard to case. A file counts when
-    :func:`_listed_as_evidence` lists its link chain (the path, every link on
-    the way and the target), when its chain cannot be resolved inside the
-    repository and the path itself is listed, when a file it imports with
-    ``@path`` (directly or through further imports) is listed
-    (:func:`context_import_candidates`), when its imports cannot be checked
-    with certainty, or when the run cannot prove which files changed (``"*"``).
-    With nothing listed no file counts.
-
-    Raises:
-        ContextScanUnprovable: The scan as a whole went past its time or size
-            limit; the caller must treat the run as unprovable.
-
-    Args:
-        repo_root (Path): The repository root.
-        untrusted_paths (UntrustedPaths): The run's evidence listing.
-        filenames (Collection[str]): Context file names the CLI loads.
-
-    Returns:
-        tuple[str, ...]: Repository-relative paths, sorted.
-    """
-    if not untrusted_paths:
-        return ()
-    wanted = {name.casefold() for name in filenames}
-    root = repo_root.resolve()
-    budget = _ScanBudget()
-    found: list[str] = []
-    for current, dirnames, files in os.walk(root, followlinks=False):
-        dirnames[:] = [name for name in dirnames if name != ".git"]
-        budget.charge(0)
-        for name in files:
-            if name.casefold() not in wanted:
-                continue
-            rel = (Path(current) / name).relative_to(root).as_posix()
-            if untrusted_paths == _UNTRUSTED_ALL:
-                found.append(rel)
-                continue
-            try:
-                chain = _safe_link_chain(root, rel)
-                # A file whose links leave the checkout is still read by the
-                # CLI; its imports are followed from the path it was found at.
-                read_chain: Sequence[str] = (rel,) if isinstance(chain, str) else chain
-                if _listed_as_evidence(untrusted_paths, read_chain) or _imports_untrusted(
-                    root, untrusted_paths, rel, read_chain, budget
-                ):
-                    found.append(rel)
-            except ContextScanUnprovable as exc:
-                if "time or size limit" in str(exc):
-                    raise
-                found.append(rel)
-    return tuple(sorted(found))
 
 
 def hash_injected_instructions(sources: Mapping[str, str]) -> dict[str, str]:

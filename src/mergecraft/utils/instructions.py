@@ -436,7 +436,7 @@ def resolve_instructions(
     changed_paths: Sequence[str] = (),
     review_instruction_settings: ReviewSettings | None = None,
     approved_feedback: Sequence[ApprovedFeedback] = (),
-    untrusted_paths: UntrustedPaths | None = (),
+    untrusted_paths: UntrustedPaths = (),
 ) -> ResolvedInstructions:
     """Assemble the full agent prompt from payload + modes + learnings.
 

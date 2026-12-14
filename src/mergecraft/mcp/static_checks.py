@@ -324,6 +324,10 @@ def run_static_checks_tool(ctx: ToolContext) -> ToolSpec:
         # Trusted gates run in place and may write build output into the checkout.
         # Re-pin the read-only integrity baseline around them, as ``checkout_pr``
         # does, after first checking the agent changed nothing before the call.
+        # During a Gemini CLI run what they write cannot be checked beforehand.
+        from mergecraft.mcp.gemini_tree_guard import refuse_uninspectable
+
+        refuse_uninspectable(ctx, "run_static_checks (gates run in place)")
         baseline = ctx.tool_state.review_tree_baseline
         if baseline is not None:
             await run_blocking(baseline.before_boundary, "run_static_checks")

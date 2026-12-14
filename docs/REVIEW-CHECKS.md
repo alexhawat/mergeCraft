@@ -663,42 +663,25 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   end at a file or needs more links than that is not read at all, and the run records a
   notice naming its repository-relative path. A link inside the checkout whose whole
   chain the pull request left alone is read as an instruction, as before.
-- **Gemini runs keep the checkout's own configuration out** — the Gemini CLI runs in the
-  checkout and would read project configuration from it. mergeCraft's settings for the
-  run switch off the parts a review never needs: project `.env` files, agent skills,
-  hooks, extra MCP servers, and ignore files (`.gitignore`, `.geminiignore`) hiding files
-  from the CLI's read and search tools. mergeCraft writes no context file for the CLI, and
-  every `@` in the prompt it sends is escaped, so no text in the prompt (pull-request
-  evidence included) makes the CLI pull in a file. The CLI always loads `GEMINI.md` files
-  as instructions, together with the files they import (`@path`), a `.gemini/.env` file on
-  its path into its environment, and, on a slow start, the checkout's
-  `.gemini/settings.json` over mergeCraft's settings, with no setting to stop any of them.
-  So a Gemini run is refused before the CLI starts, with a failed result that names the
-  reason, when:
-  - a `.gemini/.env` exists in the checkout or a directory above it, whoever wrote it;
-  - the checkout carries a `.gemini/settings.json`, changed or not;
-  - the pull request added or changed a `GEMINI.md`, a link one is read through, or a file
-    a `GEMINI.md` imports (directly or through further imports; anything that could be read
-    as an import counts);
-  - the pull request changed anything under `.gemini/`;
-  - the run cannot prove which files changed and the repository holds a `GEMINI.md` or the
-    working directory a `.gemini/` directory. That covers an event naming a pull request the
-    run could not look up, a run below the `trusted` tier (a fork, or `mergecraft review` of
-    a cloned remote), a run whose listing was never computed, and a working directory with
-    no plain repository root above it;
-  - the `GEMINI.md` files and their imports cannot be checked with certainty: an absolute
-    import or one that leaves the repository, an unreadable or oversized file, or a scan
-    past its time or size limit;
-  - the `gemini` CLI found is not the version mergeCraft verified this isolation on, or its
-    version cannot be read.
-
-  The whole repository is checked, also when the working directory is a subdirectory,
-  because the CLI loads `GEMINI.md` files up to the repository root and imports reach
-  anywhere in it. An unchanged `GEMINI.md` whose imports are unchanged loads natively,
-  the same text mergeCraft renders as repository instructions. A run with no pull request (a local
-  review of your own workspace) is refused only for a `.gemini/.env`, a
-  `.gemini/settings.json` or a CLI version mismatch. Review a refused pull request with
-  another agent.
+- **The Gemini reviewer is not used on a repository with its own Gemini files** — the
+  Gemini CLI loads every `GEMINI.md` file in the repository it runs in as its own
+  instructions, reads a `.gemini/` folder in its working directory as its own
+  configuration, and loads a `.gemini/.env` file there or in any folder above into its
+  environment. mergeCraft cannot switch any of that off, so the Gemini reviewer is not
+  used when the repository holds a `GEMINI.md` (in any folder, in any letter case, as a
+  file, folder or link) or the working directory holds a `.gemini/` folder, or a
+  `.gemini/.env` file sits in the working directory or above it, whoever wrote the file
+  and whether or not the pull request changed it. The check runs before the CLI starts,
+  again before mergeCraft's own tools change the files during the run (a `checkout_pr`
+  that would bring such a file in is refused; tools whose effect cannot be checked
+  beforehand are not available to the Gemini reviewer), and once more when the run ends:
+  a run that ends with such a file on disk is discarded, whatever the model answered.
+  The result is a failed attempt whose error starts with `gemini run refused:`, and the
+  review falls to the next configured reviewer. The same happens when the `gemini` CLI
+  found is not the version mergeCraft verified this behaviour on. For the rest, the run's
+  settings switch off project `.env` files, agent skills, hooks, extra MCP servers and
+  ignore files hiding files from the CLI's read tools, mergeCraft writes no context file
+  for the CLI, and every `@` in the prompt it sends is escaped.
 
 ## 8. Output shape
 

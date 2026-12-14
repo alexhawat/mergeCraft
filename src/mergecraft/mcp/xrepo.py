@@ -105,6 +105,9 @@ def checkout_repo_tool(ctx: ToolContext) -> ToolSpec:
             }
         access = _access_for(ctx, repo)
         dir_path = Path(ctx.tmpdir) / "xrepo" / repo
+        from mergecraft.mcp.gemini_tree_guard import refuse_checkout_into_tree
+
+        refuse_checkout_into_tree(ctx, dir_path)
         dir_path.mkdir(parents=True, exist_ok=True)
         register_workspace_root(str(dir_path))
         state = ensure_repo_state(

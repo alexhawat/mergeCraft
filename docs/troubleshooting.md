@@ -57,19 +57,19 @@ difference between the two checks is in the
 
 ## A Gemini run is refused
 
-The error starts with `gemini run refused:`. Either the `gemini` CLI on the path
-is not the version mergeCraft supports (the error names it; install that version,
-as the Action image does), or the Gemini CLI would have loaded configuration from
-the checkout that no setting can switch off: a `.gemini/.env` file in the checkout
-or a directory above it, a `.gemini/settings.json` in the checkout, a `GEMINI.md`
-the pull request added or changed (or one that imports a changed file, or whose
-imports cannot be checked), or a change under `.gemini/`. When the run cannot prove
-which files changed (a fork, a cloned remote under `mergecraft review`, or a pull
-request the run could not look up), any `GEMINI.md` in the repository or a `.gemini/`
-directory refuses the run.
-Review that pull request with another agent, or remove a `.gemini/.env` that sits
-above a local checkout. Details:
-[REVIEW-CHECKS](REVIEW-CHECKS.md) (Gemini runs keep the checkout's own configuration out).
+The error starts with `gemini run refused:` and the review falls to the next
+configured reviewer. The Gemini reviewer cannot be used in a repository that holds a
+`GEMINI.md` file (anywhere, in any letter case) or, in the working directory, a
+`.gemini/` folder, or when a `.gemini/.env` file sits in the working directory or a
+folder above it: the Gemini CLI loads such files as its own instructions and
+configuration, and mergeCraft cannot switch that off. A run is also refused, and its
+answer discarded, when such a file appears during the run (for example when the pull
+request adds one and the reviewer checks the pull request out). The error also
+appears when the `gemini` CLI on the path is not the version mergeCraft supports (the
+error names it; install that version, as the Action image does). Configure another
+reviewer for such repositories, or remove a `.gemini/.env` that sits above a local
+checkout. Details:
+[REVIEW-CHECKS](REVIEW-CHECKS.md) (The Gemini reviewer is not used on a repository with its own Gemini files).
 
 ## A config change breaks the whole run
 

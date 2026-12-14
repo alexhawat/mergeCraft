@@ -23,6 +23,7 @@ from mergecraft.analyzers.trust import analyzers_enabled
 from mergecraft.config.trust_policy import is_fork_pull_request
 from mergecraft.diff import changed_paths_in_diff
 from mergecraft.mcp.checkout_state import invalidate_checkout_review_state
+from mergecraft.mcp.gemini_tree_guard import refuse_checkout_target
 from mergecraft.mcp.git import _git_env, _is_auth_failure, _is_shallow_repository, _run_git
 from mergecraft.mcp.shared import JsonSchema, ToolClass, execute, tool
 from mergecraft.mcp.tool_call import normalize_pull_number_aliases
@@ -1605,6 +1606,9 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
                 "retry checkout before reviewing this revision."
             )
             raise RuntimeError(msg)
+        # A Gemini CLI run reads context files from this tree as its own
+        # instructions; check the target tree before switching to it.
+        await run_blocking(refuse_checkout_target, ctx, cwd=cwd, commit=checkout_sha)
         try:
             await run_blocking(_run_git, ["checkout", "-B", local_branch, checkout_sha], cwd=cwd)
         except BaseException:

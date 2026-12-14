@@ -60,6 +60,12 @@ def _prep_scope_notice(ctx: ToolContext) -> str | None:
 def start_installation(ctx: ToolContext) -> None:
     if ctx.tool_state.dependency_installation is not None:
         return
+    # An install writes into the checkout; during a Gemini CLI run what it
+    # writes cannot be checked beforehand. The driver waits for an install
+    # begun at run start before the CLI starts.
+    from mergecraft.mcp.gemini_tree_guard import refuse_uninspectable
+
+    refuse_uninspectable(ctx, "dependency installation")
     # The agent works in this checkout while prep runs, so prep never restores
     # files after its install (it could revert the agent's edits).
     options = PrepOptions(

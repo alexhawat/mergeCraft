@@ -52,7 +52,7 @@ from mergecraft.utils.provider_failure import is_retryable_cli_failure
 from mergecraft.utils.secrets import build_agent_env
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection
+    from collections.abc import Callable
 
     from mergecraft.agents._stream_consumer import StreamSpanAccumulator
     from mergecraft.tracing.content import ContentCapture
@@ -91,10 +91,6 @@ _CLI_VERSION_TIMEOUT_S = 60
 # out of the run; the environment variable, a trusted-folders file and
 # switching folder trust off would each load the checkout's settings as well.
 GEMINI_TRUST_FLAG = "--skip-trust"
-
-# The CLI always loads files of this name as context, in addition to the
-# configured ``context.fileName``; no setting removes it.
-GEMINI_CLI_CONTEXT_FILE = "GEMINI.md"
 
 
 def _strip_provider_prefix(specifier: str) -> str:
@@ -402,170 +398,39 @@ def _result_error_message(event: dict[str, Any]) -> str | None:
 GEMINI_STDIN_PROMPT_TRAILER = "Follow the instructions above."
 
 
-def _env_file_locations(workdir: Path, home: Path) -> list[Path]:
-    """Return every ``.gemini/.env`` the CLI looks for, outside the run's own ``HOME``.
-
-    The CLI walks from its working directory up to the filesystem root. Both
-    the given path and its resolved form are walked.
-    """
-    try:
-        home_key = home.resolve()
-    except OSError:
-        home_key = home
-    seen: set[Path] = set()
-    locations: list[Path] = []
-    for start in (workdir, workdir.resolve()):
-        for directory in (start, *start.parents):
-            if directory in seen:
-                continue
-            seen.add(directory)
-            try:
-                same_as_home = directory.resolve() == home_key
-            except OSError:
-                same_as_home = False
-            if not same_as_home:
-                locations.append(directory / ".gemini" / ".env")
-    return locations
-
-
-def _same_directory(first: Path, second: Path) -> bool:
-    try:
-        return first.resolve() == second.resolve()
-    except OSError:
-        return False
-
-
 def _checkout_refusal(ctx: AgentRunContext) -> str | None:
-    """Return why the CLI must not run on this checkout, or ``None``.
+    """Return why the CLI must not run on the tree it would run in, or ``None``.
 
-    Once the working directory is trusted, the CLI loads two things from it
-    that no setting turns off: any ``.gemini/.env`` on its path, into its
-    environment, and every ``GEMINI.md`` it reaches, as instructions, with the
-    files those import. A present environment file is refused whoever wrote
-    it. So is a project settings file: a start-up slower than the CLI's
-    settings cache reloads it as trusted, over mergeCraft's settings. A
-    context file is refused when the pull request added or changed it, a link
-    it is read through or a file it imports, or when the run cannot prove which
-    files changed, because mergeCraft shows such instruction files only as
-    evidence. A change under the working directory's ``.gemini/`` directory,
-    where the CLI keeps its project configuration, is refused too. Paths are
-    matched against the listing from the repository root, whichever directory
-    the CLI runs in; a run that cannot map them, a run below the ``trusted``
-    tier, and a run whose listing was never computed are all unprovable.
+    Once the working directory is trusted, the CLI loads its own instructions
+    and configuration from the tree, and no setting turns that off: every
+    ``GEMINI.md`` in the repository, ``.gemini/`` in the working directory,
+    and a ``.gemini/.env`` there or above. The run is refused whenever the
+    tree holds any of them, whoever wrote it, and stays refused once a check
+    during the run tripped (``gemini_tree_refusal`` on the tool state). See
+    ``mergecraft.context.cli_context_files``.
     """
-    workdir = Path(cli_working_directory(ctx))
-    home = Path(ctx.tmpdir)
-    for location in _env_file_locations(workdir, home):
-        if os.path.lexists(location):
-            return (
-                f"gemini run refused: {location} exists, and the Gemini CLI would load it "
-                "into its environment; remove it or review with another agent"
-            )
-    # In the run's own HOME, ``.gemini/`` is mergeCraft's own, and the CLI
-    # loads no project settings there.
-    project_dir = None if _same_directory(workdir, home) else workdir / ".gemini"
-    if project_dir is not None and os.path.lexists(project_dir / "settings.json"):
-        return (
-            "gemini run refused: the checkout carries a Gemini CLI project settings file "
-            "(.gemini/settings.json), which the CLI can apply over mergeCraft's settings "
-            "for the run; review it with another agent"
-        )
-    listing = _gemini_evidence_listing(ctx)
-    if not listing:
-        return None
-    from mergecraft.context.instruction_discovery import git_root_of
+    from mergecraft.context.cli_context_files import tree_refusal
 
-    root = git_root_of(workdir)
-    if not _listing_maps_onto(root, workdir):
-        listing = "*"
-    scan_root = root if root is not None else workdir
-    if listing == "*":
-        if project_dir is not None and os.path.lexists(project_dir):
-            return (
-                "gemini run refused: the run cannot prove which files the pull request "
-                "changed, and the checkout carries Gemini CLI project configuration (.gemini/)"
-            )
-    elif project_dir is not None and _listing_touches(listing, scan_root, project_dir):
-        return (
-            "gemini run refused: the pull request changes Gemini CLI project "
-            "configuration (.gemini/); review it with another agent"
-        )
-    return _context_file_refusal(scan_root, listing)
+    sticky = ctx.tool_state.gemini_tree_refusal
+    if sticky:
+        return sticky
+    return tree_refusal(Path(cli_working_directory(ctx)), Path(ctx.tmpdir))
 
 
-def _gemini_evidence_listing(ctx: AgentRunContext) -> Collection[str] | str:
-    """Return the repository-relative paths this run must treat as evidence, or ``"*"``.
-
-    Only the operator's own trusted workspace, or a run whose pull-request
-    listing was computed, can list nothing. A run below the ``trusted`` tier,
-    or one whose listing was never computed (``None``), is ``"*"``.
-    """
-    state = ctx.tool_state
-    if state.trust_tier != "trusted":
-        return "*"
-    listing = state.pr_untrusted_instruction_paths
-    if listing is None:
-        return "*"
-    return listing
-
-
-def _listing_maps_onto(root: Path | None, workdir: Path) -> bool:
-    """Whether repository-relative paths can be mapped onto this run with certainty."""
-    from mergecraft.context.instruction_discovery import _is_repository_root
-
-    if root is None or not _is_repository_root(root):
-        return False
+async def _await_dependency_installation(ctx: AgentRunContext) -> None:
+    state = ctx.tool_state.dependency_installation
+    if state is None or state.status != "in_progress" or state.promise is None:
+        return
     try:
-        workdir.resolve().relative_to(root)
-    except (OSError, ValueError):
-        return False
-    return True
+        await state.promise
+    except Exception as exc:
+        logger.debug("dependency installation ended with {}", exc)
 
 
-def _listing_touches(listing: Collection[str], root: Path, directory: Path) -> bool:
-    """Whether a listed path is ``directory``, lies under it, or holds it."""
-    try:
-        target = directory.resolve().relative_to(root).as_posix()
-    except (OSError, ValueError):
-        return True
-    for listed in listing:
-        path = listed.strip("/")
-        if path == target or path.startswith(target + "/") or target.startswith(path + "/"):
-            return True
-    return False
-
-
-def _context_file_refusal(repo_root: Path, listing: Collection[str] | str) -> str | None:
-    """Refuse when a ``GEMINI.md`` the CLI could load is evidence for this run.
-
-    The CLI loads every ``GEMINI.md`` from its working directory up to the
-    repository root and on access below it, with the files they import. The
-    whole repository is scanned with repository-relative paths. This is the
-    single place that decides on context files: refusing whenever the
-    repository holds any ``GEMINI.md`` would replace the body with a walk for
-    the name alone.
-    """
-    from mergecraft.context.instruction_discovery import (
-        ContextScanUnprovable,
-        untrusted_context_files,
-    )
-
-    try:
-        changed = untrusted_context_files(repo_root, listing, (GEMINI_CLI_CONTEXT_FILE,))
-    except ContextScanUnprovable as exc:
-        return (
-            f"gemini run refused: the repository's GEMINI.md files and their imports could "
-            f"not be checked ({exc}); review it with another agent"
-        )
-    if not changed:
-        return None
-    shown = ", ".join(changed[:5]) + (", ..." if len(changed) > 5 else "")
-    return (
-        f"gemini run refused: the Gemini CLI would load {shown} as instructions, and "
-        "this pull request added or changed it or a file it imports (or the run cannot "
-        "prove it did not); mergeCraft shows such files only as evidence. Review it "
-        "with another agent"
-    )
+def _record_tree_refusal(ctx: AgentRunContext, reason: str) -> None:
+    """Make a refusal found during or after a run stick for the rest of the run."""
+    if not ctx.tool_state.gemini_tree_refusal:
+        ctx.tool_state.gemini_tree_refusal = reason
 
 
 @functools.lru_cache(maxsize=8)
@@ -608,9 +473,21 @@ def _version_refusal(cli: str) -> str | None:
     )
 
 
-def _refused_result(reason: str) -> AgentResult:
+def _refused_result(reason: str, *, usage: AgentUsage | None = None) -> AgentResult:
+    """A failed result that carries no verdict.
+
+    Not retryable on Gemini (the tree will not change by retrying), but the
+    review may move to the next configured reviewer.
+    """
+    from mergecraft.agents.shared import FAILOVER_ELIGIBLE_KEY
+
     logger.warning("{}", reason)
-    return AgentResult(success=False, error=reason, metadata={"retryable": False})
+    return AgentResult(
+        success=False,
+        error=reason,
+        usage=usage,
+        metadata={"retryable": False, FAILOVER_ELIGIBLE_KEY: True},
+    )
 
 
 def _run_gemini_once(
@@ -654,13 +531,20 @@ def _run_gemini_once(
     # W6 migration: switch to ``subprocess.Popen`` and consume the
     # ``stream-json`` output through ``consume_stream`` so per-event
     # ``tool.call`` / ``llm.call`` spans are emitted via the W4 tracer.
-    return _run_gemini_streaming(
+    result = _run_gemini_streaming(
         cmd=cmd,
         ctx=ctx,
         model=model,
         prompt=user_prompt,
         stdin_text=user_prompt,
     )
+    # The tree may have changed while the CLI ran; an attempt that ends with
+    # such a file on disk, or after a refused tool call, is refused.
+    after = _checkout_refusal(ctx)
+    if after is not None:
+        _record_tree_refusal(ctx, after)
+        return with_prompt(_refused_result(after, usage=result.usage), prompt)
+    return result
 
 
 def _run_gemini_streaming(
@@ -1042,6 +926,9 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
     except FileNotFoundError as err:
         return AgentResult(success=False, error=str(err))
 
+    # An install begun at run start writes into the checkout; let it finish so
+    # the check below sees the tree the CLI will run in.
+    await _await_dependency_installation(ctx)
     refusal = _version_refusal(cli) or _checkout_refusal(ctx)
     if refusal is not None:
         return _refused_result(refusal)
@@ -1049,29 +936,42 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
     render_result = render_for_run(ctx, "gemini")
     subagent_block = render_result.payload if isinstance(render_result.payload, str) else None
     write_mcp_config(ctx)
-    # Blocking Popen/wait/stream consume runs in a worker thread so
-    # ``asyncio.wait_for`` in ``main`` can preempt the coroutine (W9.2).
-    initial = await asyncio.to_thread(
-        _run_gemini_once,
-        cli=cli,
-        prompt=ctx.instructions.user,
-        ctx=ctx,
-        mcp_config="",
-        subagent_block=subagent_block,
-    )
-
-    async def resume(prompt: str) -> AgentResult:
-        return await asyncio.to_thread(
+    # While the CLI runs, mergeCraft's own tools check any tree they are about
+    # to produce against the same rule, or refuse (``gemini_tree_guard``).
+    ctx.tool_state.gemini_tree_guard = str(Path(cli_working_directory(ctx)))
+    try:
+        # Blocking Popen/wait/stream consume runs in a worker thread so
+        # ``asyncio.wait_for`` in ``main`` can preempt the coroutine (W9.2).
+        initial = await asyncio.to_thread(
             _run_gemini_once,
             cli=cli,
-            prompt=prompt,
+            prompt=ctx.instructions.user,
             ctx=ctx,
             mcp_config="",
-            continue_session=True,
             subagent_block=subagent_block,
         )
 
-    result = await run_post_run_retry_loop(ctx, initial=initial, resume=resume)
+        async def resume(prompt: str) -> AgentResult:
+            return await asyncio.to_thread(
+                _run_gemini_once,
+                cli=cli,
+                prompt=prompt,
+                ctx=ctx,
+                mcp_config="",
+                continue_session=True,
+                subagent_block=subagent_block,
+            )
+
+        result = await run_post_run_retry_loop(ctx, initial=initial, resume=resume)
+    finally:
+        ctx.tool_state.gemini_tree_guard = None
+    # The backstop: no verdict from a run that ended with such a file on disk
+    # or that a check during the run refused. The result is replaced, not
+    # finalized, so the recorded submission is not carried into it.
+    after = await asyncio.to_thread(_checkout_refusal, ctx)
+    if after is not None:
+        _record_tree_refusal(ctx, after)
+        return merge_manifest_metadata(_refused_result(after, usage=result.usage), render_result)
     finalized = await finalize_agent_result(ctx, result)
     return merge_manifest_metadata(finalized, render_result)
 

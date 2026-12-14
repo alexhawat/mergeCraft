@@ -100,6 +100,10 @@ RETAINED_ATTEMPT_FIELDS = {
     "policy_evaluation",
     "pr_number",
     "pr_untrusted_instruction_paths",
+    # Gemini context-file guard: the running CLI's tree, and a refusal that
+    # must stick for the rest of the run.
+    "gemini_tree_guard",
+    "gemini_tree_refusal",
     "prepush_failure_count",
     "previous_plan_body",
     "primary_repo_key",
