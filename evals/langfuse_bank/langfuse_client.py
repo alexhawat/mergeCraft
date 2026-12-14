@@ -58,8 +58,10 @@ class LangfuseSdkClient:
 
         result = dataset.run_experiment(
             name=name,
-            task=task,  # type: ignore[arg-type]
-            evaluators=[pass_evaluator],  # type: ignore[list-item]
+            # The ignores are needed with the ``langfuse`` extra installed and
+            # unused without it (the client is then untyped).
+            task=task,  # type: ignore[arg-type, unused-ignore]
+            evaluators=[pass_evaluator],  # type: ignore[list-item, unused-ignore]
             metadata=metadata,
         )
         return {"experiment": str(result)}
