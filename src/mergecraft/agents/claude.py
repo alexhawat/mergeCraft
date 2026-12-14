@@ -105,7 +105,10 @@ _CLAUDE_UNMOVABLE_SECRET_PATHS: tuple[str, ...] = (
 # and the MCP tools keep their own trajectory substrate.
 _CLAUDE_READ_AUDIT_TOOLS: frozenset[str] = frozenset({"Read", "Glob", "Grep"})
 # Claude's native read tools carry the path under one of these input keys.
+# ``pattern`` is a path only for Glob; for Grep it is a regular expression,
+# and auditing it as a path reports a false read (``/api/v1/users``).
 _CLAUDE_READ_PATH_KEYS: tuple[str, ...] = ("file_path", "path", "pattern", "glob", "notebook_path")
+_CLAUDE_PATH_PATTERN_TOOLS: frozenset[str] = frozenset({"Glob"})
 # O4 (OB3) — the effort level passed as ``--effort`` is the one request
 # parameter the claude harness exposes; the constant keeps the CLI flag and
 # the span attribute (``mergecraft.reasoning_effort``) from drifting apart.
@@ -125,6 +128,9 @@ _CLAUDE_MESSAGE_USAGE_COUNTERS: tuple[str, ...] = (
     "cache_read_input_tokens",
     "cache_creation_input_tokens",
 )
+# The key every snapshot without a ``message.id`` shares (no open message to
+# attach it to): such snapshots cannot be told apart, so they count once.
+_UNIDENTIFIED_MESSAGE = "<unidentified message>"
 # Anthropic's streaming-API events: top-level in the older shape, wrapped in
 # ``stream_event`` when the CLI runs with ``--include-partial-messages``.
 _CLAUDE_STREAMING_API_EVENTS: frozenset[str] = frozenset(
@@ -410,12 +416,14 @@ def _is_within(path: Path, root: Path) -> bool:
     return True
 
 
-def _read_paths_from_tool_input(tool_input: object) -> list[str]:
+def _read_paths_from_tool_input(tool_input: object, tool_name: str) -> list[str]:
     """Return the file/glob paths named by a Claude read tool's input."""
     if not isinstance(tool_input, dict):
         return []
     paths: list[str] = []
     for key in _CLAUDE_READ_PATH_KEYS:
+        if key == "pattern" and tool_name not in _CLAUDE_PATH_PATTERN_TOOLS:
+            continue
         value = tool_input.get(key)
         if isinstance(value, str) and value:
             paths.append(value)
@@ -612,12 +620,16 @@ def _claude_stream_event_handler(
     drives the same bookkeeping:
 
     - one ``provider.call`` / ``llm.call`` pair per ``message.id``, opened by
-      whichever form names the message first and never opened twice;
+      whichever form names the message first and never opened twice; a
+      sub-agent's message (``parent_tool_use_id`` naming an open tool call)
+      parents on that ``tool.call``, every other message on the run's span;
     - per-message usage folded into the run accumulator by increase only, so
-      a message seen as several snapshots, or in both forms, is counted once
-      (the ``result`` event's ``usage`` still replaces the run totals);
-    - one ``tool.call`` span per ``tool_use`` id, closed by the matching
-      ``tool_result`` (failed when ``is_error``);
+      a message seen as several snapshots, or in both forms, is counted once;
+      a non-empty ``usage`` on the ``result`` event replaces the run totals,
+      and usage reported after the ``result`` is ignored;
+    - one ``tool.call`` span per ``tool_use`` id, a child of the ``llm.call``
+      of the message that made it (calls of one message are siblings), closed
+      by the matching ``tool_result`` (failed when ``is_error``);
     - one read-audit record per ``Read`` / ``Glob`` / ``Grep`` ``tool_use``
       id (HS4), whose paths are completed when a later form carries the input
       an earlier one left empty. Sub-agent calls (``parent_tool_use_id`` set)
@@ -651,7 +663,12 @@ def _claude_stream_event_handler(
     message_tools: dict[str, list[str]] = {}
     unanswered_tools: set[str] = set()
     streamed_message: list[str] = []  # the last ``message_start`` id, if any
-    anonymous_count = [0]
+    # Set by the ``result`` event: its usage is the run's total, so a message
+    # reported after it adds nothing.
+    result_seen: list[bool] = []
+    # The span the run's own messages parent on, read once from the active span
+    # before any span of this handler exists (``parent_span_id`` wins).
+    root_parent: list[str | None] = []
     open_tool_spans: dict[str, Any] = {}
     tool_spans_with_input: set[str] = set()
     seen_tools: set[str] = set()
@@ -679,7 +696,7 @@ def _claude_stream_event_handler(
         """
         if read_records is None or tool_name not in _CLAUDE_READ_AUDIT_TOOLS:
             return
-        paths = _read_paths_from_tool_input(tool_input)
+        paths = _read_paths_from_tool_input(tool_input, tool_name)
         record = read_record_by_tool.get(tool_id) if tool_id else None
         if record is None:
             record = ToolCallRecord(
@@ -726,9 +743,18 @@ def _claude_stream_event_handler(
                 message_tools[message_id].append(tool_id)
         if tracer is None:
             return
+        # A tool call is a child of the message that made it, so the calls of
+        # one message are siblings. The span is not entered: nothing runs
+        # in-process under it, and entering it would make it the default
+        # parent of whatever opens next.
+        message_pair = open_pairs.get(message_id) if message_id is not None else None
         span = tracer.start_span(
             "tool.call",
-            parent_span_id=parent_span_id,
+            parent_span_id=(
+                message_pair.llm.span_id
+                if isinstance(message_pair, ProviderLLMPair)
+                else _root_parent()
+            ),
         )
         span.set_attribute("tool.name", tool_name)
         span.set_attribute("tool.id", tool_id)
@@ -740,7 +766,6 @@ def _claude_stream_event_handler(
         if tool_input:
             tool_spans_with_input.add(tool_id)
         span.ts_start_ns = time.time_ns()
-        span.__enter__()
         open_tool_spans[tool_id] = span
 
     def _note_tool_result(tool_use_id: str, content: object, is_error: object) -> None:
@@ -772,9 +797,15 @@ def _claude_stream_event_handler(
             attrs=dict(span._attrs),
         )
 
-    def _anonymous_message_id() -> str:
-        anonymous_count[0] += 1
-        return f"<unidentified message {anonymous_count[0]}>"
+    def _root_parent() -> str | None:
+        if parent_span_id is not None:
+            return parent_span_id
+        if not root_parent:
+            from mergecraft.tracing.tracer import _ACTIVE_SPAN, Span
+
+            active = _ACTIVE_SPAN.get()
+            root_parent.append(active.span_id if isinstance(active, Span) else None)
+        return root_parent[0]
 
     def _fold_message_usage(
         accumulator: StreamSpanAccumulator, message_id: str, usage_payload: object
@@ -788,13 +819,15 @@ def _claude_stream_event_handler(
         arrives.
         """
         seen = message_usage.setdefault(message_id, {})
-        if not isinstance(usage_payload, dict):
+        if not isinstance(usage_payload, dict) or result_seen:
             return seen
         increase: dict[str, int] = {}
         for key in _CLAUDE_MESSAGE_USAGE_COUNTERS:
             try:
                 value = int(usage_payload.get(key) or 0)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
+                # ``Infinity`` / ``1e999`` parse as JSON; a counter that is no
+                # integer is ignored, the rest of the event still handled.
                 continue
             if value > seen.get(key, 0):
                 increase[key] = value - seen.get(key, 0)
@@ -815,8 +848,14 @@ def _claude_stream_event_handler(
         pair.llm.set_attribute("gen_ai.usage.input_tokens", tokens_in)
         pair.llm.set_attribute("gen_ai.usage.output_tokens", tokens_out)
 
-    def _open_message(message_id: str, *, model_event: str) -> None:
-        """Open the message's pair unless any form of it opened one already."""
+    def _open_message(
+        message_id: str, *, model_event: str, parent_tool_use_id: object = None
+    ) -> None:
+        """Open the message's pair unless any form of it opened one already.
+
+        A sub-agent's message (``parent_tool_use_id`` naming an open tool
+        call) parents on that call; every other message on the run's span.
+        """
         if message_id in known_messages:
             return
         known_messages.add(message_id)
@@ -833,12 +872,15 @@ def _claude_stream_event_handler(
         # the provider + llm attrs + ts_start_ns + ``__enter__`` are applied
         # atomically; the resulting ``ProviderLLMPair`` is the single state
         # unit per attempt.
+        parent_tool = (
+            open_tool_spans.get(parent_tool_use_id) if isinstance(parent_tool_use_id, str) else None
+        )
         pair = _open_provider_llm_pair(
             tracer,
             model_id=model_id,
             family="anthropic",
             provider_id="anthropic",
-            parent_span_id=parent_span_id,
+            parent_span_id=parent_tool.span_id if parent_tool is not None else _root_parent(),
         )
         span = pair.llm if pair is not None else None
         if span is not None:
@@ -894,8 +936,11 @@ def _claude_stream_event_handler(
         raw = message.get("id")
         if isinstance(raw, str) and raw:
             return raw
-        # No id to key on: the sole open message is the one it belongs to.
-        return open_messages[0] if len(open_messages) == 1 else _anonymous_message_id()
+        # No id to key on: the sole open message is the one it belongs to;
+        # otherwise every id-less snapshot is one shared message. Two of them
+        # can then never be counted twice (their usage folds by increase), at
+        # the cost of one span for snapshots the CLI does not send without an id.
+        return open_messages[0] if len(open_messages) == 1 else _UNIDENTIFIED_MESSAGE
 
     def _handle_snapshot(accumulator: StreamSpanAccumulator, event: dict[str, Any]) -> None:
         """An ``assistant`` message snapshot: the stream-json form of a model turn."""
@@ -913,7 +958,11 @@ def _claude_stream_event_handler(
         message_id = _snapshot_message_id(message)
         if message_id not in known_messages:
             _close_answered_messages()
-            _open_message(message_id, model_event="assistant")
+            _open_message(
+                message_id,
+                model_event="assistant",
+                parent_tool_use_id=event.get("parent_tool_use_id"),
+            )
         _fold_message_usage(accumulator, message_id, message.get("usage"))
         _stamp_message_usage(message_id)
         for block in blocks:
@@ -962,7 +1011,7 @@ def _claude_stream_event_handler(
 
         if event_type == "message_start":
             message = event.get("message") or {}
-            message_id = str(message.get("id") or "") or _anonymous_message_id()
+            message_id = str(message.get("id") or "") or _UNIDENTIFIED_MESSAGE
             streamed_message[:] = [message_id]
             _open_message(message_id, model_event="message_start")
             _fold_message_usage(accumulator, message_id, message.get("usage"))
@@ -1053,8 +1102,13 @@ def _claude_stream_event_handler(
             # token usage the per-message events already folded into the
             # accumulator. W5.7's equivalence test pins this: the streaming
             # ``AgentResult.usage`` must match the legacy blob parser's
-            # last-line JSON parse.
-            accumulator.replace_usage(event.get("usage") or {})
+            # last-line JSON parse. A result without usage (an error result)
+            # keeps what the messages reported; a message after the result
+            # adds nothing.
+            final_usage = event.get("usage")
+            if isinstance(final_usage, dict) and final_usage:
+                accumulator.replace_usage(final_usage)
+            result_seen.append(True)
             cost = event.get("total_cost_usd")
             if isinstance(cost, (int, float)):
                 accumulator.cost_usd = float(cost)
@@ -1075,12 +1129,12 @@ def _claude_stream_event_handler(
         """
         from mergecraft.tracing.tracer import _ACTIVE_SPAN
 
-        # Tool spans are inner-most; close them first.
+        # Tool spans are inner-most; close them first. They are never entered,
+        # so ``close`` only stamps the end and emits them.
         for tool_id in list(open_tool_spans.keys()):
             span = open_tool_spans.pop(tool_id)
             if span is not None:
-                if span._context_token is not None:
-                    span.close()
+                span.close()
         # W5 / H1 / M2 — one ``ProviderLLMPair`` per message owns both
         # the inner ``llm.call`` span and the outer ``provider.call`` span
         # close path. LIFO over the open messages mirrors the close

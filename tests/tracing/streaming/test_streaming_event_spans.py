@@ -37,6 +37,7 @@ from tests.tracing.streaming.conftest import (
     CLAUDE_TOOL_CALL_STREAM,
     CODEX_TOOL_CALL_STREAM,
     MALFORMED_STREAM,
+    claude_code_parallel_subagent_stream,
     claude_code_partial_messages_stream,
     claude_code_tool_stream,
     claude_code_tool_stream_lines,
@@ -520,6 +521,49 @@ def test_claude_stream_carrying_both_forms_of_a_message_counts_it_once(
         (span.attrs.get("cost.tokens_in"), span.attrs.get("cost.tokens_out")) for span in llm_spans
     ]
     assert tokens == [(usage["input_tokens"], usage["output_tokens"])] * 2
+
+
+def test_claude_sub_agent_spans_sit_under_the_task_that_started_them(
+    patch_driver_subprocess: Any,
+    make_agent_run_context: Any,
+    captured_streaming_sink: Any,
+) -> None:
+    """A sub-agent's messages parent on its ``Task`` call; sibling calls are siblings.
+
+    Two ``Task`` calls of one message run interleaved sub-agents. Each
+    ``tool.call`` sits under the ``llm.call`` of the message that made it, and
+    each sub-agent ``provider.call`` under the ``tool.call`` its
+    ``parent_tool_use_id`` names.
+    """
+    stream = claude_code_parallel_subagent_stream()
+
+    result = _drive_claude_lines(
+        [json.dumps(event) for event in stream], patch_driver_subprocess, make_agent_run_context
+    )
+    assert result.success, f"driver failed: {result.error!r}"
+
+    captured_streaming_sink.record()
+    providers = {s.span_id: s for s in captured_streaming_sink.by_kind.get("provider.call", [])}
+    llm_by_tokens = {
+        s.attrs.get("cost.tokens_in"): s
+        for s in captured_streaming_sink.by_kind.get("llm.call", [])
+    }
+    tools = {
+        s.attrs.get("tool.id"): s for s in captured_streaming_sink.by_kind.get("tool.call", [])
+    }
+    assert sorted(llm_by_tokens) == [11, 12, 13, 14, 15]
+    assert sorted(tools) == ["read-1", "task-1", "task-2"]
+
+    def provider_parent(tokens: int) -> str | None:
+        return providers[llm_by_tokens[tokens].parent_span_id].parent_span_id
+
+    assert tools["task-1"].parent_span_id == llm_by_tokens[11].span_id
+    assert tools["task-2"].parent_span_id == llm_by_tokens[11].span_id
+    assert provider_parent(12) == tools["task-1"].span_id
+    assert provider_parent(14) == tools["task-1"].span_id
+    assert provider_parent(13) == tools["task-2"].span_id
+    assert tools["read-1"].parent_span_id == llm_by_tokens[12].span_id
+    assert provider_parent(15) == provider_parent(11)
 
 
 @pytest.mark.parametrize(

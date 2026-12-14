@@ -194,9 +194,9 @@ MALFORMED_STREAM: list[dict[str, Any] | str] = [
 
 CLAUDE_CODE_TOOL_ID = "toolu-placeholder-read-1"
 CLAUDE_CODE_TOOL_MESSAGE_ID = "msg-placeholder-tool-turn"
-#: The sanitiser rewrites the capture's working directory, file name included,
-#: to ``<WORKDIR>``; a recorded Read of the note file names this path.
-CLAUDE_CODE_READ_PATH = "<WORKDIR>"
+#: The sanitiser rewrites the capture's working directory to ``<WORKDIR>`` and
+#: keeps the rest of the path; a recorded Read of the note file names this path.
+CLAUDE_CODE_READ_PATH = "<WORKDIR>/capture-note.txt"
 
 
 def _recorded_claude_code_events() -> dict[str, dict[str, Any]]:
@@ -279,6 +279,44 @@ def claude_code_tool_stream(
             is_error=is_error,
         ),
         events["assistant"],
+        events["result"],
+    ]
+
+
+def claude_code_parallel_subagent_stream() -> list[dict[str, Any]]:
+    """One message starts two ``Task`` calls whose sub-agents run interleaved.
+
+    Each message's ``usage.input_tokens`` is distinct (11 main, 12 and 14 the
+    first sub-agent, 13 the second, 15 the answer) so a test can tell the
+    ``llm.call`` spans apart. The sub-agent of ``task-1`` reads a file.
+    """
+    events = _recorded_claude_code_events()
+
+    def message(
+        blocks: list[dict[str, Any]], message_id: str, tokens: int, parent: str | None = None
+    ) -> dict[str, Any]:
+        event = claude_code_assistant(blocks, message_id=message_id, parent_tool_use_id=parent)
+        event["message"]["usage"] = {**event["message"]["usage"], "input_tokens": tokens}
+        return event
+
+    def task(tool_id: str, description: str) -> dict[str, Any]:
+        return {
+            "type": "tool_use",
+            "id": tool_id,
+            "name": "Task",
+            "input": {"description": description, "prompt": description},
+        }
+
+    return [
+        events["system"],
+        message([task("task-1", "first"), task("task-2", "second")], "msg-main-1", 11),
+        message([claude_code_read_use("read-1", CLAUDE_CODE_READ_PATH)], "msg-sub-1", 12, "task-1"),
+        message([{"type": "text", "text": "second done"}], "msg-sub-2", 13, "task-2"),
+        claude_code_tool_result("read-1", "     1\tnote\n", parent_tool_use_id="task-1"),
+        message([{"type": "text", "text": "first done"}], "msg-sub-1b", 14, "task-1"),
+        claude_code_tool_result("task-1", "first done"),
+        claude_code_tool_result("task-2", "second done"),
+        message([{"type": "text", "text": "OK"}], "msg-main-2", 15),
         events["result"],
     ]
 
