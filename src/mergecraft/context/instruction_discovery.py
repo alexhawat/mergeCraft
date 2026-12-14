@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import posixpath
 import re
 import stat
 from collections.abc import Collection
@@ -293,6 +294,108 @@ def discover_instruction_paths(
     return [path for path, _rel in accepted]
 
 
+# Characters the Gemini CLI's context-file import parser ends a path at.
+_IMPORT_PATH_END = frozenset(" \t\n\r")
+# Trailing punctuation a prose mention may carry; the stripped form is also tried.
+_IMPORT_TRAILING_PUNCT = ".,;:!?)]}>'\"`*_"
+# Most files followed through imports from one context file; past this the
+# whole file counts as untrusted.
+_MAX_IMPORT_FILES = 512
+
+
+def context_import_candidates(text: str) -> set[str]:
+    """Return every path an ``@`` import in ``text`` could name, over-approximated.
+
+    The Gemini CLI expands ``@path`` in a context file when the ``@`` starts the
+    text or follows a space, tab or line break, the path runs to the next such
+    character and starts with ``.``, ``/`` or an ASCII letter, and the ``@`` is
+    outside a backtick code span. This reading is wider on every point: any
+    ``@`` counts, whatever precedes it and whether or not it sits in a code
+    span; any first character counts; and the path is also tried with
+    trailing punctuation stripped and cut at any other whitespace. A path the
+    CLI would take is always in the result.
+    """
+    candidates: set[str] = set()
+    index = text.find("@")
+    while index != -1:
+        end = index + 1
+        while end < len(text) and text[end] not in _IMPORT_PATH_END:
+            end += 1
+        raw = text[index + 1 : end]
+        cut = raw.split(maxsplit=1)[0] if raw.strip() else ""
+        for form in (
+            raw,
+            raw.rstrip(_IMPORT_TRAILING_PUNCT),
+            cut,
+            cut.rstrip(_IMPORT_TRAILING_PUNCT),
+        ):
+            if form:
+                candidates.add(form)
+        index = text.find("@", index + 1)
+    return candidates
+
+
+def _import_target_rel(roots: Sequence[Path], base_rel: str, candidate: str) -> str | None:
+    """Checkout-relative path an import resolves to, lexically, or ``None`` if outside.
+
+    ``roots`` are the spellings of the checkout root (as given and resolved) an
+    absolute import may use.
+    """
+    for root in roots:
+        root_text = root.as_posix()
+        joined = (
+            posixpath.normpath(candidate)
+            if candidate.startswith("/")
+            else posixpath.normpath(posixpath.join(root_text, base_rel, candidate))
+        )
+        if joined.startswith(root_text + "/"):
+            return joined[len(root_text) + 1 :]
+    return None
+
+
+def _read_text(path: Path) -> str:
+    try:
+        return path.read_bytes().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _imports_untrusted(
+    roots: Sequence[Path], untrusted_paths: UntrustedPaths, rel: str, chain: Sequence[str]
+) -> bool:
+    """Whether the import closure of the context file at ``rel`` reaches a listed path.
+
+    Imports resolve against the directory of the path a file was read at, the
+    way the CLI resolves them, and are followed transitively with a visited
+    set; depth is not limited. An import counts when the path it names, a link
+    on the way, or its target is listed; one that does not resolve to a file in
+    the checkout counts when the path it names is listed.
+    """
+    root = roots[0]
+    pending: list[tuple[str, str]] = [(posixpath.dirname(rel), chain[-1])]
+    visited: set[str] = {chain[-1]}
+    while pending:
+        if len(visited) > _MAX_IMPORT_FILES:
+            return True
+        base_rel, target = pending.pop()
+        for candidate in context_import_candidates(_read_text(root / target)):
+            imported = _import_target_rel(roots, base_rel, candidate)
+            if imported is None:
+                continue
+            imported_chain = _instruction_link_chain(root, imported)
+            if isinstance(imported_chain, str):
+                if _listed_as_evidence(untrusted_paths, (imported,)):
+                    return True
+                continue
+            if _listed_as_evidence(untrusted_paths, imported_chain):
+                return True
+            final = imported_chain[-1]
+            if final not in visited:
+                visited.add(final)
+                pending.append((posixpath.dirname(imported), final))
+    return False
+
+
 def untrusted_context_files(
     repo_root: Path,
     untrusted_paths: UntrustedPaths,
@@ -306,9 +409,10 @@ def untrusted_context_files(
     symlinked directories are not descended. Names match without regard to
     case. A file counts when :func:`_listed_as_evidence` lists its link chain
     (the path, every link on the way and the target), when its chain cannot be
-    resolved inside the checkout and the path itself is listed, or when the
-    run cannot prove which files changed (``"*"``). With nothing listed no
-    file counts.
+    resolved inside the checkout and the path itself is listed, when a file it
+    imports with ``@path`` (directly or through further imports) is listed
+    (:func:`context_import_candidates`), or when the run cannot prove which
+    files changed (``"*"``). With nothing listed no file counts.
 
     Args:
         repo_root (Path): The checkout the CLI runs in.
@@ -322,6 +426,7 @@ def untrusted_context_files(
         return ()
     wanted = {name.casefold() for name in filenames}
     root = repo_root.resolve()
+    roots = (root, Path(os.path.abspath(repo_root)))
     found: list[str] = []
     for current, dirnames, files in os.walk(root, followlinks=False):
         dirnames[:] = [name for name in dirnames if name != ".git"]
@@ -330,7 +435,12 @@ def untrusted_context_files(
                 continue
             rel = (Path(current) / name).relative_to(root).as_posix()
             chain = _instruction_link_chain(root, rel)
-            if _listed_as_evidence(untrusted_paths, (rel,) if isinstance(chain, str) else chain):
+            # A file whose links leave the checkout is still read by the CLI;
+            # its imports are followed from the path it was found at.
+            read_chain: Sequence[str] = (rel,) if isinstance(chain, str) else chain
+            if _listed_as_evidence(untrusted_paths, read_chain) or _imports_untrusted(
+                roots, untrusted_paths, rel, read_chain
+            ):
                 found.append(rel)
     return tuple(sorted(found))
 

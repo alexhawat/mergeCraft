@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import os
 import secrets
 import shutil
+import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -81,6 +84,7 @@ GEMINI_BUILTIN_DENIED_TOOLS = (
 # unloaded. A test fails when ``docker/agent-clis/package.json`` pins another
 # version; re-verify before changing this constant.
 GEMINI_CLI_VERIFIED_VERSION = "0.70.0"
+_CLI_VERSION_TIMEOUT_S = 60
 
 # Trusts the working directory for this session only. The settings, the
 # environment checks and the refusals below keep the checkout's configuration
@@ -103,13 +107,28 @@ def _gemini_home(ctx: AgentRunContext) -> Path:
 
 
 def _context_file_name() -> str:
-    """Return a per-run name for the instructions file the CLI loads as context.
+    """Return a per-run ``context.fileName`` that names no file anywhere.
 
-    The CLI also loads every file of this name it finds in the working
-    directory, which is the reviewed checkout. A random name cannot be planted
-    in a repository, so only the file written under the run's ``HOME`` matches.
+    The CLI loads every file of the configured name it finds, in the run's
+    ``HOME`` and in the reviewed checkout, and expands ``@path`` imports inside
+    them. mergeCraft writes no context file (the instructions go on stdin), and
+    a random name cannot be planted in a repository, so the setting adds
+    nothing to what the CLI loads. ``GEMINI.md`` stays loaded whatever is set;
+    ``_checkout_refusal`` covers it.
     """
     return f"mergecraft-{secrets.token_hex(16)}.md"
+
+
+def _escape_prompt_references(text: str) -> str:
+    """Escape every ``@`` so the CLI expands no reference in the prompt.
+
+    In headless mode the CLI reads ``@path`` (and agent and MCP resource
+    names) in the prompt and inlines what they name, searching the workspace
+    when a path does not exist. The prompt carries text from the pull
+    request, so nothing in it may pull files into the context. The CLI skips
+    an ``@`` with a backslash before it and passes the text on unchanged.
+    """
+    return text.replace("@", "\\@")
 
 
 def _build_subagent_instructions(subagent_block: str | None = None) -> str:
@@ -134,28 +153,26 @@ def _build_instruction_text(ctx: AgentRunContext, *, subagent_block: str | None 
     return "\n\n".join(instructions_parts)
 
 
-def _build_gemini_prompt(ctx: AgentRunContext, prompt: str) -> str:
-    sections = [_build_instruction_text(ctx)]
+def _build_gemini_prompt(
+    ctx: AgentRunContext, prompt: str, *, subagent_block: str | None = None
+) -> str:
+    """Return the stdin prompt: instructions, roster and request, references escaped."""
+    sections = [_build_instruction_text(ctx, subagent_block=subagent_block)]
     user = (prompt or ctx.instructions.user or "").strip()
     if user:
         sections.append(user)
-    return "\n\n".join(sections)
+    return _escape_prompt_references("\n\n".join(sections))
 
 
-def write_mcp_config(
-    ctx: AgentRunContext,
-    *,
-    subagent_block: str | None = None,
-) -> str:
-    """Write Gemini ``settings.json`` under the run temp dir and return its path."""
+def write_mcp_config(ctx: AgentRunContext) -> str:
+    """Write Gemini ``settings.json`` under the run temp dir and return its path.
+
+    No context file is written: the CLI expands ``@path`` imports in context
+    files, and the instructions carry text from the pull request.
+    """
     gemini_home = _gemini_home(ctx)
     gemini_home.mkdir(parents=True, exist_ok=True)
     context_file_name = _context_file_name()
-    instructions_path = gemini_home / context_file_name
-    instructions_path.write_text(
-        _build_instruction_text(ctx, subagent_block=subagent_block),
-        encoding="utf-8",
-    )
 
     server_config: dict[str, object] = {
         "httpUrl": ctx.mcp_server_url,
@@ -411,18 +428,27 @@ def _env_file_locations(workdir: Path, home: Path) -> list[Path]:
     return locations
 
 
+def _same_directory(first: Path, second: Path) -> bool:
+    try:
+        return first.resolve() == second.resolve()
+    except OSError:
+        return False
+
+
 def _checkout_refusal(ctx: AgentRunContext) -> str | None:
     """Return why the CLI must not run on this checkout, or ``None``.
 
     Once the working directory is trusted, the CLI loads two things from it
     that no setting turns off: any ``.gemini/.env`` on its path, into its
-    environment, and every ``GEMINI.md`` it reaches, as instructions. A
-    present environment file is refused whoever wrote it. A context file is
-    refused when the pull request added or changed it (or a link it is read
-    through), or when the run cannot prove which files changed, because
-    mergeCraft shows such instruction files only as evidence. A change under
-    the checkout's ``.gemini/`` directory, where the CLI keeps its project
-    configuration, is refused too.
+    environment, and every ``GEMINI.md`` it reaches, as instructions, with the
+    files those import. A present environment file is refused whoever wrote
+    it. So is a project settings file: a start-up slower than the CLI's
+    settings cache reloads it as trusted, over mergeCraft's settings. A
+    context file is refused when the pull request added or changed it, a link
+    it is read through or a file it imports, or when the run cannot prove which
+    files changed, because mergeCraft shows such instruction files only as
+    evidence. A change under the checkout's ``.gemini/`` directory, where the
+    CLI keeps its project configuration, is refused too.
     """
     from mergecraft.context.instruction_discovery import untrusted_context_files
 
@@ -433,6 +459,16 @@ def _checkout_refusal(ctx: AgentRunContext) -> str | None:
                 f"gemini run refused: {location} exists, and the Gemini CLI would load it "
                 "into its environment; remove it or review with another agent"
             )
+    # In the run's own HOME the file is mergeCraft's user settings, and the CLI
+    # loads no project settings there.
+    if not _same_directory(workdir, Path(ctx.tmpdir)) and os.path.lexists(
+        workdir / ".gemini" / "settings.json"
+    ):
+        return (
+            "gemini run refused: the checkout carries a Gemini CLI project settings file "
+            "(.gemini/settings.json), which the CLI can apply over mergeCraft's settings "
+            "for the run; review it with another agent"
+        )
     untrusted = ctx.tool_state.pr_untrusted_instruction_paths
     if not untrusted:
         return None
@@ -452,10 +488,51 @@ def _checkout_refusal(ctx: AgentRunContext) -> str | None:
         shown = ", ".join(changed[:5]) + (", ..." if len(changed) > 5 else "")
         return (
             f"gemini run refused: the Gemini CLI would load {shown} as instructions, and "
-            "this pull request added or changed it (or the run cannot prove it did not); "
-            "mergeCraft shows such files only as evidence. Review it with another agent"
+            "this pull request added or changed it or a file it imports (or the run cannot "
+            "prove it did not); mergeCraft shows such files only as evidence. Review it "
+            "with another agent"
         )
     return None
+
+
+@functools.lru_cache(maxsize=8)
+def _cli_version(cli: str) -> str | None:
+    """Return what ``<cli> --version`` prints, once per CLI path and process.
+
+    It runs in an empty directory with an empty ``HOME``, so no settings or
+    project files take part. ``None`` when it cannot be read.
+    """
+    with tempfile.TemporaryDirectory(prefix="mergecraft-gemini-version-") as scratch:
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": scratch}
+        try:
+            completed = subprocess.run(
+                [cli, "--version"],
+                cwd=scratch,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=_CLI_VERSION_TIMEOUT_S,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+    lines = [line.strip() for line in completed.stdout.splitlines() if line.strip()]
+    if completed.returncode != 0 or not lines:
+        return None
+    return lines[-1]
+
+
+def _version_refusal(cli: str) -> str | None:
+    """Refuse a CLI other than the one the checkout isolation was verified on."""
+    version = _cli_version(cli)
+    if version == GEMINI_CLI_VERIFIED_VERSION:
+        return None
+    found = f"reports {version!r}" if version else "did not report a version"
+    return (
+        f"gemini run refused: the Gemini CLI at {cli} {found}; mergeCraft runs only "
+        f"Gemini CLI {GEMINI_CLI_VERIFIED_VERSION}, the version its isolation of the "
+        "reviewed checkout was verified on"
+    )
 
 
 def _refused_result(reason: str) -> AgentResult:
@@ -470,6 +547,7 @@ def _run_gemini_once(
     ctx: AgentRunContext,
     mcp_config: str,
     continue_session: bool = False,
+    subagent_block: str | None = None,
 ) -> AgentResult:
     del mcp_config  # MCP lives in $HOME/.gemini/settings.json from write_mcp_config()
     refusal = _checkout_refusal(ctx)
@@ -479,7 +557,7 @@ def _run_gemini_once(
     if ctx.resolved_model:
         model = _strip_provider_prefix(ctx.resolved_model)
 
-    user_prompt = _build_gemini_prompt(ctx, prompt)
+    user_prompt = _build_gemini_prompt(ctx, prompt, subagent_block=subagent_block)
     # #1329 — the prompt goes on stdin; ``-p`` (headless mode) only carries a
     # short trailer, which the CLI appends to the stdin input. One argv string
     # past 128 KiB cannot be passed to ``execve`` at all.
@@ -498,11 +576,7 @@ def _run_gemini_once(
     if os.environ.get("CI") == "true":
         cmd.append("-y")
 
-    logger.info(
-        "invoking gemini CLI (model={}; checkout isolation verified on CLI {})",
-        model or "default",
-        GEMINI_CLI_VERIFIED_VERSION,
-    )
+    logger.info("invoking gemini CLI (model={})", model or "default")
 
     # W6 migration: switch to ``subprocess.Popen`` and consume the
     # ``stream-json`` output through ``consume_stream`` so per-event
@@ -895,13 +969,13 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
     except FileNotFoundError as err:
         return AgentResult(success=False, error=str(err))
 
-    refusal = _checkout_refusal(ctx)
+    refusal = _version_refusal(cli) or _checkout_refusal(ctx)
     if refusal is not None:
         return _refused_result(refusal)
 
     render_result = render_for_run(ctx, "gemini")
     subagent_block = render_result.payload if isinstance(render_result.payload, str) else None
-    write_mcp_config(ctx, subagent_block=subagent_block)
+    write_mcp_config(ctx)
     # Blocking Popen/wait/stream consume runs in a worker thread so
     # ``asyncio.wait_for`` in ``main`` can preempt the coroutine (W9.2).
     initial = await asyncio.to_thread(
@@ -910,6 +984,7 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
         prompt=ctx.instructions.user,
         ctx=ctx,
         mcp_config="",
+        subagent_block=subagent_block,
     )
 
     async def resume(prompt: str) -> AgentResult:
@@ -920,6 +995,7 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
             ctx=ctx,
             mcp_config="",
             continue_session=True,
+            subagent_block=subagent_block,
         )
 
     result = await run_post_run_retry_loop(ctx, initial=initial, resume=resume)

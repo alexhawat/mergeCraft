@@ -280,7 +280,7 @@ def test_settings_omit_exclude_tools_when_nothing_is_denied(tmp_path: Path) -> N
     assert "excludeTools" not in server
     assert server["trust"] is True
     assert server["httpUrl"] == ctx.mcp_server_url
-    assert (tmp_path / ".gemini" / settings["context"]["fileName"]).is_file()
+    assert not (tmp_path / ".gemini" / settings["context"]["fileName"]).exists()
 
 
 def test_settings_omit_headers_when_no_mcp_token_was_issued(tmp_path: Path) -> None:
@@ -308,18 +308,32 @@ def test_settings_carry_the_bearer_header_when_a_token_is_issued(tmp_path: Path)
     }
 
 
-def test_rendered_subagent_block_replaces_the_built_in_roster(tmp_path: Path) -> None:
-    """A rendered roster is written verbatim — the default prompts are not appended."""
+def _stdin_prompt(ctx: Any, monkeypatch: MonkeyPatch, **kwargs: Any) -> str:
+    """Return the stdin prompt ``_run_gemini_once`` builds."""
+    captured: dict[str, str] = {}
+
+    def _fake_streaming(*, stdin_text: str | None = None, **_rest: Any) -> Any:
+        captured["stdin"] = stdin_text or ""
+        return gemini_mod.AgentResult(success=True)
+
+    monkeypatch.setattr(gemini_mod, "_run_gemini_streaming", _fake_streaming)
+    gemini_mod._run_gemini_once(cli="gemini", prompt="", ctx=ctx, mcp_config="", **kwargs)
+    return captured["stdin"]
+
+
+def test_rendered_subagent_block_replaces_the_built_in_roster(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """A rendered roster goes into the prompt verbatim — the default prompts are not appended."""
     from dataclasses import replace
 
     ctx = replace(
         make_agent_run_context(tmp_path, resolved_model=None),
         instructions=_instructions("SYSTEM RULES"),
     )
-    settings = _written_settings(gemini_mod.write_mcp_config(ctx, subagent_block="ROSTER BLOCK"))
-    written = (tmp_path / ".gemini" / settings["context"]["fileName"]).read_text(encoding="utf-8")
+    written = _stdin_prompt(ctx, monkeypatch, subagent_block="ROSTER BLOCK")
 
-    assert written == "SYSTEM RULES\n\nROSTER BLOCK"
+    assert written.startswith("SYSTEM RULES\n\nROSTER BLOCK")
     assert "mergecraft-reviewer" not in written
 
 
@@ -329,11 +343,12 @@ def _instructions(system: str) -> Any:
     return ResolvedInstructions(system=system, user="review this diff")
 
 
-def test_default_instruction_text_lists_both_read_only_subagents(tmp_path: Path) -> None:
-    """With no rendered roster, the built-in reviewer + verifier prompts are written."""
+def test_default_instruction_text_lists_both_read_only_subagents(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """With no rendered roster, the built-in reviewer + verifier prompts are in the prompt."""
     ctx = make_agent_run_context(tmp_path, resolved_model=None)
-    settings = _written_settings(gemini_mod.write_mcp_config(ctx))
-    written = (tmp_path / ".gemini" / settings["context"]["fileName"]).read_text(encoding="utf-8")
+    written = _stdin_prompt(ctx, monkeypatch)
 
     assert gemini_mod.REVIEWER_AGENT_NAME in written
     assert gemini_mod.VERIFIER_AGENT_NAME in written

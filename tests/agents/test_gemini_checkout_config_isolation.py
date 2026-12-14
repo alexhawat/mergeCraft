@@ -137,20 +137,21 @@ def test_cli_control_variables_from_the_parent_env_do_not_reach_the_cli(
 # ---------------------------------------------------------------------------
 
 
-def test_context_file_name_is_unpredictable_and_matches_the_instructions(
+def test_context_file_name_is_unpredictable_and_no_context_file_is_written(
     tmp_path: Path,
 ) -> None:
-    """The CLI loads context files from the checkout by ``context.fileName``.
+    """mergeCraft writes no context file: the CLI expands ``@path`` imports in them.
 
-    A per-run random name cannot be planted in a repository, so only the
-    instructions mergeCraft writes under the run's own ``HOME`` match it.
+    The configured name is random per run, so no repository file matches it
+    either; only ``settings.json`` is written under the run's ``HOME``.
     """
     first_dir = tmp_path / "first"
     second_dir = tmp_path / "second"
     first_dir.mkdir()
     second_dir.mkdir()
-    first_ctx = make_agent_run_context(first_dir, resolved_model=None)
-    first = _written_settings(first_ctx)["context"]["fileName"]
+    first = _written_settings(make_agent_run_context(first_dir, resolved_model=None))["context"][
+        "fileName"
+    ]
     second = _written_settings(make_agent_run_context(second_dir, resolved_model=None))["context"][
         "fileName"
     ]
@@ -159,9 +160,47 @@ def test_context_file_name_is_unpredictable_and_matches_the_instructions(
     assert first != second
     assert first not in _REPO_CONTEXT_NAMES
     assert re.fullmatch(r"mergecraft-[0-9a-f]{32}\.md", first)
-    written = (first_dir / ".gemini" / first).read_text(encoding="utf-8")
-    assert written == gemini_mod._build_instruction_text(first_ctx)
-    assert not (first_dir / ".gemini" / "GEMINI.md").exists()
+    assert sorted(p.name for p in (first_dir / ".gemini").iterdir()) == ["settings.json"]
+
+
+# Shapes the CLI's prompt parser reads as a reference: ``(?<!\\)@`` followed by a path.
+_PROMPT_REFERENCE_SHAPES = (
+    "@settings.json",
+    "see @./notes.md now",
+    "mail someone@example.com",
+    '@"a quoted path.md"',
+    "already \\@escaped and \\\\@double",
+    "line\n@/abs/path\t@mergecraft-reviewer",
+)
+
+
+@pytest.mark.parametrize("shape", _PROMPT_REFERENCE_SHAPES)
+def test_no_reference_in_the_prompt_is_left_for_the_cli_to_expand(
+    shape: str, tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """Every ``@`` in the stdin prompt has a backslash before it, the CLI's escape."""
+    from dataclasses import replace
+
+    from mergecraft.agents.shared import ResolvedInstructions
+
+    captured: dict[str, str] = {}
+
+    def _fake_streaming(*, stdin_text: str | None = None, **_rest: Any) -> Any:
+        captured["stdin"] = stdin_text or ""
+        return gemini_mod.AgentResult(success=True)
+
+    monkeypatch.setattr(gemini_mod, "_run_gemini_streaming", _fake_streaming)
+    ctx = replace(
+        make_agent_run_context(tmp_path, resolved_model=None),
+        instructions=ResolvedInstructions(system=f"evidence: {shape}", user=f"task {shape}"),
+    )
+    gemini_mod._run_gemini_once(
+        cli="gemini", prompt="", ctx=ctx, mcp_config="", subagent_block=f"roster {shape}"
+    )
+
+    prompt = captured["stdin"]
+    assert prompt.count("@") == 3 * shape.count("@")
+    assert re.search(r"(?<!\\)@", prompt) is None
 
 
 # ---------------------------------------------------------------------------
@@ -393,7 +432,7 @@ def test_an_unchanged_context_file_loads_natively(
 
 @pytest.mark.parametrize(
     "listed",
-    [frozenset({".gemini/settings.json"}), frozenset({".gemini"}), "*"],
+    [frozenset({".gemini/commands/x.toml"}), frozenset({".gemini"}), "*"],
     ids=["file", "directory", "unprovable"],
 )
 def test_a_change_to_the_cli_project_configuration_is_refused(
@@ -401,11 +440,166 @@ def test_a_change_to_the_cli_project_configuration_is_refused(
 ) -> None:
     """Defence in depth for the settings load order the trust flag relies on."""
     ctx = _split_ctx(tmp_path, listed)
-    _write(tmp_path / "work" / "checkout" / ".gemini" / "settings.json", "{}\n")
+    _write(tmp_path / "work" / "checkout" / ".gemini" / "commands" / "x.toml", "x = 1\n")
 
     result, spawned = _attempt(ctx, monkeypatch)
 
     _assert_refused(result, spawned, ".gemini/")
+
+
+@pytest.mark.parametrize("listed", [frozenset(), frozenset({"src/a.py"})], ids=["no-pr", "pr"])
+def test_a_project_settings_file_is_refused_even_unchanged(
+    listed: frozenset[str], tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """A slow start reloads it as trusted, over mergeCraft's settings for the run."""
+    ctx = _split_ctx(tmp_path, listed)
+    _write(tmp_path / "work" / "checkout" / ".gemini" / "settings.json", "{}\n")
+
+    result, spawned = _attempt(ctx, monkeypatch)
+
+    _assert_refused(result, spawned, ".gemini/settings.json")
+
+
+# ---------------------------------------------------------------------------
+# Imports inside a context file
+# ---------------------------------------------------------------------------
+
+
+def _import_case(
+    tmp_path: Path, monkeypatch: MonkeyPatch, files: dict[str, str], listed: frozenset[str]
+) -> tuple[Any, list[list[str]]]:
+    ctx = _split_ctx(tmp_path, listed)
+    checkout = tmp_path / "work" / "checkout"
+    for rel, text in files.items():
+        _write(checkout / rel, text)
+    return _attempt(ctx, monkeypatch)
+
+
+@pytest.mark.parametrize(
+    ("files", "listed"),
+    [
+        ({"GEMINI.md": "Read @AGENTS.md first.\n", "AGENTS.md": "x\n"}, {"AGENTS.md"}),
+        ({"GEMINI.md": "@./docs/style.md\n", "docs/style.md": "x\n"}, {"docs/style.md"}),
+        (
+            {"GEMINI.md": "@a.md\n", "a.md": "@b/c.md\n", "b/c.md": "@../d.md\n", "d.md": "x\n"},
+            {"d.md"},
+        ),
+        ({"sub/GEMINI.md": "@../AGENTS.md\n", "AGENTS.md": "x\n"}, {"AGENTS.md"}),
+        ({"GEMINI.md": "@docs/x.md\n", "docs/x.md": "x\n"}, {"docs"}),
+    ],
+    ids=["direct", "dot-slash", "nested", "from-subdirectory", "changed-directory-entry"],
+)
+def test_a_context_file_importing_a_changed_file_is_refused(
+    files: dict[str, str], listed: set[str], tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """The CLI inlines imported files into the context the unchanged file sets up."""
+    result, spawned = _import_case(tmp_path, monkeypatch, files, frozenset(listed))
+
+    _assert_refused(result, spawned, "imports")
+
+
+def test_an_import_through_a_changed_link_is_refused(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    ctx = _split_ctx(tmp_path, frozenset({"notes/real.md"}))
+    checkout = tmp_path / "work" / "checkout"
+    _write(checkout / "GEMINI.md", "@guide.md\n")
+    _write(checkout / "notes" / "real.md")
+    (checkout / "guide.md").symlink_to("notes/real.md")
+
+    result, spawned = _attempt(ctx, monkeypatch)
+
+    _assert_refused(result, spawned, "imports")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "@AGENTS.md\r\nrest",
+        "intro\t@AGENTS.md\tmore",
+        "see `@AGENTS.md` in code",
+        "prose (@AGENTS.md).",
+        "@docs/../AGENTS.md",
+        "@CHECKOUT/AGENTS.md",
+    ],
+    ids=["crlf-start", "tabs", "code-span", "punctuation", "traversal", "absolute"],
+)
+def test_import_shapes_are_read_on_the_refusing_side(
+    text: str, tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """Line endings, tabs, code spans, punctuation, ``..`` and absolute paths all count."""
+    checkout = tmp_path / "work" / "checkout"
+    text = text.replace("CHECKOUT", str(checkout))
+    result, spawned = _import_case(
+        tmp_path, monkeypatch, {"GEMINI.md": text, "AGENTS.md": "x\n"}, frozenset({"AGENTS.md"})
+    )
+
+    _assert_refused(result, spawned, "imports")
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {"GEMINI.md": "@AGENTS.md and someone@example.com\n", "AGENTS.md": "@docs/a.md\n"},
+        {"GEMINI.md": "@a.md\n", "a.md": "@GEMINI.md\n"},
+    ],
+    ids=["unchanged-chain", "cycle"],
+)
+def test_an_unchanged_import_chain_runs(
+    files: dict[str, str], tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    result, spawned = _import_case(tmp_path, monkeypatch, files, frozenset({"src/app.py"}))
+
+    assert result.success is True
+    assert spawned
+
+
+# ---------------------------------------------------------------------------
+# CLI version
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("reported", ["0.71.0", None], ids=["other-version", "unreadable"])
+def test_a_cli_other_than_the_verified_version_is_refused(
+    reported: str | None, tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    import asyncio
+
+    ctx = _split_ctx(tmp_path)
+
+    async def _fake_install(_token: str | None = None) -> str:
+        return "/usr/bin/gemini"
+
+    def _no_cli(**_kwargs: Any) -> Any:
+        raise AssertionError("the CLI must not start")
+
+    monkeypatch.setattr(gemini_mod, "_install", _fake_install)
+    monkeypatch.setattr(gemini_mod, "_cli_version", lambda _cli: reported)
+    monkeypatch.setattr(gemini_mod, "_run_gemini_once", _no_cli)
+
+    result = asyncio.run(gemini_mod._run(ctx))
+
+    assert result.success is False
+    assert result.error.startswith("gemini run refused:")
+    assert gemini_mod.GEMINI_CLI_VERIFIED_VERSION in result.error
+
+
+def test_the_version_is_read_once_per_cli(tmp_path: Path) -> None:
+    """``--version`` runs once per CLI path; a fake CLI shows what it printed."""
+    import stat
+
+    fake = tmp_path / "gemini"
+    count = tmp_path / "count"
+    fake.write_text(f"#!/bin/sh\necho x >> {count}\necho 0.70.0\n", encoding="utf-8")
+    fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+    gemini_mod._cli_version.cache_clear()
+    try:
+        assert gemini_mod._cli_version(str(fake)) == "0.70.0"
+        assert gemini_mod._cli_version(str(fake)) == "0.70.0"
+        assert gemini_mod._version_refusal(str(fake)) is None
+    finally:
+        gemini_mod._cli_version.cache_clear()
+    assert count.read_text(encoding="utf-8").count("x") == 1
 
 
 def test_unprovable_listing_without_gemini_files_still_runs(
@@ -436,6 +630,7 @@ def test_a_refused_run_writes_no_settings_and_starts_no_cli(
         raise AssertionError("the CLI must not start")
 
     monkeypatch.setattr(gemini_mod, "_install", _fake_install)
+    monkeypatch.setattr(gemini_mod, "_cli_version", lambda _cli: "0.70.0")
     monkeypatch.setattr(gemini_mod, "_run_gemini_once", _no_cli)
 
     result = asyncio.run(gemini_mod._run(ctx))

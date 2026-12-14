@@ -57,12 +57,15 @@ difference between the two checks is in the
 
 ## A Gemini run is refused
 
-The error starts with `gemini run refused:`. The Gemini CLI would have loaded
-configuration from the checkout that no setting can switch off: a `.gemini/.env`
-file in the checkout or a directory above it, a `GEMINI.md` the pull request added
-or changed, or a change under `.gemini/` (also when the run cannot prove which files
-changed). Review that pull request with another agent, or remove a `.gemini/.env`
-that sits above a local checkout. Details:
+The error starts with `gemini run refused:`. Either the `gemini` CLI on the path
+is not the version mergeCraft supports (the error names it; install that version,
+as the Action image does), or the Gemini CLI would have loaded configuration from
+the checkout that no setting can switch off: a `.gemini/.env` file in the checkout
+or a directory above it, a `.gemini/settings.json` in the checkout, a `GEMINI.md`
+the pull request added or changed (or one that imports a changed file), or a
+change under `.gemini/` (also when the run cannot prove which files changed).
+Review that pull request with another agent, or remove a `.gemini/.env` that sits
+above a local checkout. Details:
 [REVIEW-CHECKS](REVIEW-CHECKS.md) (Gemini runs keep the checkout's own configuration out).
 
 ## A config change breaks the whole run
