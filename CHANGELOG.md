@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Deprecated
+
+- Import `AXIS_ORDER`, `AttentionAxis`, `AttentionLevel`, `AxisVerdict`, `MergeAttentionSection`
+  and `VerdictSource` from `mergecraft.merge_attention.types`. The package-level imports
+  remain available until the next major release.
+
 ### Added
 
 - Hosted editor, contract 2: a my-ci pipeline can hold reviewers in parallel as well as in
