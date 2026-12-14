@@ -369,20 +369,24 @@ a.toolbar-item:hover {
   gap: 0.75rem;
 }
 
-.inspector-pane:not(.inspector-pane--open) .inspector {
+/* Selection-only chrome: issues and the YAML diff stay full opacity when closed. */
+.inspector-selection {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  transition:
+    opacity var(--motion-duration-medium) var(--motion-ease-out),
+    transform var(--motion-duration-medium) var(--motion-ease-out);
+}
+
+.inspector-pane:not(.inspector-pane--open) .inspector-selection {
   opacity: 0.72;
   transform: translateX(6px);
 }
 
-.inspector-pane--open .inspector {
+.inspector-pane--open .inspector-selection {
   opacity: 1;
   transform: none;
-}
-
-.inspector-pane .inspector {
-  transition:
-    opacity var(--motion-duration-medium) var(--motion-ease-out),
-    transform var(--motion-duration-medium) var(--motion-ease-out);
 }
 
 .inspector.motion-swap {
