@@ -28,7 +28,7 @@ from mergecraft.action.review_state import (
     RunContext,
     SkipAgentReview,
 )
-from mergecraft.agents.lite import LiteOutcome
+from mergecraft.agents.lite import LiteOutcome, LiteStatus
 from mergecraft.config.settings import RepoSettings
 from mergecraft.evidence.run_packet import resolve_prepared_run_packet
 from mergecraft.run_outcome import RunOutcome
@@ -58,7 +58,7 @@ def _run(
     rules: list[dict[str, Any]] | None,
     event_base: str | None = None,
     full_pages: bool = False,
-    lite_status: str = "reviewed",
+    lite_status: LiteStatus = "reviewed",
     lite_settings: dict[str, Any] | None = None,
     live_head_sha: str | None = None,
 ) -> tuple[RunContext, _PullGitHub, list[dict[str, Any]]]:
@@ -224,7 +224,7 @@ async def test_a_policy_evaluation_error_stops_the_draft(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("lite_status", ["downgraded", "failed"])
 async def test_a_blocking_rule_fails_a_draft_whose_capped_call_was_unavailable(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lite_status: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lite_status: LiteStatus
 ) -> None:
     """The draft stops inconclusive, and the policy row it recorded still fails both checks."""
     from mergecraft.action.review_publish import _publish_policy_skip

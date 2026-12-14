@@ -10,7 +10,7 @@
       "source": "claude-code",
       "scenario": "error_exit0",
       "status": "not_captured",
-      "reason": "no error event with exit 0 in this run"
+      "reason": "the ok run carried no error event with exit 0"
     },
     {
       "source": "claude-code",

@@ -84,8 +84,20 @@ What it never does
 ------------------
 It never reads a credential from a file, never prints one, never targets
 ``alexhawat/mergeCraft``, and never writes outside ``--out`` except the
-temporary CLI homes above, which it removes (the Codex ``auth.json`` is the
-only file a key is written to). It is an
+temporary CLI homes above and Claude Code's temporary working directory
+below, which it removes (the Codex ``auth.json`` is the only file a key is
+written to).
+
+Claude Code runs in a fresh working directory inside the scenario's temporary
+directory. Its ``ok`` prompt asks for one ``Read`` of ``CLAUDE_OK_READ_FILE``,
+a short note the capture writes there, so the recording holds a tool call (a
+``tool_use`` block in an ``assistant`` message, its ``tool_result`` in a
+``user`` message) as well as the answer. The argv stays the product's: the
+``--disallowedTools`` deny list keeps writes, commands and web tools out, and
+no permission-skipping flag is passed. Every CLI's working directory (that
+temporary one, or the current directory) is registered with the sanitiser,
+which rewrites it to ``<WORKDIR>`` and keeps the rest of each path; a form of
+Claude Code's working directory left over refuses the capture. It is an
 operator tool run by hand outside CI, so ``CAPTURE_INVOCATIONS`` carries the
 non-CI argv: the CI-only ``-y`` and ``--dangerously-skip-permissions`` flags are
 not part of a capture.
@@ -159,6 +171,27 @@ SYSTEM_PROMPT: Final[str] = (
     "Reply with the single word OK."
 )
 CAPTURE_PROMPT: Final[str] = "Reply with the single word OK."
+
+#: The Claude Code ``ok`` run reads this file, which the capture writes into the
+#: scenario's temporary working directory, so the recording also holds one tool
+#: call: a ``tool_use`` block in an ``assistant`` message and its ``tool_result``
+#: block in a ``user`` message. ``Read`` inside the working directory needs no
+#: permission prompt; the product's ``--disallowedTools`` deny list keeps every
+#: write, command and web tool out of the run, and no permission-skipping flag is
+#: passed, so the run stays non-interactive and read-only.
+CLAUDE_OK_READ_FILE: Final[str] = "capture-note.txt"
+CLAUDE_OK_READ_CONTENT: Final[str] = "mergeCraft capture note. There is nothing to review here.\n"
+CLAUDE_OK_PROMPT: Final[str] = (
+    f"Use the Read tool once to read the file {CLAUDE_OK_READ_FILE} in the current working "
+    "directory. Use no other tool. Then reply with the single word OK."
+)
+
+#: What Claude Code turns a working-directory path into to name its project.
+_PROJECT_NAME_UNSAFE: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z0-9]")
+
+#: Sources that run in a fresh directory inside the scenario's temporary
+#: directory instead of the operator's current directory.
+WORKDIR_SOURCES: Final[frozenset[str]] = frozenset({"claude-code"})
 
 #: The argv each CLI is captured with (D5). Values are placeholders the script
 #: fills in; ``tests/scripts/test_capture_invocations.py`` keeps this table and
@@ -659,12 +692,15 @@ def _write_provider_capture(
     kept_lines: int | None,
     notes: str,
     forbid_literals: Mapping[str, str],
+    workdirs: Sequence[str] = (),
 ) -> None:
     # Both files together: a run identifier in the stream and in stderr gets
     # the same placeholder, no numeric placeholder equals a number either file
     # holds, and the counts cover the whole capture.
     files = sanitise_files(
-        {"stream.ndjson": stdout, "stderr.txt": stderr}, forbid_literals=forbid_literals
+        {"stream.ndjson": stdout, "stderr.txt": stderr},
+        forbid_literals=forbid_literals,
+        workdirs=workdirs,
     )
     stream, errors = files["stream.ndjson"], files["stderr.txt"]
     rules = {entry["rule"]: int(entry["count"]) for entry in errors.rules}
@@ -707,6 +743,7 @@ def _run_cli(
     *,
     env: dict[str, str],
     stdin_text: str | None,
+    cwd: Path | None = None,
 ) -> tuple[int, str, str]:
     completed = subprocess.run(
         list(argv),
@@ -714,6 +751,7 @@ def _run_cli(
         capture_output=True,
         text=True,
         env=env,
+        cwd=cwd,
         timeout=CLI_TIMEOUT_SECONDS,
         check=False,
     )
@@ -894,6 +932,22 @@ class _OkRun:
     version: str
     argv: tuple[str, ...]
     notes: str
+    workdirs: tuple[str, ...] = ()
+
+
+def _capture_prompt(source: str, scenario: str) -> str:
+    """The user prompt a scenario hands its CLI."""
+    if source == "claude-code" and scenario == "ok":
+        return CLAUDE_OK_PROMPT
+    return CAPTURE_PROMPT
+
+
+def _prepared_workdir(scratch: Path) -> Path:
+    """A working directory holding only the note the Claude Code ``ok`` run reads."""
+    workdir = scratch / "workdir"
+    workdir.mkdir(mode=0o700)
+    (workdir / CLAUDE_OK_READ_FILE).write_text(CLAUDE_OK_READ_CONTENT, encoding="utf-8")
+    return workdir
 
 
 def _join_notes(*parts: str) -> str:
@@ -936,17 +990,36 @@ def _capture_provider(
     recorded_argv = _capture_argv(source)
     stdin_text: str | None = None
     if source in STDIN_SOURCES:
-        stdin_text = f"{SYSTEM_PROMPT}\n\n{CAPTURE_PROMPT}"
+        stdin_text = f"{SYSTEM_PROMPT}\n\n{_capture_prompt(source, scenario)}"
     with tempfile.TemporaryDirectory(prefix="mergecraft-capture-") as scratch:
         mcp_config = Path(scratch) / "mcp.json"
         mcp_config.write_text('{"mcpServers": {}}', encoding="utf-8")
         argv = _resolve_argv(source, mcp_config_path=mcp_config)
+        workdir: Path | None = None
+        if source in WORKDIR_SOURCES:
+            workdir = _prepared_workdir(Path(scratch))
+            # The sanitiser rewrites the registered working directory to
+            # ``<WORKDIR>``; any form of it left over (the CLI's project-name
+            # form of the path, say) refuses the capture instead of being
+            # recorded.
+            forbid_literals = {
+                **forbid_literals,
+                "capture-workdir": str(workdir),
+                "capture-workdir-resolved": str(workdir.resolve()),
+                "capture-workdir-project-name": _PROJECT_NAME_UNSAFE.sub(
+                    "-", str(workdir.resolve())
+                ),
+            }
+        run_dir = workdir if workdir is not None else Path.cwd()
+        workdirs = tuple(dict.fromkeys((str(run_dir), str(run_dir.resolve()))))
         with _prepared_environment(source, scenario, Path(scratch)) as env:
             return _capture_provider_with_argv(
                 source,
                 scenario,
                 argv=argv,
                 env=env,
+                cwd=workdir,
+                workdirs=workdirs,
                 recorded_argv=recorded_argv,
                 stdin_text=stdin_text,
                 version=version,
@@ -963,6 +1036,8 @@ def _capture_provider_with_argv(
     *,
     argv: Sequence[str],
     env: dict[str, str],
+    cwd: Path | None = None,
+    workdirs: Sequence[str] = (),
     recorded_argv: Sequence[str],
     stdin_text: str | None,
     version: str,
@@ -972,7 +1047,7 @@ def _capture_provider_with_argv(
     index: _Index,
 ) -> _OkRun | None:
     try:
-        exit_code, stdout, stderr = _run_cli(argv, env=env, stdin_text=stdin_text)
+        exit_code, stdout, stderr = _run_cli(argv, env=env, stdin_text=stdin_text, cwd=cwd)
     except (OSError, subprocess.SubprocessError) as exc:
         index.skipped(source, scenario, f"the CLI could not run: {exc}")
         return None
@@ -999,6 +1074,7 @@ def _capture_provider_with_argv(
             kept_lines=len(kept) if truncated else None,
             notes=notes,
             forbid_literals=forbid_literals,
+            workdirs=workdirs,
         )
         index.captured(source, "ok")
         if _has_error_event(stdout):
@@ -1015,12 +1091,17 @@ def _capture_provider_with_argv(
                 kept_lines=None,
                 notes=_join_notes(notes, "derived from the ok run"),
                 forbid_literals=forbid_literals,
+                workdirs=workdirs,
             )
             index.captured(source, "error_exit0")
         else:
             index.skipped(source, "error_exit0", "the ok run carried no error event with exit 0")
         return _OkRun(
-            stdout="\n".join(kept), version=version, argv=tuple(recorded_argv), notes=notes
+            stdout="\n".join(kept),
+            version=version,
+            argv=tuple(recorded_argv),
+            notes=notes,
+            workdirs=tuple(workdirs),
         )
     if scenario == "error_exit0":
         if exit_code == 0 and _has_error_event(stdout):
@@ -1037,6 +1118,7 @@ def _capture_provider_with_argv(
                 kept_lines=None,
                 notes=notes,
                 forbid_literals=forbid_literals,
+                workdirs=workdirs,
             )
             index.captured(source, scenario)
         else:
@@ -1058,6 +1140,7 @@ def _capture_provider_with_argv(
         kept_lines=len(kept) if truncated else None,
         notes=notes,
         forbid_literals=forbid_literals,
+        workdirs=workdirs,
     )
     index.captured(source, scenario)
     return None
@@ -1100,6 +1183,7 @@ def _capture_truncated(
             f"of {len(lines)} lines",
         ),
         forbid_literals=forbid_literals,
+        workdirs=ok_run.workdirs,
     )
     index.captured(source, "truncated")
 
