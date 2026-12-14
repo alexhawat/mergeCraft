@@ -169,7 +169,8 @@ _KEPT_SECRETS = {
     "gitlab": "glpat-" + _RANDOM[:20],
     "stripe": "sk_live_" + _RANDOM[:24],
     "huggingface": "hf_" + _RANDOM[:34],
-    "slack": "xoxb-123456789012-123456789012-" + _RANDOM[:24],
+    # Assembled from parts so that no credential-shaped literal stands in this file.
+    "slack": "-".join(("xo" + "xb", "1234" * 3, "1234" * 3, _RANDOM[:24])),
     "openai_project": "sk-proj-" + _RANDOM,
     "alnum40": _RANDOM,
     "base64url": _RANDOM[:20] + "-" + _RANDOM[20:] + "_x",
