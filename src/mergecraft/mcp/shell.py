@@ -554,14 +554,17 @@ def shell_tool(ctx: ToolContext) -> ToolSpec:
 
         # Spawn + wait are blocking; run them off the event loop so a slow
         # command does not stall every other MCP request on this loop.
-        stdout_b, stderr_b, returncode, timed_out = await run_blocking(
-            _run_foreground,
-            command,
-            env=env,
-            cwd=cwd,
-            timeout_s=timeout_ms / 1000,
-            isolate_network=isolate_network,
-        )
+        from mergecraft.mcp.gemini_tree_guard import in_place_operation
+
+        with in_place_operation(ctx):
+            stdout_b, stderr_b, returncode, timed_out = await run_blocking(
+                _run_foreground,
+                command,
+                env=env,
+                cwd=cwd,
+                timeout_s=timeout_ms / 1000,
+                isolate_network=isolate_network,
+            )
         stdout = (stdout_b or b"").decode("utf-8", errors="replace")
         stderr = (stderr_b or b"").decode("utf-8", errors="replace")
         output = f"{stdout}\n{stderr}".strip() if stderr else stdout.strip()

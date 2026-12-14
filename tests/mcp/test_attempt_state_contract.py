@@ -104,6 +104,7 @@ RETAINED_ATTEMPT_FIELDS = {
     # must stick for the rest of the run.
     "gemini_tree_guards",
     "gemini_tree_refusal",
+    "in_place_operations",
     "prepush_failure_count",
     "previous_plan_body",
     "primary_repo_key",

@@ -941,19 +941,30 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
     # An install begun at run start writes into the checkout; let it finish so
     # the check below sees the tree the CLI will run in.
     await _await_dependency_installation(ctx)
-    refusal = _version_refusal(cli) or _checkout_refusal(ctx)
+    refusal = _version_refusal(cli)
     if refusal is not None:
         return _refused_result(refusal)
 
-    render_result = render_for_run(ctx, "gemini")
-    subagent_block = render_result.payload if isinstance(render_result.payload, str) else None
-    write_mcp_config(ctx)
-    # While the CLI runs, mergeCraft's own tools check any tree they are about
-    # to produce against the same rule, or refuse (``mcp.gemini_tree_guard``).
-    from mergecraft.mcp.gemini_tree_guard import enter_gemini_run, leave_gemini_run
+    # From here until the run ends, mergeCraft's own tools check any tree they
+    # are about to produce against the same rule (``mcp.gemini_tree_guard``).
+    # The guard is taken before the pre-run check, after waiting for writes
+    # into the tree that began before it, so the check sees their result.
+    from mergecraft.mcp.gemini_tree_guard import (
+        enter_gemini_run,
+        leave_gemini_run,
+        settle_in_place_operations,
+    )
 
     guarded = enter_gemini_run(ctx.tool_state, Path(cli_working_directory(ctx)))
     try:
+        refusal = await settle_in_place_operations(ctx.tool_state) or await asyncio.to_thread(
+            _checkout_refusal, ctx
+        )
+        if refusal is not None:
+            return _refused_result(refusal)
+        render_result = render_for_run(ctx, "gemini")
+        subagent_block = render_result.payload if isinstance(render_result.payload, str) else None
+        write_mcp_config(ctx)
         # Blocking Popen/wait/stream consume runs in a worker thread so
         # ``asyncio.wait_for`` in ``main`` can preempt the coroutine (W9.2).
         initial = await asyncio.to_thread(

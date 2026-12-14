@@ -315,12 +315,16 @@ def run_static_checks_tool(ctx: ToolContext) -> ToolSpec:
         # are withheld when isolation is unavailable; only the wording differs
         # by provenance.
         tier = ctx.trust_tier
-        # While a Gemini CLI run uses this tree, gates run in the untrusted
-        # sandbox's copy-on-write view too, so nothing they write lands in it
-        # (``mcp.gemini_tree_guard``).
-        from mergecraft.mcp.gemini_tree_guard import tree_is_guarded
+        # The Gemini reviewer's gates run in the untrusted sandbox's
+        # copy-on-write view too, so nothing they write lands in its tree
+        # (``mcp.gemini_tree_guard``). Other callers' gates run as usual.
+        from mergecraft.mcp.gemini_tree_guard import (
+            gemini_reads_only,
+            in_place_operation,
+            note_peer_in_place_run,
+        )
 
-        if tier == "untrusted" or tree_is_guarded(ctx, root):
+        if tier == "untrusted" or gemini_reads_only():
             outcomes, substitutions, reason = await _run_untrusted_checks(
                 ctx, checks=checks, root=root
             )
@@ -329,11 +333,14 @@ def run_static_checks_tool(ctx: ToolContext) -> ToolSpec:
         # Trusted gates run in place and may write build output into the checkout.
         # Re-pin the read-only integrity baseline around them, as ``checkout_pr``
         # does, after first checking the agent changed nothing before the call.
+        # In place: a Gemini run on this tree ends (its tree may now change).
+        note_peer_in_place_run(ctx, root, "run_static_checks")
         baseline = ctx.tool_state.review_tree_baseline
         if baseline is not None:
             await run_blocking(baseline.before_boundary, "run_static_checks")
         try:
-            outcomes = await run_blocking(run_checks, checks, root=root, tier=tier)
+            with in_place_operation(ctx):
+                outcomes = await run_blocking(run_checks, checks, root=root, tier=tier)
         finally:
             if baseline is not None:
                 await run_blocking_cleanup(baseline.after_boundary)

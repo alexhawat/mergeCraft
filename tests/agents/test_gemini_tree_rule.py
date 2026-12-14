@@ -626,3 +626,84 @@ def test_env_files_above_the_resolved_working_directory_are_found(
 
     _assert_refused(result, ".gemini/.env")
     assert not spawned
+
+
+# ---------------------------------------------------------------------------
+# Writes that began before the Gemini run took its guard
+# ---------------------------------------------------------------------------
+
+
+def test_the_pre_run_check_waits_for_an_in_flight_write_and_sees_it(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """A peer's in-place operation started first; the check runs after it finished."""
+    import threading
+
+    from mergecraft.mcp import gemini_tree_guard
+
+    ctx = _ctx(tmp_path)
+    ctx.tool_state.in_place_operations = 1
+    guarded = threading.Event()
+    real_enter = gemini_tree_guard.enter_gemini_run
+
+    def _enter(tool_state: Any, workdir: Path) -> str:
+        key = real_enter(tool_state, workdir)
+        guarded.set()
+        return key
+
+    def _peer_finishes() -> None:
+        # The peer's write lands only after the Gemini run has taken its guard.
+        assert guarded.wait(timeout=30)
+        _write(_checkout(tmp_path) / "build" / "GEMINI.md")
+        ctx.tool_state.in_place_operations = 0
+
+    def _no_cli(**_kwargs: Any) -> Any:
+        raise AssertionError("the CLI must not start")
+
+    monkeypatch.setattr(gemini_tree_guard, "enter_gemini_run", _enter)
+    peer = threading.Thread(target=_peer_finishes)
+    peer.start()
+    try:
+        result = _run_driver(ctx, monkeypatch, _no_cli)
+    finally:
+        peer.join()
+
+    _assert_refused(result, "GEMINI.md")
+    assert ctx.tool_state.gemini_tree_guards == {}
+
+
+def test_an_in_flight_write_that_does_not_end_refuses_the_run(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    from mergecraft.mcp import gemini_tree_guard
+
+    ctx = _ctx(tmp_path)
+    ctx.tool_state.in_place_operations = 1
+    monkeypatch.setattr(gemini_tree_guard, "_IN_FLIGHT_WAIT_S", 0.2)
+
+    def _no_cli(**_kwargs: Any) -> Any:
+        raise AssertionError("the CLI must not start")
+
+    result = _run_driver(ctx, monkeypatch, _no_cli)
+
+    _assert_refused(result, "still running")
+
+
+def test_a_peers_live_background_process_refuses_the_run(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    import os
+
+    from mergecraft.mcp.tool_state import BackgroundProcess
+
+    ctx = _ctx(tmp_path)
+    ctx.tool_state.background_processes["bg-1"] = BackgroundProcess(
+        pid=os.getpid(), output_path="", pid_path=""
+    )
+
+    def _no_cli(**_kwargs: Any) -> Any:
+        raise AssertionError("the CLI must not start")
+
+    result = _run_driver(ctx, monkeypatch, _no_cli)
+
+    _assert_refused(result, "background process")

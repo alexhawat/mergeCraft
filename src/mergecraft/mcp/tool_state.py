@@ -505,6 +505,10 @@ class ToolState:
     # tools that would change such a tree check the result against the Gemini
     # context-file rule first (``mcp/gemini_tree_guard.py``).
     gemini_tree_guards: dict[str, int] = field(default_factory=dict)
+    # Operations that may write into the checkout and are running now (a peer's
+    # in-place gates or analyzers, a checkout, a shell command). A Gemini run
+    # waits for them before its pre-run check.
+    in_place_operations: int = 0
     # Why a Gemini run was refused by a check during or after the run; once set,
     # every later Gemini attempt of this run is refused too.
     gemini_tree_refusal: str | None = None

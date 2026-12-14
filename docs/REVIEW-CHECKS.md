@@ -675,12 +675,14 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   again before mergeCraft's own tools change the files during the run (a `checkout_pr`
   by the Gemini reviewer that would bring such a file in is refused and ends its run;
   the shell and dependency installs, whose effect cannot be checked beforehand, are not
-  available to it, which is an ordinary tool error; analyzers and static checks run with
-  the checkout read-only, as on the untrusted tier, for every reviewer while a Gemini run
-  uses the tree), and once more when the run ends: a run that ends with such a file on disk is discarded, whatever the model
-  answered. Other reviewers working on the same checkout are never blocked: when one of
-  them checks out a tree with such a file, its checkout goes ahead and the Gemini run is
-  ended instead. From the moment the Gemini run is refused, mergeCraft stops the CLI and
+  available to it, which is an ordinary tool error; the Gemini reviewer's own analyzers and static
+  checks run with the checkout read-only, as on the untrusted tier, so tools installed in
+  the repository are withheld for it and its report says so), and once more when the run ends: a run that ends with such a file on disk is discarded, whatever the model
+  answered. Other reviewers working on the same checkout are never blocked and their tools
+  run and report exactly as without a Gemini run: when one of them checks out a tree with
+  such a file, or runs repository tools in place (analyzers or static checks on the trusted
+  tier), its work goes ahead and a Gemini reviewer running at the same time is ended; the
+  review continues with the others. From the moment the Gemini run is refused, mergeCraft stops the CLI and
   refuses every further tool call from it, publishing included. Only a file that reaches
   the disk by a path none of these checks sees is left to the end-of-run check: the
   result is then discarded, but anything the Gemini reviewer posted before that moment

@@ -64,7 +64,12 @@ configured reviewer. The Gemini reviewer cannot be used in a repository that hol
 folder above it: the Gemini CLI loads such files as its own instructions and
 configuration, and mergeCraft cannot switch that off. A run is also refused, and its
 answer discarded, when such a file appears during the run (for example when the pull
-request adds one and the reviewer checks the pull request out). The error also
+request adds one and the reviewer checks the pull request out). It also appears when another reviewer on the same checkout runs
+repository tools in place (analyzers or static checks on the trusted tier) while the
+Gemini reviewer runs: that Gemini run is ended and the review continues with the others.
+A Gemini reviewer runs analyzers with a read-only checkout, so tools installed in the
+repository (a type checker in `.venv`, say) are withheld for it; the analyzer rows say
+so. The error also
 appears when the `gemini` CLI on the path is not the version mergeCraft supports (the
 error names it; install that version, as the Action image does). Configure another
 reviewer for such repositories, or remove a `.gemini/.env` that sits above a local

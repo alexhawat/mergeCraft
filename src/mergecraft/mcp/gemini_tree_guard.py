@@ -17,8 +17,10 @@ whose result cannot be inspected beforehand trips the rule outright):
   sets the run's Gemini refusal (``gemini_tree_refusal``), since the tree is no
   longer safe for the Gemini run.
 
-Analyzers and static checks need no refusal: on a guarded tree they run with
-the checkout read-only (the untrusted tier's isolation) for every caller.
+Analyzers and static checks need no refusal. The Gemini caller's run with the
+checkout read-only (the untrusted tier's isolation, repository-installed tools
+withheld); another reviewer's run exactly as without a Gemini run, and when
+they run in place they end the Gemini run (:func:`note_peer_in_place_run`).
 
 Once that refusal is set it sticks: the Gemini run's result is discarded, the
 driver stops the CLI, and every further tool call on the Gemini route is
@@ -29,6 +31,7 @@ from __future__ import annotations
 
 import contextlib
 import subprocess
+import threading
 from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -141,15 +144,107 @@ def _decide(ctx: ToolContext, reason: str, *, gemini_run_ends: bool = False) -> 
     _record(ctx, reason)
 
 
-def tree_is_guarded(ctx: ToolContext, path: Path) -> bool:
-    """Whether ``path`` lies in a tree a Gemini run is using (or the caller is Gemini).
+# Why repository-installed tools are not used for a Gemini caller's analyzers.
+GEMINI_READ_ONLY_REASON = (
+    "withheld: the Gemini reviewer runs analyzers with a read-only checkout, so tools "
+    "installed in the repository are not used"
+)
 
-    Tools that can run in an isolated write view (analyzers, static checks)
-    use it for such a tree, so nothing they do lands in it.
+
+def gemini_reads_only() -> bool:
+    """Whether the call being served must run analyzers and gates read-only.
+
+    Only the Gemini caller does: its analyzers run at the untrusted tier's
+    isolation and its gates in the copy-on-write view, so nothing they do
+    lands in the tree. Other reviewers' tools run exactly as without a
+    Gemini run (see :func:`note_peer_in_place_run`).
+    """
+    return caller_is_gemini()
+
+
+def note_peer_in_place_run(ctx: ToolContext, path: Path, operation: str) -> None:
+    """Record that another reviewer is about to write into a tree a Gemini run uses.
+
+    Called by tools that run in place (writable checkout) for a caller that is
+    not the Gemini run; the operation proceeds unchanged, and the Gemini run
+    ends because its tree may now change.
     """
     if caller_is_gemini():
+        return
+    if any(_same_tree(path, Path(workdir)) for workdir in ctx.tool_state.gemini_tree_guards):
+        _record(
+            ctx,
+            f"{REFUSAL_PREFIX} another reviewer ran {operation} in place on the tree the "
+            "Gemini CLI runs in, so the tree may now hold files the CLI would load as its "
+            "own instructions",
+        )
+
+
+_IN_PLACE_LOCK = threading.Lock()
+_IN_FLIGHT_WAIT_S = 600.0
+_IN_FLIGHT_POLL_S = 0.1
+
+
+def _live_background_processes(tool_state: Any) -> bool:
+    import os
+
+    for proc in list(getattr(tool_state, "background_processes", {}).values()):
+        pid = getattr(proc, "pid", None)
+        if not isinstance(pid, int):
+            continue
+        try:
+            os.kill(pid, 0)
+        except (ProcessLookupError, PermissionError):
+            continue
+        except OSError:
+            return True
         return True
-    return any(_same_tree(path, workdir) for workdir in _gemini_workdirs(ctx))
+    return False
+
+
+async def settle_in_place_operations(
+    tool_state: Any, *, timeout_s: float | None = None
+) -> str | None:
+    """Wait for in-place operations begun before a Gemini run took its guard.
+
+    Returns ``None`` once none is running, or the refusal text when one is
+    still running after the wait, or when a background process another
+    reviewer started may still be writing (it cannot be waited for).
+    """
+    import asyncio
+    import time
+
+    if _live_background_processes(tool_state):
+        return (
+            f"{REFUSAL_PREFIX} a background process another reviewer started is still "
+            "running in the tree, so the tree cannot be checked before the Gemini run"
+        )
+    deadline = time.monotonic() + (_IN_FLIGHT_WAIT_S if timeout_s is None else timeout_s)
+    while tool_state.in_place_operations > 0:
+        if time.monotonic() > deadline:
+            return (
+                f"{REFUSAL_PREFIX} another reviewer's operation that writes into the tree "
+                "is still running, so the tree cannot be checked before the Gemini run"
+            )
+        await asyncio.sleep(_IN_FLIGHT_POLL_S)
+    return None
+
+
+@contextlib.contextmanager
+def in_place_operation(ctx: ToolContext) -> Iterator[None]:
+    """Count an operation that may write into the checkout while it runs.
+
+    A Gemini run registers its guard first and then waits for the count to
+    drop to zero before its pre-run check, so an operation that started
+    before the guard existed has finished, and its writes are seen.
+    """
+    with _IN_PLACE_LOCK:
+        ctx.tool_state.in_place_operations += 1
+    try:
+        yield
+    finally:
+        with _IN_PLACE_LOCK:
+            ctx.tool_state.in_place_operations -= 1
 
 
 def refuse_uninspectable(ctx: ToolContext, operation: str) -> None:

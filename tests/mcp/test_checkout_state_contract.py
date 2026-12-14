@@ -75,6 +75,7 @@ RETAINED_TOOL_FIELDS = {
     # must stick for the rest of the run.
     "gemini_tree_guards",
     "gemini_tree_refusal",
+    "in_place_operations",
     "primary_repo_key",
     "progress_comment",
     "reapproval",

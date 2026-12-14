@@ -14,7 +14,7 @@ the Gemini run instead. Outside a Gemini run nothing changes.
 from __future__ import annotations
 
 import subprocess
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import pytest
 from tests.mcp.test_checkout import _ctx_for, _git, _StubGitHub
@@ -214,40 +214,77 @@ async def test_awaiting_an_install_that_never_started_is_refused_too(tmp_path: P
     assert ctx.tool_state.gemini_tree_refusal is None
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("gemini_caller", [True, False], ids=["gemini", "other-reviewer"])
-async def test_static_checks_on_a_guarded_tree_run_in_the_isolated_view(
-    gemini_caller: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Trusted gates would run in place; on a guarded tree they use the untrusted sandbox view."""
-    import contextlib
-
+def _static_ctx(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tier: Literal["trusted", "untrusted"]
+) -> Any:
     from mergecraft.mcp import static_checks
     from mergecraft.review_checks import StaticCheckConfig
 
     repo, head = _origin_with_pr(tmp_path, lambda work: None)
     ctx = give_review_scope(_gemini_ctx(repo, head, tmp_path))
-    assert ctx.trust_tier == "trusted"
-    ctx.static_checks = [StaticCheckConfig(name="touch", command=f"touch {repo}/GEMINI.md")]
+    ctx.trust_tier = tier
+    ctx.static_checks = [StaticCheckConfig(name="lint", command="true")]
     ctx.static_checks_enabled = True
-    isolated: list[bool] = []
+    seen: list[str] = []
 
     async def _isolated(_ctx: Any, *, checks: Any, root: Any) -> Any:
-        isolated.append(True)
+        seen.append("isolated")
         return [], [], "withheld in this test"
 
-    def _no_in_place(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("gates must not run in place on a guarded tree")
+    def _in_place(*_args: Any, **_kwargs: Any) -> Any:
+        seen.append("in-place")
+        return []
 
     monkeypatch.setattr(static_checks, "_run_untrusted_checks", _isolated)
-    monkeypatch.setattr(static_checks, "run_checks", _no_in_place)
+    monkeypatch.setattr(static_checks, "run_checks", _in_place)
+    return ctx, seen
 
-    with bind_gemini_caller() if gemini_caller else contextlib.nullcontext():
+
+@pytest.mark.asyncio
+async def test_the_gemini_callers_gates_run_in_the_isolated_view(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Trusted gates would run in place; the Gemini reviewer's use the copy-on-write view."""
+    from mergecraft.mcp import static_checks
+
+    ctx, seen = _static_ctx(tmp_path, monkeypatch, "trusted")
+
+    with bind_gemini_caller():
         result = await static_checks.run_static_checks_tool(ctx).execute({})
 
     assert result.is_error is False, result.content[0]["text"]
-    assert isolated == [True]
-    assert not (repo / "GEMINI.md").exists()
+    assert seen == ["isolated"]
+    assert ctx.tool_state.gemini_tree_refusal is None
+
+
+@pytest.mark.asyncio
+async def test_a_peers_gates_run_unchanged_and_in_place_end_the_gemini_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Gemini run never changes what another reviewer's tools do."""
+    from mergecraft.mcp import static_checks
+
+    ctx, seen = _static_ctx(tmp_path, monkeypatch, "trusted")
+
+    result = await static_checks.run_static_checks_tool(ctx).execute({})
+
+    assert result.is_error is False, result.content[0]["text"]
+    assert seen == ["in-place"]
+    assert ctx.tool_state.gemini_tree_refusal is not None
+
+
+@pytest.mark.asyncio
+async def test_a_peers_isolated_gates_leave_the_gemini_run_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.mcp import static_checks
+
+    ctx, seen = _static_ctx(tmp_path, monkeypatch, "untrusted")
+
+    result = await static_checks.run_static_checks_tool(ctx).execute({})
+
+    assert result.is_error is False, result.content[0]["text"]
+    assert seen == ["isolated"]
     assert ctx.tool_state.gemini_tree_refusal is None
 
 
@@ -377,28 +414,115 @@ async def test_checkout_repo_into_the_tree_is_refused_for_the_gemini_caller(
     assert ctx.tool_state.gemini_tree_refusal is None
 
 
-@pytest.mark.parametrize(
-    ("guarded", "gemini_caller", "expected"),
-    [(True, True, "untrusted"), (True, False, "untrusted"), (False, False, "trusted")],
-    ids=["gemini", "other-reviewer-same-tree", "no-gemini-run"],
-)
-def test_analyzers_run_with_a_read_only_checkout_on_a_guarded_tree(
-    guarded: bool, gemini_caller: bool, expected: str, tmp_path: Path
-) -> None:
-    """The untrusted tier's isolation: the source is mounted read-only for the analyzers."""
+def _analyzer_call(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    tier: Literal["trusted", "untrusted"],
+    gemini_caller: bool,
+) -> tuple[Any, dict[str, Any]]:
+    """Run ``run_analyzers`` with the pipeline replaced; return what the pipeline saw."""
+    import asyncio
     import contextlib
 
-    from mergecraft.mcp.analyzers import _resolve_tier
+    from mergecraft.analyzers import pipeline, resolve
+    from mergecraft.mcp.analyzers import run_analyzers_tool
 
     repo, head = _origin_with_pr(tmp_path, lambda work: None)
-    ctx = _gemini_ctx(repo, head, tmp_path)
-    if not guarded:
-        ctx.tool_state.gemini_tree_guards.clear()
-    assert ctx.trust_tier == "trusted"
+    ctx = give_review_scope(_gemini_ctx(repo, head, tmp_path))
+    ctx.trust_tier = tier
+    seen: dict[str, Any] = {}
+
+    def _pipeline(**kwargs: Any) -> Any:
+        seen["tier"] = kwargs["tier"]
+        seen["withheld"] = resolve._REPO_TOOLS_WITHHELD.get()
+        seen["in_place_operations"] = ctx.tool_state.in_place_operations
+        raise RuntimeError("pipeline replaced in this test")
+
+    monkeypatch.setattr(pipeline, "run_analyzer_pipeline", _pipeline)
+
+    async def _call() -> Any:
+        return await run_analyzers_tool(ctx).execute({"changed_files": ["change.py"]})
 
     with bind_gemini_caller() if gemini_caller else contextlib.nullcontext():
-        assert _resolve_tier(ctx, repo) == expected
+        asyncio.run(_call())
+    return ctx, seen
+
+
+def test_a_peers_analyzers_run_as_without_a_gemini_run_and_end_it_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, seen = _analyzer_call(tmp_path, monkeypatch, tier="trusted", gemini_caller=False)
+
+    assert seen == {"tier": "trusted", "withheld": None, "in_place_operations": 1}
+    assert ctx.tool_state.gemini_tree_refusal is not None
+
+
+def test_a_peers_read_only_analyzers_leave_the_gemini_run_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx, seen = _analyzer_call(tmp_path, monkeypatch, tier="untrusted", gemini_caller=False)
+
+    assert seen == {"tier": "untrusted", "withheld": None, "in_place_operations": 0}
     assert ctx.tool_state.gemini_tree_refusal is None
+
+
+def test_the_gemini_callers_analyzers_run_read_only_with_a_truthful_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.mcp.gemini_tree_guard import GEMINI_READ_ONLY_REASON
+
+    ctx, seen = _analyzer_call(tmp_path, monkeypatch, tier="trusted", gemini_caller=True)
+
+    assert seen == {
+        "tier": "untrusted",
+        "withheld": GEMINI_READ_ONLY_REASON,
+        "in_place_operations": 0,
+    }
+    assert ctx.tool_state.gemini_tree_refusal is None
+
+
+def _repo_with_type_checker(tmp_path: Path) -> Path:
+    import stat
+
+    repo = tmp_path / "typed"
+    (repo / ".venv" / "bin").mkdir(parents=True)
+    (repo / "mypy.ini").write_text("[mypy]\n", encoding="utf-8")
+    tool = repo / ".venv" / "bin" / "mypy"
+    tool.write_text("#!/bin/sh\necho mypy 1.0\n", encoding="utf-8")
+    tool.chmod(tool.stat().st_mode | stat.S_IXUSR)
+    return repo
+
+
+def test_a_withheld_repository_tool_reads_truthfully_and_peers_resolve_unchanged(
+    tmp_path: Path,
+) -> None:
+    """Same inputs: repo-native without the Gemini read-only scope, a truthful skip with it."""
+    from mergecraft.analyzers.registry import get_manifest
+    from mergecraft.analyzers.resolve import resolve_analyzer, withhold_repo_tools
+    from mergecraft.mcp.gemini_tree_guard import GEMINI_READ_ONLY_REASON
+
+    repo = _repo_with_type_checker(tmp_path)
+    manifest = get_manifest("mypy")
+    kwargs: dict[str, Any] = {
+        "manifest": manifest,
+        "repo_root": repo,
+        "repo_has_tool": True,
+        "repo_tool_path": str(repo / ".venv" / "bin" / "mypy"),
+        "tier": "trusted",
+    }
+
+    peer = resolve_analyzer(**kwargs)
+    no_gemini = resolve_analyzer(**kwargs)
+    with withhold_repo_tools(GEMINI_READ_ONLY_REASON):
+        gemini = resolve_analyzer(**{**kwargs, "tier": "untrusted"})
+
+    assert peer == no_gemini
+    assert peer.mode == "repo-native"
+    assert gemini.mode == "skip"
+    assert gemini.reason is not None
+    assert GEMINI_READ_ONLY_REASON in gemini.reason
+    assert "not installed" not in gemini.reason
 
 
 # ---------------------------------------------------------------------------
@@ -409,7 +533,7 @@ def test_analyzers_run_with_a_read_only_checkout_on_a_guarded_tree(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tier", ["trusted", "untrusted"])
 async def test_a_gemini_review_flow_on_a_clean_repository_records_nothing_sticky(
-    tier: str, tmp_path: Path
+    tier: Literal["trusted", "untrusted"], tmp_path: Path
 ) -> None:
     """checkout_pr, run_analyzers, read-only git and the verdict, as the Review mode asks."""
     from mergecraft.mcp.analyzers import run_analyzers_tool

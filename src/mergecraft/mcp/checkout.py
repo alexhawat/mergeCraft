@@ -23,7 +23,12 @@ from mergecraft.analyzers.trust import analyzers_enabled
 from mergecraft.config.trust_policy import is_fork_pull_request
 from mergecraft.diff import changed_paths_in_diff
 from mergecraft.mcp.checkout_state import invalidate_checkout_review_state
-from mergecraft.mcp.gemini_tree_guard import refuse_checkout_target, tree_is_guarded
+from mergecraft.mcp.gemini_tree_guard import (
+    gemini_reads_only,
+    in_place_operation,
+    note_peer_in_place_run,
+    refuse_checkout_target,
+)
 from mergecraft.mcp.git import _git_env, _is_auth_failure, _is_shallow_repository, _run_git
 from mergecraft.mcp.shared import JsonSchema, ToolClass, execute, tool
 from mergecraft.mcp.tool_call import normalize_pull_number_aliases
@@ -1610,7 +1615,10 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         # instructions; check the target tree before switching to it.
         await run_blocking(refuse_checkout_target, ctx, cwd=cwd, commit=checkout_sha)
         try:
-            await run_blocking(_run_git, ["checkout", "-B", local_branch, checkout_sha], cwd=cwd)
+            with in_place_operation(ctx):
+                await run_blocking(
+                    _run_git, ["checkout", "-B", local_branch, checkout_sha], cwd=cwd
+                )
         except BaseException:
             # Cancellation can arrive after Git changes the tree but before its
             # worker returns. Join the boundary re-pin while retaining the lock;
@@ -1868,17 +1876,22 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
                         pull_number,
                     )
                 else:
-                    impact_result = await run_blocking(
-                        write_impact,
-                        diff,
-                        cwd,
-                        temp,
-                        pull_number,
-                        ast_grep_binary=ast_grep_binary,
-                        # Read-only checkout while a Gemini CLI run uses this
-                        # tree (``mcp.gemini_tree_guard``).
-                        tier="untrusted" if tree_is_guarded(ctx, repo_root) else ctx.trust_tier,
-                    )
+                    # The Gemini reviewer's scan runs with a read-only checkout;
+                    # another caller's runs as usual, and in place it ends a
+                    # Gemini run on this tree (``mcp.gemini_tree_guard``).
+                    impact_tier = "untrusted" if gemini_reads_only() else ctx.trust_tier
+                    if impact_tier != "untrusted":
+                        note_peer_in_place_run(ctx, repo_root, "the impact scan")
+                    with in_place_operation(ctx):
+                        impact_result = await run_blocking(
+                            write_impact,
+                            diff,
+                            cwd,
+                            temp,
+                            pull_number,
+                            ast_grep_binary=ast_grep_binary,
+                            tier=impact_tier,
+                        )
                     if impact_result is not None:
                         result["impactPath"] = impact_result["impactPath"]
                         result["impactTruncated"] = impact_result["impactTruncated"]
