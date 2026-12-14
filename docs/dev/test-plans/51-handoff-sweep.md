@@ -40,7 +40,7 @@ the implementation has one target.
 | Trajectory CLI | `mergecraft eval trajectory-gate --protocol … --baseline … --candidate …` | exits 0 advisory with no protocol; non-zero outside tolerance |
 | Verdict capture | `<evidence_dir>/judge-verdicts.jsonl`, one JSON line per saved verdict | the machine-written half of `JudgeCalibrationCase`; enabled by `MERGECRAFT_CAPTURE_VERDICTS=1` / `mergecraft review --capture-verdicts` |
 | Native read denies | `mergecraft.agents.gates.build_claude_native_fs_denies(extra_secret_paths)` | emits anchored `Read(//<path>)`, `Read(//<path>/**)`, `Edit(//<path>)` and `Edit(//<path>/**)` per absolute path; never the single-slash form |
-| Read audit | `mergecraft.agents.claude.audit_read_boundary(records, *, checkout, tmpdir)` | returns the out-of-boundary paths and logs one run-record warning each |
+| Read audit | `mergecraft.agents.claude.audit_read_boundary(records, *, checkout, tmpdir, tool_result_spill=None)` | returns the out-of-boundary paths and logs one run-record warning each; a read inside the run's own tool-result spill directory (`<config dir>/projects/<project>/<session id from the init event>/tool-results/`, compared on real paths) stays recorded but is no violation |
 | Batch manifest | `HumanBatchManifest` accepts a manifest-declared `batch_id` and case list | `golden-batch-001`'s nine ids stay a pinned fixture |
 
 ## Contract → test map

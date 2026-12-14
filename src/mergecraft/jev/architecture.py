@@ -39,7 +39,8 @@ def confidence_floor(
     Args:
         stakes: ``read_only`` (~0.5), ``routing`` (~0.6), or ``escalate`` (~0.9).
         settings: Loaded repo settings. When omitted, falls back to defaults.
-        threshold_key: Optional ``{pack_id}.{name}`` key in ``jev.thresholds``.
+        threshold_key: Optional ``{pack_id}.{name}`` key, read from
+            ``jev.thresholdsByModel`` for the running model, then ``jev.thresholds``.
 
     Returns:
         float: Inclusive-lower floor in ``[0, 1]``.
@@ -161,7 +162,7 @@ def _settings_threshold(key: str, settings: RepoSettings | None) -> float | None
         from mergecraft.config.settings import default_settings
 
         settings = default_settings()
-    raw = settings.jev.thresholds.get(key)
+    raw = settings.jev.threshold(key)
     if raw is None:
         raw = DEFAULT_THRESHOLDS.get(key)
     if isinstance(raw, int | float) and not isinstance(raw, bool):

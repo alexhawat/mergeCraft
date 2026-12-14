@@ -7,7 +7,8 @@ review. This suite pins the run-bound replacement:
 
 * which runs are **trusted** — completed runs (``success`` or ``failure``) of
   ``.github/workflows/mergecraft.yml`` with ``event == "pull_request_target"`` for
-  *this* PR (``pull_requests[].number``) that carry an evidence artefact. A run
+  *this* PR (``pull_requests[].number``, and created no earlier than the PR —
+  see ``test_checkout_run_bound_reused_branch.py``) that carry an evidence artefact. A run
   that requested changes concludes ``failure`` and is still a review. ``pull_request_target`` always runs the
   default branch's definition, so a workflow added or edited on a PR branch
   cannot produce such a run.
@@ -48,6 +49,10 @@ if TYPE_CHECKING:
 
 _PR_NUMBER = 7
 _OTHER_PR_NUMBER = 8
+# The pull request's own ``created_at``. Every run the suite builds is created
+# after it, so each one can be a review of this pull request; the runs that
+# predate it are pinned in ``test_checkout_run_bound_reused_branch.py``.
+_PR_CREATED_AT = "2026-09-29T08:00:00Z"
 _WORKFLOW = ".github/workflows/mergecraft.yml"
 _WORKFLOW_FILE_NAME = _WORKFLOW.split("/")[-1]
 _ARTIFACT_NAME = "mergecraft-evidence-claude"
@@ -235,9 +240,11 @@ def _scm_with_runs(
     return _ActionsScm(runs=runs, artifacts=artifacts, zips=zips)
 
 
-async def _recover(scm: _ActionsScm, tmp_path: Path) -> Any:
+async def _recover(
+    scm: _ActionsScm, tmp_path: Path, *, pull_created_at: str = _PR_CREATED_AT
+) -> Any:
     return await checkout_module.recover_run_bound_review_state(
-        _ctx(tmp_path, scm), pull_number=_PR_NUMBER
+        _ctx(tmp_path, scm), pull_number=_PR_NUMBER, pull_created_at=pull_created_at
     )
 
 
@@ -524,7 +531,9 @@ async def _consume(
     trigger: str = "pull_request_synchronize",
 ) -> tuple[ToolContext, checkout_module.RunBoundReviewState]:
     ctx = _ctx(tmp_path, scm, trigger=trigger)
-    state = await checkout_module._consume_run_bound_review_state(ctx, pull_number=_PR_NUMBER)
+    state = await checkout_module._consume_run_bound_review_state(
+        ctx, pull_number=_PR_NUMBER, pull_created_at=_PR_CREATED_AT
+    )
     return ctx, state
 
 

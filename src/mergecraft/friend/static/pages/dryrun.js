@@ -5,6 +5,7 @@
  * with `fetch` and a stream reader so the token stays in the header.
  */
 
+import { markEnter } from "../motion.js";
 import { createParser } from "../stream.js";
 import { storeFor } from "./pipeline.js";
 
@@ -214,7 +215,9 @@ export async function render({ api, session, workspaceId }) {
   function appendLine(text, stream) {
     const shown = stream === "stderr" ? `stderr: ${text}` : text;
     lines.push(shown);
-    output.appendChild(element("div", stream === "stderr" ? "run-line muted" : "run-line", shown));
+    const lineEl = element("div", stream === "stderr" ? "run-line muted" : "run-line", shown);
+    markEnter(lineEl, "run-line-enter");
+    output.appendChild(lineEl);
     if (stick) {
       output.scrollTop = output.scrollHeight;
     }

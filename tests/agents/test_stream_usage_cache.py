@@ -36,6 +36,7 @@ import json
 from typing import Any
 
 import pytest
+from tests.support.recorded import recorded_stream
 
 from mergecraft.agents._stream_consumer import StreamSpanAccumulator, consume_stream
 from mergecraft.agents.shared import CacheReadTokens, resolve_cache_read
@@ -270,23 +271,28 @@ def test_codex_turn_completed_reports_inclusive_cached_tokens(usage: dict[str, A
 def test_claude_result_event_keeps_anthropic_accounting() -> None:
     """Green guard on the consumer half: Claude's stream must still sum.
 
-    ``message_start`` absorbs, then the terminal ``result`` event replaces
-    with the authoritative total (the W5.7 equivalence contract). Both hops
-    go through the arithmetic W18 is editing.
+    The recorded ``claude-code/ok`` stream carries no ``message_start``: its
+    usage arrives on the ``assistant`` snapshot and, authoritatively, on the
+    terminal ``result`` event, which ``replace_usage`` folds in. Anthropic's
+    cache counters sit outside ``input_tokens``, so they are added to it.
     """
-    acc = _drive(
-        [
-            {"type": "message_start", "message": {"id": "m1", "usage": _ANTHROPIC_USAGE}},
-            {"type": "result", "usage": _ANTHROPIC_USAGE},
-        ],
-        handler=_claude_handler(),
-        agent_name="claude",
-    )
+    lines = recorded_stream("claude-code", "ok")
+    events = [json.loads(line) for line in lines]
+    usage = next(event for event in events if event.get("type") == "result")["usage"]
+    acc = StreamSpanAccumulator(agent_name="claude")
+
+    consume_stream(raw_stream=lines, accumulator=acc, handler=_claude_handler())
 
     rendered = acc.to_usage()
     assert rendered is not None
-    assert rendered.input_tokens == _INPUT + _CACHED
-    assert rendered.cache_read_tokens == _CACHED
+    assert rendered.input_tokens == (
+        usage["input_tokens"]
+        + usage["cache_read_input_tokens"]
+        + usage["cache_creation_input_tokens"]
+    )
+    assert rendered.output_tokens == usage["output_tokens"]
+    assert rendered.cache_write_tokens == (usage["cache_creation_input_tokens"] or None)
+    assert rendered.cache_read_tokens == (usage["cache_read_input_tokens"] or None)
 
 
 def test_empty_stream_still_reports_no_usage() -> None:

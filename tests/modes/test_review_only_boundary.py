@@ -227,3 +227,13 @@ async def test_git_mcp_tool_does_not_forward_commit(
     )
     assert result.is_error is True, _tool_text(result)
     assert recorder.calls == []
+
+
+def test_mode_exports_keep_the_predicate_and_hide_the_name_sets() -> None:
+    import mergecraft.modes as mode_package
+
+    assert "is_write_capable_mode_name" in mode_package.__all__
+    assert "WRITE_CAPABLE_MODE_NAMES" not in mode_package.__all__
+    assert "REVIEWER_SHAPED_MODE_NAMES" not in mode_package.__all__
+    assert mode_package.is_write_capable_mode_name("bUiLd")
+    assert not mode_package.is_write_capable_mode_name("Review")

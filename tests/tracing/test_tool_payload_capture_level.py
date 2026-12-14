@@ -87,9 +87,17 @@ def _gemini(tracer: Any) -> None:
     acc = StreamSpanAccumulator(agent_name="gemini")
     handler(
         acc,
-        {"type": "tool_use", "id": "tool-1", "name": "read_file", "input": {"p": _INPUT_MARKER}},
+        {
+            "type": "tool_use",
+            "tool_id": "tool-1",
+            "tool_name": "read_file",
+            "parameters": {"p": _INPUT_MARKER},
+        },
     )
-    handler(acc, {"type": "tool_result", "tool_use_id": "tool-1", "output": _OUTPUT_MARKER})
+    handler(
+        acc,
+        {"type": "tool_result", "tool_id": "tool-1", "status": "success", "output": _OUTPUT_MARKER},
+    )
     close_all()
 
 

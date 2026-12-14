@@ -615,6 +615,11 @@ def audit_trajectory(
     ``scope_record`` limits current read/completion proof to the latest checkout,
     while errors, writes and unsafe retries remain audited over the complete record.
 
+    The eight evaluators encode required/forbidden actions and end-state rules
+    documented in ``evals/trajectories/constraints-v1.json`` for scoring and CI
+    reporting.  Global tool-call order is not fixed; only explicit pairwise
+    constraints (for example verify after the last edit) are ordering-sensitive.
+
     Returns findings in check order. An empty list means every check was either
     satisfied or had no evidence to judge on — the two are deliberately
     indistinguishable to the caller, because both mean "nothing to report".
