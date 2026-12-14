@@ -105,7 +105,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a real tool call. `scripts/capture_external_shapes.py` asks for that read in a working
   directory it creates and removes; the sanitiser gives tool-call ids one placeholder wherever
   they occur (dictionary keys included), turns the working directory into `<WORKDIR>` and other
-  paths into `<PATH-n>` with the file name kept, and refuses a capture in which a tool-call id
+  paths into `<PATH-n>` with the file name kept, judges every kept path segment and every
+  dictionary key for secrets, and refuses a capture in which a tool-call id or such a secret
   survives.
 - Release and action-pin automation now opens its pull requests against `test`. The release
   merge-back, the action manifest and the self-review pin each land on `test` and reach `main`
