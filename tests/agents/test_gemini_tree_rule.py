@@ -504,3 +504,74 @@ def test_names_that_do_not_trip_the_rule() -> None:
     names = ["src/a.py", ".gemini/commands/x.toml", "AGENTS.md", "docs/geminiXmd"]
 
     assert cli_context_files.names_refusal(names, "packages/app") is None
+
+
+# ---------------------------------------------------------------------------
+# The guard ends with the run; a refusal stops the CLI and sticks
+# ---------------------------------------------------------------------------
+
+
+def test_the_guard_is_removed_when_the_run_raises(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    ctx = _ctx(tmp_path)
+
+    def _boom(**_kwargs: Any) -> Any:
+        raise RuntimeError("driver failure")
+
+    with pytest.raises(RuntimeError, match="driver failure"):
+        _run_driver(ctx, monkeypatch, _boom)
+
+    assert ctx.tool_state.gemini_tree_guard is None
+
+
+def test_a_sticky_refusal_keeps_gemini_from_starting_again_in_the_run(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """Another reviewer may have checked out a clean tree since; Gemini stays refused."""
+    ctx = _ctx(tmp_path)
+    ctx.tool_state.gemini_tree_refusal = "gemini run refused: an earlier check"
+
+    def _no_cli(**_kwargs: Any) -> Any:
+        raise AssertionError("the CLI must not start")
+
+    result = _run_driver(ctx, monkeypatch, _no_cli)
+
+    _assert_refused(result, "an earlier check")
+    assert ctx.tool_state.gemini_tree_guard is None
+
+
+def test_a_refusal_set_mid_run_stops_the_cli_at_its_next_event(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    from mergecraft.agents._stream_consumer import StreamSpanAccumulator
+
+    ctx = _ctx(tmp_path)
+    specs: list[Any] = []
+
+    def _capture(spec: Any, _ctx: Any) -> Any:
+        specs.append(spec)
+        return gemini_mod.AgentResult(success=True)
+
+    monkeypatch.setattr(gemini_mod, "run_cli_attempt", _capture)
+    gemini_mod._run_gemini_streaming(cmd=["gemini"], ctx=ctx, model=None, prompt="p")
+    handler = specs[0].handler
+    accumulator = StreamSpanAccumulator(agent_name="gemini")
+
+    # The halt does not depend on what the event says; any event will do.
+    handler(accumulator, {})
+    assert accumulator.halt_reason is None
+    ctx.tool_state.gemini_tree_refusal = "gemini run refused: checkout refused"
+    handler(accumulator, {})
+
+    assert accumulator.halt_reason == "gemini run refused: checkout refused"
+
+
+def test_the_cli_is_pointed_at_its_own_mcp_route(tmp_path: Path) -> None:
+    import json
+
+    from mergecraft.mcp.endpoints import MCP_GEMINI_ENDPOINT
+
+    ctx = replace(_ctx(tmp_path), mcp_server_url="http://127.0.0.1:9/mcp")
+    settings = json.loads(Path(gemini_mod.write_mcp_config(ctx)).read_text(encoding="utf-8"))
+
+    url = settings["mcpServers"]["mergecraft"]["httpUrl"]
+    assert url == "http://127.0.0.1:9" + MCP_GEMINI_ENDPOINT

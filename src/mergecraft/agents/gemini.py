@@ -31,6 +31,7 @@ from mergecraft.agents.shared import (
     with_prompt,
 )
 from mergecraft.agents.verifier import VERIFIER_AGENT_NAME, VERIFIER_SYSTEM_PROMPT
+from mergecraft.mcp.endpoints import mcp_gemini_url
 from mergecraft.tracing._tool_attrs import (
     emit_verb_subevent,
     enrich_tool_request,
@@ -171,7 +172,9 @@ def write_mcp_config(ctx: AgentRunContext) -> str:
     context_file_name = _context_file_name()
 
     server_config: dict[str, object] = {
-        "httpUrl": ctx.mcp_server_url,
+        # The CLI's own route: the server binds every call on it as a Gemini
+        # call (``mcp.gemini_tree_guard``).
+        "httpUrl": mcp_gemini_url(ctx.mcp_server_url),
         "trust": True,
     }
     # D10 (OB4) — forward the dispatch-issued agent id as a header on every
@@ -573,12 +576,20 @@ def _run_gemini_streaming(
     capture_policy = (
         resolve_capture_policy(ctx.tool_state.trust_tier) if tracer is not None else None
     )
-    handler, close_all_open_spans = _gemini_stream_event_handler(
+    stream_handler, close_all_open_spans = _gemini_stream_event_handler(
         tracer=tracer,
         model_id=model or "default",
         capture_policy=capture_policy,
         input_prompt=prompt,
     )
+
+    def handler(acc: StreamSpanAccumulator, event: dict[str, Any]) -> None:
+        stream_handler(acc, event)
+        # A refusal set during the run (a refused tool call, or another
+        # reviewer making the tree unsafe) stops the CLI at its next event.
+        refusal = ctx.tool_state.gemini_tree_refusal
+        if refusal and not acc.halt_reason:
+            acc.halt_reason = refusal
 
     def classify(returncode: int, stderr_text: str) -> AgentResult:
         if stderr_text.strip():

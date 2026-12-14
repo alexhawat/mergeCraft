@@ -279,7 +279,10 @@ def test_settings_omit_exclude_tools_when_nothing_is_denied(tmp_path: Path) -> N
 
     assert "excludeTools" not in server
     assert server["trust"] is True
-    assert server["httpUrl"] == ctx.mcp_server_url
+    # The CLI's own route on the run's MCP server (``mcp.gemini_tree_guard``).
+    from mergecraft.mcp.endpoints import mcp_gemini_url
+
+    assert server["httpUrl"] == mcp_gemini_url(ctx.mcp_server_url)
     assert not (tmp_path / ".gemini" / settings["context"]["fileName"]).exists()
 
 

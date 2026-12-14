@@ -35,6 +35,9 @@ from mergecraft.mcp.endpoints import (
     MCP_ENDPOINT as MCP_ENDPOINT,
 )
 from mergecraft.mcp.endpoints import (
+    MCP_GEMINI_ENDPOINT as MCP_GEMINI_ENDPOINT,
+)
+from mergecraft.mcp.endpoints import (
     MCP_REVIEWER_ENDPOINT as MCP_REVIEWER_ENDPOINT,
 )
 from mergecraft.mcp.endpoints import (
@@ -246,12 +249,29 @@ def _register_mcp_route(
     *,
     return_tool_errors: bool = False,
     time_notice: bool = False,
+    gemini_caller: bool = False,
 ) -> None:
-    """Mount one JSON-RPC MCP endpoint with a fixed tool surface."""
+    """Mount one JSON-RPC MCP endpoint with a fixed tool surface.
+
+    ``gemini_caller`` marks the route the Gemini CLI is pointed at: every call
+    on it is bound as a Gemini call for ``mcp.gemini_tree_guard``, and once the
+    run's Gemini refusal is set, every tool call on it is refused.
+    """
     by_name = {t.name: t for t in tools}
     validators: dict[str, Validator] = {}
 
     async def handle_rpc(body: dict[str, Any], *, agent_id: str | None = None) -> dict[str, Any]:
+        if not gemini_caller:
+            return await _dispatch(body, agent_id=agent_id)
+        from mergecraft.mcp.gemini_tree_guard import bind_gemini_caller, refused_gemini_call
+
+        refusal = refused_gemini_call(tool_ctx, body)
+        if refusal is not None:
+            return refusal
+        with bind_gemini_caller():
+            return await _dispatch(body, agent_id=agent_id)
+
+    async def _dispatch(body: dict[str, Any], *, agent_id: str | None = None) -> dict[str, Any]:
         req_id = body.get("id")
         method = body.get("method")
         params = body.get("params") or {}
@@ -384,6 +404,15 @@ def create_mcp_app(
     primary_token = orchestrator_auth_token if orchestrator_auth_token is not None else auth_token
     if tools:
         _register_mcp_route(app, MCP_ENDPOINT, tools, ctx, primary_token, time_notice=True)
+        _register_mcp_route(
+            app,
+            MCP_GEMINI_ENDPOINT,
+            tools,
+            ctx,
+            primary_token,
+            time_notice=True,
+            gemini_caller=True,
+        )
     for role, role_tool_list in (role_tools or {}).items():
         path = f"{MCP_ENDPOINT}/{role}"
         _register_mcp_route(
