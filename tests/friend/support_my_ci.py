@@ -21,7 +21,7 @@ ORIGIN = "https://my-ci.example"
 PORT = 43117
 
 #: The route name of each recorded answer file.
-ROUTES = ("editor", "repos", "repo", "effective", "review")
+ROUTES = ("editor", "repos", "repo", "effective", "review", "decisions")
 
 #: The refusal my-ci sends for a body it cannot read: ``detail`` and ``code``.
 MY_CI_INVALID_STATUS = 422
@@ -48,6 +48,8 @@ def route_for(method: str, path: str) -> str:
     parts = [part for part in suffix.split("/") if part]
     if not parts:
         return "editor"
+    if parts[0] == "decisions" and len(parts) == 1:
+        return "decisions"
     if parts[0] == "repos":
         if len(parts) == 1:
             return "repos"
