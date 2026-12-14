@@ -150,3 +150,116 @@ def test_re_sanitising_a_sanitised_capture_changes_nothing() -> None:
     again = _sanitiser().sanitise_files({"stream.ndjson": content, "stderr.txt": ""})
 
     assert again["stream.ndjson"].content == content
+
+
+# --- What the path rule keeps carries no secret -------------------------------------
+#
+# The path rule keeps a file name and everything after ``<WORKDIR>``. Each kept
+# segment gets the whole-string secret judgement plus a long-hex rule, and the
+# post-check refuses a kept segment or a key that still holds a secret shape.
+# Every value below is random filler in the form of the real credential.
+
+_RANDOM = "q7Rk2mXv9TzL4nWp8BcY3sHd6GfJ1uVa5eNi0oKt"
+_KEPT_SECRETS = {
+    "hex32": "9f2c4e6a8b1d3f5a7c9e0b2d4f6a8c1e",
+    "hex64": "9f2c4e6a8b1d3f5a7c9e0b2d4f6a8c1e" * 2,
+    "aws_key_id": "AKIA" + "QX7RK2MV9TZL4NWP",
+    "aws_secret": _RANDOM,
+    "npm": "npm_" + _RANDOM[:36],
+    "gitlab": "glpat-" + _RANDOM[:20],
+    "stripe": "sk_live_" + _RANDOM[:24],
+    "huggingface": "hf_" + _RANDOM[:34],
+    "slack": "xoxb-123456789012-123456789012-" + _RANDOM[:24],
+    "openai_project": "sk-proj-" + _RANDOM,
+    "alnum40": _RANDOM,
+    "base64url": _RANDOM[:20] + "-" + _RANDOM[20:] + "_x",
+}
+_POSITIONS = {
+    "file_name": "/tmp/run-x/{secret}.json",
+    "middle_after_workdir": _WORKDIR + "/{secret}/a.txt",
+    "last_after_workdir": _WORKDIR + "/{secret}",
+}
+
+
+@pytest.mark.parametrize("position", sorted(_POSITIONS))
+@pytest.mark.parametrize("shape", sorted(_KEPT_SECRETS))
+def test_a_secret_in_a_kept_path_segment_is_removed(shape: str, position: str) -> None:
+    secret = _KEPT_SECRETS[shape]
+    text = _POSITIONS[position].format(secret=secret)
+
+    content = _sanitiser().sanitise_capture(json.dumps({"text": text}), workdirs=[_WORKDIR]).content
+
+    assert secret not in content
+    assert secret[-12:] not in content
+
+
+@pytest.mark.parametrize("shape", sorted(_KEPT_SECRETS))
+def test_a_secret_in_a_path_shaped_key_is_removed(shape: str) -> None:
+    secret = _KEPT_SECRETS[shape]
+    document = {"inputs": {f"/tmp/x/{secret}.txt": 1, _WORKDIR + f"/{secret}": 2}}
+
+    content = _sanitiser().sanitise_capture(json.dumps(document), workdirs=[_WORKDIR]).content
+
+    assert secret not in content
+    assert len(json.loads(content)["inputs"]) == 2
+
+
+def test_a_private_key_body_in_a_path_shaped_key_is_removed() -> None:
+    body = "-----BEGIN PRIVATE KEY-----MIIEv" + _RANDOM + "-----END PRIVATE KEY-----"
+
+    content = (
+        _sanitiser().sanitise_capture(json.dumps({"inputs": {f"/tmp/x/{body}.txt": 1}})).content
+    )
+
+    assert _RANDOM not in content
+    assert "PRIVATE KEY" not in content
+
+
+@pytest.mark.parametrize("shape", ["aws_key_id", "hex64", "slack", "openai_project", "alnum40"])
+def test_a_secret_used_as_a_plain_key_is_removed(shape: str) -> None:
+    secret = _KEPT_SECRETS[shape]
+
+    content = _sanitiser().sanitise_capture(json.dumps({"inputs": {secret: 1}})).content
+
+    assert secret not in content
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "user_view_type",
+        "cacheCreationEphemeral5mInputTokens",
+        "gemini-3.1-pro-preview-customtools",
+        "cache_creation_input_tokens",
+    ],
+)
+def test_ordinary_keys_are_kept(key: str) -> None:
+    content = _sanitiser().sanitise_capture(json.dumps({"inputs": {key: 1}})).content
+
+    assert json.loads(content) == {"inputs": {key: 1}}
+
+
+def test_a_plain_kept_file_name_stays_readable() -> None:
+    text = _WORKDIR + "/scripts/capture_external_shapes.py and /tmp/run-x/capture-note.txt"
+
+    content = _sanitiser().sanitise_capture(text, workdirs=[_WORKDIR]).content
+
+    assert content.startswith("<WORKDIR>/scripts/capture_external_shapes.py and <PATH-")
+    assert content.endswith("/capture-note.txt")
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "<WORKDIR>/" + _KEPT_SECRETS["hex64"] + "/a.txt",
+        "<PATH-1>/" + _RANDOM + ".json",
+        json.dumps({"inputs": {"<PATH-1>/" + _KEPT_SECRETS["aws_key_id"] + ".txt": 1}}),
+        json.dumps({"inputs": {_KEPT_SECRETS["hex64"]: 1}}),
+    ],
+    ids=["workdir-hex", "path-dense", "key-aws", "key-hex"],
+)
+def test_the_post_check_refuses_a_secret_in_a_kept_segment_or_a_key(content: str) -> None:
+    module = _sanitiser()
+
+    with pytest.raises(module.SanitisationError):
+        module.verify_clean(content)

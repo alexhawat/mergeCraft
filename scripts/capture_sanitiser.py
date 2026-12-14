@@ -5,12 +5,16 @@ directories (``workdirs``; each becomes ``<WORKDIR>`` and the rest of its paths
 is kept), an account id keyed by name, run identifiers (UUIDs and prefixed
 provider ids, ``msg_…`` and ``toolu_…`` included), commit SHAs, other local
 paths (the directory becomes a stable ``<PATH-n>``, a file name with an
-extension is kept), tokens, email addresses, repository slugs, private IPv4
+extension is kept; every kept segment, and every segment after ``<WORKDIR>``,
+gets the whole-string secret judgement plus long-hex, named-shape and
+dense-random-run rules and becomes ``<redacted>`` when it trips), tokens, email addresses, repository slugs, private IPv4
 addresses and URLs whose host is not a public API. Paths go before tokens:
 a temporary directory's random suffix makes ``redact_secrets`` redact the
 whole path, and the placeholders read as plain path roots when it runs. One
 original string gets one placeholder wherever it occurs, under any key, as a
-dictionary key (keys get the identifier rules, not the entropy check) and in
+dictionary key (keys get the identifier rules and the named-shape, long-hex
+and dense-run rules, not the whole-string check, which trips on ordinary keys;
+a key that trips becomes ``<SECRET-KEY-n>``) and in
 text: a provider id under ``id`` gets its provider-id placeholder, and a
 placeholder is kept as it is when a capture is sanitised again. GitHub web URLs
 (``github.com/<owner>/<repo>``, ``github.com/<login>``), API account paths
@@ -41,7 +45,9 @@ field, or a pull or issue number in a URL), and any 40-hex string that is not
 a placeholder. Sanitise the files of one capture together with
 ``sanitise_files`` so they share the placeholders and the reserved numbers.
 
-``verify_clean`` re-runs every rule's detection pattern and every forbidden
+``verify_clean`` also refuses a kept path segment or a dictionary key that
+still holds a named credential shape, 32 or more hex digits or a dense run of
+32 or more characters at 4.3 bits per character or more. It re-runs every rule's detection pattern and every forbidden
 literal (in any letter case, also JSON-escaped and URL-encoded, and in its exact
 base64 forms) over the result and raises ``SanitisationError`` on the first residue. Forbidden literals are
 checked on the rewritten text only, and a refusal names the literal's label,
@@ -66,13 +72,15 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import re
 import urllib.parse
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 
-from mergecraft.analyzers.redact import redact_secrets
+from mergecraft.analyzers.redact import redact_known_secret_patterns, redact_secrets
 
 #: Hosts a capture keeps: the public APIs the product talks to and the public
 #: documentation sites a stream may cite.
@@ -278,6 +286,31 @@ _HOME_PATH_PATTERN: Final[re.Pattern[str]] = re.compile(
 #: A key made of lowercase words joined by underscores is a format key.
 _FORMAT_WORD_KEY_PATTERN: Final[re.Pattern[str]] = re.compile(r"[a-z]+(?:_[a-z]+)+")
 
+#: A run of 32 or more hex digits: ``redact_secrets`` keeps pure hex, a common
+#: secret form (an API key, an HMAC). A SHA placeholder is not one.
+_LONG_HEX_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{32,}(?![0-9A-Fa-f])"
+)
+
+#: Credential shapes neither ``_TOKEN_PATTERNS`` nor ``redact_known_secret_patterns``
+#: names, checked in what the path rule keeps and in dictionary keys.
+_EXTRA_SECRET_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
+    re.compile(r"glpat-[A-Za-z0-9_-]{20,}"),
+    re.compile(r"\b[rs]k_(?:live|test)_[A-Za-z0-9]{16,}"),
+    re.compile(r"\bhf_[A-Za-z0-9]{30,}"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+)
+
+#: A dense run of token characters this long whose entropy reaches
+#: ``_MIN_DENSE_ENTROPY`` bits per character reads as a credential. Random base62
+#: or base64 of 32 characters scores about 4.6 to 4.7; ordinary keys and file
+#: names score below 4.2 (``cacheCreationEphemeral5mInputTokens`` 4.1).
+_DENSE_RUN_PATTERN: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9+/=_-]{32,}")
+_MIN_DENSE_ENTROPY: Final[float] = 4.3
+
+#: What follows a path placeholder: the segments the path rule kept.
+_KEPT_PATH_PATTERN: Final[re.Pattern[str]] = re.compile(r"(?:<WORKDIR>|<PATH-\d+>)(/[^\s\"'<>\\]*)")
+
 #: The placeholders the path rules write.
 _PATH_PLACEHOLDER_PATTERN: Final[re.Pattern[str]] = re.compile(r"<WORKDIR>|<PATH-\d+>")
 
@@ -304,6 +337,10 @@ _URL_HOST_PATTERN: Final[re.Pattern[str]] = re.compile(
 
 _PLACEHOLDER_HOST = "example.invalid"
 _DOCUMENTATION_IP = "192.0.2."
+
+
+#: What replaces a kept path segment that carries a secret.
+REDACTED_SEGMENT: Final[str] = "<redacted>"
 
 
 class SanitisationError(RuntimeError):
@@ -675,6 +712,50 @@ def _replace_github_web_urls(text: str, state: CaptureState) -> str:
     return _GITHUB_WEB_URL_PATTERN.sub(_sub, text)
 
 
+def _entropy(value: str) -> float:
+    counts = Counter(value)
+    return -sum(n / len(value) * math.log2(n / len(value)) for n in counts.values())
+
+
+def _holds_secret_shape(text: str) -> bool:
+    """True when ``text`` holds a named credential shape, long hex or a dense random run."""
+    if any(
+        not _SHA_PLACEHOLDER_PATTERN.fullmatch(match.group().lower())
+        for match in _LONG_HEX_PATTERN.finditer(text)
+    ):
+        return True
+    if any(pattern.search(text) for pattern in (*_TOKEN_PATTERNS, *_EXTRA_SECRET_PATTERNS)):
+        return True
+    if redact_known_secret_patterns(text) != text:
+        return True
+    return any(_entropy(run) >= _MIN_DENSE_ENTROPY for run in _DENSE_RUN_PATTERN.findall(text))
+
+
+def _kept_segment_is_secret(segment: str) -> bool:
+    """The judgement a whole string gets, applied to one segment the path rule keeps.
+
+    ``redact_secrets`` judges a lone token as a whole (a name with an extension
+    is also judged without it), and ``_holds_secret_shape`` adds long hex and
+    the shapes it does not name. ``capture-note.txt`` passes.
+    """
+    if segment in {"", ".", "..", REDACTED_SEGMENT}:
+        return False
+    if _holds_secret_shape(segment):
+        return True
+    stem = segment.rsplit(".", 1)[0] if _FILE_NAME_PATTERN.fullmatch(segment) else segment
+    return any(redact_secrets(piece) != piece for piece in {segment, stem} if piece)
+
+
+def _judge_kept_segments(rest: str, state: CaptureState) -> str:
+    """``rest`` (``/a/b.txt``) with every segment that carries a secret replaced."""
+    segments = rest.split("/")
+    for index, segment in enumerate(segments):
+        if _kept_segment_is_secret(segment):
+            segments[index] = REDACTED_SEGMENT
+            state.bump("token")
+    return "/".join(segments)
+
+
 def _replace_workdirs(text: str, state: CaptureState) -> str:
     """Rewrite each registered working directory to ``<WORKDIR>``, keeping what follows it.
 
@@ -683,8 +764,10 @@ def _replace_workdirs(text: str, state: CaptureState) -> str:
     path (``<redacted>.txt``) and lose the file the call named.
     """
     for workdir in state.workdirs:
-        pattern = re.compile(re.escape(workdir) + r"(?=[/\s\"'<>]|$)")
-        text, count = pattern.subn("<WORKDIR>", text)
+        pattern = re.compile(re.escape(workdir) + r"(?=[/\s\"'<>]|$)(?P<rest>[^\s\"'<>]*)")
+        text, count = pattern.subn(
+            lambda match: "<WORKDIR>" + _judge_kept_segments(match.group("rest"), state), text
+        )
         state.bump("path", count)
     return text
 
@@ -702,7 +785,8 @@ def _replace_paths(text: str, state: CaptureState) -> str:
         value = match.group()
         directory, _, name = value.rpartition("/")
         if directory and _FILE_NAME_PATTERN.fullmatch(name):
-            return state.placeholder("path", directory, "<PATH-{n}>") + "/" + name
+            kept = _judge_kept_segments(name, state)
+            return state.placeholder("path", directory, "<PATH-{n}>") + "/" + kept
         return state.placeholder("path", value, "<PATH-{n}>")
 
     return _HOME_PATH_PATTERN.sub(_sub, text)
@@ -816,7 +900,12 @@ def _rewrite_key(name: str, state: CaptureState) -> str:
         name = pattern.sub(
             lambda match: state.placeholder("token", match.group(), "<TOKEN-{n}>"), name
         )
-    return _replace_emails(name, state)
+    name = _replace_emails(name, state)
+    # A key that still holds a credential shape (named, long hex, a dense random
+    # run) is replaced whole, one placeholder per key so keys stay distinct.
+    if _holds_secret_shape(_PATH_PLACEHOLDER_PATTERN.sub("", name)):
+        return state.placeholder("token", name, "<SECRET-KEY-{n}>")
+    return name
 
 
 def _rewrite_value(value: Any, state: CaptureState, key: str | None = None) -> Any:
@@ -1018,6 +1107,25 @@ def _json_documents(content: str) -> list[Any]:
     return documents
 
 
+def _keys_of(value: Any) -> Iterable[str]:
+    if isinstance(value, dict):
+        for name, item in value.items():
+            yield str(name)
+            yield from _keys_of(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _keys_of(item)
+    elif isinstance(value, str):
+        embedded = _embedded_document(value)
+        if embedded is not None:
+            yield from _keys_of(embedded)
+
+
+def _document_keys(content: str) -> list[str]:
+    """Every dictionary key of ``content``'s JSON documents, embedded ones included."""
+    return [key for document in _json_documents(content) for key in _keys_of(document)]
+
+
 def _large_account_numbers(value: Any, key: str | None = None) -> bool:
     """True when an id key holds an id above the placeholder range, at any depth.
 
@@ -1145,6 +1253,12 @@ def verify_clean(
         for match in _GITHUB_APP_URL_PATTERN.finditer(content)
     ):
         residue.append("account_id")
+    if any(
+        _holds_secret_shape(segment)
+        for match in _KEPT_PATH_PATTERN.finditer(content)
+        for segment in match.group(1).split("/")
+    ) or any(_holds_secret_shape(key) for key in _document_keys(content)):
+        residue.append("token")
     if _HOME_PATH_PATTERN.search(content):
         residue.append("path")
     if any(
