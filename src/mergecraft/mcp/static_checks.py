@@ -315,7 +315,12 @@ def run_static_checks_tool(ctx: ToolContext) -> ToolSpec:
         # are withheld when isolation is unavailable; only the wording differs
         # by provenance.
         tier = ctx.trust_tier
-        if tier == "untrusted":
+        # While a Gemini CLI run uses this tree, gates run in the untrusted
+        # sandbox's copy-on-write view too, so nothing they write lands in it
+        # (``mcp.gemini_tree_guard``).
+        from mergecraft.mcp.gemini_tree_guard import tree_is_guarded
+
+        if tier == "untrusted" or tree_is_guarded(ctx, root):
             outcomes, substitutions, reason = await _run_untrusted_checks(
                 ctx, checks=checks, root=root
             )
@@ -324,10 +329,6 @@ def run_static_checks_tool(ctx: ToolContext) -> ToolSpec:
         # Trusted gates run in place and may write build output into the checkout.
         # Re-pin the read-only integrity baseline around them, as ``checkout_pr``
         # does, after first checking the agent changed nothing before the call.
-        # During a Gemini CLI run what they write cannot be checked beforehand.
-        from mergecraft.mcp.gemini_tree_guard import refuse_uninspectable
-
-        refuse_uninspectable(ctx, "run_static_checks (gates run in place)")
         baseline = ctx.tool_state.review_tree_baseline
         if baseline is not None:
             await run_blocking(baseline.before_boundary, "run_static_checks")

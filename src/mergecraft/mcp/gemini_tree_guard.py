@@ -9,10 +9,16 @@ to produce against the rule in ``mergecraft.context.cli_context_files`` (a
 checkout checks the target commit's tree by name and what stays on disk; a tool
 whose result cannot be inspected beforehand trips the rule outright):
 
-- a call from the Gemini run is refused;
+- a call from the Gemini run is refused as an ordinary tool error (the
+  operation did not run, the tree is unchanged, the run goes on), except a
+  ``checkout_pr`` whose target the rule refuses: the run cannot review that
+  head, so it ends;
 - a call from another reviewer working on the same tree proceeds, but first
   sets the run's Gemini refusal (``gemini_tree_refusal``), since the tree is no
   longer safe for the Gemini run.
+
+Analyzers and static checks need no refusal: on a guarded tree they run with
+the checkout read-only (the untrusted tier's isolation) for every caller.
 
 Once that refusal is set it sticks: the Gemini run's result is discarded, the
 driver stops the CLI, and every further tool call on the Gemini route is
@@ -119,11 +125,31 @@ def _same_tree(first: Path, second: Path) -> bool:
         return True
 
 
-def _decide(ctx: ToolContext, reason: str) -> None:
-    """Refuse a Gemini caller; let another reviewer proceed after ending the Gemini run."""
-    _record(ctx, reason)
+def _decide(ctx: ToolContext, reason: str, *, gemini_run_ends: bool = False) -> None:
+    """Refuse a Gemini caller; let another reviewer proceed after ending the Gemini run.
+
+    A refusal to the Gemini caller is an ordinary tool error: the operation did
+    not run and the tree is unchanged, so the run goes on. It ends the run
+    (``gemini_run_ends``) only when the run cannot continue safely, as when the
+    head it must review would bring such a file in. Another caller's operation
+    proceeds and may write into the guarded tree, so it always ends the run.
+    """
     if caller_is_gemini():
+        if gemini_run_ends:
+            _record(ctx, reason)
         raise RuntimeError(reason)
+    _record(ctx, reason)
+
+
+def tree_is_guarded(ctx: ToolContext, path: Path) -> bool:
+    """Whether ``path`` lies in a tree a Gemini run is using (or the caller is Gemini).
+
+    Tools that can run in an isolated write view (analyzers, static checks)
+    use it for such a tree, so nothing they do lands in it.
+    """
+    if caller_is_gemini():
+        return True
+    return any(_same_tree(path, workdir) for workdir in _gemini_workdirs(ctx))
 
 
 def refuse_uninspectable(ctx: ToolContext, operation: str) -> None:
@@ -178,7 +204,8 @@ def refuse_checkout_target(ctx: ToolContext, *, cwd: str, commit: str) -> None:
             continue
         reason = _checkout_reason(ctx, workdir, cwd=cwd, commit=commit)
         if reason is not None:
-            _decide(ctx, reason)
+            # The Gemini run cannot review a head it may not check out.
+            _decide(ctx, reason, gemini_run_ends=True)
             return
 
 

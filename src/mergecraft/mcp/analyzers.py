@@ -93,7 +93,19 @@ def _state_diff_text(ctx: ToolContext) -> str:
         return ""
 
 
-def _resolve_tier(ctx: ToolContext) -> str:
+def _resolve_tier(ctx: ToolContext, repo_root: Path | None = None) -> str:
+    """The tier analyzers execute at.
+
+    While a Gemini CLI run uses the tree, analyzers run as on the untrusted
+    tier, with the checkout mounted read-only, so nothing they do can bring a
+    file into the tree the CLI would load as its own instructions.
+    """
+    from mergecraft.mcp.gemini_tree_guard import tree_is_guarded
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    root = repo_root or Path(primary_repo_state(ctx.tool_state).dir or ".")
+    if tree_is_guarded(ctx, root):
+        return "untrusted"
     return ctx.trust_tier
 
 
@@ -269,7 +281,7 @@ def run_analyzers_tool(ctx: ToolContext) -> ToolSpec:
         request_key = analyzer_run_key(
             repo_root=repo_root,
             changed_files=changed,
-            tier=_resolve_tier(ctx),
+            tier=_resolve_tier(ctx, Path(repo_root)),
             shell=str(ctx.payload.shell),
             mode=ctx.analyzers_mode,
             inline_budget=settings.inline_budget,
@@ -289,7 +301,7 @@ def run_analyzers_tool(ctx: ToolContext) -> ToolSpec:
                 run_analyzer_pipeline,
                 repo_root=repo_root,
                 changed_files=changed,
-                tier=_resolve_tier(ctx),  # type: ignore[arg-type]  # — _resolve_tier returns str; run_analyzer_pipeline expects AnalyzerTier literal
+                tier=_resolve_tier(ctx, Path(repo_root)),  # type: ignore[arg-type]  # — _resolve_tier returns str; run_analyzer_pipeline expects AnalyzerTier literal
                 diff_text=diff_text,
                 inline_budget=settings.inline_budget,
                 offline=offline,
@@ -365,14 +377,6 @@ def run_analyzers_tool(ctx: ToolContext) -> ToolSpec:
 
     async def _run(params: dict[str, Any]) -> dict[str, Any]:
         from mergecraft.analyzers.sandbox import isolated_analyzer_run_root
-
-        # Only untrusted runs mount the checkout read-only for analyzers; on any
-        # other tier an analyzer can write into it, which cannot be checked
-        # beforehand during a Gemini CLI run.
-        if ctx.trust_tier != "untrusted":
-            from mergecraft.mcp.gemini_tree_guard import refuse_uninspectable
-
-            refuse_uninspectable(ctx, "run_analyzers (analyzers can write into the checkout)")
 
         async with ctx.tool_state.checkout_operation_lock:
             with isolated_analyzer_run_root():

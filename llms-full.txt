@@ -1068,9 +1068,11 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   `.gemini/.env` file sits in the working directory or above it, whoever wrote the file
   and whether or not the pull request changed it. The check runs before the CLI starts,
   again before mergeCraft's own tools change the files during the run (a `checkout_pr`
-  by the Gemini reviewer that would bring such a file in is refused; tools whose effect
-  cannot be checked beforehand are not available to it), and once more when the run
-  ends: a run that ends with such a file on disk is discarded, whatever the model
+  by the Gemini reviewer that would bring such a file in is refused and ends its run;
+  the shell and dependency installs, whose effect cannot be checked beforehand, are not
+  available to it, which is an ordinary tool error; analyzers and static checks run with
+  the checkout read-only, as on the untrusted tier, for every reviewer while a Gemini run
+  uses the tree), and once more when the run ends: a run that ends with such a file on disk is discarded, whatever the model
   answered. Other reviewers working on the same checkout are never blocked: when one of
   them checks out a tree with such a file, its checkout goes ahead and the Gemini run is
   ended instead. From the moment the Gemini run is refused, mergeCraft stops the CLI and

@@ -23,7 +23,7 @@ from mergecraft.analyzers.trust import analyzers_enabled
 from mergecraft.config.trust_policy import is_fork_pull_request
 from mergecraft.diff import changed_paths_in_diff
 from mergecraft.mcp.checkout_state import invalidate_checkout_review_state
-from mergecraft.mcp.gemini_tree_guard import refuse_checkout_target
+from mergecraft.mcp.gemini_tree_guard import refuse_checkout_target, tree_is_guarded
 from mergecraft.mcp.git import _git_env, _is_auth_failure, _is_shallow_repository, _run_git
 from mergecraft.mcp.shared import JsonSchema, ToolClass, execute, tool
 from mergecraft.mcp.tool_call import normalize_pull_number_aliases
@@ -1875,7 +1875,9 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
                         temp,
                         pull_number,
                         ast_grep_binary=ast_grep_binary,
-                        tier=ctx.trust_tier,
+                        # Read-only checkout while a Gemini CLI run uses this
+                        # tree (``mcp.gemini_tree_guard``).
+                        tier="untrusted" if tree_is_guarded(ctx, repo_root) else ctx.trust_tier,
                     )
                     if impact_result is not None:
                         result["impactPath"] = impact_result["impactPath"]

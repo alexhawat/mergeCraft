@@ -175,7 +175,9 @@ async def test_the_shell_tool_is_refused_during_a_gemini_run(
     assert result.is_error is True
     assert "gemini run refused:" in result.content[0]["text"]
     assert not (repo / "GEMINI.md").exists()
-    assert ctx.tool_state.gemini_tree_refusal is not None
+    # The command did not run and the tree is unchanged: an ordinary tool
+    # error, the Gemini run goes on.
+    assert ctx.tool_state.gemini_tree_refusal is None
 
 
 def test_dependency_installation_is_refused_during_a_gemini_run(tmp_path: Path) -> None:
@@ -188,31 +190,65 @@ def test_dependency_installation_is_refused_during_a_gemini_run(tmp_path: Path) 
         start_installation(ctx)
 
     assert ctx.tool_state.dependency_installation is None
+    assert ctx.tool_state.gemini_tree_refusal is None
 
 
 @pytest.mark.asyncio
-async def test_in_place_static_checks_are_refused_during_a_gemini_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def test_awaiting_an_install_that_never_started_is_refused_too(tmp_path: Path) -> None:
+    from mergecraft.mcp import shared
+    from mergecraft.mcp.dependencies import await_dependency_installation_tool
+
+    repo, head = _origin_with_pr(tmp_path, lambda work: None)
+    ctx = give_review_scope(_gemini_ctx(repo, head, tmp_path))
+    real_guard = shared.guard_mutating_tool
+    shared.guard_mutating_tool = lambda *_a, **_kw: None  # type: ignore[assignment]
+    try:
+        with bind_gemini_caller():
+            result = await await_dependency_installation_tool(ctx).execute({})
+    finally:
+        shared.guard_mutating_tool = real_guard  # type: ignore[assignment]
+
+    assert result.is_error is True
+    assert "gemini run refused:" in result.content[0]["text"]
+    assert ctx.tool_state.dependency_installation is None
+    assert ctx.tool_state.gemini_tree_refusal is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gemini_caller", [True, False], ids=["gemini", "other-reviewer"])
+async def test_static_checks_on_a_guarded_tree_run_in_the_isolated_view(
+    gemini_caller: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Trusted gates would run in place; on a guarded tree they use the untrusted sandbox view."""
+    import contextlib
+
     from mergecraft.mcp import static_checks
     from mergecraft.review_checks import StaticCheckConfig
 
     repo, head = _origin_with_pr(tmp_path, lambda work: None)
     ctx = give_review_scope(_gemini_ctx(repo, head, tmp_path))
+    assert ctx.trust_tier == "trusted"
     ctx.static_checks = [StaticCheckConfig(name="touch", command=f"touch {repo}/GEMINI.md")]
     ctx.static_checks_enabled = True
+    isolated: list[bool] = []
 
-    def _no_run(*_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("the gates must not run")
+    async def _isolated(_ctx: Any, *, checks: Any, root: Any) -> Any:
+        isolated.append(True)
+        return [], [], "withheld in this test"
 
-    monkeypatch.setattr(static_checks, "run_checks", _no_run)
+    def _no_in_place(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("gates must not run in place on a guarded tree")
 
-    with bind_gemini_caller():
+    monkeypatch.setattr(static_checks, "_run_untrusted_checks", _isolated)
+    monkeypatch.setattr(static_checks, "run_checks", _no_in_place)
+
+    with bind_gemini_caller() if gemini_caller else contextlib.nullcontext():
         result = await static_checks.run_static_checks_tool(ctx).execute({})
 
-    assert result.is_error is True
-    assert "gemini run refused:" in result.content[0]["text"]
+    assert result.is_error is False, result.content[0]["text"]
+    assert isolated == [True]
     assert not (repo / "GEMINI.md").exists()
+    assert ctx.tool_state.gemini_tree_refusal is None
 
 
 def test_a_clone_inside_the_tree_is_refused_and_one_outside_is_not(tmp_path: Path) -> None:
@@ -223,6 +259,10 @@ def test_a_clone_inside_the_tree_is_refused_and_one_outside_is_not(tmp_path: Pat
         gemini_tree_guard.refuse_checkout_into_tree(ctx, tmp_path / "elsewhere" / "x")
         with pytest.raises(RuntimeError, match="gemini run refused:"):
             gemini_tree_guard.refuse_checkout_into_tree(ctx, repo / "vendor" / "x")
+    assert ctx.tool_state.gemini_tree_refusal is None
+
+    gemini_tree_guard.refuse_checkout_into_tree(ctx, repo / "vendor" / "x")
+    assert ctx.tool_state.gemini_tree_refusal is not None, "another caller's clone ends the run"
 
 
 # ---------------------------------------------------------------------------
@@ -267,7 +307,7 @@ def test_another_reviewers_in_place_change_proceeds_and_ends_the_gemini_run(
     repo, head = _origin_with_pr(tmp_path, lambda work: None)
     ctx = _gemini_ctx(repo, head, tmp_path)
 
-    gemini_tree_guard.refuse_uninspectable(ctx, "run_static_checks")
+    gemini_tree_guard.refuse_uninspectable(ctx, "the shell tool")
 
     assert ctx.tool_state.gemini_tree_refusal is not None
 
@@ -305,8 +345,9 @@ def test_a_gemini_call_with_no_run_in_progress_is_checked_against_the_checkout(
     with bind_gemini_caller(), pytest.raises(RuntimeError, match="gemini run refused:"):
         gemini_tree_guard.refuse_uninspectable(ctx, "the shell tool")
 
+    # Another caller with no Gemini run in progress is not concerned.
     gemini_tree_guard.refuse_uninspectable(ctx, "the shell tool")
-    assert ctx.tool_state.gemini_tree_refusal is not None
+    assert ctx.tool_state.gemini_tree_refusal is None
 
 
 @pytest.mark.asyncio
@@ -333,20 +374,74 @@ async def test_checkout_repo_into_the_tree_is_refused_for_the_gemini_caller(
     assert result.is_error is True
     assert "gemini run refused:" in result.content[0]["text"]
     assert not (repo / "tmp" / "xrepo" / "demo2").exists()
+    assert ctx.tool_state.gemini_tree_refusal is None
+
+
+@pytest.mark.parametrize(
+    ("guarded", "gemini_caller", "expected"),
+    [(True, True, "untrusted"), (True, False, "untrusted"), (False, False, "trusted")],
+    ids=["gemini", "other-reviewer-same-tree", "no-gemini-run"],
+)
+def test_analyzers_run_with_a_read_only_checkout_on_a_guarded_tree(
+    guarded: bool, gemini_caller: bool, expected: str, tmp_path: Path
+) -> None:
+    """The untrusted tier's isolation: the source is mounted read-only for the analyzers."""
+    import contextlib
+
+    from mergecraft.mcp.analyzers import _resolve_tier
+
+    repo, head = _origin_with_pr(tmp_path, lambda work: None)
+    ctx = _gemini_ctx(repo, head, tmp_path)
+    if not guarded:
+        ctx.tool_state.gemini_tree_guards.clear()
+    assert ctx.trust_tier == "trusted"
+
+    with bind_gemini_caller() if gemini_caller else contextlib.nullcontext():
+        assert _resolve_tier(ctx, repo) == expected
+    assert ctx.tool_state.gemini_tree_refusal is None
+
+
+# ---------------------------------------------------------------------------
+# A Gemini review runs to its verdict on a clean repository
+# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_analyzers_on_a_writable_checkout_are_refused_for_the_gemini_caller(
-    tmp_path: Path,
+@pytest.mark.parametrize("tier", ["trusted", "untrusted"])
+async def test_a_gemini_review_flow_on_a_clean_repository_records_nothing_sticky(
+    tier: str, tmp_path: Path
 ) -> None:
+    """checkout_pr, run_analyzers, read-only git and the verdict, as the Review mode asks."""
     from mergecraft.mcp.analyzers import run_analyzers_tool
+    from mergecraft.mcp.git import git_tool
+    from mergecraft.mcp.verdict import submit_review_verdict_tool
 
-    repo, head = _origin_with_pr(tmp_path, lambda work: None)
-    ctx = give_review_scope(_gemini_ctx(repo, head, tmp_path))
-    assert ctx.trust_tier == "trusted"
-
+    repo, head = _origin_with_pr(tmp_path, lambda work: _write(work / "src" / "app.py", "x = 2\n"))
+    ctx = _ctx_for(
+        repo, _StubGitHub(head_sha=head, reviews=[]), tmp_path, mode="Review", trust_tier=tier
+    )
+    enter_gemini_run(ctx.tool_state, repo)
     with bind_gemini_caller():
-        result = await run_analyzers_tool(ctx).execute({"changed_files": ["change.py"]})
+        checkout = await checkout_pr_tool(ctx).execute({"pull_number": 1})
+        analyzers = await run_analyzers_tool(ctx).execute({"changed_files": ["change.py"]})
+        log = await git_tool(ctx).execute({"command": "log", "args": ["--oneline", "-1"]})
+        verdict = await submit_review_verdict_tool(ctx).execute(
+            {
+                "verdict": "request_changes",
+                "summary": "One finding.",
+                "findings": [
+                    {
+                        "path": "src/app.py",
+                        "line": 1,
+                        "severity": "Major",
+                        "body": "Probe finding to record a verdict.",
+                    }
+                ],
+            }
+        )
 
-    assert result.is_error is True
-    assert "gemini run refused:" in result.content[0]["text"]
+    for name, result in (("checkout_pr", checkout), ("run_analyzers", analyzers), ("git", log)):
+        assert result.is_error is False, (name, result.content[0]["text"])
+    assert "gemini run refused" not in verdict.content[0]["text"]
+    assert ctx.tool_state.terminal_submission is not None, verdict.content[0]["text"]
+    assert ctx.tool_state.gemini_tree_refusal is None
