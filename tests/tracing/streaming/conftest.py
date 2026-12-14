@@ -401,6 +401,62 @@ def claude_code_partial_messages_stream() -> list[dict[str, Any]]:
     ]
 
 
+def claude_code_partial_subagent_stream(*, envelope_parent: bool = False) -> list[dict[str, Any]]:
+    """A ``Task`` whose sub-agent message also arrives as ``stream_event`` events.
+
+    The pinned CLI writes ``parent_tool_use_id: null`` on every ``stream_event``
+    envelope; only the sub-agent's ``assistant`` snapshot names its ``Task``.
+    ``envelope_parent`` moves the id to the envelope alone (the snapshot then
+    names none), so the forwarding of the envelope's id is tested on its own. Usage ``input_tokens`` is 21 for the
+    main message, 22 for the sub-agent's, 23 for the answer.
+    """
+    events = _recorded_claude_code_events()
+    session_id = events["assistant"]["session_id"]
+    usage = events["assistant"]["message"]["usage"]
+
+    def message(
+        blocks: list[dict[str, Any]], message_id: str, tokens: int, parent: str | None = None
+    ) -> dict[str, Any]:
+        event = claude_code_assistant(blocks, message_id=message_id, parent_tool_use_id=parent)
+        event["message"]["usage"] = {**usage, "input_tokens": tokens}
+        return event
+
+    def wrap(inner: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "type": "stream_event",
+            "event": inner,
+            "session_id": session_id,
+            "parent_tool_use_id": "task-1" if envelope_parent else None,
+            "uuid": "00000000-0000-4000-8000-0000000000cc",
+        }
+
+    task = {"type": "tool_use", "id": "task-1", "name": "Task", "input": {"prompt": "first"}}
+    return [
+        events["system"],
+        message([task], "msg-main-1", 21),
+        wrap(
+            {
+                "type": "message_start",
+                "message": {
+                    "id": "msg-sub-1",
+                    "role": "assistant",
+                    "usage": {**usage, "input_tokens": 22},
+                },
+            }
+        ),
+        message(
+            [{"type": "text", "text": "first done"}],
+            "msg-sub-1",
+            22,
+            None if envelope_parent else "task-1",
+        ),
+        wrap({"type": "message_stop"}),
+        claude_code_tool_result("task-1", "first done"),
+        message([{"type": "text", "text": "OK"}], "msg-main-2", 23),
+        events["result"],
+    ]
+
+
 def serialize_stream(stream: list[dict[str, Any] | str]) -> str:
     """Render a recorded stream as a newline-delimited JSON string."""
     out: list[str] = []

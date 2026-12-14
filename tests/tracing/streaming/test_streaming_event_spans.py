@@ -39,6 +39,7 @@ from tests.tracing.streaming.conftest import (
     MALFORMED_STREAM,
     claude_code_parallel_subagent_stream,
     claude_code_partial_messages_stream,
+    claude_code_partial_subagent_stream,
     claude_code_tool_stream,
     serialize_stream,
 )
@@ -560,6 +561,42 @@ def test_claude_sub_agent_spans_sit_under_the_task_that_started_them(
     assert provider_parent(13) == tools["task-2"].span_id
     assert tools["read-1"].parent_span_id == llm_by_tokens[12].span_id
     assert provider_parent(15) == provider_parent(11)
+
+
+@pytest.mark.parametrize("envelope_parent", [False, True], ids=["cli-envelope", "named-envelope"])
+def test_claude_partial_message_sub_agent_sits_under_its_task(
+    patch_driver_subprocess: Any,
+    make_agent_run_context: Any,
+    captured_streaming_sink: Any,
+    envelope_parent: bool,
+) -> None:
+    """A sub-agent message opened by a ``stream_event`` still nests under its ``Task``.
+
+    The pinned CLI's envelope says ``parent_tool_use_id: null``; the later
+    snapshot names the ``Task``, and the open pair is parented on it then.
+    An envelope that names the ``Task`` itself is forwarded.
+    """
+    stream = claude_code_partial_subagent_stream(envelope_parent=envelope_parent)
+
+    result = _drive_claude_lines(
+        [json.dumps(event) for event in stream], patch_driver_subprocess, make_agent_run_context
+    )
+    assert result.success, f"driver failed: {result.error!r}"
+
+    captured_streaming_sink.record()
+    providers = {s.span_id: s for s in captured_streaming_sink.by_kind.get("provider.call", [])}
+    llm_by_tokens = {
+        s.attrs.get("cost.tokens_in"): s
+        for s in captured_streaming_sink.by_kind.get("llm.call", [])
+    }
+    (task,) = captured_streaming_sink.by_kind.get("tool.call", [])
+    assert sorted(llm_by_tokens) == [21, 22, 23]
+    sub_provider = providers[llm_by_tokens[22].parent_span_id]
+    main_provider = providers[llm_by_tokens[21].parent_span_id]
+    assert sub_provider.parent_span_id == task.span_id
+    assert (
+        providers[llm_by_tokens[23].parent_span_id].parent_span_id == main_provider.parent_span_id
+    )
 
 
 @pytest.mark.parametrize(

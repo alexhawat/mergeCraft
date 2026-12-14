@@ -724,6 +724,8 @@ def _claude_stream_event_handler(
     # The span the run's own messages parent on, read once from the active span
     # before any span of this handler exists (``parent_span_id`` wins).
     root_parent: list[str | None] = []
+    # Messages whose pair is parented on the tool call that started them.
+    parented_on_tool: set[str] = set()
     open_tool_spans: dict[str, Any] = {}
     tool_spans_with_input: set[str] = set()
     seen_tools: set[str] = set()
@@ -930,6 +932,8 @@ def _claude_stream_event_handler(
         parent_tool = (
             open_tool_spans.get(parent_tool_use_id) if isinstance(parent_tool_use_id, str) else None
         )
+        if parent_tool is not None:
+            parented_on_tool.add(message_id)
         pair = _open_provider_llm_pair(
             tracer,
             model_id=model_id,
@@ -966,6 +970,22 @@ def _claude_stream_event_handler(
                 ).items():
                     span.set_attribute(attr_key, attr_value)
         open_pairs[message_id] = pair
+
+    def _parent_on_task(message_id: str, parent_tool_use_id: object) -> None:
+        """Parent an open pair on the tool call a later form of its message names.
+
+        A pair opened by a ``stream_event`` ``message_start`` (whose envelope
+        names no parent) learns its ``Task`` from the ``assistant`` snapshot.
+        A span's parent is read when it closes, so an open pair can still
+        move; a pair already parented on a tool call, or closed, stays.
+        """
+        if message_id in parented_on_tool or not isinstance(parent_tool_use_id, str):
+            return
+        pair = open_pairs.get(message_id)
+        task = open_tool_spans.get(parent_tool_use_id)
+        if isinstance(pair, ProviderLLMPair) and task is not None:
+            pair.provider.parent_span_id = task.span_id
+            parented_on_tool.add(message_id)
 
     def _close_message(message_id: str) -> None:
         if message_id in open_messages:
@@ -1018,6 +1038,8 @@ def _claude_stream_event_handler(
                 model_event="assistant",
                 parent_tool_use_id=event.get("parent_tool_use_id"),
             )
+        else:
+            _parent_on_task(message_id, event.get("parent_tool_use_id"))
         _fold_message_usage(accumulator, message_id, message.get("usage"))
         _stamp_message_usage(message_id)
         for block in blocks:
@@ -1059,16 +1081,28 @@ def _claude_stream_event_handler(
         return open_messages[-1] if open_messages else None
 
     def _handle_streaming_api_event(
-        accumulator: StreamSpanAccumulator, event: dict[str, Any], hint: object = None
+        accumulator: StreamSpanAccumulator,
+        event: dict[str, Any],
+        hint: object = None,
+        *,
+        parent_tool_use_id: object = None,
     ) -> None:
-        """Anthropic's streaming-API events, top-level or unwrapped from ``stream_event``."""
+        """Anthropic's streaming-API events, top-level or unwrapped from ``stream_event``.
+
+        The ``stream_event`` envelope's ``parent_tool_use_id`` is forwarded to
+        the pair a ``message_start`` opens. The pinned CLI (2.1.330) writes
+        ``null`` there on every envelope, so a sub-agent's pair is parented on
+        its ``Task`` when the message's ``assistant`` snapshot names it.
+        """
         event_type = event.get("type")
 
         if event_type == "message_start":
             message = event.get("message") or {}
             message_id = str(message.get("id") or "") or _UNIDENTIFIED_MESSAGE
             streamed_message[:] = [message_id]
-            _open_message(message_id, model_event="message_start")
+            _open_message(
+                message_id, model_event="message_start", parent_tool_use_id=parent_tool_use_id
+            )
             _fold_message_usage(accumulator, message_id, message.get("usage"))
             _stamp_message_usage(message_id)
             return
@@ -1127,7 +1161,12 @@ def _claude_stream_event_handler(
         if event_type == "stream_event":
             inner = event.get("event")
             if isinstance(inner, dict):
-                _handle_streaming_api_event(accumulator, inner, event.get("api_message_id"))
+                _handle_streaming_api_event(
+                    accumulator,
+                    inner,
+                    event.get("api_message_id"),
+                    parent_tool_use_id=event.get("parent_tool_use_id"),
+                )
             return
 
         if event_type in _CLAUDE_STREAMING_API_EVENTS:
