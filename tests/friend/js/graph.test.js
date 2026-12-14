@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { allElements, installDom } from "./dom-stub.js";
+
 const GRAPH = "../../../src/mergecraft/friend/static/graph.js";
 
 const VIEW = {
@@ -114,4 +116,35 @@ test("a selected id marks exactly one model", async () => {
   assert.ok(
     models.filter((model) => model.id !== "reviewer").every((model) => !model.selected),
   );
+});
+
+test("renderGraph sync updates edge geometry via the d attribute", async () => {
+  installDom();
+  globalThis.matchMedia = (query) => ({
+    matches: query.includes("reduce"),
+    media: query,
+    addEventListener() {},
+    removeEventListener() {},
+  });
+  const { renderGraph, edgeModels } = await graph();
+  const container = globalThis.document.createElement("div");
+  const initial = structuredClone(VIEW);
+  renderGraph(container, initial, null, {});
+  const path = allElements(container).find(
+    (node) => node.tagName === "PATH" && node.getAttribute("data-edge"),
+  );
+  assert.ok(path);
+  const edgeId = path.getAttribute("data-edge");
+  const moved = structuredClone(VIEW);
+  moved.layout.nodes.reviewer.x = 64;
+  moved.layout.paths[0].points = [
+    [296, 304],
+    [336, 304],
+    [336, 304],
+    [343, 304],
+  ];
+  renderGraph(container, moved, null, {});
+  const expected = edgeModels(moved).find((edge) => edge.id === edgeId);
+  assert.ok(expected);
+  assert.equal(path.getAttribute("d"), expected.d);
 });
