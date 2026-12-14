@@ -38,6 +38,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Claude Code reviews are traced and audited from the stream the CLI really sends. A run now
+  opens one `provider.call` / `llm.call` pair per model message and one `tool.call` span per
+  tool call (a failed tool result marks its span failed; sub-agent messages sit under the Task
+  call that started them), and every Read, Glob or Grep the reviewer makes reaches the
+  read-boundary audit. Before, the handler waited for streaming-API events that
+  `claude --print --output-format stream-json` does not send, so a real run produced no such
+  spans and the audit saw no reads. A Grep search pattern is no longer taken for a path, and a
+  read of the run's own saved tool results (the CLI writes large results to its config
+  directory and the model reads them back) is recorded but not reported as outside the
+  checkout; anything else there, another session's results included, still is. Token totals
+  and cost are unchanged for a run that ends with a `result`; a run cut short now reports the
+  usage of the messages it did receive.
 - A review that stops before the reviewer states a result (a token budget ran out, the
   provider failed) no longer reports what the reviewer had drafted as findings. Those entries
   were listed under "Change-scoped findings" with a severity and a location, counted by the
@@ -89,6 +101,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Internal
 
+- The recorded `claude-code/ok` run now reads one file, so the span and read-audit tests replay
+  a real tool call. `scripts/capture_external_shapes.py` asks for that read in a working
+  directory it creates and removes; the sanitiser gives tool-call ids one placeholder wherever
+  they occur (dictionary keys included), turns the working directory into `<WORKDIR>` and other
+  paths into `<PATH-n>` with the file name kept, and refuses a capture in which a tool-call id
+  survives.
 - Release and action-pin automation now opens its pull requests against `test`. The release
   merge-back, the action manifest and the self-review pin each land on `test` and reach `main`
   with the next promotion; the pin stage is cut from `test`, where the manifest commit was
