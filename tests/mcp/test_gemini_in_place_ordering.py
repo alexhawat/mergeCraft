@@ -402,3 +402,40 @@ async def test_an_installation_stays_registered_until_it_ends(
     await state.promise
 
     assert ctx.tool_state.in_place_operations == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("clone_fails", [False, True], ids=["clone", "failed-clone"])
+async def test_a_checkout_repo_clone_is_registered_while_it_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clone_fails: bool
+) -> None:
+    """A Gemini run taking its guard during the clone waits for it to end."""
+    from mergecraft.mcp import xrepo
+    from mergecraft.types import XrepoConfig
+
+    repo, head = _origin_with_pr(tmp_path, lambda work: None)
+    ctx = _ctx_for(repo, _StubGitHub(head_sha=head, reviews=[]), tmp_path, mode="Review")
+    ctx.xrepo = XrepoConfig(mode="explicit", read=["demo2"], write=[])
+    gemini = _GeminiSide(ctx.tool_state, repo, Path(ctx.tmpdir))
+    gemini.start()
+    during_clone: list[tuple[int, str | None]] = []
+
+    async def _get_repo(*_args: Any, **_kwargs: Any) -> dict[str, str]:
+        gemini.interleave()
+        during_clone.append((ctx.tool_state.in_place_operations, gemini.pre_run_refusal))
+        if clone_fails:
+            raise RuntimeError("clone failed")
+        return {"default_branch": "main"}
+
+    monkeypatch.setattr(type(ctx.scm), "get_repo", _get_repo, raising=False)
+    monkeypatch.setattr(xrepo, "_run_git", lambda *_a, **_kw: "")
+
+    result = await xrepo.checkout_repo_tool(ctx).execute({"repo": "demo2"})
+    await gemini.finish()
+
+    assert result.is_error is clone_fails, result.content[0]["text"]
+    # The Gemini run was still waiting, its check not yet made, while the clone ran.
+    assert during_clone == [(1, "not run")]
+    assert gemini.settled is None
+    assert gemini.pre_run_refusal is None
+    assert ctx.tool_state.in_place_operations == 0
