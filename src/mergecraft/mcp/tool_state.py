@@ -500,10 +500,11 @@ class ToolState:
     # relative to the repository root, or ``"*"`` when the run cannot prove which
     # files it changed. Listed files are rendered as fenced evidence on every tier.
     pr_untrusted_instruction_paths: frozenset[str] | str = frozenset()
-    # While a Gemini CLI run is in progress: its working directory. mergeCraft's
-    # own tools that would change that tree check the result against the
-    # Gemini context-file rule first (``context/cli_context_files.py``).
-    gemini_tree_guard: str | None = None
+    # Working directories of the Gemini CLI runs in progress, each with the
+    # number of runs using it (roster peers share this state). mergeCraft's own
+    # tools that would change such a tree check the result against the Gemini
+    # context-file rule first (``mcp/gemini_tree_guard.py``).
+    gemini_tree_guards: dict[str, int] = field(default_factory=dict)
     # Why a Gemini run was refused by a check during or after the run; once set,
     # every later Gemini attempt of this run is refused too.
     gemini_tree_refusal: str | None = None

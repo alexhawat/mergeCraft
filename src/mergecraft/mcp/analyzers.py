@@ -366,6 +366,14 @@ def run_analyzers_tool(ctx: ToolContext) -> ToolSpec:
     async def _run(params: dict[str, Any]) -> dict[str, Any]:
         from mergecraft.analyzers.sandbox import isolated_analyzer_run_root
 
+        # Only untrusted runs mount the checkout read-only for analyzers; on any
+        # other tier an analyzer can write into it, which cannot be checked
+        # beforehand during a Gemini CLI run.
+        if ctx.trust_tier != "untrusted":
+            from mergecraft.mcp.gemini_tree_guard import refuse_uninspectable
+
+            refuse_uninspectable(ctx, "run_analyzers (analyzers can write into the checkout)")
+
         async with ctx.tool_state.checkout_operation_lock:
             with isolated_analyzer_run_root():
                 return await _run_in_scope(params)

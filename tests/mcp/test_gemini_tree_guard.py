@@ -1,8 +1,8 @@
 """During a Gemini run, mergeCraft's own tools do not bring the CLI's context files into its tree.
 
 The run starts on a tree without ``GEMINI.md`` (the base branch, say) and the
-Gemini reviewer then calls ``checkout_pr`` (on its own MCP route, so the call is
-bound as a Gemini call). The checkout checks the target commit's tree with the
+Gemini reviewer then calls ``checkout_pr`` (with the Gemini caller header, so the
+call is bound as a Gemini call). The checkout checks the target commit's tree with the
 Gemini context-file rule before switching to it and is refused when the rule
 trips; the refusal sticks on the tool state, so the Gemini run ends refused and
 every further Gemini tool call is refused. Tools whose effect on the tree
@@ -22,7 +22,7 @@ from tests.support.tool_context import give_review_scope
 
 from mergecraft.mcp import gemini_tree_guard
 from mergecraft.mcp.checkout import checkout_pr_tool
-from mergecraft.mcp.gemini_tree_guard import bind_gemini_caller
+from mergecraft.mcp.gemini_tree_guard import bind_gemini_caller, enter_gemini_run
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -73,7 +73,7 @@ _PLANTS = {
 
 def _gemini_ctx(repo: Path, head: str, tmp_path: Path) -> Any:
     ctx = _ctx_for(repo, _StubGitHub(head_sha=head, reviews=[]), tmp_path, mode="Review")
-    ctx.tool_state.gemini_tree_guard = str(repo)
+    enter_gemini_run(ctx.tool_state, repo)
     return ctx
 
 
@@ -279,7 +279,7 @@ async def test_after_the_gemini_run_another_reviewer_checks_out_freely(
     """With the guard removed, a fail-over reviewer's checkout is not affected at all."""
     repo, head = _origin_with_pr(tmp_path, _PLANTS["root"])
     ctx = _gemini_ctx(repo, head, tmp_path)
-    ctx.tool_state.gemini_tree_guard = None
+    ctx.tool_state.gemini_tree_guards.clear()
     ctx.tool_state.gemini_tree_refusal = "gemini run refused: earlier"
 
     result = await checkout_pr_tool(ctx).execute({"pull_number": 1})
@@ -290,77 +290,63 @@ async def test_after_the_gemini_run_another_reviewer_checks_out_freely(
 
 
 # ---------------------------------------------------------------------------
-# The Gemini route: identified calls, and nothing after a refusal
+# Further guard paths
 # ---------------------------------------------------------------------------
 
 
-def _server_ctx(tmp_path: Path) -> Any:
+def test_a_gemini_call_with_no_run_in_progress_is_checked_against_the_checkout(
+    tmp_path: Path,
+) -> None:
+    """A marked call never passes unchecked, even when no guard is registered."""
     repo, head = _origin_with_pr(tmp_path, lambda work: None)
-    return _gemini_ctx(repo, head, tmp_path)
+    ctx = _ctx_for(repo, _StubGitHub(head_sha=head, reviews=[]), tmp_path, mode="Review")
+    assert ctx.tool_state.gemini_tree_guards == {}
+
+    with bind_gemini_caller(), pytest.raises(RuntimeError, match="gemini run refused:"):
+        gemini_tree_guard.refuse_uninspectable(ctx, "the shell tool")
+
+    gemini_tree_guard.refuse_uninspectable(ctx, "the shell tool")
+    assert ctx.tool_state.gemini_tree_refusal is not None
 
 
-def _call(client: Any, path: str, name: str) -> dict[str, Any]:
-    response = client.post(
-        path,
-        json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name}},
-    )
-    assert response.status_code == 200
-    return response.json()
+@pytest.mark.asyncio
+async def test_checkout_repo_into_the_tree_is_refused_for_the_gemini_caller(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.mcp import xrepo
+    from mergecraft.types import XrepoConfig
+
+    repo, head = _origin_with_pr(tmp_path, lambda work: None)
+    ctx = _gemini_ctx(repo, head, tmp_path)
+    # The run's temp dir inside the checkout puts the clone in the tree.
+    ctx.tmpdir = str(repo / "tmp")
+    ctx.xrepo = XrepoConfig(mode="explicit", read=["demo2"], write=[])
+
+    async def _no_repo(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("the clone must not start")
+
+    monkeypatch.setattr(type(ctx.scm), "get_repo", _no_repo, raising=False)
+
+    with bind_gemini_caller():
+        result = await xrepo.checkout_repo_tool(ctx).execute({"repo": "demo2"})
+
+    assert result.is_error is True
+    assert "gemini run refused:" in result.content[0]["text"]
+    assert not (repo / "tmp" / "xrepo" / "demo2").exists()
 
 
-def _probe_tool(seen: list[bool]) -> Any:
-    from mergecraft.mcp.shared import ToolClass, tool
+@pytest.mark.asyncio
+async def test_analyzers_on_a_writable_checkout_are_refused_for_the_gemini_caller(
+    tmp_path: Path,
+) -> None:
+    from mergecraft.mcp.analyzers import run_analyzers_tool
 
-    async def _run(_params: dict[str, Any]) -> dict[str, Any]:
-        seen.append(gemini_tree_guard.caller_is_gemini())
-        return {"ok": True}
+    repo, head = _origin_with_pr(tmp_path, lambda work: None)
+    ctx = give_review_scope(_gemini_ctx(repo, head, tmp_path))
+    assert ctx.trust_tier == "trusted"
 
-    async def _execute(params: dict[str, Any]) -> Any:
-        from mergecraft.mcp.shared import ToolResult
+    with bind_gemini_caller():
+        result = await run_analyzers_tool(ctx).execute({"changed_files": ["change.py"]})
 
-        return ToolResult(content=[{"type": "text", "text": str(await _run(params))}])
-
-    return tool(
-        name="create_pull_request_review",
-        tool_class=ToolClass.ANALYSIS,
-        description="probe",
-        input_schema={"type": "object", "properties": {}},
-        execute=_execute,
-    )
-
-
-def test_calls_on_the_gemini_route_are_bound_as_gemini_calls(tmp_path: Path) -> None:
-    from fastapi.testclient import TestClient
-
-    from mergecraft.mcp.endpoints import MCP_ENDPOINT, MCP_GEMINI_ENDPOINT
-    from mergecraft.mcp.server import create_mcp_app
-
-    seen: list[bool] = []
-    ctx = _server_ctx(tmp_path)
-    client = TestClient(create_mcp_app([_probe_tool(seen)], ctx))
-
-    _call(client, MCP_GEMINI_ENDPOINT, "create_pull_request_review")
-    _call(client, MCP_ENDPOINT, "create_pull_request_review")
-
-    assert seen == [True, False]
-
-
-def test_after_a_refusal_every_gemini_tool_call_is_refused(tmp_path: Path) -> None:
-    """Publishing first of all: nothing the refused Gemini agent calls runs."""
-    from fastapi.testclient import TestClient
-
-    from mergecraft.mcp.endpoints import MCP_ENDPOINT, MCP_GEMINI_ENDPOINT
-    from mergecraft.mcp.server import create_mcp_app
-
-    seen: list[bool] = []
-    ctx = _server_ctx(tmp_path)
-    ctx.tool_state.gemini_tree_refusal = "gemini run refused: the tree changed"
-    client = TestClient(create_mcp_app([_probe_tool(seen)], ctx))
-
-    refused = _call(client, MCP_GEMINI_ENDPOINT, "create_pull_request_review")
-    other = _call(client, MCP_ENDPOINT, "create_pull_request_review")
-
-    assert refused["result"]["isError"] is True
-    assert "gemini run refused: the tree changed" in refused["result"]["content"][0]["text"]
-    assert seen == [False], "only the other route's call may run"
-    assert other["result"].get("isError") is not True
+    assert result.is_error is True
+    assert "gemini run refused:" in result.content[0]["text"]

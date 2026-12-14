@@ -331,22 +331,44 @@ def test_the_end_of_run_check_discards_a_successful_verdict(
     _assert_refused(result, "GEMINI.md")
     assert result.terminal_submission_received is False
     assert result.output is None
-    assert ctx.tool_state.gemini_tree_guard is None
+    assert ctx.tool_state.gemini_tree_guards == {}
 
 
 def test_the_guard_is_set_while_the_cli_runs(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     ctx = _ctx(tmp_path)
-    seen: list[str | None] = []
+    seen: list[dict[str, int]] = []
 
     def _once(**_kwargs: Any) -> Any:
-        seen.append(ctx.tool_state.gemini_tree_guard)
+        seen.append(dict(ctx.tool_state.gemini_tree_guards))
         return gemini_mod.AgentResult(success=True)
 
     result = _run_driver(ctx, monkeypatch, _once)
 
     assert result.success is True
-    assert seen == [str(_checkout(tmp_path))]
-    assert ctx.tool_state.gemini_tree_guard is None
+    assert seen == [{str(_checkout(tmp_path)): 1}]
+    assert ctx.tool_state.gemini_tree_guards == {}
+
+
+def test_overlapping_gemini_runs_keep_the_tree_guarded_until_the_last_ends(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """Roster peers share one tool state: the first run to end must not unguard the other."""
+    from mergecraft.mcp.gemini_tree_guard import enter_gemini_run, leave_gemini_run
+
+    ctx = _ctx(tmp_path)
+    other = enter_gemini_run(ctx.tool_state, _checkout(tmp_path))
+    seen: list[dict[str, int]] = []
+
+    def _once(**_kwargs: Any) -> Any:
+        seen.append(dict(ctx.tool_state.gemini_tree_guards))
+        return gemini_mod.AgentResult(success=True)
+
+    _run_driver(ctx, monkeypatch, _once)
+
+    assert seen == [{str(_checkout(tmp_path)): 2}]
+    assert ctx.tool_state.gemini_tree_guards == {str(_checkout(tmp_path)): 1}
+    leave_gemini_run(ctx.tool_state, other)
+    assert ctx.tool_state.gemini_tree_guards == {}
 
 
 def test_a_refused_run_writes_no_settings_and_starts_no_cli(
@@ -520,7 +542,7 @@ def test_the_guard_is_removed_when_the_run_raises(tmp_path: Path, monkeypatch: M
     with pytest.raises(RuntimeError, match="driver failure"):
         _run_driver(ctx, monkeypatch, _boom)
 
-    assert ctx.tool_state.gemini_tree_guard is None
+    assert ctx.tool_state.gemini_tree_guards == {}
 
 
 def test_a_sticky_refusal_keeps_gemini_from_starting_again_in_the_run(
@@ -536,7 +558,7 @@ def test_a_sticky_refusal_keeps_gemini_from_starting_again_in_the_run(
     result = _run_driver(ctx, monkeypatch, _no_cli)
 
     _assert_refused(result, "an earlier check")
-    assert ctx.tool_state.gemini_tree_guard is None
+    assert ctx.tool_state.gemini_tree_guards == {}
 
 
 def test_a_refusal_set_mid_run_stops_the_cli_at_its_next_event(
@@ -565,13 +587,42 @@ def test_a_refusal_set_mid_run_stops_the_cli_at_its_next_event(
     assert accumulator.halt_reason == "gemini run refused: checkout refused"
 
 
-def test_the_cli_is_pointed_at_its_own_mcp_route(tmp_path: Path) -> None:
+def test_the_cli_marks_its_calls_on_its_roles_own_route(tmp_path: Path) -> None:
+    """Same route and token as before, plus the Gemini caller header beside the token."""
     import json
 
-    from mergecraft.mcp.endpoints import MCP_GEMINI_ENDPOINT
+    from mergecraft.mcp.endpoints import GEMINI_CALLER_HEADER
 
-    ctx = replace(_ctx(tmp_path), mcp_server_url="http://127.0.0.1:9/mcp")
+    ctx = replace(
+        _ctx(tmp_path),
+        mcp_server_url="http://127.0.0.1:9/mcp/reviewer",
+        mcp_auth_token="placeholder-agent-token",
+    )
     settings = json.loads(Path(gemini_mod.write_mcp_config(ctx)).read_text(encoding="utf-8"))
 
-    url = settings["mcpServers"]["mergecraft"]["httpUrl"]
-    assert url == "http://127.0.0.1:9" + MCP_GEMINI_ENDPOINT
+    server = settings["mcpServers"]["mergecraft"]
+    assert server["httpUrl"] == "http://127.0.0.1:9/mcp/reviewer"
+    assert server["headers"]["Authorization"] == "Bearer placeholder-agent-token"
+    assert server["headers"][GEMINI_CALLER_HEADER] == "1"
+
+
+def test_env_files_above_the_resolved_working_directory_are_found(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """The CLI walks up from the real path; a link to the checkout does not hide its parents."""
+    real_parent = tmp_path / "real"
+    checkout = real_parent / "checkout"
+    checkout.mkdir(parents=True)
+    (checkout / ".git").mkdir()
+    _write(real_parent / ".gemini" / ".env", "PLACEHOLDER=1\n")
+    linked = tmp_path / "elsewhere" / "link"
+    linked.parent.mkdir()
+    linked.symlink_to(checkout)
+    run_tmp = tmp_path / "run"
+    run_tmp.mkdir()
+    ctx = replace(make_agent_run_context(linked, resolved_model=None), tmpdir=str(run_tmp))
+
+    result, spawned = _attempt(ctx, monkeypatch)
+
+    _assert_refused(result, ".gemini/.env")
+    assert not spawned

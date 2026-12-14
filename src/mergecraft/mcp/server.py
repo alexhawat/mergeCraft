@@ -31,11 +31,9 @@ from mergecraft.mcp.dependencies import (
     await_dependency_installation_tool,
     start_dependency_installation_tool,
 )
+from mergecraft.mcp.endpoints import GEMINI_CALLER_HEADER
 from mergecraft.mcp.endpoints import (
     MCP_ENDPOINT as MCP_ENDPOINT,
-)
-from mergecraft.mcp.endpoints import (
-    MCP_GEMINI_ENDPOINT as MCP_GEMINI_ENDPOINT,
 )
 from mergecraft.mcp.endpoints import (
     MCP_REVIEWER_ENDPOINT as MCP_REVIEWER_ENDPOINT,
@@ -249,18 +247,20 @@ def _register_mcp_route(
     *,
     return_tool_errors: bool = False,
     time_notice: bool = False,
-    gemini_caller: bool = False,
 ) -> None:
     """Mount one JSON-RPC MCP endpoint with a fixed tool surface.
 
-    ``gemini_caller`` marks the route the Gemini CLI is pointed at: every call
-    on it is bound as a Gemini call for ``mcp.gemini_tree_guard``, and once the
-    run's Gemini refusal is set, every tool call on it is refused.
+    A call that carries ``GEMINI_CALLER_HEADER`` (sent by the Gemini CLI beside
+    its token) is bound as a Gemini call for ``mcp.gemini_tree_guard``; once the
+    run's Gemini refusal is set, every tool call carrying it is refused. The
+    header changes nothing else: route, tools and authentication are the same.
     """
     by_name = {t.name: t for t in tools}
     validators: dict[str, Validator] = {}
 
-    async def handle_rpc(body: dict[str, Any], *, agent_id: str | None = None) -> dict[str, Any]:
+    async def handle_rpc(
+        body: dict[str, Any], *, agent_id: str | None = None, gemini_caller: bool = False
+    ) -> dict[str, Any]:
         if not gemini_caller:
             return await _dispatch(body, agent_id=agent_id)
         from mergecraft.mcp.gemini_tree_guard import bind_gemini_caller, refused_gemini_call
@@ -335,6 +335,8 @@ def _register_mcp_route(
         # The dispatch-issued agent id, forwarded by the agent CLI's MCP
         # client config as a header on every call.
         calling_agent_id = request.headers.get("x-mergecraft-agent-id") or None
+        # Any value marks a Gemini call; the guard then errs towards refusing.
+        gemini_caller = request.headers.get(GEMINI_CALLER_HEADER) is not None
         # A JSON-RPC message with no `id` is a notification. The streamable-HTTP
         # spec requires 202 with an empty body for a notification-only POST;
         # answering one with a response object (`"id": null`) makes a strict
@@ -348,12 +350,14 @@ def _register_mcp_route(
             # mixed batch would otherwise execute the tool and return id=null.
             return JSONResponse(
                 [
-                    await handle_rpc(item, agent_id=calling_agent_id)
+                    await handle_rpc(item, agent_id=calling_agent_id, gemini_caller=gemini_caller)
                     for item in items
                     if not _is_notification(item)
                 ]
             )
-        return JSONResponse(await handle_rpc(body, agent_id=calling_agent_id))
+        return JSONResponse(
+            await handle_rpc(body, agent_id=calling_agent_id, gemini_caller=gemini_caller)
+        )
 
     app.add_api_route(
         path,
@@ -404,15 +408,6 @@ def create_mcp_app(
     primary_token = orchestrator_auth_token if orchestrator_auth_token is not None else auth_token
     if tools:
         _register_mcp_route(app, MCP_ENDPOINT, tools, ctx, primary_token, time_notice=True)
-        _register_mcp_route(
-            app,
-            MCP_GEMINI_ENDPOINT,
-            tools,
-            ctx,
-            primary_token,
-            time_notice=True,
-            gemini_caller=True,
-        )
     for role, role_tool_list in (role_tools or {}).items():
         path = f"{MCP_ENDPOINT}/{role}"
         _register_mcp_route(

@@ -31,7 +31,7 @@ from mergecraft.agents.shared import (
     with_prompt,
 )
 from mergecraft.agents.verifier import VERIFIER_AGENT_NAME, VERIFIER_SYSTEM_PROMPT
-from mergecraft.mcp.endpoints import mcp_gemini_url
+from mergecraft.mcp.endpoints import GEMINI_CALLER_HEADER
 from mergecraft.tracing._tool_attrs import (
     emit_verb_subevent,
     enrich_tool_request,
@@ -172,9 +172,7 @@ def write_mcp_config(ctx: AgentRunContext) -> str:
     context_file_name = _context_file_name()
 
     server_config: dict[str, object] = {
-        # The CLI's own route: the server binds every call on it as a Gemini
-        # call (``mcp.gemini_tree_guard``).
-        "httpUrl": mcp_gemini_url(ctx.mcp_server_url),
+        "httpUrl": ctx.mcp_server_url,
         "trust": True,
     }
     # D10 (OB4) — forward the dispatch-issued agent id as a header on every
@@ -185,6 +183,9 @@ def write_mcp_config(ctx: AgentRunContext) -> str:
     headers: dict[str, str] = {**mcp_auth_headers(ctx)}
     if agent_id:
         headers["X-MergeCraft-Agent-Id"] = agent_id
+    # Marks every call from this CLI as a Gemini call on whichever route the
+    # role uses (``mcp.gemini_tree_guard``); it travels with the token.
+    headers[GEMINI_CALLER_HEADER] = "1"
     if headers:
         server_config["headers"] = headers
     # T9 / DC-D12 — the per-server exclusion list must carry the documented
@@ -948,8 +949,10 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
     subagent_block = render_result.payload if isinstance(render_result.payload, str) else None
     write_mcp_config(ctx)
     # While the CLI runs, mergeCraft's own tools check any tree they are about
-    # to produce against the same rule, or refuse (``gemini_tree_guard``).
-    ctx.tool_state.gemini_tree_guard = str(Path(cli_working_directory(ctx)))
+    # to produce against the same rule, or refuse (``mcp.gemini_tree_guard``).
+    from mergecraft.mcp.gemini_tree_guard import enter_gemini_run, leave_gemini_run
+
+    guarded = enter_gemini_run(ctx.tool_state, Path(cli_working_directory(ctx)))
     try:
         # Blocking Popen/wait/stream consume runs in a worker thread so
         # ``asyncio.wait_for`` in ``main`` can preempt the coroutine (W9.2).
@@ -975,7 +978,7 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
 
         result = await run_post_run_retry_loop(ctx, initial=initial, resume=resume)
     finally:
-        ctx.tool_state.gemini_tree_guard = None
+        leave_gemini_run(ctx.tool_state, guarded)
     # The backstop: no verdict from a run that ended with such a file on disk
     # or that a check during the run refused. The result is replaced, not
     # finalized, so the recorded submission is not carried into it.

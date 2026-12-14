@@ -1,13 +1,13 @@
 """Keep mergeCraft's own tools from bringing Gemini CLI context files into a running tree.
 
-The Gemini CLI reaches mergeCraft's MCP server on its own route
-(``MCP_GEMINI_ENDPOINT``); every call on it is bound as a Gemini call
-(:func:`bind_gemini_caller`). While a Gemini run is in progress
-(``tool_state.gemini_tree_guard`` holds its working directory), every tool that
-changes files in that tree checks the tree it is about to produce against the
-rule in ``mergecraft.context.cli_context_files`` (a checkout checks the target
-commit's tree by name and what stays on disk; a tool whose result cannot be
-inspected beforehand trips the rule outright):
+The Gemini CLI sends ``GEMINI_CALLER_HEADER`` beside its token on every MCP
+call, on whichever route its role uses; the server binds such calls as Gemini
+calls (:func:`bind_gemini_caller`). While Gemini runs are in progress
+(``tool_state.gemini_tree_guards`` holds their working directories, counted per
+run), every tool that changes files in such a tree checks the tree it is about
+to produce against the rule in ``mergecraft.context.cli_context_files`` (a
+checkout checks the target commit's tree by name and what stays on disk; a tool
+whose result cannot be inspected beforehand trips the rule outright):
 
 - a call from the Gemini run is refused;
 - a call from another reviewer working on the same tree proceeds, but first
@@ -72,26 +72,42 @@ def refused_gemini_call(ctx: ToolContext | None, body: dict[str, Any]) -> dict[s
     }
 
 
+def enter_gemini_run(tool_state: Any, workdir: Path) -> str:
+    """Guard ``workdir`` for one more Gemini run; return the key to leave with."""
+    key = str(workdir)
+    tool_state.gemini_tree_guards[key] = tool_state.gemini_tree_guards.get(key, 0) + 1
+    return key
+
+
+def leave_gemini_run(tool_state: Any, key: str) -> None:
+    """End one Gemini run's guard; the tree stays guarded while others use it."""
+    remaining = tool_state.gemini_tree_guards.get(key, 0) - 1
+    if remaining > 0:
+        tool_state.gemini_tree_guards[key] = remaining
+    else:
+        tool_state.gemini_tree_guards.pop(key, None)
+
+
 def _record(ctx: ToolContext, reason: str) -> str:
     if not ctx.tool_state.gemini_tree_refusal:
         ctx.tool_state.gemini_tree_refusal = reason
     return reason
 
 
-def _gemini_workdir(ctx: ToolContext) -> Path | None:
-    """The tree the Gemini CLI runs in, or ``None`` when no Gemini call is concerned.
+def _gemini_workdirs(ctx: ToolContext) -> list[Path]:
+    """The trees Gemini CLIs run in, or ``[]`` when no Gemini call is concerned.
 
-    A call on the Gemini route with no run in progress is checked against the
-    primary checkout, so it is never let through unchecked.
+    A call marked as a Gemini call with no run in progress is checked against
+    the primary checkout, so it is never let through unchecked.
     """
-    guard = ctx.tool_state.gemini_tree_guard
-    if guard:
-        return Path(guard)
+    guarded = [Path(key) for key in ctx.tool_state.gemini_tree_guards]
+    if guarded:
+        return guarded
     if caller_is_gemini():
         from mergecraft.mcp.tool_state import primary_repo_state
 
-        return Path(primary_repo_state(ctx.tool_state).dir or ".")
-    return None
+        return [Path(primary_repo_state(ctx.tool_state).dir or ".")]
+    return []
 
 
 def _same_tree(first: Path, second: Path) -> bool:
@@ -116,7 +132,7 @@ def refuse_uninspectable(ctx: ToolContext, operation: str) -> None:
     Raises:
         RuntimeError: For a Gemini caller, whenever a Gemini run is concerned.
     """
-    if _gemini_workdir(ctx) is None:
+    if not _gemini_workdirs(ctx):
         return
     _decide(
         ctx,
@@ -157,32 +173,29 @@ def refuse_checkout_target(ctx: ToolContext, *, cwd: str, commit: str) -> None:
     Raises:
         RuntimeError: For a Gemini caller, when the rule trips.
     """
-    workdir = _gemini_workdir(ctx)
-    if workdir is None:
-        return
-    if not caller_is_gemini() and not _same_tree(Path(cwd), workdir):
-        return
+    for workdir in _gemini_workdirs(ctx):
+        if not caller_is_gemini() and not _same_tree(Path(cwd), workdir):
+            continue
+        reason = _checkout_reason(ctx, workdir, cwd=cwd, commit=commit)
+        if reason is not None:
+            _decide(ctx, reason)
+            return
+
+
+def _checkout_reason(ctx: ToolContext, workdir: Path, *, cwd: str, commit: str) -> str | None:
     root = repository_root(workdir)
     names = _commit_tree_names(cwd, commit)
-    reason: str | None
     if root is None or names is None:
-        reason = (
+        return (
             f"{REFUSAL_PREFIX} the tree of {commit} could not be checked for files the "
             "Gemini CLI would load as its own instructions or configuration"
         )
-    else:
-        try:
-            workdir_rel: str | None = workdir.resolve().relative_to(root).as_posix()
-        except (OSError, ValueError):
-            workdir_rel = None
-        if workdir_rel is None:
-            reason = f"{REFUSAL_PREFIX} the working directory lies outside its repository"
-        else:
-            reason = names_refusal(names, "" if workdir_rel == "." else workdir_rel)
-            if reason is None:
-                reason = tree_refusal(workdir, Path(ctx.tmpdir))
-    if reason is not None:
-        _decide(ctx, reason)
+    try:
+        workdir_rel = workdir.resolve().relative_to(root).as_posix()
+    except (OSError, ValueError):
+        return f"{REFUSAL_PREFIX} the working directory lies outside its repository"
+    reason = names_refusal(names, "" if workdir_rel == "." else workdir_rel)
+    return reason if reason is not None else tree_refusal(workdir, Path(ctx.tmpdir))
 
 
 def refuse_checkout_into_tree(ctx: ToolContext, target: Path) -> None:
@@ -191,18 +204,18 @@ def refuse_checkout_into_tree(ctx: ToolContext, target: Path) -> None:
     Raises:
         RuntimeError: For a Gemini caller, when ``target`` is inside that tree.
     """
-    workdir = _gemini_workdir(ctx)
-    if workdir is None:
+    for workdir in _gemini_workdirs(ctx):
+        root = repository_root(workdir) or workdir
+        try:
+            target.resolve().relative_to(root.resolve())
+        except ValueError:
+            continue
+        except OSError:
+            pass
+        _decide(
+            ctx,
+            f"{REFUSAL_PREFIX} a repository cloned inside the tree the Gemini CLI runs in "
+            "cannot be checked beforehand for files the CLI would load as its own "
+            "instructions",
+        )
         return
-    root = repository_root(workdir) or workdir
-    try:
-        target.resolve().relative_to(root.resolve())
-    except ValueError:
-        return
-    except OSError:
-        pass
-    _decide(
-        ctx,
-        f"{REFUSAL_PREFIX} a repository cloned inside the tree the Gemini CLI runs in "
-        "cannot be checked beforehand for files the CLI would load as its own instructions",
-    )
