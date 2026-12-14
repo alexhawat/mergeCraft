@@ -150,6 +150,18 @@ def repos(request: Request) -> Any:
     return _call(connection.client.repos)
 
 
+@router.get("/my-ci/decisions")
+def decisions(request: Request) -> Any:
+    """Return ranked pull requests and findings waiting on a human (read-only)."""
+    connection = _connection(request)
+    if connection.state != "ok":
+        return _error(503, "my-ci-unavailable", connection.reason or connection.detail or "my-ci is not ready")
+    items = _call(connection.client.decisions)
+    if isinstance(items, JSONResponse):
+        return items
+    return {"items": items}
+
+
 @router.get("/my-ci/repos/{owner}/{name}")
 def load(request: Request, owner: str, name: str) -> Any:
     """Return one repository's stored review settings, pipeline and base text."""

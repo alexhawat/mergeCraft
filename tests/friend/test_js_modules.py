@@ -136,3 +136,7 @@ def test_hosted_model_v2_under_node() -> None:
 
 def test_preview_module_under_node() -> None:
     _run("preview.test.js")
+
+
+def test_decisions_rank_under_node() -> None:
+    _run("decisions-rank.test.js")
