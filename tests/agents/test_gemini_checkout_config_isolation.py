@@ -294,19 +294,34 @@ def test_pinned_cli_is_the_version_the_isolation_was_verified_on() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _split_ctx(tmp_path: Path, untrusted: frozenset[str] | str = frozenset()) -> Any:
-    """A run whose checkout sits apart from its own HOME, as in production."""
+def _split_ctx(
+    tmp_path: Path,
+    untrusted: frozenset[str] | str | None = frozenset(),
+    *,
+    tier: str | None = "trusted",
+    subdir: str = "",
+    git: bool = True,
+) -> Any:
+    """A run whose checkout sits apart from its own HOME, as in production.
+
+    The checkout is a plain repository root (``.git`` directory) unless ``git``
+    is false; ``subdir`` makes the working directory a directory below it.
+    """
     from dataclasses import replace
 
     checkout = tmp_path / "work" / "checkout"
     run_tmp = tmp_path / "run"
-    checkout.mkdir(parents=True)
+    workdir = checkout / subdir if subdir else checkout
+    workdir.mkdir(parents=True)
+    if git:
+        (checkout / ".git").mkdir()
     run_tmp.mkdir()
     ctx = replace(
-        make_agent_run_context(checkout, resolved_model=None),
+        make_agent_run_context(workdir, resolved_model=None),
         tmpdir=str(run_tmp),
     )
     ctx.tool_state.pr_untrusted_instruction_paths = untrusted
+    ctx.tool_state.trust_tier = tier
     return ctx
 
 
@@ -638,3 +653,233 @@ def test_a_refused_run_writes_no_settings_and_starts_no_cli(
     assert result.success is False
     assert result.error.startswith("gemini run refused:")
     assert not (tmp_path / "run" / ".gemini").exists()
+
+
+# ---------------------------------------------------------------------------
+# Working directory below the repository root (the Action's ``cwd`` input)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("planted", "listed"),
+    [
+        ("GEMINI.md", "GEMINI.md"),
+        ("packages/app/GEMINI.md", "packages/app/GEMINI.md"),
+        ("packages/other/GEMINI.md", "packages/other/GEMINI.md"),
+    ],
+    ids=["above", "in-working-directory", "beside"],
+)
+def test_a_subdirectory_run_matches_repository_relative_paths(
+    planted: str, listed: str, tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """The whole repository is scanned, with the listing's repository-relative paths."""
+    ctx = _split_ctx(tmp_path, frozenset({listed}), subdir="packages/app")
+    _write(tmp_path / "work" / "checkout" / planted)
+
+    result, spawned = _attempt(ctx, monkeypatch)
+
+    _assert_refused(result, spawned, planted)
+
+
+def test_a_subdirectory_run_with_unchanged_context_files_runs(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    ctx = _split_ctx(tmp_path, frozenset({"packages/app/src.py"}), subdir="packages/app")
+    checkout = tmp_path / "work" / "checkout"
+    _write(checkout / "GEMINI.md")
+    _write(checkout / "packages" / "app" / "GEMINI.md", "@../../docs/a.md\n")
+    _write(checkout / "docs" / "a.md")
+
+    result, spawned = _attempt(ctx, monkeypatch)
+
+    assert result.success is True
+    assert spawned
+
+
+def test_a_subdirectory_run_imports_are_resolved_from_the_repository(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    ctx = _split_ctx(tmp_path, frozenset({"docs/a.md"}), subdir="packages/app")
+    checkout = tmp_path / "work" / "checkout"
+    _write(checkout / "packages" / "app" / "GEMINI.md", "@../../docs/a.md\n")
+    _write(checkout / "docs" / "a.md")
+
+    result, spawned = _attempt(ctx, monkeypatch)
+
+    _assert_refused(result, spawned, "packages/app/GEMINI.md")
+
+
+def _subdir_gemini_dirs(tmp_path: Path, listed: str) -> Any:
+    ctx = _split_ctx(tmp_path, frozenset({listed}), subdir="packages/app")
+    checkout = tmp_path / "work" / "checkout"
+    _write(checkout / "packages" / "app" / ".gemini" / "commands" / "x.toml", "x = 1\n")
+    _write(checkout / ".gemini" / "commands" / "x.toml", "x = 1\n")
+    return ctx
+
+
+@pytest.mark.parametrize(
+    "listed",
+    ["packages/app/.gemini/commands/x.toml", "packages"],
+    ids=["its-own-gemini-dir", "holding-directory"],
+)
+def test_a_subdirectory_run_refuses_a_change_to_the_gemini_directory_it_reads(
+    listed: str, tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    result, spawned = _attempt(_subdir_gemini_dirs(tmp_path, listed), monkeypatch)
+
+    _assert_refused(result, spawned, ".gemini/")
+
+
+def test_a_subdirectory_run_ignores_a_gemini_directory_it_does_not_read(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """The CLI reads project configuration from its own working directory only."""
+    result, spawned = _attempt(
+        _subdir_gemini_dirs(tmp_path, ".gemini/commands/x.toml"), monkeypatch
+    )
+
+    assert result.success is True
+    assert spawned
+
+
+@pytest.mark.parametrize("git", ["missing", "file"], ids=["no-repository-root", "dot-git-file"])
+def test_an_unmappable_listing_is_unprovable(
+    git: str, tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """Without a plain repository root the listing cannot be mapped: every GEMINI.md counts."""
+    ctx = _split_ctx(tmp_path, frozenset({"src/a.py"}), git=False)
+    checkout = tmp_path / "work" / "checkout"
+    if git == "file":
+        (checkout / ".git").write_text("gitdir: /elsewhere\n", encoding="utf-8")
+    _write(checkout / "GEMINI.md")
+
+    result, spawned = _attempt(ctx, monkeypatch)
+
+    _assert_refused(result, spawned, "GEMINI.md")
+
+
+# ---------------------------------------------------------------------------
+# Trust tier and a listing that was never computed
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("tier", "listed"),
+    [("untrusted", frozenset()), (None, frozenset()), ("trusted", None)],
+    ids=["untrusted-tier", "unknown-tier", "never-computed"],
+)
+def test_a_run_that_is_not_a_trusted_computed_listing_is_unprovable(
+    tier: str | None, listed: frozenset[str] | None, tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    ctx = _split_ctx(tmp_path, listed, tier=tier)
+    _write(tmp_path / "work" / "checkout" / "GEMINI.md")
+
+    result, spawned = _attempt(ctx, monkeypatch)
+
+    _assert_refused(result, spawned, "GEMINI.md")
+
+
+def test_the_operators_trusted_workspace_loads_unchanged_files(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    ctx = _split_ctx(tmp_path, frozenset(), tier="trusted")
+    _write(tmp_path / "work" / "checkout" / "GEMINI.md", "@AGENTS.md\n")
+    _write(tmp_path / "work" / "checkout" / "AGENTS.md")
+
+    result, spawned = _attempt(ctx, monkeypatch)
+
+    assert result.success is True
+    assert spawned
+
+
+# ---------------------------------------------------------------------------
+# Inputs the scan cannot read with certainty
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "@AGENTS.md\x00tail\n",
+        "@" * 80_000,
+        "a@" * 70 + "\n",
+        "@" + "x" * 5000 + "\n",
+    ],
+    ids=["nul", "long-run-of-at", "many-triggers-in-one-run", "overlong-path"],
+)
+def test_unreadable_import_text_refuses_quickly_without_raising(
+    text: str, tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """A file outside the change list can still not crash or stall the scan."""
+    import time
+
+    ctx = _split_ctx(tmp_path, frozenset({"src/app.py"}))
+    checkout = tmp_path / "work" / "checkout"
+    _write(checkout / "GEMINI.md", "@notes.md\n")
+    _write(checkout / "notes.md", text)
+
+    started = time.monotonic()
+    result, spawned = _attempt(ctx, monkeypatch)
+
+    assert time.monotonic() - started < 5
+    _assert_refused(result, spawned, "GEMINI.md")
+
+
+def test_an_oversized_imported_file_refuses(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    from mergecraft.context import instruction_discovery
+
+    ctx = _split_ctx(tmp_path, frozenset({"src/app.py"}))
+    checkout = tmp_path / "work" / "checkout"
+    _write(checkout / "GEMINI.md", "@big.md\n")
+    _write(checkout / "big.md", "x " * (instruction_discovery._MAX_CONTEXT_FILE_BYTES // 2 + 8))
+
+    result, spawned = _attempt(ctx, monkeypatch)
+
+    _assert_refused(result, spawned, "GEMINI.md")
+
+
+def test_an_import_chain_past_the_file_limit_refuses(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """Every file in the chain is unchanged; the scan still refuses past its limit."""
+    from mergecraft.context import instruction_discovery
+
+    count = instruction_discovery._MAX_IMPORT_FILES + 5
+    ctx = _split_ctx(tmp_path, frozenset({"src/app.py"}))
+    checkout = tmp_path / "work" / "checkout"
+    _write(checkout / "GEMINI.md", "@c0.md\n")
+    for index in range(count):
+        _write(checkout / f"c{index}.md", f"@c{index + 1}.md\n")
+
+    result, spawned = _attempt(ctx, monkeypatch)
+
+    _assert_refused(result, spawned, "GEMINI.md")
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    ["@//CHECKOUT/AGENTS.md", "@/proc/self/cwd/AGENTS.md", "@CHECKOUT/AGENTS.md", "@../../x.md"],
+    ids=["double-slash", "proc-self-cwd", "absolute", "leaves-repository"],
+)
+def test_absolute_or_escaping_imports_refuse(
+    spelling: str, tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """Imports the CLI may accept by real path count as unprovable, changed or not."""
+    ctx = _split_ctx(tmp_path, frozenset({"src/app.py"}))
+    checkout = tmp_path / "work" / "checkout"
+    _write(checkout / "GEMINI.md", spelling.replace("CHECKOUT", str(checkout)) + "\n")
+    _write(checkout / "AGENTS.md")
+
+    result, spawned = _attempt(ctx, monkeypatch)
+
+    _assert_refused(result, spawned, "GEMINI.md")
+
+
+@pytest.mark.parametrize("reported", ["0.70.0-preview.1", "0.70.01", " 0.70.0x"])
+def test_the_version_must_match_exactly(reported: str, monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setattr(gemini_mod, "_cli_version", lambda _cli: reported)
+
+    refusal = gemini_mod._version_refusal("/usr/bin/gemini")
+
+    assert refusal is not None
+    assert gemini_mod.GEMINI_CLI_VERIFIED_VERSION in refusal

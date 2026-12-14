@@ -52,7 +52,7 @@ from mergecraft.utils.provider_failure import is_retryable_cli_failure
 from mergecraft.utils.secrets import build_agent_env
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Collection
 
     from mergecraft.agents._stream_consumer import StreamSpanAccumulator
     from mergecraft.tracing.content import ContentCapture
@@ -447,52 +447,125 @@ def _checkout_refusal(ctx: AgentRunContext) -> str | None:
     context file is refused when the pull request added or changed it, a link
     it is read through or a file it imports, or when the run cannot prove which
     files changed, because mergeCraft shows such instruction files only as
-    evidence. A change under the checkout's ``.gemini/`` directory, where the
-    CLI keeps its project configuration, is refused too.
+    evidence. A change under the working directory's ``.gemini/`` directory,
+    where the CLI keeps its project configuration, is refused too. Paths are
+    matched against the listing from the repository root, whichever directory
+    the CLI runs in; a run that cannot map them, a run below the ``trusted``
+    tier, and a run whose listing was never computed are all unprovable.
     """
-    from mergecraft.context.instruction_discovery import untrusted_context_files
-
     workdir = Path(cli_working_directory(ctx))
-    for location in _env_file_locations(workdir, Path(ctx.tmpdir)):
+    home = Path(ctx.tmpdir)
+    for location in _env_file_locations(workdir, home):
         if os.path.lexists(location):
             return (
                 f"gemini run refused: {location} exists, and the Gemini CLI would load it "
                 "into its environment; remove it or review with another agent"
             )
-    # In the run's own HOME the file is mergeCraft's user settings, and the CLI
+    # In the run's own HOME, ``.gemini/`` is mergeCraft's own, and the CLI
     # loads no project settings there.
-    if not _same_directory(workdir, Path(ctx.tmpdir)) and os.path.lexists(
-        workdir / ".gemini" / "settings.json"
-    ):
+    project_dir = None if _same_directory(workdir, home) else workdir / ".gemini"
+    if project_dir is not None and os.path.lexists(project_dir / "settings.json"):
         return (
             "gemini run refused: the checkout carries a Gemini CLI project settings file "
             "(.gemini/settings.json), which the CLI can apply over mergeCraft's settings "
             "for the run; review it with another agent"
         )
-    untrusted = ctx.tool_state.pr_untrusted_instruction_paths
-    if not untrusted:
+    listing = _gemini_evidence_listing(ctx)
+    if not listing:
         return None
-    if isinstance(untrusted, str):
-        if os.path.lexists(workdir / ".gemini"):
+    from mergecraft.context.instruction_discovery import git_root_of
+
+    root = git_root_of(workdir)
+    if not _listing_maps_onto(root, workdir):
+        listing = "*"
+    scan_root = root if root is not None else workdir
+    if listing == "*":
+        if project_dir is not None and os.path.lexists(project_dir):
             return (
                 "gemini run refused: the run cannot prove which files the pull request "
                 "changed, and the checkout carries Gemini CLI project configuration (.gemini/)"
             )
-    elif any(path == ".gemini" or path.startswith(".gemini/") for path in untrusted):
+    elif project_dir is not None and _listing_touches(listing, scan_root, project_dir):
         return (
             "gemini run refused: the pull request changes Gemini CLI project "
             "configuration (.gemini/); review it with another agent"
         )
-    changed = untrusted_context_files(workdir, untrusted, (GEMINI_CLI_CONTEXT_FILE,))
-    if changed:
-        shown = ", ".join(changed[:5]) + (", ..." if len(changed) > 5 else "")
+    return _context_file_refusal(scan_root, listing)
+
+
+def _gemini_evidence_listing(ctx: AgentRunContext) -> Collection[str] | str:
+    """Return the repository-relative paths this run must treat as evidence, or ``"*"``.
+
+    Only the operator's own trusted workspace, or a run whose pull-request
+    listing was computed, can list nothing. A run below the ``trusted`` tier,
+    or one whose listing was never computed (``None``), is ``"*"``.
+    """
+    state = ctx.tool_state
+    if state.trust_tier != "trusted":
+        return "*"
+    listing = state.pr_untrusted_instruction_paths
+    if listing is None:
+        return "*"
+    return listing
+
+
+def _listing_maps_onto(root: Path | None, workdir: Path) -> bool:
+    """Whether repository-relative paths can be mapped onto this run with certainty."""
+    from mergecraft.context.instruction_discovery import _is_repository_root
+
+    if root is None or not _is_repository_root(root):
+        return False
+    try:
+        workdir.resolve().relative_to(root)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def _listing_touches(listing: Collection[str], root: Path, directory: Path) -> bool:
+    """Whether a listed path is ``directory``, lies under it, or holds it."""
+    try:
+        target = directory.resolve().relative_to(root).as_posix()
+    except (OSError, ValueError):
+        return True
+    for listed in listing:
+        path = listed.strip("/")
+        if path == target or path.startswith(target + "/") or target.startswith(path + "/"):
+            return True
+    return False
+
+
+def _context_file_refusal(repo_root: Path, listing: Collection[str] | str) -> str | None:
+    """Refuse when a ``GEMINI.md`` the CLI could load is evidence for this run.
+
+    The CLI loads every ``GEMINI.md`` from its working directory up to the
+    repository root and on access below it, with the files they import. The
+    whole repository is scanned with repository-relative paths. This is the
+    single place that decides on context files: refusing whenever the
+    repository holds any ``GEMINI.md`` would replace the body with a walk for
+    the name alone.
+    """
+    from mergecraft.context.instruction_discovery import (
+        ContextScanUnprovable,
+        untrusted_context_files,
+    )
+
+    try:
+        changed = untrusted_context_files(repo_root, listing, (GEMINI_CLI_CONTEXT_FILE,))
+    except ContextScanUnprovable as exc:
         return (
-            f"gemini run refused: the Gemini CLI would load {shown} as instructions, and "
-            "this pull request added or changed it or a file it imports (or the run cannot "
-            "prove it did not); mergeCraft shows such files only as evidence. Review it "
-            "with another agent"
+            f"gemini run refused: the repository's GEMINI.md files and their imports could "
+            f"not be checked ({exc}); review it with another agent"
         )
-    return None
+    if not changed:
+        return None
+    shown = ", ".join(changed[:5]) + (", ..." if len(changed) > 5 else "")
+    return (
+        f"gemini run refused: the Gemini CLI would load {shown} as instructions, and "
+        "this pull request added or changed it or a file it imports (or the run cannot "
+        "prove it did not); mergeCraft shows such files only as evidence. Review it "
+        "with another agent"
+    )
 
 
 @functools.lru_cache(maxsize=8)

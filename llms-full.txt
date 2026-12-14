@@ -1043,7 +1043,11 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   `CLAUDE.md`, Copilot instructions, Cursor rules, a `SKILL.md` or one of its references)
   is shown in a nonce-fenced evidence block, never as an instruction, on every trust
   tier. Unchanged files keep their normal rendering. When the run cannot prove which
-  files changed, every instruction file is shown as evidence.
+  files changed, every instruction file is shown as evidence. A run in a repository
+  subdirectory (the Action's `cwd` input) matches the pull request's paths against the
+  repository root: a changed file inside the directory is evidence, a change elsewhere
+  leaves its files alone, and a change to a directory that holds it, or a working
+  directory with no plain repository root above it, makes every instruction file evidence.
 - **Instruction files behind symbolic links** — a file read through a symbolic link counts
   as changed when the pull request changed the path it is read at, any link on the way
   (a linked directory included), the file the links end at, or a directory that holds one
@@ -1072,13 +1076,21 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
     a `GEMINI.md` imports (directly or through further imports; anything that could be read
     as an import counts);
   - the pull request changed anything under `.gemini/`;
-  - the run cannot prove which files changed (also when the event names a pull request the
-    run could not look up) and the checkout holds a `GEMINI.md` or a `.gemini/` directory;
+  - the run cannot prove which files changed and the repository holds a `GEMINI.md` or the
+    working directory a `.gemini/` directory. That covers an event naming a pull request the
+    run could not look up, a run below the `trusted` tier (a fork, or `mergecraft review` of
+    a cloned remote), a run whose listing was never computed, and a working directory with
+    no plain repository root above it;
+  - the `GEMINI.md` files and their imports cannot be checked with certainty: an absolute
+    import or one that leaves the repository, an unreadable or oversized file, or a scan
+    past its time or size limit;
   - the `gemini` CLI found is not the version mergeCraft verified this isolation on, or its
     version cannot be read.
 
-  An unchanged `GEMINI.md` whose imports are unchanged loads natively, the same text
-  mergeCraft renders as repository instructions. A run with no pull request (a local
+  The whole repository is checked, also when the working directory is a subdirectory,
+  because the CLI loads `GEMINI.md` files up to the repository root and imports reach
+  anywhere in it. An unchanged `GEMINI.md` whose imports are unchanged loads natively,
+  the same text mergeCraft renders as repository instructions. A run with no pull request (a local
   review of your own workspace) is refused only for a `.gemini/.env`, a
   `.gemini/settings.json` or a CLI version mismatch. Review a refused pull request with
   another agent.

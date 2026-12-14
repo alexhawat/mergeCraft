@@ -62,8 +62,11 @@ is not the version mergeCraft supports (the error names it; install that version
 as the Action image does), or the Gemini CLI would have loaded configuration from
 the checkout that no setting can switch off: a `.gemini/.env` file in the checkout
 or a directory above it, a `.gemini/settings.json` in the checkout, a `GEMINI.md`
-the pull request added or changed (or one that imports a changed file), or a
-change under `.gemini/` (also when the run cannot prove which files changed).
+the pull request added or changed (or one that imports a changed file, or whose
+imports cannot be checked), or a change under `.gemini/`. When the run cannot prove
+which files changed (a fork, a cloned remote under `mergecraft review`, or a pull
+request the run could not look up), any `GEMINI.md` in the repository or a `.gemini/`
+directory refuses the run.
 Review that pull request with another agent, or remove a `.gemini/.env` that sits
 above a local checkout. Details:
 [REVIEW-CHECKS](REVIEW-CHECKS.md) (Gemini runs keep the checkout's own configuration out).

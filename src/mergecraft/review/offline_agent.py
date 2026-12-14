@@ -210,6 +210,10 @@ def _prepare_offline_agent(
     tool_state = init_tool_state(owner="local", name=cwd.name, dir=str(cwd))
     tool_state.on_finding = on_finding
     tool_state.trust_tier = resolved_tier
+    # No pull request lists changed files here. The operator's own trusted
+    # workspace has nothing to treat as evidence; any other source proves
+    # nothing about its files.
+    tool_state.pr_untrusted_instruction_paths = frozenset() if resolved_tier == "trusted" else "*"
     # Offline runs have no PR to check out; the materialized diff is the
     # review scope, and establishing it here is what lets the terminal
     # verdict tools run at all (issue #470).
