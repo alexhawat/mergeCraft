@@ -114,9 +114,13 @@ Provider scenarios run with `ok` first, and `ok` decides what follows:
   in an `assistant` message and its `tool_result` block in a `user` message.
   The argv is the product's (the `--disallowedTools` deny list keeps writes,
   commands and web tools out; no permission-skipping flag), so the run stays
-  non-interactive and read-only. The sanitiser rewrites the note's path,
-  file name included, to `<WORKDIR>`; a working-directory path it does not
-  rewrite refuses the capture. Check the stream by eye: one `Read` `tool_use`,
+  non-interactive and read-only. The script registers the run's working directory with the sanitiser, which
+  rewrites it to `<WORKDIR>` wherever it occurs, so the note is
+  `<WORKDIR>/capture-note.txt` in the call, its result and `cwd`; any form of
+  that directory left over refuses the capture. Other local paths become a
+  stable `<PATH-n>` that keeps a file name with an extension, and the
+  tool-use id gets one `toolu-placeholder-<n>` wherever it occurs, dictionary
+  keys included. Check the stream by eye: one `Read` `tool_use`,
   its `tool_result`, the answer and the `result`. Its `truncated` cut is the
   stream without the `result`, or the first five lines of a longer stream.
   To record it alone:

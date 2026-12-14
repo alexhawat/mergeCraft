@@ -1,9 +1,18 @@
 """Sanitise one captured provider stream or GitHub response before it is written.
 
-Rules (D8), applied in this order: an account id keyed by name, run
-identifiers (UUIDs and prefixed provider ids), commit SHAs, tokens, email
-addresses, repository slugs, local paths, private IPv4 addresses and URLs whose
-host is not a public API. GitHub web URLs
+Rules (D8), applied in this order: the capture's registered working
+directories (``workdirs``; each becomes ``<WORKDIR>`` and the rest of its paths
+is kept), an account id keyed by name, run identifiers (UUIDs and prefixed
+provider ids, ``msg_…`` and ``toolu_…`` included), commit SHAs, other local
+paths (the directory becomes a stable ``<PATH-n>``, a file name with an
+extension is kept), tokens, email addresses, repository slugs, private IPv4
+addresses and URLs whose host is not a public API. Paths go before tokens:
+a temporary directory's random suffix makes ``redact_secrets`` redact the
+whole path, and the placeholders read as plain path roots when it runs. One
+original string gets one placeholder wherever it occurs, under any key, as a
+dictionary key (keys get the identifier rules, not the entropy check) and in
+text: a provider id under ``id`` gets its provider-id placeholder, and a
+placeholder is kept as it is when a capture is sanitised again. GitHub web URLs
 (``github.com/<owner>/<repo>``, ``github.com/<login>``), API account paths
 (``users/<login>``, a bot's ``users/<login>%5Bbot%5D`` included, and
 ``orgs/<org>``), App pages (``github.com/apps/<slug>``) and avatar paths
@@ -113,7 +122,7 @@ _TOKEN_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
 )
 
 _PROVIDER_ID_PATTERN: Final[re.Pattern[str]] = re.compile(
-    r"\b(?P<prefix>org|user|req|sess|ses|thr|msg|prt)(?:-|_)[A-Za-z0-9]{4,}"
+    r"\b(?P<prefix>org|user|req|sess|ses|thr|msg|prt|toolu|srvtoolu)(?:-|_)[A-Za-z0-9]{4,}"
 )
 
 #: A UUID in any version: Claude Code's ``session_id`` and ``uuid``, Codex's
@@ -266,6 +275,15 @@ _HOME_PATH_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"(?:/(?:home|Users)/[^\s\"'<>]+|/tmp/[^\s\"'<>]+)"
 )
 
+#: A key made of lowercase words joined by underscores is a format key.
+_FORMAT_WORD_KEY_PATTERN: Final[re.Pattern[str]] = re.compile(r"[a-z]+(?:_[a-z]+)+")
+
+#: The placeholders the path rules write.
+_PATH_PLACEHOLDER_PATTERN: Final[re.Pattern[str]] = re.compile(r"<WORKDIR>|<PATH-\d+>")
+
+#: The last segment of a path that is a file name with an extension.
+_FILE_NAME_PATTERN: Final[re.Pattern[str]] = re.compile(r"[\w.-]*\w\.[A-Za-z0-9]{1,8}")
+
 _PRIVATE_IP_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
     r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}"
@@ -307,7 +325,16 @@ class CaptureState:
     keeps their placeholders consistent; its counts then cover all of them.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, workdirs: Iterable[str] = ()) -> None:
+        #: The capture's working directories, longest first: each becomes
+        #: ``<WORKDIR>`` wherever it occurs, the rest of its paths kept.
+        self.workdirs: tuple[str, ...] = tuple(
+            sorted(
+                {str(path).rstrip("/") for path in workdirs if str(path).strip("/")},
+                key=len,
+                reverse=True,
+            )
+        )
         self._counts: dict[str, int] = {}
         self._placeholders: dict[tuple[str, str, str], str] = {}
         self._next: dict[str, int] = {}
@@ -491,10 +518,36 @@ def _collect_document(text_or_json: str | dict[str, Any] | list[Any], state: Cap
         _collect_value(parsed, state)
 
 
+def _redact_around_path_placeholders(text: str) -> str:
+    """``redact_secrets`` with the path placeholders read as plain path roots.
+
+    Its whole-string check redacts a single token it cannot classify, and
+    ``<WORKDIR>/capture-note.txt`` is one: the angle brackets make it no known
+    benign shape. Each placeholder (this sanitiser's own output) stands in as a
+    short lowercase path root while ``redact_secrets`` judges the text, so
+    every other byte is judged exactly as before, and is put back afterwards.
+    """
+    found = list(dict.fromkeys(_PATH_PLACEHOLDER_PATTERN.findall(text)))
+    if not found:
+        return redact_secrets(text)
+    stand_ins: dict[str, str] = {}
+    for index, placeholder in enumerate(found):
+        stand_in = f"/zzph{index}"
+        while stand_in in text or stand_in in stand_ins.values():
+            stand_in = "/z" + stand_in[1:]
+        stand_ins[placeholder] = stand_in
+    for placeholder, stand_in in stand_ins.items():
+        text = text.replace(placeholder, stand_in)
+    text = redact_secrets(text)
+    for placeholder, stand_in in sorted(stand_ins.items(), key=lambda item: -len(item[1])):
+        text = re.sub(re.escape(stand_in) + r"(?![0-9])", placeholder, text)
+    return text
+
+
 def _replace_tokens(text: str, state: CaptureState) -> str:
     if not text:
         return text
-    redacted = redact_secrets(text)
+    redacted = _redact_around_path_placeholders(text)
     if redacted != text:
         state.bump("token")
         text = redacted
@@ -622,13 +675,35 @@ def _replace_github_web_urls(text: str, state: CaptureState) -> str:
     return _GITHUB_WEB_URL_PATTERN.sub(_sub, text)
 
 
+def _replace_workdirs(text: str, state: CaptureState) -> str:
+    """Rewrite each registered working directory to ``<WORKDIR>``, keeping what follows it.
+
+    It runs before every other rule: a temporary directory's random suffix looks
+    like a secret to ``redact_secrets``, which would otherwise redact the whole
+    path (``<redacted>.txt``) and lose the file the call named.
+    """
+    for workdir in state.workdirs:
+        pattern = re.compile(re.escape(workdir) + r"(?=[/\s\"'<>]|$)")
+        text, count = pattern.subn("<WORKDIR>", text)
+        state.bump("path", count)
+    return text
+
+
 def _replace_paths(text: str, state: CaptureState) -> str:
+    """Rewrite any other local path to a stable ``<PATH-n>``; a file keeps its name.
+
+    The directory part becomes the placeholder (one per directory in a
+    capture) and a last segment with an extension is kept, so a socket or log
+    file still reads as one. The kept name then goes through the token rule
+    like any text.
+    """
+
     def _sub(match: re.Match[str]) -> str:
         value = match.group()
-        if value.startswith("<WORKDIR>"):
-            return value
-        state.bump("path")
-        return "<WORKDIR>"
+        directory, _, name = value.rpartition("/")
+        if directory and _FILE_NAME_PATTERN.fullmatch(name):
+            return state.placeholder("path", directory, "<PATH-{n}>") + "/" + name
+        return state.placeholder("path", value, "<PATH-{n}>")
 
     return _HOME_PATH_PATTERN.sub(_sub, text)
 
@@ -680,6 +755,7 @@ def _apply_rules(text: str, state: CaptureState) -> str:
 def _apply_text_rules(text: str, state: CaptureState) -> str:
     if not text:
         return text
+    text = _replace_workdirs(text, state)
     # Web URLs go first, before redact_secrets can replace a whole URL.
     text = _replace_github_app_urls(text, state)
     text = _replace_github_web_urls(text, state)
@@ -692,18 +768,63 @@ def _apply_text_rules(text: str, state: CaptureState) -> str:
     text = _replace_uuids(text, state)
     text = _replace_provider_ids(text, state)
     text = _replace_shas(text, state)
+    # Paths go before tokens for the same reason: a random temporary directory
+    # name would make redact_secrets redact the whole path.
+    text = _replace_paths(text, state)
     text = _replace_tokens(text, state)
     text = _replace_emails(text, state)
     text = _replace_repositories(text, state)
-    text = _replace_paths(text, state)
     text = _replace_ips(text, state)
     text = _replace_hosts(text, state)
     return _replace_bare_hosts(text, state)
 
 
+def _account_placeholder(value: str, state: CaptureState) -> str:
+    """The placeholder of a string under an account key.
+
+    A prefixed provider id (``msg_…``, ``toolu_…``) gets the provider-id
+    placeholder, the same one it gets under any other key or in text, so a
+    call still leads to its result. A placeholder is kept as it is.
+    """
+    if "-placeholder-" in value:
+        return value
+    if _PROVIDER_ID_PATTERN.fullmatch(value):
+        return _replace_provider_ids(value, state)
+    return state.placeholder("account_id", value, "acct-placeholder-{n}")
+
+
+def _rewrite_key(name: str, state: CaptureState) -> str:
+    """A dictionary key gets the identifier rules of a value: an id used as a key is an id.
+
+    The working directory, run ids, provider ids (``toolu_…`` as the key of
+    ``wire_tool_inputs``), SHAs, paths, named token shapes and e-mail
+    addresses are rewritten with the placeholders they get as values.
+    ``redact_secrets``'s whole-string entropy check is not applied: it
+    rewrites ordinary keys (``user_view_type``). The post-check scans keys
+    like any other text.
+    """
+    if _UUID_PATTERN.fullmatch(name):
+        return _replace_uuids(name, state)
+    name = _replace_workdirs(name, state)
+    name = _replace_uuids(name, state)
+    if not _FORMAT_WORD_KEY_PATTERN.fullmatch(name):
+        # ``user_view_type`` is a format key, not a ``user_…`` id.
+        name = _replace_provider_ids(name, state)
+    name = _replace_shas(name, state)
+    name = _replace_paths(name, state)
+    for pattern in _TOKEN_PATTERNS:
+        name = pattern.sub(
+            lambda match: state.placeholder("token", match.group(), "<TOKEN-{n}>"), name
+        )
+    return _replace_emails(name, state)
+
+
 def _rewrite_value(value: Any, state: CaptureState, key: str | None = None) -> Any:
     if isinstance(value, dict):
-        return {name: _rewrite_value(item, state, key=name) for name, item in value.items()}
+        return {
+            _rewrite_key(name, state): _rewrite_value(item, state, key=name)
+            for name, item in value.items()
+        }
     if isinstance(value, list):
         return [_rewrite_value(item, state, key=key) for item in value]
     if isinstance(value, str) and _UUID_PATTERN.fullmatch(value):
@@ -714,7 +835,7 @@ def _rewrite_value(value: Any, state: CaptureState, key: str | None = None) -> A
         # An id keeps its JSON type: the product reads a number as a number.
         return _placeholder_like(value, state.number(digits))
     if _is_account_key(key) and isinstance(value, str) and value != "":
-        return state.placeholder("account_id", value, "acct-placeholder-{n}")
+        return _account_placeholder(value, state)
     if isinstance(value, str):
         return _apply_rules(_rewrite_embedded(value, state), state)
     return value
@@ -732,7 +853,7 @@ def _rewrite_ids(value: Any, state: CaptureState, key: str | None = None) -> Any
     if isinstance(value, str) and _UUID_PATTERN.fullmatch(value):
         return value  # the text rule replaces it in place
     if _is_account_key(key) and isinstance(value, str) and value != "":
-        return state.placeholder("account_id", value, "acct-placeholder-{n}")
+        return _account_placeholder(value, state)
     if isinstance(value, str):
         return _rewrite_embedded(value, state)
     return value
@@ -1072,6 +1193,7 @@ def sanitise_capture(
     *,
     forbid_literals: ForbiddenLiterals = (),
     state: CaptureState | None = None,
+    workdirs: Iterable[str] = (),
 ) -> SanitisedCapture:
     """Rewrite one capture file and verify the result; raise when it is not clean.
 
@@ -1084,7 +1206,7 @@ def sanitise_capture(
     goes through ``sanitise_files``; a ``state`` shared across calls refuses a
     later file that holds a number already given as a placeholder.
     """
-    state = state if state is not None else CaptureState()
+    state = state if state is not None else CaptureState(workdirs=workdirs)
     state.reserve_numbers(_serialised(text_or_json))
     _collect_document(text_or_json, state)
     content = _rewrite_document(text_or_json, state)
@@ -1096,6 +1218,7 @@ def sanitise_files(
     files: Mapping[str, Document],
     *,
     forbid_literals: ForbiddenLiterals = (),
+    workdirs: Iterable[str] = (),
 ) -> dict[str, SanitisedCapture]:
     """Rewrite every file of one capture together; raise when any is not clean.
 
@@ -1104,7 +1227,7 @@ def sanitise_files(
     an id is replaced (or refused) in every file it occurs in. Each result
     carries the rule counts over the whole capture.
     """
-    state = CaptureState()
+    state = CaptureState(workdirs=workdirs)
     for document in files.values():
         state.reserve_numbers(_serialised(document))
     for document in files.values():

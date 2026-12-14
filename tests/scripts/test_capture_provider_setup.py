@@ -342,13 +342,14 @@ note = os.path.join(cwd, NOTE)
 seen = open(note, encoding="utf-8").read() if os.path.isfile(note) else None
 with open(os.environ["CAPTURE_SETUP_LOG"], "a", encoding="utf-8") as handle:
     handle.write(json.dumps({"argv": argv, "cwd": cwd, "prompt": prompt, "note": seen}) + "\n")
-message = {"id": "msg_1", "role": "assistant", "usage": {"input_tokens": 1, "output_tokens": 1}}
-use = {"type": "tool_use", "id": "toolu_1", "name": "Read", "input": {"file_path": note}}
-answer = {"type": "tool_result", "tool_use_id": "toolu_1", "content": seen or "", "is_error": False}
+message = {"id": "msg_01Qw3rTy", "role": "assistant", "usage": {"input_tokens": 1, "output_tokens": 1}}
+tool = "toolu_01AbCdEfGh"
+use = {"type": "tool_use", "id": tool, "name": "Read", "input": {"file_path": note}}
+answer = {"type": "tool_result", "tool_use_id": tool, "content": seen or "", "is_error": False}
 events = [
     {"type": "system", "subtype": "init", "cwd": cwd},
-    {"type": "assistant", "message": dict(message, content=[use]), "parent_tool_use_id": None},
-    {"type": "user", "message": {"role": "user", "content": [answer]}, "parent_tool_use_id": None},
+    {"type": "assistant", "message": dict(message, content=[use]), "wire_tool_inputs": {tool: {}}},
+    {"type": "user", "message": {"role": "user", "content": [answer]}, "tool_use_result": {"file": {"filePath": note}}},
     {"type": "assistant", "message": dict(message, id="msg_2", content=[{"type": "text", "text": "OK"}])},
     {"type": "result", "subtype": "success", "result": "OK", "is_error": False},
 ]
@@ -403,8 +404,22 @@ def test_claude_ok_reads_a_note_the_capture_wrote_into_its_own_working_directory
 
     stream = (_capture(out, "claude-code", "ok") / "stream.ndjson").read_text(encoding="utf-8")
     assert call["cwd"] not in stream
-    types = [json.loads(line)["type"] for line in stream.splitlines()]
-    assert types == ["system", "assistant", "user", "assistant", "result"]
+    events = [json.loads(line) for line in stream.splitlines()]
+    assert [event["type"] for event in events] == [
+        "system",
+        "assistant",
+        "user",
+        "assistant",
+        "result",
+    ]
+    init, call_event, answer = events[:3]
+    note = "<WORKDIR>/" + module.CLAUDE_OK_READ_FILE
+    use = call_event["message"]["content"][0]
+    assert init["cwd"] == "<WORKDIR>"
+    assert use["input"]["file_path"] == note
+    assert answer["tool_use_result"]["file"]["filePath"] == note
+    assert answer["message"]["content"][0]["tool_use_id"] == use["id"]
+    assert list(call_event["wire_tool_inputs"]) == [use["id"]]
     cut = (_capture(out, "claude-code", "truncated") / "stream.ndjson").read_text(encoding="utf-8")
     assert cut.splitlines() == stream.splitlines()[:-1], "truncated must lose the result"
 
