@@ -280,7 +280,7 @@ def test_settings_omit_exclude_tools_when_nothing_is_denied(tmp_path: Path) -> N
     assert "excludeTools" not in server
     assert server["trust"] is True
     assert server["httpUrl"] == ctx.mcp_server_url
-    assert settings["context"]["fileName"] == "GEMINI.md"
+    assert (tmp_path / ".gemini" / settings["context"]["fileName"]).is_file()
 
 
 def test_settings_omit_headers_when_no_mcp_token_was_issued(tmp_path: Path) -> None:
@@ -316,8 +316,8 @@ def test_rendered_subagent_block_replaces_the_built_in_roster(tmp_path: Path) ->
         make_agent_run_context(tmp_path, resolved_model=None),
         instructions=_instructions("SYSTEM RULES"),
     )
-    gemini_mod.write_mcp_config(ctx, subagent_block="ROSTER BLOCK")
-    written = (tmp_path / ".gemini" / "GEMINI.md").read_text(encoding="utf-8")
+    settings = _written_settings(gemini_mod.write_mcp_config(ctx, subagent_block="ROSTER BLOCK"))
+    written = (tmp_path / ".gemini" / settings["context"]["fileName"]).read_text(encoding="utf-8")
 
     assert written == "SYSTEM RULES\n\nROSTER BLOCK"
     assert "mergecraft-reviewer" not in written
@@ -332,8 +332,8 @@ def _instructions(system: str) -> Any:
 def test_default_instruction_text_lists_both_read_only_subagents(tmp_path: Path) -> None:
     """With no rendered roster, the built-in reviewer + verifier prompts are written."""
     ctx = make_agent_run_context(tmp_path, resolved_model=None)
-    gemini_mod.write_mcp_config(ctx)
-    written = (tmp_path / ".gemini" / "GEMINI.md").read_text(encoding="utf-8")
+    settings = _written_settings(gemini_mod.write_mcp_config(ctx))
+    written = (tmp_path / ".gemini" / settings["context"]["fileName"]).read_text(encoding="utf-8")
 
     assert gemini_mod.REVIEWER_AGENT_NAME in written
     assert gemini_mod.VERIFIER_AGENT_NAME in written

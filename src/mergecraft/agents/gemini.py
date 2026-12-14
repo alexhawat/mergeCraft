@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import secrets
 import shutil
 import time
 from pathlib import Path
@@ -59,12 +60,12 @@ GOOGLE_GENERATIVE_AI_API_KEY_ENV = "GOOGLE_GENERATIVE_AI_API_KEY"
 
 # S7 / AR-D16 — the Gemini sibling of the Claude deny list. Every production
 # mode is non-committing, so the reviewer never needs Gemini's *built-in*
-# write, shell or web tools; they are excluded unconditionally via the
-# top-level ``excludeTools`` in the written settings (it feeds
-# ``Config.excludeTools`` -> ``getExcludeTools``). ``-y`` below removes the
-# interactive prompt in headless CI, so this exclusion list is the boundary.
-# AR0 recorded these names against the pinned Gemini CLI (0.53.0 local /
-# 0.59.0 Docker).
+# write, shell or web tools; they are excluded unconditionally in the written
+# settings. The pinned CLI reads ``tools.exclude`` (it feeds the tool registry
+# and a deny rule per tool); older CLIs read a top-level ``excludeTools``, so
+# both carry the list. ``-y`` below removes the interactive prompt in headless
+# CI, so this exclusion list is the boundary. The names are unchanged on the
+# pinned CLI in ``docker/agent-clis/package.json``.
 GEMINI_BUILTIN_DENIED_TOOLS = (
     "write_file",
     "replace",
@@ -81,6 +82,16 @@ def _strip_provider_prefix(specifier: str) -> str:
 
 def _gemini_home(ctx: AgentRunContext) -> Path:
     return Path(ctx.tmpdir) / ".gemini"
+
+
+def _context_file_name() -> str:
+    """Return a per-run name for the instructions file the CLI loads as context.
+
+    The CLI also loads every file of this name it finds in the working
+    directory, which is the reviewed checkout. A random name cannot be planted
+    in a repository, so only the file written under the run's ``HOME`` matches.
+    """
+    return f"mergecraft-{secrets.token_hex(16)}.md"
 
 
 def _build_subagent_instructions(subagent_block: str | None = None) -> str:
@@ -121,7 +132,8 @@ def write_mcp_config(
     """Write Gemini ``settings.json`` under the run temp dir and return its path."""
     gemini_home = _gemini_home(ctx)
     gemini_home.mkdir(parents=True, exist_ok=True)
-    instructions_path = gemini_home / "GEMINI.md"
+    context_file_name = _context_file_name()
+    instructions_path = gemini_home / context_file_name
     instructions_path.write_text(
         _build_instruction_text(ctx, subagent_block=subagent_block),
         encoding="utf-8",
@@ -156,17 +168,43 @@ def write_mcp_config(
     if excluded_tools:
         server_config["excludeTools"] = excluded_tools
 
+    # The CLI runs in the reviewed checkout and reads project configuration
+    # from it. These user settings switch off the parts the review never
+    # needs; workspace settings in the checkout are not loaded while the
+    # CLI's folder trust stays closed (the driver passes no trust bypass).
     settings = {
         "mcpServers": {
             MERGECRAFT_MCP_NAME: server_config,
         },
-        "context": {
-            "fileName": "GEMINI.md",
+        # ``mcp.allowed`` is intersected across every settings scope, so no
+        # other scope or extension can add a server to the run.
+        "mcp": {
+            "allowed": [MERGECRAFT_MCP_NAME],
         },
-        # S7 / AR-D16 — the top-level ``excludeTools`` covers Gemini's built-in
-        # tools. The per-MCP-server ``excludeTools`` above only filters that
-        # server's MCP tools, so the built-ins must be named here.
+        "context": {
+            "fileName": context_file_name,
+        },
+        # S7 / AR-D16 — Gemini's built-in tools. The per-MCP-server
+        # ``excludeTools`` above only filters that server's MCP tools, so the
+        # built-ins are named here: ``tools.exclude`` for the pinned CLI, the
+        # top-level key for older ones.
+        "tools": {
+            "exclude": list(GEMINI_BUILTIN_DENIED_TOOLS),
+        },
         "excludeTools": list(GEMINI_BUILTIN_DENIED_TOOLS),
+        # Project ``.env`` files can set provider variables (an API base URL,
+        # a system prompt file); the run's environment comes from mergeCraft.
+        "advanced": {
+            "ignoreLocalEnv": True,
+        },
+        # Skills are read from the checkout's skill directories; hooks run
+        # commands. The review uses neither.
+        "skills": {
+            "enabled": False,
+        },
+        "hooksConfig": {
+            "enabled": False,
+        },
     }
     config_path = gemini_home / "settings.json"
     config_path.write_text(json.dumps(settings, indent=2), encoding="utf-8")
