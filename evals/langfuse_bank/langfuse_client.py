@@ -42,7 +42,9 @@ class LangfuseSdkClient:
         task_results: list[dict[str, Any]],
         metadata: dict[str, str] | None = None,
     ) -> dict[str, Any]:
-        dataset = self._client.get_dataset(dataset_name)
+        # Untyped on purpose: the SDK's own types are only present with the
+        # ``langfuse`` extra, and the check must pass with and without it.
+        dataset: Any = self._client.get_dataset(dataset_name)
 
         def task(*, item: Any) -> dict[str, Any]:
             case_id = item.id if hasattr(item, "id") else item.get("id")
@@ -58,10 +60,8 @@ class LangfuseSdkClient:
 
         result = dataset.run_experiment(
             name=name,
-            # The ignores are needed with the ``langfuse`` extra installed and
-            # unused without it (the client is then untyped).
-            task=task,  # type: ignore[arg-type, unused-ignore]
-            evaluators=[pass_evaluator],  # type: ignore[list-item, unused-ignore]
+            task=task,
+            evaluators=[pass_evaluator],
             metadata=metadata,
         )
         return {"experiment": str(result)}
