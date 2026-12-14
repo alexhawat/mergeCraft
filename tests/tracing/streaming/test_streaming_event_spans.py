@@ -40,7 +40,6 @@ from tests.tracing.streaming.conftest import (
     claude_code_parallel_subagent_stream,
     claude_code_partial_messages_stream,
     claude_code_tool_stream,
-    claude_code_tool_stream_lines,
     serialize_stream,
 )
 
@@ -336,13 +335,10 @@ def test_streaming_result_parsing_matches_previous_final_result(
 
 
 def _claude_tool_stream_lines() -> list[str]:
-    """A Claude Code run that reads one file.
+    """A Claude Code run that reads one file: the recorded ``ok`` run."""
+    from tests.support.recorded import recorded_stream
 
-    Derived from the recorded ``ok`` run (its envelopes, new content blocks)
-    until a recorded run calls a tool; then this returns
-    ``recorded_stream("claude-code", "ok")``.
-    """
-    return claude_code_tool_stream_lines()
+    return recorded_stream("claude-code", "ok")
 
 
 def _drive_claude_lines(

@@ -21,7 +21,6 @@ from tests.support.recorded import recorded_stream
 from tests.tracing.streaming.conftest import (
     claude_code_assistant,
     claude_code_tool_result,
-    claude_code_tool_stream_lines,
 )
 
 from mergecraft.agents import cli_runner
@@ -375,7 +374,10 @@ def test_claude_read_outside_the_checkout_is_reported_in_both_stream_shapes(
 
     outcomes = [
         _claude_audit_run(
-            tmp_path, recorded[0] + "\n" + body + "".join(line + "\n" for line in recorded[1:])
+            # The recorded init and result around the read under test; the
+            # recorded run's own read of its note file is left out.
+            tmp_path,
+            recorded[0] + "\n" + body + recorded[-1] + "\n",
         )
         for body in (old_shape, real_shape)
     ]
@@ -386,12 +388,8 @@ def test_claude_read_outside_the_checkout_is_reported_in_both_stream_shapes(
 
 
 def _claude_tool_stream_lines() -> list[str]:
-    """A Claude Code run that reads a file in its working directory.
-
-    Derived from the recorded ``ok`` run until a recorded run calls a tool;
-    then this returns ``recorded_stream("claude-code", "ok")``.
-    """
-    return claude_code_tool_stream_lines()
+    """A Claude Code run that reads a file in its working directory: the recorded ``ok`` run."""
+    return recorded_stream("claude-code", "ok")
 
 
 def _recorded_reads(lines: list[str]) -> list[str]:

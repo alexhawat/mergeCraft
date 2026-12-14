@@ -185,12 +185,12 @@ MALFORMED_STREAM: list[dict[str, Any] | str] = [
 # Claude Code stream-json shapes derived from the recorded run
 # ----------------------------------------------------------------------------
 #
-# The recorded ``claude-code/ok`` run calls no tool. The builders below take its
-# real envelopes (``system`` init, the ``assistant`` message snapshot, the
-# ``result``) and replace only the content blocks, so a test can drive a run
-# that calls a tool without inventing the envelope. Once a recorded run that
-# calls a tool exists, a test switches from ``claude_code_tool_stream_lines()``
-# to ``recorded_stream("claude-code", "ok")``.
+# The recorded ``claude-code/ok`` run reads one file. Tests that need another
+# shape (a failed tool, a read outside the checkout, sub-agents, both event
+# forms) use the builders below: they take the recorded envelopes (``system``
+# init, the ``assistant`` answer snapshot, the ``result``) and replace only the
+# content blocks, so the envelope is never invented. A test of the plain tool
+# run replays ``recorded_stream("claude-code", "ok")`` itself.
 
 CLAUDE_CODE_TOOL_ID = "toolu-placeholder-read-1"
 CLAUDE_CODE_TOOL_MESSAGE_ID = "msg-placeholder-tool-turn"
@@ -205,8 +205,20 @@ def _recorded_claude_code_events() -> dict[str, dict[str, Any]]:
     events: dict[str, dict[str, Any]] = {}
     for line in recorded_stream("claude-code", "ok"):
         event = json.loads(line)
-        events.setdefault(str(event.get("type")), event)
+        kind = str(event.get("type"))
+        if kind == "assistant" and _calls_a_tool(event):
+            # The builders below supply their own tool turns; the envelope they
+            # reuse is the recorded answer snapshot, which calls no tool.
+            continue
+        events.setdefault(kind, event)
     return events
+
+
+def _calls_a_tool(event: dict[str, Any]) -> bool:
+    blocks = event.get("message", {}).get("content")
+    return isinstance(blocks, list) and any(
+        isinstance(block, dict) and block.get("type") == "tool_use" for block in blocks
+    )
 
 
 def claude_code_assistant(
@@ -319,11 +331,6 @@ def claude_code_parallel_subagent_stream() -> list[dict[str, Any]]:
         message([{"type": "text", "text": "OK"}], "msg-main-2", 15),
         events["result"],
     ]
-
-
-def claude_code_tool_stream_lines() -> list[str]:
-    """``claude_code_tool_stream()`` as stdout lines (the shape ``recorded_stream`` returns)."""
-    return [json.dumps(event) for event in claude_code_tool_stream()]
 
 
 def claude_code_partial_messages_stream() -> list[dict[str, Any]]:
