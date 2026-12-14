@@ -236,8 +236,8 @@ async def test_a_line_outside_the_diff_keeps_the_requested_event(tmp_path: Path)
 
 @pytest.mark.parametrize(
     "kind",
-    ["review_422_approve_rejected", "review_422_no_errors"],
-    ids=["event-invalid-object", "no-errors"],
+    ["review_422_commit_not_in_pr", "review_422_approve_rejected", "review_422_no_errors"],
+    ids=["commit-not-in-pr", "event-invalid-object", "no-errors"],
 )
 async def test_any_other_422_still_publishes_nothing(tmp_path: Path, kind: str) -> None:
     github = _RefusesEventGitHub(refused_event="REQUEST_CHANGES", kind=kind)

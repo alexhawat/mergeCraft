@@ -113,6 +113,25 @@ and artefact-less runs, other events, other workflows and other PRs; stay fail-c
 | `…::test_the_search_for_a_usable_run_is_bounded_and_says_so` | the scan is bounded and warns |
 | `tests/mcp/test_checkout_run_bound_checkpoint.py` (existing) | `cancelled` replaces `failure` in the ignored-runs cases |
 
+## Run-bound identity on a reused head branch
+
+Contract: a run is a review of this pull request only when it was created no earlier than
+the pull request. The Actions API lists a run under the pull requests currently open on its
+head branch, so `pull_requests[].number` alone hands a merged pull request's runs to the next
+one opened from the same branch. Stay fail-closed when a creation time is unreadable.
+
+| Test | Acceptance bullet |
+| --- | --- |
+| `tests/mcp/test_checkout_run_bound_reused_branch.py::test_a_run_of_an_earlier_pr_on_the_same_branch_is_not_a_checkpoint` | earlier pull request's run → no checkpoint, round 0, no sticky id |
+| `…::test_an_earlier_prs_run_is_never_read` | the stale run's artefact is not fetched |
+| `…::test_only_this_prs_own_runs_count_on_a_reused_branch` | only this pull request's runs are rounds |
+| `…::test_a_run_created_in_the_same_second_as_the_pr_is_its_own` | the bound is strictly "before" |
+| `…::test_the_bound_compares_instants_not_timestamp_spellings` | offsets are compared as instants |
+| `…::test_a_run_with_no_readable_creation_time_is_not_trusted` | unplaceable run → not trusted |
+| `…::test_a_pr_with_no_readable_creation_time_is_fail_closed_and_says_so` | unreadable pull request time → no checkpoint, one warning |
+| `…::test_the_trusted_gate_passes_the_prs_creation_time_through` | the self-review gate applies the bound |
+| `…::test_filter_keeps_the_untimed_rows_out_and_orders_newest_first` | the filter's own ordering and exclusions |
+
 ## #940 — changed-line coverage invariant
 
 Contract (acceptance bullets of the issue, one row each):

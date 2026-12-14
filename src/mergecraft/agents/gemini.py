@@ -244,6 +244,80 @@ def _parse_gemini_payload(data: dict[str, Any]) -> tuple[str, AgentUsage | None]
     return output, usage
 
 
+def _stat_count(stats: dict[str, Any], key: str) -> int | None:
+    """Return one ``stats`` token count, or ``None`` when the field is unusable.
+
+    Only a non-negative integer (or an integral float) counts. A boolean, a
+    string, a negative or fractional number, or any other value is ignored:
+    that field alone, so one bad field never costs the run its other counts.
+    """
+    value = stats.get(key)
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, float) and value.is_integer() and value >= 0:
+        return int(value)
+    return None
+
+
+def _usage_from_result_stats(stats: object) -> dict[str, Any] | None:
+    """Return a ``usage`` mapping for a ``stream-json`` ``result`` event's ``stats``.
+
+    The CLI reports a turn's tokens as ``stats`` (``total_tokens``,
+    ``input_tokens``, ``output_tokens``, ``cached``), not as ``usage``.
+    ``input_tokens`` already counts the cached tokens, so ``cached`` is passed
+    in the OpenAI-style details form that the accumulator treats as part of the
+    input total. ``output_tokens`` leaves out the tokens the model spent
+    thinking: when ``total_tokens - input_tokens`` exceeds it, the difference
+    is spent output too. The output count then includes it, as Codex and
+    Claude Code report reasoning inside their output, and the remainder is
+    passed as ``output_tokens_details.reasoning_tokens`` for the span only.
+
+    The stats carry no separate thinking count (``models`` repeats the same
+    fields per model), so the remainder is charged at the output rate and
+    labelled reasoning. If the CLI folds other tokens into the total (tool-use
+    prompt tokens, say), they are in the remainder too: it is an upper bound
+    for thinking, and the charge errs high, never low.
+    """
+    if not isinstance(stats, dict):
+        return None
+    input_tokens = _stat_count(stats, "input_tokens")
+    output_tokens = _stat_count(stats, "output_tokens")
+    total_tokens = _stat_count(stats, "total_tokens")
+    cached = _stat_count(stats, "cached")
+    if input_tokens is None and output_tokens is None and not cached:
+        return None
+    usage: dict[str, Any] = {"input_tokens": input_tokens or 0}
+    spent_output = output_tokens or 0
+    if total_tokens is not None and input_tokens is not None:
+        produced = total_tokens - input_tokens
+        if produced > spent_output:
+            usage["output_tokens_details"] = {"reasoning_tokens": produced - spent_output}
+            spent_output = produced
+    usage["output_tokens"] = spent_output
+    if cached:
+        usage["input_tokens_details"] = {"cached_tokens": cached}
+    return usage
+
+
+def _reasoning_tokens(usage: dict[str, Any] | None) -> int | None:
+    details = usage.get("output_tokens_details") if usage is not None else None
+    tokens = details.get("reasoning_tokens") if isinstance(details, dict) else None
+    return tokens if isinstance(tokens, int) else None
+
+
+def _result_error_message(event: dict[str, Any]) -> str | None:
+    """Return the message of a ``result`` event whose ``status`` is ``error``."""
+    if event.get("status") != "error":
+        return None
+    error = event.get("error")
+    message = error.get("message") if isinstance(error, dict) else None
+    if isinstance(message, str) and message.strip():
+        return message
+    return "error result"
+
+
 # Appended by ``gemini -p`` to the prompt it reads from stdin.
 GEMINI_STDIN_PROMPT_TRAILER = "Follow the instructions above."
 
@@ -334,7 +408,8 @@ def _run_gemini_streaming(
         output = accumulator.final_output
         usage = accumulator.to_usage()
 
-        # Gemini reports a failed turn as an ``error`` event on stdout, so the
+        # Gemini reports a failed turn on stdout (a ``result`` with ``status:
+        # "error"``, or an ``error`` event of severity ``error``), so the
         # exit code alone is not the verdict: a recorded stream error fails the
         # attempt at any exit code, and its message is what decides the retry.
         stream_error = accumulator.stream_error
@@ -411,6 +486,13 @@ def _gemini_stream_event_handler(
     open_tool_spans: dict[str, dict[str, Any]] = {}
     open_pairs: dict[str, ProviderLLMPair | None] = {}
     open_pair_bookkeeping: dict[str, dict[str, Any]] = {}
+    # The chunks of the assistant message being streamed (``"delta": true``).
+    # Any event other than an assistant delta ends the message: a message that
+    # is not a delta (even an empty one), a user message, a tool call, a
+    # ``result`` and an ``error`` of any severity. No recorded stream shows a
+    # warning inside a streamed message, so a warning ends it too: two
+    # messages are never joined.
+    assistant_chunks: list[str] = []
 
     def handler(
         accumulator: StreamSpanAccumulator,
@@ -477,8 +559,12 @@ def _gemini_stream_event_handler(
         if event_type == "message":
             content = event.get("content")
             role = event.get("role")
+            if role != "assistant" or event.get("delta") is not True:
+                assistant_chunks.clear()
             if role == "assistant" and isinstance(content, str) and content:
-                accumulator.set_output(content)
+                assistant_chunks.append(content)
+                text = "".join(assistant_chunks)
+                accumulator.set_output(text)
                 # O5 (OB3) — the assistant message text is the completion
                 # payload; capture it on the open llm span under the content
                 # policy. ``capture_policy=None`` keeps the pre-OB3 surface.
@@ -486,15 +572,21 @@ def _gemini_stream_event_handler(
                     pair = open_pairs.get("default")
                     if pair is not None:
                         for attr_key, attr_value in output_messages_attrs(
-                            [{"role": "assistant", "content": content}],
+                            [{"role": "assistant", "content": text}],
                             policy=capture_policy,
                         ).items():
                             pair.llm.set_attribute(attr_key, attr_value)
             return
 
+        if event_type in {"tool_use", "tool_result", "result", "error"}:
+            assistant_chunks.clear()
+
         if event_type == "tool_use":
-            tool_id = str(event.get("id") or "")
-            tool_name = str(event.get("name") or "unknown")
+            # The CLI names the call ``tool_id`` / ``tool_name`` and its
+            # arguments ``parameters``; ``id`` / ``name`` / ``input`` are read
+            # as a fallback for other emitters.
+            tool_id = str(event.get("tool_id") or event.get("id") or "")
+            tool_name = str(event.get("tool_name") or event.get("name") or "unknown")
             if not tool_id:
                 return
             if tool_id in open_tool_spans:
@@ -508,7 +600,9 @@ def _gemini_stream_event_handler(
                 span.set_attribute("gen_ai.operation.name", "execute_tool")
                 span.set_attribute("gen_ai.tool.name", tool_name)
                 span.set_attribute("gen_ai.tool.call.id", tool_id)
-                tool_input = event.get("input")
+                tool_input = event.get("parameters")
+                if tool_input is None:
+                    tool_input = event.get("input")
                 if tool_input is not None:
                     # T1 / D5 / W4 — request-side enrichment via the shared helper.
                     enrich_tool_request(span, arguments=tool_input)
@@ -518,7 +612,7 @@ def _gemini_stream_event_handler(
             return
 
         if event_type == "tool_result":
-            tool_id = str(event.get("tool_use_id") or "")
+            tool_id = str(event.get("tool_id") or event.get("tool_use_id") or "")
             entry = open_tool_spans.pop(tool_id, None)
             if entry is None:
                 return
@@ -529,6 +623,15 @@ def _gemini_stream_event_handler(
                 enrich_tool_response(span_obj, output=tool_output)
                 span_obj.set_attribute("tool.output", tool_output)
                 span_obj.set_attribute("gen_ai.tool.output", redact_tool_payload(tool_output))
+                # A failed call (``status: "error"``) is a failed span. It is
+                # the tool's failure, not the turn's: no stream error is set.
+                if event.get("status") == "error":
+                    span_obj.set_attribute("tool.exit_code", "error")
+                    error = event.get("error")
+                    error_type = error.get("type") if isinstance(error, dict) else None
+                    if isinstance(error_type, str) and error_type:
+                        span_obj.set_attribute("tool.error_class", error_type)
+                    span_obj.set_status("error", "tool result reported failure")
                 # W4 / M6 — ``Span.close`` owns end-time + active-context reset.
                 span_obj.close()
                 # T1 / D5 — known-verb tools also emit a verb-specific
@@ -544,14 +647,25 @@ def _gemini_stream_event_handler(
             return
 
         if event_type == "result":
-            usage = event.get("usage") if isinstance(event.get("usage"), dict) else None
-            if usage is not None:
-                accumulator.replace_usage(usage)
+            reported_usage = event.get("usage")
+            result_usage = (
+                reported_usage
+                if isinstance(reported_usage, dict)
+                else _usage_from_result_stats(event.get("stats"))
+            )
+            # A failed turn ends with ``status: "error"`` and an ``error``
+            # object on this event (an invalid key, for one), whatever the
+            # exit code; it is the attempt's stream error.
+            result_error = _result_error_message(event)
+            if result_error is not None:
+                accumulator.set_stream_error(result_error)
+            if result_usage is not None:
+                accumulator.replace_usage(result_usage)
                 from mergecraft.agents.stream_bookkeeping import sync_open_pair_bookkeeping
 
                 sync_open_pair_bookkeeping(
                     open_pair_bookkeeping,
-                    usage,
+                    result_usage,
                     active_key="default",
                 )
             response = event.get("response")
@@ -560,6 +674,7 @@ def _gemini_stream_event_handler(
             # W5 / H1 / M2 — one ``ProviderLLMPair`` per attempt owns the
             # close discipline. Stamp cost + usage attrs on the inner llm
             # span before closing so the per-message totals land on the row.
+            reasoning_tokens = _reasoning_tokens(result_usage)
             for key in list(open_pairs.keys()):
                 pair = open_pairs[key]
                 bookkeeping = open_pair_bookkeeping.get(key, {})
@@ -572,6 +687,12 @@ def _gemini_stream_event_handler(
                     pair.llm.set_attribute(
                         "gen_ai.usage.output_tokens", bookkeeping.get("tokens_out", 0)
                     )
+                    # Informational, as for Codex: already inside the output
+                    # count above, never added to a total.
+                    if reasoning_tokens is not None:
+                        pair.llm.set_attribute(
+                            "mergecraft.usage.reasoning_tokens", reasoning_tokens
+                        )
             for key in list(open_pairs.keys()):
                 _close_provider_llm_pair(open_pairs.pop(key))
             open_pair_bookkeeping.clear()

@@ -396,6 +396,11 @@ def test_reapproval_carry_over_still_succeeds(
         return ReapprovalOutcome(verdict=ReapprovalVerdict(record, record.reason()), stamp=_STAMP)
 
     monkeypatch.setattr(reapproval_mod, "evaluate_reapproval", _evaluate)
+    # The harness serves no pull request files listing; the policy step before
+    # the carry-over is covered in tests/action/test_reapproval_policy.py.
+    from tests.support.fast_path_policy import assume_policy_evaluated
+
+    assume_policy_evaluated(monkeypatch)
 
     async def _drive() -> Any:
         return await run_main_for_test(

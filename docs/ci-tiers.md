@@ -76,8 +76,9 @@ column says where it runs today.
   `ci-test.yml`'s `Verify (test tier)`: lint, type check and the unit suite,
   once, on one Python version. It runs none of the `ci.yml` jobs below, and a
   push to `test` runs nothing. The full tiers run once, on the promotion pull
-  request from `test` into `main`. `Verify (test tier)` is not a required check
-  yet; see [The `test` integration branch](workflows.md#the-test-integration-branch).
+  request from `test` into `main`. `Verify (test tier)` and `mergecraft review`
+  are the required checks of `protect-test`; see
+  [The `test` integration branch](workflows.md#the-test-integration-branch).
 - **Tier 4 requires a passing tier 3.** After Craft prepares the release
   branch, the release workflow dispatches full CI on that branch, verifies the
   run ID belongs to the prepared SHA, and waits for success before publishing.
@@ -112,10 +113,13 @@ above, which have no bypass, are what actually gate a merge.
 the pull request's head is the `test` branch of this repository, so `test` is
 the only branch that can merge into `main`: a pull request from any other
 branch, or from a fork, has to change its base to `test`. Merges into `test`
-are gated by `protect-test`, which requires a pull request and a passing
-`mergecraft review` job, and none of the `Verify (…)` jobs. Read a ruleset's
-bypass actors with `gh api repos/<owner>/<repo>/rulesets/<id>`; the API only
-returns them to a caller with write access.
+are gated by `protect-test`, which requires a pull request, a passing
+`mergecraft review` and a passing `Verify (test tier)`, both from GitHub
+Actions, on a branch that need not be up to date, and no approving review.
+`protect-test` has no bypass actor, so an administrator cannot merge into `test`
+past a failed check. Bypass actors are not part of the ruleset drift check; read
+them with `gh api repos/<owner>/<repo>/rulesets/<id>` (the API only returns them
+to a caller with write access).
 
 ## Job inventory: `ci.yml`
 

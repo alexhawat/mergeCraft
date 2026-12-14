@@ -334,12 +334,6 @@ the promotion pull request. The review normally waits for the required
 does not wait when none exist on the head commit. A test in `tests/ci/` fails
 if another workflow starts selecting `test`.
 
-`Verify (test tier)` is advisory: `protect-test` does not require it yet, and
-the admin bypass described below can merge a pull request whose tier failed.
-Making it a gate is a ruleset change for a maintainer: add
-`Verify (test tier)` to the required checks of `protect-test`, and narrow that
-ruleset's admin bypass from `always` to pull requests only, or remove it.
-
 Four other workflows still start for a `test` pull request, and none of them
 does CI work for it:
 
@@ -348,14 +342,17 @@ does CI work for it:
 | `changelog-preview.yml` | opened, synchronized, edited, labelled | Nothing: its one job is skipped when the base is `test`. The preview is posted on the promotion pull request |
 | `auto-close-fixed-issues.yml` | on close | When the pull request is merged, closes the issues its body names with a closing keyword. This happens before the change reaches `main` |
 | `findings-carryover.yml` | on close | Files an issue for each mergeCraft review finding the pull request left unresolved |
-| `bump-action-pin.yml` | on close | Nothing, unless the merged head branch is `chore/action-manifest-*` |
+| `bump-action-pin.yml` | on close | Nothing, unless the merged head branch is `chore/action-manifest-*`. For that branch it checks out `test` and opens the action-pin pull request against it |
 
 **What gates a merge into `test`** is the `protect-test` ruleset: a pull
-request, and a passing `mergecraft review` job from GitHub Actions. It requires
-none of the `Verify (…)` jobs, `Verify (test tier)` included, and no approving review, and it does not require the branch
-to be up to date, so a pull request is not reviewed again each time another one
-merges. The admin role can bypass the pull-request requirement, which is how
-`test` is brought level with `main` after a promotion.
+request, a passing `mergecraft review` and a passing `Verify (test tier)`, both
+required from GitHub Actions. A documentation-only pull request still reports
+`Verify (test tier)`, so it can merge. No approving review is required, and the
+branch need not be up to date, so a pull request is not reviewed again each time
+another one merges. `protect-test` has no bypass actor: an administrator cannot
+merge past a failed check or push to `test` directly. Bypass actors are not part
+of the ruleset drift check; read them with
+`gh api repos/<owner>/<repo>/rulesets/<id>`.
 
 **Promotion into `main` is a pull request whose head is `test`.** It runs every
 workflow a pull request into `main` runs: the full CI, the review, and
@@ -369,15 +366,23 @@ it. The workflow uses `pull_request_target` so that its definition is read from
 nothing, holds no permission and receives no secret.
 
 Merge a promotion with a **merge commit**, then bring `test` level with `main`
-(`git push origin origin/main:test` is a fast-forward after a merge commit, or
-use **Update branch** on the next promotion pull request). `require-ci-on-main`
-is strict, so the next promotion cannot merge until `test` contains the tip of
-`main`.
+through a pull request from `main` into `test`, merged with a merge commit; it
+needs the same two checks as any other. A direct push to `test`, such as
+`git push origin origin/main:test`, is refused because `protect-test` has no
+bypass actor. `require-ci-on-main` is strict, so the next promotion cannot merge
+until `test` contains the tip of `main`.
 
-Some automation still opens pull requests against `main`: the release
-workflow's merge-back pull request, the action-pin pull requests from
-`bump-action-pin.yml`, Dependabot security updates, and `dep_test` promotions.
-Each fails `Merge source (test only)` until its base is changed to `test`.
+The workflows in this repository that open pull requests open them against
+`test`: the release workflow's merge-back pull request, and the manifest and
+action-pin pull requests from `bump-action-pin.yml`. Their commits reach `main`
+with the next promotion; see [Merge-back](release-process.md#merge-back) and
+[Reaching `main` through `test`](release-process.md#reaching-main-through-test).
+A test in `tests/ci/` fails if a workflow opens a pull request against another
+base.
+
+Dependabot security updates still open against `main`. Retarget those pull
+requests to `test` so they can pass the merge-source guard on promotion.
+Open dependency staging pull requests from `dep_test` into `test`.
 
 ## The `dep_test` staging branch
 
@@ -611,6 +616,22 @@ review:
   `review.fastPath.lite` provider configuration and never grants approval.
   Enable and configure that provider to run lite on drafts. If the diff or
   capped call is unavailable, the Action skips the draft without escalating.
+  A draft lite run does not skip policy: before anything else, the
+  repository's policy rules are evaluated on the complete changed-path list,
+  read for the event's head and base commits. A blocking rule fails
+  `mergecraft-approval` and the `mergecraft` check, also when the draft then
+  stops (lite disabled or without a model, a moved revision, an unavailable
+  diff or capped call). When policy cannot be evaluated (a listing that cannot
+  be pinned or is truncated, a head that moved, an evaluation error), the
+  draft is skipped without the capped call and stays inconclusive.
+  The draft run fetches nothing: the normal review fetches the base commit
+  during its own checkout, which a draft lite run does not do. So on a
+  `pull_request` workflow whose checkout does not hold the base commit (the
+  default `actions/checkout` depth of 1), every draft lite run is skipped as
+  inconclusive, even in a repository without a policy file: without the base
+  commit the run cannot tell that no policy applies. Use `fetch-depth: 0` on
+  that checkout, or `pull_request_target`, whose base-side policy snapshot
+  needs no base commit.
 - `review.triggers.frequency` accepts `everyPush`, `oncePerPr`, and
   `onRequest`. With `oncePerPr`, a push is skipped only after a verified
   mergeCraft review has completed. Formal approvals and requests for changes
