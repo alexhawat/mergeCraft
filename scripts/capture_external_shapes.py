@@ -31,8 +31,8 @@ Each scenario hands its CLI one key: the valid key for ``ok`` and
 key for ``rate_limit``. Claude Code, Gemini and OpenCode read it from their key
 variable. Codex does not read ``OPENAI_API_KEY`` from the environment, so it
 gets an isolated ``CODEX_HOME`` holding only an owner-only ``auth.json`` with
-the key; Gemini gets an isolated ``HOME`` and ``--skip-trust``
-(``CAPTURE_ONLY_FLAGS``), without which it refuses to run headless. Both homes
+the key; Gemini gets an isolated ``HOME`` and, like the product, ``--skip-trust``,
+without which it refuses to run headless. Both homes
 are temporary directories removed when the scenario ends; a Codex home that
 cannot be removed (it holds the key) is reported on stderr and fails the run.
 
@@ -186,6 +186,7 @@ CAPTURE_INVOCATIONS: Final[dict[str, tuple[str, ...]]] = {
         gemini.GEMINI_STDIN_PROMPT_TRAILER,
         "--output-format",
         "stream-json",
+        gemini.GEMINI_TRUST_FLAG,
     ),
     "opencode": (
         "opencode",
@@ -199,12 +200,11 @@ CAPTURE_INVOCATIONS: Final[dict[str, tuple[str, ...]]] = {
     ),
 }
 
-#: Flags a capture adds to the product's argv. The Gemini CLI refuses to run
-#: headless in a directory it does not trust and names ``--skip-trust`` as the
-#: way out (the first live run stopped there with exit 55). The product does not
-#: pass the flag; ``tests/scripts/test_capture_invocations.py`` fails once it
-#: does, and the flag then moves into ``CAPTURE_INVOCATIONS``.
-CAPTURE_ONLY_FLAGS: Final[dict[str, tuple[str, ...]]] = {"gemini-cli": ("--skip-trust",)}
+#: Flags a capture adds to the product's argv; none today. Gemini's
+#: ``--skip-trust`` started here and moved into ``CAPTURE_INVOCATIONS`` once the
+#: product passed it too. ``tests/scripts/test_capture_invocations.py`` fails
+#: when the product passes a flag listed here.
+CAPTURE_ONLY_FLAGS: Final[dict[str, tuple[str, ...]]] = {}
 
 #: The variable the product points at an isolated per-run home for each CLI
 #: (``codex._build_env`` sets ``CODEX_HOME``, ``gemini._build_env`` sets

@@ -30,8 +30,8 @@ result made without the live service is a fabricated record.
   user cache), because Codex refuses a home under `/tmp`. A home that cannot
   be removed is named on stderr, the run stops and exits non-zero: remove it
   by hand, it holds the key. Gemini runs with a
-  temporary `HOME` and `--skip-trust`, without which it refuses to run
-  headless in an untrusted directory.
+  temporary `HOME` and `--skip-trust`, as the product does, without which it
+  refuses to run headless in an untrusted directory.
 - Optional: `CAPTURE_RATE_LIMITED_KEY_<PROVIDER>` (for example
   `CAPTURE_RATE_LIMITED_KEY_CLAUDE_CODE`), a key that is already
   rate-limited, for the `rate_limit` scenario.

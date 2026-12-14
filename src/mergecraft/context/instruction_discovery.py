@@ -293,6 +293,48 @@ def discover_instruction_paths(
     return [path for path, _rel in accepted]
 
 
+def untrusted_context_files(
+    repo_root: Path,
+    untrusted_paths: UntrustedPaths,
+    filenames: Collection[str],
+) -> tuple[str, ...]:
+    """Return the files named like a CLI context file that this run must treat as evidence.
+
+    A provider CLI that loads context files by name reads them from anywhere
+    in its working tree, including directories this module's own discovery
+    never descends. So the walk covers the whole checkout except ``.git``;
+    symlinked directories are not descended. Names match without regard to
+    case. A file counts when :func:`_listed_as_evidence` lists its link chain
+    (the path, every link on the way and the target), when its chain cannot be
+    resolved inside the checkout and the path itself is listed, or when the
+    run cannot prove which files changed (``"*"``). With nothing listed no
+    file counts.
+
+    Args:
+        repo_root (Path): The checkout the CLI runs in.
+        untrusted_paths (UntrustedPaths): The run's evidence listing.
+        filenames (Collection[str]): Context file names the CLI loads.
+
+    Returns:
+        tuple[str, ...]: Checkout-relative paths, sorted.
+    """
+    if not untrusted_paths:
+        return ()
+    wanted = {name.casefold() for name in filenames}
+    root = repo_root.resolve()
+    found: list[str] = []
+    for current, dirnames, files in os.walk(root, followlinks=False):
+        dirnames[:] = [name for name in dirnames if name != ".git"]
+        for name in files:
+            if name.casefold() not in wanted:
+                continue
+            rel = (Path(current) / name).relative_to(root).as_posix()
+            chain = _instruction_link_chain(root, rel)
+            if _listed_as_evidence(untrusted_paths, (rel,) if isinstance(chain, str) else chain):
+                found.append(rel)
+    return tuple(sorted(found))
+
+
 def hash_injected_instructions(sources: Mapping[str, str]) -> dict[str, str]:
     """Return per-source SHA-256 hex digests for the run manifest mapping."""
     return {

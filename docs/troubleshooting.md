@@ -55,6 +55,16 @@ review prose. If it fails, read the blocking findings with
 difference between the two checks is in the
 [glossary](glossary.md#checks).
 
+## A Gemini run is refused
+
+The error starts with `gemini run refused:`. The Gemini CLI would have loaded
+configuration from the checkout that no setting can switch off: a `.gemini/.env`
+file in the checkout or a directory above it, a `GEMINI.md` the pull request added
+or changed, or a change under `.gemini/` (also when the run cannot prove which files
+changed). Review that pull request with another agent, or remove a `.gemini/.env`
+that sits above a local checkout. Details:
+[REVIEW-CHECKS](REVIEW-CHECKS.md) (Gemini runs keep the checkout's own configuration out).
+
 ## A config change breaks the whole run
 
 `.mergecraft/config.yaml` is strict on security and runtime settings: a key an
