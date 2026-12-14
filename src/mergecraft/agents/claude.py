@@ -14,6 +14,7 @@ import re
 import shutil
 import time
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -65,7 +66,7 @@ from mergecraft.utils.provider_failure import is_retryable_cli_failure
 from mergecraft.utils.secrets import build_agent_env
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from mergecraft.evidence.trajectory import ToolCallRecord
     from mergecraft.mcp.tool_state import ToolState
@@ -430,11 +431,60 @@ def _read_paths_from_tool_input(tool_input: object, tool_name: str) -> list[str]
     return paths
 
 
+@dataclass(frozen=True, slots=True)
+class ToolResultSpill:
+    """Where the Claude Code CLI of one run saves tool results too large to show inline.
+
+    The CLI writes them to ``<config_dir>/projects/<project>/<session_id>/tool-results/``
+    and the model Reads them back. ``config_dir`` is ``$CLAUDE_CONFIG_DIR`` or
+    ``$HOME/.claude`` of the environment the CLI runs with; ``session_id`` is
+    the one the run's own ``system`` init event announces.
+    """
+
+    config_dir: Path
+    session_id: str
+
+
+# A session id usable as one path segment: Claude Code's are UUIDs.
+_CLAUDE_SESSION_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+
+
+def claude_config_dir(env: Mapping[str, str]) -> Path | None:
+    """The config dir the CLI uses under ``env``; ``None`` when it cannot be told."""
+    configured = (env.get("CLAUDE_CONFIG_DIR") or "").strip()
+    if configured:
+        path = Path(configured)
+        return path if path.is_absolute() else None
+    home = (env.get("HOME") or "").strip()
+    if not home or not Path(home).is_absolute():
+        return None
+    return Path(home) / ".claude"
+
+
+def _is_own_tool_result_spill(resolved: Path, spill: ToolResultSpill | None) -> bool:
+    """True when ``resolved`` (a real path) lies inside this run's tool-result directory.
+
+    Exactly ``<config>/projects/<one segment>/<session_id>/tool-results/<entry>``,
+    compared on real paths, so a symlink out of it or a ``..`` escape is not
+    inside. Transcripts, memory, settings and another session's directory are
+    not exempt.
+    """
+    if spill is None or not _CLAUDE_SESSION_ID_RE.fullmatch(spill.session_id):
+        return False
+    try:
+        projects = (spill.config_dir / "projects").resolve()
+        parts = resolved.relative_to(projects).parts
+    except (OSError, ValueError):
+        return False
+    return len(parts) >= 4 and parts[1] == spill.session_id and parts[2] == "tool-results"
+
+
 def audit_read_boundary(
     records: Sequence[ToolCallRecord],
     *,
     checkout: Path,
     tmpdir: Path,
+    tool_result_spill: ToolResultSpill | None = None,
 ) -> list[str]:
     """Return every read named by ``records`` that is outside the boundary (HS4).
 
@@ -445,6 +495,11 @@ def audit_read_boundary(
     three tools are audited; a ``Bash`` call's paths belong to the trajectory
     substrate, not this check. A relative path resolves against the checkout,
     so a ``..`` escape is reported.
+
+    A read inside the run's own tool-result spill directory
+    (``tool_result_spill``) is not a violation: the CLI saved a large result
+    there and the model reads it back. It stays in ``records``; only the
+    warning is not raised.
 
     Detection only, and total: it never raises into the run — a path that
     cannot be resolved is treated as out of boundary.
@@ -467,6 +522,8 @@ def audit_read_boundary(
             except OSError:
                 resolved = candidate
             if _is_within(resolved, tmpdir_root):
+                continue
+            if _is_own_tool_result_spill(resolved, tool_result_spill):
                 continue
             try:
                 assert_checkout_read_boundary(checkout_root, [resolved])
@@ -1152,6 +1209,29 @@ def _claude_stream_event_handler(
     return _handler, close_all
 
 
+def _claude_tool_result_spill(
+    env: dict[str, str], init_session_ids: Sequence[str]
+) -> ToolResultSpill | None:
+    """The run's spill directory, from the environment the CLI really gets.
+
+    ``spawn_agent_cli`` hands the CLI ``agent_subprocess_env(env)`` (it may
+    move ``HOME`` to the agent user's home), so the config dir is read from
+    that. No session id, or no config dir, means nothing is exempt.
+    """
+    if not init_session_ids or not init_session_ids[0]:
+        return None
+    try:
+        from mergecraft.utils.privilege import agent_subprocess_env
+
+        config_dir = claude_config_dir(agent_subprocess_env(env))
+    except Exception as exc:
+        logger.debug("claude read boundary: no config dir for the spill exemption: {}", exc)
+        return None
+    if config_dir is None:
+        return None
+    return ToolResultSpill(config_dir=config_dir, session_id=init_session_ids[0])
+
+
 def _resolve_active_tracer() -> Tracer | None:
     """Resolve the tracer for per-event ``tool.call`` / ``llm.call`` spans.
 
@@ -1275,7 +1355,19 @@ def _run_claude_once(
         tool_state=ctx.tool_state,
     )
 
+    # HS4 — the session id the run's own ``system`` init event announces names
+    # its tool-result spill directory; no other event's id counts.
+    init_session_ids: list[str] = []
+    cli_env = _build_env(ctx)
+
     def session_handler(acc: StreamSpanAccumulator, event: dict[str, Any]) -> None:
+        if (
+            not init_session_ids
+            and event.get("type") == "system"
+            and event.get("subtype") == "init"
+            and isinstance(event.get("session_id"), str)
+        ):
+            init_session_ids.append(event["session_id"].strip())
         if session is not None:
             session_id = event.get("session_id")
             if isinstance(session_id, str) and session_id.strip():
@@ -1294,6 +1386,7 @@ def _run_claude_once(
                 read_records,
                 checkout=Path(primary_repo_state(ctx.tool_state).dir),
                 tmpdir=Path(ctx.tmpdir),
+                tool_result_spill=_claude_tool_result_spill(cli_env, init_session_ids),
             )
         except Exception as exc:
             logger.debug("claude read boundary audit failed: {}", exc)
@@ -1394,7 +1487,7 @@ def _run_claude_once(
         CliHarnessSpec(
             label="claude",
             command=cmd,
-            env=_build_env(ctx),
+            env=cli_env,
             accumulator=accumulator,
             handler=session_handler,
             classify=classify,

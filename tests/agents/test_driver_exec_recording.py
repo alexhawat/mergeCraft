@@ -314,11 +314,14 @@ def test_claude_read_seen_in_both_forms_is_audited_once_with_its_path() -> None:
         assert [(record.tool, record.paths) for record in records] == [("Read", [path])]
 
 
-def _claude_audit_run(tmp_path: Path, stream: str) -> tuple[list[list[str]], list[str]]:
+def _claude_audit_run(
+    tmp_path: Path, stream: str, *, home: Path | None = None
+) -> tuple[list[list[str]], list[str]]:
     """Run ``_run_claude_once`` on ``stream``; return the audited paths and the violations.
 
     The checkout is ``tmp_path/repo`` and the run tmpdir ``tmp_path/run``, two
-    separate roots, so a path in neither is outside the boundary.
+    separate roots, so a path in neither is outside the boundary. ``home`` is
+    the ``HOME`` the driver hands the CLI (default ``tmp_path/home``).
     """
     import mergecraft.agents.claude as claude_module
     from mergecraft.mcp.tool_state import init_tool_state
@@ -327,9 +330,9 @@ def _claude_audit_run(tmp_path: Path, stream: str) -> tuple[list[list[str]], lis
     violations: list[str] = []
     real_audit = claude_module.audit_read_boundary
 
-    def _spy(records: Any, *, checkout: Path, tmpdir: Path) -> list[str]:
+    def _spy(records: Any, *, checkout: Path, tmpdir: Path, **kwargs: Any) -> list[str]:
         audited.extend(list(record.paths) for record in records)
-        found = real_audit(records, checkout=checkout, tmpdir=tmpdir)
+        found = real_audit(records, checkout=checkout, tmpdir=tmpdir, **kwargs)
         violations.extend(found)
         return found
 
@@ -339,6 +342,8 @@ def _claude_audit_run(tmp_path: Path, stream: str) -> tuple[list[list[str]], lis
     ctx = make_agent_run_context(run_dir, resolved_model="anthropic/placeholder-model")
     ctx.tool_state = init_tool_state(owner="acme", name="demo", dir=str(checkout))
     with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("HOME", str(home if home is not None else tmp_path / "home"))
+        patch.delenv("CLAUDE_CONFIG_DIR", raising=False)
         patch.setattr(claude_module, "audit_read_boundary", _spy)
         _patch_process(patch, claude_module, _Proc(stream))
         result = claude_module._run_claude_once(
@@ -424,6 +429,104 @@ def test_claude_tool_run_read_is_audited_against_the_real_checkout(
 
     assert audited == [[path] for path in expected]
     assert violations == ([] if inside else expected)
+
+
+# The CLI saves a tool result too large to show inline under
+# ``<config dir>/projects/<project>/<session id>/tool-results/`` and the model
+# Reads it back. That one directory, for this run's own session, is not a
+# boundary violation; nothing else under the config dir is exempt.
+
+
+def _spill_layout(tmp_path: Path) -> dict[str, Path]:
+    recorded = json.loads(recorded_stream("claude-code", "ok")[0])
+    session_id = recorded["session_id"]
+    project = tmp_path / "home" / ".claude" / "projects" / "-placeholder-project"
+    own = project / session_id / "tool-results"
+    other = project / "00000000-0000-4000-8000-0000000000ff" / "tool-results"
+    outside = tmp_path / "outside.txt"
+    for directory in (own, other):
+        directory.mkdir(parents=True)
+    for path in (own / "spill.txt", other / "spill.txt", project / f"{session_id}.jsonl", outside):
+        path.write_text("x\n", encoding="utf-8")
+    (own / "link.txt").symlink_to(outside)
+    return {
+        "own": own / "spill.txt",
+        "other_session": other / "spill.txt",
+        "transcript": project / f"{session_id}.jsonl",
+        "symlink_out": own / "link.txt",
+        "dot_dot": own / ".." / f"{session_id}.jsonl",
+        "dot_dot_session": own / ".." / ".." / f"{session_id}.jsonl",
+    }
+
+
+def _read_stream(path: str, *, old_shape: bool = False, init: dict[str, Any] | None = None) -> str:
+    recorded = recorded_stream("claude-code", "ok")
+    first = json.dumps(init) if init is not None else recorded[0]
+    if old_shape:
+        body = _lines(
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {
+                    "type": "tool_use",
+                    "id": "spill-1",
+                    "name": "Read",
+                    "input": {"file_path": path},
+                },
+            },
+            {"type": "tool_result", "tool_use_id": "spill-1", "content": "x"},
+        )
+    else:
+        body = _lines(
+            _claude_tool_use("spill-1", "Read", {"file_path": path}),
+            _claude_tool_result("spill-1", "x", is_error=False),
+        )
+    return first + "\n" + body + recorded[-1] + "\n"
+
+
+@pytest.mark.parametrize("old_shape", [False, True], ids=["real-shape", "old-shape"])
+def test_claude_read_of_its_own_tool_result_spill_is_recorded_but_no_violation(
+    tmp_path: Path, old_shape: bool
+) -> None:
+    path = str(_spill_layout(tmp_path)["own"])
+
+    audited, violations = _claude_audit_run(tmp_path, _read_stream(path, old_shape=old_shape))
+
+    assert audited == [[path]], "the read is still in what the audit saw"
+    assert violations == []
+
+
+@pytest.mark.parametrize(
+    "case", ["other_session", "transcript", "symlink_out", "dot_dot", "dot_dot_session"]
+)
+def test_claude_read_beside_or_out_of_its_spill_is_a_violation(tmp_path: Path, case: str) -> None:
+    path = str(_spill_layout(tmp_path)[case])
+
+    audited, violations = _claude_audit_run(tmp_path, _read_stream(path))
+
+    assert audited == [[path]]
+    assert violations == [path]
+
+
+def test_claude_spill_is_not_exempt_without_a_session_id_in_the_init_event(
+    tmp_path: Path,
+) -> None:
+    path = str(_spill_layout(tmp_path)["own"])
+    init = json.loads(recorded_stream("claude-code", "ok")[0])
+    del init["session_id"]
+
+    _, violations = _claude_audit_run(tmp_path, _read_stream(path, init=init))
+
+    assert violations == [path]
+
+
+def test_claude_spill_is_judged_against_the_home_the_driver_passes(tmp_path: Path) -> None:
+    """Under another ``HOME`` the same directory is just a path outside the boundary."""
+    path = str(_spill_layout(tmp_path)["own"])
+
+    _, violations = _claude_audit_run(tmp_path, _read_stream(path), home=tmp_path / "elsewhere")
+
+    assert violations == [path]
 
 
 def test_claude_grep_pattern_is_not_audited_as_a_path() -> None:
