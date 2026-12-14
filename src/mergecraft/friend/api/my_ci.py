@@ -157,7 +157,9 @@ def decisions(request: Request) -> Any:
 
     connection = _connection(request)
     if connection.state != "ok":
-        return _error(503, "my-ci-unavailable", connection.reason or connection.detail or "my-ci is not ready")
+        return _error(
+            503, "my-ci-unavailable", connection.reason or connection.detail or "my-ci is not ready"
+        )
     try:
         items = connection.client.decisions()
     except MyCiError as exc:

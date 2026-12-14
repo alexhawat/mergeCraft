@@ -76,9 +76,7 @@ def _parse_item(value: Any, index: int) -> dict[str, Any]:
     if not isinstance(merge_blocked, bool):
         raise DecisionsRefused("bad-answer", f"decisions item {index} has invalid mergeBlocked")
     severity = value["highestSeverity"]
-    if severity is not None and (
-        not isinstance(severity, str) or severity not in _SEVERITIES
-    ):
+    if severity is not None and (not isinstance(severity, str) or severity not in _SEVERITIES):
         raise DecisionsRefused("bad-answer", f"decisions item {index} has invalid highestSeverity")
     kind = value["kind"]
     if not isinstance(kind, str) or kind not in _KINDS:
