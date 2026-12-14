@@ -63,6 +63,11 @@ export async function render({ api, session }) {
       return section;
     }
     const answer = await api("/api/my-ci/decisions");
+    if (answer.status === "unsupported") {
+      table.hidden = true;
+      section.appendChild(notice("This my-ci doesn't report decisions yet."));
+      return section;
+    }
     const ranked = rankDecisionItems(answer.items || []);
     body.replaceChildren();
     if (!ranked.length) {

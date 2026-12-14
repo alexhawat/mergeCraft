@@ -36,8 +36,23 @@ def test_decisions_route_returns_items(friend_repo: Path, github: Any) -> None:
     response = client.get("/api/my-ci/decisions", headers=auth())
     assert response.status_code == 200, response.text
     payload = response.json()
+    assert payload["status"] == "ok"
     assert len(payload["items"]) == 4
     assert payload["items"][0]["repo"] == "alexhawat/mergeCraft"
+
+
+@pytest.mark.parametrize("status", [404, 405])
+def test_decisions_route_is_unsupported_when_my_ci_has_no_endpoint(
+    friend_repo: Path, status: int
+) -> None:
+    from tests.friend.support_my_ci import Stub
+
+    stub = Stub()
+    stub.reply("GET", "/api/agent/v1/editor/decisions", status, {"detail": "Not Found"})
+    client = laptop_client(state_with_my_ci(friend_repo, connection(stub)))
+    response = client.get("/api/my-ci/decisions", headers=auth())
+    assert response.status_code == 200, response.text
+    assert response.json() == {"status": "unsupported", "items": []}
 
 
 def test_decisions_route_needs_the_session_token(friend_repo: Path) -> None:

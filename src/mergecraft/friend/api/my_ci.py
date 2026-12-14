@@ -153,13 +153,19 @@ def repos(request: Request) -> Any:
 @router.get("/my-ci/decisions")
 def decisions(request: Request) -> Any:
     """Return ranked pull requests and findings waiting on a human (read-only)."""
+    from mergecraft.friend.hosted.client import MyCiError
+
     connection = _connection(request)
     if connection.state != "ok":
         return _error(503, "my-ci-unavailable", connection.reason or connection.detail or "my-ci is not ready")
-    items = _call(connection.client.decisions)
-    if isinstance(items, JSONResponse):
-        return items
-    return {"items": items}
+    try:
+        items = connection.client.decisions()
+    except MyCiError as exc:
+        # Parallel my-ci work adds GET …/editor/decisions; older installs answer 404/405.
+        if exc.status in {404, 405}:
+            return {"status": "unsupported", "items": []}
+        return _refusal(exc)
+    return {"status": "ok", "items": items}
 
 
 @router.get("/my-ci/repos/{owner}/{name}")

@@ -49,8 +49,10 @@ Unit tests: `tests/friend/js/decisions-rank.test.js` (node `--test`).
 
 ## API (read-only)
 
-- my-ci: `GET /api/agent/v1/editor/decisions` → `{ "items": [ … ] }`
-- friend: `GET /api/my-ci/decisions` (requires session token; my-ci mounted)
+- my-ci: `GET /api/agent/v1/editor/decisions` → `{ "items": [ … ] }` (**requires a
+  parallel my-ci release**; older installs answer 404/405)
+- friend: `GET /api/my-ci/decisions` → `{ "status": "ok", "items": [ … ] }` or
+  `{ "status": "unsupported", "items": [] }` when the route is absent
 
 No review/runtime, model, or Jev changes.
 
