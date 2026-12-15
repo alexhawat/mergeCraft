@@ -39,7 +39,7 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
           IMAGE=ghcr.io/alexhawat/mergecraft@sha256:89fa02b8b0c758369d7b2fd9f2b48104c914ebd0216d94031bf4dcbb9081bead
           docker pull -q "$IMAGE"
-          docker run --rm --entrypoint /opt/mergecraft/.venv/bin/python "$IMAGE" - <<'PY' || true
+          docker run --rm -i --entrypoint /opt/mergecraft/.venv/bin/python "$IMAGE" - <<'PY' || true
           import httpx
           for url in ["https://api.typesafe.ai/v1/models", "https://api.github.com/"]:
               try:
@@ -51,7 +51,7 @@ jobs:
       - name: Probe TypeSafe SDK path inside the action image
         run: |
           IMAGE=ghcr.io/alexhawat/mergecraft@sha256:89fa02b8b0c758369d7b2fd9f2b48104c914ebd0216d94031bf4dcbb9081bead
-          docker run --rm --entrypoint /opt/mergecraft/.venv/bin/python "$IMAGE" - <<'PY' || true
+          docker run --rm -i --entrypoint /opt/mergecraft/.venv/bin/python "$IMAGE" - <<'PY' || true
           import asyncio
           from typesafe_sdk import AsyncTypeSafeClient
 
