@@ -3,7 +3,7 @@ UV ?= uv
 UV_PROJECT_ENVIRONMENT ?= $(abspath ../.venv-dev)
 export UV_PROJECT_ENVIRONMENT
 
-.PHONY: check test detection-draw detection-run detection-seal-addendum detection-summarize detection-context-sha256 campaign-cases-check campaign-dry-run adjudication-blank adjudication-compare adjudication-freeze quality-report quality-report-check
+.PHONY: check test detection-draw detection-run detection-seal-addendum detection-summarize detection-context-sha256 campaign-cases-check campaign-dry-run campaign-pin-receipt adjudication-blank adjudication-compare adjudication-freeze quality-report quality-report-check
 
 LABELED_EVAL := evals/labeled_pr_accuracy/harness.py evals/labeled_pr_accuracy/schema.py evals/labeled_pr_accuracy/scoring.py evals/labeled_pr_accuracy/evaluators.py
 LANGFUSE_BANK := evals/langfuse_bank
@@ -56,6 +56,9 @@ adjudication-compare:
 
 adjudication-freeze:
 	@cd .. && $(UV) run --no-sync python -m evals.adjudication_pair freeze "$(MANIFEST)" "$(CASES)" "$(LABELS_A)" "$(LABELS_B)" "$(RESOLUTION)" "$(OUTPUT)" --slack $(or $(SLACK),3)
+
+campaign-pin-receipt:
+	@cd .. && $(UV) run --no-sync python -m evals.adjudication_pair pin-receipt "$(MANIFEST)" "$(PROTOCOL)" "$(RECEIPT)"
 
 quality-report:
 	@cd .. && $(UV) run --no-sync python -m evals.quality_report render "$(SUMMARY)" "$(CASES)" "$(OUTPUT)"

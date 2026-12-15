@@ -526,7 +526,8 @@ output is never a result.
 3. Give each rater a `make -C evals adjudication-blank` sheet; they label
    independently, without reviewer output; `adjudication-compare` lists the
    disagreements; settle each in writing; `adjudication-freeze` writes the
-   `1.1.0` receipt and the printed hash is pinned in the manifest.
+   `1.1.0` receipt and `make -C evals campaign-pin-receipt` pins its hash in
+   the manifest and refreshes the protocol.
 4. Build each case's patch, `baseline.json` and `repo/` tree; compute the
    context digests with `make -C evals detection-context-sha256`; write the
    manifest (`repetitions: 3`, `scoring: location`, two providers with
