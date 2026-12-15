@@ -376,7 +376,6 @@ def _fail_replace_with(
     monkeypatch.setattr("mergecraft.friend.safe_files.os.replace", failing_replace)
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 @pytest.mark.parametrize("error", [RuntimeError, ValueError])
 def test_clone_save_non_oserror_failure_rolls_back_and_is_structured(
     client: Any,
@@ -416,7 +415,6 @@ def test_clone_save_non_oserror_failure_rolls_back_and_is_structured(
     assert _temporaries(friend_repo) == []
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_save_keyboard_interrupt_between_replaces_rolls_back_and_reraises(
     friend_repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

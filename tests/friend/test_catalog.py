@@ -98,7 +98,6 @@ def test_catalog_route_needs_the_session_token(
     assert client.get(_url(workspace), headers=auth).status_code == 200
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 @pytest.mark.parametrize("where", ["inside", "outside"])
 def test_catalog_route_refuses_a_linked_config_yaml(
     tmp_path: Path,
