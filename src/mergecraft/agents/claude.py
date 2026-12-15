@@ -1336,6 +1336,13 @@ def _run_claude_once(
         "--verbose",
         "--output-format",
         "stream-json",
+        # The reviewed checkout is untrusted input: load only the run's own
+        # user settings, never project or local setting sources (CLAUDE.md,
+        # .claude/settings*.json, commands, agents, skills, output styles,
+        # .mcp.json), and accept MCP servers only from --mcp-config below.
+        "--setting-sources",
+        "user",
+        "--strict-mcp-config",
         "--mcp-config",
         mcp_config,
         "--disallowedTools",
