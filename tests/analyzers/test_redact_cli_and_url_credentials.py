@@ -25,7 +25,7 @@ def _cli(option: str, credential: str, url: str = "https://api.example.test") ->
 
 
 def _glued_cli(credential: str, url: str = "https://api.example.test") -> str:
-    return f"{_CURL}{_FLAG_U}{credential} {url}"
+    return f"{_CURL} {_FLAG_U}{credential} {url}"
 
 
 def _flag_cli(flag_and_value: str, url: str = "https://api.example.test") -> str:
@@ -83,7 +83,6 @@ def _credential(password: str) -> str:
         "proxy-password",
     ],
 )
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_cli_password_option_redacts_only_the_password(text: str, expected: str) -> None:
     redacted = redact_secrets(text)
 
@@ -112,7 +111,6 @@ def test_curl_user_without_colon_is_unchanged() -> None:
         "git+https",
     ],
 )
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_url_userinfo_redacts_the_password_and_keeps_scheme_user_host(scheme: str) -> None:
     text = f"{scheme}://alice:{_PW}@db.example.test:5432/prod"
 
@@ -122,7 +120,6 @@ def test_url_userinfo_redacts_the_password_and_keeps_scheme_user_host(scheme: st
     assert redacted == f"{scheme}://alice:{REDACTION_SENTINEL}@db.example.test:5432/prod"
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_database_url_and_git_remote_userinfo_are_redacted() -> None:
     database_url = f"DATABASE_URL=postgres://app:{_PW}@db.example.test:5432/prod"
     remote_line = f"origin\thttps://alice:{_PW}@github.com/org/repo.git (fetch)"
