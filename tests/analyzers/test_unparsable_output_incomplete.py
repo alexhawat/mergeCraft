@@ -135,7 +135,6 @@ def test_value_and_key_errors_are_already_tool_errors(
     assert _RAW_OUTPUT not in reason
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 def test_type_error_on_non_empty_output_is_a_tool_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -150,14 +149,7 @@ def test_type_error_on_non_empty_output_is_a_tool_error(
     assert _RAW_OUTPUT not in reason
 
 
-@pytest.mark.parametrize(
-    "exc_type",
-    [
-        KeyError,
-        ValueError,
-        pytest.param(TypeError, marks=pytest.mark.xfail(reason="green after W6", strict=True)),
-    ],
-)
+@pytest.mark.parametrize("exc_type", [KeyError, ValueError, TypeError])
 def test_unparsable_output_row_is_tool_error_and_scan_incomplete(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exc_type: type[BaseException]
 ) -> None:
