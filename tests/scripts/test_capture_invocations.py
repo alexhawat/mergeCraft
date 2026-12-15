@@ -189,9 +189,48 @@ def test_the_capture_invocation_matches_the_product(
     )
     script_argv = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
 
+    # A capture-only flag (Gemini's ``--skip-trust``) is one the product does not
+    # pass; once the product passes it too, it belongs in CAPTURE_INVOCATIONS.
+    extra = list(module.CAPTURE_ONLY_FLAGS.get(driver.source, ()))
+    assert not set(extra) & set(product_argv), (
+        f"the product now passes {extra}; move it into CAPTURE_INVOCATIONS"
+    )
     assert code == 0
     assert (
-        _flags(product_argv)
+        _flags([*product_argv, *extra])
         == _flags(script_argv)
-        == _flags(list(module.CAPTURE_INVOCATIONS[driver.source]))
+        == _flags([*module.CAPTURE_INVOCATIONS[driver.source], *extra])
     ), (driver.source, product_argv, script_argv, module.CAPTURE_INVOCATIONS[driver.source])
+
+
+def _home_overrides(env: dict[str, str]) -> set[str]:
+    """Names of home-like variables ``env`` points somewhere other than this process does."""
+    return {
+        name
+        for name, value in env.items()
+        if (name == "HOME" or name.endswith(("_HOME", "CONFIG_DIR")))
+        and value != os.environ.get(name)
+    }
+
+
+@pytest.mark.parametrize(
+    "driver",
+    [driver for driver in _DRIVERS if driver.source != "opencode"],
+    ids=[driver.source for driver in _DRIVERS if driver.source != "opencode"],
+)
+def test_the_capture_isolates_the_home_the_product_isolates(
+    driver: _Driver, tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """``ISOLATED_HOME_ENV`` names exactly the home variable the product's env overrides."""
+    module = _script()
+    for name in ("RUNNER_TEMP", "GITHUB_WORKSPACE", "MERGECRAFT_CODEX_HOME_PARENT", "CI"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    product = importlib.import_module(driver.module_name)
+    ctx = make_agent_run_context(tmp_path, resolved_model=None)
+
+    env = product._build_env(ctx)
+
+    home = module.ISOLATED_HOME_ENV.get(driver.source)
+    expected = {home} if home else set()
+    assert _home_overrides(env) == expected, (driver.source, _home_overrides(env))

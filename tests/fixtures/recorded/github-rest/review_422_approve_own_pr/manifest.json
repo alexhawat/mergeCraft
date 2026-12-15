@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "source": "github-rest",
+  "scenario": "review_422_approve_own_pr",
+  "tool": "github-rest",
+  "tool_version": "2022-11-28",
+  "captured_on": "2026-12-10",
+  "command": [
+    "POST",
+    "/repos/acme/demo/pulls/<n>/reviews"
+  ],
+  "exit_code": null,
+  "http_status": 422,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-ratelimit-remaining": "4991",
+    "x-ratelimit-reset": "1796938146"
+  },
+  "sanitisation": [
+    {
+      "rule": "repository",
+      "count": 1
+    },
+    {
+      "rule": "token",
+      "count": 1
+    }
+  ],
+  "truncated_by_capture": false,
+  "notes": ""
+}
