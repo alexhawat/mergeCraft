@@ -230,7 +230,7 @@ test("checkReply accepts the preview and try replies and refuses an extra key", 
   const preview = {
     skip: { code: "skip-paths", message: "only skipped paths changed" },
     pulls: [{ number: 41, title: "Add the panel", author: "octocat", labels: ["review"] }],
-    pull: { author: "octocat", labels: ["review"], paths: [], bot: false },
+    pull: { author: "octocat", labels: ["review"], bot: false },
   };
   assert.deepEqual(checkReply("preview", preview), preview);
   assert.deepEqual(
@@ -241,7 +241,8 @@ test("checkReply accepts the preview and try replies and refuses an extra key", 
     { ...preview, extra: true },
     { ...preview, skip: { code: "x" } },
     { ...preview, pulls: [{ number: "41", title: "t", author: "a", labels: [] }] },
-    { ...preview, pull: { author: "a", labels: [], bot: false } },
+    { ...preview, pull: { author: "a", labels: [], paths: [], bot: false } },
+    { ...preview, pull: { author: "a", labels: [] } },
     { skip: null, pulls: [] },
   ]) {
     expectBadReply(() => checkReply("preview", bad));
