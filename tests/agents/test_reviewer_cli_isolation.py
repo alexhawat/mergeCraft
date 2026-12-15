@@ -150,7 +150,6 @@ def _write_fake_cli(path: Path, record: Path, *, body: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_claude_argv_switches_off_project_settings_and_extra_mcp(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
@@ -188,7 +187,6 @@ def test_claude_d4_inputs_still_reach_the_cli(tmp_path: Path, monkeypatch: Monke
         assert tool in disallowed
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_claude_fake_cli_on_path_is_given_the_isolating_flags(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
