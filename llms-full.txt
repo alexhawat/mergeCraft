@@ -455,7 +455,9 @@ verdict; everything else is advisory. Concretely:
   signal. The other three are honest skips, never silent passes.
   Analyzer catalog rows add one more: `tool-error`, for an analyzer that
   ran but exited non-zero without reporting a single diagnostic (a crash,
-  a config error, an unreadable file). It judged nothing, like a skip.
+  a config error, an unreadable file), or that exited zero with non-empty
+  output its parser could not read (any exception is a tool error and makes
+  the scan `incomplete`, never clean). It judged nothing, like a skip.
   A manifest can declare documented "nothing to scan" exits
   (`benign_exits`, for example osv-scanner's `128`); those report
   `passed` with a `nothing to scan` reason instead, and the pre-merge
