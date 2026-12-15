@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from loguru import logger
 
+from mergecraft.utils.git_hardening import hardened_repo_toplevel
 from mergecraft.utils.secrets import filter_env, is_sensitive_env_name
 from mergecraft.utils.source_resolve import is_registered_git_worktree, resolve_git_common_dir
 
@@ -87,9 +88,11 @@ def build_review_source(
     D10 / #294: when *cwd* is a linked git worktree of the same repo as
     *invocation_root* (same ``git rev-parse --git-common-dir``), the kind is
     ``"local_worktree"`` and :func:`derive_source_trust_tier` maps it to
-    ``"trusted"``. A review root resolved upward to the repository containing
-    *invocation_root* is ``"local_cwd"`` and trusted too. Clones
-    (``cloned=True``), unrelated repos, and non-git paths fall back to
+    ``"trusted"``. A review root resolved upward to the repository that contains
+    *invocation_root* is ``"local_cwd"`` and trusted only when the invocation
+    directory's own repository top level equals *cwd*; a different repository
+    nested below the review root stays untrusted. Clones (``cloned=True``),
+    unrelated repos, and non-git paths fall back to
     ``"cloned_remote"`` / ``"local_path"`` as before.
     """
     resolved_cwd = cwd.resolve()
@@ -109,12 +112,15 @@ def build_review_source(
     cwd_common = resolve_git_common_dir(resolved_cwd)
     if resolved_root.is_relative_to(resolved_cwd) and cwd_common is not None:
         # A review root resolved upward to the repository containing the
-        # invocation directory is the operator's own checkout.
-        return ReviewSource(
-            kind="local_cwd",
-            path=resolved_cwd,
-            invocation_root=resolved_root,
-        )
+        # invocation directory is the operator's own checkout only when the
+        # invocation directory's own repository has the same top level.
+        invocation_toplevel = hardened_repo_toplevel(resolved_root, check_ownership=False)
+        if invocation_toplevel is not None and invocation_toplevel == resolved_cwd:
+            return ReviewSource(
+                kind="local_cwd",
+                path=resolved_cwd,
+                invocation_root=resolved_root,
+            )
     # D10 / #294: detect a linked worktree of the same repo.
     root_common = resolve_git_common_dir(resolved_root)
     if (
