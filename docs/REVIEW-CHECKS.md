@@ -693,6 +693,31 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   settings switch off project `.env` files, agent skills, hooks, extra MCP servers and
   ignore files hiding files from the CLI's read tools, mergeCraft writes no context file
   for the CLI, and every `@` in the prompt it sends is escaped.
+- **The Claude Code reviewer loads no project instructions or settings** — mergeCraft
+  starts the Claude Code CLI with `--setting-sources user` and `--strict-mcp-config`, so
+  project and local setting sources are not loaded: root and subdirectory `CLAUDE.md`
+  (including `@path` imports and `CLAUDE.local.md`), `.claude/settings.json` and
+  `.claude/settings.local.json` (hooks, env, permissions, plugins and output styles),
+  `.claude/commands/`, `.claude/agents/`, `.claude/skills/`, and `.mcp.json`. Only the MCP
+  configuration mergeCraft writes on the command line is used, and mergeCraft's own
+  system prompt, agents and deny list still reach the CLI. A CLI that rejects either flag
+  fails closed as a failed attempt; no tree rule is needed.
+- **The Codex reviewer loads no project documents, skills or project configuration** —
+  the `config.toml` mergeCraft writes under the run's isolated `CODEX_HOME` sets
+  `project_doc_max_bytes = 0`, `[skills] include_instructions = false` and
+  `model_instructions_file` to mergeCraft's instructions file. `AGENTS.md`,
+  `AGENTS.override.md`, fallback document names and repository skills are therefore not
+  loaded; `.codex/` project configuration, hooks, rules and custom agents stay disabled
+  because the project is not trusted on a fresh `CODEX_HOME`, and `.codex/prompts` and
+  `.env` are not loaded by `codex exec`. A Codex CLI older than the verified `0.174.0`
+  is refused because those config keys can be ignored silently by older versions: the
+  result is a failed attempt whose error starts with `codex run refused: version` and
+  the review falls to the next configured reviewer. Re-run the confirmation checklist
+  when the Codex pin changes.
+- **The OpenCode reviewer loads no project configuration or instructions** — mergeCraft
+  sets `OPENCODE_DISABLE_PROJECT_CONFIG=1` and an empty `OPENCODE_CONFIG_DIR` for every
+  run, so `AGENTS.md`, project `opencode.json` and `.opencode/` are not loaded; the run
+  uses only the configuration mergeCraft supplies in `OPENCODE_CONFIG_CONTENT`.
 
 ## 8. Output shape
 
