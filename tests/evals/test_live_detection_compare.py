@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+
 from mergecraft.evals.live_detection.compare import (
     CompareRefused,
     assert_single_learnings_change,

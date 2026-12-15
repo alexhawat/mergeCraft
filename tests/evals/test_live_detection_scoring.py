@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mergecraft.evals.live_detection.confidence import wilson_interval
 from mergecraft.evals.live_detection.schema import BugLocation, DetectionCaseRecord
 from mergecraft.evals.live_detection.scoring import (
     RepeatRunMetrics,
@@ -9,7 +10,6 @@ from mergecraft.evals.live_detection.scoring import (
     hit_within_tolerance,
     score_detection_cases,
 )
-from mergecraft.evals.live_detection.confidence import wilson_interval
 from mergecraft.evals.scoring import ReportedFinding
 
 
