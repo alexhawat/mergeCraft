@@ -46,7 +46,6 @@ def _gate(
     )
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_present_inputs_make_a_prerelease_refusal_an_error(tmp_path: Path) -> None:
     inputs = tmp_path / "evals" / "campaigns" / "published"
     inputs.mkdir(parents=True)
@@ -56,7 +55,6 @@ def test_present_inputs_make_a_prerelease_refusal_an_error(tmp_path: Path) -> No
     assert _WARNING not in result.stdout
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_present_inputs_still_refuse_a_final_release(tmp_path: Path) -> None:
     inputs = tmp_path / "published"
     inputs.mkdir()
@@ -66,7 +64,6 @@ def test_present_inputs_still_refuse_a_final_release(tmp_path: Path) -> None:
     assert _WARNING not in result.stdout
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_absent_inputs_keep_the_prerelease_warning(tmp_path: Path) -> None:
     result = _gate("0.1.0a10", _REFUSE, published_inputs=tmp_path / "absent")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -74,7 +71,6 @@ def test_absent_inputs_keep_the_prerelease_warning(tmp_path: Path) -> None:
     assert _ERROR not in result.stdout
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 @pytest.mark.parametrize("inputs_present", [True, False])
 @pytest.mark.parametrize("version", ["0.1.0a10", "0.1.0"])
 def test_a_crashed_check_fails_every_version_and_input_state(
@@ -89,7 +85,6 @@ def test_a_crashed_check_fails_every_version_and_input_state(
     assert _WARNING not in result.stdout
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_a_passing_check_still_passes_with_inputs_present(tmp_path: Path) -> None:
     inputs = tmp_path / "published"
     inputs.mkdir()
@@ -99,7 +94,6 @@ def test_a_passing_check_still_passes_with_inputs_present(tmp_path: Path) -> Non
     assert _ERROR not in result.stdout
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_release_workflow_passes_the_published_inputs_directory() -> None:
     steps = job(load_workflow("release.yml"), "eval-gate")["steps"]
     found = [

@@ -18,8 +18,6 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-import pytest
-
 from tests.docs.support import load_script_module
 from tests.evals.fixtures.synthetic_campaign import build, write_runs
 
@@ -72,7 +70,6 @@ def _cases() -> dict[str, Any]:
     }
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_the_formatter_writes_each_rate_with_its_interval() -> None:
     block = _generator().format_review_quality_block(_summary(), _cases())
     for expected in (
@@ -89,7 +86,6 @@ def test_the_formatter_writes_each_rate_with_its_interval() -> None:
     assert "evals/results/campaigns/published/report.md" in block
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_the_generator_renders_not_measured_on_a_refused_synthetic_tree(
     tmp_path: Path,
 ) -> None:
@@ -102,7 +98,6 @@ def test_the_generator_renders_not_measured_on_a_refused_synthetic_tree(
     assert "https://github.com/alexhawat/mergeCraft/issues/1379" in block
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_the_readme_carries_the_markers_and_the_generator_check_fits_docs_check(
     tmp_path: Path,
 ) -> None:
