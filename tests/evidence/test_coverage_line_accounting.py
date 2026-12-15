@@ -95,6 +95,44 @@ def test_every_added_line_read_in_two_halves_is_complete(tmp_path: Path) -> None
     assert section.uncovered == []
 
 
+def test_a_native_diff_read_elsewhere_does_not_credit_a_source_read_hunk(
+    tmp_path: Path,
+) -> None:
+    diff_path = tmp_path / "pr-1.diff"
+    diff = (
+        "diff --git a/src/a.py b/src/a.py\n"
+        "--- a/src/a.py\n"
+        "+++ b/src/a.py\n"
+        "@@ -0,0 +1,2 @@\n"
+        "+one\n"
+        "+two\n" + _big_new_file()
+    )
+    diff_path.write_text(diff, encoding="utf-8")
+    state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
+    primary_repo_state(state).diff_path = str(diff_path)
+    state.coverage.authoritative_diff = diff
+    record_tool_call(state, tool="shell", arguments={"command": "sed -n 1p src/big.py"}, ok=True)
+    state.tool_calls.append(
+        ToolCallRecord(
+            sequence=2,
+            tool="read_file",
+            signature="native-diff",
+            intent="read",
+            ok=True,
+            diff_read_path=str(diff_path),
+            diff_read=(1, 6),
+        )
+    )
+
+    section = coverage_section_for_state(state)
+
+    assert section is not None
+    assert section.complete is False
+    assert (section.hunks_covered, section.hunks_total) == (1, 2)
+    rows = [row for row in section.uncovered if row.cause != "excluded_generated"]
+    assert {(row.path, row.start_line, row.end_line) for row in rows} == {("src/big.py", 2, 2000)}
+
+
 def test_a_deletion_only_hunk_is_still_covered_by_its_diff_section(tmp_path: Path) -> None:
     diff_path = tmp_path / "pr-1.diff"
     diff = _deletion_diff()
