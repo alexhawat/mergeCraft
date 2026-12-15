@@ -213,3 +213,100 @@ def test_unknown_base_keeps_message_and_code(tmp_path: Path) -> None:
 
     assert result.exit_code == 30, output
     assert "unknown base revision" in output
+
+
+# --- §X11: --cwd in a subdirectory and the printed diff path -----------------
+
+
+def _isolate_git_home(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    config = tmp_path / "empty.gitconfig"
+    config.write_text("", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_cwd_in_a_subdirectory_reviews_the_containing_repository(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """``--cwd <subdir>`` resolves the repository top level and reviews it whole."""
+    _isolate_git_home(tmp_path, monkeypatch)
+    repo = _init_repo(tmp_path)
+    (repo / "a.py").write_text("one\ntwo\n", encoding="utf-8")
+    nested = repo / "src" / "nested"
+    nested.mkdir(parents=True)
+
+    result = _invoke("review", "--dry-run", "--base", "main", "--cwd", str(nested))
+    output = compact_cli_text(result.stdout + result.stderr)
+
+    assert result.exit_code == 0, output
+    assert "not a git repository" not in output
+    assert "- a.py" in output
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_cwd_in_a_linked_worktree_subdirectory_reviews_that_worktree(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """A linked worktree keeps working when ``--cwd`` names a subdirectory."""
+    _isolate_git_home(tmp_path, monkeypatch)
+    repo = _init_repo(tmp_path)
+    linked = tmp_path / "linked"
+    _git(repo, "worktree", "add", "-q", "-b", "linked-branch", str(linked))
+    (linked / "a.py").write_text("one\ntwo\n", encoding="utf-8")
+    nested = linked / "src" / "nested"
+    nested.mkdir(parents=True)
+
+    result = _invoke("review", "--dry-run", "--base", "main", "--cwd", str(nested))
+    output = compact_cli_text(result.stdout + result.stderr)
+
+    assert result.exit_code == 0, output
+    assert "not a git repository" not in output
+    assert "- a.py" in output
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_printed_diff_path_is_readable(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    """D9: the diff path is printed readable, never as ``<redacted>.diff``."""
+    import tempfile
+
+    _isolate_git_home(tmp_path, monkeypatch)
+    trigger = tmp_path / "k9Qz3Xm7Pw2R"
+    trigger.mkdir()
+    monkeypatch.setenv("TMPDIR", str(trigger))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    repo = _init_repo(tmp_path)
+    (repo / "a.py").write_text("one\ntwo\n", encoding="utf-8")
+
+    result = _invoke("review", "--dry-run", "--base", "main", "--cwd", str(repo))
+    output = compact_cli_text(result.stdout + result.stderr)
+
+    assert result.exit_code == 0, output
+    path_lines = [
+        line
+        for line in output.splitlines()
+        if line.startswith("»")
+        and ("diff path" in line.lower() or "offline diff ready" in line.lower())
+    ]
+    assert path_lines, output
+    unreadable = [line for line in path_lines if "<redacted>" in line or "review.diff" not in line]
+    assert unreadable == [], unreadable
+
+
+def test_cwd_outside_a_repository_keeps_its_message_and_code(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """Characterisation: a path outside any repository still exits 30."""
+    _isolate_git_home(tmp_path, monkeypatch)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+
+    result = _invoke("review", "--dry-run", "--base", "main", "--cwd", str(plain))
+    output = compact_cli_text(result.stdout + result.stderr)
+
+    assert result.exit_code == 30, output
+    assert "not a git repository" in output
