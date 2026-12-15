@@ -275,9 +275,11 @@ The release workflow checks one campaign: the directories
 `evals/campaigns/published/` and `evals/results/campaigns/published/`
 ([evals/release-criteria.md](../../evals/release-criteria.md), "Release workflow
 check"). Run the campaign a release should rest on with `<id>` = `published`.
-Until those two directories hold a passing campaign, a prerelease is published
-with a warning and any other release is refused. A check that crashes instead
-of refusing fails every release, prereleases included.
+While `evals/campaigns/published/` does not exist, a prerelease is published
+with a warning and any other release is refused. Once that sealed inputs
+directory exists, a gate refusal fails every release, prereleases included,
+until a passing campaign is published at those two paths. A check that crashes
+instead of refusing fails every release, prereleases included.
 
 ```bash
 # 1. Case list against the manifest

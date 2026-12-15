@@ -198,8 +198,10 @@ jobs:
       - uses: ./.github/actions/bootstrap
       # The live detection result evals/release-criteria.md asks for, at the
       # paths it names. The script decides from the prepared version, not
-      # continue-on-error: without a passing result a prerelease continues with
-      # a warning annotation and any other release fails here.
+      # continue-on-error: while the sealed inputs directory is absent a refusal
+      # lets a prerelease continue with a warning and fails any other release;
+      # once that directory exists a refusal fails every version. A crashed
+      # check fails every version.
       - name: Published detection result
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
