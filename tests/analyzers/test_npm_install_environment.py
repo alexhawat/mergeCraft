@@ -15,12 +15,11 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
+
+import pytest
 
 from mergecraft.analyzers.detect import _ensure_npm_dependencies
-
-if TYPE_CHECKING:
-    import pytest
 
 _ALLOWED_ENV = {"PATH", "HOME", "npm_config_cache", "LANG", "LC_ALL"}
 
@@ -250,6 +249,63 @@ def test_off_registry_git_version_in_lockfile_skips_install(
     assert reason is not None
     assert "registry.npmjs.org" in reason
     assert not record_path.exists()
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        "git+https://evil.example.invalid/eslint.git",
+        "https://evil.example.invalid/eslint-9.0.0.tgz",
+    ],
+    ids=["git", "tarball"],
+)
+def test_off_registry_override_in_package_json_skips_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, override: str
+) -> None:
+    repo, bin_dir, record_path = _setup_repo(tmp_path)
+    (repo / "package.json").write_text(
+        json.dumps(
+            {
+                "devDependencies": {"eslint": "9.0.0"},
+                "overrides": {"eslint": override},
+            }
+        ),
+        encoding="utf-8",
+    )
+    temp_dir = tmp_path / "run-temp"
+    temp_dir.mkdir()
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setenv("MERGECRAFT_TEMP_DIR", str(temp_dir))
+
+    reason = _ensure_npm_dependencies(repo, tool="eslint")
+
+    assert reason is not None
+    assert "registry.npmjs.org" in reason
+    assert not record_path.exists()
+
+
+def test_registry_override_in_package_json_still_installs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, bin_dir, record_path = _setup_repo(tmp_path)
+    (repo / "package.json").write_text(
+        json.dumps(
+            {
+                "devDependencies": {"eslint": "9.0.0"},
+                "overrides": {"eslint": "https://registry.npmjs.org/eslint/-/eslint-9.0.0.tgz"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    temp_dir = tmp_path / "run-temp"
+    temp_dir.mkdir()
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setenv("MERGECRAFT_TEMP_DIR", str(temp_dir))
+
+    reason = _ensure_npm_dependencies(repo, tool="eslint")
+
+    assert reason is None
+    assert record_path.is_file()
 
 
 def test_registry_resolved_lockfile_still_installs(

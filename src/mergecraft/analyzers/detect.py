@@ -464,6 +464,15 @@ def _npm_dependency_spec_ok(spec: object) -> bool:
     return not value.startswith(".")
 
 
+def _npm_override_specs_ok(node: object) -> bool:
+    """Return whether nested package.json ``overrides`` name only registry sources."""
+    if isinstance(node, str):
+        return _npm_dependency_spec_ok(node)
+    if isinstance(node, dict):
+        return all(_npm_override_specs_ok(value) for value in node.values())
+    return False
+
+
 def _npm_lockfile_source_value_ok(key: str, value: object) -> bool:
     """Return whether a lockfile source field names only mergeCraft's registry."""
     if key == "resolved":
@@ -515,6 +524,8 @@ def _npm_sources_are_registry_only(repo_root: Path) -> bool:
             return False
         if any(not _npm_dependency_spec_ok(spec) for spec in deps.values()):
             return False
+    if "overrides" in payload and not _npm_override_specs_ok(payload["overrides"]):
+        return False
     for lockfile_name in _NPM_LOCKFILES:
         lockfile = repo_root / lockfile_name
         if not lockfile.is_file():
