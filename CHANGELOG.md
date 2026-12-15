@@ -38,6 +38,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Local review materializes the same diff whatever the user's git configuration, environment or
+  repository attributes: it ignores global and system config, `GIT_CONFIG_*` and `GIT_DIFF_OPTS`
+  overrides, pins blank-line and abbreviation output, and makes attribute-selected clean, smudge
+  and process filter drivers inert so no configured filter command runs. The review-result cache
+  identity uses the same fixed git tier.
+- `mergecraft review` withholds new Terraform and Packer variable and state files
+  (`terraform.tfvars`, `terraform.tfvars.json`, `terraform.tfstate`, `terraform.tfstate.backup`
+  and names ending in `.tfvars`, `.tfvars.json`, `.auto.tfvars`, `.auto.tfvars.json`,
+  `.tfstate`, `.tfstate.backup` or `.pkrvars.hcl`) from the review input and names each one;
+  example and sample files and files already present at the comparison base stay reviewable.
+- Conflicting review flags exit `2` and name both flags: `--range` with `--staged`, `--unstaged`,
+  `--base` or `--head`, and `--diff` with `--range`, `--staged`, `--unstaged`, `--base`,
+  `--head` or `--repo`; `--staged --unstaged` still reviews every uncommitted change.
+- `mergecraft review --cwd <subdirectory>` resolves the repository that contains it, including a
+  linked worktree, and reviews the whole repository. The printed diff path is readable relative
+  to the invocation directory or with the home directory shown as `~`.
+- The editor catalog route refuses a linked `config.yaml` with the same `409` as the pipeline
+  route and leaks nothing from the target, and maps a missing saved library pipeline to its
+  structured `404`. A save that fails with any exception between its two file replaces restores
+  both files, removes temporaries and answers a structured `500`; an interrupt is rolled back and
+  re-raised.
+
+### Changed
+
+- Local review runs git on the hardened fixed tier and does not read the global configuration, so
+  a global `safe.directory` entry is no longer read as an ownership exemption. A repository git
+  refuses for ownership exits with the configuration-error code and a message naming
+  `safe.directory` and the path.
+
 - Claude Code reviews are traced and audited from the stream the CLI really sends. A run now
   opens one `provider.call` / `llm.call` pair per model message and one `tool.call` span per
   tool call (a failed tool result marks its span failed; sub-agent messages sit under the Task
@@ -175,6 +204,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Local review runs no repository-selected filter command, and the hosted editor's outbound
+  my-ci client's refusals (address and loopback rule, no redirects, no proxy environment, 2 MiB
+  answer cap, 10 second timeout, and `--my-ci` refused with `--hosted`) are recorded with
+  enforcing tests in `docs/THREAT-MODEL.md`.
 - Gemini reviews run again with the pinned Gemini CLI, and the reviewed tree cannot instruct or
   configure the run. The CLI refused every run in a folder it did not trust. mergeCraft now
   passes the CLI's flag for that and closes what a trusted folder would otherwise allow:
