@@ -244,7 +244,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an unbound named pull request is untrusted, a bound same-repository pull request is trusted, and
   a dispatch naming none stays trusted; analyzer egress policy follows the same rule.
 - The SSRF guard refuses the shared address space `100.64.0.0/10`, non-global addresses and their
-  IPv4-mapped and abbreviated numeric forms; the threat model moves the range to the refused list.
+  IPv4-mapped and abbreviated numeric forms; the threat model moves the range to the refused list
+  and records the remaining DNS-shared-address limitation as a known gap.
 
 ## 0.1.0a8
 ### Security
