@@ -850,8 +850,15 @@ def write_mcp_config(
     sandbox_mode = _sandbox_mode(ctx)
     config: TomlTable = {
         "approval_policy": "never" if os.environ.get("CI") == "true" else "on-request",
-        "experimental_instructions_file": str(instructions_path),
+        # The reviewed tree is untrusted input: model_instructions_file is the
+        # key Codex 0.174 reads (experimental_instructions_file was renamed and
+        # ignored); project_doc_max_bytes=0 stops AGENTS.md discovery/fallbacks;
+        # skills.include_instructions=false keeps repository skills out of the
+        # model context. Codex runs refuse an older CLI in _run (version floor).
+        "model_instructions_file": str(instructions_path),
         "model_reasoning_effort": CODEX_MODEL_REASONING_EFFORT,
+        "project_doc_max_bytes": 0,
+        "skills": {"include_instructions": False},
     }
     # W3 / #71 — Codex passthrough for OpenAI-compatible providers. No-op
     # when no ``MERGECRAFT_CUSTOM_PROVIDER_*`` env vars are set.
