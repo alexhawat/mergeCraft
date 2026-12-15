@@ -68,7 +68,6 @@ def _ctx(tmp_path: Path, github: RecordingReviewGitHub) -> ToolContext:
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W8", strict=True)
 async def test_publication_incomplete_is_inconclusive_with_neutral_checks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

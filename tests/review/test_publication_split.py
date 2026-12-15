@@ -536,7 +536,9 @@ async def test_orchestrator_does_not_republish_over_a_matching_receipt(
     record = await run_finalize(ctx, monkeypatch=monkeypatch)
 
     assert len(github.review_payloads) == 1
-    assert record.outcome is RunOutcome.passed
+    assert record.outcome is RunOutcome.inconclusive
+    assert record.failure_reason is not None
+    assert "incomplete" in record.failure_reason.lower()
 
 
 @pytest.mark.asyncio

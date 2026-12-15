@@ -86,7 +86,6 @@ def _rejects_any_comment(payload: dict[str, Any]) -> bool:
     return bool(payload.get("comments"))
 
 
-@pytest.mark.xfail(reason="green after W8", strict=True)
 def test_object_form_thread_field_is_an_anchor_422_with_no_index() -> None:
     error = github_http_error(_OBJECT_KIND, method="POST", url=_REVIEW_URL)
     response: httpx.Response = error.response
@@ -96,7 +95,6 @@ def test_object_form_thread_field_is_an_anchor_422_with_no_index() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W8", strict=True)
 async def test_object_form_422_keeps_the_anchorable_comment_inline(
     tmp_path: Path,
 ) -> None:
@@ -118,7 +116,6 @@ async def test_object_form_422_keeps_the_anchorable_comment_inline(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W8", strict=True)
 async def test_object_form_second_refusal_exhausts_to_body_only_with_incomplete(
     tmp_path: Path,
 ) -> None:
