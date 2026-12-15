@@ -117,6 +117,47 @@ def test_a_quoted_password_with_a_space_is_redacted() -> None:
     assert redact_secrets(text) == expected
 
 
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_a_password_quoted_after_the_user_is_redacted(quote: str) -> None:
+    text = _cli(_FLAG_U, f"{_USER}:{quote}two words{quote}")
+    expected = _cli(_FLAG_U, f"{_USER}:{quote}{REDACTION_SENTINEL}{quote}")
+
+    assert redact_secrets(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "wget --password='two words' https://example.test/file",
+            f"wget --password='{REDACTION_SENTINEL}' https://example.test/file",
+        ),
+        (
+            'wget --password="two words" https://example.test/file',
+            f'wget --password="{REDACTION_SENTINEL}" https://example.test/file',
+        ),
+        (
+            "curl --http-password='two words' https://example.test",
+            f"curl --http-password='{REDACTION_SENTINEL}' https://example.test",
+        ),
+        (
+            "curl --proxy-password='two words' https://example.test",
+            f"curl --proxy-password='{REDACTION_SENTINEL}' https://example.test",
+        ),
+        (
+            "curl --password='two words' https://example.test",
+            f"curl --password='{REDACTION_SENTINEL}' https://example.test",
+        ),
+    ],
+    ids=["wget-single", "wget-double", "http-password", "proxy-password", "curl-password"],
+)
+def test_a_quoted_password_option_keeps_the_option_name(text: str, expected: str) -> None:
+    redacted = redact_secrets(text)
+
+    assert "two words" not in redacted
+    assert redacted == expected
+
+
 def test_a_user_like_url_path_is_not_a_credential_option() -> None:
     text = f"{_CURL} https://x.io/foo-user:latest"
 

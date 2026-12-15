@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 _ASSIGNMENT_SECRET_PATTERN: Pattern[str] = re.compile(
     r"(?<![A-Za-z0-9])"
     r"(?:api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key|secret|token|password"
-    r"|passwd|credential)\s*[:=]\s*(?!<redacted>)"
+    r"""|passwd|credential)\s*[:=]\s*(?!["']?<redacted>)"""
     r"""(?:"(?:\\.|[^"\\]){8,}"|'(?:\\.|[^'\\]){8,}'|"""
     r"(?P<unquoted>[^\s'\"]{8,}))",
     re.I,
@@ -30,7 +30,7 @@ _ASSIGNMENT_SECRET_PATTERN: Pattern[str] = re.compile(
 # A password is redacted whatever its length: ``password: hunter2`` falls under
 # the 8-character floor the other credential words keep.
 _PASSWORD_ASSIGNMENT_PATTERN: Pattern[str] = re.compile(
-    r"(?<![A-Za-z0-9])(?:password|passwd|pwd)[ \t]*[:=][ \t]*(?!<redacted>)"
+    r"""(?<![A-Za-z0-9])(?:password|passwd|pwd)[ \t]*[:=][ \t]*(?!["']?<redacted>)"""
     r"""(?:"(?:\\.|[^"\\\n])+"|'(?:\\.|[^'\\\n])+'|"""
     r"(?P<unquoted>[^\s'\"]+))",
     re.I,
@@ -47,8 +47,10 @@ _CLI_USERINFO_PASSWORD_PATTERN: Pattern[str] = re.compile(
     r"(?<![\w./-])"
     r"(?P<prefix>(?:-u\s*|--user(?:=|\s+)|--proxy-user(?:=|\s+)))"
     r"(?:"
-    r"""(?P<quote>['"])(?P<quoted_user>[^\s:'"]+):(?P<quoted_password>[^'"]+)(?P=quote)"""
-    r"|(?P<user>[^\s:'\"]+):(?P<password>[^\s'\"\\]+)"
+    r"""(?P<outer_quote>['"])(?P<quoted_user>[^\s:'"]+):(?P<quoted_password>[^'"]+)(?P=outer_quote)"""
+    r"""|(?P<user>(?:"[^\s:'"]+"|'[^\s:'"]+'|[^\s:'"]+)):"""
+    r"""(?:(?P<pw_quote>['"])(?P<quoted_pw>[^'"]+)(?P=pw_quote)"""
+    r"|(?P<password>[^\s'\"\\]+))"
     r")"
 )
 # ``wget --password=...``, ``--http-password=...``, ``--proxy-password=...``:
@@ -755,11 +757,15 @@ def _redact_bearer(match: re.Match[str]) -> str:
 
 
 def _redact_cli_userinfo_password(match: re.Match[str]) -> str:
-    quote = match.group("quote")
-    if quote:
+    outer_quote = match.group("outer_quote")
+    if outer_quote:
         user = match.group("quoted_user")
-        return f"{match.group('prefix')}{quote}{user}:{REDACTION_SENTINEL}{quote}"
-    return f"{match.group('prefix')}{match.group('user')}:{REDACTION_SENTINEL}"
+        return f"{match.group('prefix')}{outer_quote}{user}:{REDACTION_SENTINEL}{outer_quote}"
+    user = match.group("user")
+    pw_quote = match.group("pw_quote")
+    if pw_quote:
+        return f"{match.group('prefix')}{user}:{pw_quote}{REDACTION_SENTINEL}{pw_quote}"
+    return f"{match.group('prefix')}{user}:{REDACTION_SENTINEL}"
 
 
 def _redact_cli_flag_password(match: re.Match[str]) -> str:
