@@ -57,6 +57,12 @@ class CloneAuthError(SourceResolveError):
     """Raised when authentication is required or rejected (D10)."""
 
 
+_CLONE_AUTH_MESSAGE = (
+    "authentication required for private repository — saved git credentials are not used; "
+    "pass --token, set GH_TOKEN/GITHUB_TOKEN, or run `gh auth login`"
+)
+
+
 class CloneLimitError(SourceResolveError):
     """Raised when a clone exceeds configured size or file-count ceilings."""
 
@@ -155,10 +161,7 @@ def _run_git(args: list[str], *, cwd: str, env: dict[str, str] | None = None) ->
             or "403" in err
             or "404" in err
         ):
-            raise CloneAuthError(
-                "authentication required for private repository — pass --token, "
-                "set GH_TOKEN/GITHUB_TOKEN, or run `gh auth login`"
-            )
+            raise CloneAuthError(_CLONE_AUTH_MESSAGE)
         msg = f"git {' '.join(args)} failed ({result.returncode}): {err}"
         raise RuntimeError(msg)
     return result.stdout
@@ -282,10 +285,7 @@ def acquire(
             or "403" in err
             or "404" in err
         ):
-            raise CloneAuthError(
-                "authentication required for private repository — pass --token, "
-                "set GH_TOKEN/GITHUB_TOKEN, or run `gh auth login`"
-            ) from exc
+            raise CloneAuthError(_CLONE_AUTH_MESSAGE) from exc
         raise
     finally:
         if dest.exists():

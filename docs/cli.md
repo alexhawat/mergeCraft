@@ -34,7 +34,7 @@ a revision; a diff alone is not a replacement for its surrounding source tree.
 |---|---|---|
 | `review --cwd PATH` | Selects the local repository. A path that names a subdirectory of a repository or linked worktree resolves to its git work-tree root, and the whole repository is reviewed. When omitted, the git root of the invocation directory is used (the invocation directory itself outside a checkout). Other commands with a `--cwd`, `--repo-root` or `--repo` directory option take an explicit path literally. Repository settings and implicit local `.env` follow the selected local target. | Review snapshots persist in the resolved local repository. Cache entries use that repository’s identity but live in `MERGECRAFT_CACHE_DIR` or the global XDG cache. The parent shell does not change directory. |
 | `review --repo PATH` | Selects an existing local repository instead of the caller's repository. | Results persist under that repository; explicit output paths still follow the invocation directory. |
-| Remote `--repo URL` or PR source | Acquires a source checkout and reads its repository configuration. Remote acquisition does not load a cloned `.env` as local credentials. | Durable `.mergecraft/reviews` records live under selected `--cwd` (default: git root of the invocation directory); snapshots identify the normalized remote URL and resolved commit, with manifests/evidence from the acquired source. |
+| Remote `--repo URL` or PR source | Acquires a source checkout with the fixed git environment; it does not read the user's global or system git configuration (credential helpers, proxy and CA settings, URL rewrites) or SSH overrides from the environment. Remote acquisition does not load a cloned `.env` as local credentials; a private repository needs a token from `--token`, `GH_TOKEN`, `GITHUB_TOKEN`, or `gh auth token`, and saved git credentials are not used. | Durable `.mergecraft/reviews` records live under selected `--cwd` (default: git root of the invocation directory); snapshots identify the normalized remote URL and resolved commit, with manifests/evidence from the acquired source. |
 | `--head REF` or a commit range | When selecting a revision diff (without `--diff`, `--staged`, or `--unstaged`), for a local repository, the reviewed endpoint must equal its checked-out `HEAD`, and the tracked/nonignored working tree must be clean. Otherwise the command rejects the request. | Use a separate `git worktree` or check out the requested revision first. mergeCraft does not silently switch the user's local branch. |
 | Default working-tree review | Includes tracked changes and eligible nonignored additions relative to the selected base. Ignored environments/caches are outside source scope. | Oversized, binary, symlink or non-UTF-8 eligible additions are reported as coverage limitations. An empty but incomplete diff is not a clean pass. |
 | `--unstaged` | Reads tracked unstaged changes and eligible untracked additions, preserving omission metadata. | Does not stage or commit files. |
@@ -123,7 +123,11 @@ exemption: a repository the ownership check refuses exits with the
 configuration-error code and a message naming `safe.directory` and the path.
 The materialized diff path is printed on the CLI console, relative to the
 invocation directory when it is inside it, or with the home directory shown as
-`~`.
+`~`. Remote `--repo` fetches use the same fixed git environment and ignore the
+user's global or system git configuration (credential helpers, proxy and CA
+settings, URL rewrites) and SSH overrides from the environment; a private
+repository needs a token from `--token`, `GH_TOKEN`, `GITHUB_TOKEN`, or
+`gh auth token`, and saved git credentials are not used.
 
 The commands that write a credential to `.env` (`mergecraft auth`, `provider`,
 `tracing logfire`) refuse to write when `.env` is a symbolic link or not a

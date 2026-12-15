@@ -54,6 +54,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a global `safe.directory` entry is no longer read as an ownership exemption. A repository git
   refuses for ownership exits with the configuration-error code and a message naming
   `safe.directory` and the path.
+- `mergecraft review --repo` now fetches with the fixed hardened git environment and no longer
+  reads the user's global or system git configuration (configured credential helpers, HTTP proxy
+  and CA settings, and URL rewrites are ignored) or SSH and askpass overrides from the
+  environment (`GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_PROXY_COMMAND`, `GIT_ASKPASS`,
+  `SSH_ASKPASS`). A private repository needs a token from `--token`, `GH_TOKEN`, `GITHUB_TOKEN`,
+  or `gh auth token` (after `gh auth login`); saved git credentials are not used, and
+  `GIT_CURL_VERBOSE` is dropped so verbose curl output cannot expose the token in an error.
 
 ### Fixed
 
@@ -70,9 +77,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Conflicting review flags exit `2` and name both flags: `--range` with `--staged`, `--unstaged`,
   `--base` or `--head`, and `--diff` with `--range`, `--staged`, `--unstaged`, `--base`,
   `--head` or `--repo`; `--staged --unstaged` still reviews every uncommitted change.
-- Remote `--repo` acquisition runs git with the fixed hardened environment, keeps only the run's
-  HTTP authorization header, and drops ambient `GIT_CURL_VERBOSE` so verbose curl output cannot
-  expose the token in an error.
 - `mergecraft review --cwd <subdirectory>` resolves the repository that contains it, including a
   linked worktree, and reviews the whole repository. The printed diff path is readable relative
   to the invocation directory or with the home directory shown as `~`.

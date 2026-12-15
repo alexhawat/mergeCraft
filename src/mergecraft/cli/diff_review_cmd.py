@@ -86,7 +86,9 @@ Required vs optional:
 * source — cwd git repo (default), else one of --cwd / --repo / --diff
 * credentials — required for a live review; skip with --dry-run
 * --base / --head / --range / --staged / --unstaged — optional diff selectors
-* --token — only for private --repo clones (else GH_TOKEN, GITHUB_TOKEN, or `gh auth token`)
+* --token — only for private --repo clones; remote fetches use the fixed git
+  environment and ignore saved git credentials (pass --token, set
+  GH_TOKEN/GITHUB_TOKEN, or run `gh auth login`)
 * --shell — optional opt-in that lets analyzers run repo-provided tooling (unsafe
   for untrusted code); default disabled
 
@@ -290,7 +292,10 @@ def run(
         "--repo",
         help=(
             "Optional review source: local path, owner/repo, or "
-            "https://github.com/owner/repo URL. Omit to use --cwd / the current checkout."
+            "https://github.com/owner/repo URL; omit to use --cwd / the current checkout. "
+            "Remote fetches use the fixed git environment, ignore saved git credentials "
+            "(global/system config and SSH overrides), and need a token from --token, "
+            "GH_TOKEN, GITHUB_TOKEN, or `gh auth token` for a private repository."
         ),
         rich_help_panel=_PANEL_SOURCE,
     ),
@@ -331,8 +336,9 @@ def run(
         None,
         "--token",
         help=(
-            "Use GH_TOKEN or pipe a GitHub token into --token - (wins over GH_TOKEN/GITHUB_TOKEN "
-            "and `gh auth token`). Not needed for a local checkout."
+            "GitHub token for private --repo fetches; pass --token - to read stdin "
+            "(wins over GH_TOKEN, GITHUB_TOKEN and `gh auth token`). Not needed for a local "
+            "checkout; saved git credentials are not used for --repo fetches."
         ),
         rich_help_panel=_PANEL_SOURCE,
     ),

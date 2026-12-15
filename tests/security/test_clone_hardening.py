@@ -334,6 +334,42 @@ def test_anonymous_clone_of_private_repo_is_a_clear_error(
         acquire(source, dest=tmp_path / "dest")
 
 
+def test_auth_failure_explains_saved_credentials_not_used_and_never_leaks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Auth errors name the token paths, say saved credentials are unused, and leak nothing."""
+    mod = _source_resolve_mod()
+    token = "ghp_auth_error_probe_abc123"
+    url_secret = "url-password-probe-xyz789"
+    failure = subprocess.CompletedProcess(
+        args=[],
+        returncode=1,
+        stdout="",
+        stderr=(
+            f"fatal: Authentication failed for "
+            f"'https://user:{url_secret}@github.com/private-owner/private-repo.git'"
+        ),
+    )
+    monkeypatch.setattr(mod.subprocess, "run", lambda *_args, **_kwargs: failure)
+
+    with pytest.raises(mod.CloneAuthError) as excinfo:
+        mod._run_git(
+            ["fetch", "https://user:url-secret@github.com/private-owner/private-repo.git"],
+            cwd=str(tmp_path),
+            env=mod._credential_env(token),
+        )
+
+    message = str(excinfo.value)
+    assert "saved git credentials are not used" in message
+    assert "--token" in message
+    assert "GH_TOKEN" in message
+    assert "GITHUB_TOKEN" in message
+    assert "gh auth login" in message
+    assert token not in message
+    assert url_secret not in message
+    assert "https://" not in message
+
+
 def test_analyzer_sandbox_applies_on_the_cli_path(tmp_path: Path) -> None:
     """Untrusted CLI reviews must plan analyzer sandbox isolation (existing D7 policy)."""
     applies = _cli_analyzer_sandbox_applies()
