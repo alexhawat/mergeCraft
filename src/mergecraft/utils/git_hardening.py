@@ -162,6 +162,10 @@ GIT_DIFF_OUTPUT_CONFIG: Final[tuple[str, ...]] = (
     "diff.ignoreSubmodules=none",
     "-c",
     "diff.orderFile=/dev/null",
+    "-c",
+    "diff.suppressBlankEmpty=false",
+    "-c",
+    "core.abbrev=auto",
 )
 # ``log`` pickaxe searches (``-S`` / ``-G``) compare text-converted blobs.
 _LOG_PICKAXE_PREFIXES: Final[tuple[str, ...]] = ("-S", "-G", "--pickaxe")
@@ -379,15 +383,21 @@ def hardened_git_command(
     keep_config_pairs: bool = False,
     safe_directories: Iterable[str] = (),
     remote_url: str | None = None,
+    extra_config: Sequence[str] = (),
 ) -> tuple[list[str], dict[str, str]]:
     """Return ``(argv, env)`` for a git spawn on the hardened tier.
 
     The argv carries :data:`GIT_SAFE_CONFIG`, :data:`GIT_HARDENED_CONFIG`, a
     ``safe.directory`` pin per *safe_directories* entry, the ``insteadOf``
-    identity pins when *remote_url* is given, and the diff-hardening flags.
-    The env is :func:`hardened_git_env` of *env*.
+    identity pins when *remote_url* is given, *extra_config* pins from the
+    caller (for example inert filter-driver definitions) and the
+    diff-hardening flags. The env is :func:`hardened_git_env` of *env*.
     """
-    extra: list[str] = [*GIT_HARDENED_CONFIG, *_safe_directory_pins(safe_directories)]
+    extra: list[str] = [
+        *GIT_HARDENED_CONFIG,
+        *extra_config,
+        *_safe_directory_pins(safe_directories),
+    ]
     if remote_url is not None:
         extra.extend(url_rewrite_guard_config(remote_url))
     argv = _git_argv_with_prefixes(args, extra_config=extra)

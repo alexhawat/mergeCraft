@@ -124,7 +124,7 @@ capture nothing useful — use ``2> review.md`` instead.
 
 
 def _exit_with_message(msg: str, exit_code: int) -> NoReturn:
-    console.print(f"[red]{msg}[/red]")
+    console.print(f"[red]{msg}[/red]", soft_wrap=True)
     raise typer.Exit(exit_code)
 
 

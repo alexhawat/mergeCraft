@@ -14,6 +14,7 @@ from urllib.parse import unquote, urlparse
 
 from loguru import logger
 
+from mergecraft.errors import ConfigurationError
 from mergecraft.security.egress import SsrfBlockedError, guard_external_url
 from mergecraft.utils.git_hardening import git_argv
 from mergecraft.utils.git_setup import git_env_for_token, scrub_clone_credentials
@@ -21,6 +22,7 @@ from mergecraft.utils.offline_diff import (
     DiffMaterialization,
     materialize_diff,
     refuse_option_like_revision,
+    run_offline_git,
 )
 from mergecraft.utils.runtime_artifacts import is_untracked_runtime_artifact
 from mergecraft.utils.workspace import register_workspace_root
@@ -129,6 +131,16 @@ def _run_git(args: list[str], *, cwd: str, env: dict[str, str] | None = None) ->
                 "authentication required for private repository — pass --token, "
                 "set GH_TOKEN/GITHUB_TOKEN, or run `gh auth login`"
             )
+        msg = f"git {' '.join(args)} failed ({result.returncode}): {err}"
+        raise RuntimeError(msg)
+    return result.stdout
+
+
+def _run_local_git(args: list[str], *, cwd: str) -> str:
+    """Run one local-target git command on the offline hardened tier."""
+    result = run_offline_git(args, cwd=Path(cwd))
+    if result.returncode != 0:
+        err = (result.stderr or result.stdout or "").strip()
         msg = f"git {' '.join(args)} failed ({result.returncode}): {err}"
         raise RuntimeError(msg)
     return result.stdout
@@ -380,7 +392,7 @@ def resolve_git_common_dir(cwd: Path) -> Path | None:
     if not git_entry.exists():
         return None
     try:
-        output = _run_git(["rev-parse", "--git-common-dir"], cwd=str(cwd.resolve()))
+        output = _run_local_git(["rev-parse", "--git-common-dir"], cwd=str(cwd.resolve()))
     except RuntimeError:
         return None
     common = (cwd / output.strip()).resolve()
@@ -396,7 +408,7 @@ def is_registered_git_worktree(cwd: Path) -> bool:
     """
     resolved = cwd.resolve()
     try:
-        output = _run_git(["worktree", "list", "--porcelain"], cwd=str(resolved))
+        output = _run_local_git(["worktree", "list", "--porcelain"], cwd=str(resolved))
     except RuntimeError:
         return False
     for line in output.splitlines():
@@ -585,20 +597,22 @@ def _require_local_revision_context(workspace: ResolvedWorkspace, spec: SourceRe
     if target is None:
         return
     try:
-        current = _run_git(
+        current = _run_local_git(
             ["rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"],
             cwd=str(workspace.cwd),
         ).strip()
-        requested = _run_git(
+        requested = _run_local_git(
             ["rev-parse", "--verify", "--end-of-options", f"{target}^{{commit}}"],
             cwd=str(workspace.cwd),
         ).strip()
-        dirty = _run_git(
+        dirty = _run_local_git(
             ["status", "--porcelain=v1", "--untracked-files=no"], cwd=str(workspace.cwd)
         ).strip()
-        untracked = _run_git(
+        untracked = _run_local_git(
             ["ls-files", "-z", "--others", "--exclude-standard"], cwd=str(workspace.cwd)
         )
+    except ConfigurationError:
+        raise
     except RuntimeError as exc:
         raise SourceResolveError("cannot resolve the requested local revision") from exc
     has_untracked_source = any(

@@ -98,6 +98,18 @@ A changed file whose name is not valid UTF-8 cannot be checked against these
 names, so it is left out the same way and reported as
 `undecodable path not reviewed: <path>`; a deleted file is not affected.
 
+Local review runs every git command in a fixed configuration and environment.
+It ignores the user's global and system git configuration and environment
+overrides (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`,
+`GIT_DIFF_OPTS`, `GIT_EXTERNAL_DIFF`), pins diff output (including
+`diff.suppressBlankEmpty=false` and `core.abbrev=auto`), and makes every
+attribute-selected clean, smudge and process filter driver inert before it
+reads the working tree or index. The review diff is the same whatever the
+user's git configuration, and no configured filter command runs. Because the
+global config is not read, a global `safe.directory` entry is not an ownership
+exemption: a repository the ownership check refuses exits with the
+configuration-error code and a message naming `safe.directory` and the path.
+
 The commands that write a credential to `.env` (`mergecraft auth`, `provider`,
 `tracing logfire`) refuse to write when `.env` is a symbolic link or not a
 regular file, and refuse to add the ignore rule when `.gitignore` is one; the
