@@ -5,6 +5,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from mergecraft.evals.live_detection.replay import (
     LeakageError,
     assert_leakage_guard,
@@ -58,10 +60,6 @@ def test_forbidden_fix_commit_not_reachable(tmp_path: Path) -> None:
 
 
 def test_assert_leakage_guard_raises_when_forbidden_is_reachable(tmp_path: Path) -> None:
-    import pytest
-
-    from mergecraft.evals.live_detection.replay import LeakageError
-
     source, _merge_sha, fix_sha = _init_repo(tmp_path)
 
     with pytest.raises(LeakageError):
