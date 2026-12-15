@@ -12,8 +12,6 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 THREAT_MODEL = REPO_ROOT / "docs" / "THREAT-MODEL.md"
 FRIEND_DOC = REPO_ROOT / "docs" / "friend.md"
@@ -122,7 +120,6 @@ REQUIRED_REFUSALS: list[tuple[str, tuple[str, ...]]] = [
 ]
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_every_hosted_client_refusal_has_a_row_with_an_existing_test() -> None:
     """D12: each outbound-client refusal is named by a row whose test exists."""
     missing = [
@@ -133,7 +130,6 @@ def test_every_hosted_client_refusal_has_a_row_with_an_existing_test() -> None:
     assert missing == []
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_hosted_client_bounds_and_settings_are_named_by_rows() -> None:
     """D13: the call-bounding constants and the two httpx settings are named by rows."""
     from mergecraft.friend.hosted import client as my_ci_client
@@ -177,7 +173,6 @@ def _bullet_needles(bullet: str) -> tuple[str, ...]:
     return ()
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_docs_friend_never_bullets_are_named_by_rows_with_existing_tests() -> None:
     """D13: each 'What the hosted process never does' bullet has a backed row."""
     bullets = _friend_bullets()
