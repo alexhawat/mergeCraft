@@ -19978,6 +19978,7 @@
     "tests/security/test_clone_hardening.py::test_file_scheme_is_rejected": 0.001204126514494419,
     "tests/security/test_clone_hardening.py::test_non_allowlisted_host_is_rejected": 0.0017629573121666908,
     "tests/security/test_clone_hardening.py::test_redirect_chain_is_not_followed": 0.0026851659640669823,
+    "tests/security/test_clone_hardening.py::test_repo_acquisition_uses_fixed_git_env_and_runs_no_filter": 0.8621766259893775,
     "tests/security/test_clone_hardening.py::test_ssh_scheme_is_rejected": 0.0023005008697509766,
     "tests/security/test_clone_hardening.py::test_submodules_are_not_recursed_by_default": 1.0092420829460025,
     "tests/security/test_clone_hardening.py::test_symlink_escaping_workspace_is_dropped": 0.0024961233139038086,
