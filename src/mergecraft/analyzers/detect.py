@@ -7,13 +7,12 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from pathlib import Path
+from typing import Literal
 
 from loguru import logger
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 JsLinterIntent = Literal["eslint", "biome", "oxlint"]
 
@@ -421,8 +420,35 @@ def find_repo_binary(repo_root: Path, binary: str) -> RepoToolResolution | None:
     return None
 
 
+NPM_REGISTRY_URL = "https://registry.npmjs.org/"
+_NPM_LOCKFILES = ("package-lock.json", "npm-shrinkwrap.json")
+_NPM_ALLOWED_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL")
+
+
+def _npm_install_environment(cache_dir: Path) -> dict[str, str]:
+    """Return the allow-listed child environment for the repo-native npm install."""
+    env = {key: os.environ[key] for key in _NPM_ALLOWED_ENV_KEYS if key in os.environ}
+    env["npm_config_cache"] = str(cache_dir)
+    return env
+
+
+def _npm_run_root() -> Path:
+    """Return the run's temporary directory, creating it when needed."""
+    raw = os.environ.get("MERGECRAFT_TEMP_DIR", "").strip()
+    root = Path(raw) if raw else Path(tempfile.gettempdir())
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
 def _ensure_npm_dependencies(repo_root: Path, *, tool: str) -> str | None:
-    """Install Node deps when package.json declares a tool but node_modules is absent."""
+    """Install Node deps when package.json declares a tool but node_modules is absent.
+
+    The install uses mergeCraft's fixed npm registry, empty user/global config
+    files under the run temp directory and an allow-listed environment. It runs
+    in a scratch directory holding only ``package.json`` and the lockfile (so a
+    checkout ``.npmrc`` cannot choose a scoped registry) and moves the resulting
+    ``node_modules`` into the checkout.
+    """
     repo_root = repo_root.resolve()
     if not _dependency_mentions_tool(repo_root, tool) and not _script_mentions_tool(
         repo_root, tool
@@ -441,9 +467,38 @@ def _ensure_npm_dependencies(repo_root: Path, *, tool: str) -> str | None:
         return f"skipped {tool}: npm unavailable to install repo dependencies"
     logger.info("installing npm dependencies for repo-native {}", tool)
     try:
+        work = Path(tempfile.mkdtemp(prefix="npm-", dir=str(_npm_run_root())))
+        userconfig = work / "user.npmrc"
+        globalconfig = work / "global.npmrc"
+        userconfig.write_text("", encoding="utf-8")
+        globalconfig.write_text("", encoding="utf-8")
+        cache_dir = work / "cache"
+        cache_dir.mkdir()
+        install_dir = work / "install"
+        install_dir.mkdir()
+        package_json = repo_root / "package.json"
+        if package_json.is_file():
+            shutil.copy2(package_json, install_dir / "package.json")
+        for lockfile_name in _NPM_LOCKFILES:
+            lockfile = repo_root / lockfile_name
+            if lockfile.is_file():
+                shutil.copy2(lockfile, install_dir / lockfile_name)
         completed = subprocess.run(
-            ["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund"],
-            cwd=repo_root,
+            [
+                "npm",
+                "install",
+                "--ignore-scripts",
+                "--no-audit",
+                "--no-fund",
+                "--registry",
+                NPM_REGISTRY_URL,
+                "--userconfig",
+                str(userconfig),
+                "--globalconfig",
+                str(globalconfig),
+            ],
+            cwd=install_dir,
+            env=_npm_install_environment(cache_dir),
             capture_output=True,
             text=True,
             timeout=300,
@@ -455,6 +510,14 @@ def _ensure_npm_dependencies(repo_root: Path, *, tool: str) -> str | None:
         detail = (completed.stderr or completed.stdout or "").strip().splitlines()
         tail = detail[-1] if detail else f"exit {completed.returncode}"
         return f"skipped {tool}: npm install failed ({tail})"
+    source_node_modules = install_dir / "node_modules"
+    if source_node_modules.is_dir():
+        try:
+            if node_modules.exists():
+                shutil.rmtree(node_modules)
+            shutil.move(str(source_node_modules), str(node_modules))
+        except OSError as exc:
+            return f"skipped {tool}: npm install failed ({exc})"
     if not bin_path.is_file() and not eslint_entry.is_file():
         return f"skipped {tool}: {tool} binary missing after npm install"
     return None
