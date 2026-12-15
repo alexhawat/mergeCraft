@@ -442,3 +442,34 @@ def test_save_keyboard_interrupt_between_replaces_rolls_back_and_reraises(
     assert config.read_bytes() == before_config
     assert workflow.read_bytes() == before_workflow
     assert _temporaries(friend_repo) == []
+
+
+def test_save_interrupt_during_temporary_write_leaves_no_tmp(
+    friend_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An interrupt while writing a temporary removes it and changes nothing."""
+    from mergecraft.friend import safe_files
+
+    _wire_repo(friend_repo)
+    config = friend_repo / CONFIG
+    workflow = friend_repo / WORKFLOW
+    before_config = config.read_bytes()
+    before_workflow = workflow.read_bytes()
+
+    def interrupted_fsync(_descriptor: int) -> None:
+        raise KeyboardInterrupt("simulated interrupt during write")
+
+    monkeypatch.setattr(safe_files.os, "fsync", interrupted_fsync)
+
+    with pytest.raises(KeyboardInterrupt):
+        safe_files.write_pipeline_files(
+            friend_repo,
+            {
+                CONFIG: WIRE_CONFIG + "\n# changed\n",
+                WORKFLOW: WIRE_WORKFLOW + "\n# changed\n",
+            },
+        )
+
+    assert config.read_bytes() == before_config
+    assert workflow.read_bytes() == before_workflow
+    assert _temporaries(friend_repo) == []

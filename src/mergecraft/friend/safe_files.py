@@ -8,8 +8,9 @@ somewhere the operator never opened.
 Every content read and every write of those two files on the editor's pipeline routes
 (``GET /pipeline``, ``POST /pipeline/check``, ``POST /pipeline/edit``,
 ``POST /pipeline/preview``, ``PUT /pipeline``) and every save target goes through
-this module. The catalog and starter-template helpers read the document through
-the repository's own loader for derived data only; they are not on these paths.
+this module. The starter-template helpers read the document through the
+repository's own loader for derived data only; the catalog route reads through
+:func:`mergecraft.friend.document.load_document` like the pipeline routes.
 
 * :func:`confined_path` walks each component below the resolved workspace root
   with :func:`os.lstat` and refuses a symlink, a non-directory where a directory
@@ -238,7 +239,9 @@ def _write_temporary(path: Path, data: bytes) -> Path:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-    except OSError:
+    except BaseException:
+        with suppress(OSError):
+            os.close(descriptor)
         temporary.unlink(missing_ok=True)
         raise
     return temporary

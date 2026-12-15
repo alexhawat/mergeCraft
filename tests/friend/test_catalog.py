@@ -128,3 +128,26 @@ def test_catalog_route_refuses_a_linked_config_yaml(
         }
     }
     assert label not in response.text
+
+
+def test_catalog_route_maps_a_library_error_like_the_pipeline_route(
+    client: Any, auth: dict[str, str], library_dir: Path
+) -> None:
+    """A missing library entry answers the pipeline route's structured 404."""
+    pipeline = {
+        "agents": {
+            "reviewer": {"role": "reviewer", "modelChain": ["anthropic/claude-sonnet"]},
+            "verifier": {"role": "verifier", "modelChain": ["anthropic/claude-sonnet"]},
+        },
+        "models": ["anthropic/claude-sonnet"],
+    }
+    put = client.put("/api/library/two-eyes", headers=auth, json={"document": pipeline})
+    assert put.status_code == 200, put.text
+    opened = client.get("/api/library/two-eyes", headers=auth).json()
+    workspace_id = opened["workspace"]["id"]
+    (library_dir / "two-eyes.yaml").unlink()
+
+    response = client.get(f"/api/workspaces/{workspace_id}/catalog", headers=auth)
+
+    assert response.status_code == 404, response.text
+    assert response.json()["error"]["code"] == "not-found"
