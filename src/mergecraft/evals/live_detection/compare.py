@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import statistics
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -33,9 +32,6 @@ class CompareVerdict:
     candidate_recall: float
     baseline_clean_fp: float
     candidate_clean_fp: float
-
-
-_LEARNINGS_HUNK = re.compile(r"^@@", re.MULTILINE)
 
 
 def count_learnings_changes(baseline_text: str, candidate_text: str) -> int:
@@ -86,13 +82,13 @@ def compare_against_baseline(
     baseline_fp = statistics.mean(row.clean_fp_rate for row in baseline_runs)
     recall_gain = candidate.recall - baseline_recall
     fp_delta = candidate.clean_fp_rate - baseline_fp
-    accepted = recall_gain > floor.recall_stdev and fp_delta <= floor.clean_fp_stdev
+    accepted = recall_gain > floor.recall_stdev and fp_delta <= 0.0
     if accepted:
         reason = "recall rose more than the noise floor without raising clean FP rate"
     elif recall_gain <= floor.recall_stdev:
         reason = "recall gain did not exceed the duplicated-baseline noise floor"
     else:
-        reason = "clean PR false positives rose relative to the noise floor"
+        reason = "clean PR false positives rose relative to the baseline"
     return CompareVerdict(
         accepted=accepted,
         reason=reason,

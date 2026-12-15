@@ -40,6 +40,15 @@ def test_refuses_multiple_learnings_hunks(tmp_path: Path) -> None:
         assert_single_learnings_change(base, cand)
 
 
+def test_rejects_clean_fp_regression() -> None:
+    verdict = compare_against_baseline(
+        baseline_runs=(_report(0.5, 0.1), _report(0.52, 0.11)),
+        candidate=_report(0.7, 0.2),
+    )
+    assert not verdict.accepted
+    assert "false positives rose" in verdict.reason
+
+
 def test_noise_floor_and_acceptance() -> None:
     floor = measure_noise_floor((_report(0.5, 0.1), _report(0.52, 0.11)))
     verdict = compare_against_baseline(

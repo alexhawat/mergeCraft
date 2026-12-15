@@ -27,6 +27,7 @@ from mergecraft.evals.live_detection.runner import (
 )
 from mergecraft.evals.live_detection.schema import (
     BugLocation,
+    DetectionCaseKind,
     DetectionCaseRecord,
     case_file_for,
     dump_case_file,
@@ -62,8 +63,11 @@ def add_case_cmd(
     json_output: bool = typer.Option(False, "--json"),
 ) -> None:
     """Record one detection case (``human_confirmed`` stays false)."""
+    if kind not in ("bug", "clean"):
+        cli_bail("--kind must be bug or clean", code=CLI_USAGE_EXIT_CODE)
+    case_kind: DetectionCaseKind = "bug" if kind == "bug" else "clean"
     locations: list[BugLocation] = []
-    if kind == "bug":
+    if case_kind == "bug":
         if not fix_sha or bug_path is None or bug_start is None or bug_end is None:
             cli_bail("bug cases require --fix-sha and --bug-path/--bug-start-line/--bug-end-line")
         locations = [
@@ -71,7 +75,7 @@ def add_case_cmd(
         ]
     case = DetectionCaseRecord(
         case_id=case_id,
-        kind=kind,  # type: ignore[arg-type]
+        kind=case_kind,
         repo=repo,
         pr_number=pr_number,
         merge_sha=merge_sha,

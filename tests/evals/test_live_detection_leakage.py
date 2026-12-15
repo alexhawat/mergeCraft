@@ -57,6 +57,17 @@ def test_forbidden_fix_commit_not_reachable(tmp_path: Path) -> None:
         cleanup_workspace(tmp)
 
 
+def test_assert_leakage_guard_raises_when_forbidden_is_reachable(tmp_path: Path) -> None:
+    import pytest
+
+    from mergecraft.evals.live_detection.replay import LeakageError
+
+    source, _merge_sha, fix_sha = _init_repo(tmp_path)
+
+    with pytest.raises(LeakageError):
+        assert_leakage_guard(source, forbidden_sha=fix_sha)
+
+
 def test_fix_commit_not_reachable_from_merge_pin(tmp_path: Path) -> None:
     from mergecraft.evals.live_detection.replay import commit_reachable
 

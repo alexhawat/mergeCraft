@@ -56,14 +56,11 @@ def _parse_git_datetime(raw: str) -> datetime:
 
 def paths_changed_in_commit(repo_root: Path, sha: str) -> tuple[str, ...]:
     parents = _run_git(repo_root, "rev-list", "--parents", "-n", "1", sha).strip().split()
-    paths: set[str] = set()
     if len(parents) >= 3:
-        for parent in parents[1:]:
-            out = _run_git(repo_root, "diff", "--name-only", parent, sha)
-            paths.update(line.strip() for line in out.splitlines() if line.strip())
-    if paths:
-        return tuple(sorted(paths))
-    out = _run_git(repo_root, "diff-tree", "--no-commit-id", "--name-only", "-r", "-m", sha)
+        # PR-side diff only: first parent is integration branch, second is PR head.
+        out = _run_git(repo_root, "diff", "--name-only", parents[1], parents[2])
+        return tuple(sorted(line.strip() for line in out.splitlines() if line.strip()))
+    out = _run_git(repo_root, "diff-tree", "--no-commit-id", "--name-only", "-r", sha)
     return tuple(line.strip() for line in out.splitlines() if line.strip())
 
 
@@ -72,36 +69,40 @@ def commit_timestamp(repo_root: Path, sha: str) -> datetime:
     return _parse_git_datetime(out)
 
 
+def _hunk_line_ranges(header: str) -> list[tuple[int, int]]:
+    match = re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", header)
+    if not match:
+        return []
+    ranges: list[tuple[int, int]] = []
+    old_start = int(match.group(1))
+    old_count = int(match.group(2) or "1")
+    new_start = int(match.group(3))
+    new_count = int(match.group(4) or "1")
+    if old_count > 0:
+        ranges.append((old_start, old_start + old_count - 1))
+    if new_count > 0:
+        ranges.append((new_start, new_start + new_count - 1))
+    return ranges
+
+
 def line_ranges_touched_by_commit(
     repo_root: Path,
     sha: str,
     path: str,
 ) -> list[tuple[int, int]]:
     """Return inclusive line ranges added or removed in ``path`` at ``sha``."""
+    parents = _run_git(repo_root, "rev-list", "--parents", "-n", "1", sha).strip().split()
+    show_args: list[str] = ["show", "-m", "--first-parent", sha, "--unified=0", "--pretty=format:", "--", path]
+    if len(parents) < 3:
+        show_args = ["show", sha, "--unified=0", "--pretty=format:", "--", path]
     try:
-        out = _run_git(
-            repo_root,
-            "show",
-            sha,
-            "--unified=0",
-            "--pretty=format:",
-            "--",
-            path,
-        )
+        out = _run_git(repo_root, *show_args)
     except subprocess.CalledProcessError:
         return []
     ranges: list[tuple[int, int]] = []
     for line in out.splitlines():
-        if not line.startswith("@@"):
-            continue
-        match = re.search(r"\+(\d+)(?:,(\d+))?", line)
-        if not match:
-            continue
-        start = int(match.group(1))
-        count = int(match.group(2) or "1")
-        if count <= 0:
-            continue
-        ranges.append((start, start + count - 1))
+        if line.startswith("@@"):
+            ranges.extend(_hunk_line_ranges(line))
     return ranges
 
 
