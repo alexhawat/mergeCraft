@@ -99,7 +99,7 @@ CODEX_CREDENTIAL_EXPIRED_KIND = "reviewer_credential_expired"
 # re-exported here: :data:`CODEX_AUTH_EXPORT_ENV`.
 # A Codex ``config.toml`` is built as a nested mapping and rendered once; a
 # nested value is a table, a scalar is a key in the table that holds it.
-TomlTable: TypeAlias = dict[str, "str | bool | TomlTable"]
+TomlTable: TypeAlias = dict[str, "str | int | bool | TomlTable"]
 _BARE_TOML_KEY = re.compile(r"[A-Za-z0-9_-]+")
 CODEX_REVIEW_PERMISSION_PROFILE = "mergecraft-review"
 # D16 — env var name that carries the per-run MCP bearer token into the Codex
