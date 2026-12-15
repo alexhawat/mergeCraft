@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import os
 import re
 import shutil
+import subprocess
+import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -100,6 +103,12 @@ CODEX_CREDENTIAL_EXPIRED_KIND = "reviewer_credential_expired"
 # A Codex ``config.toml`` is built as a nested mapping and rendered once; a
 # nested value is a table, a scalar is a key in the table that holds it.
 TomlTable: TypeAlias = dict[str, "str | int | bool | TomlTable"]
+
+# The Codex CLI version the reviewed-tree isolation was verified on. The
+# config keys that close project documents and skills are silently ignored by
+# older versions, so _run refuses a CLI older than this.
+CODEX_CLI_VERIFIED_VERSION = "0.174.0"
+_CLI_VERSION_TIMEOUT_S = 10
 _BARE_TOML_KEY = re.compile(r"[A-Za-z0-9_-]+")
 CODEX_REVIEW_PERMISSION_PROFILE = "mergecraft-review"
 # D16 — env var name that carries the per-run MCP bearer token into the Codex
@@ -1146,6 +1155,58 @@ def _run_codex_streaming(
     )
 
 
+@functools.lru_cache(maxsize=8)
+def _cli_version(cli: str) -> str | None:
+    """Return the version token from ``<cli> --version``, once per CLI path.
+
+    It runs in an empty directory with an empty ``HOME`` so no settings or
+    project files take part. ``None`` when it cannot be read or parsed.
+    """
+    with tempfile.TemporaryDirectory(prefix="mergecraft-codex-version-") as scratch:
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": scratch}
+        try:
+            completed = subprocess.run(
+                [cli, "--version"],
+                cwd=scratch,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=_CLI_VERSION_TIMEOUT_S,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+    if completed.returncode != 0:
+        return None
+    match = re.search(r"(\d+)\.(\d+)\.(\d+)", f"{completed.stdout}\n{completed.stderr}")
+    return match.group(0) if match else None
+
+
+def _version_tuple(version: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in version.split("."))
+
+
+def _version_refusal(cli: str) -> str | None:
+    """Refuse a CLI older than the version the isolation was verified on."""
+    version = _cli_version(cli)
+    if version is not None and _version_tuple(version) >= _version_tuple(
+        CODEX_CLI_VERIFIED_VERSION
+    ):
+        return None
+    found = version or "unknown"
+    return f"codex run refused: version {found} is older than {CODEX_CLI_VERIFIED_VERSION}"
+
+
+def _refused_result(reason: str) -> AgentResult:
+    """A failed result that carries no verdict and lets the chain advance."""
+    logger.warning("{}", reason)
+    return AgentResult(
+        success=False,
+        error=reason,
+        metadata={"retryable": False, FAILOVER_ELIGIBLE_KEY: True},
+    )
+
+
 async def _run(ctx: AgentRunContext) -> AgentResult:
     from mergecraft.agents.harness_render import merge_manifest_metadata, render_for_run
 
@@ -1153,6 +1214,10 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
         cli = await _install(None)
     except FileNotFoundError as err:
         return AgentResult(success=False, error=str(err))
+
+    refusal = _version_refusal(cli)
+    if refusal is not None:
+        return _refused_result(refusal)
 
     credential_env = _resolved_parent_credentials(ctx)
     resolved_api_key = credential_env.get(OPENAI_API_KEY_ENV, "")

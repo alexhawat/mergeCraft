@@ -262,6 +262,11 @@ def write_mcp_config(ctx: AgentRunContext) -> str:
     return str(config_path)
 
 
+def _claude_isolation_flags() -> list[str]:
+    """Flags that keep Claude Code from loading project settings and extra MCP config."""
+    return ["--setting-sources", "user", "--strict-mcp-config"]
+
+
 def _write_claude_system_prompt(ctx: AgentRunContext, system: str) -> str:
     """Write the system prompt to a private file for ``--system-prompt-file`` (#1329).
 
@@ -1340,9 +1345,7 @@ def _run_claude_once(
         # user settings, never project or local setting sources (CLAUDE.md,
         # .claude/settings*.json, commands, agents, skills, output styles,
         # .mcp.json), and accept MCP servers only from --mcp-config below.
-        "--setting-sources",
-        "user",
-        "--strict-mcp-config",
+        *_claude_isolation_flags(),
         "--mcp-config",
         mcp_config,
         "--disallowedTools",
