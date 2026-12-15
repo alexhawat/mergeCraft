@@ -32,7 +32,7 @@ jobs:
     # is skipped for that base instead; the preview runs on the promotion pull
     # request into `main`.
     if: github.event.pull_request.base.ref != 'test'
-    uses: getsentry/craft/.github/workflows/changelog-preview.yml@e5409592f80c355d192d13124cf2f4359d8fe27f # v3.15.0
+    uses: getsentry/craft/.github/workflows/changelog-preview.yml@354e856e32aa8e93553639cd4cc532cdaa03a6cb # v3.18.1
     # Pin the craft binary too: the upstream default ("latest") queries
     # api.github.com unauthenticated, which 403s on rate-limit and fails the job.
     with:
