@@ -300,7 +300,7 @@ make -C evals detection-run PROTOCOL=evals/campaigns/<id>/protocol.json \
     RESULTS=evals/results/campaigns/<id>/runs
 
 # 5. Summary, report and gate
-make -C evals detection-summarize PROTOCOL=… RESULTS=… \
+make --no-print-directory -C evals detection-summarize PROTOCOL=… RESULTS=… \
     > evals/results/campaigns/<id>/summary.json
 make -C evals quality-report SUMMARY=evals/results/campaigns/<id>/summary.json \
     CASES=evals/campaigns/<id>/cases.json OUTPUT=evals/results/campaigns/<id>/report.md
