@@ -100,6 +100,7 @@ class RecordingScm:
 
     def __init__(self) -> None:
         self.check_runs: list[dict[str, Any]] = []
+        self.patch_calls: list[tuple[str, dict[str, Any]]] = []
 
     async def get_pull(self, owner: str, repo: str, pull_number: int) -> dict[str, Any]:
         return {"head": {"sha": "0" * 40}}
@@ -108,6 +109,12 @@ class RecordingScm:
         body = kwargs.get("json")
         if path.endswith("/check-runs") and isinstance(body, dict):
             self.check_runs.append(dict(body))
+        return {}
+
+    async def patch(self, path: str, **kwargs: Any) -> Any:
+        body = kwargs.get("json")
+        if "/check-runs/" in path and isinstance(body, dict):
+            self.patch_calls.append((path, dict(body)))
         return {}
 
 
@@ -155,6 +162,7 @@ class MainRunRecord:
     token_ref: FakeTokenRef | None
     report_status_calls: list[dict[str, Any]]
     status_check_runs: list[dict[str, Any]]
+    status_check_patches: list[tuple[str, dict[str, Any]]]
     tracer_settings: list[RepoSettings]
 
     def index(self, event: str) -> int:
@@ -260,6 +268,7 @@ async def run_main_for_test(
     setup_script_commands: list[str] = []
     report_status_calls: list[dict[str, Any]] = []
     status_check_runs: list[dict[str, Any]] = []
+    status_check_patches: list[tuple[str, dict[str, Any]]] = []
     tracer_settings: list[RepoSettings] = []
     github_holder: list[FakeGitHubClient] = []
     token_holder: list[FakeTokenRef] = []
@@ -487,6 +496,7 @@ async def run_main_for_test(
                 ctx.payload.status_checks = original_status
                 ctx.payload.event = original_event
             status_check_runs.extend(recording_scm.check_runs)
+            status_check_patches.extend(recording_scm.patch_calls)
 
     monkeypatch.setattr(review_publish, "report_status_checks", _fake_report_status)
 
@@ -548,6 +558,7 @@ async def run_main_for_test(
         token_ref=token_holder[-1] if token_holder else None,
         report_status_calls=report_status_calls,
         status_check_runs=status_check_runs,
+        status_check_patches=status_check_patches,
         tracer_settings=tracer_settings,
     )
     if cleanup_tmpdir and created_tmpdir:

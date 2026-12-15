@@ -46,6 +46,8 @@ class _GitHub(StrictGitHubClient):
     def __init__(self) -> None:
         super().__init__()
         self.checks: list[dict[str, Any]] = []
+        self.patches: list[tuple[str, dict[str, Any]]] = []
+        self._check_ids: dict[int, dict[str, Any]] = {}
         self.responses: dict[str, Any] = {}
         self.closed = False
 
@@ -54,7 +56,18 @@ class _GitHub(StrictGitHubClient):
 
     async def post(self, path: str, **kwargs: Any) -> Any:
         assert path == f"/repos/{_REPOSITORY}/check-runs"
-        self.checks.append(kwargs["json"])
+        body = dict(kwargs["json"])
+        self.checks.append(body)
+        check_id = len(self.checks)
+        self._check_ids[check_id] = body
+        return {"id": check_id}
+
+    async def patch(self, path: str, **kwargs: Any) -> Any:
+        prefix = f"/repos/{_REPOSITORY}/check-runs/"
+        assert path.startswith(prefix)
+        check_id = int(path.removeprefix(prefix))
+        self._check_ids[check_id].update(kwargs["json"])
+        self.patches.append((path, dict(kwargs["json"])))
         return {}
 
     async def aclose(self) -> None:
@@ -108,6 +121,17 @@ async def test_unproven_merge_group_posts_failure_on_group_sha(queue_event: _Git
 
     assert not result.success
     [check] = _completed_checks(queue_event)
+    assert len(queue_event.checks) == 1
+    assert queue_event.patches == [
+        (
+            f"/repos/{_REPOSITORY}/check-runs/1",
+            {
+                "status": "completed",
+                "conclusion": "failure",
+                "output": check["output"],
+            },
+        )
+    ]
     assert check["name"] == "mergecraft-approval"
     assert check["head_sha"] == _HEAD
     assert check["conclusion"] == "failure"

@@ -656,6 +656,7 @@ async def _run_merge_group() -> MainResult:
         APPROVAL_CHECK,
         create_check_run,
         create_in_progress_check_run,
+        update_check_run,
     )
 
     try:
@@ -670,9 +671,10 @@ async def _run_merge_group() -> MainResult:
     failure: str | None = None
     summary = ""
     approvals: list[str] | None = None
+    pending_check_id: int | None = None
     try:
         try:
-            await create_in_progress_check_run(
+            pending_check_id = await create_in_progress_check_run(
                 scm,
                 owner=group.owner,
                 repo=group.repo,
@@ -708,17 +710,31 @@ async def _run_merge_group() -> MainResult:
                 merge_group_proof=approvals or [],
                 run_succeeded=failure is None,
             )
-            await create_check_run(
-                scm,
-                owner=group.owner,
-                repo=group.repo,
-                run_id=os.environ.get("GITHUB_RUN_ID"),
-                name=APPROVAL_CHECK,
-                head_sha=group.layer.head,
-                conclusion=conclusion,
-                title="Merge group approval unavailable" if failure else "Merge group approved",
-                summary=failure or summary,
-            )
+            title = "Merge group approval unavailable" if failure else "Merge group approved"
+            final_summary = failure or summary
+            if pending_check_id is not None:
+                await update_check_run(
+                    scm,
+                    owner=group.owner,
+                    repo=group.repo,
+                    check_run_id=pending_check_id,
+                    run_id=os.environ.get("GITHUB_RUN_ID"),
+                    conclusion=conclusion,
+                    title=title,
+                    summary=final_summary,
+                )
+            else:
+                await create_check_run(
+                    scm,
+                    owner=group.owner,
+                    repo=group.repo,
+                    run_id=os.environ.get("GITHUB_RUN_ID"),
+                    name=APPROVAL_CHECK,
+                    head_sha=group.layer.head,
+                    conclusion=conclusion,
+                    title=title,
+                    summary=final_summary,
+                )
         except Exception as error:
             failure = f"Merge group approval could not be posted ({type(error).__name__})."
     finally:

@@ -276,7 +276,7 @@ async def _post_approval_reset_at_start(ctx: RunContext) -> None:
     if not head_sha:
         return
     try:
-        await create_in_progress_check_run(
+        check_run_id = await create_in_progress_check_run(
             ctx.scm,
             owner=ctx.run_context.repo.owner,
             repo=ctx.run_context.repo.name,
@@ -286,6 +286,9 @@ async def _post_approval_reset_at_start(ctx: RunContext) -> None:
             title="mergeCraft review in progress",
             summary=f"The mergeCraft review is running on {head_sha}; approval is pending.",
         )
+        if check_run_id is not None:
+            ctx.tool_state.approval_check_run_id = check_run_id
+            ctx.tool_state.approval_check_run_head = head_sha
     except Exception as err:
         message = (
             f"status checks: {APPROVAL_CHECK} reset failed on {head_sha[:7]} ({type(err).__name__})"

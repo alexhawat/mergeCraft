@@ -68,7 +68,17 @@ class _PostRecordScm:
                 self._fail_reset = False
                 msg = "simulated reset post failure"
                 raise RuntimeError(msg)
+            await self._inner.post(path, **kwargs)
+            if body.get("status") == "in_progress":
+                return {"id": 42}
+            return {}
         return await self._inner.post(path, **kwargs)
+
+    async def patch(self, path: str, **kwargs: Any) -> Any:
+        body = kwargs.get("json")
+        if "/check-runs/" in path and isinstance(body, dict):
+            self._events.append(("check_patch", path, body))
+        return await self._inner.patch(path, **kwargs)
 
     async def aclose(self) -> None:
         await self._inner.aclose()
@@ -82,6 +92,7 @@ async def _run_start(
     monkeypatch: pytest.MonkeyPatch,
     *,
     fail_reset: bool = False,
+    agent: FakeAgent | None = None,
 ) -> tuple[list[Any], Any]:
     events: list[Any] = []
     real_create = review_prep.create_github_scm
@@ -102,7 +113,7 @@ async def _run_start(
         event_name="pull_request",
         event_payload=_EVENT,
         env={"INPUT_STATUS_CHECKS": "enabled"},
-        agent=FakeAgent(),
+        agent=agent or FakeAgent(),
         capture_status_checks=True,
     )
     return events, record
@@ -151,3 +162,31 @@ async def test_failed_reset_post_is_recorded_and_leaves_final_posts_unchanged(
         ("mergecraft", "completed", "success"),
         (APPROVAL_CHECK, "completed", "neutral"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_pending_approval_check_is_patched_to_the_final_conclusion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    class _BoundAgent(FakeAgent):
+        async def run(self, ctx: Any) -> Any:
+            primary_repo_state(ctx.tool_state).checkout_sha = _HEAD
+            return await super().run(ctx)
+
+    events, record = await _run_start(tmp_path, monkeypatch, agent=_BoundAgent())
+
+    assert record.raised is None, record.raised
+    assert _check_posts(events)[0][2] == "in_progress"
+    matches = [
+        (path, body)
+        for path, body in record.status_check_patches
+        if path.endswith("/check-runs/42")
+    ]
+    assert matches, record.status_check_patches
+    _, body = matches[-1]
+    assert body["status"] == "completed"
+    assert body["conclusion"] == "neutral"
+    approval_posts = [run for run in record.status_check_runs if run.get("name") == APPROVAL_CHECK]
+    assert approval_posts == []
