@@ -59,14 +59,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   structured `404`. A save that fails with any exception between its two file replaces restores
   both files, removes temporaries and answers a structured `500`; an interrupt is rolled back and
   re-raised.
-
-### Changed
-
-- Local review runs git on the hardened fixed tier and does not read the global configuration, so
-  a global `safe.directory` entry is no longer read as an ownership exemption. A repository git
-  refuses for ownership exits with the configuration-error code and a message naming
-  `safe.directory` and the path.
-
 - Claude Code reviews are traced and audited from the stream the CLI really sends. A run now
   opens one `provider.call` / `llm.call` pair per model message and one `tool.call` span per
   tool call (a failed tool result marks its span failed; sub-agent messages sit under the Task
@@ -127,6 +119,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `output_tokens`), so a Gemini run's cost no longer leaves them out and a run near a token or
   cost limit reaches it sooner, and assistant text sent in several chunks is joined instead of
   keeping only the last chunk.
+
+### Changed
+
+- Local review runs git on the hardened fixed tier and does not read the global configuration, so
+  a global `safe.directory` entry is no longer read as an ownership exemption. A repository git
+  refuses for ownership exits with the configuration-error code and a message naming
+  `safe.directory` and the path.
 
 ### Internal
 
