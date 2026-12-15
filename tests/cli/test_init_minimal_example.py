@@ -17,12 +17,12 @@ from scripts.render_example_workflows import render_all
 from tests.ci.workflow_support import REPO_ROOT
 
 
-def _minimal_doc() -> dict[str, Any]:
+def _minimal_doc() -> Any:
     rendered = render_all()["minimal"]
     return yaml.safe_load(rendered)
 
 
-def _checkout_step(doc: dict[str, Any]) -> dict[str, Any]:
+def _checkout_step(doc: Any) -> dict[str, Any]:
     steps = doc["jobs"]["mergecraft"]["steps"]
     return next(step for step in steps if str(step.get("uses", "")).startswith("actions/checkout"))
 
