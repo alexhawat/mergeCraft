@@ -1,0 +1,67 @@
+{
+  "success": {
+    "request": {
+      "method": "GET",
+      "path": "/api/agent/v1/editor/decisions"
+    },
+    "status": 200,
+    "body": {
+      "items": [
+        {
+          "repo": "alexhawat/mergeCraft",
+          "number": 1701,
+          "title": "Refactor checkout run binding",
+          "url": "https://github.com/alexhawat/mergeCraft/pull/1701",
+          "ageSeconds": 172800,
+          "mergeBlocked": true,
+          "highestSeverity": "Critical",
+          "kind": "blocking-findings",
+          "summary": "2 blocking findings on the head run"
+        },
+        {
+          "repo": "alexhawat/mergeCraft",
+          "number": 1688,
+          "title": "Friend motion polish",
+          "url": "https://github.com/alexhawat/mergeCraft/pull/1688",
+          "ageSeconds": 432000,
+          "mergeBlocked": true,
+          "highestSeverity": "Major",
+          "kind": "stale-review",
+          "summary": "CHANGES_REQUESTED on an older commit than the PR head"
+        },
+        {
+          "repo": "o/r",
+          "number": 44,
+          "title": "Round-cap follow-up",
+          "url": "https://github.com/o/r/pull/44",
+          "ageSeconds": 259200,
+          "mergeBlocked": true,
+          "highestSeverity": "Major",
+          "kind": "past-fix-retry-cap",
+          "summary": "Blocking findings carried past the fix retry cap"
+        },
+        {
+          "repo": "o/r",
+          "number": 51,
+          "title": "Add analyzer fixture",
+          "url": "https://github.com/o/r/pull/51",
+          "ageSeconds": 7200,
+          "mergeBlocked": false,
+          "highestSeverity": "Minor",
+          "kind": "inconclusive-run",
+          "summary": "Latest trusted run ended inconclusive"
+        }
+      ]
+    }
+  },
+  "forbidden": {
+    "request": {
+      "method": "GET",
+      "path": "/api/agent/v1/editor/decisions"
+    },
+    "status": 403,
+    "body": {
+      "detail": "Scope 'read' required"
+    }
+  }
+}
