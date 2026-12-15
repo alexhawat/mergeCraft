@@ -108,6 +108,12 @@ def test_newly_introduced_cve_reported_with_fix_and_transitive_status(
     if tool_id not in _catalog_ids():
         pytest.fail(f"{tool_id} manifest missing from catalog")
 
+    # Plant CVE-2024-37891 only in this test's disposable copy so dependency
+    # updates to the checked-in manifest cannot remove the positive control.
+    base = (adapter_fixture_repo / "requirements.base.txt").read_text(encoding="utf-8")
+    (adapter_fixture_repo / "requirements.txt").write_text(
+        f"{base.rstrip()}\nurllib3==1.26.18\n", encoding="utf-8"
+    )
     result = _run_expecting_cve(
         tool_id,
         adapter_fixture_repo,
