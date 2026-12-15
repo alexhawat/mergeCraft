@@ -42,21 +42,20 @@ class LangfuseSdkClient:
         task_results: list[dict[str, Any]],
         metadata: dict[str, str] | None = None,
     ) -> dict[str, Any]:
-        # Untyped on purpose: the SDK's own types are only present with the
-        # ``langfuse`` extra, and the check must pass with and without it.
-        dataset: Any = self._client.get_dataset(dataset_name)
+        from langfuse.experiment import Evaluation
 
-        def task(*, item: Any) -> dict[str, Any]:
+        dataset = self._client.get_dataset(dataset_name)
+
+        def task(*, item: Any, **_kwargs: Any) -> dict[str, Any]:
             case_id = item.id if hasattr(item, "id") else item.get("id")
             for row in task_results:
                 if row.get("case_id") == case_id:
                     return row
             return {"case_id": case_id, "status": "missing"}
 
-        def pass_evaluator(*, output: dict[str, Any], **_kwargs: Any) -> float:
-            if not output.get("evaluated"):
-                return 0.0
-            return 1.0 if output.get("status") == "passed" else 0.0
+        def pass_evaluator(*, output: dict[str, Any], **_kwargs: Any) -> Evaluation:
+            passed = bool(output.get("evaluated")) and output.get("status") == "passed"
+            return Evaluation(name="passed", value=float(passed))
 
         result = dataset.run_experiment(
             name=name,
