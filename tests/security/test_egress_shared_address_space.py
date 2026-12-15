@@ -39,14 +39,12 @@ _ALREADY_REFUSED = [
 ]
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 @pytest.mark.parametrize(("label", "address"), _NEWLY_REFUSED, ids=[r[0] for r in _NEWLY_REFUSED])
 def test_newly_refused_addresses_are_blocked(label: str, address: str) -> None:
     _ = label
     assert _blocked_address(ipaddress.ip_address(address)) == "ssrf: blocked non-public address"
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 @pytest.mark.parametrize(
     "url",
     [

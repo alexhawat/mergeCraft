@@ -13,8 +13,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from mergecraft.analyzers.sandbox import egress_trusted_for_host_networking
 from mergecraft.analyzers.trust import derive_trust_tier
 from mergecraft.config.trust_policy import (
@@ -36,7 +34,6 @@ def _bound_dispatch(pull_event: dict[str, Any], number: int = 42) -> dict[str, A
     return bound
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 def test_dispatch_bound_to_a_fork_pull_request_is_untrusted() -> None:
     bound = _bound_dispatch(FORK_PULL_REQUEST_EVENT)
 
@@ -45,7 +42,6 @@ def test_dispatch_bound_to_a_fork_pull_request_is_untrusted() -> None:
     assert tier == "untrusted"
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 def test_dispatch_naming_an_unbound_pull_request_is_untrusted() -> None:
     tier = derive_trust_tier(
         event=_DISPATCH_NAMED, event_name="workflow_dispatch", shell="restricted"
@@ -132,7 +128,6 @@ def test_egress_policy_follows_the_same_dispatch_rule() -> None:
     )
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 def test_describe_head_status_treats_a_bound_dispatch_like_its_pull_request(
     tmp_path: Path,
 ) -> None:
