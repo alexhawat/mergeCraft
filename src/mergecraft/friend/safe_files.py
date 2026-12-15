@@ -149,32 +149,43 @@ def write_pipeline_files(root: Path, files: Mapping[str, str | None]) -> None:
     backups: dict[Path, bytes | None] = {}
     pending: list[tuple[Path, Path]] = []
     replaced: list[tuple[Path, bytes | None]] = []
+    committed = False
+    restored = True
+    error: BaseException | None = None
     try:
-        for relative, path, _text in targets:
-            _create_parents(base, path, relative, created)
-        for _relative, path, _text in targets:
-            backups[path] = _read_leaf(path)
-        for _relative, path, text in targets:
-            if text is None:
-                continue
-            backup = backups[path]
-            if backup is not None and backup == text.encode("utf-8"):
-                continue
-            pending.append((_write_temporary(path, text.encode("utf-8")), path))
-        for temporary, path in pending:
-            os.replace(temporary, path)
-            replaced.append((path, backups[path]))
-        for _relative, path, text in targets:
-            backup = backups[path]
-            if text is not None or backup is None:
-                continue
-            path.unlink()
-            replaced.append((path, backup))
-    except UnsafePath:
-        _roll_back(pending, replaced, created)
-        raise
-    except OSError as exc:
-        raise PipelineWriteFailed(restored=_roll_back(pending, replaced, created)) from exc
+        try:
+            for relative, path, _text in targets:
+                _create_parents(base, path, relative, created)
+            for _relative, path, _text in targets:
+                backups[path] = _read_leaf(path)
+            for _relative, path, text in targets:
+                if text is None:
+                    continue
+                backup = backups[path]
+                if backup is not None and backup == text.encode("utf-8"):
+                    continue
+                pending.append((_write_temporary(path, text.encode("utf-8")), path))
+            for temporary, path in pending:
+                os.replace(temporary, path)
+                replaced.append((path, backups[path]))
+            for _relative, path, text in targets:
+                backup = backups[path]
+                if text is not None or backup is None:
+                    continue
+                path.unlink()
+                replaced.append((path, backup))
+            committed = True
+        except BaseException as caught:
+            error = caught
+    finally:
+        if not committed:
+            restored = _roll_back(pending, replaced, created)
+    if error is not None:
+        if isinstance(error, UnsafePath):
+            raise error
+        if isinstance(error, Exception):
+            raise PipelineWriteFailed(restored=restored) from error
+        raise error
 
 
 def _create_parents(base: Path, path: Path, relative: str, created: list[Path]) -> None:

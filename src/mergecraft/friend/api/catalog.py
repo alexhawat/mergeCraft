@@ -12,8 +12,9 @@ from fastapi.responses import JSONResponse
 from mergecraft.agents.lenses import get_lens, load_lens_catalog
 from mergecraft.agents.registry import AgentRole
 from mergecraft.config.agent_roster import AGENT_NAME_PATTERN
-from mergecraft.config.io import load_config_dict
+from mergecraft.friend.document import load_document
 from mergecraft.friend.operations import MAX_TIMEOUT_S
+from mergecraft.friend.safe_files import UnsafePath
 
 if TYPE_CHECKING:
     from mergecraft.friend.state import FriendState
@@ -81,7 +82,9 @@ def get_catalog(request: Request, workspace_id: str) -> Any:
     if workspace is None:
         return _error(404, "unknown-workspace", "unknown workspace")
     try:
-        document = load_config_dict(workspace.config_path)
+        document = load_document(workspace)
+    except UnsafePath as exc:
+        return _error(409, "unsafe-path", str(exc))
     except (ValueError, yaml.YAMLError):
         return _error(422, "document", "the configuration could not be read as a mapping")
     return catalog(document)
