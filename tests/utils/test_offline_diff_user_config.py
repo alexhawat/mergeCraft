@@ -412,7 +412,6 @@ _CONFIG_CASES = [
 ]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize(("key", "value"), _CONFIG_CASES, ids=[key for key, _ in _CONFIG_CASES])
 @pytest.mark.parametrize("mode", MODES)
 def test_diff_is_identical_under_diff_output_config_key(
@@ -435,7 +434,6 @@ def test_diff_is_identical_under_diff_output_config_key(
     assert changed == clean
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize(("key", "value"), _CONFIG_CASES, ids=[key for key, _ in _CONFIG_CASES])
 @pytest.mark.parametrize("mechanism", ["count", "parameters"])
 @pytest.mark.parametrize("mode", MODES)

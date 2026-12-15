@@ -94,7 +94,6 @@ def _materialize(repo: Path, out_dir: Path, mode: str) -> bytes:
     return materialize_resolved_diff(workspace, spec=spec, out_dir=out_dir).path.read_bytes()
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize("mode", MODES)
 def test_git_diff_opts_does_not_change_the_diff(
     tmp_path: Path, monkeypatch: MonkeyPatch, mode: str
@@ -141,7 +140,6 @@ def _configure_filter(
     return marker
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize("source", ["global", "repo", "attributes-file"])
 @pytest.mark.parametrize("mode", ["default", "unstaged", "range"])
 def test_clean_filter_never_runs_and_diff_stays_identical(
@@ -231,7 +229,6 @@ async def test_mcp_git_diff_output_is_unchanged_without_user_config(
     assert "+two" in actual
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_global_safe_directory_no_longer_exempts_a_refused_repository(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
