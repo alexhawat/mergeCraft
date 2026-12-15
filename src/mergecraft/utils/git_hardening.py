@@ -96,6 +96,9 @@ _HARDENED_ENV_DROP_EXACT: Final[frozenset[str]] = frozenset(
         "GIT_PROXY_COMMAND",
         "GIT_EDITOR",
         "GIT_SEQUENCE_EDITOR",
+        # curl verbose echoing can print the http.extraHeader Authorization
+        # value (including the brokered token) to stderr.
+        "GIT_CURL_VERBOSE",
     }
 )
 _HARDENED_ENV_DROP_PREFIXES: Final[tuple[str, ...]] = ("GIT_TRACE",)

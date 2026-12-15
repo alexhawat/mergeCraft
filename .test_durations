@@ -1034,6 +1034,7 @@
     "tests/scripts/test_capture_sanitiser_tool_calls.py::test_the_post_check_refuses_a_surviving_tool_use_id[text]": 0.0058579156175255775,
     "tests/scripts/test_capture_sanitiser_tool_calls.py::test_the_post_check_refuses_a_surviving_tool_use_id[value]": 0.00728220958262682,
     "tests/scripts/test_capture_sanitiser_tool_calls.py::test_the_working_directory_becomes_workdir_wherever_it_occurs": 0.009229250252246857,
+    "tests/security/test_clone_hardening.py::test_authenticated_git_ignores_ambient_curl_verbose": 0.09531283471733332,
     "tests/security/test_clone_hardening.py::test_repo_acquisition_uses_fixed_git_env_and_runs_no_filter": 0.8621766259893775,
     "tests/test_recorded_fixture_guard.py::test_guard_flags_every_shape_the_parsers_match[claude assistant]": 0.0025210008025169373,
     "tests/test_recorded_fixture_guard.py::test_guard_flags_every_shape_the_parsers_match[claude content_block_delta]": 0.002662627026438713,

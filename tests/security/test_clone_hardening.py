@@ -385,3 +385,45 @@ def test_repo_acquisition_uses_fixed_git_env_and_runs_no_filter(
             import shutil
 
             shutil.rmtree(workspace.temp_dir, ignore_errors=True)
+
+
+def test_authenticated_git_ignores_ambient_curl_verbose(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Ambient ``GIT_CURL_VERBOSE`` must not leak the auth header into errors."""
+    import base64
+
+    mod = _source_resolve_mod()
+    token = "ghp_curl_verbose_leak_probe_abc123"
+    header = "Authorization: Basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    capture = tmp_path / "captured-header"
+    fake_git = bin_dir / "git"
+    fake_git.write_text(
+        "#!/bin/sh\n"
+        'printf "%s" "$GIT_CONFIG_VALUE_0" > "$CAPTURE_FILE"\n'
+        'if [ -n "${GIT_CURL_VERBOSE:-}" ]; then\n'
+        "  printf 'fatal: transport failed\\n> Authorization: %s\\n' "
+        '"$GIT_CONFIG_VALUE_0" >&2\n'
+        "else\n"
+        "  printf 'fatal: transport failed\\n' >&2\n"
+        "fi\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    fake_git.chmod(0o700)
+    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ.get("PATH", ""))
+    monkeypatch.setenv("CAPTURE_FILE", str(capture))
+    monkeypatch.setenv("GIT_CURL_VERBOSE", "1")
+
+    env = mod._credential_env(token)
+    with pytest.raises(RuntimeError) as excinfo:
+        mod._run_git(["fetch", "origin", "main"], cwd=str(tmp_path), env=env)
+
+    assert capture.read_text(encoding="utf-8") == header
+    message = str(excinfo.value)
+    assert header not in message
+    assert token not in message
+    assert "Authorization" not in message

@@ -70,6 +70,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Conflicting review flags exit `2` and name both flags: `--range` with `--staged`, `--unstaged`,
   `--base` or `--head`, and `--diff` with `--range`, `--staged`, `--unstaged`, `--base`,
   `--head` or `--repo`; `--staged --unstaged` still reviews every uncommitted change.
+- Remote `--repo` acquisition runs git with the fixed hardened environment, keeps only the run's
+  HTTP authorization header, and drops ambient `GIT_CURL_VERBOSE` so verbose curl output cannot
+  expose the token in an error.
 - `mergecraft review --cwd <subdirectory>` resolves the repository that contains it, including a
   linked worktree, and reviews the whole repository. The printed diff path is readable relative
   to the invocation directory or with the home directory shown as `~`.

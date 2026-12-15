@@ -131,7 +131,9 @@ def _remote_auth_config_pairs(env: dict[str, str] | None) -> tuple[tuple[str, st
 
 
 def _run_git(args: list[str], *, cwd: str, env: dict[str, str] | None = None) -> str:
-    argv, child_env = hardened_git_command(args, config_pairs=_remote_auth_config_pairs(env))
+    argv, child_env = hardened_git_command(
+        args, env=env, config_pairs=_remote_auth_config_pairs(env)
+    )
     result = subprocess.run(
         argv,
         cwd=cwd,
