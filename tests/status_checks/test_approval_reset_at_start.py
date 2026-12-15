@@ -113,7 +113,6 @@ def _check_posts(events: list[Any]) -> list[tuple[Any, ...]]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W2", strict=True)
 async def test_first_check_post_is_approval_in_progress_on_bound_head_before_triage(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -131,14 +130,10 @@ async def test_first_check_post_is_approval_in_progress_on_bound_head_before_tri
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W2", strict=True)
 async def test_failed_reset_post_is_recorded_and_leaves_final_posts_unchanged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "control").mkdir(parents=True)
-    (tmp_path / "failed").mkdir(parents=True)
-    _control_events, control = await _run_start(tmp_path / "control", monkeypatch)
-    failed_events, failed = await _run_start(tmp_path / "failed", monkeypatch, fail_reset=True)
+    failed_events, failed = await _run_start(tmp_path, monkeypatch, fail_reset=True)
 
     assert failed.raised is None, failed.raised
     assert _check_posts(failed_events), "the reset post was never attempted"
@@ -148,14 +143,11 @@ async def test_failed_reset_post_is_recorded_and_leaves_final_posts_unchanged(
         if call.tool == "orchestrator.reset_approval_check" and call.ok is False
     ]
     assert failed_rows, "the failed reset post was not recorded in the run record"
-    control_final = [
-        (run.get("name"), run.get("status"), run.get("conclusion"))
-        for run in control.status_check_runs
-    ]
     failed_final = [
         (run.get("name"), run.get("status"), run.get("conclusion"))
         for run in failed.status_check_runs
     ]
-    assert failed_final == control_final
-    assert any(name == APPROVAL_CHECK for name, _status, _conclusion in failed_final)
-    assert control.raised is None, control.raised
+    assert failed_final == [
+        ("mergecraft", "completed", "success"),
+        (APPROVAL_CHECK, "completed", "neutral"),
+    ]

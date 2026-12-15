@@ -149,7 +149,6 @@ async def test_gate_path_posts_neutral_when_decide_approval_refuses(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W2", strict=True)
 async def test_carry_over_posts_neutral_when_decide_approval_refuses(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -247,7 +246,6 @@ async def _post_merge_group(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W2", strict=True)
 async def test_merge_group_posts_neutral_when_decide_approval_refuses(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
