@@ -339,3 +339,49 @@ def test_analyzer_sandbox_applies_on_the_cli_path(tmp_path: Path) -> None:
     applies = _cli_analyzer_sandbox_applies()
     assert applies(trust_tier="untrusted", repo_root=tmp_path) is True
     assert applies(trust_tier="trusted", repo_root=tmp_path) is False
+
+
+def test_repo_acquisition_uses_fixed_git_env_and_runs_no_filter(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Remote ``--repo`` acquisition ignores ambient config and runs no filter."""
+    mod = _source_resolve_mod()
+    content = _init_repo_with_commit(tmp_path)
+    (content / ".gitattributes").write_text("*.py filter=f\n", encoding="utf-8")
+    (content / "a.py").write_text("payload\n", encoding="utf-8")
+    _git(content, "add", ".gitattributes", "a.py")
+    _git(content, "commit", "-m", "filter attributes")
+    bare = _init_bare_remote(tmp_path)
+    _git(content, "remote", "add", "origin", str(bare))
+    _git(content, "push", "-u", "origin", "main")
+
+    marker = tmp_path / "filter-ran"
+    script = tmp_path / "filter.sh"
+    script.write_text(f"#!/bin/sh\necho ran >> {marker}\ncat\n", encoding="utf-8")
+    script.chmod(0o700)
+    home = tmp_path / "home"
+    home.mkdir()
+    config = tmp_path / "gitconfig"
+    config.write_text(
+        f'[filter "f"]\n\tclean = {script}\n\tsmudge = {script}\n\trequired = true\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "filter.f.smudge")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", str(script))
+
+    spec_cls = mod.SourceResolverSpec
+    workspace = mod.resolve_workspace(spec_cls(repo=bare.as_uri(), invocation_root=tmp_path))
+    try:
+        assert workspace.cloned is True
+        assert (workspace.cwd / "a.py").read_text(encoding="utf-8") == "payload\n"
+        assert not marker.exists()
+    finally:
+        if workspace.temp_dir is not None:
+            import shutil
+
+            shutil.rmtree(workspace.temp_dir, ignore_errors=True)

@@ -16,7 +16,11 @@ from loguru import logger
 
 from mergecraft.errors import ConfigurationError
 from mergecraft.security.egress import SsrfBlockedError, guard_external_url
-from mergecraft.utils.git_hardening import git_argv, hardened_repo_toplevel, run_offline_git
+from mergecraft.utils.git_hardening import (
+    hardened_git_command,
+    hardened_repo_toplevel,
+    run_offline_git,
+)
 from mergecraft.utils.git_setup import git_env_for_token, scrub_clone_credentials
 from mergecraft.utils.offline_diff import (
     DiffMaterialization,
@@ -104,11 +108,34 @@ def validate_clone_url(url: str) -> None:
             raise CloneUrlError(str(exc)) from exc
 
 
+def _remote_auth_config_pairs(env: dict[str, str] | None) -> tuple[tuple[str, str], ...]:
+    """Keep only the run-created HTTP auth header pairs from *env*."""
+    if not env:
+        return ()
+    try:
+        count = int(env.get("GIT_CONFIG_COUNT", "0"))
+    except ValueError:
+        count = 0
+    pairs: list[tuple[str, str]] = []
+    for index in range(max(0, count)):
+        key = env.get(f"GIT_CONFIG_KEY_{index}")
+        value = env.get(f"GIT_CONFIG_VALUE_{index}")
+        if (
+            key is not None
+            and value is not None
+            and key.lower().startswith("http.")
+            and key.lower().endswith(".extraheader")
+        ):
+            pairs.append((key, value))
+    return tuple(pairs)
+
+
 def _run_git(args: list[str], *, cwd: str, env: dict[str, str] | None = None) -> str:
+    argv, child_env = hardened_git_command(args, config_pairs=_remote_auth_config_pairs(env))
     result = subprocess.run(
-        git_argv(args),
+        argv,
         cwd=cwd,
-        env=env or os.environ.copy(),
+        env=child_env,
         capture_output=True,
         text=True,
         timeout=600,
