@@ -25,7 +25,6 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
-import re
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -121,14 +120,6 @@ def render_readme_block(results_dir: Path | None = None, inputs_dir: Path | None
     return format_review_quality_block(summary, cases)
 
 
-def _splice_readme(text: str, block: str, *, path: Path) -> str:
-    pattern = re.compile(re.escape(BEGIN_MARKER) + r"\n.*?" + re.escape(END_MARKER), re.DOTALL)
-    if not pattern.search(text):
-        raise SystemExit(f"{path}: sentinel pair not found: {BEGIN_MARKER} / {END_MARKER}")
-    replacement = f"{BEGIN_MARKER}\n{block}{END_MARKER}"
-    return pattern.sub(lambda _match: replacement, text, count=1)
-
-
 def _display_path(path: Path) -> str:
     try:
         return str(path.relative_to(REPO_ROOT))
@@ -145,8 +136,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Exit non-zero (with a unified diff) when the README block drifts.",
     )
     args = parser.parse_args(argv)
+    from scripts.gen_provider_docs import splice_inline
+
     current = README_PATH.read_text(encoding="utf-8")
-    generated = _splice_readme(current, render_readme_block(), path=README_PATH)
+    generated = splice_inline(
+        current, "review-quality", "\n" + render_readme_block(), path=str(README_PATH)
+    )
     if args.check:
         if generated == current:
             print(
