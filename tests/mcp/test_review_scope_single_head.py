@@ -75,7 +75,6 @@ def _scope_params(diff_path: Path, head: str) -> dict[str, str]:
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W3", strict=True)
 async def test_binding_a_then_proving_b_is_refused_naming_both_and_publishes_nothing(
     tmp_path: Path,
 ) -> None:
@@ -91,6 +90,12 @@ async def test_binding_a_then_proving_b_is_refused_naming_both_and_publishes_not
     message = str(second.content[0]["text"])
     assert _HEAD_A[:7] in message
     assert _HEAD_B[:7] in message
+    from mergecraft.evidence.trajectory import record_tool_call
+
+    record_tool_call(
+        ctx.tool_state, tool="shell", arguments={"command": f"cat {diff_path}"}, ok=True
+    )
+    record_tool_call(ctx.tool_state, tool="shell", arguments={"command": "cat src/app.py"}, ok=True)
     await submit_verdict(ctx, "request_changes", [finding("Unchecked index.")])
     response = await publish_pull_request_review(ctx)
 
