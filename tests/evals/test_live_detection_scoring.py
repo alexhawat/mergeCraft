@@ -46,12 +46,8 @@ def test_hit_within_tolerance_respects_slack() -> None:
         severity="Critical",
         category="Functional Correctness",
     )
-    assert hit_within_tolerance(
-        finding, path="src/a.py", start_line=10, end_line=12, slack=3
-    )
-    assert not hit_within_tolerance(
-        finding, path="src/a.py", start_line=10, end_line=12, slack=1
-    )
+    assert hit_within_tolerance(finding, path="src/a.py", start_line=10, end_line=12, slack=3)
+    assert not hit_within_tolerance(finding, path="src/a.py", start_line=10, end_line=12, slack=1)
 
 
 def test_recall_and_clean_fp_counts() -> None:
@@ -107,7 +103,9 @@ def test_wilson_and_aggregate_spread() -> None:
         mode="stub",
         pipeline_test_only=True,
     )
-    miss = score_detection_cases(cases, {"ld-bug-1": []}, line_slack=3, mode="stub", pipeline_test_only=True)
+    miss = score_detection_cases(
+        cases, {"ld-bug-1": []}, line_slack=3, mode="stub", pipeline_test_only=True
+    )
     report = aggregate_repeats(
         (
             RepeatRunMetrics(1, hit),

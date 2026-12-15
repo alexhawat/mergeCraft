@@ -246,7 +246,9 @@ def compare_cmd(
     if duplicate_baseline_json is not None:
         baseline_runs.append(_load_report(duplicate_baseline_json))
     if len(baseline_runs) < 2:
-        cli_bail("pass --duplicate-baseline-json to measure the noise floor", code=CLI_USAGE_EXIT_CODE)
+        cli_bail(
+            "pass --duplicate-baseline-json to measure the noise floor", code=CLI_USAGE_EXIT_CODE
+        )
     candidate = _load_report(candidate_json)
     verdict = compare_against_baseline(baseline_runs=baseline_runs, candidate=candidate)
     if wants_json_output(ctx, json_flag=json_output):
@@ -274,7 +276,9 @@ def split_cmd(
     json_output: bool = typer.Option(False, "--json"),
 ) -> None:
     """Show the deterministic train/holdout partition."""
-    split = split_cases(list_detection_cases(cases_dir), seed=seed, holdout_fraction=holdout_fraction)
+    split = split_cases(
+        list_detection_cases(cases_dir), seed=seed, holdout_fraction=holdout_fraction
+    )
     if wants_json_output(ctx, json_flag=json_output):
         emit_cli_json(
             {
@@ -287,4 +291,3 @@ def split_cmd(
     else:
         console.print(f"train ({len(split.train_ids)}): {', '.join(split.train_ids)}")
         console.print(f"holdout ({len(split.holdout_ids)}): {', '.join(split.holdout_ids)}")
-

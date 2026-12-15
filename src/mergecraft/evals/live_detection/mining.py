@@ -92,7 +92,16 @@ def line_ranges_touched_by_commit(
 ) -> list[tuple[int, int]]:
     """Return inclusive line ranges added or removed in ``path`` at ``sha``."""
     parents = _run_git(repo_root, "rev-list", "--parents", "-n", "1", sha).strip().split()
-    show_args: list[str] = ["show", "-m", "--first-parent", sha, "--unified=0", "--pretty=format:", "--", path]
+    show_args: list[str] = [
+        "show",
+        "-m",
+        "--first-parent",
+        sha,
+        "--unified=0",
+        "--pretty=format:",
+        "--",
+        path,
+    ]
     if len(parents) < 3:
         show_args = ["show", sha, "--unified=0", "--pretty=format:", "--", path]
     try:

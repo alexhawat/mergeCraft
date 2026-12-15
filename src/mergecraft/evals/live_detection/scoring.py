@@ -154,12 +154,7 @@ def aggregate_repeats(
         msg = "at least one repeat is required"
         raise ValueError(msg)
     recalls = [row.suite.recall for row in repeats]
-    bug_n = sum(
-        1
-        for row in repeats
-        for _, report in row.suite.per_case
-        if report.total_issues > 0
-    )
+    bug_n = sum(1 for row in repeats for _, report in row.suite.per_case if report.total_issues > 0)
     bug_success = 0
     for row in repeats:
         for _, report in row.suite.per_case:
@@ -171,7 +166,9 @@ def aggregate_repeats(
     clean_indicators: list[bool] = []
     for row in repeats:
         clean_indicators.extend(_clean_fp_indicators(row.suite))
-    fp_rate = sum(1 for x in clean_indicators if x) / len(clean_indicators) if clean_indicators else 0.0
+    fp_rate = (
+        sum(1 for x in clean_indicators if x) / len(clean_indicators) if clean_indicators else 0.0
+    )
     fp_ci = bootstrap_rate_ci(clean_indicators, alpha=0.05)
     fps = sum(
         len(report.unmatched_finding_indexes)
