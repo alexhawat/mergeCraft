@@ -314,7 +314,6 @@ def test_codex_fake_cli_on_path_is_given_the_isolated_config(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_codex_older_cli_version_is_refused(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     bin_dir = tmp_path / "bin"
     _write_fake_cli(
