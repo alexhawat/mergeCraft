@@ -104,6 +104,17 @@ def build_review_source(
             path=resolved_cwd,
             invocation_root=resolved_root,
         )
+    if (
+        resolved_root.is_relative_to(resolved_cwd)
+        and resolve_git_common_dir(resolved_cwd) is not None
+    ):
+        # A review root resolved upward to the repository containing the
+        # invocation directory is the operator's own checkout.
+        return ReviewSource(
+            kind="local_cwd",
+            path=resolved_cwd,
+            invocation_root=resolved_root,
+        )
     # D10 / #294: detect a linked worktree of the same repo.
     cwd_common = resolve_git_common_dir(resolved_cwd)
     root_common = resolve_git_common_dir(resolved_root)
@@ -150,7 +161,7 @@ def derive_source_trust_tier(
         return "untrusted"
 
     # D10 / #294: linked worktrees of the same repo are trusted without --trust.
-    if source.kind == "local_worktree":
+    if source.kind in {"local_worktree", "local_cwd"}:
         return "trusted"
 
     try:

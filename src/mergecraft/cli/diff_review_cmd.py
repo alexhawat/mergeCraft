@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
-import subprocess
 import tempfile
 import uuid
 from collections.abc import Sequence
@@ -43,11 +42,16 @@ from mergecraft.review.snapshot import ReviewSnapshot, ReviewStageName, canonica
 from mergecraft.types import ShellPermission  # noqa: TC001
 from mergecraft.utils.log import configure_logging
 from mergecraft.utils.offline_diff import (
+    display_diff_path,
     refuse_non_diff_text,
     refuse_option_like_revision,
-    run_offline_git,
 )
-from mergecraft.utils.source_resolve import SourceResolverSpec, _is_remote_source
+from mergecraft.utils.source_resolve import (
+    SourceResolverSpec,
+    _is_remote_source,
+    resolve_review_root,
+    validate_review_flag_conflicts,
+)
 
 _PANEL_SOURCE = "Source"
 _PANEL_DIFF = "Diff selection"
@@ -132,83 +136,6 @@ capture nothing useful — use ``2> review.md`` instead.
 def _exit_with_message(msg: str, exit_code: int) -> NoReturn:
     console.print(f"[red]{msg}[/red]", soft_wrap=True)
     raise typer.Exit(exit_code)
-
-
-_FLAG_CONFLICTS: tuple[tuple[str, str], ...] = (
-    ("--range", "--staged"),
-    ("--range", "--unstaged"),
-    ("--range", "--base"),
-    ("--range", "--head"),
-    ("--diff", "--range"),
-    ("--diff", "--staged"),
-    ("--diff", "--unstaged"),
-    ("--diff", "--base"),
-    ("--diff", "--head"),
-    ("--diff", "--repo"),
-)
-
-
-def _validate_flag_conflicts(
-    *,
-    diff: Path | None,
-    repo: str | None,
-    base: str | None,
-    head: str | None,
-    commit_range: str | None,
-    staged: bool,
-    unstaged: bool,
-) -> None:
-    """Refuse flag pairs that select two different review inputs."""
-    active = {
-        "--diff": diff is not None,
-        "--repo": repo is not None,
-        "--range": commit_range is not None,
-        "--base": base is not None,
-        "--head": head is not None,
-        "--staged": staged,
-        "--unstaged": unstaged,
-    }
-    for first, second in _FLAG_CONFLICTS:
-        if active[first] and active[second]:
-            msg = f"{first} and {second} cannot be used together"
-            raise ValueError(msg)
-
-
-def _resolve_review_root(path: Path) -> Path:
-    """Resolve a review --cwd inside a repository to its git work-tree root."""
-    if not path.is_dir():
-        return path
-    try:
-        completed = run_offline_git(["rev-parse", "--show-toplevel"], cwd=path)
-    except ConfigurationError:
-        raise
-    except (OSError, subprocess.SubprocessError):  # fmt: skip
-        return path
-    top = completed.stdout.strip()
-    if completed.returncode != 0 or not top:
-        return path
-    try:
-        return Path(top).resolve()
-    except OSError:
-        return path
-
-
-def _display_diff_path(diff_path: str, *, invocation_root: Path) -> str:
-    """Return the diff path relative to the invocation directory or home."""
-    path = Path(diff_path)
-    try:
-        resolved = path.resolve()
-    except OSError:
-        resolved = path
-    try:
-        return resolved.relative_to(invocation_root.resolve()).as_posix()
-    except ValueError:
-        pass
-    try:
-        home = Path.home().resolve()
-        return f"~/{resolved.relative_to(home).as_posix()}"
-    except (ValueError, OSError, RuntimeError):
-        return str(resolved)
 
 
 def _resolve_review_output_format(
@@ -688,7 +615,7 @@ def run(
         if wizard.prompt is not None:
             prompt = wizard.prompt
     try:
-        _validate_flag_conflicts(
+        validate_review_flag_conflicts(
             diff=diff,
             repo=repo,
             base=base,
@@ -730,7 +657,7 @@ def run(
         root = Path(repo.strip()).expanduser().resolve()
     elif repo is None:
         try:
-            root = _resolve_review_root(root)
+            root = resolve_review_root(root)
         except ConfigurationError as exc:
             _exit_with_message(str(exc), cli_exit_code_for_review(RunOutcome.configuration_error))
     source_spec = SourceResolverSpec(
@@ -954,7 +881,7 @@ def run(
             logger.info("jev skip reason={}", result.jev_skip_reason)
 
         if result.diff_path and not get_cli_globals(ctx).quiet:
-            display_path = _display_diff_path(result.diff_path, invocation_root=invocation_root)
+            display_path = display_diff_path(result.diff_path, invocation_root=invocation_root)
             console.print(
                 f"» diff path: {display_path}",
                 markup=False,

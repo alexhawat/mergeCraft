@@ -307,3 +307,16 @@ def test_cwd_outside_a_repository_keeps_its_message_and_code(
 
     assert result.exit_code == 30, output
     assert "not a git repository" in output
+
+
+def test_cwd_subdirectory_source_stays_trusted(tmp_path: Path) -> None:
+    """A repository resolved from its subdirectory keeps the trusted tier."""
+    from mergecraft.offline_review import resolve_offline_review_trust_tier
+
+    repo = _init_repo(tmp_path)
+    nested = repo / "src" / "pkg"
+    nested.mkdir(parents=True)
+
+    tier = resolve_offline_review_trust_tier(cwd=repo.resolve(), invocation_root=nested.resolve())
+
+    assert tier == "trusted"

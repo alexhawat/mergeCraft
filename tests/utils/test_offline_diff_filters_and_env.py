@@ -263,3 +263,64 @@ def test_repository_refused_for_ownership_is_a_configuration_error(
     )
 
     assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("name", ["f=bar", "set", "unset", "unspecified"])
+def test_filter_driver_with_config_special_name_is_inert(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    name: str,
+) -> None:
+    """A driver name with ``=`` or a reserved word is still disabled."""
+    _isolate_home(tmp_path, monkeypatch)
+    repo = _init_repo(tmp_path, attributes=f"*.py filter={name}\n")
+    _prepare(repo, "default")
+    clean = _materialize(repo, tmp_path / "clean", "default")
+    script, marker = _filter_script(tmp_path)
+    escaped = name.replace("\\", "\\\\").replace('"', '\\"')
+    with (repo / ".git" / "config").open("a", encoding="utf-8") as config:
+        config.write(f'\n[filter "{escaped}"]\n\tclean = {script}\n')
+
+    changed = _materialize(repo, tmp_path / "hostile", "default")
+
+    assert changed == clean
+    assert not marker.exists()
+
+
+def test_filter_driver_from_info_attributes_is_inert(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """``.git/info/attributes`` cannot select a clean filter either."""
+    _isolate_home(tmp_path, monkeypatch)
+    repo = _init_repo(tmp_path)
+    (repo / ".git" / "info").mkdir(exist_ok=True)
+    (repo / ".git" / "info" / "attributes").write_text("*.py filter=f\n", encoding="utf-8")
+    _prepare(repo, "default")
+    clean = _materialize(repo, tmp_path / "clean", "default")
+    script, marker = _filter_script(tmp_path)
+    with (repo / ".git" / "config").open("a", encoding="utf-8") as config:
+        config.write(f'\n[filter "f"]\n\tclean = {script}\n')
+
+    changed = _materialize(repo, tmp_path / "hostile", "default")
+
+    assert changed == clean
+    assert not marker.exists()
+
+
+def test_source_context_digest_never_runs_a_clean_filter(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """The review-result cache identity uses the fixed git tier and runs no filter."""
+    from mergecraft.utils.review_source_context import review_source_context_digest
+
+    _isolate_home(tmp_path, monkeypatch)
+    repo = _init_repo(tmp_path, attributes="*.py filter=f\n")
+    _prepare(repo, "unstaged")
+    script, marker = _filter_script(tmp_path)
+    with (repo / ".git" / "config").open("a", encoding="utf-8") as config:
+        config.write(f'\n[filter "f"]\n\tclean = {script}\n')
+
+    digest = review_source_context_digest(cwd=repo, base_ref=None)
+
+    assert digest is not None
+    assert not marker.exists()

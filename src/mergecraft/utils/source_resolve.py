@@ -146,6 +146,65 @@ def _run_local_git(args: list[str], *, cwd: str) -> str:
     return result.stdout
 
 
+_FLAG_CONFLICTS: tuple[tuple[str, str], ...] = (
+    ("--range", "--staged"),
+    ("--range", "--unstaged"),
+    ("--range", "--base"),
+    ("--range", "--head"),
+    ("--diff", "--range"),
+    ("--diff", "--staged"),
+    ("--diff", "--unstaged"),
+    ("--diff", "--base"),
+    ("--diff", "--head"),
+    ("--diff", "--repo"),
+)
+
+
+def validate_review_flag_conflicts(
+    *,
+    diff: Path | None,
+    repo: str | None,
+    base: str | None,
+    head: str | None,
+    commit_range: str | None,
+    staged: bool,
+    unstaged: bool,
+) -> None:
+    """Refuse flag pairs that select two different review inputs."""
+    active = {
+        "--diff": diff is not None,
+        "--repo": repo is not None,
+        "--range": commit_range is not None,
+        "--base": base is not None,
+        "--head": head is not None,
+        "--staged": staged,
+        "--unstaged": unstaged,
+    }
+    for first, second in _FLAG_CONFLICTS:
+        if active[first] and active[second]:
+            msg = f"{first} and {second} cannot be used together"
+            raise ValueError(msg)
+
+
+def resolve_review_root(path: Path) -> Path:
+    """Resolve a review --cwd inside a repository to its git work-tree root."""
+    if not path.is_dir():
+        return path
+    try:
+        completed = run_offline_git(["rev-parse", "--show-toplevel"], cwd=path)
+    except ConfigurationError:
+        raise
+    except (OSError, subprocess.SubprocessError):  # fmt: skip
+        return path
+    top = completed.stdout.strip()
+    if completed.returncode != 0 or not top:
+        return path
+    try:
+        return Path(top).resolve()
+    except OSError:
+        return path
+
+
 def _credential_env(token: str | None) -> dict[str, str]:
     """Build git environment with header-based auth — never URL-embedded (D5)."""
     return git_env_for_token(token or "")
