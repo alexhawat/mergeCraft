@@ -308,6 +308,37 @@ def test_registry_override_in_package_json_still_installs(
     assert record_path.is_file()
 
 
+def test_workspace_link_lockfile_skips_install_with_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, bin_dir, record_path = _setup_repo(tmp_path)
+    (repo / "package-lock.json").write_text(
+        json.dumps(
+            {
+                "lockfileVersion": 3,
+                "packages": {
+                    "node_modules/eslint": {
+                        "resolved": "packages/eslint",
+                        "link": True,
+                    },
+                    "packages/eslint": {"version": "9.0.0"},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    temp_dir = tmp_path / "run-temp"
+    temp_dir.mkdir()
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setenv("MERGECRAFT_TEMP_DIR", str(temp_dir))
+
+    reason = _ensure_npm_dependencies(repo, tool="eslint")
+
+    assert reason is not None
+    assert "dependency source outside https://registry.npmjs.org/ cannot be installed" in reason
+    assert not record_path.exists()
+
+
 def test_registry_resolved_lockfile_still_installs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

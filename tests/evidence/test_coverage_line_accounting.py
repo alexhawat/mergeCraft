@@ -211,6 +211,43 @@ def test_a_partial_native_diff_read_does_not_expand_a_source_read_hunk(tmp_path:
     assert {(row.path, row.start_line, row.end_line) for row in rows} == {("src/big.py", 2, 2000)}
 
 
+def test_a_native_diff_read_showing_two_lines_of_a_large_hunk_leaves_the_rest_uncovered(
+    tmp_path: Path,
+) -> None:
+    diff_path = tmp_path / "pr-1.diff"
+    diff = (
+        "diff --git a/src/a.py b/src/a.py\n"
+        "--- a/src/a.py\n"
+        "+++ b/src/a.py\n"
+        "@@ -0,0 +1,2 @@\n"
+        "+one\n"
+        "+two\n" + _big_new_file()
+    )
+    diff_path.write_text(diff, encoding="utf-8")
+    state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
+    primary_repo_state(state).diff_path = str(diff_path)
+    state.coverage.authoritative_diff = diff
+    state.tool_calls.append(
+        ToolCallRecord(
+            sequence=1,
+            tool="read_file",
+            signature="native-diff-1-12",
+            intent="read",
+            ok=True,
+            diff_read_path=str(diff_path),
+            diff_read=(1, 12),
+        )
+    )
+
+    section = coverage_section_for_state(state)
+
+    assert section is not None
+    assert section.complete is False
+    assert (section.hunks_covered, section.hunks_total) == (1, 2)
+    rows = [row for row in section.uncovered if row.cause != "excluded_generated"]
+    assert {(row.path, row.start_line, row.end_line) for row in rows} == {("src/big.py", 3, 2000)}
+
+
 def test_a_deletion_only_hunk_is_still_covered_by_its_diff_section(tmp_path: Path) -> None:
     diff_path = tmp_path / "pr-1.diff"
     diff = _deletion_diff()
