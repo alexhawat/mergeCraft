@@ -425,9 +425,12 @@ _NPM_LOCKFILES = ("package-lock.json", "npm-shrinkwrap.json")
 _NPM_ALLOWED_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL")
 
 
-def _npm_install_environment(cache_dir: Path) -> dict[str, str]:
+def _npm_install_environment(cache_dir: Path, home_dir: Path) -> dict[str, str]:
     """Return the allow-listed child environment for the repo-native npm install."""
-    env = {key: os.environ[key] for key in _NPM_ALLOWED_ENV_KEYS if key in os.environ}
+    env = {
+        key: os.environ[key] for key in _NPM_ALLOWED_ENV_KEYS if key != "HOME" and key in os.environ
+    }
+    env["HOME"] = str(home_dir)
     env["npm_config_cache"] = str(cache_dir)
     return env
 
@@ -466,61 +469,63 @@ def _ensure_npm_dependencies(repo_root: Path, *, tool: str) -> str | None:
     if shutil.which("npm") is None:
         return f"skipped {tool}: npm unavailable to install repo dependencies"
     logger.info("installing npm dependencies for repo-native {}", tool)
+    work: Path | None = None
     try:
-        work = Path(tempfile.mkdtemp(prefix="npm-", dir=str(_npm_run_root())))
-        userconfig = work / "user.npmrc"
-        globalconfig = work / "global.npmrc"
-        userconfig.write_text("", encoding="utf-8")
-        globalconfig.write_text("", encoding="utf-8")
-        cache_dir = work / "cache"
-        cache_dir.mkdir()
-        install_dir = work / "install"
-        install_dir.mkdir()
-        package_json = repo_root / "package.json"
-        if package_json.is_file():
-            shutil.copy2(package_json, install_dir / "package.json")
-        for lockfile_name in _NPM_LOCKFILES:
-            lockfile = repo_root / lockfile_name
-            if lockfile.is_file():
-                shutil.copy2(lockfile, install_dir / lockfile_name)
-        completed = subprocess.run(
-            [
-                "npm",
-                "install",
-                "--ignore-scripts",
-                "--no-audit",
-                "--no-fund",
-                "--registry",
-                NPM_REGISTRY_URL,
-                "--userconfig",
-                str(userconfig),
-                "--globalconfig",
-                str(globalconfig),
-            ],
-            cwd=install_dir,
-            env=_npm_install_environment(cache_dir),
-            capture_output=True,
-            text=True,
-            timeout=300,
-            check=False,
-        )
-    except OSError as exc:
-        return f"skipped {tool}: npm install failed ({exc})"
-    if completed.returncode != 0:
-        detail = (completed.stderr or completed.stdout or "").strip().splitlines()
-        tail = detail[-1] if detail else f"exit {completed.returncode}"
-        return f"skipped {tool}: npm install failed ({tail})"
-    source_node_modules = install_dir / "node_modules"
-    if source_node_modules.is_dir():
         try:
-            if node_modules.exists():
-                shutil.rmtree(node_modules)
-            shutil.move(str(source_node_modules), str(node_modules))
+            work = Path(tempfile.mkdtemp(prefix="npm-", dir=str(_npm_run_root())))
+            userconfig = work / "user.npmrc"
+            globalconfig = work / "global.npmrc"
+            userconfig.write_text("", encoding="utf-8")
+            globalconfig.write_text("", encoding="utf-8")
+            cache_dir = work / "cache"
+            cache_dir.mkdir()
+            install_dir = work / "install"
+            install_dir.mkdir()
+            package_json = repo_root / "package.json"
+            if package_json.is_file():
+                shutil.copy2(package_json, install_dir / "package.json")
+            for lockfile_name in _NPM_LOCKFILES:
+                lockfile = repo_root / lockfile_name
+                if lockfile.is_file():
+                    shutil.copy2(lockfile, install_dir / lockfile_name)
+            completed = subprocess.run(
+                [
+                    "npm",
+                    "install",
+                    "--ignore-scripts",
+                    "--no-audit",
+                    "--no-fund",
+                    "--registry",
+                    NPM_REGISTRY_URL,
+                    "--userconfig",
+                    str(userconfig),
+                    "--globalconfig",
+                    str(globalconfig),
+                ],
+                cwd=install_dir,
+                env=_npm_install_environment(cache_dir, install_dir),
+                capture_output=True,
+                text=True,
+                timeout=300,
+                check=False,
+            )
+            if completed.returncode != 0:
+                detail = (completed.stderr or completed.stdout or "").strip().splitlines()
+                tail = detail[-1] if detail else f"exit {completed.returncode}"
+                return f"skipped {tool}: npm install failed ({tail})"
+            source_node_modules = install_dir / "node_modules"
+            if source_node_modules.is_dir():
+                if node_modules.exists():
+                    shutil.rmtree(node_modules)
+                shutil.move(str(source_node_modules), str(node_modules))
+            if not bin_path.is_file() and not eslint_entry.is_file():
+                return f"skipped {tool}: {tool} binary missing after npm install"
+            return None
         except OSError as exc:
             return f"skipped {tool}: npm install failed ({exc})"
-    if not bin_path.is_file() and not eslint_entry.is_file():
-        return f"skipped {tool}: {tool} binary missing after npm install"
-    return None
+    finally:
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
 
 
 def _eslint_command_prefix(repo_root: Path) -> tuple[str, ...]:
