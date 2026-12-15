@@ -6,7 +6,7 @@ import re
 import subprocess
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final
 
 from mergecraft.evals.live_detection.schema import BugLocation, DetectionCaseRecord
 from mergecraft.utils.git_hardening import git_argv
@@ -283,7 +283,11 @@ def _run_gh_json(args: list[str]) -> list[dict[str, Any]]:
     data = json.loads(proc.stdout)
     if not isinstance(data, list):
         return []
-    return [cast(dict[str, Any], row) for row in data if isinstance(row, dict)]
+    out: list[dict[str, Any]] = []
+    for row in data:
+        if isinstance(row, dict):
+            out.append(row)
+    return out
 
 
 def list_merged_prs_from_github(*, repo: str, limit: int) -> list[PrSnapshot]:
