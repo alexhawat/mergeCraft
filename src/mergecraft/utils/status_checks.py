@@ -343,18 +343,17 @@ async def create_check_run(
     title: str,
     summary: str,
 ) -> None:
-    body: dict[str, Any] = {
-        "name": name,
-        "head_sha": head_sha,
-        "status": "completed",
-        "conclusion": conclusion,
-        "output": {"title": title, "summary": summary},
-    }
-    if run_id:
-        body["external_id"] = f"{run_id}:{os.environ.get('GITHUB_RUN_ATTEMPT', '1')}"
-        server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
-        body["details_url"] = f"{server}/{owner}/{repo}/actions/runs/{run_id}"
-    body["output"]["summary"] = truncate_check_summary(summary, run_url=body.get("details_url"))
+    body = _check_run_body(
+        owner=owner,
+        repo=repo,
+        run_id=run_id,
+        name=name,
+        head_sha=head_sha,
+        status="completed",
+        conclusion=conclusion,
+        title=title,
+        summary=summary,
+    )
     await scm.post(f"/repos/{owner}/{repo}/check-runs", json=body)
     logger.info(
         "» posted {} check ({}) on {}",
@@ -362,6 +361,61 @@ async def create_check_run(
         conclusion,
         head_sha[:7],
     )
+
+
+async def create_in_progress_check_run(
+    scm: ScmProvider,
+    *,
+    owner: str,
+    repo: str,
+    run_id: int | str | None,
+    name: str,
+    head_sha: str,
+    title: str,
+    summary: str,
+) -> None:
+    """Post a pending (``status: in_progress``) check-run with no conclusion."""
+    body = _check_run_body(
+        owner=owner,
+        repo=repo,
+        run_id=run_id,
+        name=name,
+        head_sha=head_sha,
+        status="in_progress",
+        conclusion=None,
+        title=title,
+        summary=summary,
+    )
+    await scm.post(f"/repos/{owner}/{repo}/check-runs", json=body)
+    logger.info("» posted {} check (in_progress) on {}", name, head_sha[:7])
+
+
+def _check_run_body(
+    *,
+    owner: str,
+    repo: str,
+    run_id: int | str | None,
+    name: str,
+    head_sha: str,
+    status: Literal["in_progress", "completed"],
+    conclusion: CompletionConclusion | None,
+    title: str,
+    summary: str,
+) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "name": name,
+        "head_sha": head_sha,
+        "status": status,
+        "output": {"title": title, "summary": summary},
+    }
+    if conclusion is not None:
+        body["conclusion"] = conclusion
+    if run_id:
+        body["external_id"] = f"{run_id}:{os.environ.get('GITHUB_RUN_ATTEMPT', '1')}"
+        server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+        body["details_url"] = f"{server}/{owner}/{repo}/actions/runs/{run_id}"
+    body["output"]["summary"] = truncate_check_summary(summary, run_url=body.get("details_url"))
+    return body
 
 
 async def _create_check_run(
@@ -665,6 +719,8 @@ __all__ = [
     "CompletionConclusion",
     "Conclusion",
     "_run_url",
+    "create_check_run",
+    "create_in_progress_check_run",
     "github_run_url",
     "report_status_checks",
 ]

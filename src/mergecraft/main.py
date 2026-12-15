@@ -649,9 +649,14 @@ _MERGE_GROUP_PROOF_TIMEOUT_S = 120
 
 async def _run_merge_group() -> MainResult:
     """Handle the native queue event with GitHub evidence only."""
+    from mergecraft.agents.gates import decide_approval
     from mergecraft.merge_queue import bind_merge_group, prove_merge_group
     from mergecraft.reapproval import ReapprovalUnavailableError
-    from mergecraft.utils.status_checks import APPROVAL_CHECK, create_check_run
+    from mergecraft.utils.status_checks import (
+        APPROVAL_CHECK,
+        create_check_run,
+        create_in_progress_check_run,
+    )
 
     try:
         group = bind_merge_group(read_github_event(), os.environ)
@@ -664,7 +669,26 @@ async def _run_merge_group() -> MainResult:
     scm = create_github_scm(token, client=GitHubClient(token))
     failure: str | None = None
     summary = ""
+    approvals: list[str] | None = None
     try:
+        try:
+            await create_in_progress_check_run(
+                scm,
+                owner=group.owner,
+                repo=group.repo,
+                run_id=os.environ.get("GITHUB_RUN_ID"),
+                name=APPROVAL_CHECK,
+                head_sha=group.layer.head,
+                title="Merge group approval pending",
+                summary=f"Verifying the merge group approvals on {group.layer.head}.",
+            )
+        except Exception as error:
+            logger.warning(
+                "status checks: {} reset failed on {} ({})",
+                APPROVAL_CHECK,
+                group.layer.head[:7],
+                type(error).__name__,
+            )
         try:
             approvals = await asyncio.wait_for(
                 prove_merge_group(scm, group, os.environ.get("GITHUB_WORKFLOW_REF")),
@@ -680,6 +704,10 @@ async def _run_merge_group() -> MainResult:
         except Exception as error:
             failure = f"Merge group evidence could not be read ({type(error).__name__})."
         try:
+            conclusion = decide_approval(
+                merge_group_proof=approvals or [],
+                run_succeeded=failure is None,
+            )
             await create_check_run(
                 scm,
                 owner=group.owner,
@@ -687,7 +715,7 @@ async def _run_merge_group() -> MainResult:
                 run_id=os.environ.get("GITHUB_RUN_ID"),
                 name=APPROVAL_CHECK,
                 head_sha=group.layer.head,
-                conclusion="failure" if failure else "success",
+                conclusion=conclusion,
                 title="Merge group approval unavailable" if failure else "Merge group approved",
                 summary=failure or summary,
             )
