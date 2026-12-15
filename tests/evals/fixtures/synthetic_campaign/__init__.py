@@ -295,16 +295,19 @@ def build(
     defective: int = 4,
     synthetic: bool = True,
     line_slack: int | None = None,
+    campaign_id: str | None = None,
 ) -> SyntheticCampaign:
     """Write a campaign with ``clean`` and ``defective`` cases below ``root``.
 
     ``synthetic=False`` drops the markers and the id prefix (see the module
     docstring); pass it only for a tree under a test's ``tmp_path``.
     ``line_slack`` is declared in the manifest when given; the runs use it.
+    ``campaign_id`` overrides the fixture default for dry-run tests.
     """
     root.mkdir(parents=True, exist_ok=True)
     prefix = "synthetic-" if synthetic else ""
-    campaign_id = CAMPAIGN_ID if synthetic else CAMPAIGN_ID.removeprefix("synthetic-")
+    if campaign_id is None:
+        campaign_id = CAMPAIGN_ID if synthetic else CAMPAIGN_ID.removeprefix("synthetic-")
     invented = case_specs(clean, defective, prefix=prefix)
     # Each class is drawn from its own population; one drawn clean candidate is
     # excluded with a reason, as a documentation-only change would be.
