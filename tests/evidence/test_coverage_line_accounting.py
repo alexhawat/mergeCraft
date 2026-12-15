@@ -9,8 +9,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import pytest
-
 from mergecraft.evidence.coverage import coverage_section_for_state
 from mergecraft.evidence.trajectory import ToolCallRecord, record_tool_call
 from mergecraft.mcp.tool_state import init_tool_state, primary_repo_state
@@ -72,7 +70,6 @@ def _section(
     return section
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_one_line_read_of_a_new_2000_line_file_leaves_the_rest_uncovered(
     tmp_path: Path,
 ) -> None:
