@@ -6,7 +6,7 @@ import re
 import subprocess
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from mergecraft.evals.live_detection.schema import BugLocation, DetectionCaseRecord
 from mergecraft.utils.git_hardening import git_argv
@@ -269,7 +269,7 @@ def classify_pr(
     )
 
 
-def _run_gh_json(args: list[str]) -> list[dict[str, object]]:
+def _run_gh_json(args: list[str]) -> list[dict[str, Any]]:
     proc = subprocess.run(
         ["gh", *args],
         capture_output=True,
@@ -281,7 +281,9 @@ def _run_gh_json(args: list[str]) -> list[dict[str, object]]:
     import json
 
     data = json.loads(proc.stdout)
-    return data if isinstance(data, list) else []
+    if not isinstance(data, list):
+        return []
+    return [cast(dict[str, Any], row) for row in data if isinstance(row, dict)]
 
 
 def list_merged_prs_from_github(*, repo: str, limit: int) -> list[PrSnapshot]:
@@ -305,7 +307,8 @@ def list_merged_prs_from_github(*, repo: str, limit: int) -> list[PrSnapshot]:
         number = int(row.get("number", 0))
         if number < 1:
             continue
-        merge = row.get("mergeCommit") or {}
+        merge_raw = row.get("mergeCommit")
+        merge = merge_raw if isinstance(merge_raw, dict) else {}
         merge_sha = str(merge.get("oid") or "")
         if len(merge_sha) < 7:
             continue
