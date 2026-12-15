@@ -1706,14 +1706,21 @@ def establish_review_scope_tool(ctx: ToolContext) -> ToolSpec:
             await reject_diff_that_does_not_match_the_pr(
                 ctx, diff_path=diff_path, pull_number=int(pull_number)
             )
-        # Bind the head this route proved. The validator refuses a head that does
-        # not match the pull request's head from the API, so a verdict accepted
-        # after this call is recorded against a real reviewed commit instead of
-        # an unbound ``None``. An earlier route's binding is kept: this is the
-        # one binding on this route, and it is what makes publication fail closed
-        # and idempotent (a second publish for the same commit is a no-op).
+        # Bind the head this route proved. A binding is valid for one head only:
+        # proving a different head after an earlier binding is refused (naming
+        # both short SHAs), and the earlier binding is cleared so publication
+        # fails closed as unbound rather than posting on the superseded head. A
+        # matching earlier binding is a no-op, as before.
         primary = primary_repo_state(ctx.tool_state)
-        if not primary.checkout_sha:
+        earlier = primary.checkout_sha
+        if earlier and earlier.lower() != api_head:
+            primary.checkout_sha = None
+            msg = (
+                f"review scope is already bound to {earlier[:12]} but this diff proves "
+                f"{api_head[:12]}; a scope binding is valid for one head only"
+            )
+            raise ValueError(msg)
+        if not earlier:
             primary.checkout_sha = api_head
         register_review_scope(ctx.tool_state, diff_path=diff_path, provenance="local-diff")
         return {
