@@ -72,7 +72,6 @@ def _git_spy(calls: list[Any]) -> Any:
     return spy
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize(
     ("left", "right"),
     PAIRS,

@@ -198,7 +198,6 @@ def test_local_settings_overlay_stays_a_credential_file(tmp_path: Path) -> None:
     assert is_credential_file(".mergecraft/config.local.yaml", root=tmp_path) is True
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize("rel", TERRAFORM_PATHS)
 def test_terraform_and_packer_variable_and_state_files_are_credential_files(
     tmp_path: Path, rel: str

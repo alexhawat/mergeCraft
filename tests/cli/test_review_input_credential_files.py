@@ -310,7 +310,6 @@ def _terraform_paths() -> list[str]:
     return [path for name in TERRAFORM_NAMES for path in (name, f"env/prod/{name}")]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize("rel", _terraform_paths(), ids=_terraform_paths())
 def test_untracked_terraform_variable_or_state_file_is_withheld(
     tmp_path: Path, captured: _Captured, rel: str
@@ -326,7 +325,6 @@ def test_untracked_terraform_variable_or_state_file_is_withheld(
     assert f"credential file not reviewed: {rel}" in captured.limitations
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.parametrize("rel", _terraform_paths(), ids=_terraform_paths())
 def test_staged_terraform_variable_or_state_file_is_withheld(
     tmp_path: Path, captured: _Captured, rel: str

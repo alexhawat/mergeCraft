@@ -229,7 +229,6 @@ def _isolate_git_home(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_cwd_in_a_subdirectory_reviews_the_containing_repository(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
@@ -248,7 +247,6 @@ def test_cwd_in_a_subdirectory_reviews_the_containing_repository(
     assert "- a.py" in output
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_cwd_in_a_linked_worktree_subdirectory_reviews_that_worktree(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
@@ -269,7 +267,6 @@ def test_cwd_in_a_linked_worktree_subdirectory_reviews_that_worktree(
     assert "- a.py" in output
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_printed_diff_path_is_readable(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     """D9: the diff path is printed readable, never as ``<redacted>.diff``."""
     import tempfile
