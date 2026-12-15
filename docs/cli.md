@@ -32,7 +32,7 @@ a revision; a diff alone is not a replacement for its surrounding source tree.
 
 | Input or operation | Source/configuration context | Storage and side effects |
 |---|---|---|
-| `review --cwd PATH` | Selects that local workspace, taken literally; when omitted, the git root of the invocation directory (the invocation directory itself outside a checkout). Every command with a `--cwd`, `--repo-root` or `--repo` directory option follows the same rule. Repository settings and implicit local `.env` follow the selected local target. | Review snapshots persist in the resolved local repository. Cache entries use that repository’s identity but live in `MERGECRAFT_CACHE_DIR` or the global XDG cache. The parent shell does not change directory. |
+| `review --cwd PATH` | Selects the local repository. A path that names a subdirectory of a repository or linked worktree resolves to its git work-tree root, and the whole repository is reviewed. When omitted, the git root of the invocation directory is used (the invocation directory itself outside a checkout). Other commands with a `--cwd`, `--repo-root` or `--repo` directory option take an explicit path literally. Repository settings and implicit local `.env` follow the selected local target. | Review snapshots persist in the resolved local repository. Cache entries use that repository’s identity but live in `MERGECRAFT_CACHE_DIR` or the global XDG cache. The parent shell does not change directory. |
 | `review --repo PATH` | Selects an existing local repository instead of the caller's repository. | Results persist under that repository; explicit output paths still follow the invocation directory. |
 | Remote `--repo URL` or PR source | Acquires a source checkout and reads its repository configuration. Remote acquisition does not load a cloned `.env` as local credentials. | Durable `.mergecraft/reviews` records live under selected `--cwd` (default: git root of the invocation directory); snapshots identify the normalized remote URL and resolved commit, with manifests/evidence from the acquired source. |
 | `--head REF` or a commit range | When selecting a revision diff (without `--diff`, `--staged`, or `--unstaged`), for a local repository, the reviewed endpoint must equal its checked-out `HEAD`, and the tracked/nonignored working tree must be clean. Otherwise the command rejects the request. | Use a separate `git worktree` or check out the requested revision first. mergeCraft does not silently switch the user's local branch. |
@@ -51,6 +51,13 @@ cannot safely describe a different working tree. Commit or stash that work
 separate clean `git worktree` at the requested revision. Ignored files and
 mergeCraft's untracked runtime artifacts do not trigger this refusal. Use the
 default working-tree review when you intend to review local edits.
+
+Flag pairs that select two different review inputs are refused with exit code `2`
+and a message naming both flags:
+`--range` with `--staged`, `--unstaged`, `--base` or `--head`; and `--diff` with
+`--range`, `--staged`, `--unstaged`, `--base`, `--head` or `--repo`. The
+combination `--staged --unstaged` stays allowed and reviews every uncommitted
+change.
 
 Cache reuse requires both a matching review patch/configuration and a trustworthy
 source-context identity. Changing surrounding tracked or nonignored source,
@@ -92,7 +99,12 @@ with trailing spaces and dots ignored (`.netrc .` counts as `.netrc`):
 - `service-account*.json`, and names starting with `secrets.` and ending in
   `.yaml`, `.yml`, `.json`, `.toml` or `.env` (`secrets.yaml`,
   `secrets.prod.yaml`);
-- `.mergecraft/config.local.yaml` and the file `MERGECRAFT_ENV` names.
+- `.mergecraft/config.local.yaml` and the file `MERGECRAFT_ENV` names;
+- Terraform and Packer variable and state files: exact names `terraform.tfvars`,
+  `terraform.tfvars.json`, `terraform.tfstate` and `terraform.tfstate.backup`,
+  and names ending in `.tfvars`, `.tfvars.json`, `.auto.tfvars`,
+  `.auto.tfvars.json`, `.tfstate`, `.tfstate.backup` or `.pkrvars.hcl`
+  (`*.tfvars.example` and `*.tfvars.sample` are not withheld).
 
 A changed file whose name is not valid UTF-8 cannot be checked against these
 names, so it is left out the same way and reported as
@@ -109,6 +121,9 @@ user's git configuration, and no configured filter command runs. Because the
 global config is not read, a global `safe.directory` entry is not an ownership
 exemption: a repository the ownership check refuses exits with the
 configuration-error code and a message naming `safe.directory` and the path.
+The materialized diff path is printed on the CLI console, relative to the
+invocation directory when it is inside it, or with the home directory shown as
+`~`.
 
 The commands that write a credential to `.env` (`mergecraft auth`, `provider`,
 `tracing logfire`) refuse to write when `.env` is a symbolic link or not a

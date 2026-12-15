@@ -746,11 +746,10 @@ def materialize_diff(
     line_count = 0 if not text.strip() else text.count("\n")
     empty = not text.strip()
     logger.info(
-        "» offline diff ready ({} lines{}{}) → {}",
+        "» offline diff ready ({} lines{}{})",
         line_count,
         f", base={base_ref}" if base_ref else "",
         f", {len(coverage_limitations)} coverage limitation(s)" if coverage_limitations else "",
-        path,
     )
     return DiffMaterialization(
         path=path,

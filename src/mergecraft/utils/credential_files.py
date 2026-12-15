@@ -56,6 +56,10 @@ _CREDENTIAL_NAMES: frozenset[str] = frozenset(
         "id_dsa",
         "id_ecdsa",
         "id_ed25519",
+        "terraform.tfvars",
+        "terraform.tfvars.json",
+        "terraform.tfstate",
+        "terraform.tfstate.backup",
     }
 )
 
@@ -68,6 +72,13 @@ _CREDENTIAL_SUFFIXES: tuple[str, ...] = (
     ".jks",
     ".keystore",
     ".kdbx",
+    ".tfvars",
+    ".tfvars.json",
+    ".auto.tfvars",
+    ".auto.tfvars.json",
+    ".tfstate",
+    ".tfstate.backup",
+    ".pkrvars.hcl",
 )
 
 #: ``(directory, basename)`` pairs that are credentials only inside that directory.
