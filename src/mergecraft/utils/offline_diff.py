@@ -698,8 +698,6 @@ __all__ = [
     "materialize_diff",
     "refuse_non_diff_text",
     "refuse_option_like_revision",
-    "run_offline_git",
-    "run_offline_git_bytes",
     "summarize_diff",
     "withhold_new_credential_files",
 ]

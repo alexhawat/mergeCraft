@@ -15,7 +15,6 @@ from mergecraft.config.agent_roster import AGENT_NAME_PATTERN
 from mergecraft.friend.document import load_document
 from mergecraft.friend.library import LibraryError
 from mergecraft.friend.operations import MAX_TIMEOUT_S
-from mergecraft.friend.safe_files import UnsafePath
 
 if TYPE_CHECKING:
     from mergecraft.friend.state import FriendState
@@ -84,8 +83,6 @@ def get_catalog(request: Request, workspace_id: str) -> Any:
         return _error(404, "unknown-workspace", "unknown workspace")
     try:
         document = load_document(workspace)
-    except UnsafePath as exc:
-        return _error(409, "unsafe-path", str(exc))
     except LibraryError as exc:
         return _error(exc.status, exc.code, exc.message)
     except (ValueError, yaml.YAMLError):

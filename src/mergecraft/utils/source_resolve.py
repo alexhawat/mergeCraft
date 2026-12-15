@@ -16,7 +16,7 @@ from loguru import logger
 
 from mergecraft.errors import ConfigurationError
 from mergecraft.security.egress import SsrfBlockedError, guard_external_url
-from mergecraft.utils.git_hardening import git_argv, run_offline_git
+from mergecraft.utils.git_hardening import git_argv, hardened_repo_toplevel, run_offline_git
 from mergecraft.utils.git_setup import git_env_for_token, scrub_clone_credentials
 from mergecraft.utils.offline_diff import (
     DiffMaterialization,
@@ -149,17 +149,7 @@ def resolve_review_root(path: Path) -> Path:
     """Resolve a review --cwd inside a repository to its git work-tree root."""
     if not path.is_dir():
         return path
-    try:
-        completed = run_offline_git(["rev-parse", "--show-toplevel"], cwd=path)
-    except (OSError, subprocess.SubprocessError):  # fmt: skip
-        return path
-    top = completed.stdout.strip()
-    if completed.returncode != 0 or not top:
-        return path
-    try:
-        return Path(top).resolve()
-    except OSError:
-        return path
+    return hardened_repo_toplevel(path) or path
 
 
 def _credential_env(token: str | None) -> dict[str, str]:

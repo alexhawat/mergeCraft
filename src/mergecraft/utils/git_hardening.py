@@ -520,17 +520,46 @@ def _hardened_run_bytes(
     return result
 
 
-def _attribute_root(cwd: Path) -> Path:
-    root = _hardened_run_bytes(["rev-parse", "--show-toplevel"], cwd=cwd)
-    if root.returncode != 0:
-        return cwd
-    top = root.stdout.rstrip(b"\r\n").decode("utf-8", "surrogateescape")
+def hardened_repo_toplevel(
+    start: str | Path | None = None,
+    *,
+    safe_directories: Iterable[str] = (),
+    timeout: float = 5,
+    check_ownership: bool = True,
+) -> Path | None:
+    """Return the git work-tree root containing *start*, or ``None``.
+
+    The single hardened spelling of ``git rev-parse --show-toplevel``. When
+    *check_ownership* is true, git's dubious-ownership refusal becomes a
+    :class:`ConfigurationError`; otherwise every failure returns ``None``.
+    """
+    try:
+        completed = run_hardened_git(
+            ["rev-parse", "--show-toplevel"],
+            cwd=str(start) if start is not None else None,
+            safe_directories=safe_directories,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError):  # fmt: skip
+        return None
+    if completed.returncode != 0:
+        if check_ownership:
+            _raise_if_ownership_refused(
+                completed.stderr or "",
+                cwd=Path(str(start)) if start is not None else Path.cwd(),
+            )
+        return None
+    top = completed.stdout.strip()
     if not top:
-        return cwd
+        return None
     try:
         return Path(top).resolve()
     except OSError:
-        return cwd
+        return None
+
+
+def _attribute_root(cwd: Path) -> Path:
+    return hardened_repo_toplevel(cwd) or cwd
 
 
 def _filter_disable_config_pairs(cwd: Path) -> tuple[tuple[str, str], ...]:
@@ -637,6 +666,7 @@ __all__ = [
     "git_remote_identity_urls",
     "hardened_git_command",
     "hardened_git_env",
+    "hardened_repo_toplevel",
     "normalize_git_remote_url",
     "read_remote_origin_url",
     "run_hardened_git",
