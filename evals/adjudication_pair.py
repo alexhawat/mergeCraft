@@ -35,6 +35,7 @@ from mergecraft.evals.labelling import (
     compute_label_agreement,
     load_label_receipt,
 )
+from mergecraft.utils.atomic_write import write_text_atomically
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -49,9 +50,13 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _json_text(payload: Mapping[str, Any]) -> str:
+    return json.dumps(payload, indent=2, sort_keys=True) + "\n"
+
+
 def _write_json(path: Path, payload: Mapping[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    write_text_atomically(path, _json_text(payload))
 
 
 def blank_sheet(cases_path: Path, rater: str) -> str:
@@ -208,12 +213,19 @@ def pin_receipt(manifest_path: Path, protocol_path: Path, receipt_path: Path) ->
     the manifest names that receipt and the protocol names the rewritten
     manifest's hash. Returns the new manifest SHA-256.
     """
+    if receipt_path.is_symlink() or not receipt_path.is_file():
+        raise ValueError(f"frozen receipt is missing: {receipt_path}")
     root = manifest_path.parent.resolve()
     receipt = receipt_path.resolve()
     if not receipt.is_relative_to(root):
         raise ValueError(f"frozen artifact must live under the manifest directory: {receipt_path}")
-    if receipt.is_symlink() or not receipt.is_file():
-        raise ValueError(f"frozen receipt is missing: {receipt_path}")
+    protocol = _load_json(protocol_path)
+    manifest_ref = protocol.get("campaign_manifest")
+    if (
+        not isinstance(manifest_ref, str)
+        or (protocol_path.parent / manifest_ref).resolve() != manifest_path.resolve()
+    ):
+        raise ValueError("the protocol does not name this manifest")
     manifest = BenchmarkCampaignManifest.model_validate_json(manifest_path.read_bytes())
     relative = receipt.relative_to(root).as_posix()
     pinned = manifest.model_copy(
@@ -223,11 +235,12 @@ def pin_receipt(manifest_path: Path, protocol_path: Path, receipt_path: Path) ->
         }
     )
     load_label_receipt(pinned, manifest_root=root, slack=pinned.scoring_line_slack)
-    _write_json(manifest_path, json.loads(pinned.model_dump_json()))
-    manifest_sha = _sha256(manifest_path)
-    protocol = _load_json(protocol_path)
+    manifest_text = _json_text(json.loads(pinned.model_dump_json()))
+    manifest_sha = hashlib.sha256(manifest_text.encode("utf-8")).hexdigest()
     protocol["campaign_sha256"] = manifest_sha
-    _write_json(protocol_path, protocol)
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    write_text_atomically(manifest_path, manifest_text)
+    write_text_atomically(protocol_path, _json_text(protocol))
     return manifest_sha
 
 

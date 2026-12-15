@@ -2,7 +2,8 @@
 """Generate the README's review-quality block from the published campaign.
 
 Module: scripts.gen_review_quality_block
-Depends: argparse, difflib, json, re, sys, mergecraft.evals.release
+Depends: argparse, difflib, json, re, sys, evals.campaign_cases,
+    mergecraft.evals.release
 
 Splices the block between ``<!-- BEGIN:review-quality -->`` and
 ``<!-- END:review-quality -->`` in ``README.md``. The generator calls
@@ -26,16 +27,18 @@ import difflib
 import json
 import re
 import sys
-from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from mergecraft.evals.release import check_published_detection
+from mergecraft.evals.release import CampaignSummary, check_published_detection
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
 README_PATH = REPO_ROOT / "README.md"
 PUBLISHED_RESULTS = REPO_ROOT / "evals" / "results" / "campaigns" / "published"
 PUBLISHED_INPUTS = REPO_ROOT / "evals" / "campaigns" / "published"
@@ -52,45 +55,33 @@ NOT_MEASURED_NOTE = (
 )
 
 
-def _rate(value: Any) -> str:
+def _rate(value: float | None) -> str:
     if value is None:
         return "not measured"
-    return f"{float(value):.2%}"
+    return f"{value:.2%}"
 
 
-def _interval(value: Any) -> str:
-    if not isinstance(value, (list, tuple)) or len(value) != 2:
+def _interval(value: tuple[float, float] | None) -> str:
+    if value is None:
         return "[undefined]"
-    return f"[{float(value[0]):.2%}, {float(value[1]):.2%}]"
+    return f"[{value[0]:.2%}, {value[1]:.2%}]"
 
 
-def _rate_with_interval(value: Any, interval: Any) -> str:
+def _rate_with_interval(value: float | None, interval: tuple[float, float] | None) -> str:
     return f"{_rate(value)} {_interval(interval)}"
 
 
-def _case_counts(cases: Mapping[str, Any] | None) -> tuple[int, int] | None:
-    if cases is None:
-        return None
-    rows = cases.get("cases")
-    if not isinstance(rows, list):
-        return None
-    included = [
-        row
-        for row in rows
-        if isinstance(row, dict)
-        and isinstance(row.get("provenance"), dict)
-        and row["provenance"].get("excluded_reason") is None
-    ]
-    classes = Counter(str(row["provenance"].get("class", "unknown")) for row in included)
-    return int(classes["defective"]), int(classes["clean"])
-
-
 def format_review_quality_block(
-    summary: Mapping[str, Any], cases: Mapping[str, Any] | None = None
+    summary: Mapping[str, Any] | CampaignSummary,
+    cases: Mapping[str, Any] | None = None,
 ) -> str:
-    """Render the README review-quality blockquote from one campaign summary."""
-    campaign_id = summary.get("campaign_id", "unknown")
-    campaign_date = summary.get("campaign_date", "date not recorded")
+    """Render the README review-quality blockquote from one validated campaign summary."""
+    parsed = (
+        summary if isinstance(summary, CampaignSummary) else CampaignSummary.model_validate(summary)
+    )
+    campaign_id = parsed.campaign_id
+    raw_date = (parsed.model_extra or {}).get("campaign_date")
+    campaign_date = raw_date if isinstance(raw_date, str) and raw_date else "date not recorded"
     lines = [
         f"> **Review quality is measured.** Published campaign `{campaign_id}` "
         f"({campaign_date}); see the [review-quality tracking issue]({QUALITY_ISSUE}) "
@@ -100,22 +91,19 @@ def format_review_quality_block(
         "Unsafe-approval rate (95 percent CI) | False-block rate (95 percent CI) |",
         "> |---|---|---|---|---|",
     ]
-    providers = summary.get("providers")
-    if isinstance(providers, list):
-        for provider in providers:
-            if not isinstance(provider, dict):
-                continue
-            lines.append(
-                f"> | `{provider.get('model', 'unknown')}` | "
-                f"{_rate_with_interval(provider.get('precision'), provider.get('precision_interval_95'))} | "
-                f"{_rate_with_interval(provider.get('recall'), provider.get('recall_interval_95'))} | "
-                f"{_rate_with_interval(provider.get('unsafe_approval_rate'), provider.get('unsafe_approval_rate_interval_95'))} | "
-                f"{_rate_with_interval(provider.get('false_block_rate'), provider.get('false_block_rate_interval_95'))} |"
-            )
-    counts = _case_counts(cases)
-    if counts is not None:
-        defective, clean = counts
-        lines.append(f"> Cases: {defective} defect-bearing, {clean} clean.")
+    for provider in parsed.providers:
+        lines.append(
+            f"> | `{provider.model}` | "
+            f"{_rate_with_interval(provider.precision, provider.precision_interval_95)} | "
+            f"{_rate_with_interval(provider.recall, provider.recall_interval_95)} | "
+            f"{_rate_with_interval(provider.unsafe_approval_rate, provider.unsafe_approval_rate_interval_95)} | "
+            f"{_rate_with_interval(provider.false_block_rate, provider.false_block_rate_interval_95)} |"
+        )
+    if cases is not None:
+        from evals.campaign_cases import validate_case_list
+
+        report = validate_case_list(cases)
+        lines.append(f"> Cases: {report.defective} defect-bearing, {report.clean} clean.")
     lines.append("")
     return "\n".join(lines)
 

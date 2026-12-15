@@ -136,7 +136,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         command = command[1:]
     if not command:
         parser.error("give the check command after `--`")
-    published_inputs_present = args.published_inputs is not None and args.published_inputs.exists()
+    published_inputs_present = args.published_inputs is not None and args.published_inputs.is_dir()
     return decide(
         args.version,
         run_check(command),

@@ -76,7 +76,6 @@ from mergecraft.evals.live_run import (
     ReviewBudget,
     ReviewOutcome,
     ReviewRunFailed,
-    ReviewVerdict,
     _bounded_environment,
     materialize_case_repo,
     run_live_detection,
@@ -322,42 +321,6 @@ def _verify_single_attempt(traces: Path, model: str) -> None:
     ]
     if attempts != [(1, model, "ok")]:
         raise ReviewRunFailed("review must record exactly one successful pinned model attempt")
-
-
-def _synthetic_review(case: DetectionCase) -> ReviewOutcome:
-    """Return the builder's deterministic stub review without calling a provider.
-
-    Only ``run_campaign(..., synthetic_review=True)`` reaches this function,
-    after the protocol, campaign id and every case id have been proven synthetic.
-    """
-    payload = json.loads(case.baseline_path.read_text(encoding="utf-8"))
-    findings = [
-        {
-            "path": row["path"],
-            "start_line": row["start_line"],
-            "end_line": row["end_line"],
-            "message": f"synthetic defect {case.case_id}",
-            "severity": "Major",
-            "category": "correctness",
-        }
-        for row in payload["issues"]
-    ]
-    if case.case_id.endswith("004") or case.case_id.endswith("case-008"):
-        verdict: ReviewVerdict = "request_changes"
-    else:
-        verdict = "approve"
-    return ReviewOutcome(findings=findings, verdict=verdict)
-
-
-def _synthetic_review_fn(observations: _ReviewObservations) -> ReviewFn:
-    """Wrap the synthetic review so its receipt records one pinned dispatch per case."""
-
-    def review(case: DetectionCase) -> ReviewOutcome:
-        outcome = _synthetic_review(case)
-        observations.single_attempt_cases.append(case.case_id)
-        return outcome
-
-    return review
 
 
 def _review_fn(
@@ -670,21 +633,24 @@ def run_campaign(
             if spend.exhausted:
                 raise ValueError("reported campaign spend ceiling reached before all runs")
             provider = model.split("/", 1)[0]
-            pin_updates: dict[str, object] = {
-                "corpus_commit": manifest.corpus_commit,
-                "recorded_at": datetime.now(UTC),
-                "line_slack": manifest.scoring_line_slack,
-            }
-            if synthetic_review:
-                pin_updates["working_tree_clean"] = True
-            pins = template.pins.model_copy(update=pin_updates)
+            pins = template.pins.model_copy(
+                update={
+                    "corpus_commit": manifest.corpus_commit,
+                    "recorded_at": datetime.now(UTC),
+                    "line_slack": manifest.scoring_line_slack,
+                    "working_tree_clean": (
+                        True if synthetic_review else template.pins.working_tree_clean
+                    ),
+                }
+            )
             observations = _ReviewObservations()
             kept: dict[str, int] = {}
-            review_source: ReviewFn = (
-                _synthetic_review_fn(observations)
-                if synthetic_review
-                else _review_fn(model, budget, campaign, spend, observations)
-            )
+            if synthetic_review:
+                from evals.synthetic_campaign import stub_review_fn
+
+                review_source: ReviewFn = stub_review_fn(observations.single_attempt_cases.append)
+            else:
+                review_source = _review_fn(model, budget, campaign, spend, observations)
             detection = run_live_detection(
                 campaign.cases,
                 provider=provider,
@@ -706,7 +672,7 @@ def run_campaign(
                 update={
                     "pins": pins,
                     "detection": detection,
-                    "synthetic": synthetic_review,
+                    "synthetic": campaign.protocol.synthetic,
                 }
             )
             path = _result_path(results_dir, repetition, provider)

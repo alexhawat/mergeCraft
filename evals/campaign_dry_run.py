@@ -12,7 +12,7 @@ result. The tool refuses to write inside the checkout or with the published
 campaign id.
 
 Module: evals.campaign_dry_run
-Depends: mergecraft.evals.release, tests.evals.fixtures.synthetic_campaign
+Depends: mergecraft.evals.release, evals.synthetic_campaign
 
 Exports:
     Functions:
@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -42,7 +43,8 @@ SYNTHETIC_REFUSAL = "synthetic campaign input cannot be published"
 
 _RATERS = ("synthetic-rater-a", "synthetic-rater-b")
 _FENCE = re.compile(r"```bash\n(.*?)```", re.DOTALL)
-_PLACEHOLDER = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=…(?=\s|$)")
+_SAFE_CAMPAIGN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+_ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL)
 
 
 class DryRunError(RuntimeError):
@@ -53,7 +55,6 @@ class DryRunError(RuntimeError):
 class _Paths:
     """The synthetic campaign directories used for one dry run."""
 
-    out: Path
     input_dir: Path
     results_dir: Path
     campaign_id: str
@@ -153,6 +154,34 @@ def _placeholder_value(
     )
 
 
+def _fill_token(
+    value: str,
+    command: str,
+    paths: _Paths,
+    *,
+    key: str | None,
+    rater: str | None,
+    first_case: str,
+) -> str:
+    filled = value.replace("evals/results/campaigns/<id>", str(paths.results_dir))
+    filled = filled.replace("evals/campaigns/<id>", str(paths.input_dir))
+    filled = filled.replace("<case>/repo", str(paths.input_dir / "cases" / first_case / "repo"))
+    filled = filled.replace("<id>", paths.campaign_id)
+    if "<rater>" in filled:
+        if rater is None:
+            raise DryRunError(f"cannot fill <rater> in runbook command: {command}")
+        filled = filled.replace("<rater>", rater)
+    if filled == "…":
+        if key is None:
+            raise DryRunError(f"cannot fill placeholder … in runbook command: {command}")
+        filled = _placeholder_value(key, command, paths, rater=rater, first_case=first_case)
+    elif "…" in filled:
+        raise DryRunError(f"cannot fill every placeholder in runbook command: {command}")
+    if re.search(r"<[a-z][^>]*>", filled):
+        raise DryRunError(f"cannot fill every placeholder in runbook command: {command}")
+    return filled
+
+
 def _fill_command(
     command: str,
     paths: _Paths,
@@ -160,29 +189,23 @@ def _fill_command(
     rater: str | None,
     first_case: str,
 ) -> str:
-    filled = command.replace("evals/results/campaigns/<id>", str(paths.results_dir))
-    filled = filled.replace("evals/campaigns/<id>", str(paths.input_dir))
-    filled = filled.replace("<case>/repo", str(paths.input_dir / "cases" / first_case / "repo"))
-    filled = filled.replace("<id>", paths.campaign_id)
-    if rater is not None:
-        filled = filled.replace("<rater>", rater)
-    elif "<rater>" in filled:
-        raise DryRunError(f"cannot fill <rater> in runbook command: {command}")
-
-    def replace(match: re.Match[str]) -> str:
-        key = match.group(1)
-        value = _placeholder_value(key, command, paths, rater=rater, first_case=first_case)
-        return f"{key}={shlex.quote(value)}"
-
-    filled = _PLACEHOLDER.sub(replace, filled)
-    if "…" in filled or re.search(r"<[a-z][^>]*>", filled):
-        raise DryRunError(f"cannot fill every placeholder in runbook command: {command}")
-    return filled
+    parts: list[str] = []
+    for token in shlex.split(command):
+        if token == ">":
+            parts.append(">")
+            continue
+        match = _ASSIGNMENT.match(token)
+        if match is not None:
+            key, raw = match.group(1), match.group(2)
+            value = _fill_token(raw, command, paths, key=key, rater=rater, first_case=first_case)
+            parts.append(f"{key}={shlex.quote(value)}")
+        else:
+            value = _fill_token(token, command, paths, key=None, rater=rater, first_case=first_case)
+            parts.append(shlex.quote(value))
+    return " ".join(parts)
 
 
 def _command_environment() -> dict[str, str]:
-    import os
-
     env = dict(os.environ)
     env.setdefault("UV_PROJECT_ENVIRONMENT", str(REPO_ROOT / ".venv-dev"))
     env["SYNTHETIC_REVIEW"] = "1"
@@ -206,11 +229,10 @@ def _last_line(output: str) -> str:
 
 
 def _build_synthetic_campaign(paths: _Paths) -> None:
-    from tests.evals.fixtures.synthetic_campaign import build as build_synthetic_campaign
-
+    from evals.synthetic_campaign import build
     from mergecraft.evals.release import RELEASE_BAR_CASES_PER_CLASS
 
-    campaign = build_synthetic_campaign(
+    campaign = build(
         paths.input_dir,
         clean=RELEASE_BAR_CASES_PER_CLASS,
         defective=RELEASE_BAR_CASES_PER_CLASS,
@@ -247,13 +269,18 @@ def run_dry_run(
     resolved = out.expanduser().resolve()
     if _inside_checkout(resolved, root):
         raise ValueError(f"OUT must resolve outside the checkout: {out}")
-    if campaign_id == "published" or not campaign_id.startswith("synthetic-"):
-        raise ValueError("the dry-run campaign id must be synthetic- and not published")
+    if (
+        campaign_id == "published"
+        or not campaign_id.startswith("synthetic-")
+        or _SAFE_CAMPAIGN_ID.fullmatch(campaign_id) is None
+    ):
+        raise ValueError(
+            "the dry-run campaign id must be one safe synthetic- path component and not published"
+        )
 
     input_dir = resolved / "evals" / "campaigns" / campaign_id
     results_dir = resolved / "evals" / "results" / "campaigns" / campaign_id
     paths = _Paths(
-        out=resolved,
         input_dir=input_dir,
         results_dir=results_dir,
         campaign_id=campaign_id,
