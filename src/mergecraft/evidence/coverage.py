@@ -6,11 +6,12 @@ recorded that. This module accounts for it, as structural evidence.
 * **The universe** is every changed hunk of the authoritative PR diff, read with
   :func:`mergecraft.analyzers.scope.parse_diff_scope` (deleted-only hunks included,
   binary headers excluded).
-* **Covered** means an observed read returned at least one of the hunk's added lines.
-  Receiving the diff is not evidence that it was read. A hunk that adds no line (a
-  deletion) has no added line a read could return, and its removed lines are visible
-  only in the diff, so it is covered when an observed read showed its diff section.
-  A hunk nothing covers is *uncovered*,
+* **Covered** means every added line in the hunk lies in an observed read range.
+  Receiving the diff is not evidence that it was read. A partly read hunk is
+  uncovered and its rows name the unread added-line spans. A hunk that adds no line
+  (a deletion) has no added line a read could return, and its removed lines are
+  visible only in the diff, so it is covered when an observed read showed its diff
+  section. A hunk nothing covers is *uncovered*,
   never *unknown* — the opposite of the trajectory auditor's silence rule, on purpose,
   because this check gates the verdict.
 * **No observed read at all** leaves every delivered hunk ``not_observed``, because
@@ -57,7 +58,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
     from mergecraft.config.settings import RepoSettings
-    from mergecraft.evidence.diff_coverage import DiffCoverageBreakdown
+    from mergecraft.evidence.diff_coverage import DiffCoverageBreakdown, LineRange
     from mergecraft.mcp.context import ToolContext
     from mergecraft.mcp.tool_state import ToolState
 
@@ -96,14 +97,6 @@ def _excluded_by_policy(hunk: Hunk, change: ChangeSet) -> bool:
     return not finding_survives_generated_policy(hunk.path, change=change)
 
 
-def _hunk_was_read(hunk: Hunk, covered: Mapping[str, Sequence[tuple[int, int]]]) -> bool:
-    """True when an observed read covered any line of ``hunk``."""
-    for start, end in covered.get(hunk.path, ()):
-        if start <= hunk.end_line and hunk.start_line <= end:
-            return True
-    return False
-
-
 def _added_lines_by_path(diff_text: str) -> dict[str, set[int]]:
     """Return the new-side line numbers of every added line, keyed by path."""
     from mergecraft.evidence.diff_coverage import parse_diff_toc
@@ -126,23 +119,84 @@ def _hunk_adds_lines(hunk: Hunk, added: Mapping[str, set[int]]) -> bool:
     return any(hunk.start_line <= line <= hunk.end_line for line in lines)
 
 
-def _uncovered_known(
-    universe: Sequence[Hunk],
-    *,
-    covered_lines: Mapping[str, Sequence[tuple[int, int]]],
-    reads_observed: bool,
-) -> list[Hunk]:
-    """Return the hunks no observed read covered.
+def _read_ranges(
+    path: str, covered: Mapping[str, Sequence[tuple[int, int]]]
+) -> tuple[LineRange, ...]:
+    """Return the observed read ranges for ``path`` as merged ``LineRange``s."""
+    from mergecraft.evidence.diff_coverage import LineRange, _merge_ranges
 
-    Delivery is not comprehension: a hunk is covered only when an observed read
-    returned at least one of its lines. ``reads_observed=False`` means nothing
-    shows the reviewer opened anything at all, so every hunk is uncovered. The
-    read evidence is :mod:`mergecraft.evidence.diff_coverage`'s line ranges — the
-    same layer the auditor and the pre-submit nudge use.
+    ranges = [
+        LineRange(start, end) for start, end in covered.get(path, ()) if start > 0 and end >= start
+    ]
+    return _merge_ranges(ranges)
+
+
+def _hunk_added_ranges(hunk: Hunk, added: Mapping[str, set[int]]) -> tuple[LineRange, ...]:
+    """Return the hunk's added lines as consecutive merged ``LineRange``s."""
+    from mergecraft.evidence.diff_coverage import LineRange, _merge_ranges
+
+    lines = sorted(
+        line for line in added.get(hunk.path, ()) if hunk.start_line <= line <= hunk.end_line
+    )
+    return _merge_ranges(LineRange(line, line) for line in lines)
+
+
+def _hunk_unread_spans(
+    hunk: Hunk,
+    added: Mapping[str, set[int]],
+    covered: Mapping[str, Sequence[tuple[int, int]]],
+) -> tuple[LineRange, ...]:
+    """Return the added-line spans of ``hunk`` no observed read range covered."""
+    from mergecraft.evidence.diff_coverage import _subtract
+
+    return _subtract(
+        _hunk_added_ranges(hunk, added),
+        _read_ranges(hunk.path, covered),
+    )
+
+
+def _expand_native_diff_read_hunks(
+    state: ToolState,
+    authoritative: str,
+    covered: Mapping[str, Sequence[tuple[int, int]]],
+) -> dict[str, list[tuple[int, int]]]:
+    """Let a native diff-file read span cover the hunk section it showed.
+
+    A native read of the diff path returns a line span inside a unified-diff
+    hunk; when its span overlaps a hunk's added lines, the reviewer showed that
+    hunk section. Source reads stay line-exact: only native diff-file spans
+    (``diff_read_path`` set) keep the hunk-level read contract.
     """
-    if not reads_observed:
-        return list(universe)
-    return [hunk for hunk in universe if not _hunk_was_read(hunk, covered_lines)]
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    repo = primary_repo_state(state)
+    diff_paths = {path for path in (repo.diff_path, repo.incremental_diff_path) if path}
+    if not diff_paths:
+        return {path: list(ranges) for path, ranges in covered.items()}
+    calls = (getattr(state, "tool_calls", None) or [])[
+        getattr(state, "review_scope_tool_call_start", 0) :
+    ]
+    native_diff_read = any(
+        call.ok
+        and call.outcome_ok is not False
+        and call.intent == "read"
+        and call.diff_read_path in diff_paths
+        for call in calls
+    )
+    expanded = {path: list(ranges) for path, ranges in covered.items()}
+    if not native_diff_read:
+        return expanded
+    added = _added_lines_by_path(authoritative)
+    for hunk in coverage_universe(authoritative):
+        if not _hunk_adds_lines(hunk, added):
+            continue
+        ranges = covered.get(hunk.path, ())
+        if not any(start <= hunk.end_line and hunk.start_line <= end for start, end in ranges):
+            continue
+        expanded.setdefault(hunk.path, []).extend(
+            (span.start, span.end) for span in _hunk_added_ranges(hunk, added)
+        )
+    return expanded
 
 
 def account_coverage(
@@ -188,26 +242,9 @@ def account_coverage(
     delivered = set(universe if delivered_diff is None else coverage_universe(delivered_diff))
     scope = parse_diff_scope(authoritative_diff)
     change: ChangeSet = {"changed_paths": changed_paths_from_scope(scope)}
-    uncovered_hunks = set(
-        _uncovered_known(
-            universe,
-            covered_lines=covered_lines or {},
-            reads_observed=reads_observed,
-        )
-    )
-    if reads_observed:
-        # A hunk that adds no line — a deletion, or a hunk git renders with only
-        # context — has no added line an observed read could return, and its
-        # removed lines are visible only in the diff. It is covered when an
-        # observed read showed its diff section; delivery is not evidence, and
-        # neither is reading the file's current content.
-        added = _added_lines_by_path(authoritative_diff)
-        sections_read = set(section_read_paths)
-        uncovered_hunks = {
-            hunk
-            for hunk in uncovered_hunks
-            if _hunk_adds_lines(hunk, added) or hunk.path not in sections_read
-        }
+    added = _added_lines_by_path(authoritative_diff)
+    observed = covered_lines or {}
+    sections_read = set(section_read_paths)
 
     rows: list[UncoveredRange] = []
     covered_hunks = 0
@@ -215,7 +252,22 @@ def account_coverage(
     lines_covered = 0
     for hunk in universe:
         lines_total += hunk.lines
-        if hunk not in uncovered_hunks:
+        if _hunk_adds_lines(hunk, added):
+            unread = (
+                _hunk_unread_spans(hunk, added, observed)
+                if reads_observed
+                else _hunk_added_ranges(hunk, added)
+            )
+            covered = not unread
+        else:
+            # A hunk that adds no line — a deletion, or a hunk git renders with only
+            # context — has no added line an observed read could return, and its
+            # removed lines are visible only in the diff. It is covered when an
+            # observed read showed its diff section; delivery is not evidence, and
+            # neither is reading the file's current content.
+            covered = reads_observed and hunk.path in sections_read
+            unread = ()
+        if covered:
             covered_hunks += 1
             lines_covered += hunk.lines
             continue
@@ -227,11 +279,22 @@ def account_coverage(
             cause = "not_observed"
         else:
             cause = "not_delivered"
-        rows.append(
-            UncoveredRange(
-                path=hunk.path, start_line=hunk.start_line, end_line=hunk.end_line, cause=cause
+        if _hunk_adds_lines(hunk, added):
+            for span in unread:
+                rows.append(
+                    UncoveredRange(
+                        path=hunk.path,
+                        start_line=span.start,
+                        end_line=span.end,
+                        cause=cause,
+                    )
+                )
+        else:
+            rows.append(
+                UncoveredRange(
+                    path=hunk.path, start_line=hunk.start_line, end_line=hunk.end_line, cause=cause
+                )
             )
-        )
 
     unknown_rows = 0
     for path in dict.fromkeys(unreviewable_paths):
@@ -355,6 +418,7 @@ def coverage_section_for_state(state: ToolState) -> CoverageSection | None:
         return None
     breakdown = _read_breakdown(state, authoritative, delivered_diffs)
     observed, covered = _read_evidence(state, authoritative, breakdown)
+    covered = _expand_native_diff_read_hunks(state, authoritative, covered)
     # Files whose diff section an observed read showed. This is the only evidence
     # that can cover a hunk which adds no line.
     sections_read = (

@@ -165,8 +165,9 @@ with its own reason. Each fresh run still posts its own review.
 
 **Changed-line coverage.** A verdict is only worth reading if the whole change
 reached the reviewer. At the end of the run mergeCraft accounts for every
-changed hunk of the PR diff: a hunk is *covered* only when an observed read
-returned lines inside it. Receiving the diff is not evidence that it was read, so
+changed hunk of the PR diff: a hunk is *covered* only when every added line in
+it lies in an observed read range; a partly read hunk is uncovered and its
+unread added-line spans are reported. Receiving the diff is not evidence that it was read, so
 reading another file covers nothing, and neither does a command whose printed
 lines cannot be told from the command line — `tail`, `grep`, `rg`, `awk`, `git diff`/
 `git log`/`git grep` and any pipeline. A whole-file read (`cat`, `bat`, `less`, `more`,
