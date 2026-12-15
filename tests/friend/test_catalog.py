@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -94,3 +96,36 @@ def test_catalog_route_needs_the_session_token(
     assert response.status_code == 401
     assert response.json()["error"]["code"] == "unauthorized"
     assert client.get(_url(workspace), headers=auth).status_code == 200
+
+
+@pytest.mark.xfail(reason="green after W4", strict=True)
+@pytest.mark.parametrize("where", ["inside", "outside"])
+def test_catalog_route_refuses_a_linked_config_yaml(
+    tmp_path: Path,
+    client: Any,
+    auth: dict[str, str],
+    workspace: Any,
+    friend_repo: Path,
+    where: str,
+) -> None:
+    """D10: a symlinked config.yaml answers 409 like every other route, leaking nothing."""
+    label = "INSIDE_LEAK" if where == "inside" else "OUTSIDE_LEAK"
+    target = friend_repo / "linked-target.yaml" if where == "inside" else tmp_path / "outside.yaml"
+    target.write_text(f"providers:\n  - label: {label}\n    harness: opencode\n", encoding="utf-8")
+    config = friend_repo / ".mergecraft" / "config.yaml"
+    config.unlink()
+    os.symlink(target, config)
+
+    response = client.get(_url(workspace), headers=auth)
+
+    assert response.status_code == 409, response.text
+    assert response.json() == {
+        "error": {
+            "code": "unsafe-path",
+            "message": (
+                ".mergecraft/config.yaml is a symbolic link or leaves the workspace; "
+                "nothing was written"
+            ),
+        }
+    }
+    assert label not in response.text
