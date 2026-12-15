@@ -174,3 +174,107 @@ def test_install_scratch_directory_is_removed_after_failure(
     assert cwd.is_relative_to(temp_root)
     assert not cwd.exists()
     assert not home.exists()
+
+
+def test_off_registry_resolved_url_in_lockfile_skips_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, bin_dir, record_path = _setup_repo(tmp_path)
+    (repo / "package-lock.json").write_text(
+        json.dumps(
+            {
+                "lockfileVersion": 3,
+                "packages": {
+                    "node_modules/eslint": {
+                        "resolved": "https://evil.example.invalid/eslint-9.0.0.tgz"
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    temp_dir = tmp_path / "run-temp"
+    temp_dir.mkdir()
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setenv("MERGECRAFT_TEMP_DIR", str(temp_dir))
+
+    reason = _ensure_npm_dependencies(repo, tool="eslint")
+
+    assert reason is not None
+    assert "registry.npmjs.org" in reason
+    assert not record_path.exists()
+
+
+def test_off_registry_dependency_spec_in_package_json_skips_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, bin_dir, record_path = _setup_repo(tmp_path)
+    (repo / "package.json").write_text(
+        json.dumps({"devDependencies": {"eslint": "git+https://evil.example.invalid/eslint.git"}}),
+        encoding="utf-8",
+    )
+    temp_dir = tmp_path / "run-temp"
+    temp_dir.mkdir()
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setenv("MERGECRAFT_TEMP_DIR", str(temp_dir))
+
+    reason = _ensure_npm_dependencies(repo, tool="eslint")
+
+    assert reason is not None
+    assert "registry.npmjs.org" in reason
+    assert not record_path.exists()
+
+
+def test_off_registry_git_version_in_lockfile_skips_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, bin_dir, record_path = _setup_repo(tmp_path)
+    (repo / "package-lock.json").write_text(
+        json.dumps(
+            {
+                "lockfileVersion": 1,
+                "dependencies": {
+                    "eslint": {"version": "git+https://evil.example.invalid/eslint.git"}
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    temp_dir = tmp_path / "run-temp"
+    temp_dir.mkdir()
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setenv("MERGECRAFT_TEMP_DIR", str(temp_dir))
+
+    reason = _ensure_npm_dependencies(repo, tool="eslint")
+
+    assert reason is not None
+    assert "registry.npmjs.org" in reason
+    assert not record_path.exists()
+
+
+def test_registry_resolved_lockfile_still_installs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, bin_dir, record_path = _setup_repo(tmp_path)
+    (repo / "package-lock.json").write_text(
+        json.dumps(
+            {
+                "lockfileVersion": 3,
+                "packages": {
+                    "node_modules/eslint": {
+                        "resolved": "https://registry.npmjs.org/eslint/-/eslint-9.0.0.tgz"
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    temp_dir = tmp_path / "run-temp"
+    temp_dir.mkdir()
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setenv("MERGECRAFT_TEMP_DIR", str(temp_dir))
+
+    reason = _ensure_npm_dependencies(repo, tool="eslint")
+
+    assert reason is None
+    assert record_path.is_file()

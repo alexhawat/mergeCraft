@@ -11,6 +11,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlparse
 
 from loguru import logger
 
@@ -423,6 +424,108 @@ def find_repo_binary(repo_root: Path, binary: str) -> RepoToolResolution | None:
 NPM_REGISTRY_URL = "https://registry.npmjs.org/"
 _NPM_LOCKFILES = ("package-lock.json", "npm-shrinkwrap.json")
 _NPM_ALLOWED_ENV_KEYS = ("PATH", "HOME", "LANG", "LC_ALL")
+_NPM_DEPENDENCY_FIELDS = (
+    "dependencies",
+    "devDependencies",
+    "optionalDependencies",
+    "peerDependencies",
+)
+_NPM_ALIAS_SPEC_RE = re.compile(
+    r"^(?:@[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*(?:@[^\s:/\\]+)?$"
+)
+
+
+def _npm_registry_url_ok(value: str) -> bool:
+    """Return whether ``value`` is an https URL under mergeCraft's npm registry."""
+    registry = urlparse(NPM_REGISTRY_URL)
+    parsed = urlparse(value)
+    return (
+        parsed.scheme.lower() == registry.scheme.lower()
+        and parsed.netloc.lower() == registry.netloc.lower()
+        and parsed.path.startswith(registry.path or "/")
+        and parsed.username is None
+        and parsed.password is None
+    )
+
+
+def _npm_dependency_spec_ok(spec: object) -> bool:
+    """Return whether a package.json dependency spec names only the registry."""
+    if not isinstance(spec, str):
+        return False
+    value = spec.strip()
+    if not value:
+        return False
+    if "://" in value:
+        return _npm_registry_url_ok(value)
+    if value.startswith("npm:"):
+        return bool(_NPM_ALIAS_SPEC_RE.match(value[4:]))
+    if any(char in value for char in (":", "/", "\\")):
+        return False
+    return not value.startswith(".")
+
+
+def _npm_lockfile_source_value_ok(key: str, value: object) -> bool:
+    """Return whether a lockfile source field names only mergeCraft's registry."""
+    if key == "resolved":
+        return isinstance(value, str) and _npm_registry_url_ok(value)
+    if key in {"from", "version"} and isinstance(value, str):
+        if "://" in value:
+            return _npm_registry_url_ok(value)
+        lowered = value.lower()
+        return not lowered.startswith(
+            (
+                "git@",
+                "git+",
+                "git:",
+                "file:",
+                "link:",
+                "workspace:",
+                "github:",
+                "gitlab:",
+                "bitbucket:",
+                "http:",
+                "https:",
+            )
+        )
+    return True
+
+
+def _npm_lockfile_sources_ok(node: object) -> bool:
+    """Reject any lockfile dependency source outside mergeCraft's npm registry."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if not _npm_lockfile_source_value_ok(str(key), value):
+                return False
+            if not _npm_lockfile_sources_ok(value):
+                return False
+        return True
+    if isinstance(node, list):
+        return all(_npm_lockfile_sources_ok(item) for item in node)
+    return True
+
+
+def _npm_sources_are_registry_only(repo_root: Path) -> bool:
+    """Return whether package.json and every lockfile resolve only via the registry."""
+    payload = _package_json(repo_root)
+    for field in _NPM_DEPENDENCY_FIELDS:
+        deps = payload.get(field)
+        if deps is None:
+            continue
+        if not isinstance(deps, dict):
+            return False
+        if any(not _npm_dependency_spec_ok(spec) for spec in deps.values()):
+            return False
+    for lockfile_name in _NPM_LOCKFILES:
+        lockfile = repo_root / lockfile_name
+        if not lockfile.is_file():
+            continue
+        try:
+            data = json.loads(lockfile.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        if not _npm_lockfile_sources_ok(data):
+            return False
+    return True
 
 
 def _npm_install_environment(cache_dir: Path, home_dir: Path) -> dict[str, str]:
@@ -466,6 +569,8 @@ def _ensure_npm_dependencies(repo_root: Path, *, tool: str) -> str | None:
         repo_root, tool
     ):
         return f"skipped {tool}: not declared in package.json"
+    if not _npm_sources_are_registry_only(repo_root):
+        return f"skipped {tool}: dependency source outside {NPM_REGISTRY_URL} cannot be installed"
     if shutil.which("npm") is None:
         return f"skipped {tool}: npm unavailable to install repo dependencies"
     logger.info("installing npm dependencies for repo-native {}", tool)
