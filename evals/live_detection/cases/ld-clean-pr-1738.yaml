@@ -1,0 +1,11 @@
+schema_version: 1
+case_id: ld-clean-pr-1738
+kind: clean
+repo: alexhawat/mergeCraft
+pr_number: 1738
+merge_sha: d6717433061ede5980a626e9fae5076e62539632
+fix_or_revert_sha: null
+locations: []
+human_confirmed: false
+mined_at: '2026-12-15T15:44:23.795047+00:00'
+notes: 'fix(friend): accept my-ci''s preview pull without paths'
