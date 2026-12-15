@@ -16,7 +16,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 from tests.evals.fixtures.synthetic_campaign import build, write_runs
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -47,7 +46,6 @@ def _run(protocol_path: Path, results_dir: Path, *extra: str) -> subprocess.Comp
     )
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_synthetic_review_refuses_a_non_synthetic_protocol(tmp_path: Path) -> None:
     campaign = build(tmp_path / "campaign", clean=4, defective=4, synthetic=False)
     result = _run(campaign.protocol_path, campaign.results_dir, "--synthetic-review")
@@ -59,7 +57,6 @@ def test_synthetic_review_refuses_a_non_synthetic_protocol(tmp_path: Path) -> No
     assert not (campaign.root / "attempts.jsonl").exists()
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_synthetic_review_refuses_non_synthetic_ids_even_when_protocol_is_marked(
     tmp_path: Path,
 ) -> None:
@@ -74,7 +71,6 @@ def test_synthetic_review_refuses_non_synthetic_ids_even_when_protocol_is_marked
     assert not (campaign.root / "attempts.jsonl").exists()
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_synthetic_review_marks_every_result_as_synthetic(tmp_path: Path) -> None:
     from evals.repeated_detection import summarize_campaign
 

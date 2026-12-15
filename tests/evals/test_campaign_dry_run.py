@@ -73,13 +73,11 @@ def _output_lines(result: subprocess.CompletedProcess[str]) -> list[str]:
     return [line.strip() for line in (result.stdout + result.stderr).splitlines() if line.strip()]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_dry_run_ends_on_the_gate_synthetic_refusal(dry_run: _DryRun) -> None:
     assert dry_run.result.returncode == 0, dry_run.result.stdout + dry_run.result.stderr
     assert _output_lines(dry_run.result)[-1] == _REFUSAL
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_dry_run_writes_at_the_release_bar_outside_the_checkout(dry_run: _DryRun) -> None:
     assert dry_run.result.returncode == 0, dry_run.result.stdout + dry_run.result.stderr
     campaign = dry_run.out / "evals" / "campaigns" / _CAMPAIGN_ID
@@ -95,7 +93,6 @@ def test_the_dry_run_writes_at_the_release_bar_outside_the_checkout(dry_run: _Dr
     assert (results / "report.md").is_file()
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_dry_run_leaves_git_status_unchanged(dry_run: _DryRun) -> None:
     assert dry_run.result.returncode == 0, dry_run.result.stdout + dry_run.result.stderr
     assert dry_run.status_after == dry_run.status_before
@@ -103,7 +100,6 @@ def test_the_dry_run_leaves_git_status_unchanged(dry_run: _DryRun) -> None:
     assert "evals/results/campaigns" not in dry_run.status_after
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_an_out_inside_the_checkout_exits_2_and_writes_nothing() -> None:
     inside = _REPO_ROOT / f".dry-run-inside-{uuid.uuid4().hex}"
     try:
@@ -114,7 +110,6 @@ def test_an_out_inside_the_checkout_exits_2_and_writes_nothing() -> None:
         shutil.rmtree(inside, ignore_errors=True)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_published_campaign_id_exits_2_and_writes_nothing(tmp_path: Path) -> None:
     out = tmp_path / "out"
     result = _run(out, "--campaign-id", "published")
