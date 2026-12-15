@@ -1,0 +1,114 @@
+"""Changed-line coverage counts the lines actually read.
+
+A one-line read of a new file does not mark the whole hunk covered: a hunk is
+covered only when every added line in it lies in an observed read range. A
+partly read hunk is uncovered and its rows name the unread added-line spans.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pytest
+
+from mergecraft.evidence.coverage import coverage_section_for_state
+from mergecraft.evidence.trajectory import ToolCallRecord, record_tool_call
+from mergecraft.mcp.tool_state import init_tool_state, primary_repo_state
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from mergecraft.evidence.packet import CoverageSection
+
+
+def _big_new_file(lines: int = 2000) -> str:
+    body = "".join(f"+line {number}\n" for number in range(1, lines + 1))
+    return (
+        "diff --git a/src/big.py b/src/big.py\n"
+        "--- /dev/null\n"
+        "+++ b/src/big.py\n"
+        f"@@ -0,0 +1,{lines} @@\n"
+        f"{body}"
+    )
+
+
+def _deletion_diff() -> str:
+    return (
+        "diff --git a/src/dead.py b/src/dead.py\n"
+        "--- a/src/dead.py\n"
+        "+++ b/src/dead.py\n"
+        "@@ -1,2 +0,0 @@\n"
+        "-gone one\n"
+        "-gone two\n"
+    )
+
+
+def _section(
+    tmp_path: Path,
+    diff_text: str,
+    *,
+    commands: list[str],
+) -> CoverageSection:
+    diff_path = tmp_path / "pr-1.diff"
+    diff_path.write_text(diff_text, encoding="utf-8")
+    state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
+    primary_repo_state(state).diff_path = str(diff_path)
+    state.coverage.authoritative_diff = diff_text
+    if commands:
+        for command in commands:
+            record_tool_call(state, tool="shell", arguments={"command": command}, ok=True)
+    else:
+        state.tool_calls = [
+            ToolCallRecord(
+                sequence=1,
+                tool="shell",
+                signature="s1",
+                intent="read",
+                ok=True,
+            )
+        ]
+    section = coverage_section_for_state(state)
+    assert section is not None
+    return section
+
+
+@pytest.mark.xfail(reason="green after W4", strict=True)
+def test_one_line_read_of_a_new_2000_line_file_leaves_the_rest_uncovered(
+    tmp_path: Path,
+) -> None:
+    section = _section(tmp_path, _big_new_file(), commands=["sed -n 1p src/big.py"])
+
+    assert section.complete is False
+    assert section.hunks_covered == 0
+    assert section.hunks_total == 1
+    rows = [row for row in section.uncovered if row.cause != "excluded_generated"]
+    assert rows
+    assert {(row.path, row.start_line, row.end_line) for row in rows} == {("src/big.py", 2, 2000)}
+
+
+def test_every_added_line_read_in_two_halves_is_complete(tmp_path: Path) -> None:
+    section = _section(
+        tmp_path,
+        _big_new_file(100),
+        commands=["sed -n 1,50p src/big.py", "sed -n 51,100p src/big.py"],
+    )
+
+    assert section.complete is True
+    assert section.hunks_covered == 1
+    assert section.uncovered == []
+
+
+def test_a_deletion_only_hunk_is_still_covered_by_its_diff_section(tmp_path: Path) -> None:
+    diff_path = tmp_path / "pr-1.diff"
+    diff = _deletion_diff()
+    diff_path.write_text(diff, encoding="utf-8")
+    state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
+    primary_repo_state(state).diff_path = str(diff_path)
+    state.coverage.authoritative_diff = diff
+    record_tool_call(state, tool="shell", arguments={"command": f"cat {diff_path}"}, ok=True)
+
+    section = coverage_section_for_state(state)
+
+    assert section is not None
+    assert section.complete is True
+    assert section.uncovered == []
