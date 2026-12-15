@@ -50,6 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generated from the published campaign by `make docs`, with 95 percent intervals for precision,
   recall, unsafe-approval rate and false-block rate, or remains "not yet measured" until a
   passing campaign is published.
+- Local review runs git on the hardened fixed tier and does not read the global configuration, so
+  a global `safe.directory` entry is no longer read as an ownership exemption. A repository git
+  refuses for ownership exits with the configuration-error code and a message naming
+  `safe.directory` and the path.
 
 ### Fixed
 
@@ -134,13 +138,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `output_tokens`), so a Gemini run's cost no longer leaves them out and a run near a token or
   cost limit reaches it sooner, and assistant text sent in several chunks is joined instead of
   keeping only the last chunk.
-
-### Changed
-
-- Local review runs git on the hardened fixed tier and does not read the global configuration, so
-  a global `safe.directory` entry is no longer read as an ownership exemption. A repository git
-  refuses for ownership exits with the configuration-error code and a message naming
-  `safe.directory` and the path.
 
 ### Internal
 
