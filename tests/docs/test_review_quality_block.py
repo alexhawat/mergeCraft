@@ -18,6 +18,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+import pytest
+
 from tests.docs.support import load_script_module
 from tests.evals.fixtures.synthetic_campaign import build, write_runs
 
@@ -36,11 +38,18 @@ def _summary() -> dict[str, Any]:
     return {
         "schema_version": "1.0.0",
         "campaign_id": "published",
+        "split": "held-out",
+        "protocol_sha256": "a" * 64,
+        "campaign_sha256": "b" * 64,
         "campaign_date": "2026-12-15",
         "corpus_commit": "b" * 40,
         "mergecraft_commit": "c" * 40,
-        "case_count": 5,
+        "input_result_sha256": {},
+        "case_count": 8,
         "repetitions": 3,
+        "bootstrap_samples": 10000,
+        "bootstrap_seed": 0,
+        "label_receipt": {},
         "providers": [
             {
                 "model": "anthropic/example-a",
@@ -59,15 +68,36 @@ def _summary() -> dict[str, Any]:
     }
 
 
-def _cases() -> dict[str, Any]:
-    rows = [{"case_id": f"defective-{index}", "class": "defective"} for index in range(1, 4)] + [
-        {"case_id": f"clean-{index}", "class": "clean"} for index in range(1, 3)
-    ]
-    return {
-        "cases": [
-            {"case_id": row["case_id"], "provenance": {"class": row["class"]}} for row in rows
-        ]
+def _case_entry(index: int, case_class: str) -> dict[str, Any]:
+    repo = f"example-org/example-{case_class}-{index}"
+    provenance: dict[str, Any] = {
+        "source_repo": repo,
+        "pull_url": f"https://github.com/{repo}/pull/1",
+        "base_sha": "a" * 40,
+        "head_sha": "b" * 40,
+        "fix_commit_url": (
+            f"https://github.com/{repo}/commit/{'c' * 40}" if case_class == "defective" else None
+        ),
+        "licence_spdx": "MIT",
+        "licence_url": f"https://github.com/{repo}/blob/{'b' * 40}/LICENSE",
+        "selected_by": f"sample:1:{'d' * 64}:1",
+        "class": case_class,
     }
+    return {"case_id": f"{case_class}-{index}", "provenance": provenance}
+
+
+def _cases() -> dict[str, Any]:
+    rows = [_case_entry(index, "defective") for index in range(1, 5)] + [
+        _case_entry(index, "clean") for index in range(1, 5)
+    ]
+    return {"schema_version": "1.0.0", "campaign_id": "published", "cases": rows}
+
+
+def test_the_formatter_validates_the_summary_contract() -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        _generator().format_review_quality_block({"campaign_id": "published"})
 
 
 def test_the_formatter_writes_each_rate_with_its_interval() -> None:
@@ -82,7 +112,7 @@ def test_the_formatter_writes_each_rate_with_its_interval() -> None:
     assert "anthropic/example-a" in block
     assert "published" in block
     assert "2026-12-15" in block
-    assert "3 defect-bearing, 2 clean" in block
+    assert "4 defect-bearing, 4 clean" in block
     assert "evals/results/campaigns/published/report.md" in block
 
 

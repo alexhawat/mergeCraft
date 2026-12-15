@@ -117,6 +117,25 @@ def test_a_published_campaign_id_exits_2_and_writes_nothing(tmp_path: Path) -> N
     assert not out.exists()
 
 
+@pytest.mark.parametrize(
+    "campaign_id",
+    ["synthetic-../escape", "synthetic-bad/name", "synthetic-$(touch pwned)"],
+)
+def test_an_unsafe_campaign_id_exits_2_and_writes_nothing(tmp_path: Path, campaign_id: str) -> None:
+    out = tmp_path / "out"
+    result = _run(out, "--campaign-id", campaign_id)
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert not out.exists()
+    assert not (tmp_path / "pwned").exists()
+
+
+def test_an_out_path_with_spaces_is_quoted(tmp_path: Path) -> None:
+    out = tmp_path / "out with spaces"
+    result = _run(out)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _output_lines(result)[-1] == _REFUSAL
+
+
 def test_the_runbook_step_pins_the_frozen_receipt_hash_in_the_manifest(
     dry_run: _DryRun,
 ) -> None:
