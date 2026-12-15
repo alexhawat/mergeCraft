@@ -214,6 +214,9 @@ def _expand_native_diff_read_hunks(
         entry = entries.get(hunk.path)
         if entry is None:
             continue
+        ranges = covered.get(hunk.path, ())
+        if not any(start <= hunk.end_line and hunk.start_line <= end for start, end in ranges):
+            continue
         hunk_pairs = [
             (diff_line, source_line)
             for diff_line, source_line in entry.line_map
