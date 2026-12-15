@@ -117,7 +117,6 @@ def test_a_published_campaign_id_exits_2_and_writes_nothing(tmp_path: Path) -> N
     assert not out.exists()
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_the_runbook_step_pins_the_frozen_receipt_hash_in_the_manifest(
     dry_run: _DryRun,
 ) -> None:
