@@ -15,11 +15,12 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any
-
-import pytest
+from typing import TYPE_CHECKING, Any
 
 from mergecraft.analyzers.detect import _ensure_npm_dependencies
+
+if TYPE_CHECKING:
+    import pytest
 
 _ALLOWED_ENV = {"PATH", "HOME", "npm_config_cache", "LANG", "LC_ALL"}
 
@@ -85,7 +86,6 @@ def _run_install(
     return reason, json.loads(record_path.read_text(encoding="utf-8")), repo, temp_dir
 
 
-@pytest.mark.xfail(reason="green after W7", strict=True)
 def test_install_argv_and_environment_are_scrubbed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -115,7 +115,6 @@ def test_install_argv_and_environment_are_scrubbed(
     assert record["env_keys"] == sorted(env)
 
 
-@pytest.mark.xfail(reason="green after W7", strict=True)
 def test_install_runs_in_scratch_directory_and_moves_node_modules_to_checkout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
