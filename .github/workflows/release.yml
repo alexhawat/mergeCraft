@@ -207,7 +207,8 @@ jobs:
           PUBLISHED_DETECTION_INPUTS: evals/campaigns/published
         run: |
           set -euo pipefail
-          uv run python scripts/release_detection_gate.py --version "$RELEASE_VERSION" -- \
+          uv run python scripts/release_detection_gate.py --version "$RELEASE_VERSION" \
+            --published-inputs "$PUBLISHED_DETECTION_INPUTS" -- \
             uv run mergecraft eval gate \
               --require-published-detection "$PUBLISHED_DETECTION" \
               --published-manifest-root "$PUBLISHED_DETECTION_INPUTS"

@@ -3,7 +3,8 @@
 
 Usage::
 
-    release_detection_gate.py --version <release version> -- <check command ...>
+    release_detection_gate.py --version <release version> \
+        [--published-inputs <dir>] -- <check command ...>
 
 The check command (``mergecraft eval gate --require-published-detection ...``)
 runs first. When it passes, this script exits 0 and writes nothing of its own.
@@ -12,10 +13,13 @@ When the check refuses the result (it exits with ``REFUSAL_EXIT_CODE``, the
 code ``mergecraft eval gate`` exits with when it refuses), there is no passing
 published result:
 
-* a prerelease version (PEP 440 ``a``, ``b``, ``rc`` or ``dev``) gets a
-  ``::warning`` annotation and exit 0, so a prerelease can still be published;
-* any other version gets an ``::error`` annotation and exit 1. A version that is
-  not a PEP 440 version is treated as a final release.
+* while the ``--published-inputs`` directory does not exist, a prerelease
+  version (PEP 440 ``a``, ``b``, ``rc`` or ``dev``) gets a ``::warning``
+  annotation and exit 0, so a prerelease can still be published; any other
+  version gets an ``::error`` annotation and exit 1. A version that is not a
+  PEP 440 version is treated as a final release;
+* when the ``--published-inputs`` directory exists, a refusal fails every
+  version, prereleases included, with an ``::error`` annotation and exit 1.
 
 Any other non-zero exit, or a check command that cannot start, means the check
 did not reach a verdict (a crash, a missing tool). That is an ``::error`` and
@@ -28,6 +32,7 @@ import argparse
 import re
 import subprocess
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -78,7 +83,7 @@ def run_check(command: Sequence[str]) -> int:
         return 127
 
 
-def decide(version: str, check_returncode: int) -> int:
+def decide(version: str, check_returncode: int, *, published_inputs_present: bool = False) -> int:
     """Print the annotation for a failed check and return this script's exit code."""
     if check_returncode == 0:
         return 0
@@ -87,6 +92,14 @@ def decide(version: str, check_returncode: int) -> int:
             f"::error title={_TITLE}::The published-detection check did not reach a verdict "
             f"(check exit {check_returncode}; a refusal exits {REFUSAL_EXIT_CODE}). "
             f"Release {version or '<no version>'} is refused until the check runs."
+        )
+        return 1
+    if published_inputs_present:
+        print(
+            f"::error title={_TITLE}::No passing published detection result "
+            f"(check exit {check_returncode}). Release {version or '<no version>'} is "
+            "refused: a published campaign input exists, so every release needs a passing "
+            "result (evals/release-criteria.md)."
         )
         return 1
     if is_prerelease(version):
@@ -110,6 +123,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         description="Run the published-detection check; warn on a prerelease, refuse otherwise."
     )
     parser.add_argument("--version", required=True, help="The version being released.")
+    parser.add_argument(
+        "--published-inputs",
+        type=Path,
+        default=None,
+        help="Published campaign inputs directory; when it exists, a refusal fails every version.",
+    )
     parser.add_argument("command", nargs=argparse.REMAINDER, help="The check, after `--`.")
     args = parser.parse_args(argv)
     command = list(args.command)
@@ -117,7 +136,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         command = command[1:]
     if not command:
         parser.error("give the check command after `--`")
-    return decide(args.version, run_check(command))
+    published_inputs_present = args.published_inputs is not None and args.published_inputs.exists()
+    return decide(
+        args.version,
+        run_check(command),
+        published_inputs_present=published_inputs_present,
+    )
 
 
 if __name__ == "__main__":

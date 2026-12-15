@@ -864,6 +864,7 @@ def summarize_campaign(protocol_path: Path, results_dir: Path) -> dict[str, obje
         "campaign_sha256": campaign.protocol.campaign_sha256,
         "corpus_commit": campaign.manifest.corpus_commit,
         "mergecraft_commit": all_results[campaign.manifest.models[0]][0][0].pins.mergecraft_commit,
+        "campaign_date": min(result.pins.recorded_at for result in loaded_runs).date().isoformat(),
         "reserved_spend_usd": campaign.manifest.reserved_spend_usd * campaign.protocol.repetitions,
         "campaign_spend_ceiling_usd": campaign.manifest.total_campaign_spend_ceiling_usd,
         "input_result_sha256": result_hashes,
