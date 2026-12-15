@@ -14,7 +14,7 @@ from mergecraft.redaction_sentinel import REDACTION_SENTINEL
 from mergecraft.redaction_structured import redact_structured_value
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
 # The key may carry a prefix (``DB_PASSWORD``, ``GITHUB_TOKEN``,
 # ``aws_secret_access_key``): the credential word only has to start a segment,
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 _ASSIGNMENT_SECRET_PATTERN: Pattern[str] = re.compile(
     r"(?<![A-Za-z0-9])"
     r"(?:api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key|secret|token|password"
-    r"|passwd|credential)\s*[:=]\s*"
+    r"|passwd|credential)\s*[:=]\s*(?!<redacted>)"
     r"""(?:"(?:\\.|[^"\\]){8,}"|'(?:\\.|[^'\\]){8,}'|"""
     r"(?P<unquoted>[^\s'\"]{8,}))",
     re.I,
@@ -30,13 +30,33 @@ _ASSIGNMENT_SECRET_PATTERN: Pattern[str] = re.compile(
 # A password is redacted whatever its length: ``password: hunter2`` falls under
 # the 8-character floor the other credential words keep.
 _PASSWORD_ASSIGNMENT_PATTERN: Pattern[str] = re.compile(
-    r"(?<![A-Za-z0-9])(?:password|passwd|pwd)[ \t]*[:=][ \t]*"
+    r"(?<![A-Za-z0-9])(?:password|passwd|pwd)[ \t]*[:=][ \t]*(?!<redacted>)"
     r"""(?:"(?:\\.|[^"\\\n])+"|'(?:\\.|[^'\\\n])+'|"""
     r"(?P<unquoted>[^\s'\"]+))",
     re.I,
 )
 _ASSIGNMENT_PATTERNS: frozenset[Pattern[str]] = frozenset(
     {_ASSIGNMENT_SECRET_PATTERN, _PASSWORD_ASSIGNMENT_PATTERN}
+)
+
+# ``curl -u user:password`` (also glued ``-u``, ``--user[=]``, ``--proxy-user``)
+# keeps the option and user name; only the password half is replaced. Quoted
+# values keep their quotes.
+_CLI_USERINFO_PASSWORD_PATTERN: Pattern[str] = re.compile(
+    r"(?<![\w-])"
+    r"(?P<prefix>\bcurl\b[^\n]*?(?:-u\s*|--user(?:=|\s+)|--proxy-user(?:=|\s+)))"
+    r"""(?P<quote>['"]?)(?P<user>[^\s:'"]+):(?P<password>[^\s'"\\]+)(?P=quote)"""
+)
+# ``wget --password=...``, ``--http-password=...``, ``--proxy-password=...``:
+# the value is the password itself.
+_CLI_PASSWORD_FLAG_PATTERN: Pattern[str] = re.compile(
+    r"(?<![\w-])(?P<prefix>(?:--password|--http-password|--proxy-password)(?:=|\s+))"
+    r"""(?P<quote>['"]?)(?P<password>[^\s'"\\]+)(?P=quote)"""
+)
+# ``scheme://user:password@host`` for any scheme: scheme, user and host stay.
+_URL_USERINFO_PASSWORD_PATTERN: Pattern[str] = re.compile(
+    r"(?<![A-Za-z0-9+.-])(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)"
+    r"""(?P<user>[^\s:@/?#\'\"]*):(?P<password>[^\s@/?#\'\"]+)@"""
 )
 
 _SECRET_PATTERNS: tuple[Pattern[str], ...] = (
@@ -53,6 +73,9 @@ _SECRET_PATTERNS: tuple[Pattern[str], ...] = (
     re.compile(r"\bnpm_[A-Za-z0-9]{36}\b"),
     # Slack incoming webhooks: the whole path after ``/services/`` is the credential.
     re.compile(r"https://hooks\.slack\.com/services/[A-Za-z0-9/_-]+"),
+    _CLI_USERINFO_PASSWORD_PATTERN,
+    _CLI_PASSWORD_FLAG_PATTERN,
+    _URL_USERINFO_PASSWORD_PATTERN,
     _ASSIGNMENT_SECRET_PATTERN,
     _PASSWORD_ASSIGNMENT_PATTERN,
     re.compile(r"Basic [A-Za-z0-9+/=]{16,}"),
@@ -141,6 +164,17 @@ _MAX_STRUCTURAL_TOKEN_CHARS = 512
 # never a structural id; ``pkg:pypi/requests@2.31.0`` has one.
 _VERSION_AT_RE = re.compile(r"@(?:v?[0-9]|sha256:)")
 _USERINFO_SHAPE_RE = re.compile(r"(?:^|//)[^/@\s]*:[^/@\s]*@")
+_SCP_REMOTE_RE = re.compile(
+    r"^[A-Za-z0-9._-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}"
+    r":[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$"
+)
+_EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}$")
+_URI_WITHOUT_PASSWORD_RE = re.compile(
+    r"^[A-Za-z][A-Za-z0-9+.-]*://(?:[A-Za-z0-9._~-]+@)?[A-Za-z0-9.-]+"
+    r"(?::\d{1,5})?(?:/[\w./~%+-]*)?$"
+)
+_URL_SCHEME_ASSIGNMENT_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*=[A-Za-z][A-Za-z0-9+.-]*$")
+_CLI_OPTION_TOKEN_RE = re.compile(r"^--[a-z][a-z0-9-]*=$")
 # macOS per-user temp roots (``/private/var/folders/2p/<hash>/T``): the hash
 # segment is random by construction, and ``$TMPDIR`` checkouts live under it.
 _MACOS_TEMP_ROOT_RE = re.compile(
@@ -512,9 +546,35 @@ def _is_benign_image_tag(tag: str) -> bool:
     return _looks_like_version_token(tag) or _is_ordinary_path_segment(tag)
 
 
+def _is_benign_email(token: str) -> bool:
+    """An ordinary email address is public metadata, not credential material."""
+    if _EMAIL_RE.fullmatch(token) is None:
+        return False
+    local = token.split("@", 1)[0]
+    if len(local) > 32:
+        return False
+    return all(_is_word_part(part) for part in re.split(r"[._%+-]+", local) if part)
+
+
+def _is_benign_scp_remote(token: str) -> bool:
+    """``git@host:org/repo.git`` is a git remote, not a credential."""
+    return _SCP_REMOTE_RE.fullmatch(token) is not None
+
+
+def _is_benign_uri_without_password(token: str) -> bool:
+    """A URI whose userinfo has no password (``ssh://git@host:22/x``)."""
+    return _URI_WITHOUT_PASSWORD_RE.fullmatch(token) is not None
+
+
 def _is_exempt_public_token(token: str) -> bool:
-    """Public build metadata kept verbatim: paths, image references and versions."""
+    """Public build metadata kept verbatim: paths, remotes, emails, URIs, images and versions."""
     if _looks_like_repo_path_token(token):
+        return True
+    if (
+        _is_benign_scp_remote(token)
+        or _is_benign_email(token)
+        or _is_benign_uri_without_password(token)
+    ):
         return True
     # An image reference and a version string both contain a dot, and the
     # entropy token alphabet has none: only the whole-token check can see them.
@@ -630,6 +690,10 @@ def _entropy_redact(text: str) -> str:
         token = match.group(0)
         if token in _KNOWN_SAFE_LITERALS:
             return token
+        if _CLI_OPTION_TOKEN_RE.match(token):
+            return token
+        if text.startswith("://", match.end()) and _URL_SCHEME_ASSIGNMENT_RE.match(token):
+            return token
         if "/" in token:
             # The entropy alphabet excludes dots, so inspect a bounded filename
             # suffix before classifying a normal path prefix as a dense token.
@@ -683,9 +747,34 @@ def _redact_bearer(match: re.Match[str]) -> str:
     return match.group("scheme") + REDACTION_SENTINEL
 
 
+def _redact_cli_userinfo_password(match: re.Match[str]) -> str:
+    quote = match.group("quote") or ""
+    return f"{match.group('prefix')}{quote}{match.group('user')}:{REDACTION_SENTINEL}{quote}"
+
+
+def _redact_cli_flag_password(match: re.Match[str]) -> str:
+    quote = match.group("quote") or ""
+    return f"{match.group('prefix')}{quote}{REDACTION_SENTINEL}{quote}"
+
+
+def _redact_url_userinfo_password(match: re.Match[str]) -> str:
+    return f"{match.group('scheme')}{match.group('user')}:{REDACTION_SENTINEL}@"
+
+
+_PATTERN_REDACTORS: dict[Pattern[str], Callable[[re.Match[str]], str]] = {
+    _CLI_USERINFO_PASSWORD_PATTERN: _redact_cli_userinfo_password,
+    _CLI_PASSWORD_FLAG_PATTERN: _redact_cli_flag_password,
+    _URL_USERINFO_PASSWORD_PATTERN: _redact_url_userinfo_password,
+}
+
+
 def _pattern_redact(text: str) -> str:
     redacted = text
     for pattern in _SECRET_PATTERNS:
+        custom = _PATTERN_REDACTORS.get(pattern)
+        if custom is not None:
+            redacted = pattern.sub(custom, redacted)
+            continue
         replacement = _redact_assignment if pattern in _ASSIGNMENT_PATTERNS else REDACTION_SENTINEL
         redacted = pattern.sub(replacement, redacted)
     return _BEARER_TOKEN_PATTERN.sub(_redact_bearer, redacted)
