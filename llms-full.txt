@@ -31,9 +31,11 @@ No SaaS account. No dashboard. Your repo, your keys, your reviewers.
 <!-- mergecraft-status -->
 > **Alpha.** mergeCraft is pre-1.0; its interfaces and configuration may change between releases.
 >
+<!-- BEGIN:review-quality -->
 > **Review quality is not yet measured.** No published precision or recall figure exists yet; the
 > [review-quality tracking issue](https://github.com/alexhawat/mergeCraft/issues/1379) records the
 > work to produce one.
+<!-- END:review-quality -->
 >
 > **Fork pull requests get no secrets.** mergeCraft withholds repository secrets from a fork PR —
 > the default `pull_request` scaffold receives none from GitHub, and the hardened

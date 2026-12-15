@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `make -C evals campaign-dry-run OUT=<dir>` exercises the operator detection-campaign runbook
+  end to end on a synthetic campaign at the release bar's size outside the checkout and stops on
+  the gate's synthetic refusal. The campaign runner accepts `--synthetic-review` only for a
+  protocol, campaign id and case ids marked synthetic, and the runbook pins the frozen label
+  receipt hash in the manifest and refreshes the protocol after adjudication.
+
 - Hosted editor, contract 2: a my-ci pipeline can hold reviewers in parallel as well as in
   sequence, each with a lens, a "required" flag and a timeout; pipelines stored in the earlier
   shape are read unchanged. The page gets a catalog of models, lenses and starter templates; a
@@ -35,6 +41,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by default, and the pinned `jev.model` is unchanged, so existing configs behave as before.
   `mergecraft jev set thresholdsByModel.<model-id>.<name> <value>` writes one entry and
   `mergecraft jev status` lists them. No per-model value is calibrated yet (#1645).
+
+### Changed
+
+- A prerelease release is refused once the published campaign inputs directory exists and the
+  published-detection gate refuses, instead of shipping with a warning; the release workflow
+  passes that directory to the release gate script. The README's review-quality note is now
+  generated from the published campaign by `make docs`, with 95 percent intervals for precision,
+  recall, unsafe-approval rate and false-block rate, or remains "not yet measured" until a
+  passing campaign is published.
 
 ### Fixed
 
