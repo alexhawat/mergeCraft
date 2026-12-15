@@ -511,6 +511,13 @@ credentials are available. See [labeled_pr_accuracy/README.md](labeled_pr_accura
 Every step runs before the first provider call; each produces a file the
 operator keeps for publication.
 
+Before spending provider quota, exercise the tooling and runbook with
+`make -C evals campaign-dry-run OUT=<dir outside the checkout>`. It builds a
+synthetic campaign at the release bar's size, runs the runbook's campaign
+commands in order, and expects the gate's final synthetic refusal. It proves
+the tooling works end to end; it proves nothing about review quality and its
+output is never a result.
+
 1. Fix the repository pool, date window and sampling seed; run the candidate
    query and record the query, pool and seed.
 2. Screen candidates and write an exclusion reason for each; check each

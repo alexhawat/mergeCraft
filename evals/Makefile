@@ -3,16 +3,16 @@ UV ?= uv
 UV_PROJECT_ENVIRONMENT ?= $(abspath ../.venv-dev)
 export UV_PROJECT_ENVIRONMENT
 
-.PHONY: check test detection-draw detection-run detection-seal-addendum detection-summarize detection-context-sha256 campaign-cases-check adjudication-blank adjudication-compare adjudication-freeze quality-report quality-report-check
+.PHONY: check test detection-draw detection-run detection-seal-addendum detection-summarize detection-context-sha256 campaign-cases-check campaign-dry-run adjudication-blank adjudication-compare adjudication-freeze quality-report quality-report-check
 
 LABELED_EVAL := evals/labeled_pr_accuracy/harness.py evals/labeled_pr_accuracy/schema.py evals/labeled_pr_accuracy/scoring.py evals/labeled_pr_accuracy/evaluators.py
 LANGFUSE_BANK := evals/langfuse_bank
 STATS := evals/stats
 
 check:
-	cd .. && $(UV) run --no-sync ruff check evals/repeated_detection.py evals/campaign_cases.py evals/adjudication_pair.py evals/quality_report.py $(LABELED_EVAL) $(LANGFUSE_BANK) $(STATS) evals/tests
-	cd .. && $(UV) run --no-sync ruff format --check evals/repeated_detection.py evals/campaign_cases.py evals/adjudication_pair.py evals/quality_report.py $(LABELED_EVAL) $(LANGFUSE_BANK) $(STATS) evals/tests
-	cd .. && $(UV) run --no-sync mypy --explicit-package-bases evals/repeated_detection.py evals/campaign_cases.py evals/adjudication_pair.py evals/quality_report.py evals/labeled_pr_accuracy $(LANGFUSE_BANK) $(STATS)
+	cd .. && $(UV) run --no-sync ruff check evals/repeated_detection.py evals/campaign_cases.py evals/campaign_dry_run.py evals/adjudication_pair.py evals/quality_report.py $(LABELED_EVAL) $(LANGFUSE_BANK) $(STATS) evals/tests
+	cd .. && $(UV) run --no-sync ruff format --check evals/repeated_detection.py evals/campaign_cases.py evals/campaign_dry_run.py evals/adjudication_pair.py evals/quality_report.py $(LABELED_EVAL) $(LANGFUSE_BANK) $(STATS) evals/tests
+	cd .. && $(UV) run --no-sync mypy --explicit-package-bases evals/repeated_detection.py evals/campaign_cases.py evals/campaign_dry_run.py evals/adjudication_pair.py evals/quality_report.py evals/labeled_pr_accuracy $(LANGFUSE_BANK) $(STATS)
 	@found=0; for summary in $(abspath ../evals/results/campaigns)/*/summary.json; do \
 		[ -f "$$summary" ] || continue; \
 		found=1; \
@@ -28,7 +28,10 @@ test:
 	cd .. && $(UV) run --no-sync python -m pytest -p tests.support.hermetic evals/tests -p no:cacheprovider -q
 
 detection-run:
-	cd .. && $(UV) run --no-sync python -m evals.repeated_detection run "$(PROTOCOL)" "$(RESULTS)" $(if $(DISCARD_REASON),--discard-reason "$(DISCARD_REASON)",)
+	cd .. && $(UV) run --no-sync python -m evals.repeated_detection run "$(PROTOCOL)" "$(RESULTS)" $(if $(DISCARD_REASON),--discard-reason "$(DISCARD_REASON)",) $(if $(SYNTHETIC_REVIEW),--synthetic-review,)
+
+campaign-dry-run:
+	cd .. && $(UV) run --no-sync python -m evals.campaign_dry_run "$(OUT)"
 
 detection-draw:
 	cd .. && $(UV) run --no-sync python -m evals.repeated_detection draw "$(POPULATION)" --campaign-id "$(CAMPAIGN_ID)" --size "$(SIZE)"
