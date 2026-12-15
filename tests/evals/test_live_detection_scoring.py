@@ -120,3 +120,65 @@ def test_wilson_and_aggregate_spread() -> None:
     lo, hi = wilson_interval(1, 2)
     assert report.recall_wilson_95 == (lo, hi)
     assert report.recall_run_stdev is not None
+
+
+def test_hit_within_tolerance_path_mismatch() -> None:
+    finding = ReportedFinding(
+        path="src/other.py",
+        start_line=10,
+        end_line=10,
+        message="",
+        severity="Critical",
+        category="Functional Correctness",
+    )
+    assert not hit_within_tolerance(finding, path="src/a.py", start_line=10, end_line=12, slack=3)
+
+
+def test_rows_without_line_numbers_are_skipped() -> None:
+    cases = [_clean_case()]
+    suite = score_detection_cases(
+        cases,
+        {"ld-clean-1": [{"path": "src/a.py"}]},
+        line_slack=3,
+        mode="stub",
+        pipeline_test_only=True,
+    )
+    _, report = suite.per_case[0]
+    assert report.total_reported == 0
+
+
+def test_clean_fp_indicator_flags_unmatched_finding() -> None:
+    cases = [_clean_case()]
+    noisy = score_detection_cases(
+        cases,
+        {
+            "ld-clean-1": [
+                {
+                    "path": "src/a.py",
+                    "start_line": 3,
+                    "end_line": 3,
+                    "severity": "Minor",
+                    "category": "Style",
+                }
+            ]
+        },
+        line_slack=3,
+        mode="stub",
+        pipeline_test_only=True,
+    )
+    report = aggregate_repeats(
+        (RepeatRunMetrics(1, noisy),),
+        line_slack=3,
+        mode="stub",
+        model_pin="stub",
+        config_pin="stub",
+    )
+    assert report.false_positives_on_clean == 1
+    assert report.clean_fp_rate == 1.0
+
+
+def test_aggregate_repeats_requires_one_repeat() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="at least one repeat"):
+        aggregate_repeats((), line_slack=3, mode="stub", model_pin="m", config_pin="c")

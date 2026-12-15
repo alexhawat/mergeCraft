@@ -186,7 +186,7 @@ def find_fix_for_pr(
         if match and int(match.group(1)) == pr.number:
             revert_candidates.append(sha.strip())
     # Also walk merge commits on paths the PR touched (fix-forward without title tag).
-    for path in pr.changed_paths[:20]:
+    for path in pr.changed_paths:
         path_log = _run_git(
             repo_root,
             "log",
@@ -243,7 +243,7 @@ def classify_pr(
             notes=pr.title,
         )
     # Clean: no qualifying fix in the window on PR-touched paths.
-    for path in pr.changed_paths[:20]:
+    for path in pr.changed_paths:
         path_log = _run_git(
             repo_root,
             "log",
