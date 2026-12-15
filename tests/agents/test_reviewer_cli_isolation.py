@@ -228,7 +228,6 @@ def test_claude_fake_cli_on_path_is_given_the_isolating_flags(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_codex_config_disables_project_documents_and_project_skills(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
@@ -260,7 +259,6 @@ def test_codex_config_keeps_d4_inputs(tmp_path: Path, monkeypatch: MonkeyPatch) 
     assert "default" in data["model_providers"]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_codex_config_writes_the_instructions_key_174_reads(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
@@ -270,7 +268,6 @@ def test_codex_config_writes_the_instructions_key_174_reads(
     assert "experimental_instructions_file" not in data
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_codex_fake_cli_on_path_is_given_the_isolated_config(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
