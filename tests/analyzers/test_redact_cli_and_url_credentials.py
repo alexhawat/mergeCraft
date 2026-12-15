@@ -28,6 +28,10 @@ def _glued_cli(credential: str, url: str = "https://api.example.test") -> str:
     return f"{_CURL}{_FLAG_U}{credential} {url}"
 
 
+def _flag_cli(flag_and_value: str, url: str = "https://api.example.test") -> str:
+    return f"{_CURL} {flag_and_value} {url}"
+
+
 def _credential(password: str) -> str:
     return f"{_USER}:{password}"
 
@@ -48,8 +52,8 @@ def _credential(password: str) -> str:
             _cli("--user", _credential(REDACTION_SENTINEL)),
         ),
         (
-            _cli("--user=" + _credential(_PW)),
-            _cli("--user=" + _credential(REDACTION_SENTINEL)),
+            _flag_cli("--user=" + _credential(_PW)),
+            _flag_cli("--user=" + _credential(REDACTION_SENTINEL)),
         ),
         (
             _cli("--proxy-user", _credential(_PW)),
