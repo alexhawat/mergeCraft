@@ -11,7 +11,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import pytest
 import yaml
 from scripts.render_example_workflows import render_all
 from tests.ci.workflow_support import REPO_ROOT
@@ -27,7 +26,6 @@ def _checkout_step(doc: Any) -> dict[str, Any]:
     return next(step for step in steps if str(step.get("uses", "")).startswith("actions/checkout"))
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_rendered_minimal_workflow_checks_out_the_base_sha_on_pull_request() -> None:
     doc = _minimal_doc()
     triggers = doc.get("on", doc.get(True)) or {}
