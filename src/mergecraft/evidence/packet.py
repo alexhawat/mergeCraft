@@ -33,10 +33,16 @@ from mergecraft.analyzers.dispositions import (  # noqa: TC001 — pydantic fiel
     DispositionEntry,
     SuppressionAuditRow,
 )
-from mergecraft.analyzers.finding import Finding  # noqa: TC001 — Pydantic resolves model fields at runtime
+from mergecraft.analyzers.finding import (
+    Finding,  # noqa: TC001 — Pydantic resolves model fields at runtime
+)
 from mergecraft.classify import BlastRadiusClassification  # noqa: TC001
-from mergecraft.evals.eval_metadata import EvalMetadata  # noqa: TC001 — Pydantic resolves model fields at runtime
-from mergecraft.evidence.trajectory import TrajectoryRecord  # noqa: TC001 — Pydantic resolves model fields at runtime
+from mergecraft.evals.eval_metadata import (
+    EvalMetadata,  # noqa: TC001 — Pydantic resolves model fields at runtime
+)
+from mergecraft.evidence.trajectory import (
+    TrajectoryRecord,  # noqa: TC001 — Pydantic resolves model fields at runtime
+)
 from mergecraft.merge_attention.types import MergeAttentionSection  # noqa: TC001
 
 # D7 — the packet is versioned from day one. Any field-level change (additive
