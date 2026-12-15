@@ -2,6 +2,7 @@
  * The page shell: read the token, drop it from the address bar, wrap fetch and
  * route hash changes to a page module. The server decides; this file draws.
  */
+import { motionAllowed, waitForMotionEnd } from "./motion.js";
 import { ROUTES } from "./routes.js";
 import { matchRoute } from "./router.js";
 import { takeToken } from "./token.js";
@@ -44,6 +45,12 @@ export async function render() {
     const session = await api("/api/session");
     const workspaceId = matched.params.workspace || session.workspaces[0]?.id;
     const element = await page.render({ api, session, workspaceId, reload: render });
+    const outgoing = main.firstElementChild;
+    if (outgoing && motionAllowed()) {
+      outgoing.classList.add("app-swap", "page-leave");
+      await waitForMotionEnd(outgoing, 220);
+    }
+    element.classList.add("app-swap", "page-enter");
     main.replaceChildren(element);
   } catch (error) {
     main.replaceChildren(notice(error.message));

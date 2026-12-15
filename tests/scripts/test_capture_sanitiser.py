@@ -134,13 +134,21 @@ def test_a_private_hostname_in_free_text_is_replaced() -> None:
     assert "example.invalid" in content
 
 
-def test_a_local_path_becomes_the_workdir_placeholder() -> None:
+def test_a_local_path_becomes_a_path_placeholder() -> None:
     module = _sanitiser()
 
     content = _content(module, f"cwd={_HOME_PATH}/src")
 
     assert "/home/alice" not in content
-    assert "<WORKDIR>" in content
+    assert content == "cwd=<PATH-1>"
+
+
+def test_the_registered_working_directory_becomes_the_workdir_placeholder() -> None:
+    module = _sanitiser()
+
+    content = _content(module, f"cwd={_HOME_PATH}/src", workdirs=[_HOME_PATH])
+
+    assert content == "cwd=<WORKDIR>/src"
 
 
 def test_a_private_ipv4_address_becomes_documentation_range() -> None:

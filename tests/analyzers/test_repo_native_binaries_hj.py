@@ -331,7 +331,7 @@ def test_a_toolchain_binary_still_resolves_from_path(
 def test_catalog_versions_are_pinned_for_installed_tools() -> None:
     """W20 pins for the npm tools, whose catalog ``version:`` is hand-kept."""
     expected = {
-        "markdownlint": "0.42.1",
+        "markdownlint": "0.42.2",
         "jscpd": "4.1.0",
     }
     for tool_id, version in expected.items():

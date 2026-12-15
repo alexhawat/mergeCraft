@@ -13,6 +13,7 @@ Every CLI is a fake on a temporary ``PATH``, every GitHub call an
 from __future__ import annotations
 
 import json
+import pathlib
 import shutil
 from typing import TYPE_CHECKING, Any
 
@@ -201,13 +202,16 @@ def test_a_codex_home_that_cannot_be_removed_fails_the_run(
     module = _script()
     bin_dir, _log, out = _setup(tmp_path, monkeypatch)
     _fake_codex(bin_dir)
-    # macOS can use the scratch directory directly instead of the Linux cache fallback.
-    parent = tmp_path / "isolated-codex"
-    monkeypatch.setattr(module.codex, "_safe_codex_home_parent", lambda _ctx: parent)
     real_rmtree = shutil.rmtree
+    refused: list[str] = []
 
     def _refusing_rmtree(path: Any, *args: Any, **kwargs: Any) -> None:
-        if path == parent:
+        # The home's place depends on the platform's temp directory (the run's
+        # scratch directory where Codex accepts it, a cache directory otherwise),
+        # so the removal to refuse is recognised by the key file it holds. Only
+        # the first one is refused: later removals clean up after the test.
+        if not refused and any(pathlib.Path(path).rglob("auth.json")):
+            refused.append(str(path))
             raise PermissionError(13, "Permission denied")
         real_rmtree(path, *args, **kwargs)
 
@@ -215,6 +219,7 @@ def test_a_codex_home_that_cannot_be_removed_fails_the_run(
 
     code = module.main(["--providers", "codex", "--scenarios", "ok", "--out", str(out)])
 
+    assert refused
     assert code != 0
     assert "Codex home" in capsys.readouterr().err
 

@@ -36,6 +36,8 @@ def _call(stub: Stub, method: str) -> Any:
     if method == "save_review":
         body = answer("review")["request"]["body"]
         return client_.save_review("o", "r", body["revision"], body["settings"], body["pipeline"])
+    if method == "decisions":
+        return client_.decisions()
     raise AssertionError(method)
 
 
@@ -46,12 +48,14 @@ def test_each_method_sends_the_right_verb_and_path() -> None:
     _call(stub, "load")
     _call(stub, "effective")
     _call(stub, "save_review")
+    _call(stub, "decisions")
     assert stub.calls == [
         ("GET", "/api/agent/v1/editor"),
         ("GET", "/api/agent/v1/editor/repos"),
         ("GET", "/api/agent/v1/editor/repos/o/r"),
         ("POST", "/api/agent/v1/editor/repos/o/r/effective"),
         ("PUT", "/api/agent/v1/editor/repos/o/r/review"),
+        ("GET", "/api/agent/v1/editor/decisions"),
     ]
 
 
@@ -73,6 +77,8 @@ def test_every_recorded_answer_parses() -> None:
     assert loaded["repo"] == "o/r"
     assert _call(stub, "effective")["config"]
     assert _call(stub, "save_review")["revision"]
+    decisions = _call(stub, "decisions")
+    assert len(decisions) == 4
 
 
 def test_an_unknown_key_is_bad_answer() -> None:
