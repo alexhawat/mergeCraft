@@ -15,6 +15,11 @@ The rules, one table:
   ``id_ed25519`` and does not end in ``.pub`` (``id_rsa_deploy``);
 * the basename ends in a key or keystore suffix (``.pem``, ``.key``, ``.p12``,
   ``.pfx``, ``.jks``, ``.keystore``, ``.kdbx``);
+* the basename names a Terraform or Packer variable/state file
+  (``terraform.tfvars``, ``terraform.tfvars.json``, ``terraform.tfstate``,
+  ``terraform.tfstate.backup``, or a suffix ``.tfvars``, ``.tfvars.json``,
+  ``.auto.tfvars``, ``.auto.tfvars.json``, ``.tfstate``, ``.tfstate.backup``,
+  ``.pkrvars.hcl``);
 * the file is a credential only inside its tool's directory
   (``.docker/config.json``, ``.aws/credentials``, ``.kube/config``, and any
   ``.ssh`` file except public keys and ``known_hosts``);

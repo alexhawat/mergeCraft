@@ -18,6 +18,7 @@ from typer.testing import CliRunner
 
 from mergecraft.cli.app import app
 from mergecraft.cli.exits import CLI_CONFIGURATION_EXIT_CODE
+from mergecraft.utils.offline_diff import materialize_diff
 from mergecraft.utils.source_resolve import (
     ResolvedWorkspace,
     SourceResolverSpec,
@@ -323,4 +324,43 @@ def test_source_context_digest_never_runs_a_clean_filter(
     digest = review_source_context_digest(cwd=repo, base_ref=None)
 
     assert digest is not None
+    assert not marker.exists()
+
+
+def test_clean_filter_for_paths_outside_cwd_is_inert_from_subdir(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """From a subdirectory, attribute discovery still covers the whole repository."""
+    _isolate_home(tmp_path, monkeypatch)
+    repo = _init_repo(tmp_path, attributes="*.py filter=f\n")
+    _prepare(repo, "default")
+    script, marker = _filter_script(tmp_path)
+    with (repo / ".git" / "config").open("a", encoding="utf-8") as config:
+        config.write(f'\n[filter "f"]\n\tclean = {script}\n')
+    subdir = repo / "sub"
+    subdir.mkdir()
+
+    result = materialize_diff(cwd=subdir, out_dir=tmp_path / "out", base="main")
+
+    assert "+two" in result.path.read_text(encoding="utf-8")
+    assert not marker.exists()
+
+
+def test_offline_git_with_leading_config_option_still_disables_filters(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """A leading ``-c`` global option does not hide the diff subcommand."""
+    from mergecraft.utils.git_hardening import run_offline_git
+
+    _isolate_home(tmp_path, monkeypatch)
+    repo = _init_repo(tmp_path, attributes="*.py filter=f\n")
+    _prepare(repo, "default")
+    script, marker = _filter_script(tmp_path)
+    with (repo / ".git" / "config").open("a", encoding="utf-8") as config:
+        config.write(f'\n[filter "f"]\n\tclean = {script}\n')
+
+    result = run_offline_git(["-c", "user.name=Test", "diff"], cwd=repo)
+
+    assert result.returncode == 0
+    assert "+two" in result.stdout
     assert not marker.exists()

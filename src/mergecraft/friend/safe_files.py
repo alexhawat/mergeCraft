@@ -232,16 +232,20 @@ def _write_temporary(path: Path, data: bytes) -> Path:
         mode = None
     descriptor, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     temporary = Path(name)
+    owns_descriptor = True
     try:
         if mode is not None:
             os.chmod(temporary, mode)
-        with os.fdopen(descriptor, "wb") as handle:
+        handle = os.fdopen(descriptor, "wb")
+        owns_descriptor = False
+        with handle:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
     except BaseException:
-        with suppress(OSError):
-            os.close(descriptor)
+        if owns_descriptor:
+            with suppress(OSError):
+                os.close(descriptor)
         temporary.unlink(missing_ok=True)
         raise
     return temporary

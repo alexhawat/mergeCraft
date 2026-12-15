@@ -11,9 +11,8 @@ from loguru import logger
 
 from mergecraft.diff import DiffFile, diff_lines, parse_diff
 from mergecraft.diff.quoting import unquote_git_path_bytes
-from mergecraft.errors import ConfigurationError
 from mergecraft.utils.credential_files import is_credential_file
-from mergecraft.utils.git_hardening import hardened_git_command
+from mergecraft.utils.git_hardening import run_offline_git, run_offline_git_bytes
 from mergecraft.utils.runtime_artifacts import is_untracked_runtime_artifact
 
 _DEFAULT_BASES = ("main", "master", "develop", "trunk")
@@ -33,192 +32,6 @@ class DiffMaterialization:
     #: result so an empty diff can never silently read as "nothing to review"
     #: (D11/D12) — the exclusion is visible, not just a log line.
     coverage_limitations: tuple[str, ...] = ()
-
-
-_FILTER_SENSITIVE_SUBCOMMANDS = frozenset({"diff", "status"})
-
-
-def _git_timeout(timeout_s: float | None) -> float:
-    if timeout_s is not None:
-        return timeout_s
-    from mergecraft.utils.run_bounds import timeout_for_external_operation
-
-    return timeout_for_external_operation("git_diff")
-
-
-def _ownership_refusal(stderr: str, *, cwd: Path) -> ConfigurationError:
-    """Return the configuration error for git's dubious-ownership refusal."""
-    return ConfigurationError(
-        f"local review refused {cwd}: {stderr.strip()}\n"
-        "the fixed git environment does not read global safe.directory entries; "
-        "review a checkout owned by the current user"
-    )
-
-
-def _check_ownership(stderr: str, *, cwd: Path) -> None:
-    lowered = stderr.lower()
-    if "dubious ownership" in lowered or "safe.directory" in lowered:
-        raise _ownership_refusal(stderr, cwd=cwd)
-
-
-def _hardened_argv_env(
-    args: list[str],
-    *,
-    config_pairs: tuple[tuple[str, str], ...] = (),
-) -> tuple[list[str], dict[str, str]]:
-    argv, env = hardened_git_command(args)
-    if not config_pairs:
-        return argv, env
-    child_env = dict(env)
-    child_env["GIT_CONFIG_COUNT"] = str(len(config_pairs))
-    for index, (key, value) in enumerate(config_pairs):
-        child_env[f"GIT_CONFIG_KEY_{index}"] = key
-        child_env[f"GIT_CONFIG_VALUE_{index}"] = value
-    return argv, child_env
-
-
-def _run_hardened_text(
-    args: list[str],
-    *,
-    cwd: Path,
-    timeout_s: float | None = None,
-    config_pairs: tuple[tuple[str, str], ...] = (),
-) -> subprocess.CompletedProcess[str]:
-    argv, env = _hardened_argv_env(args, config_pairs=config_pairs)
-    result = subprocess.run(
-        argv,
-        cwd=cwd,
-        env=env,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=_git_timeout(timeout_s),
-    )
-    if result.returncode != 0:
-        _check_ownership(result.stderr or "", cwd=cwd)
-    return result
-
-
-def _run_hardened_bytes(
-    args: list[str],
-    *,
-    cwd: Path,
-    timeout_s: float | None = None,
-    input_bytes: bytes | None = None,
-    config_pairs: tuple[tuple[str, str], ...] = (),
-) -> subprocess.CompletedProcess[bytes]:
-    argv, env = _hardened_argv_env(args, config_pairs=config_pairs)
-    result = subprocess.run(
-        argv,
-        cwd=cwd,
-        env=env,
-        check=False,
-        capture_output=True,
-        input=input_bytes,
-        timeout=_git_timeout(timeout_s),
-    )
-    if result.returncode != 0:
-        _check_ownership((result.stderr or b"").decode("utf-8", "replace"), cwd=cwd)
-    return result
-
-
-def _subcommand(args: list[str]) -> str:
-    """Return the git subcommand token, skipping leading global options."""
-    index = 0
-    while index < len(args):
-        token = args[index]
-        if token in {"-C", "--git-dir", "--work-tree", "--namespace"}:
-            index += 2
-            continue
-        if token.startswith("-"):
-            index += 1
-            continue
-        return token
-    return ""
-
-
-def _filter_disable_pairs(*, cwd: Path) -> tuple[tuple[str, str], ...]:
-    """Return command-scope config pairs that make every attribute filter inert.
-
-    Driver names are arbitrary git attribute values (``foo=bar`` and the
-    reserved words ``set``, ``unset`` and ``unspecified`` included), so the
-    pairs go through ``GIT_CONFIG_COUNT`` rather than ``-c`` where an ``=``
-    would split the key. A failed discovery fails closed.
-    """
-    listed = _run_hardened_bytes(
-        ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        cwd=cwd,
-    )
-    if listed.returncode != 0:
-        msg = f"could not list paths to check git filters in {cwd}: {listed.stderr.decode('utf-8', 'replace').strip()}"
-        raise ConfigurationError(msg)
-    raw_paths = listed.stdout
-    if not raw_paths:
-        return ()
-    checked = _run_hardened_bytes(
-        ["check-attr", "-z", "filter", "--stdin"],
-        cwd=cwd,
-        input_bytes=raw_paths,
-    )
-    if checked.returncode != 0:
-        msg = f"could not read git attributes in {cwd}: {checked.stderr.decode('utf-8', 'replace').strip()}"
-        raise ConfigurationError(msg)
-    fields = checked.stdout.split(b"\0")
-    drivers: list[str] = []
-    for index in range(0, len(fields) - 2, 3):
-        value = fields[index + 2]
-        if not value:
-            continue
-        driver = value.decode("utf-8", "surrogateescape")
-        if driver not in drivers:
-            drivers.append(driver)
-    pairs: list[tuple[str, str]] = []
-    for name in drivers:
-        pairs.extend(
-            (
-                (f"filter.{name}.clean", ""),
-                (f"filter.{name}.smudge", ""),
-                (f"filter.{name}.process", ""),
-                (f"filter.{name}.required", "false"),
-            )
-        )
-    return tuple(pairs)
-
-
-def _config_pairs_for(args: list[str], *, cwd: Path) -> tuple[tuple[str, str], ...]:
-    if _subcommand(args) not in _FILTER_SENSITIVE_SUBCOMMANDS:
-        return ()
-    return _filter_disable_pairs(cwd=cwd)
-
-
-def run_offline_git(
-    args: list[str],
-    *,
-    cwd: Path,
-    timeout_s: float | None = None,
-) -> subprocess.CompletedProcess[str]:
-    """Run one offline-path git command on the hardened tier with filters inert."""
-    return _run_hardened_text(
-        args,
-        cwd=cwd,
-        timeout_s=timeout_s,
-        config_pairs=_config_pairs_for(args, cwd=cwd),
-    )
-
-
-def run_offline_git_bytes(
-    args: list[str],
-    *,
-    cwd: Path,
-    timeout_s: float | None = None,
-) -> subprocess.CompletedProcess[bytes]:
-    """Run one offline-path git command as bytes with the same fixed configuration."""
-    return _run_hardened_bytes(
-        args,
-        cwd=cwd,
-        timeout_s=timeout_s,
-        config_pairs=_config_pairs_for(args, cwd=cwd),
-    )
 
 
 def _run_git(
@@ -388,11 +201,7 @@ def withhold_new_credential_files(
 
 def _run_git_raw(args: list[str], *, cwd: Path) -> subprocess.CompletedProcess[bytes]:
     """Run git and keep its output as bytes (path listings need not be UTF-8)."""
-    return _run_hardened_bytes(
-        args,
-        cwd=cwd,
-        config_pairs=_config_pairs_for(args, cwd=cwd),
-    )
+    return run_offline_git_bytes(args, cwd=cwd)
 
 
 def _undecodable_notice(raw: bytes) -> str:

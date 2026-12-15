@@ -87,8 +87,10 @@ def build_review_source(
     D10 / #294: when *cwd* is a linked git worktree of the same repo as
     *invocation_root* (same ``git rev-parse --git-common-dir``), the kind is
     ``"local_worktree"`` and :func:`derive_source_trust_tier` maps it to
-    ``"trusted"``.  Clones (``cloned=True``), unrelated repos, and non-git
-    paths fall back to ``"cloned_remote"`` / ``"local_path"`` as before.
+    ``"trusted"``. A review root resolved upward to the repository containing
+    *invocation_root* is ``"local_cwd"`` and trusted too. Clones
+    (``cloned=True``), unrelated repos, and non-git paths fall back to
+    ``"cloned_remote"`` / ``"local_path"`` as before.
     """
     resolved_cwd = cwd.resolve()
     resolved_root = invocation_root.resolve()
@@ -98,16 +100,14 @@ def build_review_source(
             path=resolved_cwd,
             invocation_root=resolved_root,
         )
+    cwd_common = resolve_git_common_dir(resolved_cwd)
     if resolved_cwd == resolved_root:
         return ReviewSource(
             kind="local_cwd",
             path=resolved_cwd,
             invocation_root=resolved_root,
         )
-    if (
-        resolved_root.is_relative_to(resolved_cwd)
-        and resolve_git_common_dir(resolved_cwd) is not None
-    ):
+    if resolved_root.is_relative_to(resolved_cwd) and cwd_common is not None:
         # A review root resolved upward to the repository containing the
         # invocation directory is the operator's own checkout.
         return ReviewSource(
@@ -116,7 +116,6 @@ def build_review_source(
             invocation_root=resolved_root,
         )
     # D10 / #294: detect a linked worktree of the same repo.
-    cwd_common = resolve_git_common_dir(resolved_cwd)
     root_common = resolve_git_common_dir(resolved_root)
     if (
         cwd_common is not None

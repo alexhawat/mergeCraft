@@ -16,13 +16,12 @@ from loguru import logger
 
 from mergecraft.errors import ConfigurationError
 from mergecraft.security.egress import SsrfBlockedError, guard_external_url
-from mergecraft.utils.git_hardening import git_argv
+from mergecraft.utils.git_hardening import git_argv, run_offline_git
 from mergecraft.utils.git_setup import git_env_for_token, scrub_clone_credentials
 from mergecraft.utils.offline_diff import (
     DiffMaterialization,
     materialize_diff,
     refuse_option_like_revision,
-    run_offline_git,
 )
 from mergecraft.utils.runtime_artifacts import is_untracked_runtime_artifact
 from mergecraft.utils.workspace import register_workspace_root
@@ -146,54 +145,12 @@ def _run_local_git(args: list[str], *, cwd: str) -> str:
     return result.stdout
 
 
-_FLAG_CONFLICTS: tuple[tuple[str, str], ...] = (
-    ("--range", "--staged"),
-    ("--range", "--unstaged"),
-    ("--range", "--base"),
-    ("--range", "--head"),
-    ("--diff", "--range"),
-    ("--diff", "--staged"),
-    ("--diff", "--unstaged"),
-    ("--diff", "--base"),
-    ("--diff", "--head"),
-    ("--diff", "--repo"),
-)
-
-
-def validate_review_flag_conflicts(
-    *,
-    diff: Path | None,
-    repo: str | None,
-    base: str | None,
-    head: str | None,
-    commit_range: str | None,
-    staged: bool,
-    unstaged: bool,
-) -> None:
-    """Refuse flag pairs that select two different review inputs."""
-    active = {
-        "--diff": diff is not None,
-        "--repo": repo is not None,
-        "--range": commit_range is not None,
-        "--base": base is not None,
-        "--head": head is not None,
-        "--staged": staged,
-        "--unstaged": unstaged,
-    }
-    for first, second in _FLAG_CONFLICTS:
-        if active[first] and active[second]:
-            msg = f"{first} and {second} cannot be used together"
-            raise ValueError(msg)
-
-
 def resolve_review_root(path: Path) -> Path:
     """Resolve a review --cwd inside a repository to its git work-tree root."""
     if not path.is_dir():
         return path
     try:
         completed = run_offline_git(["rev-parse", "--show-toplevel"], cwd=path)
-    except ConfigurationError:
-        raise
     except (OSError, subprocess.SubprocessError):  # fmt: skip
         return path
     top = completed.stdout.strip()

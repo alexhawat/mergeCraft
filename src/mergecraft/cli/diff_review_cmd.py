@@ -20,6 +20,7 @@ from mergecraft.cli.consoles import err_console as console
 from mergecraft.cli.errors import cli_bail, credential_option
 from mergecraft.cli.exits import CLI_USAGE_EXIT_CODE, RunOutcome, cli_exit_code_for_review
 from mergecraft.cli.global_surface import get_cli_globals
+from mergecraft.cli.review_input_policy import validate_review_flag_conflicts
 from mergecraft.cli.review_output import (
     HunkFileFindings,
     OutputFormat,
@@ -50,7 +51,6 @@ from mergecraft.utils.source_resolve import (
     SourceResolverSpec,
     _is_remote_source,
     resolve_review_root,
-    validate_review_flag_conflicts,
 )
 
 _PANEL_SOURCE = "Source"

@@ -10,7 +10,8 @@ from typing import TYPE_CHECKING
 
 from loguru import logger
 
-from mergecraft.utils.offline_diff import run_offline_git_bytes
+from mergecraft.errors import ConfigurationError
+from mergecraft.utils.git_hardening import run_offline_git_bytes
 from mergecraft.utils.path_confinement import resolved_within_root
 from mergecraft.utils.runtime_artifacts import is_untracked_runtime_artifact
 from mergecraft.utils.workspace import git_repo_root
@@ -47,7 +48,7 @@ def review_source_context_digest(*, cwd: Path, base_ref: str | None) -> str | No
         return None
     try:
         return _source_digest(root, base_ref=base_ref)
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+    except (ConfigurationError, OSError, ValueError, subprocess.SubprocessError) as exc:
         logger.debug(
             "Review result cache disabled: source identity failed ({})", type(exc).__name__
         )
