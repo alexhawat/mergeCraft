@@ -41,17 +41,24 @@ _ASSIGNMENT_PATTERNS: frozenset[Pattern[str]] = frozenset(
 
 # ``curl -u user:password`` (also glued ``-u``, ``--user[=]``, ``--proxy-user``)
 # keeps the option and user name; only the password half is replaced. Quoted
-# values keep their quotes.
+# values keep their quotes, and every option on the line is redacted. The option
+# must start a shell token, so a URL path like ``/foo-user:latest`` is untouched.
 _CLI_USERINFO_PASSWORD_PATTERN: Pattern[str] = re.compile(
-    r"(?<![\w-])"
-    r"(?P<prefix>\bcurl\b[^\n]*?(?:-u\s*|--user(?:=|\s+)|--proxy-user(?:=|\s+)))"
-    r"""(?P<quote>['"]?)(?P<user>[^\s:'"]+):(?P<password>[^\s'"\\]+)(?P=quote)"""
+    r"(?<![\w./-])"
+    r"(?P<prefix>(?:-u\s*|--user(?:=|\s+)|--proxy-user(?:=|\s+)))"
+    r"(?:"
+    r"""(?P<quote>['"])(?P<quoted_user>[^\s:'"]+):(?P<quoted_password>[^'"]+)(?P=quote)"""
+    r"|(?P<user>[^\s:'\"]+):(?P<password>[^\s'\"\\]+)"
+    r")"
 )
 # ``wget --password=...``, ``--http-password=...``, ``--proxy-password=...``:
 # the value is the password itself.
 _CLI_PASSWORD_FLAG_PATTERN: Pattern[str] = re.compile(
-    r"(?<![\w-])(?P<prefix>(?:--password|--http-password|--proxy-password)(?:=|\s+))"
-    r"""(?P<quote>['"]?)(?P<password>[^\s'"\\]+)(?P=quote)"""
+    r"(?<![\w./-])(?P<prefix>(?:--password|--http-password|--proxy-password)(?:=|\s+))"
+    r"(?:"
+    r"""(?P<quote>['"])(?P<quoted_password>[^'"]+)(?P=quote)"""
+    r"|(?P<password>[^\s'\"\\]+)"
+    r")"
 )
 # ``scheme://user:password@host`` for any scheme: scheme, user and host stay.
 _URL_USERINFO_PASSWORD_PATTERN: Pattern[str] = re.compile(
@@ -748,13 +755,18 @@ def _redact_bearer(match: re.Match[str]) -> str:
 
 
 def _redact_cli_userinfo_password(match: re.Match[str]) -> str:
-    quote = match.group("quote") or ""
-    return f"{match.group('prefix')}{quote}{match.group('user')}:{REDACTION_SENTINEL}{quote}"
+    quote = match.group("quote")
+    if quote:
+        user = match.group("quoted_user")
+        return f"{match.group('prefix')}{quote}{user}:{REDACTION_SENTINEL}{quote}"
+    return f"{match.group('prefix')}{match.group('user')}:{REDACTION_SENTINEL}"
 
 
 def _redact_cli_flag_password(match: re.Match[str]) -> str:
-    quote = match.group("quote") or ""
-    return f"{match.group('prefix')}{quote}{REDACTION_SENTINEL}{quote}"
+    quote = match.group("quote")
+    if quote:
+        return f"{match.group('prefix')}{quote}{REDACTION_SENTINEL}{quote}"
+    return f"{match.group('prefix')}{REDACTION_SENTINEL}"
 
 
 def _redact_url_userinfo_password(match: re.Match[str]) -> str:

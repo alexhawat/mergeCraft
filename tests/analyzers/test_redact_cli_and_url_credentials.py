@@ -15,6 +15,7 @@ from mergecraft.analyzers.redact import redact_secrets
 from mergecraft.redaction_sentinel import REDACTION_SENTINEL
 
 _PW: Final[str] = "pw_redact_canary"
+_PW2: Final[str] = "pw_second_canary"
 _CURL: Final[str] = "curl"
 _FLAG_U: Final[str] = "-u"
 _USER: Final[str] = "alice"
@@ -92,6 +93,32 @@ def test_cli_password_option_redacts_only_the_password(text: str, expected: str)
 
 def test_curl_user_without_colon_is_unchanged() -> None:
     text = _cli(_FLAG_U, _USER)
+
+    assert redact_secrets(text) == text
+
+
+def test_every_credential_option_on_the_line_is_redacted() -> None:
+    text = (
+        f"{_CURL} {_FLAG_U} {_credential(_PW)} --proxy-user {_credential(_PW2)} "
+        "https://api.example.test"
+    )
+    expected = (
+        f"{_CURL} {_FLAG_U} {_credential(REDACTION_SENTINEL)} --proxy-user "
+        f"{_credential(REDACTION_SENTINEL)} https://api.example.test"
+    )
+
+    assert redact_secrets(text) == expected
+
+
+def test_a_quoted_password_with_a_space_is_redacted() -> None:
+    text = _cli(_FLAG_U, f'"{_USER}:two words"')
+    expected = _cli(_FLAG_U, f'"{_USER}:{REDACTION_SENTINEL}"')
+
+    assert redact_secrets(text) == expected
+
+
+def test_a_user_like_url_path_is_not_a_credential_option() -> None:
+    text = f"{_CURL} https://x.io/foo-user:latest"
 
     assert redact_secrets(text) == text
 
