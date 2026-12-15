@@ -210,6 +210,34 @@ sampled with a recorded seed. Every exclusion is decided and written with a
 reason before any review run. After the first run receipt no case is added,
 dropped or relabelled; a defect discovered later belongs to the next campaign.
 
+## Live detection eval (off gate)
+
+The live detection eval measures whether `mergecraft review` finds real
+defects when replayed at a merged PR's merge commit, using cases under
+`evals/live_detection/cases/` (YAML). It reuses labeled-PR accuracy semantics
+(file match within line slack; closed-world false positives on clean cases).
+Results land in `evals/results/live_detection_*.json` with a short markdown
+summary. This workflow is **not** part of `make eval-gate` or PR CI.
+
+**Mining.** `mergecraft eval detection mine` classifies recent merged PRs using
+the defective/clean window from the reproducible live campaign section below
+(default 30 days, configurable). `mergecraft eval detection add-case` records a
+single case. Bug rows store merge and fix/revert SHAs plus file/line locations;
+`human_confirmed` stays false in automation (operators may set it by hand in
+YAML only).
+
+**Dry vs live.** `mergecraft eval detection run` is model-free by default: it
+exercises mining/replay plumbing with stub findings from
+`evals/live_detection/stub/`, enforces the leakage guard (the replay workspace
+must not reach the fix commit), and prints the cost estimate a live run would
+require. Provider runs need `--live`, the printed estimate, and `--yes`.
+
+**Split and compare.** A seeded hold-out (~⅓ of cases) is excluded from the
+default run; use `--include-holdout` for a final check.
+`mergecraft eval detection compare` runs a duplicated baseline to estimate the
+noise floor, then accepts exactly one `.mergecraft` learnings change only when
+recall rises more than that floor and clean PR false positives do not rise.
+
 `make eval-gate` and `make eval-replay` check structural case integrity and
 replay expected decisions without a provider. They do not measure live detection.
 Use `make bench-detect BENCH_DETECT_ARGS='--model PROVIDER/IMMUTABLE_MODEL_ID --model-pin PROVIDER/IMMUTABLE_MODEL_ID --detection-corpus PATH --results-dir PATH --json'`

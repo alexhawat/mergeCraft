@@ -1,0 +1,14 @@
+schema_version: 1
+case_id: ld-bug-security-e737d5
+kind: bug
+repo: alexhawat/mergeCraft
+pr_number: 99002
+merge_sha: 7599004753c72ecec0ffb1e01ca8446959a4e694
+fix_or_revert_sha: e737d5bef93981fd3c1c684e4ab1fd5873a2df24
+locations:
+- path: .github/workflows/mergecraft.yml
+  start_line: 1
+  end_line: 40
+human_confirmed: false
+mined_at: '2026-12-15T15:44:41.901094+00:00'
+notes: security fix reverting pull_request lane

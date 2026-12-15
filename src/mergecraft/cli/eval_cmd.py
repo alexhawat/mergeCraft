@@ -43,6 +43,7 @@ from mergecraft.cli.eval_cli_output import (
     read_json_or_jsonl,
     replay_inputs_from_packet,
 )
+from mergecraft.cli.eval_detection_cmd import register_detection_command
 from mergecraft.cli.eval_gate_cmd import register_gate_command
 from mergecraft.cli.exits import (
     CLI_CONFIGURATION_EXIT_CODE,
@@ -112,6 +113,7 @@ app = mergecraft_typer(
 )
 
 register_gate_command(app)
+register_detection_command(app)
 
 
 # ── helpers ────────────────────────────────────────────────────────────

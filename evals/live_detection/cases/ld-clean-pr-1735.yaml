@@ -1,0 +1,11 @@
+schema_version: 1
+case_id: ld-clean-pr-1735
+kind: clean
+repo: alexhawat/mergeCraft
+pr_number: 1735
+merge_sha: 3829a0795a73d4a3b87028db9eb791b7d2201feb
+fix_or_revert_sha: null
+locations: []
+human_confirmed: false
+mined_at: '2026-12-15T15:44:23.864621+00:00'
+notes: 'chore(deps): bump urllib3 from 1.26.18 to 2.8.0 in /tests/analyzers/fixtures/repo'

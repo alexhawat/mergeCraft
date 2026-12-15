@@ -1,0 +1,11 @@
+schema_version: 1
+case_id: ld-clean-pr-1739
+kind: clean
+repo: alexhawat/mergeCraft
+pr_number: 1739
+merge_sha: 60438fe3c600f52390f397e9249f1f5afffc41b2
+fix_or_revert_sha: null
+locations: []
+human_confirmed: false
+mined_at: '2026-12-15T15:44:23.785394+00:00'
+notes: 'refactor(antislop): drop unused rules_dir override from load_native_rules'
