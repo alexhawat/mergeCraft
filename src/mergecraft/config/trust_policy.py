@@ -339,6 +339,8 @@ def _describe_head_status(event_name: str, event: dict[str, Any]) -> str:
     if _is_fork_pull_request(event):
         return f"fork ({_head_repo_label(event)})"
     if event_name == "workflow_dispatch":
+        if isinstance(event.get("pull_request"), dict):
+            return _describe_head_status("pull_request", event)
         repository = event.get("repository")
         default_branch = "main"
         if isinstance(repository, dict):
