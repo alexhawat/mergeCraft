@@ -1043,7 +1043,11 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   `CLAUDE.md`, Copilot instructions, Cursor rules, a `SKILL.md` or one of its references)
   is shown in a nonce-fenced evidence block, never as an instruction, on every trust
   tier. Unchanged files keep their normal rendering. When the run cannot prove which
-  files changed, every instruction file is shown as evidence.
+  files changed, every instruction file is shown as evidence. A run in a repository
+  subdirectory (the Action's `cwd` input) matches the pull request's paths against the
+  repository root: a changed file inside the directory is evidence, a change elsewhere
+  leaves its files alone, and a change to a directory that holds it, or a working
+  directory with no plain repository root above it, makes every instruction file evidence.
 - **Instruction files behind symbolic links** — a file read through a symbolic link counts
   as changed when the pull request changed the path it is read at, any link on the way
   (a linked directory included), the file the links end at, or a directory that holds one
@@ -1054,6 +1058,36 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   end at a file or needs more links than that is not read at all, and the run records a
   notice naming its repository-relative path. A link inside the checkout whose whole
   chain the pull request left alone is read as an instruction, as before.
+- **The Gemini reviewer is not used on a repository with its own Gemini files** — the
+  Gemini CLI loads every `GEMINI.md` file in the repository it runs in as its own
+  instructions, reads a `.gemini/` folder in its working directory as its own
+  configuration, and loads a `.gemini/.env` file there or in any folder above into its
+  environment. mergeCraft cannot switch any of that off, so the Gemini reviewer is not
+  used when the repository holds a `GEMINI.md` (in any folder, in any letter case, as a
+  file, folder or link) or the working directory holds a `.gemini/` folder, or a
+  `.gemini/.env` file sits in the working directory or above it, whoever wrote the file
+  and whether or not the pull request changed it. The check runs before the CLI starts,
+  again before mergeCraft's own tools change the files during the run (a `checkout_pr`
+  by the Gemini reviewer that would bring such a file in is refused and ends its run;
+  the shell and dependency installs, whose effect cannot be checked beforehand, are not
+  available to it, which is an ordinary tool error; the Gemini reviewer's own analyzers and static
+  checks run with the checkout read-only, as on the untrusted tier, so tools installed in
+  the repository are withheld for it and its report says so), and once more when the run ends: a run that ends with such a file on disk is discarded, whatever the model
+  answered. Other reviewers working on the same checkout are never blocked and their tools
+  run and report exactly as without a Gemini run: when one of them checks out a tree with
+  such a file, or runs repository tools in place (analyzers or static checks on the trusted
+  tier), its work goes ahead and a Gemini reviewer running at the same time is ended; the
+  review continues with the others. From the moment the Gemini run is refused, mergeCraft stops the CLI and
+  refuses every further tool call from it, publishing included. Only a file that reaches
+  the disk by a path none of these checks sees is left to the end-of-run check: the
+  result is then discarded, but anything the Gemini reviewer posted before that moment
+  stays posted.
+  The result is a failed attempt whose error starts with `gemini run refused:`, and the
+  review falls to the next configured reviewer. The same happens when the `gemini` CLI
+  found is not the version mergeCraft verified this behaviour on. For the rest, the run's
+  settings switch off project `.env` files, agent skills, hooks, extra MCP servers and
+  ignore files hiding files from the CLI's read tools, mergeCraft writes no context file
+  for the CLI, and every `@` in the prompt it sends is escaped.
 
 ## 8. Output shape
 

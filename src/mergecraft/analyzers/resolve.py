@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import shlex
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -23,7 +25,7 @@ from mergecraft.analyzers.trust import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from mergecraft.analyzers.manifest import AnalyzerManifest, TrustTier
 
@@ -296,10 +298,38 @@ def _repo_native_plan(
     )
 
 
+# Set while a caller's analyzers must not use tools installed in the repository
+# for a reason other than the trust tier (a Gemini reviewer's read-only
+# checkout); the value is the reason a skipped row reports.
+_REPO_TOOLS_WITHHELD: ContextVar[str | None] = ContextVar(
+    "mergecraft_repo_tools_withheld", default=None
+)
+
+
+@contextmanager
+def withhold_repo_tools(reason: str) -> Iterator[None]:
+    """Resolve analyzers without repository-installed tools, reporting ``reason``."""
+    token = _REPO_TOOLS_WITHHELD.set(reason)
+    try:
+        yield
+    finally:
+        _REPO_TOOLS_WITHHELD.reset(token)
+
+
 def _type_checker_missing_plan(manifest: AnalyzerManifest) -> AnalyzerPlan | None:
     """Per-source resolver: type checkers are repo-native only (C3/D5) — no substitute."""
     if manifest.id not in _TYPE_CHECKER_IDS:
         return None
+    withheld = _REPO_TOOLS_WITHHELD.get()
+    if withheld:
+        return AnalyzerPlan(
+            manifest_id=manifest.id,
+            mode="skip",
+            reason=(
+                f"skipped {manifest.id}: {withheld} "
+                "(repo-native only — managed substitute forbidden, C3/D5)"
+            ),
+        )
     return AnalyzerPlan(
         manifest_id=manifest.id,
         mode="skip",
@@ -390,7 +420,7 @@ def resolve_analyzer(
     patches (phpstan ``--level=0``, prisma-lint fallback ``--config``) apply
     once after the ladder, for any plan that already has argv.
     """
-    if not allow_repo_binaries or tier == "untrusted":
+    if not allow_repo_binaries or tier == "untrusted" or _REPO_TOOLS_WITHHELD.get():
         repo_has_tool = False
 
     plan = _declared_unavailable_plan(manifest)

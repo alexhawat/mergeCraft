@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -93,7 +94,19 @@ def _state_diff_text(ctx: ToolContext) -> str:
         return ""
 
 
-def _resolve_tier(ctx: ToolContext) -> str:
+def _resolve_tier(ctx: ToolContext, repo_root: Path | None = None) -> str:
+    """The tier analyzers execute at.
+
+    The Gemini reviewer's analyzers run as on the untrusted tier, with the
+    checkout mounted read-only, so nothing they do can bring a file into the
+    tree the CLI would load as its own instructions. Every other caller's run
+    at the run's own tier, Gemini run or not.
+    """
+    del repo_root
+    from mergecraft.mcp.gemini_tree_guard import gemini_reads_only
+
+    if gemini_reads_only():
+        return "untrusted"
     return ctx.trust_tier
 
 
@@ -269,7 +282,7 @@ def run_analyzers_tool(ctx: ToolContext) -> ToolSpec:
         request_key = analyzer_run_key(
             repo_root=repo_root,
             changed_files=changed,
-            tier=_resolve_tier(ctx),
+            tier=_resolve_tier(ctx, Path(repo_root)),
             shell=str(ctx.payload.shell),
             mode=ctx.analyzers_mode,
             inline_budget=settings.inline_budget,
@@ -285,33 +298,51 @@ def run_analyzers_tool(ctx: ToolContext) -> ToolSpec:
             logger.info("analyzers: reusing pre-computed run (inputs unchanged)")
             run_state = prior
         else:
-            run_state = await run_blocking(
-                run_analyzer_pipeline,
-                repo_root=repo_root,
-                changed_files=changed,
-                tier=_resolve_tier(ctx),  # type: ignore[arg-type]  # — _resolve_tier returns str; run_analyzer_pipeline expects AnalyzerTier literal
-                diff_text=diff_text,
-                inline_budget=settings.inline_budget,
-                offline=offline,
-                base_ref=base_ref,
-                # #35 — the surface now registers under `shell: disabled`, so the
-                # shell has to reach manifest selection or the withhold is lost.
-                shell=str(ctx.payload.shell),
-                # #38 — likewise the mode: `untrusted-only` (and the `auto` that
-                # resolves to it on untrusted runs) only narrows selection if it
-                # actually reaches the pipeline.
-                mode=ctx.analyzers_mode,
-                self_review_level=str(ctx.tool_state.trust_self_review_level or "off"),
-                analyzers_settings=settings,
-                settings_resolved_from=pinned.resolved_from,
-                settings_detail=pinned.detail,
-                adapter_diff_text=diff_text or _state_diff_text(ctx),
-                # The base-pinned review memory, when the run start resolved one:
-                # the seeded file (base plus this run's withdrawals) and the root
-                # the pinned inputs were written to.
-                learnings_text=pinned_learnings,
-                memory_root=pinned_memory_root,
+            from mergecraft.analyzers.resolve import withhold_repo_tools
+            from mergecraft.mcp.gemini_tree_guard import (
+                GEMINI_READ_ONLY_REASON,
+                gemini_reads_only,
+                in_place_operation,
             )
+
+            tier = _resolve_tier(ctx, Path(repo_root))
+            if gemini_reads_only():
+                scope: Any = withhold_repo_tools(GEMINI_READ_ONLY_REASON)
+            elif tier != "untrusted":
+                # Another reviewer's analyzers run in place (writable checkout)
+                # exactly as they would without a Gemini run; a Gemini run on
+                # this tree ends when they register.
+                scope = in_place_operation(ctx, Path(repo_root), "run_analyzers")
+            else:
+                scope = contextlib.nullcontext()
+            with scope:
+                run_state = await run_blocking(
+                    run_analyzer_pipeline,
+                    repo_root=repo_root,
+                    changed_files=changed,
+                    tier=_resolve_tier(ctx, Path(repo_root)),  # type: ignore[arg-type]  # — _resolve_tier returns str; run_analyzer_pipeline expects AnalyzerTier literal
+                    diff_text=diff_text,
+                    inline_budget=settings.inline_budget,
+                    offline=offline,
+                    base_ref=base_ref,
+                    # #35 — the surface now registers under `shell: disabled`, so the
+                    # shell has to reach manifest selection or the withhold is lost.
+                    shell=str(ctx.payload.shell),
+                    # #38 — likewise the mode: `untrusted-only` (and the `auto` that
+                    # resolves to it on untrusted runs) only narrows selection if it
+                    # actually reaches the pipeline.
+                    mode=ctx.analyzers_mode,
+                    self_review_level=str(ctx.tool_state.trust_self_review_level or "off"),
+                    analyzers_settings=settings,
+                    settings_resolved_from=pinned.resolved_from,
+                    settings_detail=pinned.detail,
+                    adapter_diff_text=diff_text or _state_diff_text(ctx),
+                    # The base-pinned review memory, when the run start resolved one:
+                    # the seeded file (base plus this run's withdrawals) and the root
+                    # the pinned inputs were written to.
+                    learnings_text=pinned_learnings,
+                    memory_root=pinned_memory_root,
+                )
             # N2 / D9 — record the covered selection this run is evidence for so
             # a later partial rerun supersedes only an equivalent scope.
             run_state.covered_scope = request_key

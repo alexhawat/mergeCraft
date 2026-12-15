@@ -293,6 +293,58 @@ def discover_instruction_paths(
     return [path for path, _rel in accepted]
 
 
+def _repository_root(working_dir: Path) -> Path | None:
+    """Nearest plain checkout root at or above ``working_dir``, or ``None``.
+
+    A ``.git`` file (a submodule or linked worktree) or link leaves open which
+    repository a pull request's paths are relative to, so only a real ``.git``
+    directory counts.
+    """
+    try:
+        current = working_dir.resolve()
+    except (OSError, ValueError):
+        return None
+    for directory in (current, *current.parents):
+        git = directory / ".git"
+        if os.path.lexists(git):
+            return directory if git.is_dir() and not git.is_symlink() else None
+    return None
+
+
+def listing_relative_to(untrusted_paths: UntrustedPaths, working_dir: Path) -> UntrustedPaths:
+    """Map a repository-relative evidence listing onto paths relative to ``working_dir``.
+
+    A pull request lists its files relative to the repository root, while a
+    run whose working directory is a subdirectory reads instruction files
+    relative to that directory. A listed path inside the directory is
+    re-rooted; one outside it names nothing the run reads; one that is the
+    directory or holds it (a moved submodule, say) changes everything below,
+    so the result is ``"*"``. A listing that cannot be mapped (no repository
+    root, or one that is not a plain checkout root) is ``"*"`` as well.
+    """
+    if not untrusted_paths or untrusted_paths == _UNTRUSTED_ALL:
+        return untrusted_paths
+    if isinstance(untrusted_paths, str):
+        untrusted_paths = (untrusted_paths,)
+    root = _repository_root(working_dir)
+    if root is None:
+        return _UNTRUSTED_ALL
+    try:
+        prefix = working_dir.resolve().relative_to(root).as_posix()
+    except (OSError, ValueError):
+        return _UNTRUSTED_ALL
+    if prefix == ".":
+        return untrusted_paths
+    mapped: set[str] = set()
+    for listed in untrusted_paths:
+        path = listed.strip("/")
+        if path == prefix or prefix.startswith(path + "/"):
+            return _UNTRUSTED_ALL
+        if path.startswith(prefix + "/"):
+            mapped.add(path[len(prefix) + 1 :])
+    return frozenset(mapped)
+
+
 def hash_injected_instructions(sources: Mapping[str, str]) -> dict[str, str]:
     """Return per-source SHA-256 hex digests for the run manifest mapping."""
     return {

@@ -175,6 +175,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Gemini reviews run again with the pinned Gemini CLI, and the reviewed tree cannot instruct or
+  configure the run. The CLI refused every run in a folder it did not trust. mergeCraft now
+  passes the CLI's flag for that and closes what a trusted folder would otherwise allow:
+  project env files, skills, hooks and extra MCP servers are switched off in the settings
+  mergeCraft writes, the built-in write, shell and web tools are excluded under the setting
+  the pinned CLI reads (the earlier one was no longer honoured), files named in `.gitignore`
+  or `.geminiignore` are not hidden from the reviewer, and the instructions go on stdin with
+  `@` escaped, so the CLI pulls no file into the prompt. The CLI loads a `GEMINI.md` and a
+  `.gemini/` folder as its own instructions and configuration, and that cannot be switched
+  off, so the Gemini reviewer is not used on a tree that holds them: a run is refused, and the
+  review falls to the next configured reviewer, when the repository holds a `GEMINI.md`
+  anywhere, the working directory a `.gemini/`, or the working directory or a parent a
+  `.gemini/.env`. The same rule is applied before mergeCraft checks out another commit during
+  a Gemini run and again when the run ends: a result from a run in which such a file was on
+  disk is discarded, a refused run cannot publish, and other reviewers on the same checkout
+  are not held back. A Gemini run is also refused when the installed CLI is not the verified
+  version (0.70.0). See [Review checks](docs/REVIEW-CHECKS.md) and
+  [Troubleshooting](docs/troubleshooting.md).
+- With the Action's `cwd:` input set to a subdirectory, an instruction file the pull request
+  changed there is shown to every reviewer as evidence, never as an instruction. The list of
+  changed files is repository-relative and was compared with paths relative to the
+  subdirectory, so such a file was rendered as a repository instruction, and a change to a
+  file of the same name at the repository root fenced the unchanged one in the subdirectory.
+- A run that names a pull request it could not load treats every instruction file as
+  evidence.
 - An instruction or skill file reached through a symbolic link is treated as changed by the
   pull request when the link, any link on the way, the file it points to or a directory that
   holds one of them (a submodule, say) is changed. Its text is then shown to the reviewer as
