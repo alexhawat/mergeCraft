@@ -99,19 +99,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cost limit reaches it sooner, and assistant text sent in several chunks is joined instead of
   keeping only the last chunk.
 
-### Security
-
-- Reviewer CLIs no longer load instruction, settings, hook or skill files from the reviewed tree.
-  Claude Code runs with `--setting-sources user` and `--strict-mcp-config`; Codex writes
-  `project_doc_max_bytes = 0`, `skills.include_instructions = false` and `model_instructions_file`
-  into its isolated config and refuses a CLI older than 0.174.0; OpenCode already disables project
-  configuration. The minimal workflow checks out the pull request's base commit on `pull_request`.
-- A `workflow_dispatch` run takes the trust tier of the pull request it names: a bound fork head or
-  an unbound named pull request is untrusted, a bound same-repository pull request is trusted, and
-  a dispatch naming none stays trusted; analyzer egress policy follows the same rule.
-- The SSRF guard refuses the shared address space `100.64.0.0/10`, non-global addresses and their
-  IPv4-mapped and abbreviated numeric forms; the threat model moves the range to the refused list.
-
 ### Internal
 
 - The recorded `claude-code/ok` run now reads one file, so the span and read-audit tests replay
@@ -248,6 +235,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   switched off or unavailable. A draft whose policy cannot be evaluated ends inconclusive; on
   a `pull_request` event this includes the default shallow checkout, which `fetch-depth: 0`
   or `pull_request_target` avoids.
+- Reviewer CLIs no longer load instruction, settings, hook or skill files from the reviewed tree.
+  Claude Code runs with `--setting-sources user` and `--strict-mcp-config`; Codex writes
+  `project_doc_max_bytes = 0`, `skills.include_instructions = false` and `model_instructions_file`
+  into its isolated config and refuses a CLI older than 0.174.0; OpenCode already disables project
+  configuration. The minimal workflow checks out the pull request's base commit on `pull_request`.
+- A `workflow_dispatch` run takes the trust tier of the pull request it names: a bound fork head or
+  an unbound named pull request is untrusted, a bound same-repository pull request is trusted, and
+  a dispatch naming none stays trusted; analyzer egress policy follows the same rule.
+- The SSRF guard refuses the shared address space `100.64.0.0/10`, non-global addresses and their
+  IPv4-mapped and abbreviated numeric forms; the threat model moves the range to the refused list.
 
 ## 0.1.0a8
 ### Security
