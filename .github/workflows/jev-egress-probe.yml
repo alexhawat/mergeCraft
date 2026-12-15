@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: MIT
+# TEMPORARY diagnostic: why does the Jev (TypeSafe) call fail with a
+# status-less transport_error only inside GitHub Actions? Delete after
+# diagnosis. No secrets: a 401/403 JSON answer proves transport works.
+name: jev-egress-probe
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  probe:
+    name: Probe api.typesafe.ai from runner and container
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Probe from the runner host
+        run: |
+          set -x
+          curl -sS -o /tmp/host.json -w 'host curl: %{http_code} in %{time_total}s\n' \
+            --max-time 20 https://api.typesafe.ai/v1/models || true
+          head -c 300 /tmp/host.json || true
+          python3 - <<'PY' || true
+          import urllib.request
+          try:
+              with urllib.request.urlopen("https://api.typesafe.ai/v1/models", timeout=20) as r:
+                  print("host urllib:", r.status)
+          except Exception as e:
+              print("host urllib raised:", type(e).__name__, str(e)[:200])
+          PY
+      - name: Probe from inside the action image
+        run: |
+          set -x
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+          IMAGE=ghcr.io/alexhawat/mergecraft@sha256:89fa02b8b0c758369d7b2fd9f2b48104c914ebd0216d94031bf4dcbb9081bead
+          docker pull -q "$IMAGE"
+          docker run --rm --entrypoint /opt/mergecraft/.venv/bin/python "$IMAGE" - <<'PY' || true
+          import httpx
+          for url in ["https://api.typesafe.ai/v1/models", "https://api.github.com/"]:
+              try:
+                  r = httpx.get(url, timeout=20)
+                  print("container httpx:", url, "->", r.status_code, r.text[:120])
+              except Exception as e:
+                  print("container httpx:", url, "RAISED", type(e).__name__, str(e)[:200])
+          PY
+      - name: Probe TypeSafe SDK path inside the action image
+        run: |
+          IMAGE=ghcr.io/alexhawat/mergecraft@sha256:89fa02b8b0c758369d7b2fd9f2b48104c914ebd0216d94031bf4dcbb9081bead
+          docker run --rm --entrypoint /opt/mergecraft/.venv/bin/python "$IMAGE" - <<'PY' || true
+          import asyncio
+          from typesafe_sdk import AsyncTypeSafeClient
+
+          async def main():
+              try:
+                  async with AsyncTypeSafeClient(api_key="invalid-probe", model="jev-1.13.0") as sdk:
+                      await sdk.system_one(
+                          state="ping",
+                          questions={"q": {"type": "noul", "instructions": "one word"}},
+                          model="jev-1.13.0",
+                      )
+              except Exception as e:
+                  status = getattr(e, "status", None) or getattr(e, "status_code", None)
+                  print("container SDK raised:", type(e).__name__, str(e)[:200], "status=", status)
+
+          asyncio.run(main())
+          PY
