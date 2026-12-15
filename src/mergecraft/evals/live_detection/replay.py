@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from mergecraft.utils.git_hardening import git_argv
+
 
 class LeakageError(RuntimeError):
     """Raised when a replay workspace can reach commits after the merge pin."""
@@ -14,7 +16,7 @@ class LeakageError(RuntimeError):
 
 def _git(repo_root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["git", "-C", str(repo_root), *args],
+        git_argv(["-C", str(repo_root), *args]),
         capture_output=True,
         text=True,
         check=check,

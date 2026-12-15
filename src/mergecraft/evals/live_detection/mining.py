@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
 from mergecraft.evals.live_detection.schema import BugLocation, DetectionCaseRecord
+from mergecraft.utils.git_hardening import git_argv
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -41,7 +42,7 @@ class MiningConfig:
 
 def _run_git(repo_root: Path, *args: str) -> str:
     proc = subprocess.run(
-        ["git", "-C", str(repo_root), *args],
+        git_argv(["-C", str(repo_root), *args]),
         check=True,
         capture_output=True,
         text=True,
