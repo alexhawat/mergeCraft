@@ -16,7 +16,6 @@ Depends: mergecraft.review_policy.ignore_paths
 
 Exports:
     read_red_green_declaration: The declaration plus why the base could not be read, if so.
-    resolve_red_green_declaration: The run's ``ciEvidence.redGreen``, from the operator's side.
 """
 
 from __future__ import annotations
@@ -75,40 +74,4 @@ async def read_red_green_declaration(
     return settings.ci_evidence.red_green, None
 
 
-async def resolve_red_green_declaration(
-    scm: ScmProvider,
-    owner: str,
-    repo: str,
-    *,
-    event: dict[str, Any] | None,
-    run_start_ci_evidence: CiEvidenceSettings,
-    operator_owned: bool,
-) -> RedGreenReceiptSettings | None:
-    """Resolve the run's receipt declaration from operator-side config only.
-
-    Args:
-        scm (ScmProvider): Provider used to read the base config on a non-operator-owned
-            pull request run.
-        owner (str): Repository owner.
-        repo (str): Repository name.
-        event (dict[str, Any] | None): The bound GitHub event; its
-            ``pull_request.base.sha`` names the base commit.
-        run_start_ci_evidence (CiEvidenceSettings): ``ciEvidence`` from the run-start tree.
-        operator_owned (bool): Whether the run-start tree is the base (``pull_request_target``).
-
-    Returns:
-        RedGreenReceiptSettings | None: The base-side declaration, or ``None`` when the
-        base declares none, cannot be read or validated, or is unknown.
-    """
-    declaration, _unreadable = await read_red_green_declaration(
-        scm,
-        owner,
-        repo,
-        event=event,
-        run_start_ci_evidence=run_start_ci_evidence,
-        operator_owned=operator_owned,
-    )
-    return declaration
-
-
-__all__ = ["read_red_green_declaration", "resolve_red_green_declaration"]
+__all__ = ["read_red_green_declaration"]

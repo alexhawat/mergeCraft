@@ -71,6 +71,11 @@ RETAINED_TOOL_FIELDS = {
     "prepush_failure_count",
     "previous_plan_body",
     "pr_untrusted_instruction_paths",
+    # Gemini context-file guard: the running CLIs' trees, and a refusal that
+    # must stick for the rest of the run.
+    "gemini_tree_guards",
+    "gemini_tree_refusal",
+    "in_place_operations",
     "primary_repo_key",
     "progress_comment",
     "reapproval",

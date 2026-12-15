@@ -13,6 +13,12 @@ MCP_ENDPOINT: str = "/mcp"
 MCP_REVIEWER_ENDPOINT: str = "/mcp/reviewer"
 MCP_VERIFIER_ENDPOINT: str = "/mcp/verifier"
 MCP_PUBLIC_ENDPOINT: str = "/mcp/public"
+# Header the Gemini CLI sends on every MCP call, beside its bearer token, so the
+# server knows which calls come from a Gemini run (``mcp/gemini_tree_guard``).
+# Route, tool set and authentication stay those of the role the CLI runs in;
+# the CLI sends its configured headers together, so a call without this header
+# also arrives without the token and is refused.
+GEMINI_CALLER_HEADER: str = "X-MergeCraft-Gemini-Caller"
 
 
 def mcp_role_url(base: str, agent_id: str | None) -> str:

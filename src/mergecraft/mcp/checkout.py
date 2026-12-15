@@ -23,6 +23,11 @@ from mergecraft.analyzers.trust import analyzers_enabled
 from mergecraft.config.trust_policy import is_fork_pull_request
 from mergecraft.diff import changed_paths_in_diff
 from mergecraft.mcp.checkout_state import invalidate_checkout_review_state
+from mergecraft.mcp.gemini_tree_guard import (
+    gemini_reads_only,
+    in_place_operation,
+    refuse_checkout_target,
+)
 from mergecraft.mcp.git import _git_env, _is_auth_failure, _is_shallow_repository, _run_git
 from mergecraft.mcp.shared import JsonSchema, ToolClass, execute, tool
 from mergecraft.mcp.tool_call import normalize_pull_number_aliases
@@ -1605,20 +1610,29 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
                 "retry checkout before reviewing this revision."
             )
             raise RuntimeError(msg)
-        try:
-            await run_blocking(_run_git, ["checkout", "-B", local_branch, checkout_sha], cwd=cwd)
-        except BaseException:
-            # Cancellation can arrive after Git changes the tree but before its
-            # worker returns. Join the boundary re-pin while retaining the lock;
-            # the outer handler still invalidates all authoritative review proof.
+        # A Gemini CLI run reads context files from this tree as its own
+        # instructions. Register the checkout first, then check the target tree
+        # against the guards seen at registration, before switching to it.
+        with in_place_operation(ctx, operation=None) as guards:
+            await run_blocking(
+                refuse_checkout_target, ctx, cwd=cwd, commit=checkout_sha, workdirs=guards
+            )
             try:
-                await run_blocking_cleanup(_rebaseline_config_after_checkout, ctx)
-            except BaseException as cleanup_error:
-                logger.warning(
-                    "checkout rebaseline cleanup failed ({}); preserving checkout failure",
-                    type(cleanup_error).__name__,
+                await run_blocking(
+                    _run_git, ["checkout", "-B", local_branch, checkout_sha], cwd=cwd
                 )
-            raise
+            except BaseException:
+                # Cancellation can arrive after Git changes the tree but before its
+                # worker returns. Join the boundary re-pin while retaining the lock;
+                # the outer handler still invalidates all authoritative review proof.
+                try:
+                    await run_blocking_cleanup(_rebaseline_config_after_checkout, ctx)
+                except BaseException as cleanup_error:
+                    logger.warning(
+                        "checkout rebaseline cleanup failed ({}); preserving checkout failure",
+                        type(cleanup_error).__name__,
+                    )
+                raise
         # Configuration and tree bytes may change at this controlled boundary.
         # Re-pin their hashes before later API calls can fail or be cancelled;
         # the run's trusted settings/policy values remain pinned across retries.
@@ -1864,15 +1878,24 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
                         pull_number,
                     )
                 else:
-                    impact_result = await run_blocking(
-                        write_impact,
-                        diff,
-                        cwd,
-                        temp,
-                        pull_number,
-                        ast_grep_binary=ast_grep_binary,
-                        tier=ctx.trust_tier,
-                    )
+                    # The Gemini reviewer's scan runs with a read-only checkout;
+                    # another caller's runs as usual, and in place it ends a
+                    # Gemini run on this tree (``mcp.gemini_tree_guard``).
+                    impact_tier = "untrusted" if gemini_reads_only() else ctx.trust_tier
+                    with in_place_operation(
+                        ctx,
+                        repo_root,
+                        "the impact scan" if impact_tier != "untrusted" else None,
+                    ):
+                        impact_result = await run_blocking(
+                            write_impact,
+                            diff,
+                            cwd,
+                            temp,
+                            pull_number,
+                            ast_grep_binary=ast_grep_binary,
+                            tier=impact_tier,
+                        )
                     if impact_result is not None:
                         result["impactPath"] = impact_result["impactPath"]
                         result["impactTruncated"] = impact_result["impactTruncated"]

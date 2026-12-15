@@ -55,6 +55,27 @@ review prose. If it fails, read the blocking findings with
 difference between the two checks is in the
 [glossary](glossary.md#checks).
 
+## A Gemini run is refused
+
+The error starts with `gemini run refused:` and the review falls to the next
+configured reviewer. The Gemini reviewer cannot be used in a repository that holds a
+`GEMINI.md` file (anywhere, in any letter case) or, in the working directory, a
+`.gemini/` folder, or when a `.gemini/.env` file sits in the working directory or a
+folder above it: the Gemini CLI loads such files as its own instructions and
+configuration, and mergeCraft cannot switch that off. A run is also refused, and its
+answer discarded, when such a file appears during the run (for example when the pull
+request adds one and the reviewer checks the pull request out). It also appears when another reviewer on the same checkout runs
+repository tools in place (analyzers or static checks on the trusted tier) while the
+Gemini reviewer runs: that Gemini run is ended and the review continues with the others.
+A Gemini reviewer runs analyzers with a read-only checkout, so tools installed in the
+repository (a type checker in `.venv`, say) are withheld for it; the analyzer rows say
+so. The error also
+appears when the `gemini` CLI on the path is not the version mergeCraft supports (the
+error names it; install that version, as the Action image does). Configure another
+reviewer for such repositories, or remove a `.gemini/.env` that sits above a local
+checkout. Details:
+[REVIEW-CHECKS](REVIEW-CHECKS.md) (The Gemini reviewer is not used on a repository with its own Gemini files).
+
 ## A config change breaks the whole run
 
 `.mergecraft/config.yaml` is strict on security and runtime settings: a key an

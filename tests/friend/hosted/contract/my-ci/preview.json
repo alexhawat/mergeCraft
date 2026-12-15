@@ -20,7 +20,6 @@
   "pull": {
     "author": "octocat",
     "labels": ["review"],
-    "paths": [],
     "bot": false
   }
 }

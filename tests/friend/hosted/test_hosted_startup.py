@@ -194,7 +194,6 @@ def test_hosted_process_serves_the_socket_and_stops_cleanly(socket_dir: Path) ->
     hosted = _start(socket_dir)
     try:
         assert hosted.token
-        assert stat.S_IMODE(hosted.socket_path.stat().st_mode) == 0o660
         assert stat.S_IMODE(hosted.token_path.stat().st_mode) == 0o640
 
         transport = httpx.HTTPTransport(uds=str(hosted.socket_path))
@@ -202,6 +201,7 @@ def test_hosted_process_serves_the_socket_and_stops_cleanly(socket_dir: Path) ->
             # The token file appears before uvicorn has rebound the socket, so
             # wait for the first answer instead of assuming the socket is live.
             anonymous = _await_meta(client)
+            assert stat.S_IMODE(hosted.socket_path.stat().st_mode) == 0o660
             assert anonymous.status_code == 401
             authorised = client.get(
                 "/api/hosted/meta", headers={"Authorization": f"Bearer {hosted.token}"}

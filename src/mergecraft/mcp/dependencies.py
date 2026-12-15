@@ -60,13 +60,30 @@ def _prep_scope_notice(ctx: ToolContext) -> str | None:
 def start_installation(ctx: ToolContext) -> None:
     if ctx.tool_state.dependency_installation is not None:
         return
-    # The agent works in this checkout while prep runs, so prep never restores
-    # files after its install (it could revert the agent's edits).
-    options = PrepOptions(
-        ignore_scripts=ctx.trust_tier == "untrusted" or ctx.payload.shell == "disabled",
-        agent_owned_tree=True,
+    # An install writes into the checkout; during a Gemini CLI run what it
+    # writes cannot be checked beforehand. It registers first and decides on
+    # the guards seen at registration; it stays registered until it ends, so
+    # a Gemini run that starts meanwhile waits for it before its check.
+    from mergecraft.mcp.gemini_tree_guard import (
+        begin_in_place,
+        end_in_place,
+        refuse_uninspectable,
     )
-    task = asyncio.ensure_future(run_prep_phase(options))
+
+    guards = begin_in_place(ctx)
+    try:
+        refuse_uninspectable(ctx, "dependency installation", guards)
+        # The agent works in this checkout while prep runs, so prep never restores
+        # files after its install (it could revert the agent's edits).
+        options = PrepOptions(
+            ignore_scripts=ctx.trust_tier == "untrusted" or ctx.payload.shell == "disabled",
+            agent_owned_tree=True,
+        )
+        task = asyncio.ensure_future(run_prep_phase(options))
+    except BaseException:
+        end_in_place(ctx)
+        raise
+    task.add_done_callback(lambda _task: end_in_place(ctx))
     # ``PrepRun`` is awaitable from any loop: the MCP tools below run on the
     # server's own loop, not the loop that started the install.
     ctx.tool_state.dependency_installation = DependencyInstallationState(

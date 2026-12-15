@@ -497,9 +497,21 @@ class ToolState:
     # reads its own workspace instead.
     operator_inputs_root: Path | None = None
     # The instruction and review-skill paths this pull request added or changed,
-    # or ``"*"`` when the run cannot prove which files it changed. Listed files
-    # are rendered as fenced evidence on every tier.
+    # relative to the repository root, or ``"*"`` when the run cannot prove which
+    # files it changed. Listed files are rendered as fenced evidence on every tier.
     pr_untrusted_instruction_paths: frozenset[str] | str = frozenset()
+    # Working directories of the Gemini CLI runs in progress, each with the
+    # number of runs using it (roster peers share this state). mergeCraft's own
+    # tools that would change such a tree check the result against the Gemini
+    # context-file rule first (``mcp/gemini_tree_guard.py``).
+    gemini_tree_guards: dict[str, int] = field(default_factory=dict)
+    # Operations that may write into the checkout and are running now (a peer's
+    # in-place gates or analyzers, a checkout, a shell command). A Gemini run
+    # waits for them before its pre-run check.
+    in_place_operations: int = 0
+    # Why a Gemini run was refused by a check during or after the run; once set,
+    # every later Gemini attempt of this run is refused too.
+    gemini_tree_refusal: str | None = None
     # D10 / W6.2 — provenance + quarantine gate for new learning entries.
     # New entries land in a ``## Staging`` section by default; only entries
     # whose provenance chain contains an ``OWNER``/``MEMBER``/``COLLABORATOR``
