@@ -36,8 +36,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `mergecraft jev set thresholdsByModel.<model-id>.<name> <value>` writes one entry and
   `mergecraft jev status` lists them. No per-model value is calibrated yet (#1645).
 
+### Security
+
+- CLI credential options (`curl -u`/`--user`/`--proxy-user`, `wget --password=`/`--http-password=`/`--proxy-password=`) and URL userinfo passwords (`scheme://user:password@host`, for any scheme) are now redacted by `redact_secrets`, keeping the option, scheme, user and host readable; scp-style git remotes, passwordless URIs, emails and package ids stay untouched.
+- The repo-native `npm install` now uses mergeCraft's fixed npm registry, empty user/global configuration files in the run temp directory and an allow-listed environment without runner tokens or `npm_config_*`; it runs in a scratch directory holding only `package.json` and the lockfile and moves `node_modules` into the checkout, so a checkout `.npmrc` cannot choose a registry.
+
 ### Fixed
 
+- The `mergecraft-approval` conclusion has one source: `decide_approval` owns both the re-approval carry-over and the merge-group proof, so no other path can write an approval `success`. A run resets `mergecraft-approval` to `in_progress` on its bound head before triage (the merge-group job does the same on its layer head); a failed reset post is logged and recorded in the run record without changing the final check-runs.
+- A review scope binding is valid for one head only: `establish_review_scope` refuses a different head, naming both short SHAs, clears the earlier binding and fails closed as unbound instead of publishing an approval on a superseded commit.
+- Read coverage counts lines: a changed hunk counts as read only when every added line in it lies in an observed read range, and a partly read hunk is reported with its unread added-line spans; hunks without added lines still use their diff section.
+- Analyzer output at exit 0 that cannot be parsed by any parser exception is a `tool-error` with a generic reason and makes the scan `incomplete`, never clean; empty output, clean scans and non-zero exits keep their existing classification.
+- An object-form review anchor 422 (`pull_request_review_thread.line`) keeps every anchorable inline comment and demotes only the ones that cannot anchor; a second refusal falls back to a body-only review with `publicationIncomplete`. A run whose published review is missing recorded findings inline now ends `inconclusive` (exit 20), with a neutral completion check and no approval `success`.
 - Claude Code reviews are traced and audited from the stream the CLI really sends. A run now
   opens one `provider.call` / `llm.call` pair per model message and one `tool.call` span per
   tool call (a failed tool result marks its span failed; sub-agent messages sit under the Task
