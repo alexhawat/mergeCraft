@@ -24,7 +24,7 @@ product is not a control.
 
 | Control | Enforced by | Test |
 |---------|-------------|------|
-| SSRF guard on external retrieval (loopback, IPv6 loopback, link-local / cloud metadata, private, reserved and multicast ranges, `file:`, odd IP forms; unresolvable names fail closed) | `mergecraft.security.egress:guard_external_url`, `mergecraft.security.egress:inspect_external_url` | `tests/security/test_cd_egress.py::test_ssrf_protections_block_link_local_and_metadata_urls` |
+| SSRF guard on external retrieval (loopback, IPv6 loopback, link-local / cloud metadata, private, shared address space `100.64.0.0/10`, reserved, non-global and multicast addresses, `file:`, odd IP forms; unresolvable names fail closed) | `mergecraft.security.egress:guard_external_url`, `mergecraft.security.egress:inspect_external_url` | `tests/security/test_cd_egress.py::test_ssrf_protections_block_link_local_and_metadata_urls` |
 | Reviewer CLIs load no instructions, settings, hooks or skills from the reviewed tree: Claude Code runs with `--setting-sources user --strict-mcp-config`; Codex config sets `project_doc_max_bytes = 0`, `skills.include_instructions = false` and `model_instructions_file` and keeps `.codex/` in the untrusted project layer; OpenCode sets `OPENCODE_DISABLE_PROJECT_CONFIG=1` with an empty `OPENCODE_CONFIG_DIR`; a Codex CLI older than 0.174.0 is refused | `mergecraft.agents.claude:_claude_isolation_flags`, `mergecraft.agents.codex:write_mcp_config`, `mergecraft.agents.codex:_version_refusal` | `tests/agents/test_reviewer_cli_isolation.py::test_claude_argv_switches_off_project_settings_and_extra_mcp`, `tests/agents/test_reviewer_cli_isolation.py::test_codex_config_disables_project_documents_and_project_skills`, `tests/agents/test_reviewer_cli_isolation.py::test_codex_older_cli_version_is_refused` |
 | Analyzer downloads connect only to the addresses the SSRF check validated | `mergecraft.security.egress:pinned_http_transport` (used by `analyzers/provision.py`) | `tests/security/test_egress_pinned_failover.py::test_first_address_unreachable_falls_over_to_the_second` |
 | Analyzer network isolation: an untrusted-tier analyzer that declares a network allowlist runs only when a filtered-egress backend can be set up; otherwise it does not run (a named skip, or an `unavailable` row) | `mergecraft.analyzers.sandbox:analyzer_egress_skip_reason`, `mergecraft.analyzers.sandbox:build_analyzer_sandbox_argv_for_run` | `tests/analyzers/test_analyzer_egress_policy.py` |
@@ -145,8 +145,8 @@ with an allowed host are also reachable. See
 ## SSRF on external retrieval
 
 `guard_external_url` refuses loopback, IPv6 localhost, link-local / cloud
-metadata (`169.254.169.254`), private, reserved and multicast addresses, and
-`file:` URLs before any fetch. It is called by
+metadata (`169.254.169.254`), private, shared address space `100.64.0.0/10`,
+reserved, non-global and multicast addresses, and `file:` URLs before any fetch. It is called by
 `utils/source_resolve.py` and `mcp/upload.py`. `analyzers/provision.py` and
 `security/broker.py` use `inspect_external_url` and `pinned_http_transport` to
 validate destinations and pin connections to the validated addresses. The
@@ -207,7 +207,7 @@ recorded so the enforced set is not mistaken for a complete boundary.
 
 | Gap | Impact | Probe address |
 |---|---|---|
-| Shared address space `100.64.0.0/10` is not refused | A service reachable only at a carrier-grade NAT address can be fetched | `100.64.0.1`, `100.127.255.254` |
+| Egress filtering is by resolved IP address, so a DNS name that shares an address with an allowed host is also reachable | A service behind an address shared with an allowlisted host can be fetched | `140.82.112.3` |
 
 - **The broker's loopback exception.** `security/broker.py`'s `_upstream_client`
   permits loopback upstreams for test fixtures; those connections bypass the
