@@ -133,6 +133,55 @@ def test_a_native_diff_read_elsewhere_does_not_credit_a_source_read_hunk(
     assert {(row.path, row.start_line, row.end_line) for row in rows} == {("src/big.py", 2, 2000)}
 
 
+def test_an_incremental_diff_native_read_uses_its_own_line_map(tmp_path: Path) -> None:
+    full_diff = (
+        "diff --git a/src/a.py b/src/a.py\n"
+        "--- a/src/a.py\n"
+        "+++ b/src/a.py\n"
+        "@@ -0,0 +1,3 @@\n"
+        "+one\n"
+        "+two\n"
+        "+three\n" + _big_new_file(2).replace("src/big.py", "src/b.py").replace("+line", "+b")
+    )
+    incremental_diff = (
+        "diff --git a/src/b.py b/src/b.py\n"
+        "--- /dev/null\n"
+        "+++ b/src/b.py\n"
+        "@@ -0,0 +1,2 @@\n"
+        "+b1\n"
+        "+b2\n"
+    )
+    diff_path = tmp_path / "pr-1.diff"
+    incremental_path = tmp_path / "incremental.diff"
+    diff_path.write_text(full_diff, encoding="utf-8")
+    incremental_path.write_text(incremental_diff, encoding="utf-8")
+    state = init_tool_state(owner="acme", name="demo", dir=str(tmp_path))
+    primary = primary_repo_state(state)
+    primary.diff_path = str(diff_path)
+    primary.incremental_diff_path = str(incremental_path)
+    state.coverage.authoritative_diff = full_diff
+    record_tool_call(state, tool="shell", arguments={"command": "sed -n 1p src/a.py"}, ok=True)
+    state.tool_calls.append(
+        ToolCallRecord(
+            sequence=2,
+            tool="read_file",
+            signature="native-incremental",
+            intent="read",
+            ok=True,
+            diff_read_path=str(incremental_path),
+            diff_read=(5, 6),
+        )
+    )
+
+    section = coverage_section_for_state(state)
+
+    assert section is not None
+    assert section.complete is False
+    assert (section.hunks_covered, section.hunks_total) == (1, 2)
+    rows = [row for row in section.uncovered if row.cause != "excluded_generated"]
+    assert {(row.path, row.start_line, row.end_line) for row in rows} == {("src/a.py", 2, 3)}
+
+
 def test_a_deletion_only_hunk_is_still_covered_by_its_diff_section(tmp_path: Path) -> None:
     diff_path = tmp_path / "pr-1.diff"
     diff = _deletion_diff()

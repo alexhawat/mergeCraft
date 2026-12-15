@@ -155,34 +155,40 @@ def _hunk_unread_spans(
     )
 
 
-def _native_diff_read_spans(
+def _native_diff_read_spans_by_path(
     state: ToolState,
-    diff_paths: set[str],
-) -> list[tuple[int, int] | None]:
-    """Return the diff-file line spans native reads of the diff path showed."""
+    diff_texts: Mapping[str, str],
+) -> dict[str, list[tuple[int, int] | None]]:
+    """Return native diff-file read spans keyed by the physical diff path read."""
+    from mergecraft.evidence.diff_coverage import _normalize_path
+
+    keys = {_normalize_path(path) for path, text in diff_texts.items() if text}
     calls = (getattr(state, "tool_calls", None) or [])[
         getattr(state, "review_scope_tool_call_start", 0) :
     ]
-    spans: list[tuple[int, int] | None] = []
+    spans: dict[str, list[tuple[int, int] | None]] = {}
     for call in calls:
         if not (
             call.ok
             and call.outcome_ok is not False
             and call.intent == "read"
-            and call.diff_read_path in diff_paths
+            and call.diff_read_path is not None
         ):
+            continue
+        key = _normalize_path(call.diff_read_path)
+        if key not in keys:
             continue
         read = call.diff_read
         if read is None:
-            spans.append(None)
+            spans.setdefault(key, []).append(None)
             continue
         start, end = read
         if start <= 0:
             if end >= 0:
-                spans.append(None)
+                spans.setdefault(key, []).append(None)
             continue
         if end >= start:
-            spans.append((start, end))
+            spans.setdefault(key, []).append((start, end))
     return spans
 
 
@@ -190,47 +196,51 @@ def _expand_native_diff_read_hunks(
     state: ToolState,
     authoritative: str,
     covered: Mapping[str, Sequence[tuple[int, int]]],
+    diff_texts: Mapping[str, str],
 ) -> dict[str, list[tuple[int, int]]]:
     """Let a native diff-file read show the hunk section it overlapped.
 
-    Only hunks whose added lines in the diff file are inside a native diff read
+    Native read spans are mapped through the physical diff file that was read,
+    so a read of the incremental diff cannot credit a full-diff hunk by line
+    offset. Only hunks whose added lines in that file fall inside a native read
     span get hunk-level credit; a source read stays line-exact and never widens
-    another hunk. A native read in another part of the diff does not credit a
-    hunk only a source read touched.
+    another hunk.
     """
-    from mergecraft.evidence.diff_coverage import parse_diff_toc
-    from mergecraft.mcp.tool_state import primary_repo_state
+    from mergecraft.evidence.diff_coverage import _normalize_path, parse_diff_toc
 
-    repo = primary_repo_state(state)
-    diff_paths = {path for path in (repo.diff_path, repo.incremental_diff_path) if path}
-    if not diff_paths:
-        return {path: list(ranges) for path, ranges in covered.items()}
-    spans = _native_diff_read_spans(state, diff_paths)
+    spans_by_path = _native_diff_read_spans_by_path(state, diff_texts)
     expanded = {path: list(ranges) for path, ranges in covered.items()}
-    if not spans:
+    if not spans_by_path:
         return expanded
-    entries = {entry.path: entry for entry in parse_diff_toc(authoritative)}
+    tocs_by_path = {
+        _normalize_path(path): parse_diff_toc(text) for path, text in diff_texts.items() if text
+    }
     for hunk in coverage_universe(authoritative):
-        entry = entries.get(hunk.path)
-        if entry is None:
-            continue
         ranges = covered.get(hunk.path, ())
         if not any(start <= hunk.end_line and hunk.start_line <= end for start, end in ranges):
             continue
-        hunk_pairs = [
-            (diff_line, source_line)
-            for diff_line, source_line in entry.line_map
-            if hunk.start_line <= source_line <= hunk.end_line
-        ]
-        if not hunk_pairs:
-            continue
-        diff_lines = [diff_line for diff_line, _source_line in hunk_pairs]
-        first, last = min(diff_lines), max(diff_lines)
-        if not any(span is None or (span[0] <= last and first <= span[1]) for span in spans):
-            continue
-        expanded.setdefault(hunk.path, []).extend(
-            (source_line, source_line) for _diff_line, source_line in hunk_pairs
-        )
+        for key, entries in tocs_by_path.items():
+            spans = spans_by_path.get(key)
+            if not spans:
+                continue
+            entry = next((item for item in entries if item.path == hunk.path), None)
+            if entry is None:
+                continue
+            hunk_pairs = [
+                (diff_line, source_line)
+                for diff_line, source_line in entry.line_map
+                if hunk.start_line <= source_line <= hunk.end_line
+            ]
+            if not hunk_pairs:
+                continue
+            diff_lines = [diff_line for diff_line, _source_line in hunk_pairs]
+            first, last = min(diff_lines), max(diff_lines)
+            if not any(span is None or (span[0] <= last and first <= span[1]) for span in spans):
+                continue
+            expanded.setdefault(hunk.path, []).extend(
+                (source_line, source_line) for _diff_line, source_line in hunk_pairs
+            )
+            break
     return expanded
 
 
@@ -453,7 +463,7 @@ def coverage_section_for_state(state: ToolState) -> CoverageSection | None:
         return None
     breakdown = _read_breakdown(state, authoritative, delivered_diffs)
     observed, covered = _read_evidence(state, authoritative, breakdown)
-    covered = _expand_native_diff_read_hunks(state, authoritative, covered)
+    covered = _expand_native_diff_read_hunks(state, authoritative, covered, delivered_diffs)
     # Files whose diff section an observed read showed. This is the only evidence
     # that can cover a hunk which adds no line.
     sections_read = (
