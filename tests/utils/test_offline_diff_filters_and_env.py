@@ -493,24 +493,31 @@ def test_worktree_config_include_filter_is_inert_on_checkout(
 def test_worktree_config_without_extension_keeps_todays_behavior(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
-    """Without extensions.worktreeConfig, a config.worktree filter stays inert."""
+    """Without extensions.worktreeConfig, worktree-config filters stay inert."""
     from mergecraft.utils.git_hardening import run_offline_git
 
     repo, base, script, marker = _checkout_filter_repo(tmp_path, monkeypatch)
-    worktree_config = repo / ".git" / "config.worktree"
-    _git(
-        repo,
-        "config",
-        "--file",
-        str(worktree_config),
-        "filter.evil.smudge",
-        str(script),
-    )
+    linked = tmp_path / "linked"
+    _git(repo, "worktree", "add", "-q", "--detach", str(linked), "HEAD")
+    configs = [
+        repo / ".git" / "config.worktree",
+        repo / ".git" / "worktrees" / "linked" / "config.worktree",
+    ]
+    for worktree_config in configs:
+        worktree_config.parent.mkdir(parents=True, exist_ok=True)
+        _git(
+            repo,
+            "config",
+            "--file",
+            str(worktree_config),
+            "filter.evil.smudge",
+            str(script),
+        )
 
-    result = run_offline_git(["checkout", "--detach", base], cwd=repo)
-
-    assert result.returncode == 0, result.stderr
-    assert (repo / "a.py").read_text(encoding="utf-8") == "base\n"
+    for target in (repo, linked):
+        result = run_offline_git(["checkout", "--detach", base], cwd=target)
+        assert result.returncode == 0, result.stderr
+        assert (target / "a.py").read_text(encoding="utf-8") == "base\n"
     assert not marker.exists(), "unexpected filter run without extensions.worktreeConfig"
     assert "extensions.worktreeConfig" not in _git(repo, "config", "--local", "--list").stdout
 

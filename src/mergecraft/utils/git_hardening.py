@@ -612,7 +612,17 @@ def _configured_filter_drivers(root: Path) -> list[str]:
     other than "no matching keys" fails closed as a configuration error.
     """
     drivers: list[str] = []
-    for scope in ("local", "worktree"):
+    scopes = ["local"]
+    extension = _hardened_run_bytes(
+        ["config", "--local", "--includes", "--type=bool", "--get", "extensions.worktreeConfig"],
+        cwd=root,
+    )
+    if extension.returncode not in {0, 1}:
+        detail = extension.stderr.decode("utf-8", "replace").strip()
+        raise ConfigurationError(f"could not read git filter config in {root}: {detail}")
+    if extension.returncode == 0 and extension.stdout.strip().lower() == b"true":
+        scopes.append("worktree")
+    for scope in scopes:
         configured = _hardened_run_bytes(
             [
                 "config",
@@ -648,8 +658,9 @@ def _filter_disable_config_pairs(cwd: Path) -> tuple[tuple[str, str], ...]:
     reserved words ``set``, ``unset`` and ``unspecified`` included), so the
     pairs go through ``GIT_CONFIG_COUNT`` rather than ``-c`` where an ``=``
     would split the key. A failed discovery fails closed. Drivers configured in
-    the repository's local config are included too, so a checkout or worktree
-    command cannot run a filter whose attribute lives in another revision.
+    the repository's local or worktree config are included too, so a checkout or
+    worktree command cannot run a filter whose attribute lives in another
+    revision.
     """
     root = _attribute_root(cwd)
     if root is None:
