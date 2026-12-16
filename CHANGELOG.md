@@ -133,6 +133,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the new pull request: its first review covered every commit since the merged head instead of
   its own diff, could overrun the diff budget and end `neutral`, and counted the earlier runs
   as its own review rounds. A run created before the pull request is now ignored.
+- Codex reviews using an `OPENAI_API_KEY` no longer fail with `The encrypted content for item rs_... could not be verified`. The credential broker ran full secret redaction over model response streams, rewriting Codex's `encrypted_content` and other long random-looking text to `<redacted>`; it now passes answers through byte for byte and removes only the configured API key, including across stream chunk borders. It also refuses Codex's websocket upgrade locally with HTTP 426 after the bearer check, so the CLI falls back to HTTP instead of reporting upstream 401 retries. Logs and broker error texts still use full redaction.
 - The Gemini CLI's `stream-json` output is read as the CLI sends it: tool calls and their results
   (`tool_id`, `tool_name`, `parameters`) open tool spans, token usage is taken from `result.stats`
   (cached input tokens are counted once), and a `result` with `status: "error"`, which is how an

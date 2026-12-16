@@ -33,6 +33,7 @@ from loguru import logger
 
 from mergecraft.analyzers.redact import redact_secrets
 from mergecraft.config.env import AgentRuntimeEnv
+from mergecraft.redaction_sentinel import REDACTION_SENTINEL
 from mergecraft.security.egress import (
     inspect_external_url,
     pinned_http_transport,
@@ -325,16 +326,98 @@ def _forward_parent_headers(
     return forward
 
 
-def _redact_stream_chunk(chunk: bytes) -> bytes:
-    try:
-        text = chunk.decode()
-    except UnicodeDecodeError:
-        # latin-1 maps every byte, so this decode cannot fail.
-        text = chunk.decode("latin-1")
-        redacted = redact_broker_output(text)
-        return redacted.encode("latin-1") if redacted != text else chunk
-    redacted = redact_broker_output(text)
-    return redacted.encode() if redacted != text else chunk
+def _redact_configured_key(text: str, api_key: str) -> str:
+    """Remove only the configured API key from a response field."""
+    if not api_key:
+        return text
+    return _redact_stream_chunk(text.encode("latin-1"), api_key).decode("latin-1")
+
+
+class _BrokerResponseStreamRedactor:
+    """Remove only the configured API key from a response byte stream.
+
+    Bytes other than the configured key pass through unchanged, including
+    binary chunks that are not valid UTF-8. The only bytes held across a chunk
+    boundary are the longest suffix that is a proper prefix of the key, at most
+    ``len(key) - 1`` bytes, so ordinary stream data is forwarded immediately.
+    """
+
+    def __init__(self, api_key: str) -> None:
+        self._key = api_key.encode()
+        self._replacement = REDACTION_SENTINEL.encode()
+        self._pending = b""
+
+    def _partial_key_suffix_length(self, data: bytes) -> int:
+        max_length = min(len(self._key) - 1, len(data))
+        for length in range(max_length, 0, -1):
+            if data.endswith(self._key[:length]):
+                return length
+        return 0
+
+    def feed(self, chunk: bytes) -> bytes:
+        """Filter one chunk, returning bytes ready to send now."""
+        if not self._key or not chunk:
+            return chunk
+        if not self._pending:
+            match_index = chunk.find(self._key)
+            if match_index == -1:
+                keep = self._partial_key_suffix_length(chunk)
+                if keep == 0:
+                    return chunk
+                self._pending = chunk[-keep:]
+                return chunk[:-keep]
+            data = chunk
+        else:
+            data = self._pending + chunk
+
+        output = bytearray()
+        cursor = 0
+        while True:
+            match_index = data.find(self._key, cursor)
+            if match_index == -1:
+                break
+            output.extend(data[cursor:match_index])
+            output.extend(self._replacement)
+            cursor = match_index + len(self._key)
+        tail = data[cursor:]
+        keep = self._partial_key_suffix_length(tail)
+        if keep:
+            self._pending = tail[-keep:]
+            output.extend(tail[:-keep])
+        else:
+            self._pending = b""
+            output.extend(tail)
+        return bytes(output)
+
+    def flush(self) -> bytes:
+        """Return any held partial-key suffix at end of stream."""
+        pending = self._pending
+        self._pending = b""
+        return pending
+
+
+def _redact_stream_chunk(chunk: bytes, api_key: str = "") -> bytes:
+    """Remove only the configured key from one response chunk."""
+    redactor = _BrokerResponseStreamRedactor(api_key)
+    output = redactor.feed(chunk)
+    trailing = redactor.flush()
+    if not trailing and output is chunk:
+        return chunk
+    return output + trailing
+
+
+def _is_upgrade_request(headers: object) -> bool:
+    """Return whether request headers ask to upgrade the connection."""
+    get_header = getattr(headers, "get", None)
+    if get_header is None:
+        return False
+    connection = str(get_header("Connection", "") or "")
+    upgrade = str(get_header("Upgrade", "") or "")
+    connection_tokens = {
+        token.strip().casefold() for token in connection.split(",") if token.strip()
+    }
+    upgrade_tokens = {token.strip().casefold() for token in upgrade.split(",") if token.strip()}
+    return "upgrade" in connection_tokens or "websocket" in upgrade_tokens
 
 
 def _is_loopback_upstream_base_url(url: str) -> bool:
@@ -467,6 +550,13 @@ def credential_broker(
             if path is None:
                 return
 
+            if _is_upgrade_request(self.headers):
+                self._reject(
+                    HTTPStatus.UPGRADE_REQUIRED,
+                    "websocket upgrade refused",
+                )
+                return
+
             body = self._read_body()
             if body is None:
                 return
@@ -503,17 +593,26 @@ def credential_broker(
                     for header, value in upstream_response.headers.items():
                         if header.lower() in _STRIPPED_RESPONSE_HEADERS:
                             continue
-                        self.send_header(header, redact_broker_output(value))
+                        self.send_header(
+                            header,
+                            _redact_configured_key(value, config.api_key),
+                        )
                     self.send_header("Connection", "close")
                     # Once headers start leaving the process, another status would
                     # corrupt the response body. A failed stream must end at EOF.
                     response_committed = True
                     self.end_headers()
 
+                    stream_redactor = _BrokerResponseStreamRedactor(config.api_key)
                     for chunk in upstream_response.iter_bytes():
                         if not chunk:
                             continue
-                        self.wfile.write(_redact_stream_chunk(chunk))
+                        forwarded = stream_redactor.feed(chunk)
+                        if forwarded:
+                            self.wfile.write(forwarded)
+                    trailing = stream_redactor.flush()
+                    if trailing:
+                        self.wfile.write(trailing)
             except httpx.HTTPError as exc:
                 _broker_log("warning", "broker upstream request failed: {}", exc)
                 if not response_committed:
