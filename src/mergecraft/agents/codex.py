@@ -73,6 +73,7 @@ from mergecraft.types import (
     format_mcp_tool_ref,
 )
 from mergecraft.utils.provider_failure import is_expired_subscription_credential
+from mergecraft.utils.provider_failure import is_retryable_cli_failure as is_retryable_cli_failure
 from mergecraft.utils.secrets import build_agent_env
 
 if TYPE_CHECKING:

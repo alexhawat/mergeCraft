@@ -60,6 +60,7 @@ from mergecraft.tracing import current_tracer
 from mergecraft.tracing.genai import resolve_capture_policy
 from mergecraft.tracing.http import instrument_httpx
 from mergecraft.utils.process_group import track_process_group, wait_or_kill_process_group
+from mergecraft.utils.provider_failure import is_retryable_cli_failure as is_retryable_cli_failure
 from mergecraft.utils.secrets import build_agent_env, filter_env
 
 if TYPE_CHECKING:
