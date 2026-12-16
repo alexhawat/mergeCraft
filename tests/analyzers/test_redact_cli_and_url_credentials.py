@@ -626,3 +626,68 @@ def test_quoted_url_userinfo_password_with_a_quote_is_redacted(text: str, expect
 )
 def test_escaped_wrapper_quote_in_url_password_is_redacted(text: str, secret: str) -> None:
     assert redact_secrets(text) == text.replace(secret, REDACTION_SENTINEL)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '"note https://example.com:443","email":"a@b.com"',
+        "'note https://example.com:443','email':'a@b.com'",
+        '["note https://example.com:443","a@b.com"]',
+        "['note https://example.com:443','a@b.com']",
+        '{"note":"note https://example.com:443","email":"a@b.com"}',
+        "{'note':'note https://example.com:443','email':'a@b.com'}",
+    ],
+    ids=[
+        "prefixed-double-quoted-field",
+        "prefixed-single-quoted-field",
+        "double-quoted-array",
+        "single-quoted-array",
+        "double-quoted-object-field",
+        "single-quoted-object-field",
+    ],
+)
+def test_prefixed_url_candidate_stops_at_a_structured_closing_quote(text: str) -> None:
+    """A closing quote followed by , : ] or } cannot be part of a URL password.
+
+    Compact JSON and similar structured text closes a field with `",` or `":`
+    (or `"]`/`"}` for arrays and objects). Stopping an unwrapped URL candidate
+    at such a quote keeps it from treating the next field's `@` as its userinfo
+    terminator, while a quote followed by ordinary password characters remains
+    part of the password.
+    """
+    assert redact_known_secret_patterns(text) == text
+    assert redact_secrets(f"payload {text}") == f"payload {text}"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            f'{_SCHEME}://u:pa"ss@db/x',
+            f"{_SCHEME}://u:{REDACTION_SENTINEL}@db/x",
+        ),
+        (
+            f"{_SCHEME}://u:pa'ss@db/x",
+            f"{_SCHEME}://u:{REDACTION_SENTINEL}@db/x",
+        ),
+        (
+            f'{{"u":"{_SCHEME}://u:pa\\"ss@db/x"}}',
+            f'{{"u":"{_SCHEME}://u:{REDACTION_SENTINEL}@db/x"}}',
+        ),
+        (
+            f'x "{_SCHEME}://u:secret@db/x" y',
+            f'x "{_SCHEME}://u:{REDACTION_SENTINEL}@db/x" y',
+        ),
+    ],
+    ids=[
+        "double-quote-in-password",
+        "single-quote-in-password",
+        "escaped-quote-in-json-field",
+        "quoted-url-field-keeps-surroundings",
+    ],
+)
+def test_url_password_quote_boundary_keeps_quotes_inside_passwords(
+    text: str, expected: str
+) -> None:
+    assert redact_secrets(text) == expected

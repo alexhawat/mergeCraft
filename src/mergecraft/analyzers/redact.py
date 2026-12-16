@@ -72,7 +72,8 @@ _CLI_PASSWORD_FLAG_PATTERN: Pattern[str] = re.compile(
 # quoted URL stops at its closing quote, so compact JSON fields cannot merge.
 _URL_USERINFO_PASSWORD_PATTERN: Pattern[str] = re.compile(
     r"""(?<![A-Za-z0-9+.-])(?<!["'])(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)"""
-    r"""(?P<user>[^\s:@/?#]*):(?P<password>[^\s@/?#]+)@"""
+    r"""(?P<user>[^\s:@/?#]*):"""
+    r"""(?P<password>(?:\\[\s\S]|[^\s@/?#"'\\]|["'](?![,:\]\}]))++)@"""
 )
 _URL_USERINFO_PASSWORD_DOUBLE_QUOTED_PATTERN: Pattern[str] = re.compile(
     r"""(?<=")(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)"""
