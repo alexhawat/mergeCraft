@@ -335,6 +335,18 @@ async def test_a_check_run_without_app_metadata_is_not_downgraded(tmp_path: Path
     assert all(item.rule_id != "check-run/foreign" for item in recorded)
 
 
+def test_a_successful_foreign_run_is_kept_for_later_ingest() -> None:
+    from mergecraft.ci.origin import classify_origins, index_run_origins
+
+    run = _dynamic_run()
+    run["conclusion"] = "success"
+    runs = [run]
+    report = classify_origins(runs, [], index_run_origins(runs), set())
+
+    assert report.runs == runs
+    assert report.findings == []
+
+
 @pytest.mark.parametrize(
     ("app_slug", "check_suite_id"),
     [("dependabot", 77), ("github-actions", 77)],

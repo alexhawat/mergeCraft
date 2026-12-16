@@ -179,6 +179,53 @@ async def test_a_dismissed_approval_row_reaches_the_emitted_packet(
 
 
 @pytest.mark.asyncio
+async def test_a_publish_failure_dismissal_row_reaches_the_emitted_packet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.support.publication import run_ctx_for
+
+    import mergecraft.main as main_mod
+    from mergecraft.config.settings import RepoSettings
+    from mergecraft.mcp.review import publish_pull_request_review
+
+    github = _StaleReviewGitHub(reviews=[])
+    ctx = _approving_ctx(tmp_path, github)
+    await submit_verdict(ctx, "approve", [])
+    published = await publish_pull_request_review(ctx)
+    assert published["state"] == "APPROVE"
+
+    async def _noop(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(main_mod, "_publish", _noop)
+    monkeypatch.setattr(main_mod, "_scan_sinks_after_run", lambda *_a, **_k: None)
+    run = main_mod.RunContext(
+        settings=RepoSettings(),
+        tool_context=ctx,
+        tool_state=ctx.tool_state,
+        run_ctx=run_ctx_for(ctx),
+        tmpdir=ctx.tmpdir,
+    )
+    run.publish_started = True
+
+    result = await main_mod._action_failure_result(run, RuntimeError("engine blew up"))
+
+    assert result.outcome is not RunOutcome.passed
+    assert len(github.dismissals) == 1
+    assert result.evidence_packet_path is not None
+    raw_packet = await asyncio.to_thread(
+        Path(result.evidence_packet_path).read_text, encoding="utf-8"
+    )
+    packet = json.loads(raw_packet)
+    rows = [
+        row
+        for row in (packet.get("trajectory") or {}).get("tool_calls", [])
+        if row.get("tool") == "orchestrator.dismiss_approval"
+    ]
+    assert len(rows) == 1, packet.get("trajectory")
+
+
+@pytest.mark.asyncio
 async def test_a_human_change_request_is_never_dismissed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
