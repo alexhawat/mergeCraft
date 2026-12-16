@@ -110,7 +110,6 @@ async def test_a_secondary_rate_limit_message_is_retried(waits: list[float]) -> 
     assert len(waits) == 1
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 async def test_a_retry_after_wait_above_the_cap_stops_without_resending(
     waits: list[float],
 ) -> None:

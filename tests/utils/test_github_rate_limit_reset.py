@@ -57,7 +57,6 @@ def waits(monkeypatch: MonkeyPatch) -> list[float]:
     return recorded
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_primary_rate_limit_wait_is_uncapped() -> None:
     exc = github_http_error(
         "primary_rate_limit_403",
@@ -72,7 +71,6 @@ def test_primary_rate_limit_wait_is_uncapped() -> None:
     assert wait > 1700, f"the primary reset wait was capped to {wait}"
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.asyncio
 async def test_read_retry_stops_when_the_reset_is_beyond_the_cap(
     waits: list[float], monkeypatch: MonkeyPatch

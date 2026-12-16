@@ -96,7 +96,6 @@ def _ctx(tmp_path: Path, github: RecordingReviewGitHub, *, run_id: int | None = 
     return ctx
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.asyncio
 async def test_primary_limit_beyond_the_budget_stops_at_once_with_utc_reset(
     tmp_path: Path, sleeps: list[float], monkeypatch: MonkeyPatch
@@ -121,7 +120,6 @@ async def test_primary_limit_beyond_the_budget_stops_at_once_with_utc_reset(
     assert "UTC" in str(caught.value)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.asyncio
 async def test_primary_limit_within_the_budget_sleeps_reset_plus_one_and_resends_once(
     tmp_path: Path, sleeps: list[float], monkeypatch: MonkeyPatch
@@ -141,7 +139,6 @@ async def test_primary_limit_within_the_budget_sleeps_reset_plus_one_and_resends
     assert sleeps == [31.0]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.asyncio
 async def test_primary_limit_uses_the_deadline_budget_not_the_default(
     tmp_path: Path, sleeps: list[float], monkeypatch: MonkeyPatch
