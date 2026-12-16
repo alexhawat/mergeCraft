@@ -276,6 +276,41 @@ async def test_a_rules_api_failure_keeps_todays_classification(tmp_path: Path) -
     assert github.log_downloads == [70]
 
 
+@pytest.mark.asyncio
+async def test_a_check_run_without_app_metadata_is_not_downgraded(tmp_path: Path) -> None:
+    successful_own_run = {
+        "id": 73,
+        "name": "CI",
+        "conclusion": "success",
+        "status": "completed",
+        "path": ".github/workflows/ci.yml",
+        "event": "pull_request",
+        "head_sha": HEAD_SHA,
+        "check_suite_id": 88,
+        "html_url": "https://example.test/run/73",
+    }
+    github = _OriginGitHub(
+        runs=[successful_own_run],
+        rules=[],
+        check_runs=[
+            {
+                "id": 94,
+                "name": "mystery check",
+                "status": "completed",
+                "conclusion": "failure",
+                "check_suite": {"id": 88},
+                "html_url": "https://example.test/check/94",
+            }
+        ],
+    )
+    ctx = _ctx(tmp_path, github)
+
+    await run_ci_intelligence(ctx, check_suite_id=9, pr_diff_paths=[])
+
+    recorded = ci_evidence_findings(ctx.tool_state)
+    assert all(item.rule_id != "check-run/foreign" for item in recorded)
+
+
 @pytest.mark.parametrize(
     ("app_slug", "check_suite_id"),
     [("dependabot", 77), ("github-actions", 77)],
