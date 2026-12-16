@@ -177,7 +177,6 @@ def _rules_with_context(context: str) -> list[dict[str, Any]]:
     ]
 
 
-@pytest.mark.xfail(reason="green after W7", strict=True)
 @pytest.mark.asyncio
 async def test_a_foreign_dynamic_failure_is_a_minor_foreign_finding_and_never_blocks(
     tmp_path: Path,
@@ -259,7 +258,6 @@ async def test_a_rules_api_failure_keeps_todays_classification(tmp_path: Path) -
     assert github.log_downloads == [70]
 
 
-@pytest.mark.xfail(reason="green after W7", strict=True)
 @pytest.mark.parametrize(
     ("app_slug", "check_suite_id"),
     [("dependabot", 77), ("github-actions", 77)],
