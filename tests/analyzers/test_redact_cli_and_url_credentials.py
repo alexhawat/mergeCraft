@@ -691,3 +691,290 @@ def test_url_password_quote_boundary_keeps_quotes_inside_passwords(
     text: str, expected: str
 ) -> None:
     assert redact_secrets(text) == expected
+
+
+_EMPTY_USERINFO_CREDENTIALS = (
+    pytest.param("alice:", id="colon-only"),
+    pytest.param('alice:""', id="double-quoted-empty"),
+    pytest.param("alice:''", id="single-quoted-empty"),
+    pytest.param("alice:\"\"''", id="mixed-empty-quotes"),
+)
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    ["curl -u ", "curl -u", "curl --user ", "curl --user=", "curl --proxy-user "],
+    ids=["dash-u-space", "dash-u-glued", "user-space", "user-equals", "proxy-user-space"],
+)
+@pytest.mark.parametrize("credential", _EMPTY_USERINFO_CREDENTIALS)
+@pytest.mark.parametrize("suffix", [" http://x", ""], ids=["with-url", "end-of-line"])
+def test_empty_cli_userinfo_password_stays_unchanged(
+    prefix: str, credential: str, suffix: str
+) -> None:
+    """An empty password value in curl/wget userinfo options is not a secret."""
+    text = prefix + credential + suffix
+
+    assert redact_known_secret_patterns(text) == text
+    assert redact_secrets(text) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "curl --proxy-user=alice: http://x",
+            "curl <redacted>: http://x",
+        ),
+        ("curl --proxy-user=alice:", "curl <redacted>:"),
+        (
+            'curl --proxy-user=alice:"" http://x',
+            'curl <redacted>:"" http://x',
+        ),
+        ('curl --proxy-user=alice:""', 'curl <redacted>:""'),
+        (
+            "curl --proxy-user=alice:'' http://x",
+            "curl <redacted>:'' http://x",
+        ),
+        ("curl --proxy-user=alice:''", "curl <redacted>:''"),
+        (
+            "curl --proxy-user=alice:\"\"'' http://x",
+            "curl <redacted>:\"\"'' http://x",
+        ),
+        ("curl --proxy-user=alice:\"\"''", "curl <redacted>:\"\"''"),
+    ],
+    ids=[
+        "colon-with-url",
+        "colon-end-of-line",
+        "double-quoted-empty-with-url",
+        "double-quoted-empty-end-of-line",
+        "single-quoted-empty-with-url",
+        "single-quoted-empty-end-of-line",
+        "mixed-empty-quotes-with-url",
+        "mixed-empty-quotes-end-of-line",
+    ],
+)
+def test_empty_proxy_user_equals_password_keeps_test_baseline(text: str, expected: str) -> None:
+    """The option token is pre-existing entropy text; only its old entropy pass applies."""
+    assert redact_known_secret_patterns(text) == text
+    assert redact_secrets(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        _cli(_FLAG_U, '"alice:"', "http://x"),
+        "curl -u 'alice:' http://x",
+        'curl --user "alice:"',
+        "curl --user='alice:'",
+    ],
+    ids=[
+        "whole-credential-double-quoted",
+        "whole-credential-single-quoted",
+        "user-whole-credential-double-quoted",
+        "user-equals-whole-credential-single-quoted",
+    ],
+)
+def test_quoted_whole_cli_credential_with_empty_password_is_unchanged(text: str) -> None:
+    assert redact_known_secret_patterns(text) == text
+    assert redact_secrets(text) == text
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "wget --password=",
+        "wget --http-password=",
+        "wget --proxy-password=",
+        "wget --password ",
+        "wget --http-password ",
+    ],
+    ids=[
+        "password-equals",
+        "http-password-equals",
+        "proxy-password-equals",
+        "password-space",
+        "http-password-space",
+    ],
+)
+@pytest.mark.parametrize(
+    "credential",
+    [
+        pytest.param('""', id="double-quoted-empty"),
+        pytest.param("''", id="single-quoted-empty"),
+        pytest.param('""""', id="double-quoted-pair-empty"),
+        pytest.param("''''", id="single-quoted-pair-empty"),
+        pytest.param("\"\"''", id="mixed-empty-quotes"),
+    ],
+)
+@pytest.mark.parametrize("suffix", [" http://x", ""], ids=["with-url", "end-of-line"])
+def test_empty_cli_password_flag_value_stays_unchanged(
+    prefix: str, credential: str, suffix: str
+) -> None:
+    """Quoted empty password-flag values stay as they are on test."""
+    text = prefix + credential + suffix
+
+    assert redact_known_secret_patterns(text) == text
+    assert redact_secrets(text) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            'wget --proxy-password "" http://x',
+            'wget <redacted> "" http://x',
+        ),
+        ('wget --proxy-password ""', 'wget <redacted> ""'),
+        (
+            "wget --proxy-password '' http://x",
+            "wget <redacted> '' http://x",
+        ),
+        ("wget --proxy-password ''", "wget <redacted> ''"),
+        (
+            "wget --proxy-password \"\"'' http://x",
+            "wget <redacted> \"\"'' http://x",
+        ),
+        ("wget --proxy-password \"\"''", "wget <redacted> \"\"''"),
+    ],
+    ids=[
+        "double-quoted-empty-with-url",
+        "double-quoted-empty-end-of-line",
+        "single-quoted-empty-with-url",
+        "single-quoted-empty-end-of-line",
+        "mixed-empty-quotes-with-url",
+        "mixed-empty-quotes-end-of-line",
+    ],
+)
+def test_empty_proxy_password_flag_after_space_keeps_test_baseline(
+    text: str, expected: str
+) -> None:
+    """The option name itself is redacted by the pre-existing pass on test."""
+    assert redact_known_secret_patterns(text) == text
+    assert redact_secrets(text) == expected
+
+
+def test_url_with_empty_password_keeps_test_baseline() -> None:
+    """A bare URL with an empty password is fully redacted by the existing entropy pass."""
+    text = "https://alice:@host/x"
+
+    assert redact_known_secret_patterns(text) == text
+    assert redact_secrets(text) == REDACTION_SENTINEL
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            'curl -u alice:""secret http://x',
+            "curl -u alice:<redacted> http://x",
+        ),
+        (
+            "curl -u alice:''secret http://x",
+            "curl -u alice:<redacted> http://x",
+        ),
+        ('curl -u alice:""secret', "curl -u alice:<redacted>"),
+        ("curl -u alice:''secret", "curl -u alice:<redacted>"),
+        (
+            'curl --user=alice:""secret http://x',
+            "curl --user=alice:<redacted> http://x",
+        ),
+        (
+            'curl --proxy-user alice:""secret http://x',
+            "curl --proxy-user alice:<redacted> http://x",
+        ),
+        (
+            'wget --password=""secret http://x',
+            "wget --password=<redacted> http://x",
+        ),
+        (
+            "wget --password=''secret http://x",
+            "wget --password=<redacted> http://x",
+        ),
+        (
+            'curl -u alice:""\\ secret http://x',
+            "curl -u alice:<redacted> http://x",
+        ),
+        (
+            "curl -u alice:''\\ secret http://x",
+            "curl -u alice:<redacted> http://x",
+        ),
+        (
+            'wget --password=""\\ secret http://x',
+            "wget --password=<redacted> http://x",
+        ),
+        (
+            'curl -u alice:""sec\\\nret http://x',
+            "curl -u alice:<redacted> http://x",
+        ),
+        (
+            "curl -u alice:''sec\\\nret http://x",
+            "curl -u alice:<redacted> http://x",
+        ),
+        (
+            'wget --password=""sec\\\nret http://x',
+            "wget --password=<redacted> http://x",
+        ),
+        (
+            "wget --password=''sec\\\nret http://x",
+            "wget --password=<redacted> http://x",
+        ),
+        (
+            _cli(_FLAG_U, "\"alice:''\"", "http://x"),
+            _cli(_FLAG_U, f'"alice:{REDACTION_SENTINEL}"', "http://x"),
+        ),
+    ],
+    ids=[
+        "userinfo-double-empty-prefix-with-url",
+        "userinfo-single-empty-prefix-with-url",
+        "userinfo-double-empty-prefix-end-of-line",
+        "userinfo-single-empty-prefix-end-of-line",
+        "user-equals-double-empty-prefix",
+        "proxy-user-double-empty-prefix",
+        "flag-double-empty-prefix",
+        "flag-single-empty-prefix",
+        "userinfo-double-empty-prefix-escaped-space",
+        "userinfo-single-empty-prefix-escaped-space",
+        "flag-double-empty-prefix-escaped-space",
+        "userinfo-double-empty-prefix-continuation",
+        "userinfo-single-empty-prefix-continuation",
+        "flag-double-empty-prefix-continuation",
+        "flag-single-empty-prefix-continuation",
+        "quoted-literal-single-quotes-in-password",
+    ],
+)
+def test_nonempty_password_starting_with_empty_quoted_part_stays_redacted(
+    text: str, expected: str
+) -> None:
+    """Only a logically empty password is left alone; any character after it redacts."""
+    assert redact_secrets(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            '{"url":"https://alice:pa\\"ss@host/x"}',
+            '{"url":"https://alice:<redacted>@host/x"}',
+        ),
+        (
+            '{"url":"https://alice:pa\'ss@host/x"}',
+            '{"url":"https://alice:<redacted>@host/x"}',
+        ),
+        (
+            'https://alice:pa"ss@host/x',
+            "https://alice:<redacted>@host/x",
+        ),
+        (
+            "https://alice:pa'ss@host/x",
+            "https://alice:<redacted>@host/x",
+        ),
+    ],
+    ids=[
+        "json-escaped-double-quote",
+        "json-single-quote",
+        "unwrapped-double-quote",
+        "unwrapped-single-quote",
+    ],
+)
+def test_quotes_inside_nonempty_url_password_stay_redacted(text: str, expected: str) -> None:
+    assert redact_secrets(text) == expected

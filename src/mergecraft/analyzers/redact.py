@@ -846,6 +846,11 @@ def _redact_cli_userinfo_password(match: re.Match[str]) -> str:
         return f"{prefix}{value}"
     component_index, char_index, colon_start = colon
     kind, component_start, component_end, chars = components[component_index]
+    password_has_characters = bool(chars[char_index + 1 :]) or any(
+        later_chars for _kind, _start, _end, later_chars in components[component_index + 1 :]
+    )
+    if not password_has_characters:
+        return match.group(0)
     if kind != "u":
         if char_index > 0:
             return f"{prefix}{value[:colon_start]}:{REDACTION_SENTINEL}{kind}"
@@ -869,6 +874,11 @@ def _redact_cli_flag_password(match: re.Match[str]) -> str:
     quote = match.group("quote")
     if quote:
         return f"{match.group('prefix')}{quote}{REDACTION_SENTINEL}{quote}"
+    raw_password = match.group("password")
+    if raw_password and all(
+        not chars for _kind, _start, _end, chars in _shell_word_components(raw_password)
+    ):
+        return match.group(0)
     return f"{match.group('prefix')}{REDACTION_SENTINEL}"
 
 
