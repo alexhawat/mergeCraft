@@ -135,8 +135,11 @@ def test_the_three_work_jobs_carry_the_promotion_gates_and_interpreters() -> Non
 @pytest.mark.xfail(reason="green after W2", strict=True)
 def test_every_action_in_the_tier_is_pinned_and_every_job_is_bounded() -> None:
     jobs = _tier().get("jobs") or {}
+    runnable = {job_id: spec for job_id, spec in jobs.items() if "uses" not in spec}
     bad_timeouts = [
-        job_id for job_id, spec in jobs.items() if not 0 < int(spec.get("timeout-minutes", 0)) <= 45
+        job_id
+        for job_id, spec in runnable.items()
+        if not 0 < int(spec.get("timeout-minutes", 0)) <= 45
     ]
     assert bad_timeouts == []
     unpinned = {
