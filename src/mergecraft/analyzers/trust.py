@@ -205,6 +205,19 @@ def derive_trust_tier(
 
     resolved_event_name = _event_name() if event_name is None else event_name
     if resolved_event_name == "workflow_dispatch":
+        # A dispatch that names a pull request takes that pull request's tier:
+        # a bound head is judged like a pull_request event (fork floor), an
+        # unbound named pull request is untrusted, and a dispatch naming none
+        # stays trusted.
+        from mergecraft.config.trust_policy import (
+            is_fork_pull_request,
+            unbound_target_pull_number,
+        )
+
+        if isinstance(event.get("pull_request"), dict):
+            return "untrusted" if is_fork_pull_request(event) else "trusted"
+        if unbound_target_pull_number(event) is not None:
+            return "untrusted"
         return "trusted"
     if resolved_event_name == "pull_request_target":
         return "untrusted"
