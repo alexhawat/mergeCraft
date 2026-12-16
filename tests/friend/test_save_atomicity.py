@@ -353,3 +353,123 @@ def test_a_remote_clone_save_still_writes_the_cache_after_the_clone(
     assert (remote.root / CONFIG).read_text(encoding="utf-8") == (clone / CONFIG).read_text(
         encoding="utf-8"
     )
+
+
+def _fail_replace_with(
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    failure: BaseException,
+    *,
+    under: Path,
+) -> None:
+    """Raise *failure* when ``os.replace`` targets *name* below *under*."""
+    real_replace = os.replace
+
+    def failing_replace(
+        source: str | os.PathLike[str], destination: str | os.PathLike[str]
+    ) -> None:
+        target = Path(str(destination))
+        if target.name == name and under.resolve() in target.resolve().parents:
+            raise failure
+        real_replace(source, destination)
+
+    monkeypatch.setattr("mergecraft.friend.safe_files.os.replace", failing_replace)
+
+
+@pytest.mark.parametrize("error", [RuntimeError, ValueError])
+def test_clone_save_non_oserror_failure_rolls_back_and_is_structured(
+    client: Any,
+    auth: dict[str, str],
+    friend_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: type[Exception],
+) -> None:
+    """D11: any exception between the two replaces restores both files and answers 500."""
+    _wire_repo(friend_repo)
+    config = friend_repo / CONFIG
+    workflow = friend_repo / WORKFLOW
+    before_config = config.read_bytes()
+    before_workflow = workflow.read_bytes()
+    pipeline = client.get("/api/workspaces/local/pipeline", headers=auth).json()
+    _fail_replace_with(
+        monkeypatch, "mergecraft.yml", error("simulated mid-save failure"), under=friend_repo
+    )
+
+    response = _save(
+        client,
+        auth,
+        {
+            "document": pipeline["document"],
+            "hashes": pipeline["hashes"],
+            "wireWorkflow": True,
+        },
+    )
+
+    assert response.headers["content-type"].startswith("application/json"), response.text
+    assert response.status_code == 500, response.text
+    body = response.json()["error"]
+    assert body["code"] == "write-failed"
+    assert "both files are unchanged" in body["message"]
+    assert config.read_bytes() == before_config
+    assert workflow.read_bytes() == before_workflow
+    assert _temporaries(friend_repo) == []
+
+
+def test_save_keyboard_interrupt_between_replaces_rolls_back_and_reraises(
+    friend_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D11: an interrupt is rolled back and re-raised, never answered or swallowed."""
+    from mergecraft.friend.safe_files import write_pipeline_files
+
+    _wire_repo(friend_repo)
+    config = friend_repo / CONFIG
+    workflow = friend_repo / WORKFLOW
+    before_config = config.read_bytes()
+    before_workflow = workflow.read_bytes()
+    _fail_replace_with(
+        monkeypatch, "mergecraft.yml", KeyboardInterrupt("simulated interrupt"), under=friend_repo
+    )
+
+    with pytest.raises(KeyboardInterrupt):
+        write_pipeline_files(
+            friend_repo,
+            {
+                CONFIG: WIRE_CONFIG + "\n# changed\n",
+                WORKFLOW: WIRE_WORKFLOW + "\n# changed\n",
+            },
+        )
+
+    assert config.read_bytes() == before_config
+    assert workflow.read_bytes() == before_workflow
+    assert _temporaries(friend_repo) == []
+
+
+def test_save_interrupt_during_temporary_write_leaves_no_tmp(
+    friend_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An interrupt while writing a temporary removes it and changes nothing."""
+    from mergecraft.friend import safe_files
+
+    _wire_repo(friend_repo)
+    config = friend_repo / CONFIG
+    workflow = friend_repo / WORKFLOW
+    before_config = config.read_bytes()
+    before_workflow = workflow.read_bytes()
+
+    def interrupted_fsync(_descriptor: int) -> None:
+        raise KeyboardInterrupt("simulated interrupt during write")
+
+    monkeypatch.setattr(safe_files.os, "fsync", interrupted_fsync)
+
+    with pytest.raises(KeyboardInterrupt):
+        safe_files.write_pipeline_files(
+            friend_repo,
+            {
+                CONFIG: WIRE_CONFIG + "\n# changed\n",
+                WORKFLOW: WIRE_WORKFLOW + "\n# changed\n",
+            },
+        )
+
+    assert config.read_bytes() == before_config
+    assert workflow.read_bytes() == before_workflow
+    assert _temporaries(friend_repo) == []

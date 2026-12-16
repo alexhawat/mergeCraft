@@ -15,12 +15,37 @@ is the single definition of the fixed configuration those spawns run with.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from mergecraft.errors import ConfigurationError
+
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Iterable, Iterator, Mapping, Sequence
+
+_LOCAL_REVIEW_GIT_MODE: ContextVar[bool] = ContextVar(
+    "mergecraft_local_review_git_mode", default=False
+)
+
+
+@contextmanager
+def local_review_git_scope(enabled: bool) -> Iterator[None]:
+    """Bind whether git calls in this execution context belong to local review."""
+    token = _LOCAL_REVIEW_GIT_MODE.set(bool(enabled))
+    try:
+        yield
+    finally:
+        _LOCAL_REVIEW_GIT_MODE.reset(token)
+
+
+def local_review_git_enabled() -> bool:
+    """Return whether the current execution context is a local review."""
+    return _LOCAL_REVIEW_GIT_MODE.get()
+
 
 GIT_SAFE_CONFIG: Final[tuple[str, ...]] = (
     "-c",
@@ -94,6 +119,9 @@ _HARDENED_ENV_DROP_EXACT: Final[frozenset[str]] = frozenset(
         "GIT_PROXY_COMMAND",
         "GIT_EDITOR",
         "GIT_SEQUENCE_EDITOR",
+        # curl verbose echoing can print the http.extraHeader Authorization
+        # value (including the brokered token) to stderr.
+        "GIT_CURL_VERBOSE",
     }
 )
 _HARDENED_ENV_DROP_PREFIXES: Final[tuple[str, ...]] = ("GIT_TRACE",)
@@ -106,7 +134,7 @@ _CONFIG_PAIR_NAMES: Final[tuple[str, ...]] = (
 )
 
 _GLOBAL_OPTS_TAKING_VALUE: Final[frozenset[str]] = frozenset(
-    {"-C", "--git-dir", "--work-tree", "--namespace"}
+    {"-C", "-c", "--config-env", "--git-dir", "--work-tree", "--namespace"}
 )
 _PATCH_SUBCOMMANDS: Final[frozenset[str]] = frozenset(
     {"diff", "show", "range-diff", "format-patch"}
@@ -162,6 +190,10 @@ GIT_DIFF_OUTPUT_CONFIG: Final[tuple[str, ...]] = (
     "diff.ignoreSubmodules=none",
     "-c",
     "diff.orderFile=/dev/null",
+    "-c",
+    "diff.suppressBlankEmpty=false",
+    "-c",
+    "core.abbrev=auto",
 )
 # ``log`` pickaxe searches (``-S`` / ``-G``) compare text-converted blobs.
 _LOG_PICKAXE_PREFIXES: Final[tuple[str, ...]] = ("-S", "-G", "--pickaxe")
@@ -379,19 +411,28 @@ def hardened_git_command(
     keep_config_pairs: bool = False,
     safe_directories: Iterable[str] = (),
     remote_url: str | None = None,
+    config_pairs: Sequence[tuple[str, str]] = (),
 ) -> tuple[list[str], dict[str, str]]:
     """Return ``(argv, env)`` for a git spawn on the hardened tier.
 
     The argv carries :data:`GIT_SAFE_CONFIG`, :data:`GIT_HARDENED_CONFIG`, a
     ``safe.directory`` pin per *safe_directories* entry, the ``insteadOf``
     identity pins when *remote_url* is given, and the diff-hardening flags.
-    The env is :func:`hardened_git_env` of *env*.
+    The env is :func:`hardened_git_env` of *env*; *config_pairs* are
+    caller-built numbered command-scope pairs added after the ambient ones are
+    dropped.
     """
     extra: list[str] = [*GIT_HARDENED_CONFIG, *_safe_directory_pins(safe_directories)]
     if remote_url is not None:
         extra.extend(url_rewrite_guard_config(remote_url))
     argv = _git_argv_with_prefixes(args, extra_config=extra)
-    return argv, hardened_git_env(env, keep_config_pairs=keep_config_pairs)
+    child_env = hardened_git_env(env, keep_config_pairs=keep_config_pairs)
+    if config_pairs:
+        child_env["GIT_CONFIG_COUNT"] = str(len(config_pairs))
+        for index, (key, value) in enumerate(config_pairs):
+            child_env[f"GIT_CONFIG_KEY_{index}"] = key
+            child_env[f"GIT_CONFIG_VALUE_{index}"] = value
+    return argv, child_env
 
 
 def run_hardened_git(
@@ -438,6 +479,305 @@ def absolute_git_dir(path: str, *, safe_directories: Iterable[str] = ()) -> Path
         return None
 
 
+_FILTER_SENSITIVE_SUBCOMMANDS: Final[frozenset[str]] = frozenset(
+    {"diff", "status", "checkout", "restore", "worktree"}
+)
+_FILTER_CONFIG_KEY_RE: Final[re.Pattern[str]] = re.compile(
+    r"^filter\.(.+)\.(?:clean|smudge|process|required)$", re.IGNORECASE
+)
+
+
+def _git_timeout(timeout_s: float | None) -> float:
+    if timeout_s is not None:
+        return timeout_s
+    from mergecraft.utils.run_bounds import timeout_for_external_operation
+
+    return timeout_for_external_operation("git_diff")
+
+
+def _raise_if_ownership_refused(stderr: str, *, cwd: Path) -> None:
+    lowered = stderr.lower()
+    if "dubious ownership" not in lowered and "safe.directory" not in lowered:
+        return
+    raise ConfigurationError(
+        f"local review refused {cwd}: {stderr.strip()}\n"
+        "the fixed git environment does not read global safe.directory entries; "
+        "review a checkout owned by the current user"
+    )
+
+
+def _hardened_run_text(
+    args: Sequence[str],
+    *,
+    cwd: Path,
+    timeout_s: float | None = None,
+    config_pairs: Sequence[tuple[str, str]] = (),
+) -> subprocess.CompletedProcess[str]:
+    argv, env = hardened_git_command(args, config_pairs=config_pairs)
+    result = subprocess.run(
+        argv,
+        cwd=cwd,
+        env=env,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=_git_timeout(timeout_s),
+    )
+    if result.returncode != 0:
+        _raise_if_ownership_refused(result.stderr or "", cwd=cwd)
+    return result
+
+
+def _hardened_run_bytes(
+    args: Sequence[str],
+    *,
+    cwd: Path,
+    timeout_s: float | None = None,
+    input_bytes: bytes | None = None,
+    config_pairs: Sequence[tuple[str, str]] = (),
+) -> subprocess.CompletedProcess[bytes]:
+    argv, env = hardened_git_command(args, config_pairs=config_pairs)
+    result = subprocess.run(
+        argv,
+        cwd=cwd,
+        env=env,
+        check=False,
+        capture_output=True,
+        input=input_bytes,
+        timeout=_git_timeout(timeout_s),
+    )
+    if result.returncode != 0:
+        _raise_if_ownership_refused((result.stderr or b"").decode("utf-8", "replace"), cwd=cwd)
+    return result
+
+
+def hardened_repo_toplevel(
+    start: str | Path | None = None,
+    *,
+    safe_directories: Iterable[str] = (),
+    timeout: float = 5,
+    check_ownership: bool = True,
+) -> Path | None:
+    """Return the git work-tree root containing *start*, or ``None``.
+
+    The single hardened spelling of ``git rev-parse --show-toplevel``. When
+    *check_ownership* is true, git's dubious-ownership refusal becomes a
+    :class:`ConfigurationError`; otherwise every failure returns ``None``.
+    """
+    try:
+        completed = run_hardened_git(
+            ["rev-parse", "--show-toplevel"],
+            cwd=str(start) if start is not None else None,
+            safe_directories=safe_directories,
+            timeout=timeout,
+        )
+    except (OSError, subprocess.SubprocessError):  # fmt: skip
+        return None
+    if completed.returncode != 0:
+        if check_ownership:
+            _raise_if_ownership_refused(
+                completed.stderr or "",
+                cwd=Path(str(start)) if start is not None else Path.cwd(),
+            )
+        return None
+    top = completed.stdout.strip()
+    if not top:
+        return None
+    try:
+        return Path(top).resolve()
+    except OSError:
+        return None
+
+
+def _attribute_root(cwd: Path) -> Path | None:
+    """Return the nearest working-tree root containing *cwd*, without spawning git."""
+    try:
+        start = cwd.resolve()
+    except OSError:
+        start = cwd
+    if not start.is_dir():
+        start = start.parent
+    for candidate in (start, *start.parents):
+        if (candidate / ".git").exists():
+            return candidate
+    return None
+
+
+def _configured_filter_drivers(root: Path) -> list[str]:
+    """Return filter driver names configured in the repository's local config."""
+    configured = _hardened_run_bytes(
+        ["config", "--local", "--includes", "--name-only", "--get-regexp", r"^filter\."],
+        cwd=root,
+    )
+    if configured.returncode not in {0, 1}:
+        detail = configured.stderr.decode("utf-8", "replace").strip()
+        raise ConfigurationError(f"could not read git filter config in {root}: {detail}")
+    drivers: list[str] = []
+    if configured.returncode == 1:
+        return drivers
+    for raw in configured.stdout.splitlines():
+        key = raw.decode("utf-8", "surrogateescape").strip()
+        match = _FILTER_CONFIG_KEY_RE.match(key)
+        if match is None:
+            continue
+        name = match.group(1)
+        if name and name not in drivers:
+            drivers.append(name)
+    return drivers
+
+
+def _filter_disable_config_pairs(cwd: Path) -> tuple[tuple[str, str], ...]:
+    """Return config pairs that make every attribute-selected filter driver inert.
+
+    Driver names are arbitrary git attribute values (``foo=bar`` and the
+    reserved words ``set``, ``unset`` and ``unspecified`` included), so the
+    pairs go through ``GIT_CONFIG_COUNT`` rather than ``-c`` where an ``=``
+    would split the key. A failed discovery fails closed. Drivers configured in
+    the repository's local config are included too, so a checkout or worktree
+    command cannot run a filter whose attribute lives in another revision.
+    """
+    root = _attribute_root(cwd)
+    if root is None:
+        return ()
+    drivers: list[str] = _configured_filter_drivers(root)
+    listed = _hardened_run_bytes(
+        ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        cwd=root,
+    )
+    if listed.returncode != 0:
+        detail = listed.stderr.decode("utf-8", "replace").strip()
+        raise ConfigurationError(f"could not list paths to check git filters in {root}: {detail}")
+    raw_paths = listed.stdout
+    if raw_paths:
+        checked = _hardened_run_bytes(
+            ["check-attr", "-z", "filter", "--stdin"],
+            cwd=root,
+            input_bytes=raw_paths,
+        )
+        if checked.returncode != 0:
+            detail = checked.stderr.decode("utf-8", "replace").strip()
+            raise ConfigurationError(f"could not read git attributes in {root}: {detail}")
+        fields = checked.stdout.split(b"\0")
+        for index in range(0, len(fields) - 2, 3):
+            value = fields[index + 2]
+            if not value:
+                continue
+            driver = value.decode("utf-8", "surrogateescape")
+            if driver not in drivers:
+                drivers.append(driver)
+    pairs: list[tuple[str, str]] = []
+    for name in drivers:
+        pairs.extend(
+            (
+                (f"filter.{name}.clean", ""),
+                (f"filter.{name}.smudge", ""),
+                (f"filter.{name}.process", ""),
+                (f"filter.{name}.required", "false"),
+            )
+        )
+    return tuple(pairs)
+
+
+def _effective_filter_cwd(args: Sequence[str], cwd: Path) -> Path:
+    """Return the directory a leading ``-C``/``--git-dir``/``--work-tree`` selects."""
+    current = cwd
+    git_dir: Path | None = None
+    work_tree: Path | None = None
+
+    def _resolve(raw: str) -> Path:
+        path = Path(raw)
+        return path if path.is_absolute() else current / path
+
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token == "--":
+            break
+        if token == "-C":
+            if index + 1 >= len(args):
+                break
+            current = _resolve(args[index + 1]).resolve()
+            index += 2
+            continue
+        if token.startswith("-C") and len(token) > 2:
+            current = _resolve(token[2:]).resolve()
+            index += 1
+            continue
+        if token in {"--git-dir", "--work-tree"}:
+            if index + 1 >= len(args):
+                break
+            value = _resolve(args[index + 1])
+            if token == "--git-dir":
+                git_dir = value
+            else:
+                work_tree = value
+            index += 2
+            continue
+        if token.startswith("--git-dir="):
+            git_dir = _resolve(token.split("=", 1)[1])
+            index += 1
+            continue
+        if token.startswith("--work-tree="):
+            work_tree = _resolve(token.split("=", 1)[1])
+            index += 1
+            continue
+        if token in {"-c", "--config-env", "--namespace"}:
+            index += 2
+            continue
+        if token.startswith("-"):
+            index += 1
+            continue
+        break
+    if work_tree is not None:
+        return work_tree
+    if git_dir is not None:
+        return git_dir.parent if git_dir.name == ".git" else git_dir
+    return current
+
+
+def _config_pairs_for(args: Sequence[str], *, cwd: Path) -> tuple[tuple[str, str], ...]:
+    sub_index = _skip_global_opts(args, 0)
+    subcommand = args[sub_index] if sub_index < len(args) else ""
+    if subcommand not in _FILTER_SENSITIVE_SUBCOMMANDS:
+        return ()
+    return _filter_disable_config_pairs(_effective_filter_cwd(args, cwd))
+
+
+def offline_filter_config_pairs(args: Sequence[str], *, cwd: Path) -> tuple[tuple[str, str], ...]:
+    """Return filter-neutralizing config pairs for one filter-sensitive git command."""
+    return _config_pairs_for(args, cwd=cwd)
+
+
+def run_offline_git(
+    args: Sequence[str],
+    *,
+    cwd: Path,
+    timeout_s: float | None = None,
+) -> subprocess.CompletedProcess[str]:
+    """Run one offline-path git command on the hardened tier with filters inert."""
+    return _hardened_run_text(
+        args,
+        cwd=cwd,
+        timeout_s=timeout_s,
+        config_pairs=_config_pairs_for(args, cwd=cwd),
+    )
+
+
+def run_offline_git_bytes(
+    args: Sequence[str],
+    *,
+    cwd: Path,
+    timeout_s: float | None = None,
+) -> subprocess.CompletedProcess[bytes]:
+    """Run one offline-path git command as bytes with the same fixed configuration."""
+    return _hardened_run_bytes(
+        args,
+        cwd=cwd,
+        timeout_s=timeout_s,
+        config_pairs=_config_pairs_for(args, cwd=cwd),
+    )
+
+
 def git_global_config_argv(args: Sequence[str]) -> list[str]:
     """Return ``git config`` argv for global writes (no repo-local safe pins)."""
     return ["git", "config", *args]
@@ -455,8 +795,14 @@ __all__ = [
     "git_remote_identity_urls",
     "hardened_git_command",
     "hardened_git_env",
+    "hardened_repo_toplevel",
+    "local_review_git_enabled",
+    "local_review_git_scope",
     "normalize_git_remote_url",
+    "offline_filter_config_pairs",
     "read_remote_origin_url",
     "run_hardened_git",
+    "run_offline_git",
+    "run_offline_git_bytes",
     "url_rewrite_guard_config",
 ]
