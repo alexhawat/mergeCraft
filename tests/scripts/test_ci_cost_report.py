@@ -11,8 +11,6 @@ from tests.ci.workflow_support import REPO_ROOT
 
 SCRIPT = REPO_ROOT / "scripts" / "ci_cost_report.py"
 
-pytestmark = pytest.mark.xfail(reason="green after W3", strict=True)
-
 
 def _module() -> Any:
     assert SCRIPT.is_file(), f"{SCRIPT.relative_to(REPO_ROOT)} is missing"

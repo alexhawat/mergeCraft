@@ -427,7 +427,6 @@ def _all_step_text(spec: dict[str, Any]) -> str:
     )
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_changed_tests_does_not_run_when_the_base_is_main() -> None:
     fast = job(load_workflow("ci.yml"), "changed-tests")
     condition = str(fast.get("if", ""))
@@ -435,7 +434,6 @@ def test_changed_tests_does_not_run_when_the_base_is_main() -> None:
     assert "github.base_ref != 'main'" in condition
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_pull_request_run_uploads_the_tested_tree_proof() -> None:
     static = job(load_workflow("ci.yml"), "static")
     upload = next(
@@ -451,7 +449,6 @@ def test_pull_request_run_uploads_the_tested_tree_proof() -> None:
     assert "needs.coverage-gate.result" in text
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_push_to_main_skips_the_suite_and_reuses_coverage_for_the_same_tree() -> None:
     ci = load_workflow("ci.yml")
     test_job = job(ci, "test")
@@ -487,7 +484,6 @@ def test_push_to_main_skips_the_suite_and_reuses_coverage_for_the_same_tree() ->
     )
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_ci_cd_starts_on_ci_completion_for_a_main_push_instead_of_polling() -> None:
     doc = load_workflow("ci-cd.yml")
     triggers = workflow_on(doc)

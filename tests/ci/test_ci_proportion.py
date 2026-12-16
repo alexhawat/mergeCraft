@@ -17,8 +17,6 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from tests.ci.workflow_support import (
     REPO_ROOT,
     WORKFLOWS,
@@ -101,7 +99,6 @@ def test_no_pr_job_measures_the_coverage_delta_twice() -> None:
     )
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_ci_cd_verify_runs_make_ci_only_for_tags_and_dispatch() -> None:
     doc = load_workflow("ci-cd.yml")
     verify = job(doc, "verify")

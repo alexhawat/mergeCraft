@@ -89,7 +89,6 @@ def test_every_matrix_job_is_bounded_and_does_not_persist_credentials(job_id: st
             assert step["with"]["persist-credentials"] is False
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_heavy_legs_run_nightly_and_on_prs_that_change_platform_support() -> None:
     doc = load_workflow(_MATRIX)
     on = workflow_on(doc)
@@ -172,7 +171,6 @@ def _matrix_scope_for_change(
     return output.read_text(encoding="utf-8")
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_scope_widens_only_for_platform_files_and_the_requires_python_line(
     tmp_path: Path,
 ) -> None:

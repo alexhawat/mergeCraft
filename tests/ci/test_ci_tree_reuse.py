@@ -18,8 +18,6 @@ SCRIPT = REPO_ROOT / "scripts" / "ci_tree_reuse.py"
 REPO = "alexhawat/mergeCraft"
 TREE = "1111111111111111111111111111111111111111"
 
-pytestmark = pytest.mark.xfail(reason="green after W3", strict=True)
-
 
 def _load_module() -> Any:
     assert SCRIPT.is_file(), f"{SCRIPT.relative_to(REPO_ROOT)} is missing"
