@@ -22,10 +22,11 @@ result made without the live service is a fabricated record.
   `notes`.
 - Provider keys in the environment: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
   `GEMINI_API_KEY`, `OPENCODE_ZEN_API_KEY`. The script never reads a key from
-  a file and never prints one. Codex does not read `OPENAI_API_KEY` from the
-  environment: for each Codex scenario the script writes the key into an
-  owner-only `auth.json` in a temporary `CODEX_HOME` and removes that home
-  when the scenario ends. The home goes where the product puts it
+  a file and never prints one. Codex 0.174 does not read `OPENAI_API_KEY` as
+  its sign-in; it reads `CODEX_API_KEY` or an API key in `auth.json`. For each
+  Codex scenario the script writes the key into an owner-only `auth.json` in a
+  temporary `CODEX_HOME` and removes that home when the scenario ends. The home
+  goes where the product puts it
   (`MERGECRAFT_CODEX_HOME_PARENT`, `RUNNER_TEMP`, the workspace, then the
   user cache), because Codex refuses a home under `/tmp`. A home that cannot
   be removed is named on stderr, the run stops and exits non-zero: remove it

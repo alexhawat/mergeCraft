@@ -19,6 +19,7 @@ from loguru import logger
 
 from mergecraft.agents.cli_runner import CliHarnessSpec, run_cli_attempt
 from mergecraft.agents.codex_broker import (
+    CODEX_API_KEY_ENV,
     OPENAI_API_KEY_ENV,
     active_broker_handle,
     add_broker_openai_config,
@@ -335,11 +336,18 @@ def _setup_codex_auth(
         return
     if raw:
         logger.warning(
-            "{} is set but not usable subscription JSON — falling back to {} when present",
+            "{} is set but not usable subscription JSON — falling back to an API key when present",
             CODEX_AUTH_ENV,
-            OPENAI_API_KEY_ENV,
         )
-    if _has_openai_api_key():
+    has_codex_api_key = bool(source.get(CODEX_API_KEY_ENV, "").strip())
+    has_openai_api_key = (
+        _has_openai_api_key()
+        if credential_env is None
+        else bool(source.get(OPENAI_API_KEY_ENV, "").strip())
+    )
+    if has_codex_api_key:
+        logger.info("using {} for Codex CLI authentication", CODEX_API_KEY_ENV)
+    elif has_openai_api_key:
         logger.info("using {} for Codex CLI authentication", OPENAI_API_KEY_ENV)
 
 
@@ -868,6 +876,14 @@ def write_mcp_config(
         "model_reasoning_effort": CODEX_MODEL_REASONING_EFFORT,
         "project_doc_max_bytes": 0,
         "skills": {"include_instructions": False},
+        # Commands Codex starts must not inherit either broker credential.
+        "shell_environment_policy": {
+            "ignore_default_excludes": False,
+            "filters": {
+                CODEX_API_KEY_ENV: "exclude",
+                OPENAI_API_KEY_ENV: "exclude",
+            },
+        },
     }
     # W3 / #71 — Codex passthrough for OpenAI-compatible providers. No-op
     # when no ``MERGECRAFT_CUSTOM_PROVIDER_*`` env vars are set.
@@ -916,10 +932,13 @@ def _build_env(ctx: AgentRunContext) -> dict[str, str]:
     if ctx.mcp_auth_token:
         extra[_CODEX_MCP_TOKEN_ENV] = ctx.mcp_auth_token
     if broker_active and handle is not None:
-        # D3 — throwaway bearer in OPENAI_API_KEY; extras overwrite reinjection
-        # in build_agent_env so the real parent key never reaches the agent.
-        extra[OPENAI_API_KEY_ENV] = handle.token
+        # D3 — throwaway bearer in CODEX_API_KEY, the variable Codex 0.174 sends
+        # as its sign-in. Extras overwrite filter reinjection; the live parent
+        # OPENAI_API_KEY is removed below so it never reaches the Codex process.
+        extra[CODEX_API_KEY_ENV] = handle.token
     env = build_agent_env("codex", extra, model=ctx.resolved_model)
+    if broker_active:
+        env.pop(OPENAI_API_KEY_ENV, None)
     _with_flat_codex_auth(env, model=ctx.resolved_model)
     if broker_active:
         # Respect the filtered child env: never restore denied parent variables.

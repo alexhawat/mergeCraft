@@ -29,8 +29,9 @@ operator's scratch repository.
 Each scenario hands its CLI one key: the valid key for ``ok`` and
 ``error_exit0``, ``invalid-capture-key`` for ``auth_error``, the rate-limited
 key for ``rate_limit``. Claude Code, Gemini and OpenCode read it from their key
-variable. Codex does not read ``OPENAI_API_KEY`` from the environment, so it
-gets an isolated ``CODEX_HOME`` holding only an owner-only ``auth.json`` with
+variable. Codex 0.174 does not read ``OPENAI_API_KEY`` as its sign-in; it
+accepts ``CODEX_API_KEY`` in the environment or an API key in ``auth.json``, so
+it gets an isolated ``CODEX_HOME`` holding only an owner-only ``auth.json`` with
 the key; Gemini gets an isolated ``HOME`` and, like the product, ``--skip-trust``,
 without which it refuses to run headless. Both homes
 are temporary directories removed when the scenario ends; a Codex home that
@@ -852,8 +853,8 @@ def _codex_auth_json(api_key: str) -> str:
 def _isolated_codex_home(scratch: Path, api_key: str) -> Iterator[Path]:
     """Yield a ``CODEX_HOME`` holding only ``auth.json``; remove it on exit.
 
-    Codex does not read ``OPENAI_API_KEY`` from the environment (the first live
-    run got 401 "Missing bearer" on every scenario), so the key goes into an
+    Codex 0.174 does not read ``OPENAI_API_KEY`` as its sign-in (the first live
+    run got 401 "Missing bearer" on every scenario); the key goes into an
     owner-only ``auth.json``. Its parent is chosen by the product's own
     ``codex._safe_codex_home_parent``: Codex refuses a home under ``/tmp``.
     """

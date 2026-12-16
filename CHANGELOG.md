@@ -190,6 +190,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Brokered Codex runs now hand the per-run throwaway bearer to the CLI as
+  `CODEX_API_KEY`, the environment variable Codex 0.174 uses for API-key
+  sign-in, instead of `OPENAI_API_KEY`. The live key stays out of the Codex
+  process, its `$CODEX_HOME` files and the logs; `CODEX_API_KEY` is stripped,
+  redacted, rejected on fork heads and listed wherever credentials are, and
+  the written `shell_environment_policy` keeps commands Codex starts from
+  inheriting either variable. Subscription logins and non-brokered paths are
+  unchanged.
 - Gemini reviews run again with the pinned Gemini CLI, and the reviewed tree cannot instruct or
   configure the run. The CLI refused every run in a folder it did not trust. mergeCraft now
   passes the CLI's flag for that and closes what a trusted folder would otherwise allow:
