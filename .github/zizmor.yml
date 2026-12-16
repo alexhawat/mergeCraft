@@ -26,6 +26,12 @@ rules:
       # checkout, no secrets, `permissions: {}`, and the head branch name
       # reaches the script via `env:`, not a `run:` interpolation.
       - merge-source.yml
+      # Starts delivery on `CI` completed for a push to `main`, replacing a
+      # runner that polled for CI. Every job requires the triggering run's event
+      # to be `push`, its head branch `main` and its conclusion `success`, and
+      # pins `github.event.workflow_run.head_sha`; a pull-request or fork run
+      # cannot pass those conditions or reach a publisher.
+      - ci-cd.yml
   cache-poisoning:
     ignore:
       # security job analyzer-cache: step runs only on push (not pull_request);
