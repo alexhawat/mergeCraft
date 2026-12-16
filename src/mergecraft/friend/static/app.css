@@ -317,6 +317,9 @@ main:has(.editor) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* layout.py gives a card 20px a line: a line keeps its height, and stays under it. */
+  flex-shrink: 0;
+  line-height: 1.4;
 }
 
 /* A link in the toolbar is an action like its neighbours, so it looks like one. */

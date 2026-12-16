@@ -6,7 +6,7 @@
  */
 
 import { fieldModels, renderForm } from "./forms.js";
-import { PIPELINE_LIMITS, reviewerIndex } from "./hosted-model.js";
+import { applySettingsOperation, PIPELINE_LIMITS, reviewerIndex } from "./hosted-model.js";
 import { element } from "./widgets.js";
 
 const SKIP_SENTENCE =
@@ -368,9 +368,21 @@ export function renderMyCiPanel(container, state, handlers) {
   handlers
     .schema("my-ci")
     .then((answer) => {
-      const models = fieldModels(answer.schema || { properties: {} }, state.draft.settings, "");
+      // A refused value stays in its field with the reason beside it; the draft does
+      // not hold it.
+      const rejected = state.rejectedSetting;
+      const shown = rejected
+        ? applySettingsOperation(state.draft.settings, {
+            kind: "settings.set",
+            path: rejected.path,
+            value: rejected.value,
+          })
+        : state.draft.settings;
+      const models = fieldModels(answer.schema || { properties: {} }, shown, "");
       renderForm(form, models, {
-        issues: [],
+        issues: rejected
+          ? [{ severity: "error", code: "not-applied", path: rejected.path, message: rejected.message }]
+          : [],
         optionLabel,
         onChange: (path, value) => handlers.setSetting(path, value),
         onUnset: (path) => handlers.setSetting(path, null),
