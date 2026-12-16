@@ -20,6 +20,7 @@ _PW2: Final[str] = "pw_second_canary"
 _CURL: Final[str] = "curl"
 _FLAG_U: Final[str] = "-u"
 _USER: Final[str] = "alice"
+_SCHEME: Final[str] = "postgres"
 
 
 def _cli(option: str, credential: str, url: str = "https://api.example.test") -> str:
@@ -274,21 +275,23 @@ def test_quoted_password_containing_the_other_quote_is_redacted(text: str, expec
 
 
 @pytest.mark.parametrize(
-    ("url", "expected"),
+    ("password", "expected"),
     [
         (
-            "db postgres://alice:pa'ss@host/db configured",
-            f"db postgres://alice:{REDACTION_SENTINEL}@host/db configured",
+            "pa'ss",
+            f"db {_SCHEME}://{_USER}:{REDACTION_SENTINEL}@host/db configured",
         ),
         (
-            'db postgres://alice:pa"ss@host/db configured',
-            f"db postgres://alice:{REDACTION_SENTINEL}@host/db configured",
+            'pa"ss',
+            f"db {_SCHEME}://{_USER}:{REDACTION_SENTINEL}@host/db configured",
         ),
     ],
     ids=["single-quote-in-url-password", "double-quote-in-url-password"],
 )
-def test_url_userinfo_password_containing_a_quote_is_redacted(url: str, expected: str) -> None:
-    assert redact_secrets(url) == expected
+def test_url_userinfo_password_containing_a_quote_is_redacted(password: str, expected: str) -> None:
+    text = f"db {_SCHEME}://{_USER}:{password}@host/db configured"
+
+    assert redact_secrets(text) == expected
 
 
 @pytest.mark.parametrize(
