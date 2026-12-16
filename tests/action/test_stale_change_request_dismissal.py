@@ -167,6 +167,9 @@ async def test_a_marked_review_from_another_account_is_never_dismissed(
 ) -> None:
     github = _StaleReviewGitHub(reviews=[_review(41, login="other-mergecraft[bot]")])
     ctx = _approving_ctx(tmp_path, github)
+    # Both accounts are expected publishers for this run, so the review survives
+    # the listing filter and the dismissal rule must check the login itself.
+    ctx.publisher_logins = frozenset({_REVIEWER_LOGIN, "other-mergecraft[bot]"})
     await submit_verdict(ctx, "approve", [])
 
     record = await run_finalize(ctx, monkeypatch=monkeypatch, real_publish=True)
