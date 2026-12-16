@@ -44,6 +44,11 @@ def test_dry_run_lists_error_exit0_with_a_model_provocation_for_every_provider(
         if not any("nonexistent" in line for line in matches)
     ]
     assert not missing, f"error_exit0 lines without a model provocation: {missing}"
+    for source, match in (("codex", "--model"), ("gemini-cli", "-m"), ("opencode", "--model")):
+        line = by_source[source][0]
+        assert match in line
+    opencode_line = by_source["opencode"][0]
+    assert opencode_line.index("nonexistent") < opencode_line.index("<PROMPT>")
 
 
 def test_dry_run_lists_review_422_object_form(capsys: CaptureFixture[str]) -> None:

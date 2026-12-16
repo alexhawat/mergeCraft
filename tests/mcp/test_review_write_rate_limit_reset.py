@@ -118,6 +118,9 @@ async def test_primary_limit_beyond_the_budget_stops_at_once_with_utc_reset(
     reset = datetime.fromtimestamp(1000.0 + 1800.0, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     assert reset in str(caught.value)
     assert "UTC" in str(caught.value)
+    failure = ctx.tool_state.terminal_publication_failure or ""
+    assert reset in failure
+    assert "UTC" in failure
 
 
 @pytest.mark.asyncio
