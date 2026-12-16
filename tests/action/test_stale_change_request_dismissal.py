@@ -124,7 +124,6 @@ def _dismissal_calls(ctx: ToolContext) -> list[Any]:
     ]
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 @pytest.mark.asyncio
 async def test_a_passing_run_dismisses_its_own_earlier_change_request(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -257,7 +256,6 @@ async def test_a_listing_failure_dismisses_nothing(
     assert github.dismissals == []
 
 
-@pytest.mark.xfail(reason="green after W6", strict=True)
 @pytest.mark.parametrize("status", [403, 422])
 @pytest.mark.asyncio
 async def test_a_refused_dismissal_leaves_the_passing_run_unchanged_and_is_recorded(
