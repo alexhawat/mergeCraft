@@ -41,7 +41,9 @@ def _run(
         fetched.append(path)
         if error is not None:
             raise error
-        if path.endswith("/actions/runs?event=pull_request&status=success&per_page=100"):
+        if path.endswith(
+            "/actions/runs?event=pull_request&status=success&branch=test&per_page=100"
+        ):
             return {"workflow_runs": runs}
         for run in runs:
             run_id = int(run["id"])
