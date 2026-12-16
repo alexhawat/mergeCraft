@@ -716,3 +716,53 @@ def test_structured_unknown_model_404_on_nonzero_exit_does_not_advance(
     assert result.success is False
     assert is_retryable_failure(result) is False
     assert may_advance_chain(result) is False
+
+
+@pytest.mark.parametrize("code", [1, 2])
+def test_opencode_actual_plain_message_404_event_stays_retryable(code: int, tmp_path: Path) -> None:
+    """The real OpenCode error shape: plain message + statusCode 404 separately."""
+    result = _run_opencode(
+        tmp_path,
+        [
+            {"type": "step_start", "sessionID": "o1"},
+            {
+                "type": "error",
+                "sessionID": "o1",
+                "error": {
+                    "name": "APIError",
+                    "data": {"message": "Not Found", "statusCode": 404, "isRetryable": False},
+                },
+            },
+        ],
+        code,
+    )
+
+    assert result.success is False
+    assert is_retryable_failure(result) is True
+    assert may_advance_chain(result) is True
+
+
+def test_opencode_actual_unknown_model_404_event_does_not_advance(tmp_path: Path) -> None:
+    result = _run_opencode(
+        tmp_path,
+        [
+            {"type": "step_start", "sessionID": "o1"},
+            {
+                "type": "error",
+                "sessionID": "o1",
+                "error": {
+                    "name": "APIError",
+                    "data": {
+                        "message": "Not Found: Model 'totally/not-a-real' does not exist",
+                        "statusCode": 404,
+                        "isRetryable": False,
+                    },
+                },
+            },
+        ],
+        1,
+    )
+
+    assert result.success is False
+    assert is_retryable_failure(result) is False
+    assert may_advance_chain(result) is False

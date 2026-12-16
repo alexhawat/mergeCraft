@@ -431,6 +431,10 @@ def classify_provider_error_kind(
         return "auth"
     if status_code == 429 or returncode in {429, 498}:
         return "rate_limit"
+    if status_code == 404:
+        # OpenCode passes the structured error's status separately and a plain
+        # unwrapped message. A non-unknown-model 404 stays retryable (#466).
+        return "other" if "does not exist" in message.casefold() else "server"
     if status_code is not None and 500 <= status_code <= 599:
         return "server"
     # #466 — a parsed, non-unknown-model HTTP 404 is retryable failover. The

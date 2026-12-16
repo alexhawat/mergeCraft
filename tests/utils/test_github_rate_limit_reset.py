@@ -53,7 +53,8 @@ def waits(monkeypatch: MonkeyPatch) -> list[float]:
     async def _record(seconds: float) -> None:
         recorded.append(seconds)
 
-    monkeypatch.setattr(getattr(GitHubClient._send, "retry"), "sleep", _record)  # noqa: B009
+    retry_attribute = "retry"
+    monkeypatch.setattr(getattr(GitHubClient._send, retry_attribute), "sleep", _record)
     return recorded
 
 
