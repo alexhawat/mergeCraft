@@ -1,4 +1,4 @@
-"""Plan 13 W1.4 — post-run retry RED contracts (historical wave W5)."""
+"""Plan 13 W1.4 — post-run retry RED contracts (green after W5)."""
 
 from __future__ import annotations
 

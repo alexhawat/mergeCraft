@@ -1,4 +1,4 @@
-"""W1.1 — Codex sandbox policy gate (wave plan 15, historical wave W2)."""
+"""W1.1 — Codex sandbox policy gate (wave plan 15, green after W2)."""
 
 from __future__ import annotations
 

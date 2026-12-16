@@ -1,4 +1,4 @@
-"""W1.1 — agent roster slot primitives (wave plan 11, historical wave W2)."""
+"""W1.1 — agent roster slot primitives (wave plan 11, green after W2)."""
 
 from __future__ import annotations
 

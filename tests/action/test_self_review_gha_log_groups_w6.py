@@ -1,4 +1,4 @@
-"""W1.4 — Action log group contracts (lane D, historical wave W6)."""
+"""W1.4 — Action log group contracts (lane D, green after W6)."""
 
 from __future__ import annotations
 

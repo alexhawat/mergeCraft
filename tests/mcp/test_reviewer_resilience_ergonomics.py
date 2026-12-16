@@ -1,4 +1,4 @@
-"""Plan 13 W1.2 — git tool ergonomics RED contracts (historical wave W3)."""
+"""Plan 13 W1.2 — git tool ergonomics RED contracts (green after W3)."""
 
 from __future__ import annotations
 

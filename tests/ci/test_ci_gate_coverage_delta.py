@@ -1,4 +1,4 @@
-"""W1.2 — coverage delta gate contracts (wave 16, historical wave W3)."""
+"""W1.2 — coverage delta gate contracts (wave 16, green after W3)."""
 
 from __future__ import annotations
 
