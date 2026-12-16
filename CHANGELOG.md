@@ -73,6 +73,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Hosted editor: cancelling **Set key** no longer throws the unsaved draft away, and storing a
+  key keeps it. A save names what it did (with the pull request's number and address) instead of
+  reporting the page's own write as a change made elsewhere, and the host is told when nothing is
+  unsaved any more. A refused my-ci setting keeps the typed value with the reason beside the
+  field. The preview lists the verifier and says so when the configuration names no reviewer, and
+  an agent card is tall enough for every line on it.
+
 - A documentation-only or image-only promotion pull request no longer uploads a `ci-tree-proof`
   artifact without a coverage artifact, and tree reuse requires the matching promotion run's
   non-expired `mergecraft-coverage-json` artifact. The promotion guard compares the built
