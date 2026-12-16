@@ -20,6 +20,9 @@ const FREE_TIER_WARNING =
   "This pipeline starts with a free model. The diff, the source the reviewer reads and CI " +
   "excerpts go to that provider's free endpoint first, for private repositories too. Check " +
   "the provider's terms.";
+const NO_REVIEWER =
+  "Neither the base config nor my-ci's pipeline names a reviewer, so there is no order or " +
+  "model to show. The pipeline page marks mergeCraft's built-in agents as implicit.";
 const PATHS_NOTE = "changed paths are not known here";
 const TRY_LABEL = "Run the saved pipeline on this pull request";
 const TRY_DIRTY = "save first: my-ci runs the saved pipeline";
@@ -219,22 +222,27 @@ function previewPanel(state, context) {
     card.appendChild(element("p", "muted", "my-ci would not start this review"));
   }
   card.appendChild(element("p", "muted", PATHS_NOTE));
+  if (!preview.rows.length) {
+    card.appendChild(notice(NO_REVIEWER));
+  }
   const list = element("ol", "plan-levels");
+  const addLevel = (label) => {
+    const heading = element("li", "plan-level");
+    heading.appendChild(element("span", "plan-level-label", label));
+    const rows = element(
+      "ul",
+      preview.skip ? "plan-rows skipped motion-reveal" : "plan-rows motion-reveal",
+    );
+    heading.appendChild(rows);
+    list.appendChild(heading);
+    return rows;
+  };
   let current = null;
   let currentLevel = -1;
   for (const row of preview.rows) {
     if (row.level !== currentLevel) {
       currentLevel = row.level;
-      const heading = element("li", "plan-level");
-      heading.appendChild(
-        element("span", "plan-level-label", `Level ${row.level + 1}`),
-      );
-      current = element(
-        "ul",
-        preview.skip ? "plan-rows skipped motion-reveal" : "plan-rows motion-reveal",
-      );
-      heading.appendChild(current);
-      list.appendChild(heading);
+      current = addLevel(`Level ${row.level + 1}`);
     }
     const item = element("li", "plan-row", row.text);
     const siblings = current.querySelectorAll(".plan-row").length;
@@ -242,6 +250,11 @@ function previewPanel(state, context) {
       item.style.animationDelay = `${siblings * 24}ms`;
     }
     current.appendChild(item);
+  }
+  if (preview.verifier) {
+    addLevel("Verifier, after the reviewers").appendChild(
+      element("li", "plan-row", preview.verifier),
+    );
   }
   card.appendChild(list);
   if (!state.readOnly && !state.absent.try) {

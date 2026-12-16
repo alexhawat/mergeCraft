@@ -191,6 +191,9 @@ def test_release_graph_executes_required_e2e_for_allowed_events(event: str, ref:
     context: dict[str, object] = {
         "github.event_name": event,
         "github.ref": ref,
+        "github.event.workflow_run.event": "",
+        "github.event.workflow_run.head_branch": "",
+        "github.event.workflow_run.conclusion": "",
         "cancelled": False,
         "inputs.required-security": gate["with"]["required-security"],
         "needs.verify.result": "success",
@@ -224,6 +227,9 @@ def _graph_outcome(
     base_context: dict[str, object] = {
         "github.event_name": event,
         "github.ref": ref,
+        "github.event.workflow_run.event": "",
+        "github.event.workflow_run.head_branch": "",
+        "github.event.workflow_run.conclusion": "",
         "cancelled": False,
     }
     results: dict[str, str] = {}
@@ -321,7 +327,7 @@ def test_canonical_publication_serializes_both_images_after_verification() -> No
     ci = load_workflow("ci-cd.yml")
     publication = job(ci, "publish-canonical")
     assert publication["concurrency"] == {
-        "group": "image-source-${{ github.sha }}",
+        "group": "image-source-${{ github.event.workflow_run.head_sha || github.sha }}",
         "cancel-in-progress": False,
     }
     assert "verify-images" in as_list(publication["needs"])

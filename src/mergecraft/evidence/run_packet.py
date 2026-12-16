@@ -66,8 +66,6 @@ if TYPE_CHECKING:
     from mergecraft.mcp.tool_state import RepoToolState, ToolState
     from mergecraft.modes import Mode
 
-TRIAGE_SKIP_REASON = "no LLM review ran (triage tier skip)"
-TRIAGE_LITE_REASON = "a lite review is one capped LLM call, not a full review (triage tier lite)"
 
 DIFF_PARSER_TOOL = "diff-parser"
 """The run-health row's tool for the review diff the parser could not read."""
@@ -620,37 +618,16 @@ def _finalize_packet_with_gate(
 
     gate_mode = _resolve_gate_mode(ctx, pinned=pinned)
     gate_policy = _resolve_gate_policy(ctx, pinned=pinned)
+    reapproval = packet.triage.reapproval if packet.triage is not None else None
     decision = decide_approval(
         packet,
         run_succeeded=run_succeeded,
         tier=ctx.authority_trust,
         accepted_verdict=_accepted_verdict(ctx, pinned=pinned),
+        carry_over=reapproval,
     )
     triage_tier = packet.triage.tier if packet.triage is not None else None
-    reapproval = packet.triage.reapproval if packet.triage is not None else None
     if (
-        triage_tier == "skip"
-        and reapproval is not None
-        and decision.verdict != "failure"
-        and run_succeeded
-        and ctx.authority_trust == "trusted"
-        and packet.reviewed_head_sha == reapproval.head_sha
-    ):
-        # A re-approval (#1284) reuses a trusted pass on a head whose only PR-authored
-        # change since is proven changelog prose. No new finding exists to attest to,
-        # so the verdict is the prior one, carried over and stated as such. A
-        # ``failure`` (any blocker) is never softened, and an untrusted, crashed or
-        # unbound run falls through to the skip clamp below.
-        decision = decision.model_copy(
-            update={
-                "verdict": "success",
-                "reason": (
-                    f"re-approved: the mergeCraft pass on {reapproval.prior_head_sha} "
-                    f"carries over ({reapproval.prior_url})"
-                ),
-            }
-        )
-    elif (
         triage_tier == "skip"
         and packet.triage is not None
         and packet.triage.recognizer == SAME_HEAD_RECOGNIZER
@@ -667,16 +644,6 @@ def _finalize_packet_with_gate(
                     f"changes requested on this head still stand ({prior}); push a commit "
                     "or dispatch a review to get a new one"
                 ),
-            }
-        )
-    elif triage_tier in {"skip", "lite"} and decision.verdict == "success":
-        # No full review ran (none at all for ``skip``, one capped call for ``lite``), so
-        # mergeCraft never grants approval for it; a human does. A ``failure`` is kept.
-        lead = TRIAGE_SKIP_REASON if triage_tier == "skip" else TRIAGE_LITE_REASON
-        decision = decision.model_copy(
-            update={
-                "verdict": "neutral",
-                "reason": f"{lead}; approval is left to a human",
             }
         )
     packet_with_decision = packet.model_copy(update={"decision": decision})

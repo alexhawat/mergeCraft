@@ -12,6 +12,7 @@ from mergecraft.agents.post_run import finalize_agent_result
 from mergecraft.agents.shared import FAILOVER_ELIGIBLE_KEY, AgentResult
 from mergecraft.findings.fix_brief import fix_brief_path
 from mergecraft.main_outcome import (
+    _publication_incomplete_fingerprints,
     _publication_outcome_inputs,
     _publication_unproven,
     _publish_span_attrs,
@@ -407,6 +408,11 @@ async def _resolve_action_outcome(
         result=agent_result,
         verdict_protocol=settings.gates.terminal_verdict,
     )
+    publication_incomplete = _publication_incomplete_fingerprints(
+        tool_state,
+        result=agent_result,
+        verdict_protocol=settings.gates.terminal_verdict,
+    )
     resolution = finalize_review_outcome(
         replace(
             inputs,
@@ -414,6 +420,7 @@ async def _resolve_action_outcome(
             terminal_publication_receipt=publication_receipt,
             terminal_publication_mismatch=publication_mismatch,
             terminal_publication_unproven=_publication_unproven(tool_state),
+            publication_incomplete=publication_incomplete,
         )
     )
     verdict_publish = _verdict_protocol_publish(

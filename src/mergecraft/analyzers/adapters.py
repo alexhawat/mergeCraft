@@ -45,7 +45,7 @@ class AdapterRunResult:
 
     ``tool_error`` marks a run that executed but exited non-zero without a
     single parsed diagnostic (a crash, a config error, an unreadable file), or
-    that exited cleanly with output that could not be parsed. It
+    that exited cleanly with output whose parser raised any exception. It
     is always ``skipped`` too, so every caller that only knows "skipped" keeps
     treating it as "no evidence"; the pipeline reports it as ``tool-error``.
     """
@@ -702,7 +702,7 @@ def run_adapter(
             manifest=manifest,
             repo_root=repo_root,
         )
-    except (ValueError, KeyError) as exc:
+    except Exception as exc:
         if outcome.exit_code:
             # A non-zero exit whose output is not the tool's report is the tool
             # failing (crash traceback, config error), not unparsable findings.

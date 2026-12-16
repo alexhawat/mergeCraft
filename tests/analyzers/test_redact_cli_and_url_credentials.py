@@ -1,0 +1,225 @@
+"""CLI ``curl -u`` passwords and URL userinfo passwords are redacted.
+
+The option, user name, scheme and host stay readable; only the password becomes
+the redaction sentinel. Values with no password, scp-style git remotes, bare
+user@host URLs and package ids are left untouched.
+"""
+
+from __future__ import annotations
+
+from typing import Final
+
+import pytest
+
+from mergecraft.analyzers.redact import redact_secrets
+from mergecraft.redaction_sentinel import REDACTION_SENTINEL
+
+_PW: Final[str] = "pw_redact_canary"
+_PW2: Final[str] = "pw_second_canary"
+_CURL: Final[str] = "curl"
+_FLAG_U: Final[str] = "-u"
+_USER: Final[str] = "alice"
+
+
+def _cli(option: str, credential: str, url: str = "https://api.example.test") -> str:
+    return f"{_CURL} {option} {credential} {url}"
+
+
+def _glued_cli(credential: str, url: str = "https://api.example.test") -> str:
+    return f"{_CURL} {_FLAG_U}{credential} {url}"
+
+
+def _flag_cli(flag_and_value: str, url: str = "https://api.example.test") -> str:
+    return f"{_CURL} {flag_and_value} {url}"
+
+
+def _credential(password: str) -> str:
+    return f"{_USER}:{password}"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            _cli(_FLAG_U, _credential(_PW)),
+            _cli(_FLAG_U, _credential(REDACTION_SENTINEL)),
+        ),
+        (
+            _glued_cli(_credential(_PW)),
+            _glued_cli(_credential(REDACTION_SENTINEL)),
+        ),
+        (
+            _cli("--user", _credential(_PW)),
+            _cli("--user", _credential(REDACTION_SENTINEL)),
+        ),
+        (
+            _flag_cli("--user=" + _credential(_PW)),
+            _flag_cli("--user=" + _credential(REDACTION_SENTINEL)),
+        ),
+        (
+            _cli("--proxy-user", _credential(_PW)),
+            _cli("--proxy-user", _credential(REDACTION_SENTINEL)),
+        ),
+        (
+            " ".join(["wget", "--password=" + _PW, "https://example.test/file"]),
+            " ".join(["wget", "--password=" + REDACTION_SENTINEL, "https://example.test/file"]),
+        ),
+        (
+            " ".join(["curl", "--http-password=" + _PW, "https://example.test"]),
+            " ".join(["curl", "--http-password=" + REDACTION_SENTINEL, "https://example.test"]),
+        ),
+        (
+            " ".join(["curl", "--proxy-password=" + _PW, "https://example.test"]),
+            " ".join(["curl", "--proxy-password=" + REDACTION_SENTINEL, "https://example.test"]),
+        ),
+    ],
+    ids=[
+        "curl-u",
+        "curl-u-glued",
+        "curl-user-space",
+        "curl-user-equals",
+        "curl-proxy-user",
+        "wget-password",
+        "http-password",
+        "proxy-password",
+    ],
+)
+def test_cli_password_option_redacts_only_the_password(text: str, expected: str) -> None:
+    redacted = redact_secrets(text)
+
+    assert _PW not in redacted
+    assert redacted == expected
+
+
+def test_curl_user_without_colon_is_unchanged() -> None:
+    text = _cli(_FLAG_U, _USER)
+
+    assert redact_secrets(text) == text
+
+
+def test_every_credential_option_on_the_line_is_redacted() -> None:
+    text = (
+        f"{_CURL} {_FLAG_U} {_credential(_PW)} --proxy-user {_credential(_PW2)} "
+        "https://api.example.test"
+    )
+    expected = (
+        f"{_CURL} {_FLAG_U} {_credential(REDACTION_SENTINEL)} --proxy-user "
+        f"{_credential(REDACTION_SENTINEL)} https://api.example.test"
+    )
+
+    assert redact_secrets(text) == expected
+
+
+def test_a_quoted_password_with_a_space_is_redacted() -> None:
+    text = _cli(_FLAG_U, f'"{_USER}:two words"')
+    expected = _cli(_FLAG_U, f'"{_USER}:{REDACTION_SENTINEL}"')
+
+    assert redact_secrets(text) == expected
+
+
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_a_password_quoted_after_the_user_is_redacted(quote: str) -> None:
+    text = _cli(_FLAG_U, f"{_USER}:{quote}two words{quote}")
+    expected = _cli(_FLAG_U, f"{_USER}:{quote}{REDACTION_SENTINEL}{quote}")
+
+    assert redact_secrets(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "wget --password='two words' https://example.test/file",
+            f"wget --password='{REDACTION_SENTINEL}' https://example.test/file",
+        ),
+        (
+            'wget --password="two words" https://example.test/file',
+            f'wget --password="{REDACTION_SENTINEL}" https://example.test/file',
+        ),
+        (
+            "curl --http-password='two words' https://example.test",
+            f"curl --http-password='{REDACTION_SENTINEL}' https://example.test",
+        ),
+        (
+            "curl --proxy-password='two words' https://example.test",
+            f"curl --proxy-password='{REDACTION_SENTINEL}' https://example.test",
+        ),
+        (
+            "curl --password='two words' https://example.test",
+            f"curl --password='{REDACTION_SENTINEL}' https://example.test",
+        ),
+    ],
+    ids=["wget-single", "wget-double", "http-password", "proxy-password", "curl-password"],
+)
+def test_a_quoted_password_option_keeps_the_option_name(text: str, expected: str) -> None:
+    redacted = redact_secrets(text)
+
+    assert "two words" not in redacted
+    assert redacted == expected
+
+
+def test_a_user_like_url_path_is_not_a_credential_option() -> None:
+    text = f"{_CURL} https://x.io/foo-user:latest"
+
+    assert redact_secrets(text) == text
+
+
+@pytest.mark.parametrize(
+    "scheme",
+    [
+        "https",
+        "http",
+        "mysql",
+        "postgres",
+        "postgresql",
+        "redis",
+        "rediss",
+        "amqp",
+        "mongodb+srv",
+        "git+https",
+    ],
+)
+def test_url_userinfo_redacts_the_password_and_keeps_scheme_user_host(scheme: str) -> None:
+    text = f"{scheme}://alice:{_PW}@db.example.test:5432/prod"
+
+    redacted = redact_secrets(text)
+
+    assert _PW not in redacted
+    assert redacted == f"{scheme}://alice:{REDACTION_SENTINEL}@db.example.test:5432/prod"
+
+
+def test_database_url_and_git_remote_userinfo_are_redacted() -> None:
+    database_url = f"DATABASE_URL=postgres://app:{_PW}@db.example.test:5432/prod"
+    remote_line = f"origin\thttps://alice:{_PW}@github.com/org/repo.git (fetch)"
+
+    redacted_db = redact_secrets(database_url)
+    redacted_remote = redact_secrets(remote_line)
+
+    assert _PW not in redacted_db
+    assert "postgres://app:" in redacted_db
+    assert "db.example.test:5432/prod" in redacted_db
+    assert _PW not in redacted_remote
+    assert "https://alice:" in redacted_remote
+    assert "github.com/org/repo.git" in redacted_remote
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "origin\tgit@github.com:org/repo.git (fetch)",
+        "remote ssh://git@host:22/x",
+        "contact user@example.com for help",
+        "http://host:8080/path",
+        "pkg:pypi/requests@2.31.0",
+    ],
+    ids=["scp-remote", "ssh-no-password", "email", "host-port", "purl"],
+)
+def test_userinfo_near_misses_are_unchanged(text: str) -> None:
+    assert redact_secrets(text) == text
+
+
+@pytest.mark.parametrize("prefix", ["wget --password=", "curl -u alice:", "curl --user=alice:"])
+@pytest.mark.parametrize("value", [r"pa\ ss", r"\ secret", r"pa\\ss", r"pa\"ss", r"pa\ ss\ word"])
+def test_redacts_complete_shell_escaped_password(prefix: str, value: str) -> None:
+    suffix = " --verbose https://example.test"
+    assert redact_secrets(prefix + value + suffix) == prefix + REDACTION_SENTINEL + suffix

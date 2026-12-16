@@ -82,12 +82,20 @@ class QuestionSpec(BaseModel):
     legend: dict[int, str] = Field(default_factory=dict)
 
     def as_system_one(self) -> dict[str, Any]:
-        """Render the TypeSafe question object for one ``system_one`` call."""
+        """Render the TypeSafe question object for one ``system_one`` call.
+
+        The SDK validates score questions client-side and rejects any score
+        question without a ``criteria`` key before the request leaves the
+        process — a status-less ``TypeSafeError`` the client folds into
+        ``transport_error``. The wire contract is an ordered rubric list,
+        one description per score from zero, so the integer-keyed legend is
+        rendered in ascending key order.
+        """
         payload: dict[str, Any] = {"type": self.kind, "instructions": self.instructions}
         if self.kind == "choice":
             payload["criteria"] = dict(self.criteria)
         if self.kind == "score":
-            payload["legend"] = dict(self.legend)
+            payload["criteria"] = [self.legend[score] for score in sorted(self.legend)]
         return payload
 
 

@@ -259,3 +259,44 @@ async def test_advisory_run_budget_does_not_skip_later_jev_calls() -> None:
     assert client.transport.calls == 2
     assert budget.tokens_used > budget.max_tokens
     assert budget.should_stop() is False
+
+
+def test_response_from_sdk_drops_answer_discriminator() -> None:
+    """SDK 0.7 answer models dump the wire discriminator; it must not reach the parser.
+
+    Pydantic SDK answers include ``type`` in ``model_dump()``; mergeCraft's
+    strict answer models dispatch on payload keys and forbid extras, so the
+    live response path failed with ``extra_forbidden`` on the discriminator.
+    This feeds real SDK answer objects through the conversion seam.
+    """
+    from types import SimpleNamespace
+
+    from typesafe_sdk import ChoiceAnswer, NoulAnswer, ScoreAnswer
+
+    client_mod = _client_mod()
+    types = import_jev("types")
+    response = SimpleNamespace(
+        request_id="req_seam",
+        model=PINNED_MODEL,
+        usage=SimpleNamespace(input_tokens=10, output_tokens=5),
+        answers={
+            "triage": ChoiceAnswer(choice="clean", confidence=0.95, probabilities={"clean": 0.95}),
+            "severity": ScoreAnswer(
+                score=2.0,
+                confidence=0.9,
+                legend={0: "Trivial", 1: "Minor", 2: "Major", 3: "Critical"},
+                probabilities={0: 0.05, 1: 0.2, 2: 0.6, 3: 0.15},
+            ),
+            "security": NoulAnswer(noul=0.81),
+        },
+    )
+    parsed = client_mod._response_from_sdk(response)
+    triage = parsed.answers["triage"]
+    severity = parsed.answers["severity"]
+    security = parsed.answers["security"]
+    assert isinstance(triage, types.ChoiceAnswer)
+    assert triage.choice == "clean"
+    assert isinstance(severity, types.ScoreAnswer)
+    assert severity.legend[3] == "Critical"
+    assert isinstance(security, types.NoulAnswer)
+    assert security.noul == 0.81

@@ -44,6 +44,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Local review's diff path runs git on the hardened fixed tier and does not read the global
+  configuration, so a global `safe.directory` entry is no longer read as an ownership exemption.
+  A repository git refuses for ownership exits with the configuration-error code and a message
+  naming `safe.directory` and the path.
+- `mergecraft review --repo` now fetches and checks out with the fixed hardened git environment,
+  keeps attribute-selected filters inert during acquisition, and no longer reads the user's
+  global or system git configuration (configured credential helpers, HTTP proxy and CA settings,
+  and URL rewrites are ignored) or SSH and askpass overrides from the environment (`GIT_SSH`,
+  `GIT_SSH_COMMAND`, `GIT_PROXY_COMMAND`, `GIT_ASKPASS`, `SSH_ASKPASS`). A private repository
+  needs a token from `--token`, `GH_TOKEN`, `GITHUB_TOKEN`, or `gh auth token` (after
+  `gh auth login`); saved git credentials are not used, and `GIT_CURL_VERBOSE` is dropped so
+  verbose curl output cannot expose the token in an error.
+- Pull requests into `test` now run the promotion gates before `test`: the unit suite on
+  Python 3.11 and Python 3.14, plus `make lint`, `make typecheck`, `make evals-check` and
+  `make pyright-new-tests` against the pull request's base. `Verify (test tier)` is the
+  aggregate required check and fails unless every work job succeeded (or was skipped for a
+  documentation-only change).
+- Promotion pull requests run the unit suite once on Python 3.11 and once on Python 3.14; a
+  push to `main` reuses a successful promotion run for the same tested tree, skips the unit
+  and coverage jobs with a notice and re-uploads that run's coverage artifact. `ci-cd.yml`
+  starts delivery when CI completes for a push to `main` instead of holding a runner polling,
+  `ci-matrix.yml` no longer runs on push, and `changed-tests` does not run for a base of
+  `main`. `make ci-cost-report` reports runner-minutes per head and the test-tier p90 from the
+  Actions API.
+- Trivy image scans on pull requests are standalone non-required checks: a HIGH or CRITICAL
+  finding still fails the scan job, but `Verify (static + build …)` no longer needs it. The
+  release pipeline's image scan and the nightly image scan remain blocking.
+- The ruleset drift check enforces `.github/rulesets.policy.json`: `protect-main` and
+  `protect-test` must allow merge only and have no bypass actor; when the API does not return
+  `bypass_actors` it prints "bypass not verifiable with this token". The contributor guide and
+  release process document the operator steps for the ruleset change and the first prerelease
+  through the release path.
 - A prerelease release is refused once the published campaign inputs directory exists and the
   published-detection gate refuses, instead of shipping with a warning; the release workflow
   passes that directory to the release gate script. The README's review-quality note is now
@@ -53,15 +85,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Local review's working-tree status reporting (primary and extra roster reviewers), MCP git,
-  checkout and cross-repository tools, dependency-prep dirty-path check and baseline worktree
-  checkout run on the fixed git tier: they ignore global and system git config, `GIT_CONFIG_*`,
-  `GIT_DIFF_OPTS` and `GIT_EXTERNAL_DIFF` overrides, pin blank-line and abbreviation output, and
-  make attribute-selected clean, smudge and process filter drivers inert so those operations never
-  run a configured filter. The hosted Action keeps its existing git behavior for these calls,
-  including repository smudge/clean filters such as Git LFS. Read-only object lookups such as
-  `rev-parse`, `cat-file`, `ls-tree` and `show` keep `git_argv`'s safe configuration pins and do not
-  run filters.
+- Hosted editor: the preview reads a my-ci reviewer's key as missing only when my-ci reports it
+  missing, so a stored key no longer reads `missing` there while the pipeline page says it is
+  stored.
+- Hosted editor: cancelling **Set key** no longer throws the unsaved draft away, and storing a
+  key keeps it. A save names what it did (with the pull request's number and address) instead of
+  reporting the page's own write as a change made elsewhere, and the host is told when nothing is
+  unsaved any more. A refused my-ci setting keeps the typed value with the reason beside the
+  field. The preview lists the verifier and says so when the configuration names no reviewer, and
+  an agent card is tall enough for every line on it.
+
+- A documentation-only or image-only promotion pull request no longer uploads a `ci-tree-proof`
+  artifact without a coverage artifact, and tree reuse requires the matching promotion run's
+  non-expired `mergecraft-coverage-json` artifact. The promotion guard compares the built
+  commit rather than `GITHUB_SHA` (the default-branch tip on `workflow_run`), and the
+  `workflow_run` candidate check resolves the built commit's first parent as its base.
 - Claude Code reviews are traced and audited from the stream the CLI really sends. A run now
   opens one `provider.call` / `llm.call` pair per model message and one `tool.call` span per
   tool call (a failed tool result marks its span failed; sub-agent messages sit under the Task
@@ -74,6 +112,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checkout; anything else there, another session's results included, still is. Token totals
   and cost are unchanged for a run that ends with a `result`; a run cut short now reports the
   usage of the messages it did receive.
+- The `mergecraft-approval` conclusion has one source: `decide_approval` owns both the re-approval carry-over and the merge-group proof, so no other path can write an approval `success`. A run resets `mergecraft-approval` to `in_progress` on its bound head before triage (the merge-group job does the same on its layer head), then updates that same pending check-run to its terminal conclusion instead of leaving it pending; a failed reset post is logged and recorded in the run record without changing the final check-runs.
+- A review scope binding is valid for one head only: `establish_review_scope` refuses a different head, naming both short SHAs, clears the earlier binding and fails closed as unbound instead of publishing an approval on a superseded commit.
+- Read coverage counts lines: a changed hunk counts as read only when every added line in it lies in an observed read range, and a partly read hunk is reported with its unread added-line spans; hunks without added lines still use their diff section.
+- Analyzer output at exit 0 that cannot be parsed by any parser exception is a `tool-error` with a generic reason and makes the scan `incomplete`, never clean; empty output, clean scans and non-zero exits keep their existing classification.
+- An object-form review anchor 422 (`pull_request_review_thread.line`) keeps every anchorable inline comment and demotes only the ones that cannot anchor; a second refusal falls back to a body-only review with `publicationIncomplete`. A run whose published review is missing recorded findings inline now ends `inconclusive` (exit 20), with a neutral completion check and no approval `success`.
 - A review that stops before the reviewer states a result (a token budget ran out, the
   provider failed) no longer reports what the reviewer had drafted as findings. Those entries
   were listed under "Change-scoped findings" with a severity and a location, counted by the
@@ -90,6 +133,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   requested. The tool result reports the changed event as `eventDowngraded`, and the
   `mergecraft-approval` check blocks exactly as it does for a published change request. No
   other 422 changes a change request's event.
+- Local review's diff materialization, local-source git probes, review-result cache identity and
+  remote `--repo` acquisition run on the fixed git tier: they ignore global and system git config,
+  `GIT_CONFIG_*`, `GIT_DIFF_OPTS` and `GIT_EXTERNAL_DIFF` overrides, pin blank-line and
+  abbreviation output, and make attribute-selected clean, smudge and process filter drivers inert
+  so those operations never run a configured filter. The hosted Action path is unchanged; other
+  local-review helpers keep their existing git behavior. Read-only object lookups such as
+  `rev-parse`, `cat-file`, `ls-tree` and `show` keep `git_argv`'s safe configuration pins and do not
+  run filters.
+- `mergecraft review` withholds new Terraform and Packer variable and state files
+  (`terraform.tfvars`, `terraform.tfvars.json`, `terraform.tfstate`, `terraform.tfstate.backup`
+  and names ending in `.tfvars`, `.tfvars.json`, `.auto.tfvars`, `.auto.tfvars.json`,
+  `.tfstate`, `.tfstate.backup` or `.pkrvars.hcl`) from the review input and names each one;
+  example and sample files and files already present at the comparison base stay reviewable.
+- Conflicting review flags exit `2` and name both flags: `--range` with `--staged`, `--unstaged`,
+  `--base` or `--head`, and `--diff` with `--range`, `--staged`, `--unstaged`, `--base`,
+  `--head` or `--repo`; `--staged --unstaged` still reviews every uncommitted change.
+- `mergecraft review --cwd <subdirectory>` resolves the repository that contains it, including a
+  linked worktree, and reviews the whole repository. The printed diff path is readable relative
+  to the invocation directory or with the home directory shown as `~`.
+- The editor catalog route refuses a linked `config.yaml` with the same `409` as the pipeline
+  route and leaks nothing from the target, and maps a missing saved library pipeline to its
+  structured `404`. A save that fails with any exception between its two file replaces restores
+  both files, removes temporaries and answers a structured `500`; an interrupt is rolled back and
+  re-raised.
+- Local review's working-tree status reporting (primary and extra roster reviewers), MCP git,
+  checkout and cross-repository tools, dependency-prep dirty-path check and baseline worktree
+  checkout run on the fixed git tier: they ignore global and system git config, `GIT_CONFIG_*`,
+  `GIT_DIFF_OPTS` and `GIT_EXTERNAL_DIFF` overrides, pin blank-line and abbreviation output, and
+  make attribute-selected clean, smudge and process filter drivers inert so those operations never
+  run a configured filter. The hosted Action keeps its existing git behavior for these calls,
+  including repository smudge/clean filters such as Git LFS. Read-only object lookups such as
+  `rev-parse`, `cat-file`, `ls-tree` and `show` keep `git_argv`'s safe configuration pins and do not
+  run filters.
 - The first pull request after `mergecraft init` is no longer blocked by a self-silencing
   finding on the empty `.mergecraft/learnings.md` that `init` wrote. Adding the file with
   anything but the lines `init` writes, editing it or deleting it is reported as before.
@@ -112,6 +188,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the new pull request: its first review covered every commit since the merged head instead of
   its own diff, could overrun the diff budget and end `neutral`, and counted the earlier runs
   as its own review rounds. A run created before the pull request is now ignored.
+- Codex reviews using an `OPENAI_API_KEY` no longer fail with `The encrypted content for item rs_... could not be verified`. The credential broker ran full secret redaction over model response streams, rewriting Codex's `encrypted_content` and other long random-looking text to `<redacted>`; it now passes answers through byte for byte and removes only the configured API key, including across stream chunk borders. It also refuses Codex's websocket upgrade locally with HTTP 426 after the bearer check, so the CLI falls back to HTTP instead of reporting upstream 401 retries. Logs and broker error texts still use full redaction.
 - The Gemini CLI's `stream-json` output is read as the CLI sends it: tool calls and their results
   (`tool_id`, `tool_name`, `parameters`) open tool spans, token usage is taken from `result.stats`
   (cached input tokens are counted once), and a `result` with `status: "error"`, which is how an
@@ -199,6 +276,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Local diff materialization and remote `--repo` acquisition run no repository-selected filter
+  command, and the hosted editor's outbound my-ci client's refusals (address and loopback rule,
+  no redirects, no proxy environment, 2 MiB answer cap, 10 second timeout, and `--my-ci` refused
+  with `--hosted`) are recorded with enforcing tests in `docs/THREAT-MODEL.md`.
 - Local review's working-tree status reporting, dependency-prep check and analyzer baseline
   checkout, and the reviewer's git, checkout and cross-repository tools run no repository-selected
   filter command. The hosted Action keeps its existing filter behavior.
@@ -210,6 +291,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the written `shell_environment_policy` keeps commands Codex starts from
   inheriting either variable. Subscription logins and non-brokered paths are
   unchanged.
+- CLI credential options (`curl -u`/`--user`/`--proxy-user`, `wget --password=`/`--http-password=`/`--proxy-password=`) and URL userinfo passwords (`scheme://user:password@host`, for any scheme) are now redacted by `redact_secrets`, keeping the option, scheme, user and host readable; scp-style git remotes, passwordless URIs, emails and package ids stay untouched.
+- The repo-native `npm install` now uses mergeCraft's fixed npm registry, empty user/global configuration files in the run temp directory and an allow-listed environment without runner tokens or `npm_config_*`; it runs in a scratch directory holding only `package.json` and the lockfile and moves `node_modules` into the checkout, so a checkout `.npmrc` cannot choose a registry, and manifests or lockfiles whose dependency sources resolve outside that registry are skipped.
 - Gemini reviews run again with the pinned Gemini CLI, and the reviewed tree cannot instruct or
   configure the run. The CLI refused every run in a folder it did not trust. mergeCraft now
   passes the CLI's flag for that and closes what a trusted folder would otherwise allow:
