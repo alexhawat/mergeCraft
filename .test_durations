@@ -1,4 +1,9 @@
 {
+  "tests/utils/test_offline_diff_filters_and_env.py::test_linked_worktree_config_filter_is_inert_on_checkout": 0.4311756258830428,
+  "tests/utils/test_offline_diff_filters_and_env.py::test_main_worktree_config_filter_is_inert_on_checkout": 0.3390964576974511,
+  "tests/utils/test_offline_diff_filters_and_env.py::test_worktree_config_include_filter_is_inert_on_checkout": 0.33305045776069164,
+  "tests/utils/test_offline_diff_filters_and_env.py::test_worktree_config_without_extension_keeps_todays_behavior": 0.32414862513542175,
+  "tests/utils/test_offline_diff_filters_and_env.py::test_unreadable_worktree_config_still_refuses": 0.21572737488895655,
   "tests/analyzers/test_sibling_worktree_trust.py::test_nested_separate_repository_below_review_root_is_untrusted": 0.11099500022828579,
   "tests/analyzers/test_sibling_worktree_trust.py::test_plain_subdirectory_of_the_same_repository_is_trusted": 0.09332858305424452,
   "tests/cli/test_diff_review_flag_conflicts.py::test_conflicting_flags_exit_2_before_git[--diff---base]": 0.083641542121768,

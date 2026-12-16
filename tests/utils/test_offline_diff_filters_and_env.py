@@ -412,3 +412,117 @@ def test_hosted_git_checkout_keeps_lfs_style_smudge_filter(tmp_path: Path) -> No
     mcp_git_mod._run_git(["checkout", "pr"], cwd=str(repo))
 
     assert (repo / "data.bin").read_text(encoding="utf-8") == "SMUDGED:pr\n"
+
+
+def _checkout_filter_repo(tmp_path: Path, monkeypatch: MonkeyPatch) -> tuple[Path, str, Path, Path]:
+    """Build a repo whose target revision introduces an attribute-selected filter."""
+    _isolate_home(tmp_path, monkeypatch)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.email", "test@example.invalid")
+    _git(repo, "config", "user.name", "Test")
+    (repo / ".gitattributes").write_text("*.py filter=evil\n", encoding="utf-8")
+    (repo / "a.py").write_text("base\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "filtered base")
+    base = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    (repo / ".gitattributes").unlink()
+    (repo / "a.py").write_text("second\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "unfiltered head")
+    script, marker = _filter_script(tmp_path)
+    return repo, base, script, marker
+
+
+def test_linked_worktree_config_filter_is_inert_on_checkout(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """A filter defined only in a linked worktree's worktree config cannot run."""
+    from mergecraft.utils.git_hardening import run_offline_git
+
+    repo, base, script, marker = _checkout_filter_repo(tmp_path, monkeypatch)
+    _git(repo, "config", "extensions.worktreeConfig", "true")
+    linked = tmp_path / "linked"
+    _git(repo, "worktree", "add", "-q", "--detach", str(linked), "HEAD")
+    _git(linked, "config", "--worktree", "filter.evil.smudge", str(script))
+
+    result = run_offline_git(["checkout", "--detach", base], cwd=linked)
+
+    assert result.returncode == 0, result.stderr
+    assert not marker.exists(), "worktree-config smudge filter ran during checkout"
+    assert (linked / "a.py").read_text(encoding="utf-8") == "base\n"
+
+
+def test_main_worktree_config_filter_is_inert_on_checkout(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """A filter in the main worktree's own worktree config cannot run."""
+    from mergecraft.utils.git_hardening import run_offline_git
+
+    repo, base, script, marker = _checkout_filter_repo(tmp_path, monkeypatch)
+    _git(repo, "config", "extensions.worktreeConfig", "true")
+    _git(repo, "config", "--worktree", "filter.evil.smudge", str(script))
+
+    result = run_offline_git(["checkout", "--detach", base], cwd=repo)
+
+    assert result.returncode == 0, result.stderr
+    assert not marker.exists(), "main worktree-config smudge filter ran during checkout"
+    assert (repo / "a.py").read_text(encoding="utf-8") == "base\n"
+
+
+def test_worktree_config_include_filter_is_inert_on_checkout(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """A filter included from a worktree config is discovered and made inert."""
+    from mergecraft.utils.git_hardening import run_offline_git
+
+    repo, base, script, marker = _checkout_filter_repo(tmp_path, monkeypatch)
+    _git(repo, "config", "extensions.worktreeConfig", "true")
+    extra = repo / ".git" / "evil.conf"
+    extra.write_text(f'[filter "evil"]\n\tsmudge = {script}\n', encoding="utf-8")
+    _git(repo, "config", "--worktree", "include.path", "evil.conf")
+
+    result = run_offline_git(["checkout", "--detach", base], cwd=repo)
+
+    assert result.returncode == 0, result.stderr
+    assert not marker.exists(), "included worktree-config filter ran during checkout"
+    assert (repo / "a.py").read_text(encoding="utf-8") == "base\n"
+
+
+def test_worktree_config_without_extension_keeps_todays_behavior(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """Without extensions.worktreeConfig, a config.worktree filter stays inert."""
+    from mergecraft.utils.git_hardening import run_offline_git
+
+    repo, base, script, marker = _checkout_filter_repo(tmp_path, monkeypatch)
+    worktree_config = repo / ".git" / "config.worktree"
+    _git(
+        repo,
+        "config",
+        "--file",
+        str(worktree_config),
+        "filter.evil.smudge",
+        str(script),
+    )
+
+    result = run_offline_git(["checkout", "--detach", base], cwd=repo)
+
+    assert result.returncode == 0, result.stderr
+    assert (repo / "a.py").read_text(encoding="utf-8") == "base\n"
+    assert not marker.exists(), "unexpected filter run without extensions.worktreeConfig"
+    assert "extensions.worktreeConfig" not in _git(repo, "config", "--local", "--list").stdout
+
+
+def test_unreadable_worktree_config_still_refuses(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    """A failed worktree-config read is a ConfigurationError, never ignored."""
+    from mergecraft.errors import ConfigurationError
+    from mergecraft.utils.git_hardening import run_offline_git
+
+    repo, _base, _script, _marker = _checkout_filter_repo(tmp_path, monkeypatch)
+    _git(repo, "config", "extensions.worktreeConfig", "true")
+    (repo / ".git" / "config.worktree").write_text("[broken\n", encoding="utf-8")
+
+    with pytest.raises(ConfigurationError, match="filter config"):
+        run_offline_git(["status", "--short"], cwd=repo)
