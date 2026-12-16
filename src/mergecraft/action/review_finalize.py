@@ -45,6 +45,7 @@ from mergecraft.action.review_sinks import _scan_sinks_after_run
 from mergecraft.action.review_state import LiteAgentReview, MainResult, SkipAgentReview
 from mergecraft.action.review_verdict import (
     _approve_event_eligible,
+    _dismiss_stale_change_requests,
     _dismiss_unpassed_approval,
     _publish_recorded_verdict,
 )
@@ -249,6 +250,7 @@ async def _finalize(
             ),
         )
 
+    await _dismiss_stale_change_requests(ctx)
     output = tool_state.output or agent_result.output
     return MainResult(
         success=True,
