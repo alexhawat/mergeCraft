@@ -65,10 +65,21 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      - name: Resolve candidate base from the built commit
+        id: candidate_base
+        # On workflow_run, github.event.before does not exist and the built
+        # commit is the checkout HEAD; its first parent is the base it changed.
+        if: github.event_name == 'workflow_run'
+        run: |
+          set -euo pipefail
+          base="$(git rev-parse --verify 'HEAD^1^{commit}')"
+          echo "base=${base}" >> "$GITHUB_OUTPUT"
       - name: Verify changed image or consumer pin
+        # ci.yml's own Verify changed deployment candidates job runs on the same
+        # push before this workflow starts; here the base is resolved explicitly.
         env:
           GH_TOKEN: ${{ github.token }}
-          CANDIDATE_BASE: ${{ github.event.before || github.event.workflow_run.head_sha || github.sha }}
+          CANDIDATE_BASE: ${{ github.event_name == 'workflow_run' && steps.candidate_base.outputs.base || github.event.before || github.sha }}
           CANDIDATE_HEAD: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: make action-candidate-check
       - name: Wait for the CI run of this commit
@@ -570,12 +581,14 @@ jobs:
           SLIM_DIGEST: ${{ needs.build-images.outputs.slim_digest }}
           ANALYZERS_DIGEST: ${{ needs.build-images.outputs.analyzers_digest }}
           BRANCH: ${{ github.ref_name }}
-          GITHUB_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          # GitHub ignores step assignments to GITHUB_SHA (on workflow_run it is
+          # the default branch tip); use the built commit under its own name.
+          BUILT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           set -euo pipefail
           tip="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${BRANCH}" --jq .sha)"
-          if [[ "${tip}" != "${GITHUB_SHA}" ]]; then
-            echo "::notice title=Promotion skipped::${GITHUB_SHA} is no longer the tip of ${BRANCH} (${tip}); the newer commit promotes :latest and :analyzers."
+          if [[ "${tip}" != "${BUILT_SHA}" ]]; then
+            echo "::notice title=Promotion skipped::${BUILT_SHA} is no longer the tip of ${BRANCH} (${tip}); the newer commit promotes :latest and :analyzers."
             exit 0
           fi
           docker buildx imagetools create --prefer-index=false \
@@ -594,12 +607,14 @@ jobs:
           SLIM_DIGEST: ${{ needs.build-images.outputs.slim_digest }}
           ANALYZERS_DIGEST: ${{ needs.build-images.outputs.analyzers_digest }}
           BRANCH: ${{ github.ref_name }}
-          GITHUB_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+          # GitHub ignores step assignments to GITHUB_SHA (on workflow_run it is
+          # the default branch tip); use the built commit under its own name.
+          BUILT_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           set -euo pipefail
           tip="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${BRANCH}" --jq .sha)"
-          if [[ "${tip}" != "${GITHUB_SHA}" ]]; then
-            echo "::notice title=Promotion skipped::${GITHUB_SHA} is no longer the tip of ${BRANCH} (${tip}); the newer commit promotes :rc and :analyzers-rc."
+          if [[ "${tip}" != "${BUILT_SHA}" ]]; then
+            echo "::notice title=Promotion skipped::${BUILT_SHA} is no longer the tip of ${BRANCH} (${tip}); the newer commit promotes :rc and :analyzers-rc."
             exit 0
           fi
           docker buildx imagetools create --prefer-index=false \
