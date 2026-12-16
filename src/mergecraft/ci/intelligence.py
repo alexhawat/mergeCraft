@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import re
 import zipfile
-from pathlib import Path
+from collections.abc import Mapping
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
 from mergecraft.ci.archive_bounds import extract_sarif_documents
-from mergecraft.ci.base_runs import BaseRunsCollection, collect_base_branch_runs
+from mergecraft.ci.base_runs import (
+    BaseRunsCollection,
+    base_branch_from_event,
+    collect_base_branch_runs,
+)
 from mergecraft.ci.providers.github_actions import GitHubActionsProvider
 from mergecraft.scm.github import github_client_from_scm
 from mergecraft.utils import gha_log
@@ -257,6 +262,205 @@ def _with_base_run_evidence(finding: Finding, rows: list[dict[str, Any]]) -> Fin
     return finding.model_copy(update={"evidence": [*finding.evidence, *lines]})
 
 
+_ACTIONS_APP_SLUG = "github-actions"
+_ACTION_RUN_URL_RE = re.compile(r"/actions/runs/(\d+)")
+_FAILED_RUN_CONCLUSIONS = frozenset(
+    {"failure", "timed_out", "action_required", "startup_failure", "cancelled"}
+)
+
+
+def _is_own_workflow_run(run: Mapping[str, Any]) -> bool:
+    """Whether ``run`` is one of the repository's own workflow runs."""
+    event = str(run.get("event") or "").strip().casefold()
+    if event == "dynamic":
+        return False
+    path = str(run.get("path") or "").strip()
+    if not path:
+        return False
+    parts = PurePosixPath(path).parts
+    return (
+        len(parts) >= 3 and parts[0] == ".github" and parts[1] == "workflows" and ".." not in parts
+    )
+
+
+def _workflow_run_origin_kind(run: Mapping[str, Any]) -> str:
+    """Classify a workflow run as ``own``, ``foreign``, or ``unknown``.
+
+    A run missing ``path`` or ``event`` cannot prove a foreign origin, so it
+    stays ``unknown`` and keeps today's conservative classification.
+    """
+    path = str(run.get("path") or "").strip()
+    event = str(run.get("event") or "").strip().casefold()
+    if not path or not event:
+        return "unknown"
+    if _is_own_workflow_run(run):
+        return "own"
+    return "foreign"
+
+
+def _workflow_run_failed(run: Mapping[str, Any]) -> bool:
+    return str(run.get("conclusion") or "").strip().lower() in _FAILED_RUN_CONCLUSIONS
+
+
+def _check_run_failed(check_run: Mapping[str, Any]) -> bool:
+    status = str(check_run.get("status") or "completed").strip().lower()
+    return status == "completed" and _workflow_run_failed(check_run)
+
+
+def _workflow_run_name(run: Mapping[str, Any]) -> str:
+    return str(run.get("name") or "").strip()
+
+
+def _workflow_run_origin(run: Mapping[str, Any]) -> str:
+    event = str(run.get("event") or "").strip() or "unknown"
+    path = str(run.get("path") or "").strip() or "unknown"
+    return f"workflow run event `{event}`, path `{path}`"
+
+
+def _check_run_suite_id(check_run: Mapping[str, Any]) -> int | None:
+    suite = check_run.get("check_suite")
+    if isinstance(suite, Mapping) and isinstance(suite.get("id"), int):
+        return int(suite["id"])
+    flat = check_run.get("check_suite_id")
+    return int(flat) if isinstance(flat, int) else None
+
+
+def _check_run_run_id(check_run: Mapping[str, Any]) -> int | None:
+    for key in ("details_url", "html_url", "external_id"):
+        match = _ACTION_RUN_URL_RE.search(str(check_run.get(key) or ""))
+        if match:
+            return int(match.group(1))
+    external = str(check_run.get("external_id") or "")
+    prefix = external.split(":", 1)[0]
+    return int(prefix) if prefix.isdigit() else None
+
+
+def _check_run_foreign_origin(
+    check_run: Mapping[str, Any],
+    *,
+    own_run_ids: set[int],
+    own_suite_ids: set[int],
+    foreign_run_ids: set[int],
+    foreign_suite_ids: set[int],
+) -> str | None:
+    """Return a foreign-origin description, or ``None`` when own or undecidable."""
+    app = check_run.get("app")
+    app_slug = str(app.get("slug") or "").strip().casefold() if isinstance(app, Mapping) else ""
+    if app_slug != _ACTIONS_APP_SLUG:
+        return f"app `{app_slug or 'unknown'}`"
+    suite_id = _check_run_suite_id(check_run)
+    run_id = _check_run_run_id(check_run)
+    if (suite_id is not None and suite_id in own_suite_ids) or (
+        run_id is not None and run_id in own_run_ids
+    ):
+        return None
+    if suite_id is not None and suite_id in foreign_suite_ids:
+        return f"GitHub Actions check run for a non-repository workflow (suite `{suite_id}`)"
+    if run_id is not None and run_id in foreign_run_ids:
+        return f"GitHub Actions check run for a non-repository run `{run_id}`"
+    # No positive link to a foreign run: keep today's conservative classification.
+    return None
+
+
+def _check_run_foreign_candidate(
+    check_run: Mapping[str, Any],
+    *,
+    foreign_run_ids: set[int],
+    foreign_suite_ids: set[int],
+) -> bool:
+    """Whether a failed check run might be foreign and needs the rules listing."""
+    if not _check_run_failed(check_run):
+        return False
+    app = check_run.get("app")
+    app_slug = str(app.get("slug") or "").strip().casefold() if isinstance(app, Mapping) else ""
+    if app_slug != _ACTIONS_APP_SLUG:
+        return True
+    suite_id = _check_run_suite_id(check_run)
+    run_id = _check_run_run_id(check_run)
+    return (suite_id is not None and suite_id in foreign_suite_ids) or (
+        run_id is not None and run_id in foreign_run_ids
+    )
+
+
+async def _branch_required_contexts(ctx: ToolContext, client: GitHubClient) -> set[str] | None:
+    """Return required status-check contexts of the base branch, or ``None`` on failure."""
+    branch = base_branch_from_event(ctx.gh_event)
+    if not branch:
+        return None
+    try:
+        payload = await client.get(
+            f"/repos/{ctx.repo.owner}/{ctx.repo.name}/rules/branches/{branch}"
+        )
+    except Exception as err:
+        logger.info(
+            "ci evidence: branch rules listing failed for {} — {}; keeping today's "
+            "origin classification",
+            branch,
+            err,
+        )
+        return None
+    if not isinstance(payload, list):
+        return None
+    contexts: set[str] = set()
+    for rule in payload:
+        if not isinstance(rule, Mapping):
+            continue
+        if str(rule.get("type") or "") != "required_status_checks":
+            continue
+        parameters = rule.get("parameters")
+        if not isinstance(parameters, Mapping):
+            continue
+        required = parameters.get("required_status_checks")
+        if not isinstance(required, list):
+            continue
+        for item in required:
+            if isinstance(item, Mapping):
+                context = str(item.get("context") or "").strip()
+                if context:
+                    contexts.add(context)
+    return contexts
+
+
+def _ci_head_sha(ctx: ToolContext, runs: list[dict[str, Any]]) -> str:
+    for run in runs:
+        sha = str(run.get("head_sha") or "").strip()
+        if sha:
+            return sha
+    event = ctx.gh_event
+    if isinstance(event, Mapping):
+        pull_request = event.get("pull_request")
+        if isinstance(pull_request, Mapping):
+            head = pull_request.get("head")
+            if isinstance(head, Mapping):
+                sha = str(head.get("sha") or "").strip()
+                if sha:
+                    return sha
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    return str(primary_repo_state(ctx.tool_state).checkout_sha or "").strip()
+
+
+def _foreign_workflow_run_finding(run: Mapping[str, Any], origin: str) -> Finding:
+    from mergecraft.ci.evidence import foreign_ci_finding
+
+    return foreign_ci_finding(
+        name=_workflow_run_name(run) or "unnamed workflow run",
+        conclusion=str(run.get("conclusion") or "failure").strip().lower(),
+        origin=origin,
+        url=str(run.get("html_url") or "") or None,
+    )
+
+
+def _foreign_check_run_finding(check_run: Mapping[str, Any], origin: str) -> Finding:
+    from mergecraft.ci.evidence import check_run_to_finding
+
+    finding = check_run_to_finding(check_run, foreign_origin=origin)
+    if finding is None:  # pragma: no cover - callers pass a completed failed check
+        msg = "foreign check run must be a completed failure"
+        raise ValueError(msg)
+    return finding
+
+
 async def run_ci_intelligence(
     ctx: ToolContext,
     *,
@@ -308,28 +512,37 @@ async def run_ci_intelligence(
                 reason="check-suite run listing incomplete",
             )
         runs = listed.items
-        # Action-side ingest may have already recorded SARIF for this head;
-        # ``record_ci_findings`` dedupes on ``finding_dedupe_key``.
-        sarif = await collect_ci_sarif_findings(ctx, client=client, runs=runs)
-        if sarif:
-            record_sarif_findings(ctx.tool_state, sarif)
+        head_sha = _ci_head_sha(ctx, runs)
         coverage_names = [name.strip() for name in ctx.ci_coverage_artifacts if name.strip()]
         mutation_names = [name.strip() for name in ctx.ci_mutation_artifacts if name.strip()]
         revert_proof_names = [
             name.strip() for name in ctx.ci_revert_proof_artifacts if name.strip()
         ]
-        if coverage_names or mutation_names or revert_proof_names:
-            from mergecraft.ci.coverage import coverage_inputs_from_context
+        need_check_runs = bool(coverage_names or mutation_names or revert_proof_names)
+        run_kinds = [(run, _workflow_run_origin_kind(run)) for run in runs]
+        own_run_ids: set[int] = set()
+        own_suite_ids: set[int] = set()
+        foreign_run_ids: set[int] = set()
+        foreign_suite_ids: set[int] = set()
+        foreign_failed_runs: list[dict[str, Any]] = []
+        for run, kind in run_kinds:
+            run_id = run.get("id")
+            suite_id = run.get("check_suite_id")
+            if kind == "own":
+                if isinstance(run_id, int):
+                    own_run_ids.add(run_id)
+                if isinstance(suite_id, int):
+                    own_suite_ids.add(suite_id)
+            elif kind == "foreign":
+                if isinstance(run_id, int):
+                    foreign_run_ids.add(run_id)
+                if isinstance(suite_id, int):
+                    foreign_suite_ids.add(suite_id)
+                if _workflow_run_failed(run):
+                    foreign_failed_runs.append(run)
 
-            diff, source_tree = coverage_inputs_from_context(ctx)
-            head_sha = next(
-                (
-                    str(run.get("head_sha") or "").strip()
-                    for run in runs
-                    if str(run.get("head_sha") or "").strip()
-                ),
-                "",
-            )
+        check_runs: list[dict[str, Any]] | None = None
+        if head_sha and (need_check_runs or base_branch_from_event(ctx.gh_event)):
             try:
                 listed_checks = await client.list_check_runs_for_ref(
                     ctx.repo.owner, ctx.repo.name, head_sha
@@ -347,6 +560,69 @@ async def run_ci_intelligence(
                     f"ci evidence: coverage check-run listing failed for {head_sha[:7]} — {check_err}"
                 )
                 check_runs = None
+
+        check_candidate = check_runs is not None and any(
+            _check_run_foreign_candidate(
+                check_run,
+                foreign_run_ids=foreign_run_ids,
+                foreign_suite_ids=foreign_suite_ids,
+            )
+            for check_run in check_runs
+        )
+        required_contexts = (
+            await _branch_required_contexts(ctx, client)
+            if foreign_failed_runs or check_candidate
+            else None
+        )
+        foreign_findings: list[Finding] = []
+        if required_contexts is not None:
+            kept_runs: list[dict[str, Any]] = []
+            for run, kind in run_kinds:
+                required = _workflow_run_name(run) in required_contexts
+                if kind != "foreign" or required:
+                    kept_runs.append(run)
+                    continue
+                if _workflow_run_failed(run):
+                    foreign_findings.append(
+                        _foreign_workflow_run_finding(run, _workflow_run_origin(run))
+                    )
+            runs = kept_runs
+
+        if required_contexts is not None and check_runs is not None:
+            retained_checks: list[dict[str, Any]] = []
+            for check_run in check_runs:
+                if not _check_run_failed(check_run):
+                    retained_checks.append(check_run)
+                    continue
+                name = str(check_run.get("name") or "").strip()
+                if name in required_contexts:
+                    retained_checks.append(check_run)
+                    continue
+                origin = _check_run_foreign_origin(
+                    check_run,
+                    own_run_ids=own_run_ids,
+                    own_suite_ids=own_suite_ids,
+                    foreign_run_ids=foreign_run_ids,
+                    foreign_suite_ids=foreign_suite_ids,
+                )
+                if origin is None:
+                    retained_checks.append(check_run)
+                    continue
+                foreign_findings.append(_foreign_check_run_finding(check_run, origin))
+            check_runs = retained_checks
+
+        if foreign_findings:
+            record_ci_findings(ctx.tool_state, foreign_findings)
+
+        # Action-side ingest may have already recorded SARIF for this head;
+        # ``record_ci_findings`` dedupes on ``finding_dedupe_key``.
+        sarif = await collect_ci_sarif_findings(ctx, client=client, runs=runs)
+        if sarif:
+            record_sarif_findings(ctx.tool_state, sarif)
+        if coverage_names or mutation_names or revert_proof_names:
+            from mergecraft.ci.coverage import coverage_inputs_from_context
+
+            diff, source_tree = coverage_inputs_from_context(ctx)
             if coverage_names:
                 from mergecraft.ci.coverage import collect_ci_coverage_findings
 
