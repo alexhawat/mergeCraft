@@ -22,9 +22,13 @@ Modes (exactly one is required):
 What is compared, per ruleset name: ``enforcement``, ``target``, the ref
 include / exclude conditions, and every rule with its parameters. What is
 ignored: ids, node ids, timestamps, ``_links``, ``source`` and the per-user
-``current_user_can_bypass`` field. ``bypass_actors`` is not compared either:
-the API only returns it to callers with write access, so a read-only token and
-an admin token would otherwise disagree about the same repository.
+``current_user_can_bypass`` field. ``bypass_actors`` is not in the expectation
+file: the API only returns it to callers with write access, so a read-only token
+and an admin token would otherwise disagree about the same repository. The
+expectation and, when the API returns it, the live ``bypass_actors`` payload are
+also checked against ``.github/rulesets.policy.json`` (allowed merge methods
+and no bypass actor); without the field the script prints "bypass not verifiable
+with this token" and does not fail the bypass part.
 
 Reading rulesets needs no write scope and no admin secret. GitHub documents
 "List repository rulesets" and "Get a repository ruleset" as needing only
@@ -43,6 +47,7 @@ Exports:
     diff_expectation — readable drift lines between two normalized documents.
     produced_check_names — job check names the workflow files can emit.
     unproduced_contexts — required contexts that no workflow job produces.
+    policy_violations — expectation and live bypass payload against the policy.
     FetchError — a ruleset read failed (not drift).
     main — CLI entry; exit 0 clean, 1 drift, 2 unreadable.
 """
@@ -65,6 +70,7 @@ import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_EXPECTED = REPO_ROOT / ".github" / "rulesets.expected.json"
+DEFAULT_POLICY = REPO_ROOT / ".github" / "rulesets.policy.json"
 WORKFLOW_DIR = REPO_ROOT / ".github" / "workflows"
 DEFAULT_REPOSITORY = "alexhawat/mergeCraft"
 API_ROOT = "https://api.github.com"
@@ -331,6 +337,55 @@ def _render(document: dict[str, Any]) -> str:
     return json.dumps(document, indent=2, sort_keys=True) + "\n"
 
 
+def _load_policy(path: Path) -> dict[str, Any]:
+    loaded = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(loaded, dict) or not isinstance(loaded.get("rulesets"), dict):
+        raise ValueError(f"{path}: expected an object with a rulesets mapping")
+    return loaded
+
+
+def policy_violations(
+    policy: dict[str, Any],
+    expected: dict[str, Any],
+    live_raw: Sequence[dict[str, Any]],
+) -> tuple[list[str], list[str]]:
+    """Return (violations, notices) when the expectation and live payload break the policy."""
+    problems: list[str] = []
+    notices: list[str] = []
+    policy_rulesets = policy.get("rulesets") or {}
+    expected_rulesets = expected.get("rulesets") or {}
+    raw_by_name = {str(item.get("name")): item for item in live_raw if isinstance(item, dict)}
+    for name in sorted(policy_rulesets):
+        spec = policy_rulesets[name]
+        if not isinstance(spec, dict):
+            continue
+        want_methods = spec.get("allowed_merge_methods")
+        expected_ruleset = expected_rulesets.get(name)
+        if not isinstance(expected_ruleset, dict):
+            problems.append(f"{name}: policy requires the ruleset in the expectation")
+            continue
+        pull = (expected_ruleset.get("rules") or {}).get("pull_request") or {}
+        got_methods = pull.get("allowed_merge_methods")
+        if want_methods is not None and got_methods != want_methods:
+            problems.append(
+                f"{name}: policy requires allowed_merge_methods {want_methods!r}; "
+                f"expectation has {got_methods!r}"
+            )
+        want_bypass = spec.get("bypass_actors")
+        raw = raw_by_name.get(name)
+        if raw is not None and "bypass_actors" in raw:
+            if want_bypass is not None:
+                got_bypass = raw.get("bypass_actors") or []
+                if got_bypass != want_bypass:
+                    problems.append(
+                        f"{name}: policy requires bypass_actors {want_bypass!r}; "
+                        f"live has {got_bypass!r}"
+                    )
+        else:
+            notices.append(f"{name}: bypass not verifiable with this token")
+    return problems, notices
+
+
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     mode = parser.add_mutually_exclusive_group(required=True)
@@ -338,6 +393,7 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     mode.add_argument("--write", action="store_true", help="regenerate the expectation file")
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", DEFAULT_REPOSITORY))
     parser.add_argument("--expected", type=Path, default=DEFAULT_EXPECTED)
+    parser.add_argument("--policy", type=Path, default=DEFAULT_POLICY)
     parser.add_argument("--workflows", type=Path, default=WORKFLOW_DIR)
     return parser.parse_args(argv)
 
@@ -346,7 +402,8 @@ def main(argv: Sequence[str] | None = None, *, fetch: Fetch = http_fetch) -> int
     """Run ``--check`` or ``--write``; ``fetch`` is injectable so tests stay offline."""
     args = _parse_args(argv)
     try:
-        live = normalize_rulesets(fetch_live_rulesets(args.repo, fetch))
+        raw_live = fetch_live_rulesets(args.repo, fetch)
+        live = normalize_rulesets(raw_live)
     except (FetchError, OSError) as exc:
         print(f"ruleset-drift: could not read the live rulesets: {exc}", file=sys.stderr)
         print(
@@ -362,8 +419,17 @@ def main(argv: Sequence[str] | None = None, *, fetch: Fetch = http_fetch) -> int
         return 0
 
     expected = _load_expected(args.expected)
+    try:
+        policy = _load_policy(args.policy)
+    except (OSError, ValueError) as exc:
+        print(f"ruleset-drift: could not read the ruleset policy: {exc}", file=sys.stderr)
+        return 2
     problems = diff_expectation(expected, live)
     problems += unproduced_contexts(expected, args.workflows)
+    policy_problems, notices = policy_violations(policy, expected, raw_live)
+    problems += policy_problems
+    for notice in notices:
+        print(f"ruleset-drift: {notice}", file=sys.stderr)
     if problems:
         print(f"ruleset-drift: FAILED ({len(problems)} difference(s))", file=sys.stderr)
         for line in problems:
