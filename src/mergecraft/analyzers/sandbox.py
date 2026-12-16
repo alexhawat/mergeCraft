@@ -836,9 +836,18 @@ def egress_trusted_for_host_networking(
 
     if event_name == "pull_request_target":
         return False
+    if event_name == "workflow_dispatch":
+        # Same rule as derive_trust_tier: a bound pull request takes its tier
+        # (fork floor included), an unbound named pull request is untrusted,
+        # and a dispatch naming none stays trusted.
+        from mergecraft.analyzers.trust import derive_trust_tier
+
+        return (
+            derive_trust_tier(event=event, event_name=event_name, shell="restricted") == "trusted"
+        )
     if is_fork_pull_request(event):
         return False
-    if event_name in {"workflow_dispatch", "push"}:
+    if event_name == "push":
         return True
     return event_name == "pull_request"
 
