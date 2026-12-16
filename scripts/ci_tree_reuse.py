@@ -35,6 +35,7 @@ API_ROOT = "https://api.github.com"
 PROOF_ARTIFACT = "ci-tree-proof"
 PROOF_FILENAME = "ci-tree-proof.json"
 CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
+MAX_RUN_PAGES = 10
 
 FetchJson = Callable[[str], Any]
 FetchBytes = Callable[[str], bytes]
@@ -117,47 +118,60 @@ def find_reuse(
 ) -> ReuseDecision:
     """Return the reusable promotion run for ``tree``, or a fail-closed no-reuse decision."""
     try:
-        listing = fetch_json(
-            f"repos/{repo}/actions/runs?event=pull_request&status=success&per_page=100"
-        )
-        runs = listing.get("workflow_runs") if isinstance(listing, dict) else None
-        if not isinstance(runs, list):
-            return ReuseDecision(False, None, "unreadable workflow run listing")
-        candidates = select_candidate_runs(runs, repo)
-        if not candidates:
+        candidates_seen = 0
+        for page in range(1, MAX_RUN_PAGES + 1):
+            query = (
+                f"repos/{repo}/actions/runs"
+                "?event=pull_request&status=success&branch=test&per_page=100"
+            )
+            if page > 1:
+                query += f"&page={page}"
+            listing = fetch_json(query)
+            runs = listing.get("workflow_runs") if isinstance(listing, dict) else None
+            if not isinstance(runs, list):
+                return ReuseDecision(False, None, "unreadable workflow run listing")
+            candidates = select_candidate_runs(runs, repo)
+            candidates_seen += len(candidates)
+            for run in candidates:
+                run_id = int(run["id"])
+                artifacts_payload = fetch_json(
+                    f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100"
+                )
+                artifacts = (
+                    artifacts_payload.get("artifacts")
+                    if isinstance(artifacts_payload, dict)
+                    else None
+                )
+                if not isinstance(artifacts, list):
+                    return ReuseDecision(False, None, "unreadable artifact listing")
+                artifact = next(
+                    (
+                        item
+                        for item in artifacts
+                        if isinstance(item, dict)
+                        and item.get("name") == PROOF_ARTIFACT
+                        and item.get("expired") is False
+                    ),
+                    None,
+                )
+                if artifact is None:
+                    continue
+                artifact_id = int(artifact["id"])
+                raw = fetch_bytes(f"repos/{repo}/actions/artifacts/{artifact_id}/zip")
+                proof = _read_proof(raw)
+                if proof is None:
+                    return ReuseDecision(False, None, "unreadable tree proof")
+                if proof.get("tree") != tree:
+                    continue
+                if proof.get("unit") != "success" or proof.get("coverage") != "success":
+                    return ReuseDecision(False, None, "tree proof results are not successful")
+                return ReuseDecision(
+                    True, run_id, f"reusing promotion run {run_id} for tree {tree}"
+                )
+            if len(runs) < 100:
+                break
+        if candidates_seen == 0:
             return ReuseDecision(False, None, "no successful promotion run from test")
-        for run in candidates:
-            run_id = int(run["id"])
-            artifacts_payload = fetch_json(
-                f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100"
-            )
-            artifacts = (
-                artifacts_payload.get("artifacts") if isinstance(artifacts_payload, dict) else None
-            )
-            if not isinstance(artifacts, list):
-                return ReuseDecision(False, None, "unreadable artifact listing")
-            artifact = next(
-                (
-                    item
-                    for item in artifacts
-                    if isinstance(item, dict)
-                    and item.get("name") == PROOF_ARTIFACT
-                    and item.get("expired") is False
-                ),
-                None,
-            )
-            if artifact is None:
-                continue
-            artifact_id = int(artifact["id"])
-            raw = fetch_bytes(f"repos/{repo}/actions/artifacts/{artifact_id}/zip")
-            proof = _read_proof(raw)
-            if proof is None:
-                return ReuseDecision(False, None, "unreadable tree proof")
-            if proof.get("tree") != tree:
-                continue
-            if proof.get("unit") != "success" or proof.get("coverage") != "success":
-                return ReuseDecision(False, None, "tree proof results are not successful")
-            return ReuseDecision(True, run_id, f"reusing promotion run {run_id} for tree {tree}")
         return ReuseDecision(False, None, "no promotion proof matches this tree")
     except Exception as exc:  # fail closed: an unreadable API means run the work as usual
         return ReuseDecision(False, None, f"reuse check failed closed: {type(exc).__name__}: {exc}")
