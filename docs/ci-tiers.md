@@ -160,7 +160,7 @@ to a caller with write access).
 | `Required integration (py*)` | 3 | PR, merge group, push | Keyless integration suite |
 | `Build slim image (shared)` | 3 | PR, merge group, push | Image the scans and E2E consume |
 | `Action-image E2E` | 3 | PR, merge group, push | End-to-end run of the built action image |
-| `Image scan (slim)` / `Image scan (analyzers)` | 3 | PR, merge group, push | Blocking Trivy scans |
+| `Image scan (slim)` / `Image scan (analyzers)` | 3 | PR, merge group, push | Non-required Trivy scans; blocking in the release pipeline's `sbom-scan` and nightly |
 | `Verify (root container privilege py3.14)` | 3 | PR, merge group, push | Root-container proof against the built image |
 | `Verify (mutation advisory py3.14)` | 3 | schedule | Nightly escape score over the decision modules; threshold 30%, non-blocking |
 | `Mutation (approval gate py3.14)` | 2 | PR when the gate changes, merge group, push | Blocking mutation run for the approval gate |

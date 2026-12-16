@@ -452,9 +452,10 @@ jobs:
       required-security: true
       image-artifact: mergecraft-slim-image
 
-  # Trivy over both Action images, blocking: `static` needs these, so a HIGH or
-  # CRITICAL finding that has no unexpired `.trivyignore` waiver fails the
-  # required Verify (static) check. Same skip rule as the image builds above.
+  # Trivy over both Action images as their own, non-required checks: a HIGH or
+  # CRITICAL finding still fails the scan job, but a database change alone does
+  # not block the required Verify (static) gate. The release pipeline's
+  # `sbom-scan` and the nightly image-security schedule remain blocking.
   image-scan-slim:
     needs: [changes, verify-rules, slim-image]
     if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
@@ -619,7 +620,7 @@ jobs:
 
   static:
     name: Verify (static + build py${{ matrix.python }})
-    needs: [changes, verify-rules, static-checks, test, security, coverage-gate, toolchain, deployment-candidate, eval-gate, privilege-root, privileged-proofs, deterministic-integration, action-e2e, image-scan-slim, image-scan-analyzers, mutation-gate]
+    needs: [changes, verify-rules, static-checks, test, security, coverage-gate, toolchain, deployment-candidate, eval-gate, privilege-root, privileged-proofs, deterministic-integration, action-e2e, mutation-gate]
     # Preserve the required check names as final gates, including after failed
     # or skipped dependencies. Static work runs in parallel in static-checks.
     if: always()
@@ -641,8 +642,8 @@ jobs:
           outputs = jobs.get("changes", {}).get("outputs", {})
           image_only = outputs.get("image_only") == "true"
           docs_only = os.environ.get("EVENT_NAME") == "pull_request" and outputs.get("code") != "true"
-          image_skipped = {"toolchain", "eval-gate", "privilege-root", "privileged-proofs", "deterministic-integration", "action-e2e", "image-scan-slim", "image-scan-analyzers"}
-          docs_skipped = {"eval-gate", "privilege-root", "deterministic-integration", "action-e2e", "image-scan-slim", "image-scan-analyzers"}
+          image_skipped = {"toolchain", "eval-gate", "privilege-root", "privileged-proofs", "deterministic-integration", "action-e2e"}
+          docs_skipped = {"eval-gate", "privilege-root", "deterministic-integration", "action-e2e"}
           def may_skip(name):
               return (image_only and name in image_skipped) or (docs_only and name in docs_skipped)
           failed = {

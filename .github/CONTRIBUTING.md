@@ -129,9 +129,12 @@ self-review's session.
 
 On a code PR these fail the required checks, not just a side job:
 actionlint and zizmor (`Static checks (py3.14)`, which
-`Verify (static + build py3.14)` requires), npm audit, semgrep
-and trufflehog (`Verify (security audit py3.14)`), and the Trivy image scans
-(`static` needs `image-scan-slim` and `image-scan-analyzers`). Docs-only PRs skip
+`Verify (static + build py3.14)` requires), and npm audit, semgrep
+and trufflehog (`Verify (security audit py3.14)`). The Trivy image scans
+(`image-scan-slim`, `image-scan-analyzers`) still run and fail their own check
+on an unwaived HIGH or CRITICAL finding, but they are not required by
+`static`; the release pipeline's `sbom-scan` job and the nightly
+`image-security.yml` schedule are the blocking image gates. Docs-only PRs skip
 the image builds and scans. To accept a semgrep, trufflehog or npm-audit finding,
 add a `[[waiver]]` entry to `.github/scanner-waivers.toml` with a justification
 and an expiry at most 90 days out; image CVEs go in `.trivyignore` as before.
@@ -226,8 +229,9 @@ protection and the self-review CI wait need no settings changes.
 Both final gates require the complete static matrix, test shards, security
 matrix, coverage gate, lock/toolchain, deployment candidate verification,
 structural evaluation, root-container privilege, privileged proofs, keyless
-integration on both Python versions, Action E2E and both image scans. Failure,
-cancellation, or an unexpected skip fails the gate, even if static checks pass.
+integration on both Python versions and Action E2E. Failure, cancellation, or
+an unexpected skip fails the gate, even if static checks pass. The image scans
+report separately as non-required checks.
 
 The existing skip policy is unchanged: documentation-only PRs run docs checks
 and skip image builds, image scans, structural evaluation, root-container
