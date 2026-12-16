@@ -12,7 +12,7 @@ from typing import Final
 
 import pytest
 
-from mergecraft.analyzers.redact import redact_secrets
+from mergecraft.analyzers.redact import redact_known_secret_patterns, redact_secrets
 from mergecraft.redaction_sentinel import REDACTION_SENTINEL
 
 _PW: Final[str] = "pw_redact_canary"
@@ -21,6 +21,7 @@ _CURL: Final[str] = "curl"
 _FLAG_U: Final[str] = "-u"
 _USER: Final[str] = "alice"
 _SCHEME: Final[str] = "postgres"
+_CONTINUATION: Final[str] = "\\\n"
 
 
 def _cli(option: str, credential: str, url: str = "https://api.example.test") -> str:
@@ -526,3 +527,102 @@ def test_redacts_whole_shell_word_when_quoted_and_unquoted_pieces_join(
     assert redacted == expected
     assert "tail" not in redacted
     assert "cd" not in redacted
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            f"wget --password=sec{_CONTINUATION}ret --verbose https://example.test",
+            f"wget --password={REDACTION_SENTINEL} --verbose https://example.test",
+        ),
+        (
+            f"wget --password={_CONTINUATION}hunter2 --verbose https://example.test",
+            f"wget --password={REDACTION_SENTINEL} --verbose https://example.test",
+        ),
+        (
+            f"wget --password='sec{_CONTINUATION}ret' --verbose https://example.test",
+            f"wget --password='{REDACTION_SENTINEL}' --verbose https://example.test",
+        ),
+        (
+            f'wget --password="sec{_CONTINUATION}ret" --verbose https://example.test',
+            f'wget --password="{REDACTION_SENTINEL}" --verbose https://example.test',
+        ),
+        (
+            f"{_CURL} {_FLAG_U} {_USER}:sec{_CONTINUATION}ret --verbose https://example.test",
+            f"{_CURL} {_FLAG_U} {_USER}:{REDACTION_SENTINEL} --verbose https://example.test",
+        ),
+        (
+            f'{_CURL} {_FLAG_U} {_USER}:"sec{_CONTINUATION}ret" --verbose https://example.test',
+            f'{_CURL} {_FLAG_U} {_USER}:"{REDACTION_SENTINEL}" --verbose https://example.test',
+        ),
+        (
+            f"{_CURL} {_FLAG_U} '{_USER}:sec{_CONTINUATION}ret' --verbose https://example.test",
+            f"{_CURL} {_FLAG_U} '{_USER}:{REDACTION_SENTINEL}' --verbose https://example.test",
+        ),
+        (
+            f'{_CURL} {_FLAG_U} "{_USER}:sec{_CONTINUATION}ret" --verbose https://example.test',
+            f'{_CURL} {_FLAG_U} "{_USER}:{REDACTION_SENTINEL}" --verbose https://example.test',
+        ),
+    ],
+    ids=[
+        "flag-unquoted",
+        "flag-leading-continuation",
+        "flag-single-quoted",
+        "flag-double-quoted",
+        "userinfo-unquoted",
+        "userinfo-quoted-password",
+        "userinfo-single-quoted-credential",
+        "userinfo-double-quoted-credential",
+    ],
+)
+def test_a_line_continuation_stays_inside_the_credential_word(text: str, expected: str) -> None:
+    redacted = redact_secrets(text)
+
+    assert redacted == expected
+    assert "ret" not in redacted
+    assert "hunter2" not in redacted
+
+
+def test_url_userinfo_password_does_not_cross_a_closing_quote_in_compact_json() -> None:
+    text = '{"url":"https://example.com:443","email":"a@b.com"}'
+
+    assert redact_known_secret_patterns(text) == text
+    assert redact_secrets(f"payload {text}") == f"payload {text}"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            '{"url":"https://example.com:pa\'ss@host/path"}',
+            f'{{"url":"https://example.com:{REDACTION_SENTINEL}@host/path"}}',
+        ),
+        (
+            '{"url":\'https://example.com:pa"ss@host/path\'}',
+            f"{{\"url\":'https://example.com:{REDACTION_SENTINEL}@host/path'}}",
+        ),
+    ],
+    ids=["single-quote-in-double-quoted-url", "double-quote-in-single-quoted-url"],
+)
+def test_quoted_url_userinfo_password_with_a_quote_is_redacted(text: str, expected: str) -> None:
+    assert redact_secrets(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "secret"),
+    [
+        (r'payload {"url":"https://alice:pa\"ss@host/path"}', r"pa\"ss"),
+        (r"payload {'url':'https://alice:pa\'ss@host/path'}", r"pa\'ss"),
+        (r'payload "https://alice:pa\"ss@host/path"', r"pa\"ss"),
+        (r"payload 'https://alice:pa\'ss@host/path'", r"pa\'ss"),
+    ],
+    ids=[
+        "double-quoted-json-field",
+        "single-quoted-json-field",
+        "double-quoted-url",
+        "single-quoted-url",
+    ],
+)
+def test_escaped_wrapper_quote_in_url_password_is_redacted(text: str, secret: str) -> None:
+    assert redact_secrets(text) == text.replace(secret, REDACTION_SENTINEL)

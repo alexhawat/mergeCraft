@@ -43,12 +43,9 @@ _ASSIGNMENT_PATTERNS: frozenset[Pattern[str]] = frozenset(
 # part of the word, including escaped spaces and quotes) and quoted segments,
 # which shell joins into one value. Possessive quantifiers keep long inputs
 # linear, and a pure quoted value keeps its quotes in the redacted output.
-_SHELL_WORD_ATOM = r"""(?:[^\s'"\\]|\\.|\\(?=\s|$))"""
-_SHELL_WORD_LOOSE_ATOM = r"""(?:['"]|[^\s'"\\]|\\.|\\(?=\s|$))"""
-_SHELL_QUOTED_SEGMENT = r"""(?:'(?:\\.|[^'\\])*+'|"(?:\\.|[^"\\])*+")"""
+_SHELL_WORD_LOOSE_ATOM = r"""(?:['"]|[^\s'"\\]|\\[\s\S]|\\(?=\s|$))"""
+_SHELL_QUOTED_SEGMENT = r"""(?:'(?:\\[\s\S]|[^'\\])*+'|"(?:\\[\s\S]|[^"\\])*+")"""
 _SHELL_WORD = rf"""(?:{_SHELL_QUOTED_SEGMENT}|{_SHELL_WORD_LOOSE_ATOM})++"""
-_SHELL_JOIN_ATOM = r"""(?:[^\s'"\\;&|<>()]|\\.|\\(?=\s|$))"""
-_SHELL_JOIN_WORD = rf"""(?:{_SHELL_QUOTED_SEGMENT}|{_SHELL_JOIN_ATOM})++"""
 _SHELL_WORD_BOUNDARY = r"(?=$|\s|[;&|<>()])"
 
 # ``curl -u user:password`` (also glued ``-u``, ``--user[=]``, ``--proxy-user``)
@@ -66,14 +63,24 @@ _CLI_USERINFO_PASSWORD_PATTERN: Pattern[str] = re.compile(
 _CLI_PASSWORD_FLAG_PATTERN: Pattern[str] = re.compile(
     r"(?<![\w./-])(?P<prefix>(?:--password|--http-password|--proxy-password)(?:=|\s+))"
     r"(?:"
-    rf"""(?P<quote>['"])(?P<quoted_password>(?:\\.|(?!(?P=quote))[^\\])++)(?P=quote){_SHELL_WORD_BOUNDARY}"""
+    rf"""(?P<quote>['"])(?P<quoted_password>(?:\\[\s\S]|(?!(?P=quote))[^\\])++)(?P=quote){_SHELL_WORD_BOUNDARY}"""
     rf"""|(?P<password>{_SHELL_WORD})"""
     r")"
 )
 # ``scheme://user:password@host`` for any scheme: scheme, user and host stay.
+# A password may contain a quote when the URL is not wrapped in quotes, but a
+# quoted URL stops at its closing quote, so compact JSON fields cannot merge.
 _URL_USERINFO_PASSWORD_PATTERN: Pattern[str] = re.compile(
-    r"(?<![A-Za-z0-9+.-])(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)"
+    r"""(?<![A-Za-z0-9+.-])(?<!["'])(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)"""
     r"""(?P<user>[^\s:@/?#]*):(?P<password>[^\s@/?#]+)@"""
+)
+_URL_USERINFO_PASSWORD_DOUBLE_QUOTED_PATTERN: Pattern[str] = re.compile(
+    r"""(?<=")(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)"""
+    r"""(?P<user>(?:\\[\s\S]|[^\s:@/?#"])*+):(?P<password>(?:\\[\s\S]|[^\s@/?#"])++)@"""
+)
+_URL_USERINFO_PASSWORD_SINGLE_QUOTED_PATTERN: Pattern[str] = re.compile(
+    r"""(?<=')(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)"""
+    r"""(?P<user>(?:\\[\s\S]|[^\s:@/?#'])*+):(?P<password>(?:\\[\s\S]|[^\s@/?#'])++)@"""
 )
 
 _SECRET_PATTERNS: tuple[Pattern[str], ...] = (
@@ -93,6 +100,8 @@ _SECRET_PATTERNS: tuple[Pattern[str], ...] = (
     _CLI_USERINFO_PASSWORD_PATTERN,
     _CLI_PASSWORD_FLAG_PATTERN,
     _URL_USERINFO_PASSWORD_PATTERN,
+    _URL_USERINFO_PASSWORD_DOUBLE_QUOTED_PATTERN,
+    _URL_USERINFO_PASSWORD_SINGLE_QUOTED_PATTERN,
     _ASSIGNMENT_SECRET_PATTERN,
     _PASSWORD_ASSIGNMENT_PATTERN,
     re.compile(r"Basic [A-Za-z0-9+/=]{16,}"),
@@ -870,6 +879,8 @@ _PATTERN_REDACTORS: dict[Pattern[str], Callable[[re.Match[str]], str]] = {
     _CLI_USERINFO_PASSWORD_PATTERN: _redact_cli_userinfo_password,
     _CLI_PASSWORD_FLAG_PATTERN: _redact_cli_flag_password,
     _URL_USERINFO_PASSWORD_PATTERN: _redact_url_userinfo_password,
+    _URL_USERINFO_PASSWORD_DOUBLE_QUOTED_PATTERN: _redact_url_userinfo_password,
+    _URL_USERINFO_PASSWORD_SINGLE_QUOTED_PATTERN: _redact_url_userinfo_password,
 }
 
 
