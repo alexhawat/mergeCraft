@@ -538,7 +538,6 @@ def test_workflow_contract_read_only_scheduled_and_fork_safe() -> None:
     assert_third_party_uses_sha_pinned("ruleset-drift.yml")
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_committed_policy_requires_merge_only_and_no_bypass() -> None:
     path = REPO_ROOT / ".github" / "rulesets.policy.json"
     assert path.is_file(), ".github/rulesets.policy.json is missing"
@@ -549,7 +548,6 @@ def test_committed_policy_requires_merge_only_and_no_bypass() -> None:
         assert rulesets[name]["bypass_actors"] == []
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_expectation_allowing_squash_fails_the_policy(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -569,7 +567,6 @@ def test_expectation_allowing_squash_fails_the_policy(
     assert "allowed_merge_methods" in err
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_live_bypass_actor_fails_the_policy(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -585,7 +582,6 @@ def test_live_bypass_actor_fails_the_policy(
     assert "bypass" in err
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_missing_bypass_actors_prints_the_not_verifiable_notice_and_passes(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
