@@ -147,6 +147,38 @@ async def test_a_passing_run_dismisses_its_own_earlier_change_request(
 
 
 @pytest.mark.asyncio
+async def test_a_dismissed_approval_row_reaches_the_emitted_packet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.mcp.review import publish_pull_request_review
+
+    github = _StaleReviewGitHub(reviews=[])
+    ctx = _approving_ctx(tmp_path, github)
+    await submit_verdict(ctx, "approve", [])
+    published = await publish_pull_request_review(ctx)
+    assert published["state"] == "APPROVE"
+    monkeypatch.setattr(
+        review_finalize, "_coverage_gate_reason", lambda *_a: "changed-line coverage incomplete"
+    )
+
+    record = await run_finalize(ctx, monkeypatch=monkeypatch, real_publish=True, real_emission=True)
+
+    assert record.outcome is not RunOutcome.passed
+    assert len(github.dismissals) == 1
+    assert record.result.evidence_packet_path is not None
+    raw_packet = await asyncio.to_thread(
+        Path(record.result.evidence_packet_path).read_text, encoding="utf-8"
+    )
+    packet = json.loads(raw_packet)
+    rows = [
+        row
+        for row in (packet.get("trajectory") or {}).get("tool_calls", [])
+        if row.get("tool") == "orchestrator.dismiss_approval"
+    ]
+    assert len(rows) == 1, packet.get("trajectory")
+
+
+@pytest.mark.asyncio
 async def test_a_human_change_request_is_never_dismissed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

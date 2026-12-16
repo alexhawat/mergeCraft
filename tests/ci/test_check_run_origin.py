@@ -57,6 +57,7 @@ class _OriginGitHub(GitHubClient):
         rules_error: Exception | None = None,
         check_runs: list[dict[str, Any]] | None = None,
         check_runs_error: Exception | None = None,
+        check_runs_incomplete: bool = False,
         log: str = _FAILING_LOG,
     ) -> None:
         super().__init__(token="test-token")
@@ -65,6 +66,7 @@ class _OriginGitHub(GitHubClient):
         self.rules_error = rules_error
         self.check_runs = list(check_runs or [])
         self.check_runs_error = check_runs_error
+        self.check_runs_incomplete = check_runs_incomplete
         self.log = log
         self.log_downloads: list[int] = []
         self.check_run_refs: list[str] = []
@@ -90,7 +92,7 @@ class _OriginGitHub(GitHubClient):
             raise self.check_runs_error
         return ListedItems(
             items=list(self.check_runs),
-            incomplete=False,
+            incomplete=self.check_runs_incomplete,
             total_count=len(self.check_runs),
         )
 
@@ -257,6 +259,28 @@ async def test_a_foreign_check_that_is_a_required_context_still_blocks(tmp_path:
     recorded = ci_evidence_findings(ctx.tool_state)
     assert all(item.rule_id != "check-run/foreign" for item in recorded)
     assert blocking_findings(recorded), "a required context keeps today's classification"
+    assert github.log_downloads == [70]
+
+
+@pytest.mark.parametrize("mode", ["error", "incomplete"])
+@pytest.mark.asyncio
+async def test_a_check_run_listing_failure_keeps_a_foreign_run_blocking(
+    mode: str, tmp_path: Path
+) -> None:
+    github = _OriginGitHub(
+        runs=[_dynamic_run("Dependabot")],
+        rules=_rules_with_context("Required Dependabot gate"),
+        check_runs=[],
+        check_runs_error=RuntimeError("check-run listing failed") if mode == "error" else None,
+        check_runs_incomplete=mode == "incomplete",
+    )
+    ctx = _ctx(tmp_path, github)
+
+    await run_ci_intelligence(ctx, check_suite_id=9, pr_diff_paths=["README.md"])
+
+    recorded = ci_evidence_findings(ctx.tool_state)
+    assert all(item.rule_id != "check-run/foreign" for item in recorded)
+    assert blocking_findings(recorded), "an unreadable check-run listing must fail closed"
     assert github.log_downloads == [70]
 
 
