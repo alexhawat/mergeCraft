@@ -27,6 +27,11 @@ Kinds
     without ``index``). Hand-written; no capture shows it: both recorded
     anchor refusals use the string form. Kept for the defensive branch of
     ``parse_comment_422_index``.
+``review_422_thread_object_no_index``
+    An object-form 422 on the review thread anchor
+    (``field: pull_request_review_thread.line``) with no comment index.
+    Hand-written; not captured (reproduction p2 case S6 and GitHub's REST
+    documentation for create-a-review).
 ``review_422_approve_rejected``
     An object-form 422 on the ``event`` field. Hand-written; the recorded
     APPROVE refusal is ``review_422_own_pr_approve``'s string form.
@@ -104,6 +109,19 @@ _ENTRIES: Final[dict[str, GitHubErrorEntry]] = {
         body={
             "message": "Validation Failed",
             "errors": [{"resource": "PullRequestReview", "field": "comments", "code": "invalid"}],
+        },
+    ),
+    "review_422_thread_object_no_index": GitHubErrorEntry(
+        status=422,
+        body={
+            "message": "Validation Failed",
+            "errors": [
+                {
+                    "resource": "PullRequestReview",
+                    "field": "pull_request_review_thread.line",
+                    "code": "invalid",
+                }
+            ],
         },
     ),
     "review_422_approve_rejected": GitHubErrorEntry(
