@@ -249,8 +249,8 @@ checks and ``mergecraft review``, strict and without a bypass. ``protect-main``
 requires a pull request and resolved review threads, but no approving review is
 required (``required_approving_review_count: 0``, ``require_code_owner_review:
 false``); the repository's admin role can still bypass that pull-request
-requirement (``bypass_mode: always``). See ``docs/ci-tiers.md`` § What gates a
-merge.
+requirement (``bypass_mode: always``) until the operator applies the ruleset
+policy checklist below. See ``docs/ci-tiers.md`` § What gates a merge.
 
 A workflow that fails at startup (`startup_failure`) may produce no check
 runs, for example when reusable-workflow permissions are incompatible. Missing
@@ -266,10 +266,18 @@ rulesets (`protect-main`, `require-ci-on-main`, `protect-test`,
 target, ref include/exclude, and every rule with its parameters (required
 status-check contexts, the strict up-to-date policy, pull-request review
 settings, `deletion`, `non_fast_forward`). Lists are sorted, so ordering never
-counts as drift; ids, timestamps, links and bypass actors are left out
-(bypass actors are only returned to callers with write access, and they are not a
-rule a pull request can fix). Read them with
-``gh api repos/<owner>/<repo>/rulesets/<id>``.
+counts as drift; ids, timestamps, links and bypass actors are left out of the
+expectation file (bypass actors are only returned to callers with write access).
+Read them with ``gh api repos/<owner>/<repo>/rulesets/<id>``.
+
+`.github/rulesets.policy.json` records the merge policy: `protect-test` and
+`protect-main` must allow `merge` only and have no bypass actor.
+`scripts/check_ruleset_drift.py --check` checks the expectation's allowed merge
+methods against the policy and, when the API returns `bypass_actors`, the live
+payload too. When the API returns no `bypass_actors` field for a ruleset it
+prints "bypass not verifiable with this token" and does not fail that part.
+Until the operator applies the changes below, the scheduled drift job reports
+the policy gap; it is not a required check, so nothing wedges.
 
 `.github/workflows/ruleset-drift.yml` runs
 `scripts/check_ruleset_drift.py --check` on push to `main`, daily, and on
@@ -293,6 +301,26 @@ git add .github/rulesets.expected.json && git commit
 
 Also update `scripts/ci_required_verify_checks.txt` if the Verify contexts
 changed.
+
+### Ruleset policy: operator checklist
+
+The live rulesets still need these changes by the repository operator (an
+agent never edits a live ruleset):
+
+1. Set the allowed merge methods of `protect-test` and `protect-main` to
+   `merge` only.
+2. Remove `protect-main`'s `always` admin bypass (`bypass_mode: always`). An
+   emergency bypass is added for the emergency and removed after it.
+3. Run `uv run python scripts/check_ruleset_drift.py --write` and commit
+   `.github/rulesets.expected.json` in a pull request.
+4. Attach the admin-token `gh api repos/alexhawat/mergeCraft/rulesets/<id>`
+   output of both rulesets to that pull request as evidence.
+5. Remove the stale Dependabot update job for `/meat_python_plus` in the
+   repository's Dependabot settings.
+
+`protect-dep-test` is the operator's choice and is not in the policy. The
+scheduled `ruleset-drift.yml` job reports the gap until the changes are live;
+it is not a required PR check.
 
 `make lint` now includes ``scripts/check_called_workflow_permissions.py`` to catch
 the permissions mismatch at authoring time.

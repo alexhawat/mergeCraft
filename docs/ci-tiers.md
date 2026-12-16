@@ -124,8 +124,9 @@ these twelve checks on the head commit, all green, on an up-to-date branch
 `protect-main` requires a pull request and resolved review threads. No approving
 review is required (`required_approving_review_count: 0`,
 `require_code_owner_review: false`), and the repository's **admin role can still
-bypass** that pull-request requirement (`bypass_mode: always`). The twelve checks
-above, which have no bypass, are what actually gate a merge.
+bypass** that pull-request requirement (`bypass_mode: always`) until the
+operator removes it as the ruleset policy requires. The twelve checks above,
+which have no bypass, are what actually gate a merge.
 
 `Merge source (test only)` comes from `merge-source.yml`. It passes only when
 the pull request's head is the `test` branch of this repository, so `test` is
@@ -135,9 +136,15 @@ are gated by `protect-test`, which requires a pull request, a passing
 `mergecraft review` and a passing `Verify (test tier)`, both from GitHub
 Actions, on a branch that need not be up to date, and no approving review.
 `protect-test` has no bypass actor, so an administrator cannot merge into `test`
-past a failed check. Bypass actors are not part of the ruleset drift check; read
-them with `gh api repos/<owner>/<repo>/rulesets/<id>` (the API only returns them
-to a caller with write access).
+past a failed check. The committed `.github/rulesets.policy.json` requires
+`protect-test` and `protect-main` to allow merge only and have no bypass actor;
+`scripts/check_ruleset_drift.py --check` compares the expectation's allowed
+merge methods against that policy and, when the API returns `bypass_actors`,
+the live payload too (otherwise it prints "bypass not verifiable with this
+token"). Until the operator applies the ruleset changes, the scheduled drift
+job reports the policy gap; it is not a required check. Read the live bypass
+actors with `gh api repos/<owner>/<repo>/rulesets/<id>` (the API only returns
+them to a caller with write access).
 
 ## Job inventory: `ci.yml`
 

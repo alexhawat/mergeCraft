@@ -355,8 +355,12 @@ required from GitHub Actions. A documentation-only pull request still reports
 `Verify (test tier)`, so it can merge. No approving review is required, and the
 branch need not be up to date, so a pull request is not reviewed again each time
 another one merges. `protect-test` has no bypass actor: an administrator cannot
-merge past a failed check or push to `test` directly. Bypass actors are not part
-of the ruleset drift check; read them with
+merge past a failed check or push to `test` directly. The committed
+`.github/rulesets.policy.json` requires `protect-test` and `protect-main` to
+allow merge only and have no bypass actor; the drift check compares the
+expectation's merge methods and, when the API returns them, the live bypass
+actors against that policy, and says "bypass not verifiable with this token"
+otherwise. Read the live bypass actors with
 `gh api repos/<owner>/<repo>/rulesets/<id>`.
 
 **Promotion into `main` is a pull request whose head is `test`.** It runs every
