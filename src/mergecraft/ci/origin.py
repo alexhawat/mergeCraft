@@ -262,28 +262,25 @@ def classify_origins(
             or run.get("check_suite_id") in required_suite_ids
             or run.get("id") in required_run_ids
         )
-        if workflow_run_origin_kind(run) != "foreign" or required:
+        if workflow_run_origin_kind(run) != "foreign" or required or not workflow_run_failed(run):
             kept_runs.append(run)
             continue
-        if workflow_run_failed(run):
-            findings.append(_foreign_workflow_run_finding(run))
+        findings.append(_foreign_workflow_run_finding(run))
 
-    kept_checks: list[dict[str, Any]] | None = None
-    if check_runs is not None:
-        kept_checks = []
-        for check_run in check_runs:
-            if not check_run_failed(check_run):
-                kept_checks.append(check_run)
-                continue
-            name = str(check_run.get("name") or "").strip()
-            if name in required_contexts:
-                kept_checks.append(check_run)
-                continue
-            kind, origin = check_run_origin(check_run, sets=sets)
-            if kind != "foreign":
-                kept_checks.append(check_run)
-                continue
-            findings.append(_foreign_check_run_finding(check_run, origin or "unknown"))
+    kept_checks: list[dict[str, Any]] = []
+    for check_run in check_runs:
+        if not check_run_failed(check_run):
+            kept_checks.append(check_run)
+            continue
+        name = str(check_run.get("name") or "").strip()
+        if name in required_contexts:
+            kept_checks.append(check_run)
+            continue
+        kind, origin = check_run_origin(check_run, sets=sets)
+        if kind != "foreign":
+            kept_checks.append(check_run)
+            continue
+        findings.append(_foreign_check_run_finding(check_run, origin or "unknown"))
     return OriginReport(runs=kept_runs, check_runs=kept_checks, findings=findings)
 
 
