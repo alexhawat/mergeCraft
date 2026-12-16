@@ -411,6 +411,17 @@ _PROVIDER_ERROR_PATTERNS: Final[dict[ProviderErrorKind, tuple[re.Pattern[str], .
     "other": (),
 }
 
+#: Context that marks a provider refusal as an HTTP 404 (plain prose or a
+#: structured payload's ``statusCode``). Used only with the legacy billing
+#: class, so a billing 404 keeps its retryable failover decision.
+_HTTP_404_CONTEXT: Final[re.Pattern[str]] = re.compile(
+    r"\bhttp(?:/\d(?:\.\d)?)?(?:[ =:]+)404\b"
+    r"|\bstatus(?:[ _-]?code)?\"?\s*[:=]\s*\(?404\b"
+    r"|\bstatus(?:[ _-]?code)?\s+404\b"
+    r"|\b404\s+not found\b",
+    re.IGNORECASE,
+)
+
 
 def classify_provider_error_kind(
     message: str, *, status_code: int | None = None, returncode: int | None = None
@@ -421,6 +432,15 @@ def classify_provider_error_kind(
     if status_code == 429 or returncode in {429, 498}:
         return "rate_limit"
     if status_code is not None and 500 <= status_code <= 599:
+        return "server"
+    # #466 — a parsed, non-unknown-model HTTP 404 is retryable failover. The
+    # legacy classifier owns that distinction (unknown-model 404 stays other).
+    from mergecraft.utils.provider_failure import ProviderFailureClass, classify_provider_failure
+
+    legacy = classify_provider_failure(message, status_code=status_code)
+    if legacy is ProviderFailureClass.HTTP_404:
+        return "server"
+    if legacy is ProviderFailureClass.BILLING and _HTTP_404_CONTEXT.search(message):
         return "server"
     lowered = message.casefold()
     for kind in ("auth", "rate_limit", "quota", "server"):

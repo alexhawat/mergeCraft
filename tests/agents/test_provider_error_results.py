@@ -635,3 +635,84 @@ def test_other_kind_keeps_todays_exit_zero_rule(harness: str, tmp_path: Path) ->
     assert at_one.success is False
     assert may_advance_chain(at_zero) is True
     assert may_advance_chain(at_one) is False
+
+
+# --- review finding: a nonzero structured provider 404 stays retryable --------------
+
+
+_STRUCTURED_GENERIC_404 = json.dumps(
+    {
+        "name": "APIError",
+        "data": {"message": "Not Found", "statusCode": 404, "isRetryable": False},
+    }
+)
+_STRUCTURED_UNKNOWN_MODEL_404 = json.dumps(
+    {
+        "name": "APIError",
+        "data": {
+            "message": "Not Found: Model 'totally/not-a-real' does not exist",
+            "statusCode": 404,
+            "isRetryable": False,
+        },
+    }
+)
+
+
+def _message_error_result(harness: str, tmp_path: Path, message: str, code: int) -> AgentResult:
+    if harness == "claude":
+        return _run_claude(tmp_path, message, code)
+    if harness == "gemini":
+        return _run_gemini(
+            tmp_path,
+            [{"type": "init", "session_id": "g1"}, {"type": "error", "message": message}],
+            code,
+        )
+    if harness == "opencode":
+        return _run_opencode(
+            tmp_path,
+            [
+                {"type": "step_start", "sessionID": "o1"},
+                {
+                    "type": "error",
+                    "sessionID": "o1",
+                    "error": {"name": "APIError", "data": {"message": message}},
+                },
+            ],
+            code,
+        )
+    return _run_codex(
+        tmp_path,
+        [
+            {"type": "thread.started", "thread_id": "019a2b3c-4d5e-7f60-8a9b-0c1d2e3f4a5b"},
+            {"type": "turn.failed", "error": {"message": message}},
+        ],
+        code,
+    )
+
+
+_ALL_MESSAGE_HARNESSES = ("claude", "gemini", "opencode", "codex")
+
+
+@pytest.mark.parametrize("harness", _ALL_MESSAGE_HARNESSES)
+@pytest.mark.parametrize("code", [1, 2])
+def test_structured_provider_404_on_nonzero_exit_stays_retryable(
+    harness: str, code: int, tmp_path: Path
+) -> None:
+    """#466 guard: a parsed non-unknown-model HTTP 404 advances the model chain."""
+    result = _message_error_result(harness, tmp_path, _STRUCTURED_GENERIC_404, code)
+
+    assert result.success is False
+    assert is_retryable_failure(result) is True
+    assert may_advance_chain(result) is True
+
+
+@pytest.mark.parametrize("harness", _ALL_MESSAGE_HARNESSES)
+def test_structured_unknown_model_404_on_nonzero_exit_does_not_advance(
+    harness: str, tmp_path: Path
+) -> None:
+    """Guard the other side: an unknown-model 404 is not retryable."""
+    result = _message_error_result(harness, tmp_path, _STRUCTURED_UNKNOWN_MODEL_404, 1)
+
+    assert result.success is False
+    assert is_retryable_failure(result) is False
+    assert may_advance_chain(result) is False
