@@ -197,7 +197,12 @@ def test_scope_widens_only_for_platform_files_and_the_requires_python_line(
             {"pyproject.toml": pyproject.replace(">=3.11", ">=3.12")},
             "true",
         ),
-        ("matrix", {_MATRIX: "# base\n"}, {_MATRIX: "# head\n"}, "true"),
+        (
+            "matrix",
+            {f".github/workflows/{_MATRIX}": "# base\n"},
+            {f".github/workflows/{_MATRIX}": "# head\n"},
+            "true",
+        ),
         (
             "bootstrap",
             {".github/actions/bootstrap/action.yml": "name: base\n"},

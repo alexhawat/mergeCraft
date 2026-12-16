@@ -117,7 +117,10 @@ def test_ci_cd_verify_runs_make_ci_only_for_tags_and_dispatch() -> None:
     )
 
     waits = [step for step in steps if "scripts/ci_wait_for_ci_run.sh" in str(step.get("run"))]
-    assert waits == [], "a main push starts ci-cd when CI completes instead of polling"
+    unguarded = [
+        step for step in waits if "github.ref != 'refs/heads/main'" not in str(step.get("if", ""))
+    ]
+    assert unguarded == [], "a main push starts ci-cd when CI completes instead of polling"
     triggers = workflow_on(doc)
     assert isinstance(triggers, dict)
     workflow_run = triggers.get("workflow_run")

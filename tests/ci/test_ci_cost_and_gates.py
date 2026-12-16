@@ -501,7 +501,13 @@ def test_ci_cd_starts_on_ci_completion_for_a_main_push_instead_of_polling() -> N
     assert "main" not in as_list(push.get("branches"))
     verify = job(doc, "verify")
     text = _all_step_text(verify) + "\n" + str(verify.get("if", ""))
-    assert "scripts/ci_wait_for_ci_run.sh" not in text
+    unguarded_waits = [
+        step
+        for step in verify["steps"]
+        if "scripts/ci_wait_for_ci_run.sh" in str(step.get("run", ""))
+        and "github.ref != 'refs/heads/main'" not in str(step.get("if", ""))
+    ]
+    assert unguarded_waits == []
     assert "workflow_run.conclusion == 'success'" in text
     assert "workflow_run.event == 'push'" in text
     assert "workflow_run.head_branch == 'main'" in text

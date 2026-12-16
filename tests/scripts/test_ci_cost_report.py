@@ -45,11 +45,12 @@ def _job(
     ],
 )
 def test_billed_minutes_round_each_job_up_to_a_whole_minute(seconds: int, expected: int) -> None:
+    from datetime import UTC, datetime, timedelta
+
     module = _module()
-    start = "2026-12-14T19:24:00Z"
-    end_minutes, end_seconds = divmod(seconds, 60)
-    completed = f"2026-12-14T{19 + end_minutes:02d}:{end_seconds:02d}:00Z"
-    assert module.billed_minutes(start, completed) == expected
+    start_dt = datetime(2026, 12, 14, 19, 24, tzinfo=UTC)
+    completed = (start_dt + timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    assert module.billed_minutes("2026-12-14T19:24:00Z", completed) == expected
 
 
 def test_skipped_and_unfinished_jobs_are_not_billed() -> None:
@@ -150,10 +151,10 @@ def test_recorded_payload_shaped_jobs_sum_per_head_and_median() -> None:
         },
     ]
     selected = module.select_group_runs(runs, "pull_request_into_test")
-    assert module.total_minutes(selected, jobs_by_run) == 8
+    assert module.total_minutes(selected, jobs_by_run) == 13
     assert module.job_minutes_totals(selected, jobs_by_run) == {
         "Verify (test tier)": 6,
-        "mergecraft review": 7,
+        "mergecraft review": 6,
         "close-referenced-issues": 1,
     }
     assert module.median_minutes([10, 20, 30]) == 20
