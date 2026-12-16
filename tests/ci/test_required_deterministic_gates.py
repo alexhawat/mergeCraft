@@ -108,7 +108,6 @@ def test_tier_three_jobs_still_run_on_code_prs() -> None:
         assert name in _PREREQUISITES, name
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 @pytest.mark.parametrize("failed_job", sorted(_PREREQUISITES))
 @pytest.mark.parametrize("status", ["success", "failure", "cancelled", "skipped"])
 def test_actual_required_guard_rejects_unsuccessful_dependency(

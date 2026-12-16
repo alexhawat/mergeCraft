@@ -161,7 +161,6 @@ def test_mutation_advisory_is_nightly_only() -> None:
     assert "schedule" in condition
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_required_final_gate_does_not_wait_for_image_scans() -> None:
     needs = as_list(job(load_workflow("ci.yml"), "static")["needs"])
     assert {"image-scan-slim", "image-scan-analyzers"}.isdisjoint(set(needs))
