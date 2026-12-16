@@ -401,7 +401,8 @@ gets CI but no mergeCraft review.
   ([CI tiers](ci-tiers.md)). A push publishes the `mergecraft-coverage-json`
   artifact that a later `dep_test` pull request's coverage-delta step uses as its
   baseline.
-- `integration.yml`, `codeql.yml` and `ci-matrix.yml`.
+- `integration.yml` and `codeql.yml` (on pull requests and pushes), and
+  `ci-matrix.yml` (on pull requests).
 - Workflows with no branch filter, as for any base: `agents-sdk-smoke.yml`
   (when its paths change), and `bump-action-pin.yml` when a pull request is
   closed (its job is skipped unless the merged head branch is

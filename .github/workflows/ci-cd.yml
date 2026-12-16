@@ -5,8 +5,14 @@
 name: CI/CD
 
 on:
+  # A push to main starts this workflow only when CI completes, instead of
+  # holding a runner polling for CI. Other branch and tag pushes start directly.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   push:
-    branches: [main, pre-0.0.1, "release/**"]
+    branches: [pre-0.0.1, "release/**"]
     tags: ["v*"]
   workflow_dispatch:
 
@@ -17,7 +23,7 @@ concurrency:
   # One group per commit: a shared group let a newer push cancel the *pending*
   # run of an older merge, so its verify and coverage artifact never completed.
   # build-images stages each commit independently. Only promote serialises per ref.
-  group: ci-cd-${{ github.workflow }}-${{ github.ref }}-${{ github.sha }}
+  group: ci-cd-${{ github.workflow }}-${{ github.ref }}-${{ github.event.workflow_run.head_sha || github.sha }}
   cancel-in-progress: false
 
 env:
@@ -28,6 +34,7 @@ env:
 jobs:
   verify:
     name: Full verify
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -45,6 +52,7 @@ jobs:
           # has neither, so they answer "no" on PR builds while passing on
           # tag builds. Full history is what makes those answers truthful.
           fetch-depth: 0
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/bootstrap
         env:
@@ -60,13 +68,14 @@ jobs:
       - name: Verify changed image or consumer pin
         env:
           GH_TOKEN: ${{ github.token }}
-          CANDIDATE_BASE: ${{ github.event.before || github.sha }}
-          CANDIDATE_HEAD: ${{ github.sha }}
+          CANDIDATE_BASE: ${{ github.event.before || github.event.workflow_run.head_sha || github.sha }}
+          CANDIDATE_HEAD: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: make action-candidate-check
       - name: Wait for the CI run of this commit
-        # A push to a branch already started ci.yml for the same commit. Wait
-        # for that result instead of paying for the suite a second time.
-        if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
+        # A non-main branch push already started ci.yml for the same commit.
+        # Wait for that result instead of paying for the suite a second time;
+        # a push to main starts this workflow when CI completes.
+        if: github.event_name == 'push' && github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci_wait_for_ci_run.sh
@@ -137,6 +146,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/bootstrap
       - name: Build and install-check the wheel
@@ -158,8 +168,11 @@ jobs:
     needs: [verify, e2e-gate]
     if: >-
       !cancelled() && needs.verify.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.e2e-gate.result) &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-      (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/pre-0.0.1' || startsWith(github.ref, 'refs/heads/release/'))
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run') &&
+      (
+        (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main') ||
+        (github.event_name != 'workflow_run' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/pre-0.0.1' || startsWith(github.ref, 'refs/heads/release/')))
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # No concurrency group: builds are keyed on the commit (staging tag per run),
@@ -178,6 +191,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -192,7 +206,7 @@ jobs:
         id: resolve
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_REVISION: ${{ github.sha }}
+          SOURCE_REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: make action-images-resolve
       - name: Build and push slim (attempt staging tag)
         id: build-slim
@@ -201,8 +215,8 @@ jobs:
         with:
           context: .
           file: docker/Dockerfile
-          build-args: SOURCE_REVISION=${{ github.sha }}
-          labels: org.opencontainers.image.revision=${{ github.sha }}
+          build-args: SOURCE_REVISION=${{ github.event.workflow_run.head_sha || github.sha }}
+          labels: org.opencontainers.image.revision=${{ github.event.workflow_run.head_sha || github.sha }}
           push: true
           tags: ${{ env.IMAGE_SLIM }}:staging-${{ github.run_id }}-${{ github.run_attempt }}-slim
           cache-from: type=gha,scope=mergeCraft-slim
@@ -214,8 +228,8 @@ jobs:
         with:
           context: .
           file: docker/Dockerfile.analyzers
-          build-args: SOURCE_REVISION=${{ github.sha }}
-          labels: org.opencontainers.image.revision=${{ github.sha }}
+          build-args: SOURCE_REVISION=${{ github.event.workflow_run.head_sha || github.sha }}
+          labels: org.opencontainers.image.revision=${{ github.event.workflow_run.head_sha || github.sha }}
           push: true
           tags: ${{ env.IMAGE_ANALYZERS }}:staging-${{ github.run_id }}-${{ github.run_attempt }}-analyzers
           cache-from: type=gha,scope=mergeCraft-analyzers
@@ -242,6 +256,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -311,6 +326,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -460,6 +476,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/bootstrap
       - name: Install cosign
@@ -472,7 +489,7 @@ jobs:
       - name: Verify digest, source, signer, and SBOM
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_REVISION: ${{ github.sha }}
+          SOURCE_REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
           SLIM_DIGEST: ${{ needs.build-images.outputs.slim_digest }}
           ANALYZERS_DIGEST: ${{ needs.build-images.outputs.analyzers_digest }}
         run: make action-images-verify
@@ -483,7 +500,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
-      group: image-source-${{ github.sha }}
+      group: image-source-${{ github.event.workflow_run.head_sha || github.sha }}
       cancel-in-progress: false
     permissions:
       contents: read
@@ -492,6 +509,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/bootstrap
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -505,7 +523,7 @@ jobs:
       - name: Reverify and publish both canonical source tags
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_REVISION: ${{ github.sha }}
+          SOURCE_REVISION: ${{ github.event.workflow_run.head_sha || github.sha }}
           SLIM_DIGEST: ${{ needs.build-images.outputs.slim_digest }}
           ANALYZERS_DIGEST: ${{ needs.build-images.outputs.analyzers_digest }}
         run: make action-images-publish-canonical
@@ -552,6 +570,7 @@ jobs:
           SLIM_DIGEST: ${{ needs.build-images.outputs.slim_digest }}
           ANALYZERS_DIGEST: ${{ needs.build-images.outputs.analyzers_digest }}
           BRANCH: ${{ github.ref_name }}
+          GITHUB_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           set -euo pipefail
           tip="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${BRANCH}" --jq .sha)"
@@ -575,6 +594,7 @@ jobs:
           SLIM_DIGEST: ${{ needs.build-images.outputs.slim_digest }}
           ANALYZERS_DIGEST: ${{ needs.build-images.outputs.analyzers_digest }}
           BRANCH: ${{ github.ref_name }}
+          GITHUB_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           set -euo pipefail
           tip="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${BRANCH}" --jq .sha)"
