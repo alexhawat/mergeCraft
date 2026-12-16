@@ -397,6 +397,134 @@ class StreamingSSEUpstream:
         self.stop()
 
 
+class ChunkedResponseUpstream:
+    """Loopback upstream returning scripted response chunks and headers.
+
+    Each chunk is written as its own HTTP chunk so a streaming client observes
+    the configured boundaries. A gate delays a chunk until the test releases it,
+    letting a test prove the broker forwarded earlier bytes before later ones
+    exist without sleeping on a timer. Every request is recorded under the same
+    attributes as the other fixture upstreams; ``request_count`` counts all
+    methods so a refused upgrade can be shown not to reach the upstream.
+    """
+
+    def __init__(
+        self,
+        *,
+        chunks: tuple[bytes, ...],
+        response_headers: dict[str, str] | None = None,
+        status: HTTPStatus = HTTPStatus.OK,
+        content_type: str = "application/json",
+        chunk_gates: tuple[threading.Event | None, ...] | None = None,
+        gate_timeout_seconds: float = 10.0,
+    ) -> None:
+        self._chunks = chunks
+        self._response_headers = dict(response_headers or {})
+        self._status = status
+        self._content_type = content_type
+        self._chunk_gates = (
+            tuple(None for _ in chunks) if chunk_gates is None else tuple(chunk_gates)
+        )
+        if len(self._chunk_gates) != len(chunks):
+            msg = "chunk_gates must match chunks"
+            raise ValueError(msg)
+        self._gate_timeout_seconds = gate_timeout_seconds
+        self._httpd: ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+        self._host = "127.0.0.1"
+        self._port = 0
+        self.request_count = 0
+        self.request_methods: list[str] = []
+        self.request_paths: list[str] = []
+        self.authorization_headers: list[str] = []
+        self.request_header_maps: list[dict[str, str]] = []
+        self.chunks_sent = 0
+        self.chunk_emit_monotonic: list[float] = []
+        self._lock = threading.Lock()
+
+    @property
+    def base_url(self) -> str:
+        if self._httpd is None:
+            raise RuntimeError("upstream not started")
+        return f"http://{self._host}:{self._port}/v1"
+
+    @property
+    def origin(self) -> str:
+        if self._httpd is None:
+            raise RuntimeError("upstream not started")
+        return f"http://{self._host}:{self._port}"
+
+    def start(self) -> None:
+        chunks = self._chunks
+        response_headers = self._response_headers
+        status = self._status
+        content_type = self._content_type
+        chunk_gates = self._chunk_gates
+        gate_timeout_seconds = self._gate_timeout_seconds
+        upstream = self
+
+        class _Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+            def do_POST(self) -> None:
+                headers = _snapshot_request_headers(self)
+                authorization = self.headers.get("Authorization", "")
+                with upstream._lock:
+                    upstream.request_count += 1
+                    upstream.request_methods.append(self.command)
+                    upstream.request_paths.append(self.path)
+                    upstream.authorization_headers.append(authorization)
+                    upstream.request_header_maps.append(headers)
+                _consume_request_body(self)
+                try:
+                    self.send_response(status)
+                    self.send_header("Content-Type", content_type)
+                    for name, value in response_headers.items():
+                        self.send_header(name, value)
+                    self.send_header("Transfer-Encoding", "chunked")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    for chunk, gate in zip(chunks, chunk_gates, strict=True):
+                        if gate is not None and not gate.wait(timeout=gate_timeout_seconds):
+                            return
+                        self.wfile.write(f"{len(chunk):x}\r\n".encode("ascii"))
+                        self.wfile.write(chunk)
+                        self.wfile.write(b"\r\n")
+                        self.wfile.flush()
+                        emitted_at = time.monotonic()
+                        with upstream._lock:
+                            upstream.chunks_sent += 1
+                            upstream.chunk_emit_monotonic.append(emitted_at)
+                    self.wfile.write(b"0\r\n\r\n")
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    return
+
+        self._httpd = ThreadingHTTPServer((self._host, 0), _Handler)
+        self._port = self._httpd.server_address[1]
+        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        if self._httpd is not None:
+            self._httpd.shutdown()
+            self._httpd.server_close()
+            self._httpd = None
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+            self._thread = None
+
+    def __enter__(self) -> ChunkedResponseUpstream:
+        self.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.stop()
+
+
 def assert_chunks_observed_before_next_emit(
     *,
     observed_monotonic: dict[int, float],

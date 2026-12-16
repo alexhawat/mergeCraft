@@ -53,6 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Codex reviews using an `OPENAI_API_KEY` no longer fail with `The encrypted content for item rs_... could not be verified`. The credential broker ran full secret redaction over model response streams, rewriting Codex's `encrypted_content` and other long random-looking text to `<redacted>`; it now passes answers through byte for byte and removes only the configured API key, including across stream chunk borders. It also refuses Codex's websocket upgrade locally with HTTP 426 after the bearer check, so the CLI falls back to HTTP instead of reporting upstream 401 retries. Logs and broker error texts still use full redaction.
 - Claude Code reviews are traced and audited from the stream the CLI really sends. A run now
   opens one `provider.call` / `llm.call` pair per model message and one `tool.call` span per
   tool call (a failed tool result marks its span failed; sub-agent messages sit under the Task
