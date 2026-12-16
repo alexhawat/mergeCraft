@@ -9,6 +9,8 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tests.ci.workflow_support import REPO_ROOT, job, load_workflow, read_text, workflow_on
 
 _CVE = re.compile(r"^CVE-\d{4}-\d+\b", re.MULTILINE)
@@ -302,3 +304,25 @@ def test_pr_image_scan_has_no_release_authority_and_is_blocking() -> None:
     }
     for name in ("image-scan-slim", "image-scan-analyzers"):
         assert job(ci, name)["uses"] == "./.github/workflows/image-security.yml"
+
+
+@pytest.mark.xfail(reason="green after W4", strict=True)
+def test_required_static_gate_does_not_need_the_scan_jobs_which_still_fail_high_critical() -> None:
+    ci = load_workflow("ci.yml")
+    static = job(ci, "static")
+    needs = {
+        str(n)
+        for n in (
+            static.get("needs") if isinstance(static.get("needs"), list) else [static.get("needs")]
+        )
+        if n
+    }
+    assert {"image-scan-slim", "image-scan-analyzers"}.isdisjoint(needs)
+    assert str(job(ci, "image-scan-slim").get("uses")) == "./.github/workflows/image-security.yml"
+    assert (
+        str(job(ci, "image-scan-analyzers").get("uses")) == "./.github/workflows/image-security.yml"
+    )
+    scan = _step(job(load_workflow("image-security.yml"), "scan"), "Scan built image")
+    assert str(scan["with"]["exit-code"]) == "1"
+    assert scan["with"]["severity"] == "CRITICAL,HIGH"
+    assert not scan.get("continue-on-error", False)

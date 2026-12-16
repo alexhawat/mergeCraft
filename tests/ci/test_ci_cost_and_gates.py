@@ -161,9 +161,13 @@ def test_mutation_advisory_is_nightly_only() -> None:
     assert "schedule" in condition
 
 
-def test_required_final_gate_waits_for_both_image_scans() -> None:
+@pytest.mark.xfail(reason="green after W4", strict=True)
+def test_required_final_gate_does_not_wait_for_image_scans() -> None:
     needs = as_list(job(load_workflow("ci.yml"), "static")["needs"])
-    assert {"image-scan-slim", "image-scan-analyzers"} <= set(needs)
+    assert {"image-scan-slim", "image-scan-analyzers"}.isdisjoint(set(needs))
+    ci = load_workflow("ci.yml")
+    for name in ("image-scan-slim", "image-scan-analyzers"):
+        assert job(ci, name)["uses"] == "./.github/workflows/image-security.yml"
 
 
 def test_required_static_job_blocks_on_workflow_lint() -> None:
@@ -214,7 +218,7 @@ def test_docs_only_guard_requires_skips_only_for_docs_only_prs() -> None:
 
     def run(event: str, code: str, skipped: set[str]) -> int:
         results: dict[str, Any] = {n: {"result": "success"} for n in needs}
-        for name in skipped:
+        for name in skipped & set(needs):
             results[name] = {"result": "skipped"}
         results["changes"] = {"result": "success", "outputs": {"code": code, "image_only": "false"}}
         return subprocess.run(
@@ -413,3 +417,91 @@ def test_every_mutable_tag_writer_is_serialised_and_guarded_against_stale_commit
         guard = run.index('"${tip}" != "${GITHUB_SHA}"')
         assert guard < run.index("imagetools create"), "tip check precedes any retag"
         assert "Promotion skipped" in run
+
+
+def _all_step_text(spec: dict[str, Any]) -> str:
+    return "\n".join(
+        [str(step.get("run", "")) for step in spec.get("steps") or []]
+        + [str(step.get("env") or {}) for step in spec.get("steps") or []]
+        + [str(step.get("with") or {}) for step in spec.get("steps") or []]
+    )
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_changed_tests_does_not_run_when_the_base_is_main() -> None:
+    fast = job(load_workflow("ci.yml"), "changed-tests")
+    condition = str(fast.get("if", ""))
+    assert "github.event_name == 'pull_request'" in condition
+    assert "github.base_ref != 'main'" in condition
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_pull_request_run_uploads_the_tested_tree_proof() -> None:
+    static = job(load_workflow("ci.yml"), "static")
+    upload = next(
+        step
+        for step in static["steps"]
+        if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+        and (step.get("with") or {}).get("name") == "ci-tree-proof"
+    )
+    assert "ci-tree-proof.json" in str(upload["with"]["path"])
+    text = _all_step_text(static)
+    assert "git rev-parse HEAD^{tree}" in text
+    assert "needs.test.result" in text
+    assert "needs.coverage-gate.result" in text
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_push_to_main_skips_the_suite_and_reuses_coverage_for_the_same_tree() -> None:
+    ci = load_workflow("ci.yml")
+    test_job = job(ci, "test")
+    test_steps = test_job["steps"]
+    test_text = _all_step_text(test_job)
+    assert "scripts/ci_tree_reuse.py" in test_text
+    assert "actions" in (test_job.get("permissions") or {})
+    shard = next(step for step in test_steps if step.get("run") == "make test")
+    assert "steps.tree_reuse.outputs.reuse != 'true'" in str(shard.get("if", ""))
+    assert any(
+        "steps.tree_reuse.outputs.reuse == 'true'" in str(step.get("if", ""))
+        and "::notice" in str(step.get("run", ""))
+        for step in test_steps
+    )
+
+    gate_job = job(ci, "coverage-gate")
+    gate_steps = gate_job["steps"]
+    gate_text = _all_step_text(gate_job)
+    assert "scripts/ci_tree_reuse.py" in gate_text
+    gate_run = next(step for step in gate_steps if step.get("run") == "make coverage-gate")
+    assert "steps.tree_reuse.outputs.reuse != 'true'" in str(gate_run.get("if", ""))
+    assert "mergecraft-coverage-json" in gate_text
+    assert "source_run_id" in gate_text
+    assert any(
+        "steps.tree_reuse.outputs.reuse == 'true'" in str(step.get("if", ""))
+        and "::notice" in str(step.get("run", ""))
+        for step in gate_steps
+    )
+    assert any(
+        (step.get("with") or {}).get("name") == "mergecraft-coverage-json"
+        for step in gate_steps
+        if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+    )
+
+
+@pytest.mark.xfail(reason="green after W3", strict=True)
+def test_ci_cd_starts_on_ci_completion_for_a_main_push_instead_of_polling() -> None:
+    doc = load_workflow("ci-cd.yml")
+    triggers = workflow_on(doc)
+    assert isinstance(triggers, dict)
+    workflow_run = triggers.get("workflow_run")
+    assert isinstance(workflow_run, dict), "ci-cd.yml needs a workflow_run trigger"
+    assert as_list(workflow_run.get("workflows")) == ["CI"]
+    assert "completed" in as_list(workflow_run.get("types"))
+    assert workflow_run.get("branches") == ["main"]
+    push = triggers.get("push") or {}
+    assert "main" not in as_list(push.get("branches"))
+    verify = job(doc, "verify")
+    text = _all_step_text(verify) + "\n" + str(verify.get("if", ""))
+    assert "scripts/ci_wait_for_ci_run.sh" not in text
+    assert "workflow_run.conclusion == 'success'" in text
+    assert "workflow_run.event == 'push'" in text
+    assert "workflow_run.head_branch == 'main'" in text

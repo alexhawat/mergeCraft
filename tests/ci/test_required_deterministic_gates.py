@@ -24,8 +24,6 @@ _PREREQUISITES = {
     "privileged-proofs",
     "deterministic-integration",
     "action-e2e",
-    "image-scan-slim",
-    "image-scan-analyzers",
     "mutation-gate",
 }
 
@@ -41,7 +39,9 @@ def test_static_work_starts_without_waiting_for_the_final_gate() -> None:
     assert checks["runs-on"] == gate["runs-on"] == "ubuntu-latest"
     assert checks["name"] != gate["name"]
     assert any(step.get("run") == "make ci-static" for step in checks["steps"])
-    assert len(gate["steps"]) == 1, "the final gate must not repeat the static work"
+    assert all(step.get("run") != "make ci-static" for step in gate["steps"]), (
+        "the final gate must not repeat the static work"
+    )
     assert gate["strategy"]["matrix"]["python"] == ["3.11", "3.14"]
     assert gate["strategy"]["fail-fast"] is False
     assert not gate.get("continue-on-error", False)
@@ -99,10 +99,16 @@ def test_tier_three_jobs_still_run_on_code_prs() -> None:
     for name in _TIER_THREE_ON_PRS:
         condition = job(ci, name)["if"]
         assert "needs.changes.outputs.code == 'true'" in condition, name
-    for name in set(_TIER_THREE_ON_PRS) - {"slim-image"}:
+    gate_prerequisites = set(_TIER_THREE_ON_PRS) - {
+        "slim-image",
+        "image-scan-slim",
+        "image-scan-analyzers",
+    }
+    for name in gate_prerequisites:
         assert name in _PREREQUISITES, name
 
 
+@pytest.mark.xfail(reason="green after W4", strict=True)
 @pytest.mark.parametrize("failed_job", sorted(_PREREQUISITES))
 @pytest.mark.parametrize("status", ["success", "failure", "cancelled", "skipped"])
 def test_actual_required_guard_rejects_unsuccessful_dependency(
@@ -170,8 +176,6 @@ def test_final_gate_enforces_prerequisites_for_each_pr_scope(
         "privilege-root",
         "deterministic-integration",
         "action-e2e",
-        "image-scan-slim",
-        "image-scan-analyzers",
     }
     if scope == "image":
         skipped |= {"toolchain", "privileged-proofs"}

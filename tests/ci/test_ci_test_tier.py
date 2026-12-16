@@ -1,21 +1,28 @@
-"""A pull request into ``test`` runs lint, type check and the unit suite once.
+"""A pull request into ``test`` runs the promotion gates before promotion.
 
-The promotion pull request into ``main`` keeps the full ``ci.yml`` matrix. The
-``test`` tier is one job on one interpreter, in a workflow of its own so that
-``ci.yml``'s job names, which are required contexts on ``main``, cannot change
-with it.
+``ci-test.yml`` has three parallel work jobs — the unit suite on Python 3.14,
+the unit suite on Python 3.11, and the static checks (lint, type check,
+``evals-check`` and ``pyright-new-tests``) — and the required context
+``Verify (test tier)`` is their aggregate. A documentation-only change skips
+the work steps while still reporting the required context.
 """
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import subprocess
 from typing import Any, Final
 
-from tests.ci.workflow_support import WORKFLOWS, as_list, load_workflow, workflow_on
+import pytest
+
+from tests.ci.workflow_support import WORKFLOWS, as_list, job, load_workflow, workflow_on
 
 TIER_WORKFLOW: Final = "ci-test.yml"
 TIER_JOB_NAME: Final = "Verify (test tier)"
 _SHA_PINNED: Final = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
+_WORK_JOBS: Final = ("unit-314", "unit-311", "static")
 
 # ``ci.yml``'s job display names. Several are required contexts on ``main``;
 # adding the ``test`` tier must leave every one of them as it is.
@@ -62,6 +69,11 @@ def _steps(job_spec: dict[str, Any]) -> list[dict[str, Any]]:
     return [step for step in job_spec.get("steps") or [] if isinstance(step, dict)]
 
 
+def _bootstrap_python(spec: dict[str, Any]) -> str:
+    step = next(s for s in _steps(spec) if s.get("uses") == "./.github/actions/bootstrap")
+    return str((step.get("with") or {}).get("python-version"))
+
+
 def test_the_tier_runs_for_pull_requests_into_test_only() -> None:
     on_block = workflow_on(_tier())
     assert isinstance(on_block, dict)
@@ -89,35 +101,139 @@ def test_a_new_push_cancels_the_superseded_run() -> None:
     assert concurrency.get("cancel-in-progress") is True
 
 
-def test_the_tier_runs_lint_typecheck_and_the_unit_suite_once() -> None:
-    steps = _steps(_tier_job(_tier()))
-    runs = "\n".join(str(step.get("run", "")) for step in steps)
-    for target in ("make lint", "make typecheck", "make test"):
-        assert runs.count(target) == 1, f"{target!r} runs {runs.count(target)} times:\n{runs}"
-    assert "strategy" not in _tier_job(_tier()), "the tier is one job, not a matrix"
-    uses = [str(step["uses"]) for step in steps if "uses" in step]
-    assert "./.github/actions/bootstrap" in uses
-    unpinned = [ref for ref in uses if not ref.startswith("./") and not _SHA_PINNED.match(ref)]
-    assert unpinned == [], f"actions not pinned by SHA: {unpinned}"
+def test_the_tier_keeps_the_aggregate_context_name() -> None:
+    named = [
+        spec for spec in (_tier().get("jobs") or {}).values() if spec.get("name") == TIER_JOB_NAME
+    ]
+    assert len(named) == 1
 
 
-def test_the_tier_skips_documentation_only_changes_as_ci_does() -> None:
-    """The ``ci.yml`` classifier decides, and the job still reports when it skips."""
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_the_three_work_jobs_carry_the_promotion_gates_and_interpreters() -> None:
+    doc = _tier()
+    assert set(_WORK_JOBS) <= set(doc.get("jobs") or {})
+    assert _bootstrap_python(job(doc, "unit-314")) == "3.14"
+    assert _bootstrap_python(job(doc, "unit-311")) == "3.11"
+    assert _bootstrap_python(job(doc, "static")) == "3.14"
+    for job_id in ("unit-314", "unit-311"):
+        runs = [str(step.get("run", "")) for step in _steps(job(doc, job_id))]
+        assert runs.count("make test") == 1, job_id
+        setup = next(
+            s for s in _steps(job(doc, job_id)) if s.get("uses") == "./.github/actions/bootstrap"
+        )
+        assert "tracing" in str((setup.get("env") or {}).get("MERGECRAFT_UV_EXTRAS", "")), job_id
+    static = job(doc, "static")
+    runs = "\n".join(str(step.get("run", "")) for step in _steps(static))
+    for target in ("make lint", "make typecheck", "make evals-check", "make pyright-new-tests"):
+        assert runs.count(target) == 1, f"{target!r} must run once in static:\n{runs}"
+    type_gate = next(step for step in _steps(static) if step.get("run") == "make pyright-new-tests")
+    assert (type_gate.get("env") or {}).get("MERGECRAFT_TEST_TYPE_BASE") == (
+        "${{ github.event.pull_request.base.sha }}"
+    )
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_every_action_in_the_tier_is_pinned_and_every_job_is_bounded() -> None:
+    jobs = _tier().get("jobs") or {}
+    bad_timeouts = [
+        job_id for job_id, spec in jobs.items() if not 0 < int(spec.get("timeout-minutes", 0)) <= 45
+    ]
+    assert bad_timeouts == []
+    unpinned = {
+        job_id: [
+            str(step["uses"])
+            for step in _steps(spec)
+            if "uses" in step
+            and not str(step["uses"]).startswith("./")
+            and not _SHA_PINNED.match(str(step["uses"]))
+        ]
+        for job_id, spec in jobs.items()
+    }
+    assert {job: refs for job, refs in unpinned.items() if refs} == {}
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_verify_is_an_aggregate_over_all_three_work_jobs() -> None:
+    spec = _tier_job(_tier())
+    assert set(as_list(spec.get("needs"))) >= {"unit-314", "unit-311", "static"}
+    assert spec.get("if") == "always()", "a failed work job must still report the context"
+    guard = next(step for step in _steps(spec) if "REQUIRED_JOB_RESULTS" in (step.get("env") or {}))
+    assert guard.get("env", {}).get("EVENT_NAME") == "${{ github.event_name }}"
+    assert callable(guard.get("run"))
+
+    def run(
+        results: dict[str, Any], event: str = "pull_request"
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["bash", "-ec", str(guard["run"])],
+            env={
+                **os.environ,
+                "REQUIRED_JOB_RESULTS": json.dumps(results),
+                "EVENT_NAME": event,
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def results() -> dict[str, Any]:
+        return {
+            "changes": {"result": "success", "outputs": {"code": "true"}},
+            "unit-314": {"result": "success"},
+            "unit-311": {"result": "success"},
+            "static": {"result": "success"},
+        }
+
+    assert run(results()).returncode == 0
+
+    def broken_result(failed: str) -> subprocess.CompletedProcess[str]:
+        broken = results()
+        broken[failed]["result"] = "failure"
+        return run(broken)
+
+    outcomes = {failed: broken_result(failed) for failed in _WORK_JOBS}
+    rejected = [
+        failed
+        for failed, result in outcomes.items()
+        if result.returncode == 0 or failed not in result.stderr
+    ]
+    assert rejected == []
+
+    docs = results()
+    docs["changes"]["outputs"]["code"] = "false"
+    docs["static"]["result"] = "skipped"
+    assert run(docs).returncode == 0
+    code = results()
+    code["changes"]["outputs"]["code"] = "true"
+    code["static"]["result"] = "skipped"
+    assert run(code).returncode != 0
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_the_work_jobs_skip_documentation_only_changes_without_a_job_if() -> None:
     doc = _tier()
     jobs = doc.get("jobs") or {}
     callers = [spec for spec in jobs.values() if "uses" in spec]
     assert [spec["uses"] for spec in callers] == ["./.github/workflows/classify-pr.yml"]
     assert callers[0].get("with") == {"classify-code": True}
-    tier = _tier_job(doc)
-    assert "if" not in tier, "a skipped job leaves its check unreported"
-    work = [step for step in _steps(tier) if "run" in step and "make " in str(step["run"])]
-    assert work, "no make step"
-    unguarded = [
-        step
-        for step in work
-        if "needs.changes.outputs.code == 'true'" not in str(step.get("if", ""))
-    ]
-    assert unguarded == [], f"make steps that run on documentation-only changes: {unguarded}"
+    conditioned = [job_id for job_id in _WORK_JOBS if "if" in job(doc, job_id)]
+    assert conditioned == [], f"{conditioned}: a skipped work job reports no result"
+    unguarded = {
+        job_id: [
+            step
+            for step in _steps(job(doc, job_id))
+            if step.get("run")
+            and "make " in str(step.get("run"))
+            and "needs.changes.outputs.code == 'true'" not in str(step.get("if", ""))
+        ]
+        for job_id in _WORK_JOBS
+    }
+    assert unguarded == {job_id: [] for job_id in _WORK_JOBS}
+    assert any(
+        step.get("run") and "make " in str(step.get("run")) for step in _steps(job(doc, "static"))
+    )
+    aggregate_if = _tier_job(doc).get("if")
+    assert aggregate_if is None or aggregate_if == "always()"
 
 
 def test_ci_yml_job_names_are_unchanged() -> None:

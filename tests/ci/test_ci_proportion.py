@@ -17,6 +17,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tests.ci.workflow_support import (
     REPO_ROOT,
     WORKFLOWS,
@@ -99,6 +101,7 @@ def test_no_pr_job_measures_the_coverage_delta_twice() -> None:
     )
 
 
+@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_ci_cd_verify_runs_make_ci_only_for_tags_and_dispatch() -> None:
     doc = load_workflow("ci-cd.yml")
     verify = job(doc, "verify")
@@ -114,7 +117,18 @@ def test_ci_cd_verify_runs_make_ci_only_for_tags_and_dispatch() -> None:
     )
 
     waits = [step for step in steps if "scripts/ci_wait_for_ci_run.sh" in str(step.get("run"))]
-    assert len(waits) == 1, "a branch push waits for ci.yml instead of re-running it"
+    assert waits == [], "a main push starts ci-cd when CI completes instead of polling"
+    triggers = workflow_on(doc)
+    assert isinstance(triggers, dict)
+    workflow_run = triggers.get("workflow_run")
+    assert isinstance(workflow_run, dict), "ci-cd.yml starts on CI completed for main"
+    assert as_list(workflow_run.get("workflows")) == ["CI"]
+    assert workflow_run.get("branches") == ["main"]
+    assert "completed" in as_list(workflow_run.get("types"))
+    text = "\n".join(str(step.get("run", "")) for step in steps) + "\n" + str(verify.get("if", ""))
+    assert "workflow_run.conclusion == 'success'" in text
+    assert "workflow_run.event == 'push'" in text
+    assert "workflow_run.head_branch == 'main'" in text
 
     assert verify["permissions"]["actions"] == "read", (
         "reading another workflow's runs needs the Actions read scope"
@@ -351,7 +365,9 @@ def test_ci_matrix_push_scope_runs_full_only_for_a_platform_change(tmp_path: Pat
     _git(repo, "config", "user.email", "test@example.invalid")
     base = _commit_file(repo, "README.md", "base\n")
     docs_head = _commit_file(repo, "src/a.py", "x = 1\n")
-    platform_head = _commit_file(repo, "pyproject.toml", "[project]\nname = 'x'\n")
+    platform_head = _commit_file(
+        repo, "pyproject.toml", "[project]\nname = 'x'\nrequires-python = \">=3.12\"\n"
+    )
 
     assert _run_matrix_scope(tmp_path, repo, "push", base, docs_head) == "full=false\n"
     assert _run_matrix_scope(tmp_path, repo, "push", docs_head, platform_head) == "full=true\n"
