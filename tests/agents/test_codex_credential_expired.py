@@ -311,7 +311,6 @@ async def test_the_failover_signal_reaches_the_run_result(
     assert rec.result.failover_eligible is expected
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_a_codex_quota_stream_error_is_failover_eligible_not_retryable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -17,7 +17,6 @@ import json
 import sys
 from typing import TYPE_CHECKING
 
-import pytest
 from tests.agents.conftest import make_agent_run_context
 from tests.support.recorded import load_capture
 
@@ -63,7 +62,6 @@ def _run_recorded_gemini(tmp_path: Path, scenario: str, code: int) -> AgentResul
     )
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_claude_auth_error_chain_decision_does_not_depend_on_exit_code(tmp_path: Path) -> None:
     at_zero = _run_recorded_claude(tmp_path, "auth_error", 0)
     at_one = _run_recorded_claude(tmp_path, "auth_error", 1)
@@ -76,7 +74,6 @@ def test_claude_auth_error_chain_decision_does_not_depend_on_exit_code(tmp_path:
     assert may_advance_chain(at_zero) is True
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_gemini_auth_error_chain_decision_does_not_depend_on_exit_code(tmp_path: Path) -> None:
     at_zero = _run_recorded_gemini(tmp_path, "auth_error", 0)
     at_one = _run_recorded_gemini(tmp_path, "auth_error", 1)

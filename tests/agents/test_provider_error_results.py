@@ -449,7 +449,6 @@ def test_claude_zero_event_diagnostics_unchanged(tmp_path: Path) -> None:
 # --- W1.2: D1-D4, a provider error at any exit code and by error kind ----------------
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_codex_turn_failed_at_exit_zero_fails(tmp_path: Path) -> None:
     """D1: Codex's recorded-shape ``turn.failed`` event fails the attempt at exit 0."""
     result = _run_codex(
@@ -467,7 +466,6 @@ def test_codex_turn_failed_at_exit_zero_fails(tmp_path: Path) -> None:
     assert may_advance_chain(result) is True
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_claude_error_subtype_with_is_error_false_fails(tmp_path: Path) -> None:
     """D4: a ``result`` whose subtype starts with ``error`` fails whatever ``is_error`` says."""
     cli = _write_json_cli(
@@ -499,7 +497,6 @@ def test_claude_error_subtype_with_is_error_false_fails(tmp_path: Path) -> None:
     assert "the turn was stopped" in (result.error or "")
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_claude_error_subtype_without_result_text_names_the_subtype(tmp_path: Path) -> None:
     """D4: the subtype is the message when the result text is empty."""
     cli = _write_json_cli(
@@ -586,7 +583,7 @@ _HARNESSES = {
     "code",
     [
         pytest.param(0),
-        pytest.param(1, marks=pytest.mark.xfail(reason="green after W2", strict=True)),
+        pytest.param(1),
     ],
 )
 def test_auth_kind_is_not_retryable_but_failover_eligible_at_either_exit(
@@ -614,7 +611,6 @@ def test_rate_limit_and_server_kinds_are_retryable_at_either_exit(
     assert may_advance_chain(result) is True
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize("harness", sorted(_HARNESSES))
 @pytest.mark.parametrize("code", [0, 1])
 def test_quota_kind_is_failover_eligible_not_retryable_at_either_exit(
