@@ -116,7 +116,12 @@ def find_reuse(
     fetch_json: FetchJson,
     fetch_bytes: FetchBytes,
 ) -> ReuseDecision:
-    """Return the reusable promotion run for ``tree``, or a fail-closed no-reuse decision."""
+    """Return the reusable promotion run for ``tree``, or a fail-closed no-reuse decision.
+
+    Only successful ``pull_request`` runs of this repository's ``ci.yml`` whose
+    head branch is ``test`` are listed, paging through the branch-filtered runs
+    until a proof for ``tree`` is found or the listing is exhausted.
+    """
     try:
         candidates_seen = 0
         for page in range(1, MAX_RUN_PAGES + 1):
