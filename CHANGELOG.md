@@ -73,6 +73,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Hosted editor: the preview reads a my-ci reviewer's key as missing only when my-ci reports it
+  missing, so a stored key no longer reads `missing` there while the pipeline page says it is
+  stored.
 - Hosted editor: cancelling **Set key** no longer throws the unsaved draft away, and storing a
   key keeps it. A save names what it did (with the pull request's number and address) instead of
   reporting the page's own write as a change made elsewhere, and the host is told when nothing is
