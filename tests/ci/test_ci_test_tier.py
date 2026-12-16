@@ -162,7 +162,7 @@ def test_verify_is_an_aggregate_over_all_three_work_jobs() -> None:
     assert spec.get("if") == "always()", "a failed work job must still report the context"
     guard = next(step for step in _steps(spec) if "REQUIRED_JOB_RESULTS" in (step.get("env") or {}))
     assert guard.get("env", {}).get("EVENT_NAME") == "${{ github.event_name }}"
-    assert callable(guard.get("run"))
+    assert isinstance(guard.get("run"), str)
 
     def run(
         results: dict[str, Any], event: str = "pull_request"
