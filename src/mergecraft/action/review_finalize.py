@@ -236,8 +236,10 @@ async def _finalize(
         )
 
     _record_final_verdict(tool_state, settings, agent_result, outcome)
+    from mergecraft.evidence.run_packet import refresh_packet_trajectory
 
     if outcome is not RunOutcome.passed:
+        refresh_packet_trajectory(packet_path, tool_state)
         return MainResult(
             success=False,
             error=failure_reason or agent_result.error or "agent execution failed",
@@ -251,8 +253,6 @@ async def _finalize(
         )
 
     await _dismiss_stale_change_requests(ctx)
-    from mergecraft.evidence.run_packet import refresh_packet_trajectory
-
     refresh_packet_trajectory(packet_path, tool_state)
     output = tool_state.output or agent_result.output
     return MainResult(

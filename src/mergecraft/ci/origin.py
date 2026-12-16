@@ -242,10 +242,12 @@ def classify_origins(
 ) -> OriginReport:
     """Apply the required-context rules to runs and check runs.
 
-    ``required_contexts is None`` means the rules listing was unavailable: the
-    report keeps today's classification unchanged (fail closed).
+    ``required_contexts is None`` means the rules listing was unavailable, and
+    ``check_runs is None`` with required contexts known means the check-run
+    listing failed or was truncated: in either case the report keeps today's
+    classification unchanged (fail closed).
     """
-    if required_contexts is None:
+    if required_contexts is None or check_runs is None:
         return OriginReport(
             runs=list(runs),
             check_runs=None if check_runs is None else list(check_runs),
