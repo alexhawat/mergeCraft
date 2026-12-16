@@ -216,3 +216,10 @@ def test_database_url_and_git_remote_userinfo_are_redacted() -> None:
 )
 def test_userinfo_near_misses_are_unchanged(text: str) -> None:
     assert redact_secrets(text) == text
+
+
+@pytest.mark.parametrize("prefix", ["wget --password=", "curl -u alice:", "curl --user=alice:"])
+@pytest.mark.parametrize("value", [r"pa\ ss", r"\ secret", r"pa\\ss", r"pa\"ss", r"pa\ ss\ word"])
+def test_redacts_complete_shell_escaped_password(prefix: str, value: str) -> None:
+    suffix = " --verbose https://example.test"
+    assert redact_secrets(prefix + value + suffix) == prefix + REDACTION_SENTINEL + suffix

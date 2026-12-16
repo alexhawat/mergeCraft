@@ -43,6 +43,8 @@ _ASSIGNMENT_PATTERNS: frozenset[Pattern[str]] = frozenset(
 # keeps the option and user name; only the password half is replaced. Quoted
 # values keep their quotes, and every option on the line is redacted. The option
 # must start a shell token, so a URL path like ``/foo-user:latest`` is untouched.
+# Consume each backslash with the character it escapes, including whitespace.
+_UNQUOTED_CLI_PASSWORD = r"""(?P<password>(?:\\[\s\S]|[^\s'"\\])+)"""
 _CLI_USERINFO_PASSWORD_PATTERN: Pattern[str] = re.compile(
     r"(?<![\w./-])"
     r"(?P<prefix>(?:-u\s*|--user(?:=|\s+)|--proxy-user(?:=|\s+)))"
@@ -50,7 +52,7 @@ _CLI_USERINFO_PASSWORD_PATTERN: Pattern[str] = re.compile(
     r"""(?P<outer_quote>['"])(?P<quoted_user>[^\s:'"]+):(?P<quoted_password>[^'"]+)(?P=outer_quote)"""
     r"""|(?P<user>(?:"[^\s:'"]+"|'[^\s:'"]+'|[^\s:'"]+)):"""
     r"""(?:(?P<pw_quote>['"])(?P<quoted_pw>[^'"]+)(?P=pw_quote)"""
-    r"|(?P<password>[^\s'\"\\]+))"
+    rf"|{_UNQUOTED_CLI_PASSWORD})"
     r")"
 )
 # ``wget --password=...``, ``--http-password=...``, ``--proxy-password=...``:
@@ -59,7 +61,7 @@ _CLI_PASSWORD_FLAG_PATTERN: Pattern[str] = re.compile(
     r"(?<![\w./-])(?P<prefix>(?:--password|--http-password|--proxy-password)(?:=|\s+))"
     r"(?:"
     r"""(?P<quote>['"])(?P<quoted_password>[^'"]+)(?P=quote)"""
-    r"|(?P<password>[^\s'\"\\]+)"
+    rf"|{_UNQUOTED_CLI_PASSWORD}"
     r")"
 )
 # ``scheme://user:password@host`` for any scheme: scheme, user and host stay.
