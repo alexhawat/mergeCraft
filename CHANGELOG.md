@@ -53,11 +53,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- The `mergecraft-approval` conclusion has one source: `decide_approval` owns both the re-approval carry-over and the merge-group proof, so no other path can write an approval `success`. A run resets `mergecraft-approval` to `in_progress` on its bound head before triage (the merge-group job does the same on its layer head), then updates that same pending check-run to its terminal conclusion instead of leaving it pending; a failed reset post is logged and recorded in the run record without changing the final check-runs.
-- A review scope binding is valid for one head only: `establish_review_scope` refuses a different head, naming both short SHAs, clears the earlier binding and fails closed as unbound instead of publishing an approval on a superseded commit.
-- Read coverage counts lines: a changed hunk counts as read only when every added line in it lies in an observed read range, and a partly read hunk is reported with its unread added-line spans; hunks without added lines still use their diff section.
-- Analyzer output at exit 0 that cannot be parsed by any parser exception is a `tool-error` with a generic reason and makes the scan `incomplete`, never clean; empty output, clean scans and non-zero exits keep their existing classification.
-- An object-form review anchor 422 (`pull_request_review_thread.line`) keeps every anchorable inline comment and demotes only the ones that cannot anchor; a second refusal falls back to a body-only review with `publicationIncomplete`. A run whose published review is missing recorded findings inline now ends `inconclusive` (exit 20), with a neutral completion check and no approval `success`.
 - Claude Code reviews are traced and audited from the stream the CLI really sends. A run now
   opens one `provider.call` / `llm.call` pair per model message and one `tool.call` span per
   tool call (a failed tool result marks its span failed; sub-agent messages sit under the Task
@@ -70,6 +65,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checkout; anything else there, another session's results included, still is. Token totals
   and cost are unchanged for a run that ends with a `result`; a run cut short now reports the
   usage of the messages it did receive.
+- The `mergecraft-approval` conclusion has one source: `decide_approval` owns both the re-approval carry-over and the merge-group proof, so no other path can write an approval `success`. A run resets `mergecraft-approval` to `in_progress` on its bound head before triage (the merge-group job does the same on its layer head), then updates that same pending check-run to its terminal conclusion instead of leaving it pending; a failed reset post is logged and recorded in the run record without changing the final check-runs.
+- A review scope binding is valid for one head only: `establish_review_scope` refuses a different head, naming both short SHAs, clears the earlier binding and fails closed as unbound instead of publishing an approval on a superseded commit.
+- Read coverage counts lines: a changed hunk counts as read only when every added line in it lies in an observed read range, and a partly read hunk is reported with its unread added-line spans; hunks without added lines still use their diff section.
+- Analyzer output at exit 0 that cannot be parsed by any parser exception is a `tool-error` with a generic reason and makes the scan `incomplete`, never clean; empty output, clean scans and non-zero exits keep their existing classification.
+- An object-form review anchor 422 (`pull_request_review_thread.line`) keeps every anchorable inline comment and demotes only the ones that cannot anchor; a second refusal falls back to a body-only review with `publicationIncomplete`. A run whose published review is missing recorded findings inline now ends `inconclusive` (exit 20), with a neutral completion check and no approval `success`.
 - A review that stops before the reviewer states a result (a token budget ran out, the
   provider failed) no longer reports what the reviewer had drafted as findings. Those entries
   were listed under "Change-scoped findings" with a severity and a location, counted by the
@@ -195,6 +195,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Brokered Codex runs now hand the per-run throwaway bearer to the CLI as
+  `CODEX_API_KEY`, the environment variable Codex 0.174 uses for API-key
+  sign-in, instead of `OPENAI_API_KEY`. The live key stays out of the Codex
+  process, its `$CODEX_HOME` files and the logs; `CODEX_API_KEY` is stripped,
+  redacted, rejected on fork heads and listed wherever credentials are, and
+  the written `shell_environment_policy` keeps commands Codex starts from
+  inheriting either variable. Subscription logins and non-brokered paths are
+  unchanged.
 - CLI credential options (`curl -u`/`--user`/`--proxy-user`, `wget --password=`/`--http-password=`/`--proxy-password=`) and URL userinfo passwords (`scheme://user:password@host`, for any scheme) are now redacted by `redact_secrets`, keeping the option, scheme, user and host readable; scp-style git remotes, passwordless URIs, emails and package ids stay untouched.
 - The repo-native `npm install` now uses mergeCraft's fixed npm registry, empty user/global configuration files in the run temp directory and an allow-listed environment without runner tokens or `npm_config_*`; it runs in a scratch directory holding only `package.json` and the lockfile and moves `node_modules` into the checkout, so a checkout `.npmrc` cannot choose a registry, and manifests or lockfiles whose dependency sources resolve outside that registry are skipped.
 - Gemini reviews run again with the pinned Gemini CLI, and the reviewed tree cannot instruct or
@@ -257,6 +265,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   switched off or unavailable. A draft whose policy cannot be evaluated ends inconclusive; on
   a `pull_request` event this includes the default shallow checkout, which `fetch-depth: 0`
   or `pull_request_target` avoids.
+- Reviewer CLIs no longer load instruction, settings, hook or skill files from the reviewed tree.
+  Claude Code runs with `--setting-sources user` and `--strict-mcp-config`; Codex writes
+  `project_doc_max_bytes = 0`, `skills.include_instructions = false` and `model_instructions_file`
+  into its isolated config and refuses a CLI older than 0.174.0; OpenCode already disables project
+  configuration. The minimal workflow checks out the pull request's base commit on `pull_request`.
+- A `workflow_dispatch` run takes the trust tier of the pull request it names: a bound fork head or
+  an unbound named pull request is untrusted, a bound same-repository pull request is trusted, and
+  a dispatch naming none stays trusted; analyzer egress policy follows the same rule.
+- The SSRF guard refuses the shared address space `100.64.0.0/10`, non-global addresses and their
+  IPv4-mapped and abbreviated numeric forms; the threat model moves the range to the refused list
+  and records the remaining DNS-shared-address limitation as a known gap.
 
 ## 0.1.0a8
 ### Security

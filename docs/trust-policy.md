@@ -269,11 +269,14 @@ agent subprocess can read during a review run.
 When Codex authenticates with `OPENAI_API_KEY` (and `CODEX_AUTH_JSON` is absent
 or unusable), mergeCraft routes model API calls through a loopback credential
 broker started in the parent process. The agent receives a per-run throwaway
-bearer; the real key never enters the agent environment or `$CODEX_HOME/auth.json`.
+bearer as `CODEX_API_KEY` (the variable Codex 0.174 sends as its API-key
+sign-in); the real key never enters the agent environment, `$CODEX_HOME/auth.json`
+or logs. Commands Codex starts also exclude `CODEX_API_KEY` and
+`OPENAI_API_KEY` through the written `shell_environment_policy`.
 
 | Posture | Broker | Credential exposure |
 |---------|--------|---------------------|
-| `OPENAI_API_KEY` only | Active | Throwaway bearer only — a stolen token is useless after the run |
+| `OPENAI_API_KEY` only | Active | Throwaway bearer in `CODEX_API_KEY` only — a stolen token is useless after the run |
 | `CODEX_AUTH_JSON` (subscription) | **Inactive** | Raw subscription bundle remains agent-readable at `$CODEX_HOME/auth.json` |
 
 ### Subscription vs API-key trade
