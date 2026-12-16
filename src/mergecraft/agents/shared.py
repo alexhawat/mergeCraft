@@ -442,6 +442,8 @@ def classify_provider_error_kind(
     from mergecraft.utils.provider_failure import ProviderFailureClass, classify_provider_failure
 
     legacy = classify_provider_failure(message, status_code=status_code)
+    if legacy is ProviderFailureClass.UNKNOWN_MODEL:
+        return "other"
     if legacy is ProviderFailureClass.HTTP_404:
         return "server"
     if legacy is ProviderFailureClass.BILLING and _HTTP_404_CONTEXT.search(message):

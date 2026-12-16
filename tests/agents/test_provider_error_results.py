@@ -766,3 +766,29 @@ def test_opencode_actual_unknown_model_404_event_does_not_advance(tmp_path: Path
     assert result.success is False
     assert is_retryable_failure(result) is False
     assert may_advance_chain(result) is False
+
+
+_UNKNOWN_MODEL_WITH_BILLING_404 = json.dumps(
+    {
+        "name": "APIError",
+        "data": {
+            "message": (
+                "Not Found: Model 'totally/not-a-real' does not exist; add credits at the portal"
+            ),
+            "statusCode": 404,
+            "isRetryable": False,
+        },
+    }
+)
+
+
+@pytest.mark.parametrize("harness", _ALL_MESSAGE_HARNESSES)
+def test_unknown_model_404_with_billing_words_does_not_advance(
+    harness: str, tmp_path: Path
+) -> None:
+    """AD466e guard: ``does not exist`` wins over credits/billing prose."""
+    result = _message_error_result(harness, tmp_path, _UNKNOWN_MODEL_WITH_BILLING_404, 1)
+
+    assert result.success is False
+    assert is_retryable_failure(result) is False
+    assert may_advance_chain(result) is False
