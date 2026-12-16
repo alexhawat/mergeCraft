@@ -15,8 +15,6 @@ import re
 import subprocess
 from typing import Any, Final
 
-import pytest
-
 from tests.ci.workflow_support import WORKFLOWS, as_list, job, load_workflow, workflow_on
 
 TIER_WORKFLOW: Final = "ci-test.yml"
@@ -108,7 +106,6 @@ def test_the_tier_keeps_the_aggregate_context_name() -> None:
     assert len(named) == 1
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_three_work_jobs_carry_the_promotion_gates_and_interpreters() -> None:
     doc = _tier()
     assert set(_WORK_JOBS) <= set(doc.get("jobs") or {})
@@ -132,7 +129,6 @@ def test_the_three_work_jobs_carry_the_promotion_gates_and_interpreters() -> Non
     )
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_every_action_in_the_tier_is_pinned_and_every_job_is_bounded() -> None:
     jobs = _tier().get("jobs") or {}
     runnable = {job_id: spec for job_id, spec in jobs.items() if "uses" not in spec}
@@ -155,7 +151,6 @@ def test_every_action_in_the_tier_is_pinned_and_every_job_is_bounded() -> None:
     assert {job: refs for job, refs in unpinned.items() if refs} == {}
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_verify_is_an_aggregate_over_all_three_work_jobs() -> None:
     spec = _tier_job(_tier())
     assert set(as_list(spec.get("needs"))) >= {"unit-314", "unit-311", "static"}
@@ -212,7 +207,6 @@ def test_verify_is_an_aggregate_over_all_three_work_jobs() -> None:
     assert run(code).returncode != 0
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_the_work_jobs_skip_documentation_only_changes_without_a_job_if() -> None:
     doc = _tier()
     jobs = doc.get("jobs") or {}
