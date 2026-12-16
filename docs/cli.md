@@ -110,24 +110,28 @@ A changed file whose name is not valid UTF-8 cannot be checked against these
 names, so it is left out the same way and reported as
 `undecodable path not reviewed: <path>`; a deleted file is not affected.
 
-Local review runs every git command in a fixed configuration and environment.
-It ignores the user's global and system git configuration and environment
-overrides (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`,
-`GIT_DIFF_OPTS`, `GIT_EXTERNAL_DIFF`), pins diff output (including
-`diff.suppressBlankEmpty=false` and `core.abbrev=auto`), and makes every
-attribute-selected clean, smudge and process filter driver inert before it
-reads the working tree or index. The review diff is the same whatever the
-user's git configuration, and no configured filter command runs. Because the
-global config is not read, a global `safe.directory` entry is not an ownership
-exemption: a repository the ownership check refuses exits with the
-configuration-error code and a message naming `safe.directory` and the path.
-The materialized diff path is printed on the CLI console, relative to the
-invocation directory when it is inside it, or with the home directory shown as
-`~`. Remote `--repo` fetches use the same fixed git environment and ignore the
-user's global or system git configuration (credential helpers, proxy and CA
-settings, URL rewrites) and SSH overrides from the environment; a private
-repository needs a token from `--token`, `GH_TOKEN`, `GITHUB_TOKEN`, or
-`gh auth token`, and saved git credentials are not used.
+Local review's diff materialization, working-tree status reporting (including
+the reviewer git tool), dependency-prep dirty-path check and baseline worktree
+checkout run on the fixed git tier: they ignore the user's global and system
+git configuration and environment overrides (`GIT_CONFIG_GLOBAL`,
+`GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_DIFF_OPTS`,
+`GIT_EXTERNAL_DIFF`), pin diff output (including
+`diff.suppressBlankEmpty=false` and `core.abbrev=auto`), and make
+attribute-selected clean, smudge and process filter drivers inert so those
+operations never run a configured filter. Read-only object lookups in other
+local-review helpers, such as `rev-parse`, `cat-file`, `ls-tree` and `show`,
+keep the safe `git_argv` configuration pins and do not run filters. The
+fixed-tier commands do not read the global config, so a global `safe.directory`
+entry is not an ownership exemption: a repository the ownership check refuses
+exits with the configuration-error code and a message naming `safe.directory`
+and the path. The materialized diff path is printed on the CLI console,
+relative to the invocation directory when it is inside it, or with the home
+directory shown as `~`. Remote `--repo` fetches use the same fixed git
+environment and ignore the user's global or system git configuration
+(credential helpers, proxy and CA settings, URL rewrites) and SSH overrides
+from the environment; a private repository needs a token from `--token`,
+`GH_TOKEN`, `GITHUB_TOKEN`, or `gh auth token`, and saved git credentials are
+not used.
 
 The commands that write a credential to `.env` (`mergecraft auth`, `provider`,
 `tracing logfire`) refuse to write when `.env` is a symbolic link or not a

@@ -17,7 +17,7 @@ from mergecraft.analyzers.scope import DiffScope, changed_paths_from_scope, pars
 from mergecraft.diff import diff_lines
 from mergecraft.errors import ConfigurationError
 from mergecraft.review_policy.paths import normalize_repo_path
-from mergecraft.utils.git_hardening import git_argv
+from mergecraft.utils.git_hardening import git_argv, run_offline_git
 
 if TYPE_CHECKING:
     from mergecraft.analyzers.dispositions import DispositionLedger
@@ -100,20 +100,24 @@ def should_run_baseline_suppression(*, diff_text: str, base_comparison: str) -> 
 def _checkout_base_worktree(repo_root: Path, base_ref: str) -> Path | None:
     worktree = Path(tempfile.mkdtemp(prefix="mergecraft-base-"))
     try:
-        result = subprocess.run(
-            git_argv(
-                ["-C", str(repo_root), "worktree", "add", "--detach", str(worktree), base_ref]
-            ),
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=_GIT_WORKTREE_TIMEOUT_S,
+        result = run_offline_git(
+            ["worktree", "add", "--detach", str(worktree), base_ref],
+            cwd=repo_root,
+            timeout_s=_GIT_WORKTREE_TIMEOUT_S,
         )
     except subprocess.TimeoutExpired:
         logger.info(
             "baseline suppression: timed out materializing base worktree at {} after {}s",
             base_ref,
             _GIT_WORKTREE_TIMEOUT_S,
+        )
+        shutil.rmtree(worktree, ignore_errors=True)
+        return None
+    except ConfigurationError as exc:
+        logger.info(
+            "baseline suppression: could not materialize base worktree at {}: {}",
+            base_ref,
+            exc,
         )
         shutil.rmtree(worktree, ignore_errors=True)
         return None

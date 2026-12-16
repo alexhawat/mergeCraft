@@ -15,6 +15,7 @@ is the single definition of the fixed configuration those spawns run with.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -456,7 +457,12 @@ def absolute_git_dir(path: str, *, safe_directories: Iterable[str] = ()) -> Path
         return None
 
 
-_FILTER_SENSITIVE_SUBCOMMANDS: Final[frozenset[str]] = frozenset({"diff", "status"})
+_FILTER_SENSITIVE_SUBCOMMANDS: Final[frozenset[str]] = frozenset(
+    {"diff", "status", "checkout", "restore", "worktree"}
+)
+_FILTER_CONFIG_KEY_RE: Final[re.Pattern[str]] = re.compile(
+    r"^filter\.(.+)\.(?:clean|smudge|process|required)$", re.IGNORECASE
+)
 
 
 def _git_timeout(timeout_s: float | None) -> float:
@@ -561,8 +567,41 @@ def hardened_repo_toplevel(
         return None
 
 
-def _attribute_root(cwd: Path) -> Path:
-    return hardened_repo_toplevel(cwd) or cwd
+def _attribute_root(cwd: Path) -> Path | None:
+    """Return the nearest working-tree root containing *cwd*, without spawning git."""
+    try:
+        start = cwd.resolve()
+    except OSError:
+        start = cwd
+    if not start.is_dir():
+        start = start.parent
+    for candidate in (start, *start.parents):
+        if (candidate / ".git").exists():
+            return candidate
+    return None
+
+
+def _configured_filter_drivers(root: Path) -> list[str]:
+    """Return filter driver names configured in the repository's local config."""
+    configured = _hardened_run_bytes(
+        ["config", "--local", "--includes", "--name-only", "--get-regexp", r"^filter\."],
+        cwd=root,
+    )
+    if configured.returncode not in {0, 1}:
+        detail = configured.stderr.decode("utf-8", "replace").strip()
+        raise ConfigurationError(f"could not read git filter config in {root}: {detail}")
+    drivers: list[str] = []
+    if configured.returncode == 1:
+        return drivers
+    for raw in configured.stdout.splitlines():
+        key = raw.decode("utf-8", "surrogateescape").strip()
+        match = _FILTER_CONFIG_KEY_RE.match(key)
+        if match is None:
+            continue
+        name = match.group(1)
+        if name and name not in drivers:
+            drivers.append(name)
+    return drivers
 
 
 def _filter_disable_config_pairs(cwd: Path) -> tuple[tuple[str, str], ...]:
@@ -571,9 +610,14 @@ def _filter_disable_config_pairs(cwd: Path) -> tuple[tuple[str, str], ...]:
     Driver names are arbitrary git attribute values (``foo=bar`` and the
     reserved words ``set``, ``unset`` and ``unspecified`` included), so the
     pairs go through ``GIT_CONFIG_COUNT`` rather than ``-c`` where an ``=``
-    would split the key. A failed discovery fails closed.
+    would split the key. A failed discovery fails closed. Drivers configured in
+    the repository's local config are included too, so a checkout or worktree
+    command cannot run a filter whose attribute lives in another revision.
     """
     root = _attribute_root(cwd)
+    if root is None:
+        return ()
+    drivers: list[str] = _configured_filter_drivers(root)
     listed = _hardened_run_bytes(
         ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
         cwd=root,
@@ -582,25 +626,23 @@ def _filter_disable_config_pairs(cwd: Path) -> tuple[tuple[str, str], ...]:
         detail = listed.stderr.decode("utf-8", "replace").strip()
         raise ConfigurationError(f"could not list paths to check git filters in {root}: {detail}")
     raw_paths = listed.stdout
-    if not raw_paths:
-        return ()
-    checked = _hardened_run_bytes(
-        ["check-attr", "-z", "filter", "--stdin"],
-        cwd=root,
-        input_bytes=raw_paths,
-    )
-    if checked.returncode != 0:
-        detail = checked.stderr.decode("utf-8", "replace").strip()
-        raise ConfigurationError(f"could not read git attributes in {root}: {detail}")
-    fields = checked.stdout.split(b"\0")
-    drivers: list[str] = []
-    for index in range(0, len(fields) - 2, 3):
-        value = fields[index + 2]
-        if not value:
-            continue
-        driver = value.decode("utf-8", "surrogateescape")
-        if driver not in drivers:
-            drivers.append(driver)
+    if raw_paths:
+        checked = _hardened_run_bytes(
+            ["check-attr", "-z", "filter", "--stdin"],
+            cwd=root,
+            input_bytes=raw_paths,
+        )
+        if checked.returncode != 0:
+            detail = checked.stderr.decode("utf-8", "replace").strip()
+            raise ConfigurationError(f"could not read git attributes in {root}: {detail}")
+        fields = checked.stdout.split(b"\0")
+        for index in range(0, len(fields) - 2, 3):
+            value = fields[index + 2]
+            if not value:
+                continue
+            driver = value.decode("utf-8", "surrogateescape")
+            if driver not in drivers:
+                drivers.append(driver)
     pairs: list[tuple[str, str]] = []
     for name in drivers:
         pairs.extend(
@@ -620,6 +662,11 @@ def _config_pairs_for(args: Sequence[str], *, cwd: Path) -> tuple[tuple[str, str
     if subcommand not in _FILTER_SENSITIVE_SUBCOMMANDS:
         return ()
     return _filter_disable_config_pairs(cwd)
+
+
+def offline_filter_config_pairs(args: Sequence[str], *, cwd: Path) -> tuple[tuple[str, str], ...]:
+    """Return filter-neutralizing config pairs for one filter-sensitive git command."""
+    return _config_pairs_for(args, cwd=cwd)
 
 
 def run_offline_git(
@@ -671,6 +718,7 @@ __all__ = [
     "hardened_git_env",
     "hardened_repo_toplevel",
     "normalize_git_remote_url",
+    "offline_filter_config_pairs",
     "read_remote_origin_url",
     "run_hardened_git",
     "run_offline_git",

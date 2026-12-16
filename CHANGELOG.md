@@ -54,20 +54,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a global `safe.directory` entry is no longer read as an ownership exemption. A repository git
   refuses for ownership exits with the configuration-error code and a message naming
   `safe.directory` and the path.
-- `mergecraft review --repo` now fetches with the fixed hardened git environment and no longer
-  reads the user's global or system git configuration (configured credential helpers, HTTP proxy
-  and CA settings, and URL rewrites are ignored) or SSH and askpass overrides from the
-  environment (`GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_PROXY_COMMAND`, `GIT_ASKPASS`,
-  `SSH_ASKPASS`). A private repository needs a token from `--token`, `GH_TOKEN`, `GITHUB_TOKEN`,
-  or `gh auth token` (after `gh auth login`); saved git credentials are not used, and
-  `GIT_CURL_VERBOSE` is dropped so verbose curl output cannot expose the token in an error.
+- `mergecraft review --repo` now fetches and checks out with the fixed hardened git environment,
+  keeps attribute-selected filters inert during acquisition, and no longer reads the user's
+  global or system git configuration (configured credential helpers, HTTP proxy and CA settings,
+  and URL rewrites are ignored) or SSH and askpass overrides from the environment (`GIT_SSH`,
+  `GIT_SSH_COMMAND`, `GIT_PROXY_COMMAND`, `GIT_ASKPASS`, `SSH_ASKPASS`). A private repository
+  needs a token from `--token`, `GH_TOKEN`, `GITHUB_TOKEN`, or `gh auth token` (after
+  `gh auth login`); saved git credentials are not used, and `GIT_CURL_VERBOSE` is dropped so
+  verbose curl output cannot expose the token in an error.
 
 ### Fixed
 
-- Local review materializes the same diff whatever the user's git configuration, environment or
-  repository attributes: it ignores global and system config, `GIT_CONFIG_*` and `GIT_DIFF_OPTS`
-  overrides, pins blank-line and abbreviation output, and makes attribute-selected clean, smudge
-  and process filter drivers inert so no configured filter command runs. The review-result cache
+- Local review's diff materialization, working-tree status reporting (including the reviewer git
+  tool), dependency-prep dirty-path check and baseline worktree checkout run on the fixed git
+  tier: they ignore global and system git config, `GIT_CONFIG_*`, `GIT_DIFF_OPTS` and
+  `GIT_EXTERNAL_DIFF` overrides, pin blank-line and abbreviation output, and make
+  attribute-selected clean, smudge and process filter drivers inert so those operations never run
+  a configured filter. Read-only object lookups such as `rev-parse`, `cat-file`, `ls-tree` and
+  `show` keep `git_argv`'s safe configuration pins and do not run filters. The review-result cache
   identity uses the same fixed git tier.
 - `mergecraft review` withholds new Terraform and Packer variable and state files
   (`terraform.tfvars`, `terraform.tfvars.json`, `terraform.tfstate`, `terraform.tfstate.backup`

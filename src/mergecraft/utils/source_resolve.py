@@ -19,6 +19,7 @@ from mergecraft.security.egress import SsrfBlockedError, guard_external_url
 from mergecraft.utils.git_hardening import (
     hardened_git_command,
     hardened_repo_toplevel,
+    offline_filter_config_pairs,
     run_offline_git,
 )
 from mergecraft.utils.git_setup import git_env_for_token, scrub_clone_credentials
@@ -137,8 +138,11 @@ def _remote_auth_config_pairs(env: dict[str, str] | None) -> tuple[tuple[str, st
 
 
 def _run_git(args: list[str], *, cwd: str, env: dict[str, str] | None = None) -> str:
+    filter_pairs = offline_filter_config_pairs(args, cwd=Path(cwd))
     argv, child_env = hardened_git_command(
-        args, env=env, config_pairs=_remote_auth_config_pairs(env)
+        args,
+        env=env,
+        config_pairs=(*filter_pairs, *_remote_auth_config_pairs(env)),
     )
     result = subprocess.run(
         argv,

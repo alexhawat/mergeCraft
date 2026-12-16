@@ -358,6 +358,7 @@ def _resolve_offline_instructions(
         output_schema=output_schema,
         setup_script_skip_reason=prepared.setup_script_skip_reason,
         repo_root=cwd,
+        local_review_cwd=cwd,
         trust_tier=prepared.trust_tier,
         changed_paths=changed_paths,
         review_instruction_settings=prepared.settings.review,

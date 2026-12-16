@@ -370,6 +370,37 @@ def test_auth_failure_explains_saved_credentials_not_used_and_never_leaks(
     assert "https://" not in message
 
 
+def test_remote_acquisition_checkout_never_runs_repo_filter(tmp_path: Path) -> None:
+    """The acquisition checkout uses the fixed tier and leaves attribute filters inert."""
+    mod = _source_resolve_mod()
+    repo = _init_repo_with_commit(tmp_path)
+    (repo / ".gitattributes").write_text("*.py filter=f\n", encoding="utf-8")
+    (repo / "a.py").write_text("first\n", encoding="utf-8")
+    _git(repo, "add", ".gitattributes", "a.py")
+    _git(repo, "commit", "-m", "filter attributes")
+    base = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    (repo / "a.py").write_text("second\n", encoding="utf-8")
+    _git(repo, "commit", "-am", "change file")
+
+    marker = tmp_path / "filter-ran"
+    script = tmp_path / "filter.sh"
+    script.write_text(f"#!/bin/sh\necho ran >> {marker}\ncat\n", encoding="utf-8")
+    script.chmod(0o700)
+    _git(repo, "config", "filter.f.clean", str(script))
+    _git(repo, "config", "filter.f.smudge", str(script))
+
+    mod._run_git(
+        ["checkout", "-B", "probe", base],
+        cwd=str(repo),
+        env=mod._credential_env(""),
+    )
+
+    assert (repo / "a.py").read_text(encoding="utf-8") == "first\n"
+    assert not marker.exists(), "acquisition checkout ran the configured git filter"
+
+
 def test_analyzer_sandbox_applies_on_the_cli_path(tmp_path: Path) -> None:
     """Untrusted CLI reviews must plan analyzer sandbox isolation (existing D7 policy)."""
     applies = _cli_analyzer_sandbox_applies()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
@@ -15,7 +16,7 @@ from mergecraft.prep.types import (
     PrepResult,
     is_prep_install_failure,
 )
-from mergecraft.utils.git_hardening import git_argv
+from mergecraft.utils.git_hardening import git_argv, run_offline_git
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
@@ -29,19 +30,14 @@ _PREP_STEPS: Sequence[PrepDefinition] = (
 
 
 async def _dirty_tracked_paths() -> set[str]:
-    proc = await asyncio.create_subprocess_exec(
-        *git_argv(["diff", "--name-only", "HEAD"]),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await proc.communicate()
+    proc = await asyncio.to_thread(run_offline_git, ["diff", "--name-only", "HEAD"], cwd=Path.cwd())
     if proc.returncode != 0:
         msg = (
             f"git diff --name-only HEAD failed "
-            f"(exit {proc.returncode}): {(stderr or b'').decode().strip() or '(no stderr)'}"
+            f"(exit {proc.returncode}): {(proc.stderr or proc.stdout or '').strip() or '(no stderr)'}"
         )
         raise RuntimeError(msg)
-    return {line for line in stdout.decode().splitlines() if line}
+    return {line for line in proc.stdout.splitlines() if line}
 
 
 async def _restore_prep_dirtied_files(pre_dirty: set[str]) -> None:

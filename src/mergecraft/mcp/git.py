@@ -57,6 +57,7 @@ from mergecraft.utils.blocking import run_blocking
 from mergecraft.utils.git_hardening import (
     absolute_git_dir,
     hardened_git_command,
+    offline_filter_config_pairs,
     read_remote_origin_url,
 )
 from mergecraft.utils.git_process import run_git_process
@@ -658,6 +659,23 @@ class _GitCommandError(RuntimeError):
 MAX_GIT_OUTPUT_BYTES = 20 * 1024 * 1024
 
 
+def _env_config_pairs(env: dict[str, str] | None) -> tuple[tuple[str, str], ...]:
+    """Return the numbered config pairs an authenticated env carries."""
+    if not env or not env.get("GIT_CONFIG_COUNT"):
+        return ()
+    try:
+        count = int(env.get("GIT_CONFIG_COUNT", "0"))
+    except ValueError:
+        return ()
+    pairs: list[tuple[str, str]] = []
+    for index in range(max(0, count)):
+        key = env.get(f"GIT_CONFIG_KEY_{index}")
+        value = env.get(f"GIT_CONFIG_VALUE_{index}")
+        if key is not None and value is not None:
+            pairs.append((key, value))
+    return tuple(pairs)
+
+
 def _run_git(
     args: list[str],
     *,
@@ -669,17 +687,21 @@ def _run_git(
     # Every spawn runs on the hardened tier: no system/global config, inert
     # helper programs, and the registered checkouts restated as safe.directory.
     safe_dirs = (cwd, *registered_safe_directories())
-    if env is not None and env.get("GIT_CONFIG_COUNT"):
+    filter_pairs = offline_filter_config_pairs(args, cwd=Path(cwd))
+    env_pairs = _env_config_pairs(env)
+    if env_pairs:
         resolved_remote = remote_url or _origin_remote_url(cwd)
         argv, child_env = hardened_git_command(
             args,
             env=env,
-            keep_config_pairs=True,
             safe_directories=safe_dirs,
             remote_url=resolved_remote,
+            config_pairs=(*filter_pairs, *env_pairs),
         )
     else:
-        argv, child_env = hardened_git_command(args, env=env, safe_directories=safe_dirs)
+        argv, child_env = hardened_git_command(
+            args, env=env, safe_directories=safe_dirs, config_pairs=filter_pairs
+        )
     result = run_git_process(
         argv,
         cwd=cwd,

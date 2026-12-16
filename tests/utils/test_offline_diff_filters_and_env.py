@@ -364,3 +364,130 @@ def test_offline_git_with_leading_config_option_still_disables_filters(
     assert result.returncode == 0
     assert "+two" in result.stdout
     assert not marker.exists()
+
+
+def _configure_filter_both(repo: Path, script: Path) -> None:
+    """Define the ``f`` clean and smudge filters in the repository's local config."""
+    for key in ("clean", "smudge"):
+        _git(repo, "config", f"filter.f.{key}", str(script))
+
+
+def _stub_offline_cli_agent(monkeypatch: MonkeyPatch, capture_path: Path) -> None:
+    """Replace the offline CLI's runtime agent with a deterministic prompt recorder."""
+    from mergecraft.agents.shared import AgentResult, agent
+
+    monkeypatch.setenv("MERGECRAFT_MODEL", "anthropic/claude-sonnet")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake-test-key")
+
+    async def _install(_token: str | None = None) -> str:
+        return "opencode"
+
+    async def _run(ctx: Any) -> AgentResult:
+        import asyncio
+
+        prompt = getattr(ctx.instructions, "full", "") or str(ctx.instructions)
+        await asyncio.to_thread(capture_path.write_text, prompt, encoding="utf-8")
+        from mergecraft.analyzers.finding import FindingsPayload
+
+        ctx.tool_state.output = FindingsPayload(findings=[]).model_dump_json()
+        return AgentResult(
+            success=True,
+            output="",
+            metadata={},
+            terminal_submission_received=True,
+        )
+
+    stub = agent(name="opencode", install=_install, run=_run)
+    monkeypatch.setattr("mergecraft.review.offline_agent.resolve_runtime_agent", lambda **_: stub)
+    monkeypatch.setattr(
+        "mergecraft.review.offline_agent.start_mcp_http_server",
+        lambda *_args, **_kwargs: ("http://127.0.0.1:1/mcp/reviewer", lambda: None),
+    )
+    monkeypatch.setattr(
+        "mergecraft.review.offline_agent.install_bundled_skills",
+        lambda **_: None,
+    )
+
+
+def test_mergecraft_review_never_runs_gitattributes_filter(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """A filter selected by ``.gitattributes`` never runs during ``mergecraft review``."""
+    _isolate_home(tmp_path, monkeypatch)
+    repo = _init_repo(tmp_path, attributes="*.py filter=f\n")
+    script, marker = _filter_script(tmp_path)
+    _configure_filter_both(repo, script)
+    (repo / "a.py").write_text("one\n\nthreE\n", encoding="utf-8")
+    capture = tmp_path / "review-prompt.txt"
+    _stub_offline_cli_agent(monkeypatch, capture)
+    monkeypatch.chdir(repo)
+
+    result = runner.invoke(app, ["review", "--base", "main"], env=_ENV)
+
+    output = result.stdout + result.stderr
+    assert result.exit_code != 30, output
+    assert capture.is_file(), output
+    assert not marker.exists(), "mergecraft review ran the configured git filter"
+    assert '"git_status": "M a.py"' in capture.read_text(encoding="utf-8")
+
+
+def test_local_review_status_reads_the_reviewed_repository_without_filters(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """``--cwd`` status comes from the reviewed repository, on the fixed tier."""
+    _isolate_home(tmp_path, monkeypatch)
+    repo = _init_repo(tmp_path, attributes="*.py filter=f\n")
+    script, marker = _filter_script(tmp_path)
+    _configure_filter_both(repo, script)
+    (repo / "a.py").write_text("one\n\nthreE\n", encoding="utf-8")
+    capture = tmp_path / "review-prompt.txt"
+    _stub_offline_cli_agent(monkeypatch, capture)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    monkeypatch.chdir(outside)
+
+    result = runner.invoke(app, ["review", "--cwd", str(repo), "--base", "main"], env=_ENV)
+
+    assert result.exit_code != 30, result.stdout + result.stderr
+    assert capture.is_file(), result.stdout + result.stderr
+    assert not marker.exists(), "mergecraft review ran the configured git filter"
+    assert '"git_status": "M a.py"' in capture.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("command", ["status", "diff"])
+async def test_mcp_git_tool_never_runs_gitattributes_filter(
+    tmp_path: Path, monkeypatch: MonkeyPatch, command: str
+) -> None:
+    """The reviewer's git tool does not run attribute-selected filters."""
+    from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
+    from mergecraft.mcp.git import git_tool
+    from mergecraft.mcp.tool_state import init_tool_state
+    from mergecraft.modes import compute_modes
+    from mergecraft.utils.github import GitHubClient
+
+    _isolate_home(tmp_path, monkeypatch)
+    repo = _init_repo(tmp_path, attributes="*.py filter=f\n")
+    script, marker = _filter_script(tmp_path)
+    _configure_filter_both(repo, script)
+    (repo / "a.py").write_text("one\n\nthreE\n", encoding="utf-8")
+    state = init_tool_state(owner="acme", name="demo", dir=str(repo))
+    ctx = ToolContext(
+        agent_id="claude",
+        repo=RepoIdentity(owner="acme", name="demo"),
+        payload=ResolvedPayload(event=PayloadEvent(trigger="pull_request")),
+        github=GitHubClient(token=""),
+        github_installation_token="",
+        git_token="",
+        api_token="",
+        modes=compute_modes("claude"),
+        tool_state=state,
+        mcp_server_url="",
+        tmpdir=str(repo),
+        trust_tier="trusted",
+    )
+
+    result = await git_tool(ctx).execute({"command": command})
+
+    assert result.is_error is False, result.content[0]["text"]
+    assert not marker.exists(), f"git {command} ran the configured git filter"
+    assert "a.py" in result.content[0]["text"]
