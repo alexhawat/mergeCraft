@@ -1,8 +1,8 @@
-"""The offline diff ignores the user's filters, attributes and diff environment (§X10).
+"""Local-review filter protection for git status, tools and prep/baseline paths.
 
 Every scenario builds a real temporary repository with the system git and a
-real filter driver script that appends to a marker file. The materialized diff
-must be byte-identical under an empty configuration and no marker may appear.
+real filter driver script that appends to a marker file. Local review must not
+run the configured filter; the hosted Action path keeps its filter behavior.
 """
 
 from __future__ import annotations
@@ -17,13 +17,6 @@ import pytest
 from typer.testing import CliRunner
 
 from mergecraft.cli.app import app
-from mergecraft.cli.exits import CLI_CONFIGURATION_EXIT_CODE
-from mergecraft.utils.offline_diff import materialize_diff
-from mergecraft.utils.source_resolve import (
-    ResolvedWorkspace,
-    SourceResolverSpec,
-    materialize_resolved_diff,
-)
 
 if TYPE_CHECKING:
     from _pytest.monkeypatch import MonkeyPatch
@@ -80,108 +73,12 @@ def _prepare(repo: Path, mode: str) -> None:
         _git(repo, "commit", "-q", "-m", "feature")
 
 
-def _materialize(repo: Path, out_dir: Path, mode: str) -> bytes:
-    workspace = ResolvedWorkspace(cwd=repo, git_common_dir=None, cloned=False)
-    if mode == "default":
-        spec = SourceResolverSpec(cwd=repo)
-    elif mode == "staged":
-        spec = SourceResolverSpec(cwd=repo, staged=True)
-    elif mode == "unstaged":
-        spec = SourceResolverSpec(cwd=repo, unstaged=True)
-    elif mode == "range":
-        spec = SourceResolverSpec(cwd=repo, commit_range="main..feature")
-    else:  # pragma: no cover - guarded by the parametrize list
-        raise AssertionError(mode)
-    return materialize_resolved_diff(workspace, spec=spec, out_dir=out_dir).path.read_bytes()
-
-
-@pytest.mark.parametrize("mode", MODES)
-def test_git_diff_opts_does_not_change_the_diff(
-    tmp_path: Path, monkeypatch: MonkeyPatch, mode: str
-) -> None:
-    """``GIT_DIFF_OPTS=-u0`` cannot shrink the hunks or drop context."""
-    _isolate_home(tmp_path, monkeypatch)
-    repo = _init_repo(tmp_path)
-    _prepare(repo, mode)
-
-    clean = _materialize(repo, tmp_path / "clean", mode)
-
-    monkeypatch.setenv("GIT_DIFF_OPTS", "-u0")
-    changed = _materialize(repo, tmp_path / "hostile", mode)
-
-    assert changed == clean
-
-
 def _filter_script(tmp_path: Path) -> tuple[Path, Path]:
     marker = tmp_path / "filter-ran"
     script = tmp_path / "filter.sh"
     script.write_text(f"#!/bin/sh\necho ran >> {marker}\ncat\n", encoding="utf-8")
     script.chmod(0o700)
     return script, marker
-
-
-def _configure_filter(
-    tmp_path: Path,
-    repo: Path,
-    monkeypatch: MonkeyPatch,
-    source: str,
-) -> Path:
-    """Define the ``f`` clean filter from *source* and return its marker path."""
-    script, marker = _filter_script(tmp_path)
-    config = Path(os.environ["GIT_CONFIG_GLOBAL"])
-    if source == "global":
-        _git(repo, "config", "--file", str(config), "filter.f.clean", str(script))
-    elif source == "repo":
-        _git(repo, "config", "filter.f.clean", str(script))
-    else:
-        attributes = tmp_path / "attributes"
-        attributes.write_text("*.py filter=f\n", encoding="utf-8")
-        _git(repo, "config", "--file", str(config), "core.attributesFile", str(attributes))
-        _git(repo, "config", "--file", str(config), "filter.f.clean", str(script))
-    return marker
-
-
-@pytest.mark.parametrize("source", ["global", "repo", "attributes-file"])
-@pytest.mark.parametrize("mode", ["default", "unstaged", "range"])
-def test_clean_filter_never_runs_and_diff_stays_identical(
-    tmp_path: Path,
-    monkeypatch: MonkeyPatch,
-    mode: str,
-    source: str,
-) -> None:
-    """A clean filter from global config, repo config or ``core.attributesFile`` never runs."""
-    _isolate_home(tmp_path, monkeypatch)
-    attributes = None if source == "attributes-file" else "*.py filter=f\n"
-    repo = _init_repo(tmp_path, attributes=attributes)
-    _prepare(repo, mode)
-    clean = _materialize(repo, tmp_path / "clean", mode)
-
-    marker = _configure_filter(tmp_path, repo, monkeypatch, source)
-
-    changed = _materialize(repo, tmp_path / "hostile", mode)
-
-    assert changed == clean
-    assert not marker.exists()
-
-
-@pytest.mark.parametrize("source", ["global", "repo", "attributes-file"])
-def test_staged_diff_never_runs_a_clean_filter(
-    tmp_path: Path,
-    monkeypatch: MonkeyPatch,
-    source: str,
-) -> None:
-    """Characterisation: ``--staged`` reads index blobs and never invokes the worktree filter."""
-    _isolate_home(tmp_path, monkeypatch)
-    repo = _init_repo(tmp_path)
-    _prepare(repo, "staged")
-
-    clean = _materialize(repo, tmp_path / "clean", "staged")
-
-    marker = _configure_filter(tmp_path, repo, monkeypatch, source)
-    changed = _materialize(repo, tmp_path / "hostile", "staged")
-
-    assert changed == clean
-    assert not marker.exists()
 
 
 async def test_mcp_git_diff_output_is_unchanged_without_user_config(
@@ -228,142 +125,6 @@ async def test_mcp_git_diff_output_is_unchanged_without_user_config(
 
     assert actual == expected
     assert "+two" in actual
-
-
-def test_global_safe_directory_no_longer_exempts_a_refused_repository(
-    tmp_path: Path, monkeypatch: MonkeyPatch
-) -> None:
-    """D4: the hardened tier drops global config, so a global ``safe.directory`` is not read."""
-    config = _isolate_home(tmp_path, monkeypatch)
-    repo = _init_repo(tmp_path)
-    _prepare(repo, "default")
-    _git(repo, "config", "--file", str(config), "safe.directory", str(repo.resolve()))
-    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
-
-    result = runner.invoke(
-        app, ["review", "--dry-run", "--base", "main", "--cwd", str(repo)], env=_ENV
-    )
-    output = result.stdout + result.stderr
-
-    assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE, output
-    assert "safe.directory" in output
-    assert str(repo.resolve()) in output or str(repo) in output
-
-
-def test_repository_refused_for_ownership_is_a_configuration_error(
-    tmp_path: Path, monkeypatch: MonkeyPatch
-) -> None:
-    """Characterisation: an ownership refusal exits with the configuration-error code."""
-    _isolate_home(tmp_path, monkeypatch)
-    repo = _init_repo(tmp_path)
-    _prepare(repo, "default")
-    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
-
-    result = runner.invoke(
-        app, ["review", "--dry-run", "--base", "main", "--cwd", str(repo)], env=_ENV
-    )
-
-    assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE, result.stdout + result.stderr
-
-
-@pytest.mark.parametrize("name", ["f=bar", "set", "unset", "unspecified"])
-def test_filter_driver_with_config_special_name_is_inert(
-    tmp_path: Path,
-    monkeypatch: MonkeyPatch,
-    name: str,
-) -> None:
-    """A driver name with ``=`` or a reserved word is still disabled."""
-    _isolate_home(tmp_path, monkeypatch)
-    repo = _init_repo(tmp_path, attributes=f"*.py filter={name}\n")
-    _prepare(repo, "default")
-    clean = _materialize(repo, tmp_path / "clean", "default")
-    script, marker = _filter_script(tmp_path)
-    escaped = name.replace("\\", "\\\\").replace('"', '\\"')
-    with (repo / ".git" / "config").open("a", encoding="utf-8") as config:
-        config.write(f'\n[filter "{escaped}"]\n\tclean = {script}\n')
-
-    changed = _materialize(repo, tmp_path / "hostile", "default")
-
-    assert changed == clean
-    assert not marker.exists()
-
-
-def test_filter_driver_from_info_attributes_is_inert(
-    tmp_path: Path, monkeypatch: MonkeyPatch
-) -> None:
-    """``.git/info/attributes`` cannot select a clean filter either."""
-    _isolate_home(tmp_path, monkeypatch)
-    repo = _init_repo(tmp_path)
-    (repo / ".git" / "info").mkdir(exist_ok=True)
-    (repo / ".git" / "info" / "attributes").write_text("*.py filter=f\n", encoding="utf-8")
-    _prepare(repo, "default")
-    clean = _materialize(repo, tmp_path / "clean", "default")
-    script, marker = _filter_script(tmp_path)
-    with (repo / ".git" / "config").open("a", encoding="utf-8") as config:
-        config.write(f'\n[filter "f"]\n\tclean = {script}\n')
-
-    changed = _materialize(repo, tmp_path / "hostile", "default")
-
-    assert changed == clean
-    assert not marker.exists()
-
-
-def test_source_context_digest_never_runs_a_clean_filter(
-    tmp_path: Path, monkeypatch: MonkeyPatch
-) -> None:
-    """The review-result cache identity uses the fixed git tier and runs no filter."""
-    from mergecraft.utils.review_source_context import review_source_context_digest
-
-    _isolate_home(tmp_path, monkeypatch)
-    repo = _init_repo(tmp_path, attributes="*.py filter=f\n")
-    _prepare(repo, "unstaged")
-    script, marker = _filter_script(tmp_path)
-    with (repo / ".git" / "config").open("a", encoding="utf-8") as config:
-        config.write(f'\n[filter "f"]\n\tclean = {script}\n')
-
-    digest = review_source_context_digest(cwd=repo, base_ref=None)
-
-    assert digest is not None
-    assert not marker.exists()
-
-
-def test_clean_filter_for_paths_outside_cwd_is_inert_from_subdir(
-    tmp_path: Path, monkeypatch: MonkeyPatch
-) -> None:
-    """From a subdirectory, attribute discovery still covers the whole repository."""
-    _isolate_home(tmp_path, monkeypatch)
-    repo = _init_repo(tmp_path, attributes="*.py filter=f\n")
-    _prepare(repo, "default")
-    script, marker = _filter_script(tmp_path)
-    with (repo / ".git" / "config").open("a", encoding="utf-8") as config:
-        config.write(f'\n[filter "f"]\n\tclean = {script}\n')
-    subdir = repo / "sub"
-    subdir.mkdir()
-
-    result = materialize_diff(cwd=subdir, out_dir=tmp_path / "out", base="main")
-
-    assert "+two" in result.path.read_text(encoding="utf-8")
-    assert not marker.exists()
-
-
-def test_offline_git_with_leading_config_option_still_disables_filters(
-    tmp_path: Path, monkeypatch: MonkeyPatch
-) -> None:
-    """A leading ``-c`` global option does not hide the diff subcommand."""
-    from mergecraft.utils.git_hardening import run_offline_git
-
-    _isolate_home(tmp_path, monkeypatch)
-    repo = _init_repo(tmp_path, attributes="*.py filter=f\n")
-    _prepare(repo, "default")
-    script, marker = _filter_script(tmp_path)
-    with (repo / ".git" / "config").open("a", encoding="utf-8") as config:
-        config.write(f'\n[filter "f"]\n\tclean = {script}\n')
-
-    result = run_offline_git(["-c", "user.name=Test", "diff"], cwd=repo)
-
-    assert result.returncode == 0
-    assert "+two" in result.stdout
-    assert not marker.exists()
 
 
 def _configure_filter_both(repo: Path, script: Path) -> None:

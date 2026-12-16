@@ -604,25 +604,50 @@ def _attribute_root(cwd: Path) -> Path | None:
 
 
 def _configured_filter_drivers(root: Path) -> list[str]:
-    """Return filter driver names configured in the repository's local config."""
-    configured = _hardened_run_bytes(
-        ["config", "--local", "--includes", "--name-only", "--get-regexp", r"^filter\."],
+    """Return filter driver names configured in the repository and worktree scopes.
+
+    The hardened environment drops system and global config. Git still reads the
+    repository's local config and, when ``extensions.worktreeConfig`` is true,
+    the worktree config; both scopes are queried with includes. A read failure
+    other than "no matching keys" fails closed as a configuration error.
+    """
+    drivers: list[str] = []
+    scopes = ["local"]
+    extension = _hardened_run_bytes(
+        ["config", "--local", "--includes", "--type=bool", "--get", "extensions.worktreeConfig"],
         cwd=root,
     )
-    if configured.returncode not in {0, 1}:
-        detail = configured.stderr.decode("utf-8", "replace").strip()
+    if extension.returncode not in {0, 1}:
+        detail = extension.stderr.decode("utf-8", "replace").strip()
         raise ConfigurationError(f"could not read git filter config in {root}: {detail}")
-    drivers: list[str] = []
-    if configured.returncode == 1:
-        return drivers
-    for raw in configured.stdout.splitlines():
-        key = raw.decode("utf-8", "surrogateescape").strip()
-        match = _FILTER_CONFIG_KEY_RE.match(key)
-        if match is None:
+    if extension.returncode == 0 and extension.stdout.strip().lower() == b"true":
+        scopes.append("worktree")
+    for scope in scopes:
+        configured = _hardened_run_bytes(
+            [
+                "config",
+                f"--{scope}",
+                "--includes",
+                "--name-only",
+                "--get-regexp",
+                r"^filter\.",
+            ],
+            cwd=root,
+        )
+        if configured.returncode not in {0, 1}:
+            detail = configured.stderr.decode("utf-8", "replace").strip()
+            label = "filter config" if scope == "local" else "worktree filter config"
+            raise ConfigurationError(f"could not read git {label} in {root}: {detail}")
+        if configured.returncode == 1:
             continue
-        name = match.group(1)
-        if name and name not in drivers:
-            drivers.append(name)
+        for raw in configured.stdout.splitlines():
+            key = raw.decode("utf-8", "surrogateescape").strip()
+            match = _FILTER_CONFIG_KEY_RE.match(key)
+            if match is None:
+                continue
+            name = match.group(1)
+            if name and name not in drivers:
+                drivers.append(name)
     return drivers
 
 
@@ -633,8 +658,9 @@ def _filter_disable_config_pairs(cwd: Path) -> tuple[tuple[str, str], ...]:
     reserved words ``set``, ``unset`` and ``unspecified`` included), so the
     pairs go through ``GIT_CONFIG_COUNT`` rather than ``-c`` where an ``=``
     would split the key. A failed discovery fails closed. Drivers configured in
-    the repository's local config are included too, so a checkout or worktree
-    command cannot run a filter whose attribute lives in another revision.
+    the repository's local or worktree config are included too, so a checkout or
+    worktree command cannot run a filter whose attribute lives in another
+    revision.
     """
     root = _attribute_root(cwd)
     if root is None:

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from loguru import logger
 
-from mergecraft.utils.git_hardening import git_global_config_argv, hardened_repo_toplevel
+from mergecraft.utils.git_hardening import git_global_config_argv, run_hardened_git
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -96,16 +96,26 @@ def allowed_workspace_roots() -> list[Path]:
 def git_repo_root(start: str | None = None) -> Path | None:
     """Resolve the git work-tree root containing *start*, or ``None``.
 
-    Every failure mode — not a repository, no ``git`` on PATH, the call timing
-    out — collapses to ``None`` so callers decide whether a missing root is
-    fatal.
+    The single spelling of ``git rev-parse --show-toplevel`` in ``src/``. Every
+    failure mode — not a repository, no ``git`` on PATH, the call timing out —
+    collapses to ``None`` so callers decide whether a missing root is fatal.
     """
-    return hardened_repo_toplevel(
-        start,
-        safe_directories=(*registered_safe_directories(), start or ""),
-        timeout=5,
-        check_ownership=False,
-    )
+    try:
+        completed = run_hardened_git(
+            ["rev-parse", "--show-toplevel"],
+            cwd=start,
+            safe_directories=(*registered_safe_directories(), start or ""),
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):  # fmt: skip
+        return None
+    top = completed.stdout.strip()
+    if completed.returncode != 0 or not top:
+        return None
+    try:
+        return Path(top).resolve()
+    except OSError:
+        return None
 
 
 def _is_under_root(path: Path, root: Path) -> bool:

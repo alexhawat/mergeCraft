@@ -50,47 +50,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   generated from the published campaign by `make docs`, with 95 percent intervals for precision,
   recall, unsafe-approval rate and false-block rate, or remains "not yet measured" until a
   passing campaign is published.
-- Local review runs git on the hardened fixed tier and does not read the global configuration, so
-  a global `safe.directory` entry is no longer read as an ownership exemption. A repository git
-  refuses for ownership exits with the configuration-error code and a message naming
-  `safe.directory` and the path.
-- `mergecraft review --repo` now fetches and checks out with the fixed hardened git environment,
-  keeps attribute-selected filters inert during acquisition, and no longer reads the user's
-  global or system git configuration (configured credential helpers, HTTP proxy and CA settings,
-  and URL rewrites are ignored) or SSH and askpass overrides from the environment (`GIT_SSH`,
-  `GIT_SSH_COMMAND`, `GIT_PROXY_COMMAND`, `GIT_ASKPASS`, `SSH_ASKPASS`). A private repository
-  needs a token from `--token`, `GH_TOKEN`, `GITHUB_TOKEN`, or `gh auth token` (after
-  `gh auth login`); saved git credentials are not used, and `GIT_CURL_VERBOSE` is dropped so
-  verbose curl output cannot expose the token in an error.
 
 ### Fixed
 
-- Local review's git-backed operations — diff materialization, working-tree status reporting
-  (primary and extra reviewers), MCP git, checkout and cross-repository tools, dependency-prep
-  dirty-path check and baseline worktree checkout — run on the fixed git tier: they ignore global
-  and system git config, `GIT_CONFIG_*`, `GIT_DIFF_OPTS` and `GIT_EXTERNAL_DIFF` overrides, pin
-  blank-line and abbreviation output, and make attribute-selected clean, smudge and process
-  filter drivers inert so those operations never run a configured filter. The hosted Action keeps
-  its existing git behavior for these calls, including repository smudge/clean filters such as Git
-  LFS. Read-only object lookups such as `rev-parse`, `cat-file`, `ls-tree` and `show` keep
-  `git_argv`'s safe configuration pins and do not run filters. The review-result cache identity
-  uses the same fixed git tier.
-- `mergecraft review` withholds new Terraform and Packer variable and state files
-  (`terraform.tfvars`, `terraform.tfvars.json`, `terraform.tfstate`, `terraform.tfstate.backup`
-  and names ending in `.tfvars`, `.tfvars.json`, `.auto.tfvars`, `.auto.tfvars.json`,
-  `.tfstate`, `.tfstate.backup` or `.pkrvars.hcl`) from the review input and names each one;
-  example and sample files and files already present at the comparison base stay reviewable.
-- Conflicting review flags exit `2` and name both flags: `--range` with `--staged`, `--unstaged`,
-  `--base` or `--head`, and `--diff` with `--range`, `--staged`, `--unstaged`, `--base`,
-  `--head` or `--repo`; `--staged --unstaged` still reviews every uncommitted change.
-- `mergecraft review --cwd <subdirectory>` resolves the repository that contains it, including a
-  linked worktree, and reviews the whole repository. The printed diff path is readable relative
-  to the invocation directory or with the home directory shown as `~`.
-- The editor catalog route refuses a linked `config.yaml` with the same `409` as the pipeline
-  route and leaks nothing from the target, and maps a missing saved library pipeline to its
-  structured `404`. A save that fails with any exception between its two file replaces restores
-  both files, removes temporaries and answers a structured `500`; an interrupt is rolled back and
-  re-raised.
+- Local review's working-tree status reporting (primary and extra roster reviewers), MCP git,
+  checkout and cross-repository tools, dependency-prep dirty-path check and baseline worktree
+  checkout run on the fixed git tier: they ignore global and system git config, `GIT_CONFIG_*`,
+  `GIT_DIFF_OPTS` and `GIT_EXTERNAL_DIFF` overrides, pin blank-line and abbreviation output, and
+  make attribute-selected clean, smudge and process filter drivers inert so those operations never
+  run a configured filter. The hosted Action keeps its existing git behavior for these calls,
+  including repository smudge/clean filters such as Git LFS. Read-only object lookups such as
+  `rev-parse`, `cat-file`, `ls-tree` and `show` keep `git_argv`'s safe configuration pins and do not
+  run filters.
 - Claude Code reviews are traced and audited from the stream the CLI really sends. A run now
   opens one `provider.call` / `llm.call` pair per model message and one `tool.call` span per
   tool call (a failed tool result marks its span failed; sub-agent messages sit under the Task
@@ -228,10 +199,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- Local review runs no repository-selected filter command, and the hosted editor's outbound
-  my-ci client's refusals (address and loopback rule, no redirects, no proxy environment, 2 MiB
-  answer cap, 10 second timeout, and `--my-ci` refused with `--hosted`) are recorded with
-  enforcing tests in `docs/THREAT-MODEL.md`.
+- Local review's working-tree status reporting, dependency-prep check and analyzer baseline
+  checkout, and the reviewer's git, checkout and cross-repository tools run no repository-selected
+  filter command. The hosted Action keeps its existing filter behavior.
 - Brokered Codex runs now hand the per-run throwaway bearer to the CLI as
   `CODEX_API_KEY`, the environment variable Codex 0.174 uses for API-key
   sign-in, instead of `OPENAI_API_KEY`. The live key stays out of the Codex
