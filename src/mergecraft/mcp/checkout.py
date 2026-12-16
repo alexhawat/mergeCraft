@@ -29,7 +29,13 @@ from mergecraft.mcp.gemini_tree_guard import (
     refuse_checkout_target,
 )
 from mergecraft.mcp.git import _git_env, _is_auth_failure, _is_shallow_repository, _run_git
-from mergecraft.mcp.shared import JsonSchema, ToolClass, execute, tool
+from mergecraft.mcp.shared import (
+    JsonSchema,
+    ToolClass,
+    bind_local_review_git_mode,
+    execute,
+    tool,
+)
 from mergecraft.mcp.tool_call import normalize_pull_number_aliases
 from mergecraft.mcp.tool_state import StoredPushDest, primary_repo_state
 from mergecraft.modes._api_only_scope import API_ONLY_SCOPE, degraded_checkout_reason
@@ -1989,7 +1995,7 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         async with ctx.tool_state.checkout_operation_lock:
             return await _run_locked(params)
 
-    return tool(
+    spec = tool(
         name="checkout_pr",
         tool_class=ToolClass.SCOPE,
         mutates=True,
@@ -2007,3 +2013,4 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         input_schema=_CHECKOUT_PR_INPUT_SCHEMA,
         execute=execute(_run, "checkout_pr"),
     )
+    return bind_local_review_git_mode(spec, enabled=ctx.local_review)

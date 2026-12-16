@@ -587,3 +587,161 @@ async def test_local_mcp_git_tool_c_other_registered_checkout_never_runs_filter(
     assert result.is_error is False, result.content[0]["text"]
     assert not marker.exists(), "git -C <second checkout> status ran its configured filter"
     assert "b.py" in result.content[0]["text"]
+
+
+async def test_local_review_checkout_pr_preflight_never_runs_filter(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """Local-review ``checkout_pr`` status preflight must not run a configured filter."""
+    from mergecraft.mcp.checkout import checkout_pr_tool
+    from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
+    from mergecraft.mcp.tool_state import init_tool_state
+    from mergecraft.modes import compute_modes
+    from mergecraft.utils.github import GitHubClient
+
+    _isolate_home(tmp_path, monkeypatch)
+    repo = _init_repo(tmp_path, attributes="*.py filter=f\n")
+    script, marker = _filter_script(tmp_path)
+    _configure_filter_both(repo, script)
+    (repo / "a.py").write_text("one\n\nthreE\n", encoding="utf-8")
+    state = init_tool_state(owner="acme", name="demo", dir=str(repo))
+    ctx = ToolContext(
+        agent_id="claude",
+        repo=RepoIdentity(owner="acme", name="demo"),
+        payload=ResolvedPayload(event=PayloadEvent(trigger="unknown"), shell="disabled"),
+        github=GitHubClient(token=""),
+        github_installation_token="",
+        git_token="",
+        api_token="",
+        modes=compute_modes("claude"),
+        tool_state=state,
+        mcp_server_url="",
+        tmpdir=str(tmp_path),
+        trust_tier="trusted",
+        local_review=True,
+    )
+
+    result = await checkout_pr_tool(ctx).execute({"pull_number": 1})
+
+    text = result.content[0]["text"]
+    assert result.is_error is True
+    assert "uncommitted changes" in text
+    assert not marker.exists(), "local checkout_pr preflight ran the configured git filter"
+
+
+async def test_local_review_checkout_repo_never_runs_filter(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """Local-review ``checkout_repo`` checkout must not run a configured filter."""
+    from mergecraft.mcp import git as mcp_git_mod
+    from mergecraft.mcp import xrepo as xrepo_mod
+    from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
+    from mergecraft.mcp.tool_state import init_tool_state
+    from mergecraft.modes import compute_modes
+    from mergecraft.types import XrepoConfig
+    from mergecraft.utils.github import GitHubClient
+
+    _isolate_home(tmp_path, monkeypatch)
+    primary = _init_repo(tmp_path)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    target = scratch / "xrepo" / "other"
+    target.mkdir(parents=True)
+    _git(target, "init", "-q", "-b", "main")
+    _git(target, "config", "user.email", "test@example.invalid")
+    _git(target, "config", "user.name", "Test")
+    script, marker = _filter_script(tmp_path)
+    _configure_filter_both(target, script)
+    (target / ".gitattributes").write_text("*.py filter=f\n", encoding="utf-8")
+    (target / "a.py").write_text("SMUDGED:base\n", encoding="utf-8")
+    _git(target, "add", ".")
+    _git(target, "commit", "-q", "-m", "base")
+    base = _git(target, "rev-parse", "HEAD").stdout.strip()
+    (target / "a.py").write_text("SMUDGED:head\n", encoding="utf-8")
+    _git(target, "add", "a.py")
+    _git(target, "commit", "-q", "-m", "head")
+    marker.unlink(missing_ok=True)
+
+    state = init_tool_state(owner="acme", name="demo", dir=str(primary))
+    ctx = ToolContext(
+        agent_id="claude",
+        repo=RepoIdentity(owner="acme", name="demo"),
+        payload=ResolvedPayload(event=PayloadEvent(trigger="unknown"), shell="disabled"),
+        github=GitHubClient(token=""),
+        github_installation_token="",
+        git_token="",
+        api_token="",
+        modes=compute_modes("claude"),
+        tool_state=state,
+        mcp_server_url="",
+        tmpdir=str(scratch),
+        trust_tier="trusted",
+        local_review=True,
+        xrepo=XrepoConfig(mode="explicit", read=["other"], write=[]),
+    )
+
+    async def _get_repo(_self: object, _owner: str, _name: str) -> dict[str, str]:
+        return {"default_branch": "main"}
+
+    monkeypatch.setattr(type(ctx.scm), "get_repo", _get_repo)
+    real_run_git = mcp_git_mod._run_git
+
+    def _scripted_run_git(
+        args: list[str],
+        *,
+        cwd: str,
+        env: dict[str, str] | None = None,
+        remote_url: str | None = None,
+        input_text: str | None = None,
+        local_review: bool | None = None,
+    ) -> str:
+        if args[:1] == ["init"] or args[:1] == ["remote"]:
+            return ""
+        if "fetch" in args:
+            (Path(cwd) / ".git" / "FETCH_HEAD").write_text(
+                f"{base}\t\tbranch 'main' of github.com:acme/other\n", encoding="utf-8"
+            )
+            return ""
+        return real_run_git(
+            args,
+            cwd=cwd,
+            env=env,
+            remote_url=remote_url,
+            input_text=input_text,
+            local_review=local_review,
+        )
+
+    monkeypatch.setattr(xrepo_mod, "_run_git", _scripted_run_git)
+
+    result = await xrepo_mod.checkout_repo_tool(ctx).execute({"repo": "other"})
+
+    assert result.is_error is False, result.content[0]["text"]
+    assert not marker.exists(), "local checkout_repo ran the configured git filter"
+
+
+def test_xrepo_review_status_never_runs_filter_during_local_review(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """The linked-repo pin check's status call must be filter-inert in local review."""
+    import importlib
+
+    git_hardening = importlib.import_module("mergecraft.utils.git_hardening")
+    local_scope = getattr(git_hardening, "local_review_git_scope", None)
+    if local_scope is None:
+        pytest.fail("local_review_git_scope is missing")
+
+    from mergecraft.xrepo.review import _require_head_matches_pin
+
+    _isolate_home(tmp_path, monkeypatch)
+    repo = _init_repo(tmp_path, attributes="*.py filter=f\n")
+    script, marker = _filter_script(tmp_path)
+    _configure_filter_both(repo, script)
+    (repo / "a.py").write_text("one\n\nthreE\n", encoding="utf-8")
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+    with local_scope(True), pytest.raises(ValueError, match="dirty"):
+        _require_head_matches_pin(repo, head)
+
+    assert not marker.exists(), "linked-repo status ran the configured git filter"

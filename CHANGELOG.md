@@ -65,15 +65,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Local review's diff materialization, working-tree status reporting (including the reviewer git
-  tool), dependency-prep dirty-path check and baseline worktree checkout run on the fixed git
-  tier: they ignore global and system git config, `GIT_CONFIG_*`, `GIT_DIFF_OPTS` and
-  `GIT_EXTERNAL_DIFF` overrides, pin blank-line and abbreviation output, and make
-  attribute-selected clean, smudge and process filter drivers inert so those operations never run
-  a configured filter. The hosted Action keeps its existing git behavior for these calls,
-  including repository smudge/clean filters such as Git LFS. Read-only object lookups such as
-  `rev-parse`, `cat-file`, `ls-tree` and `show` keep `git_argv`'s safe configuration pins and do
-  not run filters. The review-result cache identity uses the same fixed git tier.
+- Local review's git-backed operations — diff materialization, working-tree status reporting
+  (primary and extra reviewers), MCP git, checkout and cross-repository tools, dependency-prep
+  dirty-path check and baseline worktree checkout — run on the fixed git tier: they ignore global
+  and system git config, `GIT_CONFIG_*`, `GIT_DIFF_OPTS` and `GIT_EXTERNAL_DIFF` overrides, pin
+  blank-line and abbreviation output, and make attribute-selected clean, smudge and process
+  filter drivers inert so those operations never run a configured filter. The hosted Action keeps
+  its existing git behavior for these calls, including repository smudge/clean filters such as Git
+  LFS. Read-only object lookups such as `rev-parse`, `cat-file`, `ls-tree` and `show` keep
+  `git_argv`'s safe configuration pins and do not run filters. The review-result cache identity
+  uses the same fixed git tier.
 - `mergecraft review` withholds new Terraform and Packer variable and state files
   (`terraform.tfvars`, `terraform.tfvars.json`, `terraform.tfstate`, `terraform.tfstate.backup`
   and names ending in `.tfvars`, `.tfvars.json`, `.auto.tfvars`, `.auto.tfvars.json`,

@@ -341,20 +341,20 @@ def test_auth_failure_explains_saved_credentials_not_used_and_never_leaks(
     mod = _source_resolve_mod()
     token = "ghp_auth_error_probe_abc123"
     url_secret = "url-password-probe-xyz789"
+    authed_url = (
+        "https://" + "user" + ":" + url_secret + "@github.com/private-owner/private-repo.git"
+    )
     failure = subprocess.CompletedProcess(
         args=[],
         returncode=1,
         stdout="",
-        stderr=(
-            f"fatal: Authentication failed for "
-            f"'https://user:{url_secret}@github.com/private-owner/private-repo.git'"
-        ),
+        stderr=f"fatal: Authentication failed for '{authed_url}'",
     )
     monkeypatch.setattr(mod.subprocess, "run", lambda *_args, **_kwargs: failure)
 
     with pytest.raises(mod.CloneAuthError) as excinfo:
         mod._run_git(
-            ["fetch", "https://user:url-secret@github.com/private-owner/private-repo.git"],
+            ["fetch", authed_url],
             cwd=str(tmp_path),
             env=mod._credential_env(token),
         )

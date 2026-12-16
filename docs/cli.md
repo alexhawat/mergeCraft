@@ -110,9 +110,10 @@ A changed file whose name is not valid UTF-8 cannot be checked against these
 names, so it is left out the same way and reported as
 `undecodable path not reviewed: <path>`; a deleted file is not affected.
 
-Local review's diff materialization, working-tree status reporting (including
-the reviewer git tool), dependency-prep dirty-path check and baseline worktree
-checkout run on the fixed git tier: they ignore the user's global and system
+Local review's git-backed operations — diff materialization, working-tree
+status reporting (primary and extra reviewers), MCP git, checkout and
+cross-repository tools, dependency-prep dirty-path check and baseline worktree
+checkout — run on the fixed git tier: they ignore the user's global and system
 git configuration and environment overrides (`GIT_CONFIG_GLOBAL`,
 `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`, `GIT_DIFF_OPTS`,
 `GIT_EXTERNAL_DIFF`), pin diff output (including

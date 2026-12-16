@@ -17,13 +17,35 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from mergecraft.errors import ConfigurationError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Iterable, Iterator, Mapping, Sequence
+
+_LOCAL_REVIEW_GIT_MODE: ContextVar[bool] = ContextVar(
+    "mergecraft_local_review_git_mode", default=False
+)
+
+
+@contextmanager
+def local_review_git_scope(enabled: bool) -> Iterator[None]:
+    """Bind whether git calls in this execution context belong to local review."""
+    token = _LOCAL_REVIEW_GIT_MODE.set(bool(enabled))
+    try:
+        yield
+    finally:
+        _LOCAL_REVIEW_GIT_MODE.reset(token)
+
+
+def local_review_git_enabled() -> bool:
+    """Return whether the current execution context is a local review."""
+    return _LOCAL_REVIEW_GIT_MODE.get()
+
 
 GIT_SAFE_CONFIG: Final[tuple[str, ...]] = (
     "-c",
@@ -774,6 +796,8 @@ __all__ = [
     "hardened_git_command",
     "hardened_git_env",
     "hardened_repo_toplevel",
+    "local_review_git_enabled",
+    "local_review_git_scope",
     "normalize_git_remote_url",
     "offline_filter_config_pairs",
     "read_remote_origin_url",
