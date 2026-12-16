@@ -133,10 +133,9 @@ def test_an_expired_credential_is_not_retried_against_the_same_login(
     ("stdout", "stderr", "retryable"),
     [
         ("", "429 Too Many Requests", True),
-        (_error_event("You've hit your usage limit."), "", True),
         ("", "something exploded", False),
     ],
-    ids=["rate-limit", "usage-limit", "plain-failure"],
+    ids=["rate-limit", "plain-failure"],
 )
 def test_other_codex_failures_are_unchanged(
     stdout: str,
@@ -310,3 +309,20 @@ async def test_the_failover_signal_reaches_the_run_result(
     assert rec.result is not None, f"main() raised: {rec.raised!r}"
     assert rec.result.outcome is RunOutcome.infra_error
     assert rec.result.failover_eligible is expected
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_a_codex_quota_stream_error_is_failover_eligible_not_retryable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D3: quota is failover-eligible, not retried against the same login."""
+    _subscription_run(monkeypatch)
+    result, _ = _run_once(
+        make_agent_run_context(tmp_path, resolved_model=None),
+        monkeypatch,
+        _FakeProcess(stdout=_error_event("You've hit your usage limit."), stderr="", returncode=1),
+    )
+
+    assert result.success is False
+    assert result.metadata.get("failover_eligible") is True
+    assert result.metadata.get("retryable") is False
