@@ -177,11 +177,18 @@ def _rules_with_context(context: str) -> list[dict[str, Any]]:
     ]
 
 
+@pytest.mark.parametrize(
+    "path",
+    ["dynamic/dependabot/update-graph", ".github/workflows/dependabot.yml"],
+    ids=["dynamic-path", "workflow-path"],
+)
 @pytest.mark.asyncio
 async def test_a_foreign_dynamic_failure_is_a_minor_foreign_finding_and_never_blocks(
-    tmp_path: Path,
+    path: str, tmp_path: Path
 ) -> None:
-    github = _OriginGitHub(runs=[_dynamic_run()], rules=[])
+    run = _dynamic_run()
+    run["path"] = path
+    github = _OriginGitHub(runs=[run], rules=[])
     ctx = _ctx(tmp_path, github)
 
     await run_ci_intelligence(ctx, check_suite_id=9, pr_diff_paths=[])
@@ -193,7 +200,7 @@ async def test_a_foreign_dynamic_failure_is_a_minor_foreign_finding_and_never_bl
     assert finding.severity == "Minor"
     assert finding.introduced_by_pr == "false"
     assert "dynamic" in finding.message
-    assert "dynamic/dependabot" in finding.message
+    assert path in finding.message
     assert blocking_findings(recorded) == []
     assert github.log_downloads == []
 
