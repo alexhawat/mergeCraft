@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import os
 import time
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final
 
 import httpx
@@ -223,9 +224,10 @@ def usable_github_token(token: str) -> str:
 
 
 # GitHub answers a primary or secondary rate limit with 403 (or 429), and says
-# how long to wait in ``Retry-After`` or ``x-ratelimit-reset``. A wait it asks
-# for is honoured up to this cap, so a reset an hour away fails the call rather
-# than stalling the run.
+# how long to wait in ``Retry-After`` or ``x-ratelimit-reset``. The client's
+# read retry stops rather than waiting and re-sending when the requested wait is
+# above this cap (D9); the uncapped wait is still reported by
+# ``rate_limit_wait_s`` so callers with their own budget can decide.
 # https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
 RATE_LIMIT_MAX_WAIT_S: Final[float] = 60.0
 # A secondary limit without ``Retry-After``: GitHub asks for at least a minute.
@@ -256,8 +258,48 @@ def is_rate_limited_response(exc: BaseException) -> bool:
     )
 
 
+class GitHubRateLimitExceeded(httpx.HTTPStatusError):
+    """A GitHub rate limit whose reset is beyond the caller's wait budget (D9).
+
+    Subclasses ``httpx.HTTPStatusError`` so existing publication failure handling
+    keeps its HTTP refusal path; the message and attributes name the reset time
+    in UTC and the budget that was exceeded.
+    """
+
+    def __init__(
+        self,
+        *,
+        request: httpx.Request,
+        response: httpx.Response,
+        reset_at: datetime,
+        wait_s: float,
+        budget_s: float,
+    ) -> None:
+        reset_utc = reset_at.astimezone(UTC)
+        rendered = reset_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+        message = (
+            f"GitHub rate limit exceeded: reset at {rendered} (UTC); "
+            f"wait {wait_s:.1f}s exceeds budget {budget_s:.1f}s"
+        )
+        super().__init__(message, request=request, response=response)
+        self.reset_at = reset_utc
+        self.wait_s = wait_s
+        self.budget_s = budget_s
+
+
+def rate_limit_reset_at(exc: BaseException | None, wait_s: float | None) -> datetime | None:
+    """Return when a rate limit resets (UTC): ``x-ratelimit-reset`` else now + wait."""
+    if wait_s is None or not isinstance(exc, httpx.HTTPStatusError):
+        return None
+    raw_reset = exc.response.headers.get("x-ratelimit-reset")
+    if raw_reset is not None:
+        with contextlib.suppress(ValueError, OverflowError):
+            return datetime.fromtimestamp(float(raw_reset), tz=UTC)
+    return datetime.now(tz=UTC) + timedelta(seconds=wait_s)
+
+
 def rate_limit_wait_s(exc: BaseException | None) -> float | None:
-    """Return the wait GitHub asked for on a rate-limited response, capped, or ``None``."""
+    """Return the uncapped wait GitHub asked for on a rate-limited response, or ``None``."""
     if exc is None or not is_rate_limited_response(exc):
         return None
     assert isinstance(exc, httpx.HTTPStatusError)  # narrowed by is_rate_limited_response
@@ -274,7 +316,7 @@ def rate_limit_wait_s(exc: BaseException | None) -> float | None:
         wait = _SECONDARY_RATE_LIMIT_WAIT_S
     if wait is None:
         return None
-    return min(max(wait, 0.0), RATE_LIMIT_MAX_WAIT_S)
+    return max(wait, 0.0)
 
 
 class _WaitRateLimitOrExponentialJitter(wait_exponential_jitter):
@@ -303,6 +345,10 @@ class _RetryGitHubTransient(retry_base):
         exc = outcome.exception()
         if exc is None or not (is_transient_http_error(exc) or is_rate_limited_response(exc)):
             return False
+        if is_rate_limited_response(exc):
+            wait = rate_limit_wait_s(exc)
+            if wait is not None and wait > RATE_LIMIT_MAX_WAIT_S:
+                return False
         method = retry_state.kwargs.get("method")
         if method is None and len(retry_state.args) >= 2:
             method = retry_state.args[1]
