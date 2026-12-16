@@ -95,6 +95,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   field. The preview lists the verifier and says so when the configuration names no reviewer, and
   an agent card is tall enough for every line on it.
 
+- A review run that never picked a mode and posted its verdict with `create_pull_request_review`
+  is recorded as a Review, as one that used `submit_review_verdict` already was. Its accepted
+  approval now counts for `mergecraft-approval`, which used to read `neutral` with "no accepted
+  review verdict for this commit" beside a review that approved.
 - A documentation-only or image-only promotion pull request no longer uploads a `ci-tree-proof`
   artifact without a coverage artifact, and tree reuse requires the matching promotion run's
   non-expired `mergecraft-coverage-json` artifact. The promotion guard compares the built
