@@ -71,13 +71,17 @@ column says where it runs today.
   `mergecraft.yml` review jobs do not run for `dep_test`, and nothing on it is
   released or published (`ci-cd.yml` and `release.yml` do not run for it); see
   [The `dep_test` staging branch](workflows.md#the-dep_test-staging-branch).
-- **The `test` integration branch runs one cheap tier.** Every change lands on
-  `test` first. A pull request into `test` runs the `mergecraft.yml` review and
-  `ci-test.yml`'s `Verify (test tier)`: lint, type check and the unit suite,
-  once, on one Python version. It runs none of the `ci.yml` jobs below, and a
-  push to `test` runs nothing. The full tiers run once, on the promotion pull
-  request from `test` into `main`. `Verify (test tier)` and `mergecraft review`
-  are the required checks of `protect-test`; see
+- **The `test` integration branch runs the promotion gates before `test`.**
+  Every change lands on `test` first. A pull request into `test` runs the
+  `mergecraft.yml` review and `ci-test.yml`'s three parallel work jobs —
+  `unit-314` (the unit suite on Python 3.14), `unit-311` (the unit suite on
+  Python 3.11) and `static` (`make lint`, `make typecheck`, `make evals-check`
+  and `make pyright-new-tests` against the pull request's base) — and the
+  required `Verify (test tier)` aggregate succeeds only when all three did (or
+  were skipped for a documentation-only change). It runs none of the `ci.yml`
+  jobs below, and a push to `test` runs nothing. The full tiers run once, on
+  the promotion pull request from `test` into `main`. `Verify (test tier)` and
+  `mergecraft review` are the required checks of `protect-test`; see
   [The `test` integration branch](workflows.md#the-test-integration-branch).
 - **Tier 4 requires a passing tier 3.** After Craft prepares the release
   branch, the release workflow dispatches full CI on that branch, verifies the
@@ -159,7 +163,7 @@ in the workflow so that changes can be checked against this inventory.
 | Workflow | Job IDs | Tier | Purpose |
 | --- | --- | --- | --- |
 | `classify-pr.yml` | `changes` | 1 | Identify the paths that need checks |
-| `ci-test.yml` | `changes`, `verify` | 1 | Lint, type check and unit tests for a pull request into `test` |
+| `ci-test.yml` | `changes`, `unit-314`, `unit-311`, `static`, `verify` | 1 | Unit suite on Python 3.11 and 3.14, lint, type check, `evals-check` and `pyright-new-tests` for a pull request into `test`; `verify` is the `Verify (test tier)` aggregate |
 | `ci-matrix.yml` | `changes`, `scope` | 1 | Select compatibility checks |
 | `ci-matrix.yml` | `compat-smoke`, `extras` | 2 | Check installation and optional dependencies |
 | `ci-matrix.yml` | `compat-unit`, `macos-unit` | 3 | Exercise the supported runtime matrix when platform files change, and nightly |

@@ -318,14 +318,19 @@ running with secrets in scope rather than treating it as decisive.
 Every change to this repository lands on the long-lived `test` branch first.
 `test` is the only branch that can merge into `main`.
 
-**A pull request into `test` runs the mergeCraft review and one CI tier.**
-`mergecraft.yml` lists `test` in its `pull_request_target` branch list, so the
-pull request gets `mergecraft review` and the `mergecraft-approval` check.
-`ci-test.yml` runs one job, `Verify (test tier)`: `make lint`, `make typecheck`
-and `make test` on the bootstrap action's default Python, with read-only
-permissions and no secret. A new push to the pull request cancels the run for
-the previous head. A documentation-only change is classified the way `ci.yml`
-classifies it, and the job then reports success without running the steps.
+**A pull request into `test` runs the mergeCraft review and the promotion
+gates before promotion.** `mergecraft.yml` lists `test` in its
+`pull_request_target` branch list, so the pull request gets `mergecraft review`
+and the `mergecraft-approval` check. `ci-test.yml` runs three parallel work jobs
+with read-only permissions and no secret: `unit-314` runs `make test` on Python
+3.14, `unit-311` runs `make test` on Python 3.11, and `static` runs
+`make lint`, `make typecheck`, `make evals-check` and `make pyright-new-tests`
+against the pull request's base commit. The job `Verify (test tier)` is their
+aggregate: it needs all three and fails unless each succeeded (or was skipped
+for a documentation-only change). A new push to the pull request cancels the
+run for the previous head. A documentation-only change is classified the way
+`ci.yml` classifies it, and the work jobs then report success without running
+the steps while the aggregate still reports.
 No other workflow with a `pull_request` or `push` trigger selects `test`:
 `ci.yml`, `integration.yml`, `codeql.yml` and `ci-matrix.yml` do not list it,
 and `agents-sdk-smoke.yml` ignores it, so the full matrix still runs once, on

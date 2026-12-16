@@ -381,9 +381,13 @@ that can merge into `main`: a pull request into `main` from any other branch
 fails the required `Merge source (test only)` check.
 
 - **What runs on your pull request.** The mergeCraft review, and
-  `Verify (test tier)`: `make lint`, `make typecheck` and `make test` on one
-  Python version. Run `make ci` locally before you open it; the full CI runs
-  once, on the promotion pull request.
+  `Verify (test tier)`: three parallel work jobs cover `make lint`,
+  `make typecheck`, `make evals-check` and `make pyright-new-tests` against the
+  pull request's base, plus the unit suite on Python 3.11 and on Python 3.14.
+  `Verify (test tier)` is their aggregate and fails unless every work job
+  succeeded (or was skipped for a documentation-only change). Run `make ci`
+  locally before you open it; the full CI runs once, on the promotion pull
+  request.
 - **What lets it merge.** The `protect-test` ruleset: a pull request, a
   passing `mergecraft review` and a passing `Verify (test tier)`. No approving
   review is required and the branch need not be up to date. The ruleset has no
