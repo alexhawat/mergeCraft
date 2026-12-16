@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
@@ -25,7 +27,6 @@ from mergecraft.run_outcome import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from mergecraft.action.review_state import RunContext
     from mergecraft.config.settings import RepoSettings
@@ -251,6 +252,7 @@ async def _finalize(
         )
 
     await _dismiss_stale_change_requests(ctx)
+    _refresh_packet_trajectory(packet_path, tool_state)
     output = tool_state.output or agent_result.output
     return MainResult(
         success=True,
@@ -260,6 +262,40 @@ async def _finalize(
         outcome=outcome,
         verdict_diagnostic=verdict_diagnostic_code,
     )
+
+
+def _refresh_packet_trajectory(packet_path: str | None, tool_state: ToolState) -> None:
+    """Refresh the emitted packet's trajectory after dismissal records a call.
+
+    The packet is emitted before the passed-branch dismissal step; the
+    dismissal's trajectory row must still reach the uploaded evidence artifact.
+    Best-effort: a refresh failure never changes the run's outcome.
+    """
+    if not packet_path:
+        return
+    path = Path(packet_path)
+    if not path.is_file():
+        return
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        recorded = payload.get("trajectory")
+        if not isinstance(recorded, dict):
+            return
+        from mergecraft.evidence.trajectory import TrajectoryRecord, build_trajectory_record
+
+        existing = TrajectoryRecord.model_validate(recorded)
+        refreshed = build_trajectory_record(
+            tool_state,
+            files_modified=existing.files_modified,
+            external_trace=existing.external_trace,
+        )
+        payload["trajectory"] = refreshed.model_dump(mode="json")
+        path.write_text(
+            json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+    except Exception as exc:
+        logger.warning("could not refresh evidence packet trajectory after dismissal: {}", exc)
 
 
 @dataclass(frozen=True, slots=True)

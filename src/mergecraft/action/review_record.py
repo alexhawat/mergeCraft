@@ -412,18 +412,14 @@ async def _recover_attempt_record(
             )
             matched = next((item for item in reviews if _is_this_attempts_record(item)), None)
             if matched is not None:
-                matched_user = matched.get("user")
-                matched_login = (
-                    str(matched_user.get("login") or "").strip() or None
-                    if isinstance(matched_user, dict)
-                    else None
-                )
+                from mergecraft.review.authorship import review_author_login
+
                 review = refused_request_changes_receipt(
                     ReviewRecord(
                         id=int(matched["id"]),
                         node_id=str(matched.get("node_id") or ""),
                         reviewed_sha=str(matched.get("commit_id") or "") or None,
-                        author_login=matched_login,
+                        author_login=review_author_login(matched) or None,
                     ),
                     matched,
                     requested_event=_requested_review_event(resolved_ctx),

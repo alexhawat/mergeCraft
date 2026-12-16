@@ -189,6 +189,12 @@ def _output_title(check_run: Mapping[str, Any]) -> str:
     return ""
 
 
+def _excerpt_location(excerpt: str) -> tuple[str, int]:
+    path = primary_failure_path(excerpt) if excerpt else "ci/pipeline"
+    line = failure_line(excerpt, path=path) if excerpt and path != "ci/pipeline" else 1
+    return path, line
+
+
 def foreign_ci_finding(
     *,
     name: str,
@@ -203,8 +209,7 @@ def foreign_ci_finding(
     required check of the base branch. The finding is ``Minor`` with
     ``introduced_by_pr="false"`` so it informs without ever blocking.
     """
-    path = primary_failure_path(excerpt) if excerpt else "ci/pipeline"
-    line = failure_line(excerpt, path=path) if excerpt and path != "ci/pipeline" else 1
+    path, line = _excerpt_location(excerpt)
     message = (
         f"CI check `{name}` concluded `{conclusion}` from a foreign origin "
         f"({origin}); not a repository workflow or required context"
@@ -234,7 +239,6 @@ def check_run_to_finding(
     *,
     gate: str | None = None,
     log_excerpt: str | None = None,
-    foreign_origin: str | None = None,
 ) -> Finding | None:
     """Normalise one completed check run into a CI finding, or ``None``.
 
@@ -247,10 +251,6 @@ def check_run_to_finding(
     bare check run carries no retry history and no base-branch comparison, so
     nothing here can honestly say this PR caused it (D11). ``ci/blame.py`` and
     ``ci/flaky.py`` promote it when they can prove attribution.
-
-    When ``foreign_origin`` is given, the check run belongs to neither the
-    repository's own workflows nor a required context: the result is the
-    non-blocking ``check-run/foreign`` finding with ``introduced_by_pr="false"``.
     """
     if str(check_run.get("status") or "completed").strip().lower() != "completed":
         return None
@@ -260,16 +260,7 @@ def check_run_to_finding(
 
     name = _check_run_name(check_run) or "unnamed check run"
     excerpt = log_excerpt or ""
-    if foreign_origin is not None:
-        return foreign_ci_finding(
-            name=name,
-            conclusion=conclusion,
-            origin=foreign_origin,
-            url=_check_run_url(check_run),
-            excerpt=excerpt,
-        )
-    path = primary_failure_path(excerpt) if excerpt else "ci/pipeline"
-    line = failure_line(excerpt, path=path) if excerpt and path != "ci/pipeline" else 1
+    path, line = _excerpt_location(excerpt)
 
     title = _output_title(check_run)
     gate_clause = f" (declared proof of gate `{gate}`)" if gate else ""

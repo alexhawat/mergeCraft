@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -81,6 +80,8 @@ from mergecraft.utils.learnings import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from mergecraft.mcp.context import ToolContext
 
 __all__ = [
@@ -271,13 +272,10 @@ def _receipt_payload_hash(verdict: str, fingerprints: frozenset[str] | set[str])
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
-def _review_author_login(review: Mapping[str, Any]) -> str | None:
-    """Return the review's author login, or ``None`` when GitHub did not name one."""
-    user = review.get("user")
-    if not isinstance(user, Mapping):
-        return None
-    login = str(user.get("login") or "").strip()
-    return login or None
+def _receipt_author_login(review: Mapping[str, Any]) -> str | None:
+    from mergecraft.review.authorship import review_author_login
+
+    return review_author_login(review) or None
 
 
 def _bound_receipt(
@@ -300,7 +298,7 @@ def _bound_receipt(
         inline_fingerprints=tuple(sorted(inline)),
         requested_event=requested_event,
         published_event=published_event,
-        author_login=_review_author_login(result),
+        author_login=_receipt_author_login(result),
     )
 
 
@@ -1371,7 +1369,7 @@ async def recovered_receipt(
         verdict=verdict,
         payload_hash=payload_hash,
         inline_fingerprints=tuple(sorted(inline)) if inline is not None else None,
-        author_login=_review_author_login(review),
+        author_login=_receipt_author_login(review),
     )
 
 
