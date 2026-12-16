@@ -53,7 +53,7 @@ dependencies = [
     "typesafe-sdk==0.7.6",
     # CDP transport for the host-Chrome verify driver (`mergecraft.browser.cdp`).
     # Pinned to the version already locked transitively via uvicorn[standard].
-    "websockets==15.0.1",
+    "websockets==17.4",
 ]
 
 [project.urls]
