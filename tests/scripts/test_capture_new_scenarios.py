@@ -24,7 +24,6 @@ if TYPE_CHECKING:
     from _pytest.monkeypatch import MonkeyPatch
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_dry_run_lists_error_exit0_with_a_model_provocation_for_every_provider(
     capsys: CaptureFixture[str],
 ) -> None:
@@ -47,7 +46,6 @@ def test_dry_run_lists_error_exit0_with_a_model_provocation_for_every_provider(
     assert not missing, f"error_exit0 lines without a model provocation: {missing}"
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_dry_run_lists_review_422_object_form(capsys: CaptureFixture[str]) -> None:
     module = _script()
 
@@ -61,7 +59,6 @@ def test_dry_run_lists_review_422_object_form(capsys: CaptureFixture[str]) -> No
     ), lines
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_index_has_a_row_for_every_source_and_scenario(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
@@ -166,7 +163,6 @@ _IDENTIFIER_SAMPLES: tuple[tuple[str, dict[str, Any], str], ...] = (
 )
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 @pytest.mark.parametrize(
     ("document", "raw"),
     [(sample[1], sample[2]) for sample in _IDENTIFIER_SAMPLES],

@@ -18,7 +18,6 @@ import shutil
 from typing import TYPE_CHECKING, Any
 
 import httpx
-import pytest
 from tests.scripts.test_capture_external_shapes import (
     _capture,
     _env,
@@ -29,6 +28,8 @@ from tests.scripts.test_capture_provider_setup import _calls, _fake_codex, _inde
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    import pytest
 
 
 def _row(source: str, scenario: str, reason: str | None = None) -> dict[str, Any]:
@@ -92,7 +93,6 @@ def _github_only(
     return code, fake
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_a_github_only_run_keeps_every_provider_row(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -120,7 +120,6 @@ def test_a_github_only_run_keeps_every_provider_row(
     assert not wrong, [(key, rows[key]) for key in wrong]
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_a_github_only_run_starts_no_provider_cli(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
