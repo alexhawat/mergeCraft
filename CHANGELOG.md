@@ -53,6 +53,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Hosted editor: cancelling **Set key** no longer throws the unsaved draft away, and storing a
+  key keeps it. A save names what it did (with the pull request's number and address) instead of
+  reporting the page's own write as a change made elsewhere, and the host is told when nothing is
+  unsaved any more. A refused my-ci setting keeps the typed value with the reason beside the
+  field. The preview lists the verifier and says so when the configuration names no reviewer, and
+  an agent card is tall enough for every line on it.
+
 - Claude Code reviews are traced and audited from the stream the CLI really sends. A run now
   opens one `provider.call` / `llm.call` pair per model message and one `tool.call` span per
   tool call (a failed tool result marks its span failed; sub-agent messages sit under the Task

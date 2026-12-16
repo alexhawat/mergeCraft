@@ -4,8 +4,14 @@
  * draws what these functions return and the host answers `preview` and `plan`.
  */
 
+function rowText(row) {
+  return [row.agent, row.firstModel || "no model", row.credential, row.runs].join(" · ");
+}
+
 /**
- * Return the flattened plan rows and my-ci's skip sentence.
+ * Return the flattened plan rows, the verifier's line and my-ci's skip sentence.
+ *
+ * The verifier is not a row of a level: it reads what every level found.
  *
  * `skip` is the `preview` reply's own words, shown above the rows; a plan never
  * carries one, because my-ci decides the skip and this page does not.
@@ -18,7 +24,7 @@ export function previewRows(plan, skip) {
       rows.push({
         agent: row.agent,
         level: index,
-        text: [row.agent, row.firstModel || "no model", row.credential, row.runs].join(" · "),
+        text: rowText(row),
       });
     }
   });
@@ -26,7 +32,8 @@ export function previewRows(plan, skip) {
     skip && skip.message
       ? `my-ci would not start this review: ${skip.code || "skip"}: ${skip.message}`
       : null;
-  return { skip: sentence, rows };
+  const verifier = plan && plan.verifier ? rowText(plan.verifier) : null;
+  return { skip: sentence, rows, verifier };
 }
 
 /**

@@ -87,6 +87,12 @@ test("previewRows flattens the levels in order and keeps the level", async () =>
   assert.ok(rows[2].text.includes("decided-at-run-time"), rows[2].text);
 });
 
+test("previewRows answers the verifier's line beside the levels", async () => {
+  const { previewRows } = await import(PREVIEW);
+  const { verifier } = previewRows(PLAN, null);
+  assert.equal(verifier, "verifier · anthropic/claude-sonnet · not-applicable · yes");
+});
+
 test("previewRows shows my-ci's skip sentence above the rows as text", async () => {
   const { previewRows } = await import(PREVIEW);
   const skip = { code: "skip-paths", message: "only paths in review.skipWhenOnly changed" };
@@ -98,8 +104,9 @@ test("previewRows shows my-ci's skip sentence above the rows as text", async () 
 
 test("previewRows answers no rows for an empty plan", async () => {
   const { previewRows } = await import(PREVIEW);
-  assert.deepEqual(previewRows({ levels: [], verifier: null }, null), { skip: null, rows: [] });
-  assert.deepEqual(previewRows(null, null), { skip: null, rows: [] });
+  const empty = { skip: null, rows: [], verifier: null };
+  assert.deepEqual(previewRows({ levels: [], verifier: null }, null), empty);
+  assert.deepEqual(previewRows(null, null), empty);
 });
 
 test("the free-tier warning follows only the catalog's first-level first slot", async () => {
