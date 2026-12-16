@@ -366,14 +366,17 @@ def test_a_trailing_backslash_in_userinfo_password_is_redacted() -> None:
 def test_long_shell_words_do_not_make_cli_redaction_slow() -> None:
     long_flag = "wget --password=" + "x" * 100_000 + " https://example.test/file"
     long_user = "curl -u " + r"\a" * 50_000 + " https://example.test/file"
+    long_joined = "wget --password='" + "x" * 100_000 + "'y https://example.test/file"
 
     started = time.monotonic()
     flag_redacted = redact_secrets(long_flag)
     user_redacted = redact_secrets(long_user)
+    joined_redacted = redact_secrets(long_joined)
     elapsed = time.monotonic() - started
 
     assert flag_redacted == f"wget --password={REDACTION_SENTINEL} https://example.test/file"
     assert user_redacted.startswith("curl -u " + r"\a" * 50_000)
+    assert joined_redacted == f"wget --password={REDACTION_SENTINEL} https://example.test/file"
     assert elapsed < 5.0
 
 
@@ -436,3 +439,90 @@ def test_userinfo_near_misses_are_unchanged(text: str) -> None:
 def test_redacts_complete_shell_escaped_password(prefix: str, value: str) -> None:
     suffix = " --verbose https://example.test"
     assert redact_secrets(prefix + value + suffix) == prefix + REDACTION_SENTINEL + suffix
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            f"{_CURL} {_FLAG_U} '{_USER}:{_PW}'joined --verbose https://example.test",
+            f"{_CURL} {_FLAG_U} '{_USER}:{REDACTION_SENTINEL}' --verbose https://example.test",
+        ),
+        (
+            f'{_CURL} {_FLAG_U} "{_USER}:{_PW}"joined --verbose https://example.test',
+            f'{_CURL} {_FLAG_U} "{_USER}:{REDACTION_SENTINEL}" --verbose https://example.test',
+        ),
+        (
+            f"{_CURL} {_FLAG_U} '{_USER}:{_PW}'\\ tail --verbose https://example.test",
+            f"{_CURL} {_FLAG_U} '{_USER}:{REDACTION_SENTINEL}' --verbose https://example.test",
+        ),
+        (
+            f'{_CURL} {_FLAG_U} "{_USER}:{_PW}"\\ tail --verbose https://example.test',
+            f'{_CURL} {_FLAG_U} "{_USER}:{REDACTION_SENTINEL}" --verbose https://example.test',
+        ),
+        (
+            f"{_CURL} {_FLAG_U} 'ali'ce:{_PW} --verbose https://example.test",
+            f"{_CURL} {_FLAG_U} 'ali'ce:{REDACTION_SENTINEL} --verbose https://example.test",
+        ),
+        (
+            f"{_CURL} {_FLAG_U} al'ice':{_PW} --verbose https://example.test",
+            f"{_CURL} {_FLAG_U} al'ice':{REDACTION_SENTINEL} --verbose https://example.test",
+        ),
+        (
+            f"{_CURL} {_FLAG_U} alice':'{_PW} --verbose https://example.test",
+            f"{_CURL} {_FLAG_U} alice:{REDACTION_SENTINEL} --verbose https://example.test",
+        ),
+        (
+            f"{_CURL} {_FLAG_U} '{_USER}'':'{_PW} --verbose https://example.test",
+            f"{_CURL} {_FLAG_U} '{_USER}':{REDACTION_SENTINEL} --verbose https://example.test",
+        ),
+        (
+            f'{_CURL} {_FLAG_U} "{_USER}"' + f"':{chr(39)}{_PW} --verbose https://example.test",
+            f'{_CURL} {_FLAG_U} "{_USER}":{REDACTION_SENTINEL} --verbose https://example.test',
+        ),
+        (
+            f"{_CURL} {_FLAG_U} al'ice:{_PW}' --verbose https://example.test",
+            f"{_CURL} {_FLAG_U} al'ice:{REDACTION_SENTINEL}' --verbose https://example.test",
+        ),
+        (
+            f"{_CURL} {_FLAG_U} user:'pa ss'\\ tail --verbose https://example.test",
+            f"{_CURL} {_FLAG_U} user:{REDACTION_SENTINEL} --verbose https://example.test",
+        ),
+        (
+            f'{_CURL} {_FLAG_U} bob:ab"cd" --verbose https://example.test',
+            f"{_CURL} {_FLAG_U} bob:{REDACTION_SENTINEL} --verbose https://example.test",
+        ),
+        (
+            "wget --password='ab'cd --verbose https://example.test",
+            f"wget --password={REDACTION_SENTINEL} --verbose https://example.test",
+        ),
+        (
+            "wget --password=ab'cd'ef --verbose https://example.test",
+            f"wget --password={REDACTION_SENTINEL} --verbose https://example.test",
+        ),
+    ],
+    ids=[
+        "outer-single-quoted-joined",
+        "outer-double-quoted-joined",
+        "outer-single-quoted-escaped-tail",
+        "outer-double-quoted-escaped-tail",
+        "single-quoted-user-fragment",
+        "double-quoted-user-fragment",
+        "quoted-colon-separator",
+        "quoted-user-and-quoted-colon",
+        "double-quoted-user-and-quoted-colon",
+        "colon-inside-quoted-user-fragment",
+        "quoted-userinfo-joined",
+        "userinfo-quoted-joined",
+        "flag-quoted-joined",
+        "flag-unquoted-quoted-joined",
+    ],
+)
+def test_redacts_whole_shell_word_when_quoted_and_unquoted_pieces_join(
+    text: str, expected: str
+) -> None:
+    redacted = redact_secrets(text)
+
+    assert redacted == expected
+    assert "tail" not in redacted
+    assert "cd" not in redacted
