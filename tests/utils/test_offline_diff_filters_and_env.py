@@ -484,6 +484,7 @@ async def test_mcp_git_tool_never_runs_gitattributes_filter(
         mcp_server_url="",
         tmpdir=str(repo),
         trust_tier="trusted",
+        local_review=True,
     )
 
     result = await git_tool(ctx).execute({"command": command})
@@ -491,3 +492,98 @@ async def test_mcp_git_tool_never_runs_gitattributes_filter(
     assert result.is_error is False, result.content[0]["text"]
     assert not marker.exists(), f"git {command} ran the configured git filter"
     assert "a.py" in result.content[0]["text"]
+
+
+def test_hosted_git_checkout_keeps_lfs_style_smudge_filter(tmp_path: Path) -> None:
+    """The hosted Action path must keep repository smudge/clean filters active."""
+    from mergecraft.mcp import git as mcp_git_mod
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.email", "test@example.invalid")
+    _git(repo, "config", "user.name", "Test")
+
+    script = tmp_path / "lfs_filter.py"
+    script.write_text(
+        "import sys\n"
+        "mode = sys.argv[1]\n"
+        "data = sys.stdin.read()\n"
+        "if mode == 'clean':\n"
+        "    out = 'pointer:' + data.removeprefix('SMUDGED:') if data.startswith('SMUDGED:') else data\n"
+        "else:\n"
+        "    out = 'SMUDGED:' + data.removeprefix('pointer:') if data.startswith('pointer:') else data\n"
+        "sys.stdout.write(out)\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o700)
+    _git(repo, "config", "filter.f.clean", f"python3 {script} clean")
+    _git(repo, "config", "filter.f.smudge", f"python3 {script} smudge")
+    _git(repo, "config", "filter.f.required", "true")
+    (repo / ".gitattributes").write_text("*.bin filter=f\n", encoding="utf-8")
+    (repo / "data.bin").write_text("SMUDGED:main\n", encoding="utf-8")
+    _git(repo, "add", ".gitattributes", "data.bin")
+    _git(repo, "commit", "-q", "-m", "main content")
+    _git(repo, "checkout", "-q", "-b", "pr")
+    (repo / "data.bin").write_text("SMUDGED:pr\n", encoding="utf-8")
+    _git(repo, "add", "data.bin")
+    _git(repo, "commit", "-q", "-m", "pr content")
+    _git(repo, "checkout", "-q", "main")
+    assert (repo / "data.bin").read_text(encoding="utf-8") == "SMUDGED:main\n"
+
+    mcp_git_mod._run_git(["checkout", "pr"], cwd=str(repo))
+
+    assert (repo / "data.bin").read_text(encoding="utf-8") == "SMUDGED:pr\n"
+
+
+async def test_local_mcp_git_tool_c_other_registered_checkout_never_runs_filter(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """A leading ``-C`` selecting another registered checkout still disables its filters."""
+    from mergecraft.mcp.context import PayloadEvent, RepoIdentity, ResolvedPayload, ToolContext
+    from mergecraft.mcp.git import git_tool
+    from mergecraft.mcp.tool_state import ensure_repo_state, init_tool_state
+    from mergecraft.modes import compute_modes
+    from mergecraft.utils.github import GitHubClient
+
+    _isolate_home(tmp_path, monkeypatch)
+    primary = _init_repo(tmp_path)
+    second = tmp_path / "second"
+    second.mkdir()
+    _git(second, "init", "-q", "-b", "main")
+    _git(second, "config", "user.email", "test@example.invalid")
+    _git(second, "config", "user.name", "Test")
+    (second / ".gitattributes").write_text("*.py filter=f\n", encoding="utf-8")
+    (second / "b.py").write_text("one\n\nthree\n", encoding="utf-8")
+    _git(second, "add", ".")
+    _git(second, "commit", "-q", "-m", "init")
+    script, marker = _filter_script(tmp_path)
+    _configure_filter_both(second, script)
+    (second / "b.py").write_text("one\n\nthreE\n", encoding="utf-8")
+
+    from mergecraft.utils.workspace import register_workspace_root
+
+    register_workspace_root(str(second))
+    state = init_tool_state(owner="acme", name="demo", dir=str(primary))
+    ensure_repo_state(state, owner="acme", name="second", dir=str(second), access="read")
+    ctx = ToolContext(
+        agent_id="claude",
+        repo=RepoIdentity(owner="acme", name="demo"),
+        payload=ResolvedPayload(event=PayloadEvent(trigger="unknown")),
+        github=GitHubClient(token=""),
+        github_installation_token="",
+        git_token="",
+        api_token="",
+        modes=compute_modes("claude"),
+        tool_state=state,
+        mcp_server_url="",
+        tmpdir=str(tmp_path),
+        trust_tier="trusted",
+        local_review=True,
+    )
+
+    result = await git_tool(ctx).execute({"command": "status", "args": ["-C", str(second)]})
+
+    assert result.is_error is False, result.content[0]["text"]
+    assert not marker.exists(), "git -C <second checkout> status ran its configured filter"
+    assert "b.py" in result.content[0]["text"]

@@ -51,7 +51,7 @@ def test_prep_dirty_paths_never_run_attribute_filter(
     (repo / "a.py").write_text("x = 2\n", encoding="utf-8")
     monkeypatch.chdir(repo)
 
-    paths = __import__("asyncio").run(_dirty_tracked_paths())
+    paths = __import__("asyncio").run(_dirty_tracked_paths(local_review=True))
 
     assert "a.py" in paths
     assert not marker.exists(), "prep dirty-path diff ran the configured git filter"

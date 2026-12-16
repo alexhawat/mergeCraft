@@ -683,25 +683,41 @@ def _run_git(
     env: dict[str, str] | None = None,
     remote_url: str | None = None,
     input_text: str | None = None,
+    local_review: bool = False,
 ) -> str:
     # Every spawn runs on the hardened tier: no system/global config, inert
     # helper programs, and the registered checkouts restated as safe.directory.
+    # Local `mergecraft review` additionally neutralizes attribute filters;
+    # the hosted Action keeps its exact original behavior.
     safe_dirs = (cwd, *registered_safe_directories())
-    filter_pairs = offline_filter_config_pairs(args, cwd=Path(cwd))
-    env_pairs = _env_config_pairs(env)
-    if env_pairs:
-        resolved_remote = remote_url or _origin_remote_url(cwd)
-        argv, child_env = hardened_git_command(
-            args,
-            env=env,
-            safe_directories=safe_dirs,
-            remote_url=resolved_remote,
-            config_pairs=(*filter_pairs, *env_pairs),
-        )
+    if not local_review:
+        if env is not None and env.get("GIT_CONFIG_COUNT"):
+            resolved_remote = remote_url or _origin_remote_url(cwd)
+            argv, child_env = hardened_git_command(
+                args,
+                env=env,
+                keep_config_pairs=True,
+                safe_directories=safe_dirs,
+                remote_url=resolved_remote,
+            )
+        else:
+            argv, child_env = hardened_git_command(args, env=env, safe_directories=safe_dirs)
     else:
-        argv, child_env = hardened_git_command(
-            args, env=env, safe_directories=safe_dirs, config_pairs=filter_pairs
-        )
+        filter_pairs = offline_filter_config_pairs(args, cwd=Path(cwd))
+        env_pairs = _env_config_pairs(env)
+        if env_pairs:
+            resolved_remote = remote_url or _origin_remote_url(cwd)
+            argv, child_env = hardened_git_command(
+                args,
+                env=env,
+                safe_directories=safe_dirs,
+                remote_url=resolved_remote,
+                config_pairs=(*filter_pairs, *env_pairs),
+            )
+        else:
+            argv, child_env = hardened_git_command(
+                args, env=env, safe_directories=safe_dirs, config_pairs=filter_pairs
+            )
     result = run_git_process(
         argv,
         cwd=cwd,
@@ -1028,7 +1044,13 @@ def git_tool(ctx: ToolContext) -> ToolSpec:
                     _run_merge_base, [*global_opts, command, *args], cwd=cwd
                 )
             else:
-                output = await run_blocking(_run_git, [*global_opts, command, *run_args], cwd=cwd)
+                kwargs: dict[str, Any] = {"local_review": True} if ctx.local_review else {}
+                output = await run_blocking(
+                    _run_git,
+                    [*global_opts, command, *run_args],
+                    cwd=cwd,
+                    **kwargs,
+                )
         except RuntimeError as err:
             raise RuntimeError(redact_secrets(str(err))) from err
         if show_target is not None:

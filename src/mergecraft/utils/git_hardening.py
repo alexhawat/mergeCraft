@@ -656,12 +656,69 @@ def _filter_disable_config_pairs(cwd: Path) -> tuple[tuple[str, str], ...]:
     return tuple(pairs)
 
 
+def _effective_filter_cwd(args: Sequence[str], cwd: Path) -> Path:
+    """Return the directory a leading ``-C``/``--git-dir``/``--work-tree`` selects."""
+    current = cwd
+    git_dir: Path | None = None
+    work_tree: Path | None = None
+
+    def _resolve(raw: str) -> Path:
+        path = Path(raw)
+        return path if path.is_absolute() else current / path
+
+    index = 0
+    while index < len(args):
+        token = args[index]
+        if token == "--":
+            break
+        if token == "-C":
+            if index + 1 >= len(args):
+                break
+            current = _resolve(args[index + 1]).resolve()
+            index += 2
+            continue
+        if token.startswith("-C") and len(token) > 2:
+            current = _resolve(token[2:]).resolve()
+            index += 1
+            continue
+        if token in {"--git-dir", "--work-tree"}:
+            if index + 1 >= len(args):
+                break
+            value = _resolve(args[index + 1])
+            if token == "--git-dir":
+                git_dir = value
+            else:
+                work_tree = value
+            index += 2
+            continue
+        if token.startswith("--git-dir="):
+            git_dir = _resolve(token.split("=", 1)[1])
+            index += 1
+            continue
+        if token.startswith("--work-tree="):
+            work_tree = _resolve(token.split("=", 1)[1])
+            index += 1
+            continue
+        if token in {"-c", "--config-env", "--namespace"}:
+            index += 2
+            continue
+        if token.startswith("-"):
+            index += 1
+            continue
+        break
+    if work_tree is not None:
+        return work_tree
+    if git_dir is not None:
+        return git_dir.parent if git_dir.name == ".git" else git_dir
+    return current
+
+
 def _config_pairs_for(args: Sequence[str], *, cwd: Path) -> tuple[tuple[str, str], ...]:
     sub_index = _skip_global_opts(args, 0)
     subcommand = args[sub_index] if sub_index < len(args) else ""
     if subcommand not in _FILTER_SENSITIVE_SUBCOMMANDS:
         return ()
-    return _filter_disable_config_pairs(cwd)
+    return _filter_disable_config_pairs(_effective_filter_cwd(args, cwd))
 
 
 def offline_filter_config_pairs(args: Sequence[str], *, cwd: Path) -> tuple[tuple[str, str], ...]:

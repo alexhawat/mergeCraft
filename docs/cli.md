@@ -118,10 +118,12 @@ git configuration and environment overrides (`GIT_CONFIG_GLOBAL`,
 `GIT_EXTERNAL_DIFF`), pin diff output (including
 `diff.suppressBlankEmpty=false` and `core.abbrev=auto`), and make
 attribute-selected clean, smudge and process filter drivers inert so those
-operations never run a configured filter. Read-only object lookups in other
-local-review helpers, such as `rev-parse`, `cat-file`, `ls-tree` and `show`,
-keep the safe `git_argv` configuration pins and do not run filters. The
-fixed-tier commands do not read the global config, so a global `safe.directory`
+operations never run a configured filter. The hosted Action path keeps its
+existing git behavior for these calls, including repository smudge/clean
+filters such as Git LFS. Read-only object lookups in other local-review
+helpers, such as `rev-parse`, `cat-file`, `ls-tree` and `show`, keep the safe
+`git_argv` configuration pins and do not run filters. The fixed-tier commands
+do not read the global config, so a global `safe.directory`
 entry is not an ownership exemption: a repository the ownership check refuses
 exits with the configuration-error code and a message naming `safe.directory`
 and the path. The materialized diff path is printed on the CLI console,

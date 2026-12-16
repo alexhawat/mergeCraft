@@ -1,4 +1,5 @@
 {
+    "tests/analyzers/test_baseline_suppression.py::test_base_worktree_checkout_never_runs_attribute_filter": 0.1778869992122054,
     "tests/analyzers/test_sibling_worktree_trust.py::test_nested_separate_repository_below_review_root_is_untrusted": 0.11549695767462254,
     "tests/analyzers/test_sibling_worktree_trust.py::test_plain_subdirectory_of_the_same_repository_is_trusted": 0.09010212495923042,
     "tests/cli/test_diff_review_flag_conflicts.py::test_conflicting_flags_exit_2_before_git[--diff---base]": 0.33431537449359894,
@@ -309,6 +310,8 @@
     "tests/utils/test_offline_diff_filters_and_env.py::test_git_diff_opts_does_not_change_the_diff[staged]": 0.30576387513428926,
     "tests/utils/test_offline_diff_filters_and_env.py::test_git_diff_opts_does_not_change_the_diff[unstaged]": 0.31431037187576294,
     "tests/utils/test_offline_diff_filters_and_env.py::test_global_safe_directory_no_longer_exempts_a_refused_repository": 0.30831649992614985,
+    "tests/utils/test_offline_diff_filters_and_env.py::test_hosted_git_checkout_keeps_lfs_style_smudge_filter": 0.4191957088187337,
+    "tests/utils/test_offline_diff_filters_and_env.py::test_local_mcp_git_tool_c_other_registered_checkout_never_runs_filter": 0.22164429165422916,
     "tests/utils/test_offline_diff_filters_and_env.py::test_local_review_status_reads_the_reviewed_repository_without_filters": 2.4894838323816657,
     "tests/utils/test_offline_diff_filters_and_env.py::test_mcp_git_diff_output_is_unchanged_without_user_config": 0.20019291620701551,
     "tests/utils/test_offline_diff_filters_and_env.py::test_mcp_git_tool_never_runs_gitattributes_filter[diff]": 0.13423833437263966,

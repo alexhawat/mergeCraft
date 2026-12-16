@@ -97,14 +97,35 @@ def should_run_baseline_suppression(*, diff_text: str, base_comparison: str) -> 
     )
 
 
-def _checkout_base_worktree(repo_root: Path, base_ref: str) -> Path | None:
+def _checkout_base_worktree(
+    repo_root: Path, base_ref: str, *, local_review: bool = False
+) -> Path | None:
     worktree = Path(tempfile.mkdtemp(prefix="mergecraft-base-"))
     try:
-        result = run_offline_git(
-            ["worktree", "add", "--detach", str(worktree), base_ref],
-            cwd=repo_root,
-            timeout_s=_GIT_WORKTREE_TIMEOUT_S,
-        )
+        if local_review:
+            result = run_offline_git(
+                ["worktree", "add", "--detach", str(worktree), base_ref],
+                cwd=repo_root,
+                timeout_s=_GIT_WORKTREE_TIMEOUT_S,
+            )
+        else:
+            result = subprocess.run(
+                git_argv(
+                    [
+                        "-C",
+                        str(repo_root),
+                        "worktree",
+                        "add",
+                        "--detach",
+                        str(worktree),
+                        base_ref,
+                    ]
+                ),
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=_GIT_WORKTREE_TIMEOUT_S,
+            )
     except subprocess.TimeoutExpired:
         logger.info(
             "baseline suppression: timed out materializing base worktree at {} after {}s",
@@ -182,6 +203,7 @@ def collect_base_analyzer_findings(
     offline: bool = False,
     allow_repo_binaries: bool = True,
     analyzers_settings: AnalyzersSettings | None = None,
+    local_review: bool = False,
 ) -> BaseCollectionResult:
     """Run the same enabled analyzers at ``base_ref`` and return their findings.
 
@@ -207,7 +229,10 @@ def collect_base_analyzer_findings(
             [*changed_files, *(normalize_repo_path(finding.path) for finding in head_findings)]
         )
     )
-    worktree = _checkout_base_worktree(repo_root, resolved)
+    if local_review:
+        worktree = _checkout_base_worktree(repo_root, resolved, local_review=True)
+    else:
+        worktree = _checkout_base_worktree(repo_root, resolved)
     if worktree is None:
         return BaseCollectionResult(findings=[], collected=False)
     _hand_worktree_to_drop_target(worktree)

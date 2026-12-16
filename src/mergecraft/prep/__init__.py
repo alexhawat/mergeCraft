@@ -29,19 +29,40 @@ _PREP_STEPS: Sequence[PrepDefinition] = (
 )
 
 
-async def _dirty_tracked_paths() -> set[str]:
-    proc = await asyncio.to_thread(run_offline_git, ["diff", "--name-only", "HEAD"], cwd=Path.cwd())
+async def _dirty_tracked_paths(*, local_review: bool = False) -> set[str]:
+    if local_review:
+        completed = await asyncio.to_thread(
+            run_offline_git, ["diff", "--name-only", "HEAD"], cwd=Path.cwd()
+        )
+        if completed.returncode != 0:
+            msg = (
+                "git diff --name-only HEAD failed "
+                f"(exit {completed.returncode}): "
+                f"{(completed.stderr or completed.stdout or '').strip() or '(no stderr)'}"
+            )
+            raise RuntimeError(msg)
+        return {line for line in completed.stdout.splitlines() if line}
+    proc = await asyncio.create_subprocess_exec(
+        *git_argv(["diff", "--name-only", "HEAD"]),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, stderr = await proc.communicate()
     if proc.returncode != 0:
         msg = (
             f"git diff --name-only HEAD failed "
-            f"(exit {proc.returncode}): {(proc.stderr or proc.stdout or '').strip() or '(no stderr)'}"
+            f"(exit {proc.returncode}): {(stderr or b'').decode().strip() or '(no stderr)'}"
         )
         raise RuntimeError(msg)
-    return {line for line in proc.stdout.splitlines() if line}
+    return {line for line in stdout.decode().splitlines() if line}
 
 
-async def _restore_prep_dirtied_files(pre_dirty: set[str]) -> None:
-    dirtied = [path for path in await _dirty_tracked_paths() if path not in pre_dirty]
+async def _restore_prep_dirtied_files(pre_dirty: set[str], *, local_review: bool = False) -> None:
+    dirtied = [
+        path
+        for path in await _dirty_tracked_paths(local_review=local_review)
+        if path not in pre_dirty
+    ]
     if not dirtied:
         return
     proc = await asyncio.create_subprocess_exec(
@@ -64,13 +85,17 @@ async def _restore_prep_dirtied_files(pre_dirty: set[str]) -> None:
     )
 
 
-async def _log_prep_dirtied_files(pre_dirty: set[str]) -> None:
+async def _log_prep_dirtied_files(pre_dirty: set[str], *, local_review: bool = False) -> None:
     """Name tracked files that changed during prep without touching them.
 
     The agent shares the checkout while prep runs, so a changed file may be its
     edit; restoring it would silently revert that work.
     """
-    dirtied = sorted(path for path in await _dirty_tracked_paths() if path not in pre_dirty)
+    dirtied = sorted(
+        path
+        for path in await _dirty_tracked_paths(local_review=local_review)
+        if path not in pre_dirty
+    )
     if dirtied:
         logger.info(
             "» {} tracked file(s) changed while prep ran; left as they are because the "
@@ -157,7 +182,7 @@ async def run_prep_phase(options: PrepOptions | None = None) -> list[PrepResult]
     tracer = get_tracer_from_settings(RepoSettings())
     with tracer.start_span("mergecraft.prep") as _prep_span:
         try:
-            pre_dirty = await _dirty_tracked_paths()
+            pre_dirty = await _dirty_tracked_paths(local_review=opts.local_review)
         except Exception as exc:
             logger.debug("» prep dirty snapshot skipped: {}", exc)
             pre_dirty = set()
@@ -167,9 +192,9 @@ async def run_prep_phase(options: PrepOptions | None = None) -> list[PrepResult]
         finally:
             try:
                 if opts.agent_owned_tree:
-                    await _log_prep_dirtied_files(pre_dirty)
+                    await _log_prep_dirtied_files(pre_dirty, local_review=opts.local_review)
                 else:
-                    await _restore_prep_dirtied_files(pre_dirty)
+                    await _restore_prep_dirtied_files(pre_dirty, local_review=opts.local_review)
             except Exception as exc:
                 logger.debug("» prep restore skipped: {}", exc)
 

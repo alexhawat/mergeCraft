@@ -421,12 +421,12 @@ def test_base_worktree_checkout_timeout_is_a_failure_and_cleans_up(
     seen: list[object] = []
 
     def _hung(argv: list[str], **kwargs: object) -> object:
-        seen.append(kwargs.get("timeout_s"))
+        seen.append(kwargs.get("timeout"))
         Path(created[-1], "partial").write_text("x", encoding="utf-8")
         raise subprocess.TimeoutExpired(cmd=argv, timeout=120)
 
     monkeypatch.setattr(bs.tempfile, "mkdtemp", _mkdtemp)
-    monkeypatch.setattr(bs, "run_offline_git", _hung)
+    monkeypatch.setattr(bs.subprocess, "run", _hung)
 
     assert bs._checkout_base_worktree(tmp_path, "origin/main") is None
     assert seen == [bs._GIT_WORKTREE_TIMEOUT_S]
@@ -453,7 +453,7 @@ def test_base_worktree_failed_checkout_removes_non_empty_temp_tree(
         return subprocess.CompletedProcess(argv, 128, stdout="", stderr="fatal: boom")
 
     monkeypatch.setattr(bs.tempfile, "mkdtemp", _mkdtemp)
-    monkeypatch.setattr(bs, "run_offline_git", _failed)
+    monkeypatch.setattr(bs.subprocess, "run", _failed)
 
     assert bs._checkout_base_worktree(tmp_path, "origin/main") is None
     assert not created[0].exists()
@@ -520,7 +520,7 @@ def test_base_worktree_checkout_never_runs_attribute_filter(tmp_path: Path, monk
     _git("config", "filter.f.clean", str(script))
     _git("config", "filter.f.smudge", str(script))
 
-    worktree = bs._checkout_base_worktree(repo, base)
+    worktree = bs._checkout_base_worktree(repo, base, local_review=True)
     try:
         assert worktree is not None
         assert (worktree / "a.py").read_text(encoding="utf-8") == "x = 1\n"

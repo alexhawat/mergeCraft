@@ -269,6 +269,7 @@ def _prepare_offline_agent(
         mcp_server_url="",
         tmpdir=str(tmpdir),
         pr_approve_enabled=False,
+        local_review=True,
         static_checks=configured_static_checks(settings),
         static_checks_enabled=allow_repo_command_overrides(resolved_tier),
         analyzers_mode="auto",
