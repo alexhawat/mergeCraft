@@ -236,8 +236,19 @@ async def test_an_own_failed_workflow_still_blocks_as_today(tmp_path: Path) -> N
 @pytest.mark.asyncio
 async def test_a_foreign_check_that_is_a_required_context_still_blocks(tmp_path: Path) -> None:
     github = _OriginGitHub(
-        runs=[_dynamic_run("Required Dependabot gate")],
+        runs=[_dynamic_run("Dependabot")],
         rules=_rules_with_context("Required Dependabot gate"),
+        check_runs=[
+            {
+                "id": 93,
+                "name": "Required Dependabot gate",
+                "status": "completed",
+                "conclusion": "failure",
+                "app": {"slug": "github-actions"},
+                "check_suite": {"id": 77},
+                "html_url": "https://example.test/check/93",
+            }
+        ],
     )
     ctx = _ctx(tmp_path, github)
 

@@ -10,6 +10,9 @@ run's outcome or checks; the trajectory records it.
 
 from __future__ import annotations
 
+import asyncio
+import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -27,8 +30,6 @@ from mergecraft.action import review_finalize
 from mergecraft.run_outcome import RunOutcome
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from mergecraft.mcp.context import ToolContext
 
 _REVIEWER_LOGIN = "mergecraft-app[bot]"
@@ -268,7 +269,7 @@ async def test_a_refused_dismissal_leaves_the_passing_run_unchanged_and_is_recor
     ctx = _approving_ctx(tmp_path, github)
     await submit_verdict(ctx, "approve", [])
 
-    record = await run_finalize(ctx, monkeypatch=monkeypatch, real_publish=True)
+    record = await run_finalize(ctx, monkeypatch=monkeypatch, real_publish=True, real_emission=True)
 
     assert record.outcome is RunOutcome.passed
     assert record.publish_calls[-1]["conclusion"] == "success"
@@ -277,3 +278,16 @@ async def test_a_refused_dismissal_leaves_the_passing_run_unchanged_and_is_recor
     assert len(calls) == 1, ctx.tool_state.tool_calls
     assert calls[0].ok is False
     assert str(status) in (calls[0].error or "")
+    assert record.result.evidence_packet_path is not None
+    raw_packet = await asyncio.to_thread(
+        Path(record.result.evidence_packet_path).read_text, encoding="utf-8"
+    )
+    packet = json.loads(raw_packet)
+    rows = [
+        row
+        for row in (packet.get("trajectory") or {}).get("tool_calls", [])
+        if row.get("tool") == "orchestrator.dismiss_change_request"
+    ]
+    assert len(rows) == 1, packet.get("trajectory")
+    assert rows[0]["ok"] is False
+    assert str(status) in (rows[0].get("error") or "")
