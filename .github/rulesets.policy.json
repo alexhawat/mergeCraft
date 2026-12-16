@@ -1,0 +1,17 @@
+{
+  "rulesets": {
+    "protect-main": {
+      "allowed_merge_methods": [
+        "merge"
+      ],
+      "bypass_actors": []
+    },
+    "protect-test": {
+      "allowed_merge_methods": [
+        "merge"
+      ],
+      "bypass_actors": []
+    }
+  },
+  "version": 1
+}

@@ -29,6 +29,7 @@ const ROUTES = [
 ];
 const CONTRACT = 2;
 const OUTSIDE_FRAME = "This page works only inside my-ci";
+const CHANGED_ELSEWHERE = "my-ci's stored data changed elsewhere";
 const READ_ONLY = "my-ci does not run this repository; nothing can be saved from here";
 const THEMES = ["light", "dark"];
 
@@ -53,8 +54,12 @@ const state = {
   addingBackup: null,
   lastDirty: false,
   message: null,
+  status: null,
   banner: null,
   needsReload: false,
+  writing: false,
+  reloadAsked: false,
+  rejectedSetting: null,
   loadBaseText: null,
   loadSettings: null,
   loadPipeline: null,
@@ -98,6 +103,11 @@ function drawShell() {
   }
   if (state.message) {
     shell.appendChild(notice(state.message));
+  }
+  if (state.status) {
+    const status = notice(state.status);
+    status.setAttribute("role", "status");
+    shell.appendChild(status);
   }
   if (state.banner) {
     shell.appendChild(notice(state.banner));
@@ -184,7 +194,47 @@ async function refresh() {
 
 const scheduleRefresh = createRefresher(() => refresh());
 
+/** Take a reload the host asked for: at once, or on request when the draft has edits. */
+function hostReload() {
+  if (state.store && state.store.isDirty()) {
+    state.banner = CHANGED_ELSEWHERE;
+    state.needsReload = true;
+    redraw();
+  } else {
+    context.reloadAll().catch(() => {});
+  }
+}
+
+/**
+ * Ask the host for a write and return its answer. A `reload` event that arrives
+ * before the answer is about this write, not a change made elsewhere; it is taken
+ * afterwards only when the write changed nothing.
+ */
+async function hostWrite(type, payload) {
+  state.writing = true;
+  state.reloadAsked = false;
+  state.status = null;
+  let wrote = false;
+  try {
+    const answer = await bridge.request(type, payload);
+    wrote = !(answer && answer.stored === false);
+    return answer;
+  } finally {
+    state.writing = false;
+    if (state.reloadAsked && !wrote) {
+      hostReload();
+    }
+  }
+}
+
+/** Drop what the page said about an earlier action: the draft has moved on. */
+function clearFeedback() {
+  state.status = null;
+  state.rejectedSetting = null;
+}
+
 function commit(next, logEntries) {
+  clearFeedback();
   const draft = draftNow();
   state.store.push({
     baseText: next.baseText === undefined ? draft.baseText : next.baseText,
@@ -246,7 +296,9 @@ function setSetting(path, value) {
     })
     .then(() => commit({ settings: candidate }, [{ kind: "settings.set", path, value }]))
     .catch(async (error) => {
+      const kept = `The draft keeps ${JSON.stringify(draft.settings[path] ?? null)}.`;
       state.message = error.message;
+      state.rejectedSetting = { path, value, message: `${error.message}. ${kept}` };
       await draw();
     });
 }
@@ -471,8 +523,19 @@ const context = {
       return;
     }
     try {
-      await bridge.request("set-key", { name });
-      await reloadBase();
+      const answer = await hostWrite("set-key", { name });
+      if (!answer || answer.stored !== true) {
+        return;
+      }
+      // Only the stored key names changed: the draft and its history stay.
+      const load = checkReply("load", await bridge.request("load", {}));
+      state.secretNames = load.secretNames;
+      state.status = `Key ${name} stored.`;
+      if (load.revision !== state.revision) {
+        state.banner = CHANGED_ELSEWHERE;
+        state.needsReload = true;
+      }
+      await refresh();
     } catch (error) {
       state.message = error.message;
       redraw();
@@ -494,7 +557,7 @@ const context = {
     }
     const draft = draftNow();
     try {
-      const answer = await bridge.request("save-my-ci", {
+      const answer = await hostWrite("save-my-ci", {
         revision: state.revision,
         settings: draft.settings,
         pipeline: draft.pipeline,
@@ -504,6 +567,7 @@ const context = {
         state.revision = answer.revision;
       }
       state.message = null;
+      state.status = "Saved in my-ci. The change applies from the next run or retry.";
       await afterSave("base");
     } catch (error) {
       await handleRefusal(error);
@@ -515,12 +579,15 @@ const context = {
     }
     const draft = draftNow();
     try {
-      await bridge.request("save-base", {
+      const answer = await hostWrite("save-base", {
         baseCommit: state.base.commit,
         configText: draft.baseText,
         summary,
       });
       state.message = null;
+      const pull = answer && Number.isInteger(answer.number) ? ` #${answer.number}` : "";
+      const url = answer && typeof answer.url === "string" ? `: ${answer.url}` : "";
+      state.status = `Opened pull request${pull}${url}. The change applies after it merges.`;
       await afterSave("my-ci");
     } catch (error) {
       await handleRefusal(error);
@@ -530,12 +597,14 @@ const context = {
     state.needsReload = false;
     state.banner = null;
     state.message = null;
+    clearFeedback();
     await reloadBase();
   },
   undo: () => {
     if (!state.store.undo()) {
       return;
     }
+    clearFeedback();
     sendDirty();
     scheduleRefresh().catch(() => {});
   },
@@ -543,6 +612,7 @@ const context = {
     if (!state.store.redo()) {
       return;
     }
+    clearFeedback();
     sendDirty();
     scheduleRefresh().catch(() => {});
   },
@@ -570,10 +640,11 @@ async function draw() {
 async function reloadBase() {
   const load = checkReply("load", await bridge.request("load", {}));
   applyLoad(load);
+  sendDirty();
   await refresh();
 }
 
-/** Take one `load` answer as the new baseline and draft. */
+/** Take one `load` answer as the new baseline and draft; the caller sends `dirty`. */
 function applyLoad(load) {
   const previous = state.base;
   state.base = load.base;
@@ -589,7 +660,7 @@ function applyLoad(load) {
     log: [],
   };
   state.store = createStore(state.draft);
-  state.lastDirty = false;
+  state.rejectedSetting = null;
   if (previous && previous.commit !== load.base.commit) {
     state.banner = "The default branch has moved since this page read it";
   }
@@ -608,6 +679,9 @@ async function afterSave(keep) {
   const origins = (state.effective && state.effective.origins) || { agents: {}, keys: {} };
   const baseOps = operationsFor(log, origins, "base");
   const load = checkReply("load", await bridge.request("load", {}));
+  // This load is everything the host has, whatever changed before it.
+  state.banner = null;
+  state.needsReload = false;
   applyLoad(load);
   if (keep === "base" && baseOps.length) {
     try {
@@ -643,6 +717,7 @@ async function afterSave(keep) {
       state.message = error.message;
     }
   }
+  sendDirty();
   await refresh();
 }
 
@@ -693,12 +768,10 @@ async function start() {
     if (event.type === "theme") {
       setTheme(event.payload.theme);
     } else if (event.type === "reload") {
-      if (state.store && state.store.isDirty()) {
-        state.banner = "my-ci's stored data changed elsewhere";
-        state.needsReload = true;
-        redraw();
+      if (state.writing) {
+        state.reloadAsked = true;
       } else {
-        context.reloadAll().catch(() => {});
+        hostReload();
       }
     }
   });
