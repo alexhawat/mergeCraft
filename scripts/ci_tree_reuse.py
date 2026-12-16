@@ -34,6 +34,7 @@ DEFAULT_REPOSITORY = "alexhawat/mergeCraft"
 API_ROOT = "https://api.github.com"
 PROOF_ARTIFACT = "ci-tree-proof"
 PROOF_FILENAME = "ci-tree-proof.json"
+COVERAGE_ARTIFACT = "mergecraft-coverage-json"
 CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
 MAX_RUN_PAGES = 10
 
@@ -170,6 +171,16 @@ def find_reuse(
                     continue
                 if proof.get("unit") != "success" or proof.get("coverage") != "success":
                     return ReuseDecision(False, None, "tree proof results are not successful")
+                coverage_present = any(
+                    isinstance(item, dict)
+                    and item.get("name") == COVERAGE_ARTIFACT
+                    and item.get("expired") is False
+                    for item in artifacts
+                )
+                if not coverage_present:
+                    return ReuseDecision(
+                        False, None, "promotion proof has no non-expired coverage artifact"
+                    )
                 return ReuseDecision(
                     True, run_id, f"reusing promotion run {run_id} for tree {tree}"
                 )

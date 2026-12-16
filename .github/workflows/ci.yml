@@ -655,11 +655,11 @@ jobs:
               sys.exit(1)
           PYCODE
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'pull_request' && github.base_ref == 'main' && matrix.python == '3.14'
+        if: github.event_name == 'pull_request' && github.base_ref == 'main' && matrix.python == '3.14' && needs.changes.outputs.code == 'true'
         with:
           persist-credentials: false
       - name: Write tested tree proof
-        if: github.event_name == 'pull_request' && github.base_ref == 'main' && matrix.python == '3.14'
+        if: github.event_name == 'pull_request' && github.base_ref == 'main' && matrix.python == '3.14' && needs.changes.outputs.code == 'true'
         env:
           UNIT_RESULT: ${{ needs.test.result }}
           COVERAGE_RESULT: ${{ needs.coverage-gate.result }}
@@ -668,7 +668,7 @@ jobs:
           tree="$(git rev-parse HEAD^{tree})"
           printf '{"tree":"%s","unit":"%s","coverage":"%s"}\n' "$tree" "$UNIT_RESULT" "$COVERAGE_RESULT" > ci-tree-proof.json
       - name: Upload tested tree proof
-        if: github.event_name == 'pull_request' && github.base_ref == 'main' && matrix.python == '3.14'
+        if: github.event_name == 'pull_request' && github.base_ref == 'main' && matrix.python == '3.14' && needs.changes.outputs.code == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ci-tree-proof
