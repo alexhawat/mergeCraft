@@ -68,7 +68,7 @@ def _init_repo(tmp_path: Path) -> Path:
     _git(repo, "init", "-q", "-b", "main")
     _git(repo, "config", "user.email", "test@example.invalid")
     _git(repo, "config", "user.name", "Test")
-    (repo / "a.py").write_text("one\n", encoding="utf-8")
+    (repo / "a.py").write_text("one\n\nthree\n", encoding="utf-8")
     _git(repo, "add", ".")
     _git(repo, "commit", "-q", "-m", "init")
     return repo
@@ -92,12 +92,12 @@ def _set(config: Path, pairs: tuple[tuple[str, str], ...]) -> None:
 
 def _prepare(repo: Path, mode: str) -> None:
     if mode in {"default", "staged", "unstaged"}:
-        (repo / "a.py").write_text("one\ntwo\nthree\n", encoding="utf-8")
+        (repo / "a.py").write_text("one\n\ntwo\nthree\n", encoding="utf-8")
     if mode == "staged":
         _git(repo, "add", "a.py")
     if mode == "range":
         _git(repo, "checkout", "-q", "-b", "feature")
-        (repo / "a.py").write_text("one\ntwo\n", encoding="utf-8")
+        (repo / "a.py").write_text("one\n\ntwo\n", encoding="utf-8")
         _git(repo, "add", "a.py")
         _git(repo, "commit", "-q", "-m", "feature")
         _git(repo, "checkout", "-q", "feature")
@@ -400,5 +400,66 @@ def test_diff_is_identical_under_diff_order_file(tmp_path: Path, monkeypatch: Mo
     clean, changed = _identical_under(
         repo, tmp_path, monkeypatch, (("diff.orderFile", str(order)),)
     )
+
+    assert changed == clean
+
+
+# --- Configuration read from the global file or the environment (§X10) -----
+
+_CONFIG_CASES = [
+    ("diff.suppressBlankEmpty", "true"),
+    ("core.abbrev", "12"),
+]
+
+
+@pytest.mark.parametrize(("key", "value"), _CONFIG_CASES, ids=[key for key, _ in _CONFIG_CASES])
+@pytest.mark.parametrize("mode", MODES)
+def test_diff_is_identical_under_diff_output_config_key(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    mode: str,
+    key: str,
+    value: str,
+) -> None:
+    """``diff.suppressBlankEmpty`` and ``core.abbrev`` in the global config change nothing."""
+    repo = _init_repo(tmp_path)
+    _prepare(repo, mode)
+    config = _empty_config(tmp_path, monkeypatch)
+
+    clean = _materialize(repo, tmp_path / "clean", mode)
+
+    _set(config, ((key, value),))
+    changed = _materialize(repo, tmp_path / "hostile", mode)
+
+    assert changed == clean
+
+
+@pytest.mark.parametrize(("key", "value"), _CONFIG_CASES, ids=[key for key, _ in _CONFIG_CASES])
+@pytest.mark.parametrize("mechanism", ["count", "parameters"])
+@pytest.mark.parametrize("mode", MODES)
+def test_diff_is_identical_under_config_environment_mechanism(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+    mode: str,
+    mechanism: str,
+    key: str,
+    value: str,
+) -> None:
+    """Git's ``GIT_CONFIG_COUNT`` / ``GIT_CONFIG_PARAMETERS`` cannot change the diff."""
+    repo = _init_repo(tmp_path)
+    _prepare(repo, mode)
+    _empty_config(tmp_path, monkeypatch)
+
+    clean = _materialize(repo, tmp_path / "clean", mode)
+
+    monkeypatch.delenv("GIT_CONFIG_PARAMETERS", raising=False)
+    monkeypatch.delenv("GIT_CONFIG_COUNT", raising=False)
+    if mechanism == "count":
+        monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+        monkeypatch.setenv("GIT_CONFIG_KEY_0", key)
+        monkeypatch.setenv("GIT_CONFIG_VALUE_0", value)
+    else:
+        monkeypatch.setenv("GIT_CONFIG_PARAMETERS", f"'{key}={value}'")
+    changed = _materialize(repo, tmp_path / "hostile", mode)
 
     assert changed == clean
