@@ -10,7 +10,7 @@
 # Check names (add to the ruleset only if the owner wants them to block):
 #   Compat smoke (py3.12) / Compat smoke (py3.13)
 #   Compat unit (py3.12 1/2) ... Compat unit (py3.13 2/2)
-#   Extras (agents + harbor, py3.13)
+#   Extras (agents + harbor + langfuse, py3.13)
 #   macOS unit (py3.14)
 name: CI matrix
 
@@ -157,7 +157,7 @@ jobs:
   # when the optional extra is missing. Install both and prove the import first, so
   # a silent importorskip can never again stand in for a pass.
   extras:
-    name: Extras (agents + harbor, py3.13)
+    name: Extras (agents + harbor + langfuse, py3.13)
     needs: changes
     if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
     runs-on: ubuntu-latest
@@ -170,13 +170,13 @@ jobs:
         with:
           python-version: "3.13"
         env:
-          MERGECRAFT_UV_EXTRAS: tracing --extra agents --extra harbor
+          MERGECRAFT_UV_EXTRAS: tracing --extra agents --extra harbor --extra langfuse
       - name: The extras are importable
         run: |
-          .venv-dev/bin/python -c "import agents, harbor; print('agents and harbor import')"
+          .venv-dev/bin/python -c "import agents, harbor, langfuse"
       - name: Unit tests for the optional backends
         run: |
-          .venv-dev/bin/python -m pytest tests/agents_sdk tests/harbor -q --tb=short \
+          .venv-dev/bin/python -m pytest tests/agents_sdk tests/harbor tests/evals/test_langfuse_sdk.py -q --tb=short \
             --strict-markers -m "not live and not integration" -rs -p no:randomly \
             | tee "$RUNNER_TEMP/extras.log"
           if grep -q "could not import" "$RUNNER_TEMP/extras.log"; then
