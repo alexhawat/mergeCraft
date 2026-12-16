@@ -1,4 +1,4 @@
-"""W1.4 — registry multiplicity for agent roster (wave plan 11, green after W5)."""
+"""W1.4 — registry multiplicity for agent roster (wave plan 11, historical wave W5)."""
 
 from __future__ import annotations
 

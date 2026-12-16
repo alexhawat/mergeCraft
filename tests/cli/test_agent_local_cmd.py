@@ -1,4 +1,4 @@
-"""W1.3 — ``mergecraft agent-local`` scope (wave plan 11, green after W4)."""
+"""W1.3 — ``mergecraft agent-local`` scope (wave plan 11, historical wave W4)."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""W1.3 — green-CI SARIF ingest contracts (lane D, green after W4)."""
+"""W1.3 — green-CI SARIF ingest contracts (lane D, historical wave W4)."""
 
 from __future__ import annotations
 

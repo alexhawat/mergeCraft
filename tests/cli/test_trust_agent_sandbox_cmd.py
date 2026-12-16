@@ -1,4 +1,4 @@
-"""W1.1b — trust agentSandbox CLI surface (wave plan 15, green after W2)."""
+"""W1.1b — trust agentSandbox CLI surface (wave plan 15, historical wave W2)."""
 
 from __future__ import annotations
 

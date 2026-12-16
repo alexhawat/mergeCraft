@@ -1,4 +1,4 @@
-"""W1.3 — credential probe consolidation (wave plan 15, green after W4)."""
+"""W1.3 — credential probe consolidation (wave plan 15, historical wave W4)."""
 
 from __future__ import annotations
 

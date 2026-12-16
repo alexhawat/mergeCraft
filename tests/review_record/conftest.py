@@ -55,7 +55,7 @@ def make_scoped_finding(
     **overrides: Any,
 ) -> Finding:
     if not finding_scope_field_available():
-        pytest.fail("Finding.scope is not defined yet (green after W2)")
+        pytest.fail("Finding.scope is not defined yet (historical wave W2)")
     kwargs = base_finding_kwargs(
         severity=severity,
         introduced_by_pr=introduced_by_pr,

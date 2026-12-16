@@ -1,4 +1,4 @@
-"""W1.1 — provider cascade decide-step contracts (lane D, green after W3)."""
+"""W1.1 — provider cascade decide-step contracts (lane D, historical wave W3)."""
 
 from __future__ import annotations
 

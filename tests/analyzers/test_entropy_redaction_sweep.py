@@ -1,4 +1,4 @@
-"""W1.5 — entropy redaction evidence sweep (wave plan 15, green after W6)."""
+"""W1.5 — entropy redaction evidence sweep (wave plan 15, historical wave W6)."""
 
 from __future__ import annotations
 

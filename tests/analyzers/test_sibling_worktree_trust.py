@@ -114,7 +114,7 @@ def test_tmp_clone_is_untrusted(tmp_path: Path) -> None:
     """W7.2 — a clone under a temp dir stays untrusted (NOT xfail).
 
     Uses the existing cloned=True path; the current code already handles this
-    correctly and must stay green after W8.
+    correctly and must stay green (since wave W8).
     """
     primary, _sibling = _setup_repo_with_worktree(tmp_path)
     clone = tmp_path / "clone"

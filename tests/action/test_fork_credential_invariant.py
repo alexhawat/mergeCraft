@@ -1,4 +1,4 @@
-"""W1.1 / D2b — action-side fork + credential invariant (wave 15, green after W2)."""
+"""W1.1 / D2b — action-side fork + credential invariant (wave 15, historical wave W2)."""
 
 from __future__ import annotations
 

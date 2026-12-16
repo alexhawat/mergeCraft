@@ -1,4 +1,4 @@
-"""Plan 13 W1.1 — git tool containment RED contracts (green after W2)."""
+"""Plan 13 W1.1 — git tool containment RED contracts (historical wave W2)."""
 
 from __future__ import annotations
 
