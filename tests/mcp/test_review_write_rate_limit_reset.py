@@ -158,9 +158,11 @@ async def test_primary_limit_uses_the_deadline_budget_not_the_default(
     ctx.tool_state.agent_deadline_s = 200.0
     await submit_verdict(ctx, "request_changes", [finding("Unchecked index.")])
 
-    with pytest.raises(GitHubRateLimitExceeded):
+    with pytest.raises(GitHubRateLimitExceeded) as caught:
         await publish_pull_request_review(ctx)
 
+    assert caught.value.budget_s > 70, caught.value
+    assert caught.value.budget_s <= 80, caught.value
     assert len(github.review_payloads) == 1
     assert sleeps == []
 
