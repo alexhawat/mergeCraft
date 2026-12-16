@@ -27,6 +27,8 @@ RETAINED_TOOL_FIELDS = {
     "agent_started_monotonic",
     "attempt_id",
     "author",
+    "approval_check_run_head",
+    "approval_check_run_id",
     "author_association",
     "authority_trust",
     "autopromote_learnings",

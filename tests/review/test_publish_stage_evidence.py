@@ -128,7 +128,7 @@ async def test_failure_before_the_publish_stage_writes_no_packet(
 async def test_mid_run_publication_does_not_freeze_the_packet_before_the_roster(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from mergecraft.findings.fix_brief import fix_brief_path, read_fix_brief
+    from mergecraft.findings.fix_brief import fix_brief_path
     from tests.support import publication
 
     head_sha = "a" * 40
@@ -160,14 +160,13 @@ async def test_mid_run_publication_does_not_freeze_the_packet_before_the_roster(
     assert _ROSTER_BODY in bodies, "the roster's finding is missing from the run's packet"
     assert _PRIMARY_BODY in bodies
 
-    # Request-changes is a completed review: fixes must include late roster findings.
-    assert record.outcome is RunOutcome.passed
+    # The mid-run publication lacked the late roster finding inline, so the run is
+    # inconclusive and writes no completed-review fix brief; the packet still has both.
+    assert record.outcome is RunOutcome.inconclusive
     assert record.result.evidence_packet_path is not None
-    brief = read_fix_brief(fix_brief_path(Path(record.result.evidence_packet_path)))
-    assert brief.reviewed_head_sha == head_sha
-    assert brief.change_id == reported.change_id
-    assert {row.message for row in brief.findings} == {_PRIMARY_BODY, _ROSTER_BODY}
-    assert all(row.status == "actionable" for row in brief.findings)
+    brief_path = fix_brief_path(Path(record.result.evidence_packet_path))
+    assert head_sha == reported.reviewed_head_sha
+    assert not brief_path.exists()
 
 
 @pytest.mark.parametrize("verdict", ["approve", "request_changes"])
