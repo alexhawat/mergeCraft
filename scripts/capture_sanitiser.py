@@ -119,6 +119,34 @@ _ACCOUNT_KEYS: Final[frozenset[str]] = frozenset(
     }
 )
 
+#: D8 — identifiers the Codex and OpenCode streams carry. Keyed by the
+#: normalised field name (lowercase, hyphens as underscores); value is
+#: ``(rule, placeholder template)``. A value matching the shared provider-id
+#: pattern still uses its existing stable provider placeholder.
+_IDENTIFIER_FIELDS: Final[dict[str, tuple[str, str]]] = {
+    "thread_id": ("thread_id", "thread-placeholder-{n}"),
+    "item_id": ("codex_item_id", "item-placeholder-{n}"),
+    "call_id": ("codex_item_id", "call-placeholder-{n}"),
+    "tool_call_id": ("codex_item_id", "call-placeholder-{n}"),
+    "callid": ("codex_item_id", "call-placeholder-{n}"),
+    "session_id": ("opencode_session_id", "session-placeholder-{n}"),
+    "sessionid": ("opencode_session_id", "session-placeholder-{n}"),
+    "message_id": ("opencode_message_id", "message-placeholder-{n}"),
+    "messageid": ("opencode_message_id", "message-placeholder-{n}"),
+    "request_id": ("request_id", "request-placeholder-{n}"),
+    "x_request_id": ("request_id", "request-placeholder-{n}"),
+    "organization_id": ("organization_id", "organization-placeholder-{n}"),
+    "organisation_id": ("organization_id", "organization-placeholder-{n}"),
+    "organizationid": ("organization_id", "organization-placeholder-{n}"),
+    "organisationid": ("organization_id", "organization-placeholder-{n}"),
+    "org_id": ("organization_id", "organization-placeholder-{n}"),
+    "organization": ("organization_id", "organization-placeholder-{n}"),
+    "organisation": ("organization_id", "organization-placeholder-{n}"),
+    "project_id": ("project_id", "project-placeholder-{n}"),
+    "projectid": ("project_id", "project-placeholder-{n}"),
+    "project": ("project_id", "project-placeholder-{n}"),
+}
+
 _TOKEN_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
     re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
     re.compile(r"gh[pso]_[A-Za-z0-9]{20,}"),
@@ -382,6 +410,22 @@ class CaptureState:
         #: Numbers the capture holds legitimately (a non-id integer field, a pull
         #: or issue number in a URL); an id equal to one is not searched in text.
         self.kept_numbers: set[str] = set()
+        #: D8 — raw identifier value -> placeholder, so the same value in text
+        #: gets the same placeholder as in its field.
+        self._identifiers: dict[str, str] = {}
+
+    def known_identifier(self, value: str) -> str | None:
+        """Return the placeholder already given to an identifier value, if any."""
+        return self._identifiers.get(value)
+
+    def remember_identifier(self, value: str, placeholder: str) -> None:
+        """Keep one identifier value mapped to its placeholder for text rewrites."""
+        if value and "-placeholder-" not in value:
+            self._identifiers.setdefault(value, placeholder)
+
+    def identifiers(self) -> tuple[tuple[str, str], ...]:
+        """Return the remembered identifier pairs, longest raw value first."""
+        return tuple(sorted(self._identifiers.items(), key=lambda item: len(item[0]), reverse=True))
 
     def reserve_numbers(self, text: str) -> None:
         """Keep every number ``text`` holds out of the numeric placeholders.
@@ -449,6 +493,42 @@ class CaptureState:
         return tuple(
             {"rule": rule, "count": count} for rule, count in self._counts.items() if count
         )
+
+
+def _identifier_spec(key: str | None) -> tuple[str, str] | None:
+    """Return the D8 (rule, template) for an identifier field key, else ``None``."""
+    if not isinstance(key, str) or not key:
+        return None
+    folded = key.replace("-", "_").lower()
+    mapped = _IDENTIFIER_FIELDS.get(folded)
+    if mapped is not None:
+        return mapped
+    if len(key) > 2 and key[-2:] in {"ID", "Id"}:
+        return ("identifier", "id-placeholder-{n}")
+    return None
+
+
+def _identifier_placeholder(value: str, state: CaptureState, *, rule: str, template: str) -> str:
+    """Return the stable placeholder for one D8 identifier value."""
+    if "-placeholder-" in value:
+        return value
+    existing = state.known_identifier(value)
+    if existing is not None:
+        return existing
+    if _PROVIDER_ID_PATTERN.fullmatch(value):
+        placeholder = _replace_provider_ids(value, state)
+    else:
+        placeholder = state.placeholder(rule, value, template)
+    state.remember_identifier(value, placeholder)
+    return placeholder
+
+
+def _replace_known_identifiers(text: str, state: CaptureState) -> str:
+    """Replace an identifier already given a placeholder in a field inside free text."""
+    for value, placeholder in state.identifiers():
+        pattern = re.compile(r"(?<![A-Za-z0-9_-])" + re.escape(value) + r"(?![A-Za-z0-9_-])")
+        text = pattern.sub(lambda _match, replacement=placeholder: replacement, text)
+    return text
 
 
 def _is_id_key(key: str | None) -> bool:
@@ -536,6 +616,15 @@ def _collect_value(value: Any, state: CaptureState, key: str | None = None) -> N
     elif isinstance(value, int):
         state.kept_numbers.add(str(value))
     elif isinstance(value, str):
+        spec = _identifier_spec(key)
+        if (
+            spec is not None
+            and value
+            and "-placeholder-" not in value
+            and not _UUID_PATTERN.fullmatch(value)
+            and not _SHA_PATTERN.fullmatch(value)
+        ):
+            _identifier_placeholder(value, state, rule=spec[0], template=spec[1])
         embedded = _embedded_document(value)
         if embedded is not None:
             _collect_value(embedded, state)
@@ -846,6 +935,7 @@ def _apply_text_rules(text: str, state: CaptureState) -> str:
     text = _replace_avatar_paths(text, state)
     text = _replace_github_account_paths(text, state)
     text = _replace_url_ids(text, state)
+    text = _replace_known_identifiers(text, state)
     # Run identifiers and SHAs go before tokens: the entropy heuristic of
     # redact_secrets redacts some of them and keeps others, which breaks a
     # parser test that follows one session across lines.
@@ -887,6 +977,9 @@ def _rewrite_key(name: str, state: CaptureState) -> str:
     rewrites ordinary keys (``user_view_type``). The post-check scans keys
     like any other text.
     """
+    known = state.known_identifier(name)
+    if known is not None:
+        return known
     if _UUID_PATTERN.fullmatch(name):
         return _replace_uuids(name, state)
     name = _replace_workdirs(name, state)
@@ -926,6 +1019,9 @@ def _rewrite_value(value: Any, state: CaptureState, key: str | None = None) -> A
     if _is_account_key(key) and isinstance(value, str) and value != "":
         return _account_placeholder(value, state)
     if isinstance(value, str):
+        spec = _identifier_spec(key)
+        if spec is not None and value != "" and "-placeholder-" not in value:
+            return _identifier_placeholder(value, state, rule=spec[0], template=spec[1])
         return _apply_rules(_rewrite_embedded(value, state), state)
     return value
 
@@ -944,6 +1040,9 @@ def _rewrite_ids(value: Any, state: CaptureState, key: str | None = None) -> Any
     if _is_account_key(key) and isinstance(value, str) and value != "":
         return _account_placeholder(value, state)
     if isinstance(value, str):
+        spec = _identifier_spec(key)
+        if spec is not None and value != "" and "-placeholder-" not in value:
+            return _identifier_placeholder(value, state, rule=spec[0], template=spec[1])
         return _rewrite_embedded(value, state)
     return value
 

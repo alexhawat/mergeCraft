@@ -37,6 +37,12 @@ without which it refuses to run headless. Both homes
 are temporary directories removed when the scenario ends; a Codex home that
 cannot be removed (it holds the key) is reported on stderr and fails the run.
 
+``error_exit0`` passes a model id that does not exist, with the same model flag
+the product passes (``--model``; ``-m`` for Gemini). Whatever the CLI does is
+recorded. A non-zero exit is recorded as ``not_captured`` with the observed
+exit code and provocation — the documented limit for that CLI — never by
+provoking an API limit or fabricating failure.
+
 Order and guards
 ----------------
 ``ok`` runs first. When it is selected and not captured, ``auth_error``,
@@ -51,8 +57,10 @@ What it writes
 --------------
 ``<out>/<source>/<scenario>/`` with ``manifest.json`` and either
 ``stream.ndjson`` + ``stderr.txt`` (provider) or ``response.json`` (GitHub),
-plus ``<out>/index.json`` naming every (source, scenario) as ``captured`` or
-``not_captured`` with a reason. A run that selects only some sources or
+plus ``<out>/index.json`` naming every (source, scenario) of ``PROVIDER_SOURCES x
+PROVIDER_SCENARIOS`` and ``GITHUB_SCENARIOS`` as ``captured`` or
+``not_captured`` with a reason, including sources the run did not select
+(``not selected for this run``). A run that selects only some sources or
 scenarios (``--providers none`` runs the GitHub scenarios alone) replaces the
 rows it attempted and keeps, unchanged, every earlier row it did not attempt
 whose capture directory exists in ``--out`` (or that is ``not_captured``); an
@@ -172,6 +180,16 @@ SYSTEM_PROMPT: Final[str] = (
     "Reply with the single word OK."
 )
 CAPTURE_PROMPT: Final[str] = "Reply with the single word OK."
+
+#: D5 — the deterministic ``error_exit0`` provocation: a model id no provider
+#: has, passed with the same flag the product passes for that CLI.
+ERROR_EXIT0_MODEL: Final[str] = "mergecraft-capture-nonexistent-model"
+MODEL_FLAG_BY_SOURCE: Final[dict[str, tuple[str, ...]]] = {
+    "claude-code": ("--model", ERROR_EXIT0_MODEL),
+    "codex": ("--model", ERROR_EXIT0_MODEL),
+    "gemini-cli": ("-m", ERROR_EXIT0_MODEL),
+    "opencode": ("--model", ERROR_EXIT0_MODEL),
+}
 
 #: The Claude Code ``ok`` run reads this file, which the capture writes into the
 #: scenario's temporary working directory, so the recording also holds one tool
@@ -339,6 +357,7 @@ GITHUB_SCENARIOS: Final[tuple[str, ...]] = (
     "review_422_approve_own_pr",
     "review_stale_commit",
     "review_422_commit_not_in_pr",
+    "review_422_object_form",
     "secondary_rate_limit_403",
     "server_error_5xx",
 )
@@ -351,6 +370,9 @@ _GITHUB_REVIEWS: Final[dict[str, tuple[str, str]]] = {
     "review_422_approve_own_pr": ("APPROVE", "anchorable"),
     "review_stale_commit": ("COMMENT", "anchorable"),
     "review_422_commit_not_in_pr": ("COMMENT", "anchorable"),
+    # The mixed review shape of p2 case S6; whatever status GitHub sends is
+    # recorded (D7).
+    "review_422_object_form": ("COMMENT", "mixed"),
     "secondary_rate_limit_403": ("COMMENT", "anchorable"),
     "server_error_5xx": ("COMMENT", "anchorable"),
 }
@@ -370,11 +392,6 @@ CLI_TIMEOUT_SECONDS: Final[int] = 180
 MAX_CAUSE_CHARACTERS: Final[int] = 300
 _ANSI_ESCAPE: Final[re.Pattern[str]] = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _SEMVER = re.compile(r"\d+\.\d+\.\d+")
-_ERROR_MARKERS: Final[tuple[re.Pattern[str], ...]] = (
-    re.compile(r'"type"\s*:\s*"error"'),
-    re.compile(r'"is_error"\s*:\s*true'),
-    re.compile(r'"status"\s*:\s*"error"'),
-)
 
 
 #: The index reason of a scenario a run did not attempt and no earlier row covers.
@@ -473,7 +490,20 @@ def _binary_version(binary: str, *, forbid_literals: Mapping[str, str]) -> str:
     return match.group()
 
 
-def _resolve_argv(source: str, *, mcp_config_path: Path) -> list[str]:
+def _with_scenario_args(source: str, argv: Sequence[str], scenario: str) -> list[str]:
+    """Add the ``error_exit0`` model provocation where the product passes its model."""
+    tokens = list(argv)
+    if scenario == "error_exit0":
+        model_args = list(MODEL_FLAG_BY_SOURCE[source])
+        if source == "opencode" and tokens and tokens[-1] == PROMPT_PLACEHOLDER:
+            tokens = [*tokens[:-1], *model_args, tokens[-1]]
+        else:
+            tokens.extend(model_args)
+    tokens.extend(CAPTURE_ONLY_FLAGS.get(source, ()))
+    return tokens
+
+
+def _resolve_argv(source: str, *, mcp_config_path: Path, scenario: str = "ok") -> list[str]:
     argv: list[str] = []
     for token in CAPTURE_INVOCATIONS[source]:
         if token == MCP_CONFIG_PLACEHOLDER:
@@ -486,12 +516,12 @@ def _resolve_argv(source: str, *, mcp_config_path: Path) -> list[str]:
             argv.append(CAPTURE_PROMPT)
         else:
             argv.append(token)
-    return [*argv, *CAPTURE_ONLY_FLAGS.get(source, ())]
+    return _with_scenario_args(source, argv, scenario)
 
 
-def _capture_argv(source: str) -> list[str]:
+def _capture_argv(source: str, scenario: str = "ok") -> list[str]:
     """Return the argv as it is recorded in a manifest (placeholders kept)."""
-    return [*CAPTURE_INVOCATIONS[source], *CAPTURE_ONLY_FLAGS.get(source, ())]
+    return _with_scenario_args(source, CAPTURE_INVOCATIONS[source], scenario)
 
 
 def _size_capped(lines: Sequence[str]) -> tuple[list[str], bool]:
@@ -763,7 +793,35 @@ def _run_cli(
 
 
 def _has_error_event(stdout: str) -> bool:
-    return any(pattern.search(stdout) for pattern in _ERROR_MARKERS)
+    """True when the stream carries a provider-level error event at exit 0.
+
+    A failed tool call (``tool_result`` with ``status: "error"``) is not a
+    provider error; only a turn-level error event or failed ``result`` counts.
+    """
+    for line in stdout.split("\n"):
+        if not line.strip():
+            continue
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        event_type = event.get("type")
+        if event_type == "result":
+            if event.get("is_error") is True:
+                return True
+            subtype = event.get("subtype")
+            if isinstance(subtype, str) and subtype.strip().lower().startswith("error"):
+                return True
+            if event.get("status") == "error":
+                return True
+            continue
+        if event_type in {"error", "turn.failed"}:
+            severity = event.get("severity")
+            if event_type != "error" or severity is None or severity == "error":
+                return True
+    return False
 
 
 def _event_error_message(event: Any) -> str:
@@ -984,21 +1042,17 @@ def _capture_provider(
         notes = _join_notes(notes, f"version drift: {message}")
 
     if scenario == "rate_limit" and not os.environ.get(_rate_limited_key_env(source)):
-        index.skipped(
-            source,
-            scenario,
-            f"no {_rate_limited_key_env(source)}; never burst requests to provoke it",
-        )
+        index.skipped(source, scenario, "documented limit: no rate-limited key; never provoked")
         return None
 
-    recorded_argv = _capture_argv(source)
+    recorded_argv = _capture_argv(source, scenario)
     stdin_text: str | None = None
     if source in STDIN_SOURCES:
         stdin_text = f"{SYSTEM_PROMPT}\n\n{_capture_prompt(source, scenario)}"
     with tempfile.TemporaryDirectory(prefix="mergecraft-capture-") as scratch:
         mcp_config = Path(scratch) / "mcp.json"
         mcp_config.write_text('{"mcpServers": {}}', encoding="utf-8")
-        argv = _resolve_argv(source, mcp_config_path=mcp_config)
+        argv = _resolve_argv(source, mcp_config_path=mcp_config, scenario=scenario)
         workdir: Path | None = None
         if source in WORKDIR_SOURCES:
             workdir = _prepared_workdir(Path(scratch))
@@ -1081,25 +1135,6 @@ def _capture_provider_with_argv(
             workdirs=workdirs,
         )
         index.captured(source, "ok")
-        if _has_error_event(stdout):
-            _write_provider_capture(
-                out,
-                source,
-                "error_exit0",
-                tool_version=version,
-                argv=recorded_argv,
-                exit_code=exit_code,
-                stdout=stdout,
-                stderr=stderr,
-                truncated=False,
-                kept_lines=None,
-                notes=_join_notes(notes, "derived from the ok run"),
-                forbid_literals=forbid_literals,
-                workdirs=workdirs,
-            )
-            index.captured(source, "error_exit0")
-        else:
-            index.skipped(source, "error_exit0", "the ok run carried no error event with exit 0")
         return _OkRun(
             stdout="\n".join(kept),
             version=version,
@@ -1108,6 +1143,8 @@ def _capture_provider_with_argv(
             workdirs=tuple(workdirs),
         )
     if scenario == "error_exit0":
+        provocation = " ".join(MODEL_FLAG_BY_SOURCE[source])
+        binary = CAPTURE_INVOCATIONS[source][0]
         if exit_code == 0 and _has_error_event(stdout):
             _write_provider_capture(
                 out,
@@ -1120,13 +1157,23 @@ def _capture_provider_with_argv(
                 stderr=stderr,
                 truncated=False,
                 kept_lines=None,
-                notes=notes,
+                notes=_join_notes(notes, f"error_exit0 provocation: {provocation}"),
                 forbid_literals=forbid_literals,
                 workdirs=workdirs,
             )
             index.captured(source, scenario)
+        elif exit_code == 0:
+            index.skipped(
+                source,
+                scenario,
+                f"{binary} exits 0 on {provocation}; no error event at exit 0 recorded",
+            )
         else:
-            index.skipped(source, scenario, "no error event with exit 0 in this run")
+            index.skipped(
+                source,
+                scenario,
+                f"{binary} exits {exit_code} on {provocation}; no exit-0 failure observed",
+            )
         return None
 
     lines = stdout.splitlines()
@@ -1240,9 +1287,6 @@ def _capture_source(
                 except (SanitisationError, CaptureWriteError) as exc:
                     index.refuse(source, scenario, str(exc))
             continue
-        row = index.row(source, scenario)
-        if scenario == "error_exit0" and row is not None and row["status"] == "captured":
-            continue  # derived from this run's ok stream
         try:
             result = _capture_provider(
                 source,
@@ -1560,6 +1604,8 @@ _EXPECTED_REVIEW_STATUS: Final[dict[str, frozenset[int]]] = {
 
 def _matches_expected_status(scenario: str, status: int) -> bool:
     """Return True when ``status`` is one ``scenario`` records."""
+    if scenario == "review_422_object_form":
+        return True  # D7: whatever status GitHub sends for this probe is recorded.
     if scenario == "server_error_5xx":
         return status >= 500
     expected = _EXPECTED_REVIEW_STATUS.get(scenario)
@@ -1567,6 +1613,8 @@ def _matches_expected_status(scenario: str, status: int) -> bool:
 
 
 def _expected_status_text(scenario: str) -> str:
+    if scenario == "review_422_object_form":
+        return "any status (recorded as sent)"
     if scenario == "server_error_5xx":
         return "a 5xx status"
     expected = sorted(_EXPECTED_REVIEW_STATUS.get(scenario, frozenset()))
@@ -1577,6 +1625,17 @@ def _b64(text: str) -> str:
     import base64
 
     return base64.b64encode(text.encode("utf-8")).decode("ascii")
+
+
+def _complete_index(index: _Index) -> None:
+    """Give every (source, scenario) a row; unselected ones say not selected (D6)."""
+    for source in PROVIDER_SOURCES:
+        for scenario in PROVIDER_SCENARIOS:
+            if index.row(source, scenario) is None:
+                index.not_selected(source, scenario)
+    for scenario in GITHUB_SCENARIOS:
+        if index.row(GITHUB_SOURCE, scenario) is None:
+            index.not_selected(GITHUB_SOURCE, scenario)
 
 
 def _parse_list(value: str | None, *, everything: Sequence[str]) -> list[str]:
@@ -1638,11 +1697,11 @@ def _print_dry_run(providers: Sequence[str], github_repo: str | None) -> None:
         stdin_note = f" stdin={PROMPT_PLACEHOLDER}" if source in STDIN_SOURCES else ""
         home = ISOLATED_HOME_ENV.get(source)
         isolated_note = f"{home}=<temporary> " if home else ""
-        command = " ".join(_capture_argv(source))
         for scenario in PROVIDER_SCENARIOS:
             if scenario == "truncated":
                 print(f"{source}/{scenario}: cut from the {source}/ok stream")
                 continue
+            command = " ".join(_capture_argv(source, scenario))
             print(f"{source}/{scenario}: {isolated_note}{command}{stdin_note}")
     if github_repo:
         for scenario in GITHUB_SCENARIOS:
@@ -1691,9 +1750,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         code = _run_captures(args, providers, out=out, forbid_literals=forbid_literals, index=index)
     finally:
         # A run that refuses part-way still explains itself: the index names every
-        # (source, scenario) it attempted, captured or not (D2, W5.1), and keeps
-        # the earlier rows it did not attempt. Its reasons are checked like every
-        # other file the run writes.
+        # (source, scenario) of the corpus, captured, attempted or not (D2, D6,
+        # W5.1), and keeps the earlier rows it did not attempt. Its reasons are
+        # checked like every other file the run writes.
+        _complete_index(index)
         if not _write_index(out, index, forbid_literals, earlier):
             code = 2
     return code
