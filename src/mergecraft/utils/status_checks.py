@@ -753,11 +753,7 @@ async def report_status_checks(
         else:
             decision_reason = packet.decision.reason
         approval_conclusion = approval_check_conclusion(packet, identity_error=identity_error)
-        if (
-            packet.decision is not None
-            and approval_conclusion != packet.decision.verdict
-            and identity_error
-        ):
+        if packet.decision is not None and approval_conclusion != packet.decision.verdict:
             decision_reason = identity_error
         findings = list(packet.findings)
         if packet.run_health is not None:

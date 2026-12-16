@@ -199,26 +199,38 @@ def has_foreign_candidates(
     return False
 
 
-def _foreign_workflow_run_finding(run: Mapping[str, Any]) -> Finding:
+def _foreign_finding(
+    *,
+    name: str,
+    conclusion: Any,
+    origin: str,
+    url: Any,
+) -> Finding:
     from mergecraft.ci.evidence import foreign_ci_finding
 
     return foreign_ci_finding(
+        name=name,
+        conclusion=str(conclusion or "failure").strip().lower(),
+        origin=origin,
+        url=str(url or "") or None,
+    )
+
+
+def _foreign_workflow_run_finding(run: Mapping[str, Any]) -> Finding:
+    return _foreign_finding(
         name=workflow_run_name(run) or "unnamed workflow run",
-        conclusion=str(run.get("conclusion") or "failure").strip().lower(),
+        conclusion=run.get("conclusion"),
         origin=workflow_run_origin(run),
-        url=str(run.get("html_url") or "") or None,
+        url=run.get("html_url"),
     )
 
 
 def _foreign_check_run_finding(check_run: Mapping[str, Any], origin: str) -> Finding:
-    from mergecraft.ci.evidence import foreign_ci_finding
-
-    url = str(check_run.get("html_url") or check_run.get("details_url") or "") or None
-    return foreign_ci_finding(
+    return _foreign_finding(
         name=str(check_run.get("name") or "").strip() or "unnamed check run",
-        conclusion=str(check_run.get("conclusion") or "failure").strip().lower(),
+        conclusion=check_run.get("conclusion"),
         origin=origin,
-        url=url,
+        url=check_run.get("html_url") or check_run.get("details_url"),
     )
 
 
