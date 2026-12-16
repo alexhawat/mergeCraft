@@ -308,10 +308,11 @@ def label_view(
             "summary": my_ci_summary(settings),
         },
     )
-    payload["layout"] = layout(payload, top_stages=("my-ci", *TOP_STAGES))
     issues = [dict(item) for item in base_issues]
     issues.extend(_blocker_issues([blocker.model_dump() for blocker in effective.blockers]))
     payload["issues"] = issues
+    # A card grows with what it says, and an issue can add a line to it.
+    payload["layout"] = layout(payload, top_stages=("my-ci", *TOP_STAGES))
     return payload
 
 

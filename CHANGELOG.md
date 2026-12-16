@@ -44,6 +44,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Local review's diff path runs git on the hardened fixed tier and does not read the global
+  configuration, so a global `safe.directory` entry is no longer read as an ownership exemption.
+  A repository git refuses for ownership exits with the configuration-error code and a message
+  naming `safe.directory` and the path.
+- `mergecraft review --repo` now fetches and checks out with the fixed hardened git environment,
+  keeps attribute-selected filters inert during acquisition, and no longer reads the user's
+  global or system git configuration (configured credential helpers, HTTP proxy and CA settings,
+  and URL rewrites are ignored) or SSH and askpass overrides from the environment (`GIT_SSH`,
+  `GIT_SSH_COMMAND`, `GIT_PROXY_COMMAND`, `GIT_ASKPASS`, `SSH_ASKPASS`). A private repository
+  needs a token from `--token`, `GH_TOKEN`, `GITHUB_TOKEN`, or `gh auth token` (after
+  `gh auth login`); saved git credentials are not used, and `GIT_CURL_VERBOSE` is dropped so
+  verbose curl output cannot expose the token in an error.
 - Pull requests into `test` now run the promotion gates before `test`: the unit suite on
   Python 3.11 and Python 3.14, plus `make lint`, `make typecheck`, `make evals-check` and
   `make pyright-new-tests` against the pull request's base. `Verify (test tier)` is the
@@ -72,6 +84,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   passing campaign is published.
 
 ### Fixed
+
+- Hosted editor: the preview reads a my-ci reviewer's key as missing only when my-ci reports it
+  missing, so a stored key no longer reads `missing` there while the pipeline page says it is
+  stored.
+- Hosted editor: cancelling **Set key** no longer throws the unsaved draft away, and storing a
+  key keeps it. A save names what it did (with the pull request's number and address) instead of
+  reporting the page's own write as a change made elsewhere, and the host is told when nothing is
+  unsaved any more. A refused my-ci setting keeps the typed value with the reason beside the
+  field. The preview lists the verifier and says so when the configuration names no reviewer, and
+  an agent card is tall enough for every line on it.
 
 - A documentation-only or image-only promotion pull request no longer uploads a `ci-tree-proof`
   artifact without a coverage artifact, and tree reuse requires the matching promotion run's
@@ -111,6 +133,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   requested. The tool result reports the changed event as `eventDowngraded`, and the
   `mergecraft-approval` check blocks exactly as it does for a published change request. No
   other 422 changes a change request's event.
+- Local review's diff materialization, local-source git probes, review-result cache identity and
+  remote `--repo` acquisition run on the fixed git tier: they ignore global and system git config,
+  `GIT_CONFIG_*`, `GIT_DIFF_OPTS` and `GIT_EXTERNAL_DIFF` overrides, pin blank-line and
+  abbreviation output, and make attribute-selected clean, smudge and process filter drivers inert
+  so those operations never run a configured filter. The hosted Action path is unchanged; other
+  local-review helpers keep their existing git behavior. Read-only object lookups such as
+  `rev-parse`, `cat-file`, `ls-tree` and `show` keep `git_argv`'s safe configuration pins and do not
+  run filters.
+- `mergecraft review` withholds new Terraform and Packer variable and state files
+  (`terraform.tfvars`, `terraform.tfvars.json`, `terraform.tfstate`, `terraform.tfstate.backup`
+  and names ending in `.tfvars`, `.tfvars.json`, `.auto.tfvars`, `.auto.tfvars.json`,
+  `.tfstate`, `.tfstate.backup` or `.pkrvars.hcl`) from the review input and names each one;
+  example and sample files and files already present at the comparison base stay reviewable.
+- Conflicting review flags exit `2` and name both flags: `--range` with `--staged`, `--unstaged`,
+  `--base` or `--head`, and `--diff` with `--range`, `--staged`, `--unstaged`, `--base`,
+  `--head` or `--repo`; `--staged --unstaged` still reviews every uncommitted change.
+- `mergecraft review --cwd <subdirectory>` resolves the repository that contains it, including a
+  linked worktree, and reviews the whole repository. The printed diff path is readable relative
+  to the invocation directory or with the home directory shown as `~`.
+- The editor catalog route refuses a linked `config.yaml` with the same `409` as the pipeline
+  route and leaks nothing from the target, and maps a missing saved library pipeline to its
+  structured `404`. A save that fails with any exception between its two file replaces restores
+  both files, removes temporaries and answers a structured `500`; an interrupt is rolled back and
+  re-raised.
 - The first pull request after `mergecraft init` is no longer blocked by a self-silencing
   finding on the empty `.mergecraft/learnings.md` that `init` wrote. Adding the file with
   anything but the lines `init` writes, editing it or deleting it is reported as before.
@@ -133,6 +179,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the new pull request: its first review covered every commit since the merged head instead of
   its own diff, could overrun the diff budget and end `neutral`, and counted the earlier runs
   as its own review rounds. A run created before the pull request is now ignored.
+- Codex reviews using an `OPENAI_API_KEY` no longer fail with `The encrypted content for item rs_... could not be verified`. The credential broker ran full secret redaction over model response streams, rewriting Codex's `encrypted_content` and other long random-looking text to `<redacted>`; it now passes answers through byte for byte and removes only the configured API key, including across stream chunk borders. It also refuses Codex's websocket upgrade locally with HTTP 426 after the bearer check, so the CLI falls back to HTTP instead of reporting upstream 401 retries. Logs and broker error texts still use full redaction.
 - The Gemini CLI's `stream-json` output is read as the CLI sends it: tool calls and their results
   (`tool_id`, `tool_name`, `parameters`) open tool spans, token usage is taken from `result.stats`
   (cached input tokens are counted once), and a `result` with `status: "error"`, which is how an
@@ -220,6 +267,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Local diff materialization and remote `--repo` acquisition run no repository-selected filter
+  command, and the hosted editor's outbound my-ci client's refusals (address and loopback rule,
+  no redirects, no proxy environment, 2 MiB answer cap, 10 second timeout, and `--my-ci` refused
+  with `--hosted`) are recorded with enforcing tests in `docs/THREAT-MODEL.md`.
 - Brokered Codex runs now hand the per-run throwaway bearer to the CLI as
   `CODEX_API_KEY`, the environment variable Codex 0.174 uses for API-key
   sign-in, instead of `OPENAI_API_KEY`. The live key stays out of the Codex
