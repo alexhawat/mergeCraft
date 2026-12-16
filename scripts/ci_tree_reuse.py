@@ -170,6 +170,36 @@ def _token() -> str:
     return token
 
 
+class _AuthStripRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Do not forward the API token to the redirect target's signed URL."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None:
+            redirected.headers = {
+                key: value
+                for key, value in redirected.headers.items()
+                if key.lower() != "authorization"
+            }
+            redirected.unredirected_hdrs = {
+                key: value
+                for key, value in redirected.unredirected_hdrs.items()
+                if key.lower() != "authorization"
+            }
+        return redirected
+
+
+_OPENER = urllib.request.build_opener(_AuthStripRedirectHandler())
+
+
 def _open(path: str) -> Any:
     request = urllib.request.Request(
         f"{API_ROOT}/{path}",
@@ -180,7 +210,7 @@ def _open(path: str) -> Any:
             "User-Agent": "mergecraft-ci-tree-reuse",
         },
     )
-    return urllib.request.urlopen(request, timeout=30)
+    return _OPENER.open(request, timeout=30)
 
 
 def http_fetch_json(path: str) -> Any:
