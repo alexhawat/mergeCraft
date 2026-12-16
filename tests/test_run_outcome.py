@@ -399,8 +399,9 @@ async def test_credential_gap_with_an_agent_published_verdict_is_not_demoted(
     record = await run_finalize(ctx, monkeypatch=monkeypatch)
 
     assert [payload["event"] for payload in github.review_payloads] == ["REQUEST_CHANGES"]
-    assert record.outcome is RunOutcome.passed
-    assert record.failure_reason is None
+    assert record.outcome is RunOutcome.inconclusive
+    assert record.failure_reason is not None
+    assert "incomplete" in record.failure_reason.lower()
 
 
 def test_credential_gap_is_not_a_classifier_input() -> None:
