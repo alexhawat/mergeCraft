@@ -413,7 +413,7 @@ def test_every_mutable_tag_writer_is_serialised_and_guarded_against_stale_commit
         run = step["run"]
         assert run.count("imagetools create") == 2, "slim and analyzers move as one step"
         assert "set -euo pipefail" in run
-        guard = run.index('"${tip}" != "${GITHUB_SHA}"')
+        guard = run.index('"${tip}" != "${BUILT_SHA}"')
         assert guard < run.index("imagetools create"), "tip check precedes any retag"
         assert "Promotion skipped" in run
 
