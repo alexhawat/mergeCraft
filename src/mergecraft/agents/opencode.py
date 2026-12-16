@@ -50,6 +50,7 @@ from mergecraft.agents.shared import (
     agent,
     apply_integrity_gate,
     capture_integrity_baseline,
+    classify_provider_error_kind,
     provider_error_metadata,
     spawn_agent_cli,
     stderr_tail_for_error,
@@ -59,7 +60,6 @@ from mergecraft.tracing import current_tracer
 from mergecraft.tracing.genai import resolve_capture_policy
 from mergecraft.tracing.http import instrument_httpx
 from mergecraft.utils.process_group import track_process_group, wait_or_kill_process_group
-from mergecraft.utils.provider_failure import is_retryable_cli_failure
 from mergecraft.utils.secrets import build_agent_env, filter_env
 
 if TYPE_CHECKING:
@@ -666,20 +666,20 @@ def _run_opencode_cli_streaming(
         is_retryable_hint = (session or {}).get("error_retryable") == "true"
         if stream_error:
             # A recorded ``error`` event fails the turn at any exit code, and its
-            # message plus the CLI's own status decide the retry.
-            retryable = is_retryable_hint or is_retryable_cli_failure(
-                returncode=returncode,
-                stderr=f"{stream_error}\n{stderr_text}",
-                status_code=status_code,
+            # message plus the CLI's own status decide the kind.
+            kind = classify_provider_error_kind(
+                f"{stream_error}\n{stderr_text}", status_code=status_code
             )
+            if kind == "other" and is_retryable_hint:
+                kind = "rate_limit"
             return AgentResult(
                 success=False,
                 error=f"opencode reported an error: {stream_error}",
-                metadata=provider_error_metadata(returncode=returncode, retryable=retryable),
+                metadata=provider_error_metadata(kind=kind, returncode=returncode),
                 usage=_priced_stream_usage(accumulator, ctx=ctx),
             )
         if returncode != 0:
-            retryable = is_retryable_cli_failure(returncode=returncode, stderr=stderr_text)
+            kind = classify_provider_error_kind(stderr_text)
             # A failed attempt still burns tokens — often the attempt that
             # escalates to the next model — so its usage belongs in the budget band
             # (claude.py and codex.py report it on the same path).
@@ -687,7 +687,7 @@ def _run_opencode_cli_streaming(
             return AgentResult(
                 success=False,
                 error=failure_error or f"opencode failed (exit {returncode})",
-                metadata={"retryable": True} if retryable else {},
+                metadata=provider_error_metadata(kind=kind, returncode=returncode),
                 usage=_priced_stream_usage(accumulator, ctx=ctx),
             )
         return AgentResult(

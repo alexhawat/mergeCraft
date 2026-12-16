@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import subprocess
 import threading
 from collections import deque
@@ -11,7 +12,7 @@ from collections.abc import Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, NamedTuple, Protocol
+from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, Protocol
 from uuid import uuid4
 
 from loguru import logger
@@ -368,18 +369,82 @@ for (#1009): no retry of that login can succeed, but the next vendor's
 credential is independent of it, so the cascade must still fail over."""
 
 
-def provider_error_metadata(*, returncode: int, retryable: bool) -> dict[str, Any]:
-    """Metadata for an attempt that failed on an error the provider reported.
+ProviderErrorKind = Literal["auth", "rate_limit", "quota", "server", "other"]
 
-    *retryable* says the same entry may work later. A CLI that exited 0 after
-    reporting the error ended its turn normally: re-issuing against that entry
-    cannot finish the review, but the next chain entry may, so the result is
-    marked failover-eligible. A non-zero exit keeps the previous behaviour —
-    only a retryable failure advances there.
+#: One table for every CLI's provider-error prose. Order is precedence: a
+#: message carrying both a rate-limit status and a quota word is a rate limit
+#: (``429 RESOURCE_EXHAUSTED: quota exceeded``), and auth wording wins over a
+#: generic server phrase. Patterns are plain prose or status-like context, never
+#: a bare number, so an issue number or a line number is not a provider error.
+_PROVIDER_ERROR_PATTERNS: Final[dict[ProviderErrorKind, tuple[re.Pattern[str], ...]]] = {
+    "auth": (
+        re.compile(
+            r"invalid api key|api key (?:is )?not valid|missing api key|invalid x-api-key"
+            r"|authentication[_ ]failed|authentication_failed|unauthenticated|unauthorized"
+            r"|not authorized|expired (?:login|credential|token)|credential expired"
+        ),
+    ),
+    "rate_limit": (
+        re.compile(
+            r"rate[ _-]?limit|too many requests|resource[_ ]exhausted|overloaded"
+            r"|over capacity|slow down"
+            r"|(?:http(?:/\d(?:\.\d)?)?|status(?:[ _-]?code)?|api[ _-]?error|error(?:[ _-]?code)?)"
+            r"\s*[:=]?\s*\(?429\b"
+        ),
+    ),
+    "quota": (
+        re.compile(
+            r"quota|usage limit|insufficient_quota|credit balance|credits? exhausted"
+            r"|exceeded your (?:current )?(?:quota|usage)"
+        ),
+    ),
+    "server": (
+        re.compile(
+            r"internal server error|service unavailable|bad gateway|gateway timeout"
+            r"|server error|connection error|connection reset|connection refused"
+            r"|econnreset|econnrefused|etimedout|stream disconnected"
+            r"|(?:http(?:/\d(?:\.\d)?)?|status(?:[ _-]?code)?|api[ _-]?error|error(?:[ _-]?code)?)"
+            r"\s*[:=]?\s*\(?5\d\d\b"
+        ),
+    ),
+    "other": (),
+}
+
+
+def classify_provider_error_kind(
+    message: str, *, status_code: int | None = None
+) -> ProviderErrorKind:
+    """Map one provider error message and optional HTTP status to its kind (D2)."""
+    if status_code == 401:
+        return "auth"
+    if status_code == 429:
+        return "rate_limit"
+    if status_code is not None and 500 <= status_code <= 599:
+        return "server"
+    lowered = message.casefold()
+    for kind in ("auth", "rate_limit", "quota", "server"):
+        if any(pattern.search(lowered) for pattern in _PROVIDER_ERROR_PATTERNS[kind]):
+            return kind
+    return "other"
+
+
+def provider_error_metadata(*, kind: ProviderErrorKind, returncode: int) -> dict[str, Any]:
+    """Metadata for a failed provider attempt, decided by error kind (D3).
+
+    ``auth`` is not retryable and is failover-eligible at any exit code; a
+    fresh credential for the next vendor is independent of this one. Rate
+    limits and server/transport failures are retryable. Quota exhaustion is
+    failover-eligible, not retried against the same login. ``other`` keeps the
+    previous exit-code rule: an exit-zero provider error is failover-eligible,
+    a non-zero one is not.
     """
+    if kind == "auth":
+        return {"retryable": False, FAILOVER_ELIGIBLE_KEY: True}
+    if kind in {"rate_limit", "server"}:
+        return {"retryable": True}
+    if kind == "quota":
+        return {"retryable": False, FAILOVER_ELIGIBLE_KEY: True}
     metadata: dict[str, Any] = {}
-    if retryable:
-        metadata["retryable"] = True
     if returncode == 0:
         metadata[FAILOVER_ELIGIBLE_KEY] = True
     return metadata

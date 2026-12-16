@@ -28,6 +28,7 @@ from mergecraft.agents.shared import (
     AgentResult,
     AgentRunContext,
     agent,
+    classify_provider_error_kind,
     mcp_http_server_entry,
     provider_error_metadata,
 )
@@ -62,7 +63,6 @@ from mergecraft.tracing.tracer import (
 )
 from mergecraft.types import MERGECRAFT_MCP_NAME, MERGECRAFT_VERIFIER_MCP_NAME, format_mcp_tool_ref
 from mergecraft.utils.privilege import prepare_workspace_for_agent
-from mergecraft.utils.provider_failure import is_retryable_cli_failure
 from mergecraft.utils.secrets import build_agent_env
 
 if TYPE_CHECKING:
@@ -1182,12 +1182,13 @@ def _claude_stream_event_handler(
             payload = event.get("result")
             if isinstance(payload, str):
                 accumulator.set_output(payload)
-            # ``is_error: true`` is the provider saying the turn failed, even
-            # when the CLI exits 0. Keep its message as the attempt's stream
-            # error so ``classify`` fails the attempt and the retry decision
-            # sees the real reason.
-            if event.get("is_error") is True:
-                subtype = event.get("subtype")
+            # ``is_error: true`` or an ``error*`` subtype is the provider saying
+            # the turn failed, even when the CLI exits 0 (D4). Keep its message as
+            # the attempt's stream error so ``classify`` fails the attempt and the
+            # retry decision sees the real reason.
+            subtype = event.get("subtype")
+            error_subtype = isinstance(subtype, str) and subtype.strip().lower().startswith("error")
+            if event.get("is_error") is True or error_subtype:
                 message = (
                     payload
                     if isinstance(payload, str) and payload.strip()
@@ -1447,17 +1448,14 @@ def _run_claude_once(
         # is what the retry classifier must read.
         stream_error = accumulator.stream_error
         if stream_error:
-            retryable = is_retryable_cli_failure(
-                returncode=returncode,
-                stderr=f"{stream_error}\n{stderr_text}",
-            )
+            kind = classify_provider_error_kind(f"{stream_error}\n{stderr_text}")
             logger.warning("claude reported an error (exit={}): {}", returncode, stream_error)
             return AgentResult(
                 success=False,
                 output=accumulator.final_output,
                 error=f"claude reported an error: {stream_error}",
                 usage=accumulator.to_usage(),
-                metadata=provider_error_metadata(returncode=returncode, retryable=retryable),
+                metadata=provider_error_metadata(kind=kind, returncode=returncode),
             )
 
         # Parsed events supply canonical output and usage. An empty stream
@@ -1469,7 +1467,7 @@ def _run_claude_once(
                     returncode,
                     stderr_text,
                 )
-                retryable = is_retryable_cli_failure(returncode=returncode, stderr=stderr_text)
+                kind = classify_provider_error_kind(stderr_text)
                 return AgentResult(
                     success=False,
                     output=accumulator.final_output,
@@ -1480,7 +1478,7 @@ def _run_claude_once(
                         skip_permissions=skip_permissions,
                     ),
                     usage=accumulator.to_usage(),
-                    metadata={"retryable": True} if retryable else {},
+                    metadata=provider_error_metadata(kind=kind, returncode=returncode),
                 )
             return AgentResult(
                 success=True,
@@ -1522,12 +1520,16 @@ def _run_claude_once(
                 else " (no stderr output)"
             )
             error = f"claude CLI produced no events and exited 0 ({context}){detail}"
-        retryable = is_retryable_cli_failure(returncode=returncode, stderr=stderr_text)
+        if returncode != 0:
+            kind = classify_provider_error_kind(stderr_text)
+            metadata = provider_error_metadata(kind=kind, returncode=returncode)
+        else:
+            metadata = {}
         return AgentResult(
             success=False,
             error=error,
             usage=accumulator.to_usage(),
-            metadata={"retryable": True} if retryable else {},
+            metadata=metadata,
         )
 
     return run_cli_attempt(
