@@ -373,6 +373,12 @@ ALLOWED_READS: Final[tuple[AllowedRead, ...]] = (
         "the writer itself: it restores the value it set for the run",
     ),
     AllowedRead(
+        "src/mergecraft/analyzers/detect.py",
+        "MERGECRAFT_TEMP_DIR",
+        "message bus",
+        "written by git setup and read back for the repo-native npm install scratch directory",
+    ),
+    AllowedRead(
         "src/mergecraft/agents/codex.py",
         "MERGECRAFT_MCP_TOKEN",
         "message bus",
