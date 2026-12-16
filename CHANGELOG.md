@@ -73,6 +73,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A documentation-only or image-only promotion pull request no longer uploads a `ci-tree-proof`
+  artifact without a coverage artifact, and tree reuse requires the matching promotion run's
+  non-expired `mergecraft-coverage-json` artifact. The promotion guard compares the built
+  commit rather than `GITHUB_SHA` (the default-branch tip on `workflow_run`), and the
+  `workflow_run` candidate check resolves the built commit's first parent as its base.
 - Claude Code reviews are traced and audited from the stream the CLI really sends. A run now
   opens one `provider.call` / `llm.call` pair per model message and one `tool.call` span per
   tool call (a failed tool result marks its span failed; sub-agent messages sit under the Task
