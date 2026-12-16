@@ -44,6 +44,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Capture tooling supports a deterministic nonexistent-model provocation for every provider's
+  `error_exit0` scenario, an object-form 422 review scenario, a complete fixture index row for
+  every source and scenario, and sanitisation of Codex/OpenCode session, message, item/call and
+  request identifiers plus organisation and project ids with placeholders and counts. The
+  operator runbook documents the capture commands and the corpus's remaining limits; Codex and
+  OpenCode recordings still require the operator's live keys.
 - A prerelease release is refused once the published campaign inputs directory exists and the
   published-detection gate refuses, instead of shipping with a warning; the release workflow
   passes that directory to the release gate script. The README's review-quality note is now
@@ -53,6 +59,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Provider errors now fail an attempt at any exit code, for every CLI harness. A Codex
+  `turn.failed`/`error` stream event at exit 0 and a Claude Code `result` with an `error*`
+  subtype (even with `is_error: false`) no longer count as success, and the model-chain decision
+  for the same error kind (`auth`, `rate_limit`, `quota`, `server`, `other`) is the same at
+  exit 0 and exit 1.
+- A GitHub primary rate limit now waits for `x-ratelimit-reset` when the reset fits the run's
+  wait budget (capped at 900 s and leaving 120 s before the deadline, or 60 s with no deadline)
+  and re-sends once after the reset plus one second; otherwise the write stops at once with a
+  `GitHubRateLimitExceeded` naming the reset time in UTC, recorded in the run record and step
+  summary. Read retries stop above their 60 s cap instead of waiting the cap and re-sending.
 - Claude Code reviews are traced and audited from the stream the CLI really sends. A run now
   opens one `provider.call` / `llm.call` pair per model message and one `tool.call` span per
   tool call (a failed tool result marks its span failed; sub-agent messages sit under the Task
