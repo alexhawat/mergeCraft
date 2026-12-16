@@ -113,6 +113,10 @@ jobs:
 
   test:
     needs: [changes, verify-rules]
+    permissions:
+      contents: read
+      # Reads the promotion run history for the same tree on a push to main.
+      actions: read
     # py3.14 is measured by `Verify (coverage gate py3.14)`, which runs a
     # superset of this selection (`-m "not integration"` vs this job's
     # `not integration and not coverage`). Running both ran the unit suite twice
@@ -142,8 +146,20 @@ jobs:
           # tag builds. Full history is what makes those answers truthful.
           fetch-depth: 0
           persist-credentials: false
+      - name: Check promotion tree reuse
+        id: tree_reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.python != '3.14'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse HEAD^{tree})"
+          python3 scripts/ci_tree_reuse.py --tree "${tree}"
+      - name: Reuse promotion unit result
+        if: steps.tree_reuse.outputs.reuse == 'true' && matrix.python != '3.14'
+        run: echo "::notice title=Verify reused::The promotion run for this tree already passed; skipping the full py${{ matrix.python }} unit shard."
       - uses: ./.github/actions/bootstrap
-        if: matrix.python != '3.14' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
+        if: matrix.python != '3.14' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         with:
           python-version: ${{ matrix.python }}
         env:
@@ -151,7 +167,7 @@ jobs:
           # installed, but static/toolchain jobs must not pay the sync cost (D14 / TH8).
           MERGECRAFT_UV_EXTRAS: tracing
       - name: Unit tests (shard ${{ matrix.group }} of 2)
-        if: matrix.python != '3.14' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
+        if: matrix.python != '3.14' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         env:
           MERGECRAFT_TEST_SPLITS: "2"
           MERGECRAFT_TEST_GROUP: ${{ matrix.group }}
@@ -164,7 +180,7 @@ jobs:
     # above still run the whole unit lane on every code PR. When the selection
     # cannot be narrowed it does no work, because the shards already cover it.
     needs: [changes, verify-rules]
-    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    if: github.event_name == 'pull_request' && github.base_ref != 'main' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -214,20 +230,42 @@ jobs:
           # Merge-base ratchet (check_coverage_ratchet.py) needs full history.
           fetch-depth: 0
           persist-credentials: false
+      - name: Check promotion tree reuse
+        id: tree_reuse
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse HEAD^{tree})"
+          python3 scripts/ci_tree_reuse.py --tree "${tree}"
+      - name: Coverage gate reused from promotion
+        if: steps.tree_reuse.outputs.reuse == 'true'
+        run: echo "::notice title=Verify reused::The promotion run for this tree already passed the coverage gate; reusing its coverage artifact."
+      - name: Reuse the promotion coverage artifact
+        if: steps.tree_reuse.outputs.reuse == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ steps.tree_reuse.outputs.source_run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/reused-coverage"
+          gh run download "${SOURCE_RUN_ID}" -n mergecraft-coverage-json -D "${RUNNER_TEMP}/reused-coverage"
+          cp "${RUNNER_TEMP}/reused-coverage/coverage.json" coverage.json
       - name: Fetch base branch for merge-base ratchet
         if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.base_ref }}
         run: git fetch --no-tags origin "$BASE_REF"
       - uses: ./.github/actions/bootstrap
-        if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         with:
           python-version: "3.14"
         env:
           # Measure the SDK review driver and tracing exporters inside the full coverage run.
           MERGECRAFT_UV_EXTRAS: tracing --extra agents
       - name: Coverage floors and ratchet
-        if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         env:
           GITHUB_BASE_REF: ${{ github.base_ref }}
           MERGECRAFT_TEST_SPLITS: "2"
@@ -414,9 +452,10 @@ jobs:
       required-security: true
       image-artifact: mergecraft-slim-image
 
-  # Trivy over both Action images, blocking: `static` needs these, so a HIGH or
-  # CRITICAL finding that has no unexpired `.trivyignore` waiver fails the
-  # required Verify (static) check. Same skip rule as the image builds above.
+  # Trivy over both Action images as their own, non-required checks: a HIGH or
+  # CRITICAL finding still fails the scan job, but a database change alone does
+  # not block the required Verify (static) gate. The release pipeline's
+  # `sbom-scan` and the nightly image-security schedule remain blocking.
   image-scan-slim:
     needs: [changes, verify-rules, slim-image]
     if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
@@ -581,7 +620,7 @@ jobs:
 
   static:
     name: Verify (static + build py${{ matrix.python }})
-    needs: [changes, verify-rules, static-checks, test, security, coverage-gate, toolchain, deployment-candidate, eval-gate, privilege-root, privileged-proofs, deterministic-integration, action-e2e, image-scan-slim, image-scan-analyzers, mutation-gate]
+    needs: [changes, verify-rules, static-checks, test, security, coverage-gate, toolchain, deployment-candidate, eval-gate, privilege-root, privileged-proofs, deterministic-integration, action-e2e, mutation-gate]
     # Preserve the required check names as final gates, including after failed
     # or skipped dependencies. Static work runs in parallel in static-checks.
     if: always()
@@ -603,8 +642,8 @@ jobs:
           outputs = jobs.get("changes", {}).get("outputs", {})
           image_only = outputs.get("image_only") == "true"
           docs_only = os.environ.get("EVENT_NAME") == "pull_request" and outputs.get("code") != "true"
-          image_skipped = {"toolchain", "eval-gate", "privilege-root", "privileged-proofs", "deterministic-integration", "action-e2e", "image-scan-slim", "image-scan-analyzers"}
-          docs_skipped = {"eval-gate", "privilege-root", "deterministic-integration", "action-e2e", "image-scan-slim", "image-scan-analyzers"}
+          image_skipped = {"toolchain", "eval-gate", "privilege-root", "privileged-proofs", "deterministic-integration", "action-e2e"}
+          docs_skipped = {"eval-gate", "privilege-root", "deterministic-integration", "action-e2e"}
           def may_skip(name):
               return (image_only and name in image_skipped) or (docs_only and name in docs_skipped)
           failed = {
@@ -615,6 +654,27 @@ jobs:
               print(f"Required checks did not succeed: {failed or 'no prerequisite results'}", file=sys.stderr)
               sys.exit(1)
           PYCODE
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request' && github.base_ref == 'main' && matrix.python == '3.14' && needs.changes.outputs.code == 'true'
+        with:
+          persist-credentials: false
+      - name: Write tested tree proof
+        if: github.event_name == 'pull_request' && github.base_ref == 'main' && matrix.python == '3.14' && needs.changes.outputs.code == 'true'
+        env:
+          UNIT_RESULT: ${{ needs.test.result }}
+          COVERAGE_RESULT: ${{ needs.coverage-gate.result }}
+        run: |
+          set -euo pipefail
+          tree="$(git rev-parse HEAD^{tree})"
+          printf '{"tree":"%s","unit":"%s","coverage":"%s"}\n' "$tree" "$UNIT_RESULT" "$COVERAGE_RESULT" > ci-tree-proof.json
+      - name: Upload tested tree proof
+        if: github.event_name == 'pull_request' && github.base_ref == 'main' && matrix.python == '3.14' && needs.changes.outputs.code == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ci-tree-proof
+          path: ci-tree-proof.json
+          retention-days: 7
+          if-no-files-found: error
 
   security:
     name: Verify (security audit py${{ matrix.python }})
