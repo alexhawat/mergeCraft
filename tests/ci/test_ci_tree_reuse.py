@@ -31,6 +31,7 @@ def _run(
     runs: list[dict[str, Any]],
     proofs: dict[int, bytes] | None = None,
     *,
+    coverage_artifact: bool = True,
     error: Exception | None = None,
 ) -> tuple[int, dict[str, str], str]:
     module = _load_module()
@@ -48,15 +49,22 @@ def _run(
         for run in runs:
             run_id = int(run["id"])
             if path == f"repos/{REPO}/actions/runs/{run_id}/artifacts?per_page=100":
-                return {
-                    "artifacts": [
+                artifacts = [
+                    {
+                        "id": run_id * 10,
+                        "name": "ci-tree-proof",
+                        "expired": False,
+                    }
+                ]
+                if coverage_artifact:
+                    artifacts.append(
                         {
-                            "id": run_id * 10,
-                            "name": "ci-tree-proof",
+                            "id": run_id * 100,
+                            "name": "mergecraft-coverage-json",
                             "expired": False,
                         }
-                    ]
-                }
+                    )
+                return {"artifacts": artifacts}
         raise KeyError(path)
 
     def fetch_bytes(path: str) -> bytes:
@@ -206,6 +214,33 @@ def test_no_runs_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     code, lines, _fetched = _run(TREE, [])
     assert code == 0
     assert lines["reuse"] == "false"
+
+
+def test_missing_coverage_artifact_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    code, lines, _fetched = _run(TREE, [_run_row()], {42: _proof()}, coverage_artifact=False)
+    assert code == 0
+    assert lines["reuse"] == "false"
+
+
+def test_tree_proof_is_not_uploaded_for_a_docs_only_promotion() -> None:
+    from tests.ci.workflow_support import job, load_workflow
+
+    static = job(load_workflow("ci.yml"), "static")
+    proof_steps = [
+        step
+        for step in static["steps"]
+        if step.get("name") in {"Write tested tree proof", "Upload tested tree proof"}
+    ]
+    assert len(proof_steps) == 2
+    missing_guard = [
+        step.get("name")
+        for step in proof_steps
+        if "needs.changes.outputs.code == 'true'" not in str(step.get("if", ""))
+    ]
+    assert missing_guard == []
 
 
 def test_workflow_contract_uploads_and_reuses_the_proof() -> None:
