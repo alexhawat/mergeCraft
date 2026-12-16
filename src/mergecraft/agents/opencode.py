@@ -669,18 +669,20 @@ def _run_opencode_cli_streaming(
             # A recorded ``error`` event fails the turn at any exit code, and its
             # message plus the CLI's own status decide the kind.
             kind = classify_provider_error_kind(
-                f"{stream_error}\n{stderr_text}", status_code=status_code
+                f"{stream_error}\n{stderr_text}",
+                status_code=status_code,
+                returncode=returncode,
             )
-            if kind == "other" and is_retryable_hint:
-                kind = "rate_limit"
             return AgentResult(
                 success=False,
                 error=f"opencode reported an error: {stream_error}",
-                metadata=provider_error_metadata(kind=kind, returncode=returncode),
+                metadata=provider_error_metadata(
+                    kind=kind, returncode=returncode, retryable_hint=is_retryable_hint
+                ),
                 usage=_priced_stream_usage(accumulator, ctx=ctx),
             )
         if returncode != 0:
-            kind = classify_provider_error_kind(stderr_text)
+            kind = classify_provider_error_kind(stderr_text, returncode=returncode)
             # A failed attempt still burns tokens — often the attempt that
             # escalates to the next model — so its usage belongs in the budget band
             # (claude.py and codex.py report it on the same path).

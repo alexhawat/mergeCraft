@@ -495,7 +495,7 @@ def _with_scenario_args(source: str, argv: Sequence[str], scenario: str) -> list
     tokens = list(argv)
     if scenario == "error_exit0":
         model_args = list(MODEL_FLAG_BY_SOURCE[source])
-        if source == "opencode" and tokens and tokens[-1] == PROMPT_PLACEHOLDER:
+        if source in {"codex", "opencode"} and tokens and tokens[-1] in {PROMPT_PLACEHOLDER, "-"}:
             tokens = [*tokens[:-1], *model_args, tokens[-1]]
         else:
             tokens.extend(model_args)
@@ -505,7 +505,7 @@ def _with_scenario_args(source: str, argv: Sequence[str], scenario: str) -> list
 
 def _resolve_argv(source: str, *, mcp_config_path: Path, scenario: str = "ok") -> list[str]:
     argv: list[str] = []
-    for token in CAPTURE_INVOCATIONS[source]:
+    for token in _with_scenario_args(source, CAPTURE_INVOCATIONS[source], scenario):
         if token == MCP_CONFIG_PLACEHOLDER:
             argv.append(str(mcp_config_path))
         elif token == DISALLOWED_PLACEHOLDER:
@@ -516,7 +516,7 @@ def _resolve_argv(source: str, *, mcp_config_path: Path, scenario: str = "ok") -
             argv.append(CAPTURE_PROMPT)
         else:
             argv.append(token)
-    return _with_scenario_args(source, argv, scenario)
+    return argv
 
 
 def _capture_argv(source: str, scenario: str = "ok") -> list[str]:

@@ -440,6 +440,9 @@ class ToolState:
     # confirmed receipt or matching scope-checked replay clears the flag;
     # trajectory records retain the failed-attempt history.
     terminal_publication_failed: bool = False
+    # D11 — the last terminal publication exception, including a rate-limit
+    # reset time in UTC, so the run record and step summary name why it stopped.
+    terminal_publication_failure: str | None = None
     # Set when this run's receipt on the current head carries a different
     # verdict than the recorded terminal submission (a fallback attempt
     # changed its mind after an earlier attempt published). GitHub cannot

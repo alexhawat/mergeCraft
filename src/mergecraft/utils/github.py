@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import os
 import time
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final
 
@@ -258,12 +259,21 @@ def is_rate_limited_response(exc: BaseException) -> bool:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class RateLimitWait:
+    """The wait GitHub asked for: seconds, UTC reset time, and whether it is a primary reset."""
+
+    wait_s: float
+    reset_at: datetime
+    primary: bool
+
+
 class GitHubRateLimitExceeded(httpx.HTTPStatusError):
-    """A GitHub rate limit whose reset is beyond the caller's wait budget (D9).
+    """A GitHub rate limit the caller stops on instead of waiting or re-sending (D9).
 
     Subclasses ``httpx.HTTPStatusError`` so existing publication failure handling
     keeps its HTTP refusal path; the message and attributes name the reset time
-    in UTC and the budget that was exceeded.
+    in UTC and why the call stopped.
     """
 
     def __init__(
@@ -274,49 +284,51 @@ class GitHubRateLimitExceeded(httpx.HTTPStatusError):
         reset_at: datetime,
         wait_s: float,
         budget_s: float,
+        reason: str = "budget",
     ) -> None:
         reset_utc = reset_at.astimezone(UTC)
         rendered = reset_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
-        message = (
-            f"GitHub rate limit exceeded: reset at {rendered} (UTC); "
-            f"wait {wait_s:.1f}s exceeds budget {budget_s:.1f}s"
-        )
+        if reason == "resends":
+            detail = f"resend limit reached after waiting {wait_s:.1f}s"
+        else:
+            detail = f"wait {wait_s:.1f}s exceeds budget {budget_s:.1f}s"
+        message = f"GitHub rate limit exceeded: reset at {rendered} (UTC); {detail}"
         super().__init__(message, request=request, response=response)
         self.reset_at = reset_utc
         self.wait_s = wait_s
         self.budget_s = budget_s
+        self.reason = reason
 
 
-def rate_limit_reset_at(exc: BaseException | None, wait_s: float | None) -> datetime | None:
-    """Return when a rate limit resets (UTC): ``x-ratelimit-reset`` else now + wait."""
-    if wait_s is None or not isinstance(exc, httpx.HTTPStatusError):
-        return None
-    raw_reset = exc.response.headers.get("x-ratelimit-reset")
-    if raw_reset is not None:
-        with contextlib.suppress(ValueError, OverflowError):
-            return datetime.fromtimestamp(float(raw_reset), tz=UTC)
-    return datetime.now(tz=UTC) + timedelta(seconds=wait_s)
-
-
-def rate_limit_wait_s(exc: BaseException | None) -> float | None:
-    """Return the uncapped wait GitHub asked for on a rate-limited response, or ``None``."""
+def rate_limit_wait_details(exc: BaseException | None) -> RateLimitWait | None:
+    """Return the uncapped wait, UTC reset time and source for a rate-limited response."""
     if exc is None or not is_rate_limited_response(exc):
         return None
     assert isinstance(exc, httpx.HTTPStatusError)  # narrowed by is_rate_limited_response
     headers = exc.response.headers
-    wait: float | None = None
+    now = datetime.now(tz=UTC)
     retry_after = headers.get("retry-after")
     if retry_after is not None:
         with contextlib.suppress(ValueError):
-            wait = float(retry_after)
-    if wait is None and headers.get("x-ratelimit-remaining") == "0":
-        with contextlib.suppress(ValueError):
-            wait = float(headers.get("x-ratelimit-reset", "")) - time.time()
-    if wait is None and _is_secondary_rate_limit(exc.response):
+            wait = max(float(retry_after), 0.0)
+            return RateLimitWait(wait, now + timedelta(seconds=wait), False)
+    if headers.get("x-ratelimit-remaining") == "0":
+        raw_reset = headers.get("x-ratelimit-reset")
+        if raw_reset is not None:
+            with contextlib.suppress(ValueError, OverflowError):
+                epoch = float(raw_reset)
+                reset_at = datetime.fromtimestamp(epoch, tz=UTC)
+                return RateLimitWait(max(epoch - time.time(), 0.0), reset_at, True)
+    if _is_secondary_rate_limit(exc.response):
         wait = _SECONDARY_RATE_LIMIT_WAIT_S
-    if wait is None:
-        return None
-    return max(wait, 0.0)
+        return RateLimitWait(wait, now + timedelta(seconds=wait), False)
+    return None
+
+
+def rate_limit_wait_s(exc: BaseException | None) -> float | None:
+    """Return the uncapped wait GitHub asked for on a rate-limited response, or ``None``."""
+    details = rate_limit_wait_details(exc)
+    return None if details is None else details.wait_s
 
 
 class _WaitRateLimitOrExponentialJitter(wait_exponential_jitter):
@@ -345,16 +357,26 @@ class _RetryGitHubTransient(retry_base):
         exc = outcome.exception()
         if exc is None or not (is_transient_http_error(exc) or is_rate_limited_response(exc)):
             return False
-        if is_rate_limited_response(exc):
-            wait = rate_limit_wait_s(exc)
-            if wait is not None and wait > RATE_LIMIT_MAX_WAIT_S:
-                return False
         method = retry_state.kwargs.get("method")
         if method is None and len(retry_state.args) >= 2:
             method = retry_state.args[1]
         if not isinstance(method, str):
             return False
-        return is_safe_http_method(method) or _is_graphql_query_request(retry_state)
+        eligible = is_safe_http_method(method) or _is_graphql_query_request(retry_state)
+        if not eligible:
+            return False
+        if is_rate_limited_response(exc):
+            details = rate_limit_wait_details(exc)
+            if details is not None and details.wait_s > RATE_LIMIT_MAX_WAIT_S:
+                assert isinstance(exc, httpx.HTTPStatusError)
+                raise GitHubRateLimitExceeded(
+                    request=exc.request,
+                    response=exc.response,
+                    reset_at=details.reset_at,
+                    wait_s=details.wait_s,
+                    budget_s=RATE_LIMIT_MAX_WAIT_S,
+                )
+        return True
 
 
 def _is_graphql_query_request(retry_state: RetryCallState) -> bool:

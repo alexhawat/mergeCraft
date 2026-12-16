@@ -396,6 +396,7 @@ _PROVIDER_ERROR_PATTERNS: Final[dict[ProviderErrorKind, tuple[re.Pattern[str], .
         re.compile(
             r"quota|usage limit|insufficient_quota|credit balance|credits? exhausted"
             r"|exceeded your (?:current )?(?:quota|usage)"
+            r"|\b(?:credits?|balance|billing)\b"
         ),
     ),
     "server": (
@@ -412,12 +413,12 @@ _PROVIDER_ERROR_PATTERNS: Final[dict[ProviderErrorKind, tuple[re.Pattern[str], .
 
 
 def classify_provider_error_kind(
-    message: str, *, status_code: int | None = None
+    message: str, *, status_code: int | None = None, returncode: int | None = None
 ) -> ProviderErrorKind:
-    """Map one provider error message and optional HTTP status to its kind (D2)."""
+    """Map one provider error message, optional HTTP status and exit code to its kind (D2)."""
     if status_code == 401:
         return "auth"
-    if status_code == 429:
+    if status_code == 429 or returncode in {429, 498}:
         return "rate_limit"
     if status_code is not None and 500 <= status_code <= 599:
         return "server"
@@ -428,7 +429,9 @@ def classify_provider_error_kind(
     return "other"
 
 
-def provider_error_metadata(*, kind: ProviderErrorKind, returncode: int) -> dict[str, Any]:
+def provider_error_metadata(
+    *, kind: ProviderErrorKind, returncode: int, retryable_hint: bool = False
+) -> dict[str, Any]:
     """Metadata for a failed provider attempt, decided by error kind (D3).
 
     ``auth`` is not retryable and is failover-eligible at any exit code; a
@@ -444,6 +447,8 @@ def provider_error_metadata(*, kind: ProviderErrorKind, returncode: int) -> dict
         return {"retryable": True}
     if kind == "quota":
         return {"retryable": False, FAILOVER_ELIGIBLE_KEY: True}
+    if retryable_hint:
+        return {"retryable": True}
     metadata: dict[str, Any] = {}
     if returncode == 0:
         metadata[FAILOVER_ELIGIBLE_KEY] = True

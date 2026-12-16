@@ -1449,7 +1449,9 @@ def _run_claude_once(
         # is what the retry classifier must read.
         stream_error = accumulator.stream_error
         if stream_error:
-            kind = classify_provider_error_kind(f"{stream_error}\n{stderr_text}")
+            kind = classify_provider_error_kind(
+                f"{stream_error}\n{stderr_text}", returncode=returncode
+            )
             logger.warning("claude reported an error (exit={}): {}", returncode, stream_error)
             return AgentResult(
                 success=False,
@@ -1468,7 +1470,7 @@ def _run_claude_once(
                     returncode,
                     stderr_text,
                 )
-                kind = classify_provider_error_kind(stderr_text)
+                kind = classify_provider_error_kind(stderr_text, returncode=returncode)
                 return AgentResult(
                     success=False,
                     output=accumulator.final_output,
@@ -1522,7 +1524,7 @@ def _run_claude_once(
             )
             error = f"claude CLI produced no events and exited 0 ({context}){detail}"
         if returncode != 0:
-            kind = classify_provider_error_kind(stderr_text)
+            kind = classify_provider_error_kind(stderr_text, returncode=returncode)
             metadata = provider_error_metadata(kind=kind, returncode=returncode)
         else:
             metadata = {}

@@ -1142,7 +1142,9 @@ def _run_codex_streaming(
                     ),
                     prompt,
                 )
-            kind = classify_provider_error_kind(f"{stream_error or ''}\n{stderr_text}")
+            kind = classify_provider_error_kind(
+                f"{stream_error or ''}\n{stderr_text}", returncode=returncode
+            )
             return with_prompt(
                 AgentResult(
                     success=False,
