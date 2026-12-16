@@ -566,6 +566,15 @@ top-level field, or any unknown field on a nested model, is rejected
 at validation. There is no second finding model: the packet's
 `findings` items are exactly the [`Finding`](ANALYZERS.md) model.
 
+## Pull request artifacts (prototype)
+
+A packet can also be rendered as a self-contained HTML review artifact in the
+pull request's **Artifacts** tab (GitHub public preview). Publishing is opt-in
+(`review.artifacts: true` or the `review_artifacts` Action input) and best
+effort after the formal review is published. See
+[pull request review artifacts](pr-artifacts.md) for the contents, commit
+association and failure behaviour.
+
 ## Reading the packet
 
 The packet is the **contract** between the per-run evidence layer

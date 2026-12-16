@@ -857,6 +857,20 @@ class ReviewSettings(BaseModel):
         default_factory=MergeAttentionSettings,
         alias="mergeAttention",
     )
+    # Prototype: publish the review as a GitHub Pull Request Artifact (public
+    # preview). Off by default; the ``review_artifacts`` Action input overrides
+    # this in both directions. Publishing is best effort and never a gate.
+    artifacts: bool = Field(
+        default=False,
+        alias="artifacts",
+        description=(
+            "Publish each completed review as a self-contained HTML artifact in "
+            "the pull request's Artifacts tab, pinned to the reviewed commit. "
+            "GitHub public preview; needs the Pull Request Artifacts feature "
+            "preview and pull-requests: write. Best effort: failures never fail "
+            "the review. The review_artifacts Action input overrides this."
+        ),
+    )
 
 
 # Evidence keys a repository may declare a proof for under ``policy.evidence``.
@@ -1686,6 +1700,15 @@ def apply_trust_tier_to_repo_settings(
         drops["review.mcp_servers"] = _executable_drop_reason("review.mcp_servers", source_label)
         review_update = updates.get("review", settings.review)
         updates["review"] = review_update.model_copy(update={"mcp_servers": []})
+
+    if settings.review.artifacts:
+        # Artifact publishing is an outward GitHub write configured by the
+        # operator. A fork-controlled config must not switch it on; an explicit
+        # ``review_artifacts: enabled`` Action input (operator-owned workflow)
+        # still can.
+        drops["review.artifacts"] = f"dropped review.artifacts on untrusted tier ({source_label})"
+        review_update = updates.get("review", settings.review)
+        updates["review"] = review_update.model_copy(update={"artifacts": False})
 
     if not updates:
         return settings, drops
