@@ -190,6 +190,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Brokered Codex runs now hand the per-run throwaway bearer to the CLI as
+  `CODEX_API_KEY`, the environment variable Codex 0.174 uses for API-key
+  sign-in, instead of `OPENAI_API_KEY`. The live key stays out of the Codex
+  process, its `$CODEX_HOME` files and the logs; `CODEX_API_KEY` is stripped,
+  redacted, rejected on fork heads and listed wherever credentials are, and
+  the written `shell_environment_policy` keeps commands Codex starts from
+  inheriting either variable. Subscription logins and non-brokered paths are
+  unchanged.
 - Gemini reviews run again with the pinned Gemini CLI, and the reviewed tree cannot instruct or
   configure the run. The CLI refused every run in a folder it did not trust. mergeCraft now
   passes the CLI's flag for that and closes what a trusted folder would otherwise allow:
@@ -250,6 +258,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   switched off or unavailable. A draft whose policy cannot be evaluated ends inconclusive; on
   a `pull_request` event this includes the default shallow checkout, which `fetch-depth: 0`
   or `pull_request_target` avoids.
+- Reviewer CLIs no longer load instruction, settings, hook or skill files from the reviewed tree.
+  Claude Code runs with `--setting-sources user` and `--strict-mcp-config`; Codex writes
+  `project_doc_max_bytes = 0`, `skills.include_instructions = false` and `model_instructions_file`
+  into its isolated config and refuses a CLI older than 0.174.0; OpenCode already disables project
+  configuration. The minimal workflow checks out the pull request's base commit on `pull_request`.
+- A `workflow_dispatch` run takes the trust tier of the pull request it names: a bound fork head or
+  an unbound named pull request is untrusted, a bound same-repository pull request is trusted, and
+  a dispatch naming none stays trusted; analyzer egress policy follows the same rule.
+- The SSRF guard refuses the shared address space `100.64.0.0/10`, non-global addresses and their
+  IPv4-mapped and abbreviated numeric forms; the threat model moves the range to the refused list
+  and records the remaining DNS-shared-address limitation as a known gap.
 
 ## 0.1.0a8
 ### Security

@@ -44,6 +44,11 @@ jobs:
       - uses: actions/checkout@__CHECKOUT_SHA__ # v7.0.1
         if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
         with:
+          # On pull_request check out the base commit, not the PR merge commit:
+          # the reviewer CLI must start on a tree without the pull request's
+          # own instruction, settings and MCP files. On workflow_dispatch the
+          # expression is empty and actions/checkout keeps its default ref.
+          ref: ${{ github.event.pull_request.base.sha }}
           # Do not persist the checkout token into .git/config: mergeCraft adds
           # its own Authorization header, and git sends both on one request.
           persist-credentials: false

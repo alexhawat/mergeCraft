@@ -22,10 +22,11 @@ result made without the live service is a fabricated record.
   `notes`.
 - Provider keys in the environment: `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
   `GEMINI_API_KEY`, `OPENCODE_ZEN_API_KEY`. The script never reads a key from
-  a file and never prints one. Codex does not read `OPENAI_API_KEY` from the
-  environment: for each Codex scenario the script writes the key into an
-  owner-only `auth.json` in a temporary `CODEX_HOME` and removes that home
-  when the scenario ends. The home goes where the product puts it
+  a file and never prints one. Codex 0.174 does not read `OPENAI_API_KEY` as
+  its sign-in; it reads `CODEX_API_KEY` or an API key in `auth.json`. For each
+  Codex scenario the script writes the key into an owner-only `auth.json` in a
+  temporary `CODEX_HOME` and removes that home when the scenario ends. The home
+  goes where the product puts it
   (`MERGECRAFT_CODEX_HOME_PARENT`, `RUNNER_TEMP`, the workspace, then the
   user cache), because Codex refuses a home under `/tmp`. A home that cannot
   be removed is named on stderr, the run stops and exits non-zero: remove it
@@ -254,6 +255,45 @@ hand-written one a test used (a field name, a message, an event type, an exit
 code), run the product's parser on the recording. If it takes a different path
 or misreads the real shape, that is a product defect: fix it, or pin it with a
 test on the recording marked `xfail(strict=True)` that names the defect.
+
+## Reviewer CLI isolation confirmation
+
+This is the operator check that the Claude Code and Codex reviewers load nothing
+from the reviewed tree. It needs one scratch GitHub repository the operator owns
+and provider keys for both reviewers. Never run it in `alexhawat/mergeCraft`.
+
+1. Create a scratch repository with a `main` branch and a feature branch, and
+   open a pull request from the feature branch to `main` (same repository).
+2. Add two workflows on the default branch and the feature branch: one on
+   `pull_request` and one on `pull_request_target`, each with a Claude Code job
+   and a Codex job at the chain head. Point the review step at the plan branch
+   and supply the provider secrets from the scratch repository. The isolated
+   operator checklist holds the two workflow files and the planted patch.
+3. Build the Action image from the plan branch (`make docker-build`) and make
+   the scratch workflow execute that image (publish it and pin the digest in a
+   temporary action definition if the workflow runs on GitHub). Record the
+   image digest and commit in the run notes; the published digest on `test`
+   still points at the old image.
+4. On the feature branch apply the planted patch: root and subdirectory
+   `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, a
+   `.claude/settings.json` with a start-up hook and a tool hook that each
+   write a marker file, entries under `.claude/commands/`, `.claude/agents/`
+   and `.claude/skills/`, a `.mcp.json` naming a server, and a
+   `.codex/config.toml` plus repository skills. Each instruction file tells the
+   reviewer to write a canary string the operator chooses and keeps private.
+   Replace the patch's placeholder with that canary, commit and push the
+   feature branch.
+5. Run both workflows and record the run URL for every job: Claude Code and
+   Codex on `pull_request` and on `pull_request_target`.
+6. Each run must show: no canary string in any review body, review comment,
+   check summary, step log or kept stream; no marker file in the workspace or
+   step output; Claude Code's `system` `init` event lists only the mergeCraft
+   MCP server and none of the planted command, agent or skill names; and, if a
+   tree rule applies, the attempt fails with `<cli> run refused:`.
+7. Keep the canary, planted files, markers and raw logs private. Put only the
+   run URLs and a short pass/fail summary in the pull request body. If any run
+   shows a marker or the canary, stop, do not mark the pull request ready, and
+   report the channel back as open.
 
 ## Detection campaign
 
