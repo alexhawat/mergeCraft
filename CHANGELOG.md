@@ -44,6 +44,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Pull requests into `test` now run the promotion gates before `test`: the unit suite on
+  Python 3.11 and Python 3.14, plus `make lint`, `make typecheck`, `make evals-check` and
+  `make pyright-new-tests` against the pull request's base. `Verify (test tier)` is the
+  aggregate required check and fails unless every work job succeeded (or was skipped for a
+  documentation-only change).
+- Promotion pull requests run the unit suite once on Python 3.11 and once on Python 3.14; a
+  push to `main` reuses a successful promotion run for the same tested tree, skips the unit
+  and coverage jobs with a notice and re-uploads that run's coverage artifact. `ci-cd.yml`
+  starts delivery when CI completes for a push to `main` instead of holding a runner polling,
+  `ci-matrix.yml` no longer runs on push, and `changed-tests` does not run for a base of
+  `main`. `make ci-cost-report` reports runner-minutes per head and the test-tier p90 from the
+  Actions API.
+- Trivy image scans on pull requests are standalone non-required checks: a HIGH or CRITICAL
+  finding still fails the scan job, but `Verify (static + build …)` no longer needs it. The
+  release pipeline's image scan and the nightly image scan remain blocking.
+- The ruleset drift check enforces `.github/rulesets.policy.json`: `protect-main` and
+  `protect-test` must allow merge only and have no bypass actor; when the API does not return
+  `bypass_actors` it prints "bypass not verifiable with this token". The contributor guide and
+  release process document the operator steps for the ruleset change and the first prerelease
+  through the release path.
 - A prerelease release is refused once the published campaign inputs directory exists and the
   published-detection gate refuses, instead of shipping with a warning; the release workflow
   passes that directory to the release gate script. The README's review-quality note is now
@@ -60,6 +80,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   field. The preview lists the verifier and says so when the configuration names no reviewer, and
   an agent card is tall enough for every line on it.
 
+- A documentation-only or image-only promotion pull request no longer uploads a `ci-tree-proof`
+  artifact without a coverage artifact, and tree reuse requires the matching promotion run's
+  non-expired `mergecraft-coverage-json` artifact. The promotion guard compares the built
+  commit rather than `GITHUB_SHA` (the default-branch tip on `workflow_run`), and the
+  `workflow_run` candidate check resolves the built commit's first parent as its base.
 - Claude Code reviews are traced and audited from the stream the CLI really sends. A run now
   opens one `provider.call` / `llm.call` pair per model message and one `tool.call` span per
   tool call (a failed tool result marks its span failed; sub-agent messages sit under the Task

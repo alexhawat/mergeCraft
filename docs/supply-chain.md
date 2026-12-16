@@ -13,7 +13,11 @@ Every ref that reaches `build-images` can publish a signed digest (`main`, `pre-
 `release/*`, and `v*` tags). The Trivy step uses `exit-code: 1` for
 `severity: CRITICAL,HIGH` on all of those refs so a mutable tag cannot move while an
 unwaived finding remains. Findings with no upstream fix are excluded (`ignore-unfixed: true`)
-and do not block promotion.
+and do not block promotion. On pull requests the scan jobs (`image-scan-slim` and
+`image-scan-analyzers` in `ci.yml`) still run and still fail on an unwaived HIGH or
+CRITICAL finding, but they are non-required checks: the required `Verify (static + build …)`
+gate does not depend on Trivy's live database, and the nightly `image-security.yml`
+schedule covers main.
 
 ## Waiving a finding
 
