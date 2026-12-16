@@ -73,6 +73,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Hosted editor: the preview reads a my-ci reviewer's key as missing only when my-ci reports it
+  missing, so a stored key no longer reads `missing` there while the pipeline page says it is
+  stored.
+
 - A documentation-only or image-only promotion pull request no longer uploads a `ci-tree-proof`
   artifact without a coverage artifact, and tree reuse requires the matching promotion run's
   non-expired `mergecraft-coverage-json` artifact. The promotion guard compares the built
