@@ -44,12 +44,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- A prerelease release is refused once the published campaign inputs directory exists and the
-  published-detection gate refuses, instead of shipping with a warning; the release workflow
-  passes that directory to the release gate script. The README's review-quality note is now
-  generated from the published campaign by `make docs`, with 95 percent intervals for precision,
-  recall, unsafe-approval rate and false-block rate, or remains "not yet measured" until a
-  passing campaign is published.
 - Local review's diff path runs git on the hardened fixed tier and does not read the global
   configuration, so a global `safe.directory` entry is no longer read as an ownership exemption.
   A repository git refuses for ownership exits with the configuration-error code and a message
@@ -62,33 +56,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   needs a token from `--token`, `GH_TOKEN`, `GITHUB_TOKEN`, or `gh auth token` (after
   `gh auth login`); saved git credentials are not used, and `GIT_CURL_VERBOSE` is dropped so
   verbose curl output cannot expose the token in an error.
+- Pull requests into `test` now run the promotion gates before `test`: the unit suite on
+  Python 3.11 and Python 3.14, plus `make lint`, `make typecheck`, `make evals-check` and
+  `make pyright-new-tests` against the pull request's base. `Verify (test tier)` is the
+  aggregate required check and fails unless every work job succeeded (or was skipped for a
+  documentation-only change).
+- Promotion pull requests run the unit suite once on Python 3.11 and once on Python 3.14; a
+  push to `main` reuses a successful promotion run for the same tested tree, skips the unit
+  and coverage jobs with a notice and re-uploads that run's coverage artifact. `ci-cd.yml`
+  starts delivery when CI completes for a push to `main` instead of holding a runner polling,
+  `ci-matrix.yml` no longer runs on push, and `changed-tests` does not run for a base of
+  `main`. `make ci-cost-report` reports runner-minutes per head and the test-tier p90 from the
+  Actions API.
+- Trivy image scans on pull requests are standalone non-required checks: a HIGH or CRITICAL
+  finding still fails the scan job, but `Verify (static + build …)` no longer needs it. The
+  release pipeline's image scan and the nightly image scan remain blocking.
+- The ruleset drift check enforces `.github/rulesets.policy.json`: `protect-main` and
+  `protect-test` must allow merge only and have no bypass actor; when the API does not return
+  `bypass_actors` it prints "bypass not verifiable with this token". The contributor guide and
+  release process document the operator steps for the ruleset change and the first prerelease
+  through the release path.
+- A prerelease release is refused once the published campaign inputs directory exists and the
+  published-detection gate refuses, instead of shipping with a warning; the release workflow
+  passes that directory to the release gate script. The README's review-quality note is now
+  generated from the published campaign by `make docs`, with 95 percent intervals for precision,
+  recall, unsafe-approval rate and false-block rate, or remains "not yet measured" until a
+  passing campaign is published.
 
 ### Fixed
 
-- Local review's diff materialization, local-source git probes, review-result cache identity and
-  remote `--repo` acquisition run on the fixed git tier: they ignore global and system git config,
-  `GIT_CONFIG_*`, `GIT_DIFF_OPTS` and `GIT_EXTERNAL_DIFF` overrides, pin blank-line and
-  abbreviation output, and make attribute-selected clean, smudge and process filter drivers inert
-  so those operations never run a configured filter. The hosted Action path is unchanged; other
-  local-review helpers keep their existing git behavior. Read-only object lookups such as
-  `rev-parse`, `cat-file`, `ls-tree` and `show` keep `git_argv`'s safe configuration pins and do not
-  run filters.
-- `mergecraft review` withholds new Terraform and Packer variable and state files
-  (`terraform.tfvars`, `terraform.tfvars.json`, `terraform.tfstate`, `terraform.tfstate.backup`
-  and names ending in `.tfvars`, `.tfvars.json`, `.auto.tfvars`, `.auto.tfvars.json`,
-  `.tfstate`, `.tfstate.backup` or `.pkrvars.hcl`) from the review input and names each one;
-  example and sample files and files already present at the comparison base stay reviewable.
-- Conflicting review flags exit `2` and name both flags: `--range` with `--staged`, `--unstaged`,
-  `--base` or `--head`, and `--diff` with `--range`, `--staged`, `--unstaged`, `--base`,
-  `--head` or `--repo`; `--staged --unstaged` still reviews every uncommitted change.
-- `mergecraft review --cwd <subdirectory>` resolves the repository that contains it, including a
-  linked worktree, and reviews the whole repository. The printed diff path is readable relative
-  to the invocation directory or with the home directory shown as `~`.
-- The editor catalog route refuses a linked `config.yaml` with the same `409` as the pipeline
-  route and leaks nothing from the target, and maps a missing saved library pipeline to its
-  structured `404`. A save that fails with any exception between its two file replaces restores
-  both files, removes temporaries and answers a structured `500`; an interrupt is rolled back and
-  re-raised.
+- A documentation-only or image-only promotion pull request no longer uploads a `ci-tree-proof`
+  artifact without a coverage artifact, and tree reuse requires the matching promotion run's
+  non-expired `mergecraft-coverage-json` artifact. The promotion guard compares the built
+  commit rather than `GITHUB_SHA` (the default-branch tip on `workflow_run`), and the
+  `workflow_run` candidate check resolves the built commit's first parent as its base.
 - Claude Code reviews are traced and audited from the stream the CLI really sends. A run now
   opens one `provider.call` / `llm.call` pair per model message and one `tool.call` span per
   tool call (a failed tool result marks its span failed; sub-agent messages sit under the Task
@@ -122,6 +123,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   requested. The tool result reports the changed event as `eventDowngraded`, and the
   `mergecraft-approval` check blocks exactly as it does for a published change request. No
   other 422 changes a change request's event.
+- Local review's diff materialization, local-source git probes, review-result cache identity and
+  remote `--repo` acquisition run on the fixed git tier: they ignore global and system git config,
+  `GIT_CONFIG_*`, `GIT_DIFF_OPTS` and `GIT_EXTERNAL_DIFF` overrides, pin blank-line and
+  abbreviation output, and make attribute-selected clean, smudge and process filter drivers inert
+  so those operations never run a configured filter. The hosted Action path is unchanged; other
+  local-review helpers keep their existing git behavior. Read-only object lookups such as
+  `rev-parse`, `cat-file`, `ls-tree` and `show` keep `git_argv`'s safe configuration pins and do not
+  run filters.
+- `mergecraft review` withholds new Terraform and Packer variable and state files
+  (`terraform.tfvars`, `terraform.tfvars.json`, `terraform.tfstate`, `terraform.tfstate.backup`
+  and names ending in `.tfvars`, `.tfvars.json`, `.auto.tfvars`, `.auto.tfvars.json`,
+  `.tfstate`, `.tfstate.backup` or `.pkrvars.hcl`) from the review input and names each one;
+  example and sample files and files already present at the comparison base stay reviewable.
+- Conflicting review flags exit `2` and name both flags: `--range` with `--staged`, `--unstaged`,
+  `--base` or `--head`, and `--diff` with `--range`, `--staged`, `--unstaged`, `--base`,
+  `--head` or `--repo`; `--staged --unstaged` still reviews every uncommitted change.
+- `mergecraft review --cwd <subdirectory>` resolves the repository that contains it, including a
+  linked worktree, and reviews the whole repository. The printed diff path is readable relative
+  to the invocation directory or with the home directory shown as `~`.
+- The editor catalog route refuses a linked `config.yaml` with the same `409` as the pipeline
+  route and leaks nothing from the target, and maps a missing saved library pipeline to its
+  structured `404`. A save that fails with any exception between its two file replaces restores
+  both files, removes temporaries and answers a structured `500`; an interrupt is rolled back and
+  re-raised.
 - The first pull request after `mergecraft init` is no longer blocked by a self-silencing
   finding on the empty `.mergecraft/learnings.md` that `init` wrote. Adding the file with
   anything but the lines `init` writes, editing it or deleting it is reported as before.

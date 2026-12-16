@@ -170,8 +170,16 @@ run are:
 
 | Scan | Where |
 |------|-------|
-| Bandit (medium and above) and `pip-audit` against OSV | `make security`, run by the `security` job in `.github/workflows/ci.yml` |
-| SBOM and Trivy HIGH/CRITICAL on built images | the `sbom-scan` job in `.github/workflows/ci-cd.yml` and `.github/workflows/image-security.yml` — see [`docs/supply-chain.md`](supply-chain.md) |
+| Bandit (medium and above) and `pip-audit` against OSV | `make security`, run by the `security` job in `.github/workflows/ci.yml` (on pull requests the live-advisory audit runs only when the diff changes a dependency input) |
+| SBOM and Trivy HIGH/CRITICAL on built images | blocking: the `sbom-scan` job in `.github/workflows/ci-cd.yml` for every ref that can publish, and the nightly `.github/workflows/image-security.yml` schedule — see [`docs/supply-chain.md`](supply-chain.md) |
+
+On a pull request or branch push, `ci.yml`'s `image-scan-slim` and
+`image-scan-analyzers` still run Trivy and fail their own check on an unwaived
+HIGH or CRITICAL finding, but they are standalone non-required checks: the
+required `Verify (static + build …)` gate does not need them, so a CVE
+published in Trivy's live database does not turn an unrelated change red. The
+blocking image gates remain the release pipeline's `sbom-scan` and the nightly
+`image-security.yml` run.
 
 ## Public comments
 

@@ -302,3 +302,24 @@ def test_pr_image_scan_has_no_release_authority_and_is_blocking() -> None:
     }
     for name in ("image-scan-slim", "image-scan-analyzers"):
         assert job(ci, name)["uses"] == "./.github/workflows/image-security.yml"
+
+
+def test_required_static_gate_does_not_need_the_scan_jobs_which_still_fail_high_critical() -> None:
+    ci = load_workflow("ci.yml")
+    static = job(ci, "static")
+    needs = {
+        str(n)
+        for n in (
+            static.get("needs") if isinstance(static.get("needs"), list) else [static.get("needs")]
+        )
+        if n
+    }
+    assert {"image-scan-slim", "image-scan-analyzers"}.isdisjoint(needs)
+    assert str(job(ci, "image-scan-slim").get("uses")) == "./.github/workflows/image-security.yml"
+    assert (
+        str(job(ci, "image-scan-analyzers").get("uses")) == "./.github/workflows/image-security.yml"
+    )
+    scan = _step(job(load_workflow("image-security.yml"), "scan"), "Scan built image")
+    assert str(scan["with"]["exit-code"]) == "1"
+    assert scan["with"]["severity"] == "CRITICAL,HIGH"
+    assert not scan.get("continue-on-error", False)

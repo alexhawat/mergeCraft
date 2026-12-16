@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 import subprocess
@@ -88,18 +89,143 @@ def test_every_matrix_job_is_bounded_and_does_not_persist_credentials(job_id: st
             assert step["with"]["persist-credentials"] is False
 
 
-def test_heavy_legs_run_on_main_nightly_and_on_prs_that_change_platform_support() -> None:
+def test_heavy_legs_run_nightly_and_on_prs_that_change_platform_support() -> None:
     doc = load_workflow(_MATRIX)
     on = workflow_on(doc)
     assert "schedule" in on
-    assert "push" in on
+    assert "push" not in on, "nightly covers main; a push to main must not run the matrix"
     for job_id in ("compat-unit", "macos-unit"):
         body = job(doc, job_id)
         assert body["needs"] == "scope"
         assert body["if"] == "needs.scope.outputs.full == 'true'"
-    scope = next(s for s in job(doc, "scope")["steps"] if s.get("id") == "scope")
-    for trigger in ("ci-matrix", "bootstrap", "Makefile", "pyproject", "uv"):
-        assert trigger in scope["run"], f"{trigger} must make a PR run the full matrix"
+    assert any(s.get("id") == "scope" for s in job(doc, "scope")["steps"])
+
+
+def _git(repo: Path, *args: str) -> str:
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.invalid",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.invalid",
+    }
+    result = subprocess.run(
+        ["git", *args], cwd=repo, env=env, capture_output=True, text=True, check=True
+    )
+    return result.stdout.strip()
+
+
+def _matrix_scope_for_change(
+    tmp_path: Path, base_files: dict[str, str], head_files: dict[str, str]
+) -> str:
+    repo = tmp_path / "repo"
+    repo.mkdir(parents=True)
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "commit.gpgsign", "false")
+    for name, content in base_files.items():
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    if not base_files:
+        (repo / "README.md").write_text("base\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "base")
+    origin = tmp_path / "origin.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(origin)], check=True)
+    _git(repo, "remote", "add", "origin", str(origin))
+    _git(repo, "push", "-q", "origin", "main")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    for name, content in head_files.items():
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "change")
+    step = next(
+        candidate
+        for candidate in job(load_workflow(_MATRIX), "scope")["steps"]
+        if candidate.get("id") == "scope"
+    )
+    script = tmp_path / "scope.sh"
+    script.write_text(step["run"], encoding="utf-8")
+    output = tmp_path / "github-output"
+    output.write_text("", encoding="utf-8")
+    result = subprocess.run(
+        ["/bin/bash", str(script)],
+        cwd=repo,
+        env={
+            **os.environ,
+            "EVENT": "pull_request",
+            "BASE_REF": "main",
+            "BEFORE": "",
+            "HEAD_SHA": _git(repo, "rev-parse", "HEAD"),
+            "GITHUB_OUTPUT": str(output),
+            "RUNNER_TEMP": str(tmp_path),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    return output.read_text(encoding="utf-8")
+
+
+def test_scope_widens_only_for_platform_files_and_the_requires_python_line(
+    tmp_path: Path,
+) -> None:
+    pyproject = '[project]\nname = "mergecraft"\nrequires-python = ">=3.11"\n'
+    cases = [
+        (
+            "makefile",
+            {"Makefile": "all:\n\techo base\n"},
+            {"Makefile": "all:\n\techo head\n"},
+            "false",
+        ),
+        ("uv-lock", {"uv.lock": "version = 1\n"}, {"uv.lock": "version = 2\n"}, "false"),
+        (
+            "pyproject-other",
+            {"pyproject.toml": pyproject},
+            {"pyproject.toml": pyproject.replace("mergecraft", "mergecraft2")},
+            "false",
+        ),
+        (
+            "requires-python",
+            {"pyproject.toml": pyproject},
+            {"pyproject.toml": pyproject.replace(">=3.11", ">=3.12")},
+            "true",
+        ),
+        (
+            "matrix",
+            {f".github/workflows/{_MATRIX}": "# base\n"},
+            {f".github/workflows/{_MATRIX}": "# head\n"},
+            "true",
+        ),
+        (
+            "bootstrap",
+            {".github/actions/bootstrap/action.yml": "name: base\n"},
+            {".github/actions/bootstrap/action.yml": "name: head\n"},
+            "true",
+        ),
+    ]
+    outcomes = [
+        (
+            name,
+            _matrix_scope_for_change(
+                tmp_path / name,
+                base_files or {"README.md": "base\n"},
+                head_files,
+            ),
+            expected,
+        )
+        for name, base_files, head_files, expected in cases
+    ]
+    mismatches = [
+        (name, output, expected)
+        for name, output, expected in outcomes
+        if output != f"full={expected}\n"
+    ]
+    assert mismatches == []
 
 
 def test_default_token_is_read_only() -> None:

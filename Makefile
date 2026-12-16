@@ -25,7 +25,7 @@ PRE_COMMIT ?= $(UV) run pre-commit
 # test-integration uses pipefail and PIPESTATUS (bash-only); GNU make defaults to /bin/sh (dash on Ubuntu CI).
 SHELL := /bin/bash
 
-.PHONY: help setup install lockcheck npm-lockcheck lint format typecheck pyright test security security-bandit security-deps \
+.PHONY: help setup install lockcheck npm-lockcheck lint format typecheck pyright test security security-bandit security-deps ci-cost-report \
 	precommit build ci ci-static ci-steps ci-resume ci-reset catalog-check catalog-pins catalog-pins-check docker-build clean \
 	lint-test-honesty \
 	mutation-test-decisions \
@@ -394,6 +394,9 @@ evals-check: ## Lint, typecheck, and test the repeated detection harness
 
 ci-static: lockcheck lint design-tokens-check typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check test-durations-check mcp-server-json-check ## Static/build tier
 	@echo "ci-static OK"
+
+ci-cost-report: ## Measure runner-minutes per head from the Actions API (needs GITHUB_TOKEN/GH_TOKEN)
+	$(UV) run python scripts/ci_cost_report.py $(MERGECRAFT_CI_COST_ARGS)
 
 # Ordered expansion of `make ci`, consumed by the resumable runner (scripts/ci_resume.sh).
 CI_STEPS := lockcheck lint design-tokens-check typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check test-durations-check pyright-new-tests security coverage-gate mcp-server-json-check
