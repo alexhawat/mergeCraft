@@ -319,6 +319,11 @@ jobs:
           find dist -mindepth 1 -maxdepth 1 ! -name '*.whl' ! -name '*.tar.gz' -exec rm -rf {} +
           uv run python scripts/release_publish.py verify-dist --dist dist --version "$RELEASE_VERSION"
 
+      - name: Refuse a dirty or unstamped wheel
+        run: |
+          set -euo pipefail
+          uv run python scripts/check_dist_clean.py dist/*.whl
+
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Prepare the release Action tag

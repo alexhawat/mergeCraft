@@ -67,6 +67,13 @@ separate from the published alpha above:
 uv tool install "mergecraft-action @ git+https://github.com/alexhawat/mergeCraft@<full-commit-sha>"
 ```
 
+Builds stamp the commit and tree state into the installed package: a tree with
+a modified tracked file or an untracked, not-ignored file produces a dirty
+stamp. `mergecraft --version` prints `(<short-sha>, dirty)` for such a build,
+and `mergecraft version --format json` reports `"dirty": true`; a clean release
+wheel carries the full commit and `"dirty": false`. The release workflow refuses
+a dirty or unstamped wheel before publishing.
+
 Then store a provider credential, make sure the workflow passes it, and open a
 pull request:
 
