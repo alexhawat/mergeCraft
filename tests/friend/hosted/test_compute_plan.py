@@ -6,9 +6,16 @@ Marked RED for the wave that adds the plan route.
 from __future__ import annotations
 
 import copy
+import json
 from typing import TYPE_CHECKING, Any
 
-from tests.friend.hosted.contract_cases import EFFECTIVE_V2, PULL
+from tests.friend.hosted.contract_cases import (
+    CONTRACT_DIR,
+    EFFECTIVE_V2,
+    PULL,
+    SETTINGS,
+    V2_PIPELINE,
+)
 
 if TYPE_CHECKING:
     import pytest
@@ -90,6 +97,85 @@ def test_credential_is_the_views_state(hosted_client: Any, hosted_auth: dict[str
         "security": "missing",
         "verifier": "not-applicable",
     }
+
+
+def _credentials(body: dict[str, Any]) -> dict[str, str]:
+    return {row["agent"]: row["credential"] for row in _rows(body)}
+
+
+def _missing(agent: str, slot: int, name: str = "OPENAI_API_KEY") -> dict[str, Any]:
+    return {
+        "code": "missing-credential",
+        "message": f"Missing review credential {name}",
+        "agent": agent,
+        "slot": slot,
+    }
+
+
+def test_a_stored_key_behind_a_private_name_is_stored(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    """my-ci's recorded answer, with the private name it puts in ``credentialEnv``."""
+    effective = json.loads((CONTRACT_DIR / "my-ci" / "effective.json").read_text())
+    effective["config"]["agents"]["reviewer"]["credentialEnv"] = ["LOCALCI_REVIEW_KEY_0_0"]
+    assert effective["secretNames"] == ["OPENAI_API_KEY"]
+    body = _plan(hosted_client, hosted_auth, effective=effective).json()
+    assert _credentials(body) == {"reviewer": "stored"}
+
+    effective["secretNames"] = []
+    effective["blockers"] = [_missing("reviewer", 0)]
+    body = _plan(hosted_client, hosted_auth, effective=effective).json()
+    assert _credentials(body) == {"reviewer": "missing"}
+
+
+def test_only_a_missing_key_of_the_first_slot_counts(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    blockers = [
+        _missing("reviewer", 1),
+        {**_missing("security", 0), "code": "provider-not-registered"},
+        {"code": "invalid-base-config", "message": "Base config is invalid"},
+        _missing("reviewer-2", 0),
+        _missing("verifier", 0),
+    ]
+    body = _plan(hosted_client, hosted_auth, effective=_effective(blockers=blockers)).json()
+    assert _credentials(body) == {
+        "reviewer": "stored",
+        "security": "stored",
+        "reviewer-2": "missing",
+    }
+    assert body["verifier"]["credential"] == "not-applicable"
+
+
+def test_the_plan_and_the_view_agree_on_every_first_key(
+    hosted_client: Any, hosted_auth: dict[str, str]
+) -> None:
+    """For every set of stored names, with the blockers my-ci derives from it."""
+    names = {reviewer["name"]: reviewer["chain"][0]["credential"] for reviewer in V2_PIPELINE}
+    for stored in ([], ["OPENAI_API_KEY"], ["TEAM_B_API_KEY"], sorted(names.values())):
+        effective = _effective(
+            secretNames=stored,
+            blockers=[_missing(a, 0, name) for a, name in names.items() if name not in stored],
+        )
+        response = hosted_client.post(
+            "/api/hosted/view",
+            json={
+                "effective": effective,
+                "settings": SETTINGS,
+                "pipeline": V2_PIPELINE,
+                "baseIssues": [],
+            },
+            headers=hosted_auth,
+        )
+        assert response.status_code == 200, response.text
+        viewed = {
+            agent["name"]: agent["modelChain"][0]["credential"]
+            for agent in response.json()["agents"]
+            if agent["origin"] == "my-ci"
+        }
+        assert set(viewed) == set(names)
+        planned = _credentials(_plan(hosted_client, hosted_auth, effective=effective).json())
+        assert planned == viewed
 
 
 def test_a_lens_with_triggers_is_decided_at_run_time(

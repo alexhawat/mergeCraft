@@ -98,6 +98,7 @@ from mergecraft.mcp.verification import (
 )
 from mergecraft.mcp.xrepo import checkout_repo_tool, list_repos_tool
 from mergecraft.types import MERGECRAFT_MCP_NAME
+from mergecraft.utils.git_hardening import local_review_git_scope
 from mergecraft.utils.process_group import kill_process_groups
 
 if TYPE_CHECKING:
@@ -277,18 +278,20 @@ def _register_mcp_route(
         params = body.get("params") or {}
         if not isinstance(params, dict):
             params = {}
-        return await dispatch_mcp_rpc(
-            req_id,
-            method,
-            params,
-            tools=tools,
-            by_name=by_name,
-            tool_ctx=tool_ctx,
-            validators=validators,
-            agent_id=agent_id,
-            return_tool_errors=return_tool_errors,
-            time_notice=time_notice,
-        )
+        local_review = bool(tool_ctx.local_review) if tool_ctx is not None else False
+        with local_review_git_scope(local_review):
+            return await dispatch_mcp_rpc(
+                req_id,
+                method,
+                params,
+                tools=tools,
+                by_name=by_name,
+                tool_ctx=tool_ctx,
+                validators=validators,
+                agent_id=agent_id,
+                return_tool_errors=return_tool_errors,
+                time_notice=time_notice,
+            )
 
     async def mcp_endpoint(request: Request) -> Response:
         # D15 — auth at request edge: every tools/list and tools/call (including

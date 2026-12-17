@@ -49,6 +49,7 @@ from mergecraft.mcp.git_options import NormalizedArgs, normalize_git_args
 from mergecraft.mcp.shared import (
     ToolClass,
     ToolRefusedError,
+    bind_local_review_git_mode,
     execute,
     tool,
 )
@@ -57,6 +58,8 @@ from mergecraft.utils.blocking import run_blocking
 from mergecraft.utils.git_hardening import (
     absolute_git_dir,
     hardened_git_command,
+    local_review_git_enabled,
+    offline_filter_config_pairs,
     read_remote_origin_url,
 )
 from mergecraft.utils.git_process import run_git_process
@@ -658,6 +661,23 @@ class _GitCommandError(RuntimeError):
 MAX_GIT_OUTPUT_BYTES = 20 * 1024 * 1024
 
 
+def _env_config_pairs(env: dict[str, str] | None) -> tuple[tuple[str, str], ...]:
+    """Return the numbered config pairs an authenticated env carries."""
+    if not env or not env.get("GIT_CONFIG_COUNT"):
+        return ()
+    try:
+        count = int(env.get("GIT_CONFIG_COUNT", "0"))
+    except ValueError:
+        return ()
+    pairs: list[tuple[str, str]] = []
+    for index in range(max(0, count)):
+        key = env.get(f"GIT_CONFIG_KEY_{index}")
+        value = env.get(f"GIT_CONFIG_VALUE_{index}")
+        if key is not None and value is not None:
+            pairs.append((key, value))
+    return tuple(pairs)
+
+
 def _run_git(
     args: list[str],
     *,
@@ -665,21 +685,43 @@ def _run_git(
     env: dict[str, str] | None = None,
     remote_url: str | None = None,
     input_text: str | None = None,
+    local_review: bool | None = None,
 ) -> str:
     # Every spawn runs on the hardened tier: no system/global config, inert
     # helper programs, and the registered checkouts restated as safe.directory.
+    # Local `mergecraft review` additionally neutralizes attribute filters;
+    # the hosted Action keeps its exact original behavior.
+    if local_review is None:
+        local_review = local_review_git_enabled()
     safe_dirs = (cwd, *registered_safe_directories())
-    if env is not None and env.get("GIT_CONFIG_COUNT"):
-        resolved_remote = remote_url or _origin_remote_url(cwd)
-        argv, child_env = hardened_git_command(
-            args,
-            env=env,
-            keep_config_pairs=True,
-            safe_directories=safe_dirs,
-            remote_url=resolved_remote,
-        )
+    if not local_review:
+        if env is not None and env.get("GIT_CONFIG_COUNT"):
+            resolved_remote = remote_url or _origin_remote_url(cwd)
+            argv, child_env = hardened_git_command(
+                args,
+                env=env,
+                keep_config_pairs=True,
+                safe_directories=safe_dirs,
+                remote_url=resolved_remote,
+            )
+        else:
+            argv, child_env = hardened_git_command(args, env=env, safe_directories=safe_dirs)
     else:
-        argv, child_env = hardened_git_command(args, env=env, safe_directories=safe_dirs)
+        filter_pairs = offline_filter_config_pairs(args, cwd=Path(cwd))
+        env_pairs = _env_config_pairs(env)
+        if env_pairs:
+            resolved_remote = remote_url or _origin_remote_url(cwd)
+            argv, child_env = hardened_git_command(
+                args,
+                env=env,
+                safe_directories=safe_dirs,
+                remote_url=resolved_remote,
+                config_pairs=(*filter_pairs, *env_pairs),
+            )
+        else:
+            argv, child_env = hardened_git_command(
+                args, env=env, safe_directories=safe_dirs, config_pairs=filter_pairs
+            )
     result = run_git_process(
         argv,
         cwd=cwd,
@@ -1006,7 +1048,11 @@ def git_tool(ctx: ToolContext) -> ToolSpec:
                     _run_merge_base, [*global_opts, command, *args], cwd=cwd
                 )
             else:
-                output = await run_blocking(_run_git, [*global_opts, command, *run_args], cwd=cwd)
+                output = await run_blocking(
+                    _run_git,
+                    [*global_opts, command, *run_args],
+                    cwd=cwd,
+                )
         except RuntimeError as err:
             raise RuntimeError(redact_secrets(str(err))) from err
         if show_target is not None:
@@ -1042,7 +1088,7 @@ def git_tool(ctx: ToolContext) -> ToolSpec:
                 result["noMergeBase"] = True
         return result
 
-    return tool(
+    spec = tool(
         name="git",
         tool_class=ToolClass.REPOSITORY_READ,
         description=(
@@ -1068,6 +1114,7 @@ def git_tool(ctx: ToolContext) -> ToolSpec:
         execute=execute(_run, "git"),
         timeout_ms=120_000,
     )
+    return bind_local_review_git_mode(spec, enabled=ctx.local_review)
 
 
 def _fetch_count(params: dict[str, Any], key: str) -> int | None:
@@ -1120,7 +1167,7 @@ def git_fetch_tool(ctx: ToolContext) -> ToolSpec:
         )
         return {"success": True, "output": output}
 
-    return tool(
+    spec = tool(
         name="git_fetch",
         tool_class=ToolClass.REPOSITORY_READ,
         description=(
@@ -1142,3 +1189,4 @@ def git_fetch_tool(ctx: ToolContext) -> ToolSpec:
         },
         execute=execute(_run, "git_fetch"),
     )
+    return bind_local_review_git_mode(spec, enabled=ctx.local_review)

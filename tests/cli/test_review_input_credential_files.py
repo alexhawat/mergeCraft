@@ -286,3 +286,87 @@ def test_deleted_file_is_still_listed_as_a_deletion(
 
     assert "--- a/old.py" in captured.text
     assert not any("undecodable" in item for item in captured.limitations)
+
+
+# --- Terraform and Packer variable and state files (D5, D6) ----------------
+
+TERRAFORM_NAMES = [
+    "terraform.tfvars",
+    "terraform.tfvars.json",
+    "terraform.tfstate",
+    "terraform.tfstate.backup",
+    "dev.tfvars",
+    "prod.tfvars.json",
+    "staging.auto.tfvars",
+    "staging.auto.tfvars.json",
+    "state.tfstate",
+    "state.tfstate.backup",
+    "release.pkrvars.hcl",
+    "PROD.TFVARS",
+]
+
+
+def _terraform_paths() -> list[str]:
+    return [path for name in TERRAFORM_NAMES for path in (name, f"env/prod/{name}")]
+
+
+@pytest.mark.parametrize("rel", _terraform_paths(), ids=_terraform_paths())
+def test_untracked_terraform_variable_or_state_file_is_withheld(
+    tmp_path: Path, captured: _Captured, rel: str
+) -> None:
+    """An untracked variable or state file is withheld and its path is named."""
+    repo = _repo(tmp_path)
+    _write(repo, "a.py", "value = 2\n")
+    _write(repo, rel, f'db_password = "{SENTINEL}"\n')
+
+    _review(repo, WORKING_TREE_MODES["default"])
+
+    assert SENTINEL not in captured.text
+    assert f"credential file not reviewed: {rel}" in captured.limitations
+
+
+@pytest.mark.parametrize("rel", _terraform_paths(), ids=_terraform_paths())
+def test_staged_terraform_variable_or_state_file_is_withheld(
+    tmp_path: Path, captured: _Captured, rel: str
+) -> None:
+    """A staged variable or state file is withheld from the staged review input."""
+    repo = _repo(tmp_path)
+    _write(repo, "a.py", "value = 2\n")
+    _write(repo, rel, f'db_password = "{SENTINEL}"\n')
+    _git(repo, "add", "-f", "--", rel)
+
+    _review(repo, STAGED_MODES["staged"])
+
+    assert SENTINEL not in captured.text
+    assert f"credential file not reviewed: {rel}" in captured.limitations
+
+
+@pytest.mark.parametrize(
+    "rel",
+    ["terraform.tfvars.example", "prod.tfvars.sample", "env/release.auto.tfvars.example"],
+)
+def test_tfvars_example_and_sample_files_are_reviewed(
+    tmp_path: Path, captured: _Captured, rel: str
+) -> None:
+    """Characterisation: example and sample variable files are ordinary review input."""
+    repo = _repo(tmp_path)
+    _write(repo, "a.py", "value = 2\n")
+    _write(repo, rel, f'sample = "{SENTINEL}"\n')
+
+    _review(repo, WORKING_TREE_MODES["default"])
+
+    assert SENTINEL in captured.text
+    assert not any(rel in item for item in captured.limitations)
+
+
+def test_tfvars_file_present_at_the_base_is_still_reviewed(
+    tmp_path: Path, captured: _Captured
+) -> None:
+    """Characterisation: a variable file already in history is judged by the analyzers."""
+    repo = _repo(tmp_path, tracked={"terraform.tfvars": 'db_password = "base"\n'})
+    _write(repo, "terraform.tfvars", f'db_password = "{SENTINEL}"\n')
+
+    _review(repo, WORKING_TREE_MODES["default"])
+
+    assert SENTINEL in captured.text
+    assert not any("terraform.tfvars" in item for item in captured.limitations)

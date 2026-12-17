@@ -19,6 +19,7 @@ class _Handler(BaseHTTPRequestHandler):
     check_runs_dir: Path
     fixture: ClassVar[dict[str, Any]] = {}
     reviews: ClassVar[dict[str, dict[str, Any]]] = {}
+    check_runs: ClassVar[dict[int, dict[str, Any]]] = {}
     lock = threading.Lock()
     sequence = 0
 
@@ -39,7 +40,7 @@ class _Handler(BaseHTTPRequestHandler):
         )
         return body
 
-    def _record(self, body: dict[str, Any]) -> int:
+    def _record(self, body: dict[str, Any], *, check_run: bool = False) -> int:
         with self.lock:
             type(self).sequence += 1
             number = self.sequence
@@ -47,7 +48,7 @@ class _Handler(BaseHTTPRequestHandler):
             directory.mkdir(parents=True, exist_ok=True)
             record = {"method": self.command, "path": urlparse(self.path).path, "body": body}
             (directory / f"{number:04d}.json").write_text(json.dumps(record))
-            if self.path.endswith("/check-runs"):
+            if check_run:
                 (self.check_runs_dir / f"{number:04d}.json").write_text(json.dumps(record))
         return number
 
@@ -95,6 +96,7 @@ class _Handler(BaseHTTPRequestHandler):
             type(self).fixture = body
             type(self).sequence = 0
             type(self).reviews = {}
+            type(self).check_runs = {}
             for directory in (self.check_runs_dir, self.check_runs_dir / "requests"):
                 for record in directory.glob("*.json"):
                     record.unlink()
@@ -121,7 +123,8 @@ class _Handler(BaseHTTPRequestHandler):
         if re.fullmatch(
             r"/repos/[^/]+/[^/]+/(check-runs|pulls/\d+/reviews|issues/\d+/comments)", path
         ):
-            number = self._record(body)
+            is_check = path.endswith("/check-runs")
+            number = self._record(body, check_run=is_check)
             response = {
                 "id": number,
                 "html_url": f"https://example.test/records/{number}",
@@ -133,6 +136,8 @@ class _Handler(BaseHTTPRequestHandler):
                 }.get(str(body.get("event")), "PENDING"),
                 **body,
             }
+            if is_check:
+                type(self).check_runs[number] = response
             if path.endswith("/reviews"):
                 self.reviews[f"{path}/{number}"] = response
             self._send(201, response)
@@ -153,6 +158,19 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(404, {"message": f"Not Found: {path}"})
             return
         body = self._body()
+        check_match = re.fullmatch(r"/repos/[^/]+/[^/]+/check-runs/(\d+)", path)
+        if check_match is not None:
+            check_id = int(check_match.group(1))
+            response = {
+                **type(self).check_runs.get(check_id, {}),
+                **body,
+                "id": check_id,
+                "html_url": f"https://example.test/records/{check_id}",
+            }
+            type(self).check_runs[check_id] = response
+            self._record(response, check_run=True)
+            self._send(200, response)
+            return
         self._record(body)
         response = {
             **self.reviews.get(path, {}),

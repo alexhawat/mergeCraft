@@ -1,6 +1,6 @@
 """Plan 18 W1.2 — Codex credential-broker wire-up RED contracts (implementation W3).
 
-Pins throwaway bearer env (Codex 0.149: ``OPENAI_API_KEY``), auth.json hygiene (D3),
+Pins throwaway bearer env (Codex 0.174: ``CODEX_API_KEY``), auth.json hygiene (D3),
 loopback ``openai_base_url`` (D1/D4), subscription-auth inactivity (D3a), broker
 fail-closed posture (D10), and lane-B sandbox symbol isolation (D8).
 """
@@ -30,7 +30,6 @@ from tests.security.support_agent_isolation import (
     LANE_B_SANDBOX_SYMBOLS,
     REAL_OPENAI_API_KEY_FIXTURE,
     load_broker_module,
-    require_broker_symbol,
 )
 
 from mergecraft.types import MERGECRAFT_MCP_NAME, MERGECRAFT_VERIFIER_MCP_NAME
@@ -75,20 +74,19 @@ def test_brokered_agent_env_carries_throwaway_not_live_openai_key(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Brokered Codex 0.149 env carries throwaway in ``OPENAI_API_KEY``, not the live key."""
+    """Brokered Codex 0.174 env carries throwaway in ``CODEX_API_KEY``, not the live key."""
     monkeypatch.setenv("OPENAI_API_KEY", REAL_OPENAI_API_KEY_FIXTURE)
     monkeypatch.delenv("CODEX_AUTH_JSON", raising=False)
     ctx = brokered_codex_context(tmp_path)
     prepared = prepare_codex_brokered_run(ctx)
 
     env = prepared.agent_env
-    bearer_env = require_broker_symbol(load_broker_module(), "CODEX_BROKER_BEARER_ENV")
-    throwaway = env.get(bearer_env) or env.get("OPENAI_API_KEY")
-    assert throwaway, "throwaway bearer must be present in agent env"
-    assert env.get("OPENAI_API_KEY") == throwaway, (
-        "Codex 0.149 routes via OPENAI_API_KEY; broker throwaway must land there"
+    throwaway = env.get("CODEX_API_KEY")
+    assert throwaway, "throwaway bearer must be present in agent env as CODEX_API_KEY"
+    assert "OPENAI_API_KEY" not in env, (
+        "Codex 0.174 does not read OPENAI_API_KEY as its sign-in; do not hand it one"
     )
-    assert env.get("OPENAI_API_KEY") != REAL_OPENAI_API_KEY_FIXTURE
+    assert throwaway != REAL_OPENAI_API_KEY_FIXTURE
     assert REAL_OPENAI_API_KEY_FIXTURE not in env.values()
 
 
@@ -345,6 +343,7 @@ def test_codex_credential_broker_inactive_keeps_proxy_environment(
     assert env["NO_PROXY"] == "upper.example"
     assert env["no_proxy"] == "lower.example"
     assert "OPENAI_API_KEY" not in env
+    assert "CODEX_API_KEY" not in env
 
 
 def test_codex_credential_broker_child_routes_loopback_direct_and_remote_via_proxy(
@@ -407,7 +406,7 @@ def test_codex_credential_broker_child_routes_loopback_direct_and_remote_via_pro
             script = (
                 "import os,sys,httpx; "
                 "client=httpx.Client(timeout=2); "
-                "local=client.get(sys.argv[1]+'/models',headers={'Authorization':'Bearer '+os.environ['OPENAI_API_KEY']}); "
+                "local=client.get(sys.argv[1]+'/models',headers={'Authorization':'Bearer '+os.environ['CODEX_API_KEY']}); "
                 "remote=client.get('http://remote.example.invalid/probe'); "
                 "print(local.text,remote.text); client.close()"
             )
@@ -442,7 +441,7 @@ def test_codex_credential_broker_auth_setup_keeps_api_key_diagnostic(
         prepare_codex_brokered_run(brokered_codex_context(tmp_path)) as prepared,
     ):
         assert not (Path(prepared.agent_env["CODEX_HOME"]) / "auth.json").exists()
-    assert any("using OPENAI_API_KEY for Codex CLI authentication" in line for line in logs)
+    assert any("using CODEX_API_KEY for Codex CLI authentication" in line for line in logs)
     assert REAL_OPENAI_API_KEY_FIXTURE not in "\n".join(logs)
 
 

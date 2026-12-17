@@ -187,6 +187,126 @@ async def _publish_recorded_verdict(
     )
 
 
+def _approval_check_succeeded(tool_context: ToolContext) -> bool:
+    """Return whether this run's ``mergecraft-approval`` decision is ``success``.
+
+    Uses the same conclusion and commit-identity rule as the status-check
+    publisher, so dismissal starts only after a real approval success.
+    """
+    from mergecraft.evidence.run_packet import resolve_prepared_run_packet
+    from mergecraft.mcp.tool_state import primary_repo_state
+    from mergecraft.utils.status_checks import approval_check_conclusion, review_identity_error
+
+    packet = resolve_prepared_run_packet(tool_context, run_succeeded=True)
+    if packet is None:
+        return False
+    checkout_sha = primary_repo_state(tool_context.tool_state).checkout_sha
+    identity_error = review_identity_error(checkout_sha, packet.reviewed_head_sha)
+    return approval_check_conclusion(packet, identity_error=identity_error) == "success"
+
+
+def _dismissal_pull_number(tool_context: ToolContext) -> int | None:
+    pull_number = tool_context.tool_state.pr_number
+    if pull_number is None and tool_context.payload.event.issue_number is not None:
+        pull_number = int(tool_context.payload.event.issue_number)
+    return int(pull_number) if pull_number is not None else None
+
+
+def _dismissal_error_detail(exc: Exception) -> str:
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    detail = f"{type(exc).__name__}: {exc}"
+    return f"{detail} (HTTP {status})" if status is not None else detail
+
+
+async def _dismiss_review(
+    tool_context: ToolContext,
+    *,
+    pull_number: int,
+    review_id: int,
+    message: str,
+    tool_name: str,
+) -> bool:
+    """PUT one review dismissal and record the attempt in the trajectory."""
+    from mergecraft.evidence.trajectory import record_tool_call
+
+    owner, repo = tool_context.repo.owner, tool_context.repo.name
+    try:
+        await tool_context.scm.put(
+            f"/repos/{owner}/{repo}/pulls/{pull_number}/reviews/{review_id}/dismissals",
+            json={"message": message[:1000], "event": "DISMISS"},
+        )
+    except Exception as exc:  # dismissal is best effort; the checks already fail closed
+        detail = _dismissal_error_detail(exc)
+        logger.warning("» could not dismiss review {}: {}", review_id, detail)
+        record_tool_call(
+            tool_context.tool_state,
+            tool=tool_name,
+            arguments=None,
+            ok=False,
+            error=detail,
+        )
+        return False
+    logger.warning("» dismissed review {} ({})", review_id, tool_name)
+    record_tool_call(tool_context.tool_state, tool=tool_name, arguments=None, ok=True)
+    return True
+
+
+async def _dismiss_stale_change_requests(ctx: RunContext) -> None:
+    """Withdraw this account's earlier mergeCraft change requests after a pass.
+
+    Runs only when the final outcome passed and ``mergecraft-approval`` is
+    ``success``. Each review is dismissed only when it is a
+    ``CHANGES_REQUESTED`` review carrying the mergeCraft marker, authored by the
+    same login as the review this run published, and is not this run's own
+    review. A listing failure dismisses nothing; a refused dismissal is logged
+    and recorded as ``orchestrator.dismiss_change_request`` with ``ok=False``
+    and the HTTP status, and never changes the run's outcome or checks.
+    """
+    tool_context = ctx.tool_context
+    if tool_context is None:
+        return
+    review = tool_context.tool_state.review
+    if review is None or review.reviewed_sha is None:
+        return
+    author_login = (review.author_login or "").strip().casefold()
+    if not author_login:
+        logger.info(
+            "» skipping stale change-request dismissal: this run's review has no author login"
+        )
+        return
+    if not _approval_check_succeeded(tool_context):
+        return
+    pull_number = _dismissal_pull_number(tool_context)
+    if pull_number is None:
+        return
+    from mergecraft.mcp.checkout import list_mergecraft_reviews
+    from mergecraft.review.authorship import has_mergecraft_marker, review_author_login
+
+    reviews = await list_mergecraft_reviews(tool_context, pull_number=pull_number)
+    message = (
+        f"mergeCraft: a later run on {review.reviewed_sha[:7]} passed; "
+        "this change request is withdrawn."
+    )
+    for item in reviews:
+        review_id = item.get("id")
+        if not isinstance(review_id, int) or review_id == review.id:
+            continue
+        if str(item.get("state") or "").strip().upper() != "CHANGES_REQUESTED":
+            continue
+        if not has_mergecraft_marker(item):
+            continue
+        if review_author_login(item) != author_login:
+            continue
+        await _dismiss_review(
+            tool_context,
+            pull_number=pull_number,
+            review_id=review_id,
+            message=message,
+            tool_name="orchestrator.dismiss_change_request",
+        )
+
+
 async def _dismiss_unpassed_approval(
     ctx: RunContext,
     *,
@@ -228,30 +348,14 @@ async def _dismiss_unpassed_approval(
     if review is not review_before_publication and ctx.approval_withheld_reason is not None:
         # Published at finalize as a comment: there is no approval to dismiss.
         return False
-    pull_number = tool_state.pr_number
-    if pull_number is None and tool_context.payload.event.issue_number is not None:
-        pull_number = int(tool_context.payload.event.issue_number)
+    pull_number = _dismissal_pull_number(tool_context)
     if pull_number is None:
         return False
-    from mergecraft.evidence.trajectory import record_tool_call
-
-    owner, repo = tool_context.repo.owner, tool_context.repo.name
     message = f"mergeCraft: this run did not pass, so its approval is withdrawn — {reason}"
-    try:
-        await tool_context.scm.put(
-            f"/repos/{owner}/{repo}/pulls/{int(pull_number)}/reviews/{review.id}/dismissals",
-            json={"message": message[:1000], "event": "DISMISS"},
-        )
-    except Exception as exc:  # dismissal is best effort; the checks already fail closed
-        logger.warning("» could not dismiss this run's approval review {}: {}", review.id, exc)
-        record_tool_call(
-            tool_state,
-            tool="orchestrator.dismiss_approval",
-            arguments=None,
-            ok=False,
-            error=f"{type(exc).__name__}: {exc}",
-        )
-        return False
-    logger.warning("» dismissed this run's approval review {}: {}", review.id, reason)
-    record_tool_call(tool_state, tool="orchestrator.dismiss_approval", arguments=None, ok=True)
-    return True
+    return await _dismiss_review(
+        tool_context,
+        pull_number=pull_number,
+        review_id=review.id,
+        message=message,
+        tool_name="orchestrator.dismiss_approval",
+    )

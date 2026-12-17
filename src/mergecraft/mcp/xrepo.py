@@ -10,7 +10,13 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from mergecraft.mcp.git import _git_env, _run_git
-from mergecraft.mcp.shared import EMPTY_SCHEMA, ToolClass, execute, tool
+from mergecraft.mcp.shared import (
+    EMPTY_SCHEMA,
+    ToolClass,
+    bind_local_review_git_mode,
+    execute,
+    tool,
+)
 from mergecraft.mcp.tool_state import RepoAccess, ensure_repo_state, repo_key
 from mergecraft.utils.git_setup import scrub_clone_credentials
 from mergecraft.utils.workspace import register_workspace_root
@@ -167,7 +173,7 @@ def checkout_repo_tool(ctx: ToolContext) -> ToolSpec:
                 shutil.rmtree(dir_path, ignore_errors=True)
                 raise
 
-    return tool(
+    spec = tool(
         name="checkout_repo",
         tool_class=ToolClass.SCOPE,
         description=(
@@ -182,3 +188,4 @@ def checkout_repo_tool(ctx: ToolContext) -> ToolSpec:
         },
         execute=execute(_run, "checkout_repo"),
     )
+    return bind_local_review_git_mode(spec, enabled=ctx.local_review)

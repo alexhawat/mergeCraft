@@ -402,7 +402,8 @@ async def test_an_agent_published_review_with_the_same_verdict_is_not_a_mismatch
 
     Agent-built bodies never byte-equal a submission-derived rendering, which
     is why the receipt hashes verdict + fingerprints rather than payload bytes.
-    No second POST, and the run is not inconclusive.
+    No second POST and no mismatch; missing inline markers make the publication
+    incomplete, so the run is inconclusive.
     """
     from mergecraft.mcp.review import create_pull_request_review_tool
     from mergecraft.run_outcome import RunOutcome
@@ -453,7 +454,7 @@ async def test_an_agent_published_review_with_the_same_verdict_is_not_a_mismatch
 
     assert len(github.review_payloads) == 1
     assert ctx.tool_state.terminal_publication_mismatch is False
-    assert record.outcome is RunOutcome.passed
+    assert record.outcome is RunOutcome.inconclusive
 
 
 # ── the run record belongs to the final attempt ───────────────────────────────
@@ -577,7 +578,7 @@ async def test_a_same_verdict_publication_gap_is_listed_in_the_record(
     record = await run_finalize(ctx, monkeypatch=monkeypatch, real_publish=True)
 
     assert len(github.review_payloads) == 1
-    assert record.outcome is RunOutcome.passed
+    assert record.outcome is RunOutcome.inconclusive
     assert github.review_updates, "the record must be upserted onto the posted review"
     block = _record_block(github.review_bodies[github.review_updates[-1][0]])
     absent = [fingerprint for fingerprint in missing if fingerprint not in block]

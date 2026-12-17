@@ -292,6 +292,7 @@ def _apply_baseline_suppression(
     ledger: DispositionLedger | None = None,
     analyzers_settings: AnalyzersSettings | None = None,
     base_comparison_notes: list[str] | None = None,
+    local_review: bool = False,
 ) -> list[Finding]:
     """Annotate ``introduced_by_pr`` and run base-vs-head suppression when eligible.
 
@@ -322,6 +323,7 @@ def _apply_baseline_suppression(
         offline=offline,
         allow_repo_binaries=allow_repo_binaries,
         analyzers_settings=analyzers_settings,
+        local_review=local_review,
     )
     for analyzer_id, exception_type in collection.failures:
         note = f"base comparison incomplete: {analyzer_id} ({exception_type})"
@@ -403,6 +405,7 @@ def run_analyzer_pipeline(
     adapter_diff_text: str = "",
     learnings_text: str | None = None,
     memory_root: Path | None = None,
+    local_review: bool = False,
 ) -> AnalyzerRunState:
     """Run enabled analyzers end-to-end and return scoped, budgeted findings.
 
@@ -674,6 +677,7 @@ def run_analyzer_pipeline(
             ledger=ledger,
             analyzers_settings=settings,
             base_comparison_notes=base_comparison_notes,
+            local_review=local_review,
         )
 
         # Analyzer path: dedupe only — rubric/causality stay on agent findings.

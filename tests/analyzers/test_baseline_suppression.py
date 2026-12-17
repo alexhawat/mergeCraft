@@ -476,3 +476,55 @@ def test_base_worktree_removal_timeout_still_cleans_the_tree(monkeypatch, tmp_pa
 
     bs._remove_base_worktree(tmp_path, worktree)
     assert not worktree.exists()
+
+
+def test_base_worktree_checkout_never_runs_attribute_filter(tmp_path: Path, monkeypatch) -> None:
+    """A filter selected by base ``.gitattributes`` never runs for the base worktree."""
+    import subprocess
+
+    from mergecraft.analyzers import baseline_suppression as bs
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def _git(*args: str) -> str:
+        return subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.email=test@example.invalid",
+                "-c",
+                "user.name=Test",
+                *args,
+            ],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    _git("init", "-q", "-b", "main")
+    (repo / ".gitattributes").write_text("*.py filter=f\n", encoding="utf-8")
+    (repo / "a.py").write_text("x = 1\n", encoding="utf-8")
+    _git("add", ".")
+    _git("commit", "-q", "-m", "base with filter attributes")
+    base = _git("rev-parse", "HEAD")
+    (repo / ".gitattributes").unlink()
+    _git("add", "-A")
+    _git("commit", "-q", "-m", "head without attributes")
+
+    marker = tmp_path / "filter-ran"
+    script = tmp_path / "filter.sh"
+    script.write_text(f"#!/bin/sh\necho ran >> {marker}\ncat\n", encoding="utf-8")
+    script.chmod(0o700)
+    _git("config", "filter.f.clean", str(script))
+    _git("config", "filter.f.smudge", str(script))
+
+    worktree = bs._checkout_base_worktree(repo, base, local_review=True)
+    try:
+        assert worktree is not None
+        assert (worktree / "a.py").read_text(encoding="utf-8") == "x = 1\n"
+        assert not marker.exists(), "base worktree checkout ran the configured git filter"
+    finally:
+        if worktree is not None:
+            bs._remove_base_worktree(repo, worktree)
