@@ -30,6 +30,8 @@ def _fake_npm(tmp_path: Path, record_path: Path, bin_dir: Path, *, exit_code: in
         f"""#!{sys.executable}
 import json, os, sys
 from pathlib import Path
+# macOS adds this to every process itself; it is not inherited from the parent.
+os.environ.pop("__CF_USER_TEXT_ENCODING", None)
 argv = sys.argv[1:]
 userconfig = Path(argv[argv.index("--userconfig") + 1])
 globalconfig = Path(argv[argv.index("--globalconfig") + 1])
