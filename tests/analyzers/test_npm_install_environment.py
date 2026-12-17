@@ -200,7 +200,7 @@ def test_off_registry_resolved_url_in_lockfile_skips_install(
     reason = _ensure_npm_dependencies(repo, tool="eslint")
 
     assert reason is not None
-    assert "registry.npmjs.org" in reason
+    assert "dependency source outside https://registry.npmjs.org/ cannot be installed" in reason
     assert not record_path.exists()
 
 
@@ -220,7 +220,7 @@ def test_off_registry_dependency_spec_in_package_json_skips_install(
     reason = _ensure_npm_dependencies(repo, tool="eslint")
 
     assert reason is not None
-    assert "registry.npmjs.org" in reason
+    assert "dependency source outside https://registry.npmjs.org/ cannot be installed" in reason
     assert not record_path.exists()
 
 
@@ -247,7 +247,7 @@ def test_off_registry_git_version_in_lockfile_skips_install(
     reason = _ensure_npm_dependencies(repo, tool="eslint")
 
     assert reason is not None
-    assert "registry.npmjs.org" in reason
+    assert "dependency source outside https://registry.npmjs.org/ cannot be installed" in reason
     assert not record_path.exists()
 
 
@@ -280,7 +280,7 @@ def test_off_registry_override_in_package_json_skips_install(
     reason = _ensure_npm_dependencies(repo, tool="eslint")
 
     assert reason is not None
-    assert "registry.npmjs.org" in reason
+    assert "dependency source outside https://registry.npmjs.org/ cannot be installed" in reason
     assert not record_path.exists()
 
 
