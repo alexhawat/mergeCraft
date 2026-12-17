@@ -342,6 +342,7 @@ def run_analyzers_tool(ctx: ToolContext) -> ToolSpec:
                     # the pinned inputs were written to.
                     learnings_text=pinned_learnings,
                     memory_root=pinned_memory_root,
+                    local_review=ctx.local_review,
                 )
             # N2 / D9 — record the covered selection this run is evidence for so
             # a later partial rerun supersedes only an equivalent scope.

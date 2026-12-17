@@ -157,6 +157,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   structured `404`. A save that fails with any exception between its two file replaces restores
   both files, removes temporaries and answers a structured `500`; an interrupt is rolled back and
   re-raised.
+- Local review's working-tree status reporting (primary and extra roster reviewers), MCP git,
+  checkout and cross-repository tools, dependency-prep dirty-path check and baseline worktree
+  checkout run on the fixed git tier: they ignore global and system git config, `GIT_CONFIG_*`,
+  `GIT_DIFF_OPTS` and `GIT_EXTERNAL_DIFF` overrides, pin blank-line and abbreviation output, and
+  make attribute-selected clean, smudge and process filter drivers inert so those operations never
+  run a configured filter. The hosted Action keeps its existing git behavior for these calls,
+  including repository smudge/clean filters such as Git LFS. Read-only object lookups such as
+  `rev-parse`, `cat-file`, `ls-tree` and `show` keep `git_argv`'s safe configuration pins and do not
+  run filters.
 - The first pull request after `mergecraft init` is no longer blocked by a self-silencing
   finding on the empty `.mergecraft/learnings.md` that `init` wrote. Adding the file with
   anything but the lines `init` writes, editing it or deleting it is reported as before.
@@ -271,6 +280,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   command, and the hosted editor's outbound my-ci client's refusals (address and loopback rule,
   no redirects, no proxy environment, 2 MiB answer cap, 10 second timeout, and `--my-ci` refused
   with `--hosted`) are recorded with enforcing tests in `docs/THREAT-MODEL.md`.
+- Local review's working-tree status reporting, dependency-prep check and analyzer baseline
+  checkout, and the reviewer's git, checkout and cross-repository tools run no repository-selected
+  filter command. The hosted Action keeps its existing filter behavior.
 - Brokered Codex runs now hand the per-run throwaway bearer to the CLI as
   `CODEX_API_KEY`, the environment variable Codex 0.174 uses for API-key
   sign-in, instead of `OPENAI_API_KEY`. The live key stays out of the Codex

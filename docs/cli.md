@@ -133,6 +133,20 @@ from the environment; a private repository needs a token from `--token`,
 `GH_TOKEN`, `GITHUB_TOKEN`, or `gh auth token`, and saved git credentials are
 not used.
 
+Local review's working-tree status reporting (primary and extra roster
+reviewers), MCP git, checkout and cross-repository tools, dependency-prep
+dirty-path check and baseline worktree checkout run on the fixed git tier: they
+ignore the user's global and system git configuration and environment overrides
+(`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`,
+`GIT_DIFF_OPTS`, `GIT_EXTERNAL_DIFF`), pin diff output (including
+`diff.suppressBlankEmpty=false` and `core.abbrev=auto`), and make
+attribute-selected clean, smudge and process filter drivers inert so those
+operations never run a configured filter. The hosted Action path keeps its
+existing git behavior for these calls, including repository smudge/clean
+filters such as Git LFS. Read-only object lookups in other local-review
+helpers, such as `rev-parse`, `cat-file`, `ls-tree` and `show`, keep the safe
+`git_argv` configuration pins and do not run filters.
+
 The commands that write a credential to `.env` (`mergecraft auth`, `provider`,
 `tracing logfire`) refuse to write when `.env` is a symbolic link or not a
 regular file, and refuse to add the ignore rule when `.gitignore` is one; the
