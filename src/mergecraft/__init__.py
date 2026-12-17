@@ -24,6 +24,7 @@ from mergecraft.version_info import (
 
 __all__ = [
     "__commit__",
+    "__dirty__",
     "__version__",
     "format_version_display",
     "version_json_payload",
@@ -31,10 +32,14 @@ __all__ = [
 
 
 def __getattr__(name: str) -> Any:
-    """Lazy ``__commit__`` — avoid subprocess/git work on ``import mergecraft``."""
+    """Lazy ``__commit__``/``__dirty__`` — avoid git work on ``import mergecraft``."""
     if name == "__commit__":
         from mergecraft.build_metadata import resolve_build_commit
 
         return resolve_build_commit()
+    if name == "__dirty__":
+        from mergecraft.build_metadata import resolve_build_dirty
+
+        return resolve_build_dirty()
     msg = f"module {__name__!r} has no attribute {name!r}"
     raise AttributeError(msg)
