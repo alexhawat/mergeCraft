@@ -132,31 +132,83 @@ override-dependencies = ["filelock>=4.3"]
 packages = ["src/mergecraft"]
 # Maintainer commands and support modules run from the checkout, not the wheel.
 # Corpus readers and quality metrics remain available for benchmark/live consumers.
+# The wheel ships exactly the static import closure of the installed entry points
+# (scripts/check_wheel_contents.py; `make wheel-contents-check`). Maintainer
+# commands and eval-only modules run from the checkout, not the wheel.
 exclude = [
+    "src/mergecraft/evals/cases/**",
+    "src/mergecraft/evals/fixtures/**",
+    "src/mergecraft/agents/catalog_docs.py",
+    "src/mergecraft/agents_sdk/harvest_budget.py",
+    "src/mergecraft/agents_sdk/mcp_stdio.py",
+    "src/mergecraft/cli/eval_cli_output.py",
     "src/mergecraft/cli/eval_cmd.py",
-    "src/mergecraft/analyzers/catalog_docs.py",
+    "src/mergecraft/cli/eval_detection_cmd.py",
+    "src/mergecraft/cli/eval_gate_cmd.py",
+    "src/mergecraft/data/example_workflows/__init__.py",
+    "src/mergecraft/evals/adjudication.py",
+    "src/mergecraft/evals/adversarial.py",
+    "src/mergecraft/evals/adversarial_corpora.py",
+    "src/mergecraft/evals/artifacts.py",
+    "src/mergecraft/evals/benchmark.py",
+    "src/mergecraft/evals/campaign.py",
+    "src/mergecraft/evals/campaign_metrics.py",
+    "src/mergecraft/evals/convergence.py",
+    "src/mergecraft/evals/convergence_benchmark.py",
+    "src/mergecraft/evals/convergence_store.py",
+    "src/mergecraft/evals/corpora.py",
+    "src/mergecraft/evals/finding_rows.py",
+    "src/mergecraft/evals/flywheel.py",
+    "src/mergecraft/evals/gate.py",
+    "src/mergecraft/evals/human_batch.py",
+    "src/mergecraft/evals/incident.py",
+    "src/mergecraft/evals/judge_calibration.py",
+    "src/mergecraft/evals/labelling.py",
+    "src/mergecraft/evals/lens_capability.py",
+    "src/mergecraft/evals/lens_capability_benchmark.py",
+    "src/mergecraft/evals/live_detection/__init__.py",
+    "src/mergecraft/evals/live_detection/compare.py",
+    "src/mergecraft/evals/live_detection/confidence.py",
+    "src/mergecraft/evals/live_detection/cost.py",
+    "src/mergecraft/evals/live_detection/mining.py",
+    "src/mergecraft/evals/live_detection/replay.py",
+    "src/mergecraft/evals/live_detection/results.py",
+    "src/mergecraft/evals/live_detection/runner.py",
+    "src/mergecraft/evals/live_detection/schema.py",
+    "src/mergecraft/evals/live_detection/scoring.py",
+    "src/mergecraft/evals/live_detection/split.py",
+    "src/mergecraft/evals/live_detection/storage.py",
+    "src/mergecraft/evals/live_detection/stub_reviewer.py",
+    "src/mergecraft/evals/live_detection/tracing.py",
+    "src/mergecraft/evals/live_run.py",
     "src/mergecraft/evals/mcp_public.py",
+    "src/mergecraft/evals/publication.py",
+    "src/mergecraft/evals/quality_metrics.py",
+    "src/mergecraft/evals/release.py",
+    "src/mergecraft/evals/rescore_delta.py",
+    "src/mergecraft/evals/scoring.py",
+    "src/mergecraft/evals/skill.py",
     "src/mergecraft/evals/skill_taxonomy_gate.py",
-    "src/mergecraft/utils/git_ref.py",
+    "src/mergecraft/evals/trajectory_scoring.py",
+    "src/mergecraft/evidence/shadow_compare.py",
+    "src/mergecraft/evidence/trajectory_constraints.py",
+    "src/mergecraft/findings/precision_corpus.py",
     "src/mergecraft/integrations/live_providers.py",
     "src/mergecraft/mcp/codegen.py",
-    "src/mergecraft/evidence/shadow_compare.py",
-    "src/mergecraft/evals/human_batch.py",
-    "src/mergecraft/evals/skill.py",
-    "src/mergecraft/agents/catalog_docs.py",
+    "src/mergecraft/utils/agent_resolve.py",
+    "src/mergecraft/utils/git_ref.py",
+    "src/mergecraft/utils/path_globs.py",
+    "src/mergecraft/utils/risk_bands.py",
+    "src/mergecraft/verify/extra.py",
 ]
 artifacts = [
     "src/mergecraft/skills/**/*.md",
     "src/mergecraft/policy/packs/**/*.yaml",
-    "src/mergecraft/evals/cases/**/*.json",
-    "src/mergecraft/evals/fixtures/**/*.json",
     "src/mergecraft/data/**/*.yaml",
     "src/mergecraft/data/**/*.tpl",
 ]
 
 [tool.hatch.build.targets.wheel.force-include]
-"evals/cases/adversarial" = "mergecraft/evals/cases/adversarial"
-"evals/corpora/recall_pass_corpus.json" = "mergecraft/evals/fixtures/recall_pass_corpus.json"
 "integrations/opencode" = "mergecraft/data/opencode"
 
 [tool.hatch.build.targets.sdist]

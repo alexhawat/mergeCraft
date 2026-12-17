@@ -34,7 +34,7 @@ SHELL := /bin/bash
 	review-skill-taxonomy-check review-skill-spec-check \
 	bench-detect evals-check diagrams diagrams-check \
 	test-integration test-integration-live test-otlp-collector test-durations test-durations-check coverage-measure coverage-combine-gate coverage-gate npm-audit workflow-lint \
-	lint-ruff-advisory hook-pins-check pins-check action-pin-check action-pin-staleness-check action-image-digest-check action-image-structure-check action-candidate-check action-images-resolve action-images-verify action-images-publish-canonical action-manifest-prepare action-pin-prepare \
+	lint-ruff-advisory wheel-contents-check test-lowest hook-pins-check pins-check action-pin-check action-pin-staleness-check action-image-digest-check action-image-structure-check action-candidate-check action-images-resolve action-images-verify action-images-publish-canonical action-manifest-prepare action-pin-prepare \
 	tracked-markdown-check dead-code-check import-layer-check hosted-contract
 
 PIPELINE_D2 := docs/diagrams/pipeline.d2
@@ -318,6 +318,10 @@ precommit: ## Run pre-commit on all files
 
 build: ## Build wheel/sdist
 	$(UV) build
+	$(MAKE) wheel-contents-check
+
+wheel-contents-check: ## Fail when the built wheel holds modules outside the import closure
+	$(UV) run python scripts/check_wheel_contents.py
 
 examples: ## Render example workflow YAML from templates
 	$(UV) run python scripts/render_example_workflows.py
