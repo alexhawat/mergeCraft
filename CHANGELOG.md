@@ -7,8 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A wheel built from a tree with a tracked change or an untracked, not-ignored file records
+  `__dirty__ = True`; `mergecraft --version` prints `(<short-sha>, dirty)`, `version --format json`
+  reports `"dirty"`, and the release workflow refuses a dirty or unstamped wheel. The wheel ships
+  only the import closure of the installed entry points: `mergecraft.evals` modules no installed
+  command imports and the unused eval force-included data are left out, enforced by
+  `make wheel-contents-check`. Runtime dependencies are declared as bounded ranges `>=L,<U`;
+  `uv.lock` still pins exact versions, and the new `Lowest dependencies (py3.11)` workflow
+  installs every runtime dependency at its declared lower bound on Python 3.11, runs
+  `pip-audit`, and executes the unit suite via `make test-lowest`.
+
+### Fixed
+
+- Corrected eight stale documentation statements and tied each to the code with a test: a
+  withdrawn-finding `drop` is durable only when its learnings file is committed to the base
+  branch; the merge gate is the `mergecraft-approval` check run, not a `mergecraft review` status
+  check; `llms.txt` says check run; fork pull requests get no secrets, no review, and no passing
+  check; the eight `action.yml` descriptions drop internal issue markers and state that the
+  tracing extra is installed in the Action image; the `docs/TRACING.md` driver CLI versions are
+  generated from `docker/agent-clis/package.json`; and `docs/workflows.md` names the merge methods
+  the committed ruleset expectation still allows.
+
+### Internal
+
+- Reviews of this repository may use 16M tokens per run instead of 8M (`runBounds.tokenBudget` in
+  `.mergecraft/config.yaml`). Larger pull requests ran out just before full coverage and ended
+  without a verdict. The default for other repositories is unchanged.
 
 ## 0.1.0a9
+
 ### Deprecated
 
 - Import `AXIS_ORDER`, `AttentionAxis`, `AttentionLevel`, `AxisVerdict`, `MergeAttentionSection`

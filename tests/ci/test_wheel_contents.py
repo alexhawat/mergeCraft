@@ -1,128 +1,103 @@
-"""Pin maintainer-only exclusions and retain shipped benchmark corpus support.
+"""The wheel exclusion list is exactly the import closure's outside modules.
 
 The installed proof is ``make test-wheel-corpus``: a fresh runtime-only virtualenv
-must reject maintainer commands while ordinary CLI and corpus replay still work.
+must expose the installed CLI and reject modules no installed command imports.
 """
 
 from __future__ import annotations
 
+import importlib.util
+import sys
 import tomllib
+from types import ModuleType
 
 from tests.ci.workflow_support import REPO_ROOT
 
 _PYPROJECT = REPO_ROOT / "pyproject.toml"
-
-_EXCLUDED = (
-    "src/mergecraft/cli/eval_cmd.py",
-    "src/mergecraft/analyzers/catalog_docs.py",
-    "src/mergecraft/evals/mcp_public.py",
-    "src/mergecraft/evals/skill_taxonomy_gate.py",
-    "src/mergecraft/utils/git_ref.py",
-    "src/mergecraft/integrations/live_providers.py",
-    "src/mergecraft/mcp/codegen.py",
-    "src/mergecraft/evidence/shadow_compare.py",
-    "src/mergecraft/evals/human_batch.py",
-    "src/mergecraft/evals/skill.py",
-    "src/mergecraft/agents/catalog_docs.py",
-)
-
-# Installed benchmark and live-evaluation code still require this corpus reader.
-_KEPT = "src/mergecraft/evals/corpora.py"
+_SCRIPT = REPO_ROOT / "scripts" / "check_wheel_contents.py"
 
 
-def _wheel_config() -> dict[str, object]:
-    data = tomllib.loads(_PYPROJECT.read_text(encoding="utf-8"))
-    wheel = data["tool"]["hatch"]["build"]["targets"]["wheel"]
-    assert isinstance(wheel, dict)
-    return wheel
+def _load_closure_module() -> ModuleType:
+    assert _SCRIPT.is_file(), "scripts/check_wheel_contents.py is missing"
+    spec = importlib.util.spec_from_file_location("wheel_closure_test", _SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["wheel_closure_test"] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def _normalize(pattern: str) -> str:
     return pattern.strip().removeprefix("./").lstrip("/")
 
 
-def test_wheel_excludes_exactly_the_modules_with_no_runtime_caller() -> None:
-    exclude = _wheel_config().get("exclude")
-    assert isinstance(exclude, list), (
-        "the wheel target declares no `exclude` list; the test/eval-support modules still ship"
+def _exclude_patterns() -> set[str]:
+    data = tomllib.loads(_PYPROJECT.read_text(encoding="utf-8"))
+    wheel = data["tool"]["hatch"]["build"]["targets"]["wheel"]
+    assert isinstance(wheel, dict)
+    exclude = wheel.get("exclude")
+    assert isinstance(exclude, list), "the wheel target declares no `exclude` list"
+    return {_normalize(str(pattern)) for pattern in exclude}
+
+
+def _closure_paths() -> tuple[set[str], set[str]]:
+    module = _load_closure_module()
+    closure = module.real_tree_closure(REPO_ROOT)
+    known = module._modules(REPO_ROOT / "src" / "mergecraft", "mergecraft")
+    inside = {str(known[name].relative_to(REPO_ROOT)) for name in closure}
+    outside = {str(known[name].relative_to(REPO_ROOT)) for name in set(known) - closure}
+    return inside, outside
+
+
+def test_wheel_excludes_every_module_outside_the_closure() -> None:
+    _inside, outside = _closure_paths()
+    explicit = {pattern for pattern in _exclude_patterns() if "*" not in pattern}
+    assert explicit == outside, (
+        f"extra excluded paths: {sorted(explicit - outside)}; "
+        f"missing excluded paths: {sorted(outside - explicit)}"
     )
-    assert exclude, "the wheel `exclude` list is empty"
-    normalized = {_normalize(str(pattern)) for pattern in exclude}
-
-    assert normalized == set(_EXCLUDED), (
-        "the wheel exclusion list drifted; "
-        f"extra={sorted(normalized - set(_EXCLUDED))} "
-        f"missing={sorted(set(_EXCLUDED) - normalized)}"
-    )
 
 
-def test_wheel_keeps_the_module_with_a_runtime_caller() -> None:
-    exclude = _wheel_config().get("exclude")
-    assert isinstance(exclude, list)
-    normalized = {_normalize(str(pattern)) for pattern in exclude}
-    assert _KEPT not in normalized, (
-        "evals/corpora.py supports installed benchmark/live evaluation and must stay in the wheel"
-    )
+def test_wheel_keeps_every_module_inside_the_closure() -> None:
+    inside, _outside = _closure_paths()
+    excluded = {pattern for pattern in _exclude_patterns() if "*" not in pattern}
+    overlap = inside & excluded
+    assert not overlap, f"reachable modules are excluded from the wheel: {sorted(overlap)}"
 
 
-def test_every_excluded_path_exists_on_disk() -> None:
-    """An exclusion naming a path that does not exist is a stale pin."""
-    for relative in _EXCLUDED:
-        assert (REPO_ROOT / relative).is_file(), f"excluded path does not exist: {relative}"
+def test_wheel_excludes_maintainer_and_eval_only_modules() -> None:
+    excluded = _exclude_patterns()
+    for relative in (
+        "src/mergecraft/cli/eval_cmd.py",
+        "src/mergecraft/cli/eval_gate_cmd.py",
+        "src/mergecraft/cli/eval_detection_cmd.py",
+        "src/mergecraft/evals/scoring.py",
+        "src/mergecraft/evals/convergence_benchmark.py",
+        "src/mergecraft/analyzers/catalog_docs.py",
+    ):
+        assert relative in excluded, f"{relative} is not excluded from the wheel"
+    for relative in (
+        "src/mergecraft/evals/eval_metadata.py",
+        "src/mergecraft/evals/faithfulness.py",
+    ):
+        assert relative not in excluded, f"{relative} is reachable and must ship"
 
 
-def test_the_kept_runtime_module_exists() -> None:
-    assert (REPO_ROOT / _KEPT).is_file(), f"runtime module missing: {_KEPT}"
+def test_every_exclude_pattern_matches_a_path_on_disk() -> None:
+    missing = [
+        pattern for pattern in sorted(_exclude_patterns()) if not list(REPO_ROOT.glob(pattern))
+    ]
+    assert not missing, f"exclude patterns match nothing on disk: {missing}"
 
 
-# Each re-measured module is reached only from the checkout; if a shipped module
-# starts importing one, excluding it would break the installed CLI.
-_CHECKOUT_ONLY = (
-    "mergecraft.evidence.shadow_compare",
-    "mergecraft.evals.human_batch",
-    "mergecraft.evals.skill",
-    "mergecraft.agents.catalog_docs",
-)
-
-
-def test_no_shipped_module_imports_a_checkout_only_module() -> None:
-    """The exclusion is only safe while nothing the wheel ships imports these modules."""
-    import ast
-
-    src = REPO_ROOT / "src" / "mergecraft"
-    excluded_files = {REPO_ROOT / relative for relative in _EXCLUDED}
-    offenders: list[str] = []
-    for path in sorted(src.rglob("*.py")):
-        if path in excluded_files:
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            imported: list[str] = []
-            if isinstance(node, ast.ImportFrom) and node.module:
-                imported.append(node.module)
-                imported.extend(f"{node.module}.{alias.name}" for alias in node.names)
-            elif isinstance(node, ast.Import):
-                imported.extend(alias.name for alias in node.names)
-            for name in imported:
-                if name in _CHECKOUT_ONLY:
-                    offenders.append(f"{path.relative_to(REPO_ROOT)} imports {name}")
-    assert not offenders, offenders
-
-
-def test_every_checkout_only_module_has_a_checkout_caller() -> None:
-    """A module nobody calls at all is dead code, not a packaging decision."""
-    callers = "\n".join(
-        (REPO_ROOT / relative).read_text(encoding="utf-8")
-        for relative in (
-            "Makefile",
-            ".github/workflows/ci.yml",
-        )
-    )
-    tests = "\n".join(
-        path.read_text(encoding="utf-8") for path in (REPO_ROOT / "tests").rglob("*.py")
-    )
-    for module in _CHECKOUT_ONLY:
-        short = module.removeprefix("mergecraft.")
-        assert module in callers or module in tests or short in tests, (
-            f"{module} has no checkout caller; remove it rather than excluding it"
-        )
+def test_unused_eval_force_include_data_is_not_packaged() -> None:
+    wheel = tomllib.loads(_PYPROJECT.read_text(encoding="utf-8"))["tool"]["hatch"]["build"][
+        "targets"
+    ]["wheel"]
+    force_include = wheel.get("force-include", {})
+    for relative in ("evals/cases/adversarial", "evals/corpora/recall_pass_corpus.json"):
+        assert relative not in force_include
+    artifacts = wheel.get("artifacts", [])
+    assert "src/mergecraft/evals/cases/**/*.json" in artifacts
+    assert "src/mergecraft/evals/fixtures/**/*.json" in artifacts
