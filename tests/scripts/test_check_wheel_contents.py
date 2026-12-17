@@ -8,7 +8,6 @@ import zipfile
 from types import ModuleType
 from typing import TYPE_CHECKING
 
-import pytest
 from tests.ci.workflow_support import REPO_ROOT
 
 if TYPE_CHECKING:
@@ -51,7 +50,6 @@ def _wheel(tmp_path: Path, modules: set[str]) -> Path:
     return path
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_function_level_import_is_in_the_closure(tmp_path: Path) -> None:
     module = _load()
     package_root = _package(tmp_path)
@@ -62,7 +60,6 @@ def test_function_level_import_is_in_the_closure(tmp_path: Path) -> None:
     assert "pkg.dead" not in closure
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_unreachable_module_in_wheel_fails(tmp_path: Path) -> None:
     module = _load()
     package_root = _package(tmp_path)
@@ -71,7 +68,6 @@ def test_unreachable_module_in_wheel_fails(tmp_path: Path) -> None:
     assert any("pkg.dead" in error for error in errors), errors
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_reachable_module_missing_from_wheel_fails(tmp_path: Path) -> None:
     module = _load()
     package_root = _package(tmp_path)
@@ -80,7 +76,6 @@ def test_reachable_module_missing_from_wheel_fails(tmp_path: Path) -> None:
     assert any("pkg.used" in error for error in errors), errors
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_wheel_matching_the_closure_is_clean(tmp_path: Path) -> None:
     module = _load()
     package_root = _package(tmp_path)
@@ -88,7 +83,6 @@ def test_wheel_matching_the_closure_is_clean(tmp_path: Path) -> None:
     assert module.check_wheel(wheel, package_root, roots={"pkg.entry"}, package_name="pkg") == []
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_real_tree_closure_excludes_uninstalled_eval_modules() -> None:
     module = _load()
     closure = module.real_tree_closure(REPO_ROOT)
