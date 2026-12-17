@@ -9,3 +9,19 @@
 #
 # Baseline: operator must record HIGH/CRITICAL findings on the current pre-0.0.1
 # image before the blocking gate ships; add dated entries here or fix upstream.
+
+# justification: gh is built from locked upstream source; the latest gh
+# release (v2.107.0) still pins golang.org/x/net v0.63.0, below the fixed
+# 0.64.0, so no upstream rebuild can clear the x/net instance of
+# CVE-2026-97044 yet. The stdlib instance of this CVE is remediated by the
+# golang:1.27.5-bookworm builder bump in the same change. Accepted until a
+# gh release carrying x/net >= 0.64.0 ships, then rebuild and drop the entry.
+# expiry: 2027-03-16
+CVE-2026-97044
+
+# justification: same gh x/net pin as CVE-2026-97044 — v0.63.0 is the latest
+# upstream, the fix lands in 0.64.0, and the stdlib instance is remediated by
+# the golang:1.27.5-bookworm builder bump. Accepted until a gh release
+# carrying x/net >= 0.64.0 ships, then rebuild and drop the entry.
+# expiry: 2027-03-16
+CVE-2026-97047

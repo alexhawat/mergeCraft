@@ -153,7 +153,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tree="$(git rev-parse HEAD^{tree})"
+          tree="$(git rev-parse "HEAD^{tree}")"
           python3 scripts/ci_tree_reuse.py --tree "${tree}"
       - name: Reuse promotion unit result
         if: steps.tree_reuse.outputs.reuse == 'true' && matrix.python != '3.14'
@@ -237,7 +237,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tree="$(git rev-parse HEAD^{tree})"
+          tree="$(git rev-parse "HEAD^{tree}")"
           python3 scripts/ci_tree_reuse.py --tree "${tree}"
       - name: Coverage gate reused from promotion
         if: steps.tree_reuse.outputs.reuse == 'true'
@@ -665,7 +665,7 @@ jobs:
           COVERAGE_RESULT: ${{ needs.coverage-gate.result }}
         run: |
           set -euo pipefail
-          tree="$(git rev-parse HEAD^{tree})"
+          tree="$(git rev-parse "HEAD^{tree}")"
           printf '{"tree":"%s","unit":"%s","coverage":"%s"}\n' "$tree" "$UNIT_RESULT" "$COVERAGE_RESULT" > ci-tree-proof.json
       - name: Upload tested tree proof
         if: github.event_name == 'pull_request' && github.base_ref == 'main' && matrix.python == '3.14' && needs.changes.outputs.code == 'true'
