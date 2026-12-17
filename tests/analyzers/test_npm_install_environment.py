@@ -89,6 +89,8 @@ def _run_install(
     repo, bin_dir, record_path = _setup_repo(tmp_path, exit_code=exit_code)
     temp_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    # Without a locale, the fake npm's own Python would set LC_CTYPE (PEP 538).
+    monkeypatch.setenv("LANG", "C.UTF-8")
     monkeypatch.setenv("NPM_TOKEN", "npm_secret_planted")
     monkeypatch.setenv("npm_config_registry", "https://evil.example.invalid/")
     monkeypatch.setenv("npm_config_cache", str(tmp_path / "runner-cache"))
