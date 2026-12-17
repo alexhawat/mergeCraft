@@ -69,7 +69,7 @@ def _load_hook_module(monkeypatch: MonkeyPatch) -> types.ModuleType:
         def target_name(self) -> str:
             return self._target_name
 
-    interface.BuildHookInterface = BuildHookInterface  # type: ignore[attr-defined]
+    interface.__dict__["BuildHookInterface"] = BuildHookInterface
     for name, module in (
         ("hatchling", hatchling),
         ("hatchling.builders", builders),
@@ -240,3 +240,24 @@ def test_version_display_and_json_report_clean(monkeypatch: MonkeyPatch) -> None
 
     payload = json.loads(json_result.stdout)
     assert payload.get("dirty") is False
+
+
+def test_repository_gitignore_keeps_dev_venv_out_of_dirty_stamp(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """The repo's standard dev virtualenv is ignored, so a clean tree stamps dirty=False."""
+    repo = _repo(tmp_path)
+    (repo / ".gitignore").write_text(
+        (REPO_ROOT / ".gitignore").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    _git(repo, "add", ".gitignore")
+    _git(repo, "commit", "-q", "-m", "ignore dev venv")
+    venv = repo / ".venv-dev"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+    head = _git(repo, "rev-parse", "HEAD")
+    text = _stamp(repo, monkeypatch)
+    assert text is not None
+    values = _assignments(text)
+    assert values["__commit__"] == head
+    assert values.get("__dirty__") is False
