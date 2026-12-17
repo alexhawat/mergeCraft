@@ -167,7 +167,7 @@ completion; `mergecraft --help-all` lists them, and the
 |---|---|
 | 🔍 **Deep PR review** | Correctness, risk, [blast radius](docs/glossary.md#blast-radius) and hygiene lenses; inline findings + narrative verdict |
 | ✅ **[Structural approval gate](docs/glossary.md#structural-approval-gate)** | `mergecraft-approval` is a pure function of typed findings |
-| 🛡️ **Trust tiers** | Fork PRs degrade to untrusted: no secrets, read-only analyzers; `mergecraft review` also works offline |
+| 🛡️ **Trust tiers** | Fork PRs get no secrets and no review, and a fork PR must not report a passing check; `mergecraft review` also works offline |
 | 🤖 **Agent-native** | `--agent` JSONL protocol, contractual exit codes, MCP server, shipped skill + plugin |
 | 🌐 **Opt-in extras** | SARIF upload, tracing ([`docs/TRACING.md`](docs/TRACING.md)) |
 | 💻 **CLI only** | The repository map and call graph (`mergecraft context`), behaviour verification ([`docs/verify-behavior.md`](docs/verify-behavior.md)), and the `friend` editor ([`docs/friend.md`](docs/friend.md)) are experimental and not available in the Action |

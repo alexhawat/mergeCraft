@@ -464,9 +464,11 @@ but this is not a security boundary: GitHub pull-request write permission also
 allows APPROVE, and a compromised review action can forge its own checks.
 
 This repository has no separate approval App. Do not treat a review from the
-reviewer App as privileged approval in repository policy: the `mergecraft review`
-status check is the merge gate, and an App review is not an eligible CODEOWNER
-approval. App registration, installation and secret entry are operator steps;
+reviewer App as privileged approval in repository policy: the product's merge
+gate is the `mergecraft-approval` check run (with the companion `mergecraft`
+check run), and an App review is not an eligible CODEOWNER approval. The
+`mergecraft review` name is this repository's workflow job name, not a commit
+status. App registration, installation and secret entry are operator steps;
 merging workflow code does not configure the App. Validate checks and review
 authorship on a benign same-repository PR after the workflow reaches the default
 branch. Do not retire the old PAT secret until all users of it have been
