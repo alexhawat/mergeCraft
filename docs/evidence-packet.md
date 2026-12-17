@@ -32,7 +32,7 @@ writes the body to a file first:
 
 ```yaml
 - id: review
-  uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
+  uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
   with:
     prompt: /review
 
