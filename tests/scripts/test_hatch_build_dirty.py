@@ -16,7 +16,6 @@ import types
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import pytest
 from tests.ci.workflow_support import REPO_ROOT
 from typer.testing import CliRunner
 
@@ -165,7 +164,6 @@ def test_clean_tree_stamp_records_full_head_sha(tmp_path: Path, monkeypatch: Mon
     assert len(values["__commit__"]) == 40
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_tracked_modification_marks_the_stamp_dirty(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
@@ -177,7 +175,6 @@ def test_tracked_modification_marks_the_stamp_dirty(
     assert values.get("__dirty__") is True
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_untracked_not_ignored_file_marks_the_stamp_dirty(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
@@ -188,7 +185,6 @@ def test_untracked_not_ignored_file_marks_the_stamp_dirty(
     assert _assignments(text).get("__dirty__") is True
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_ignored_file_only_leaves_a_clean_tree_clean(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
@@ -205,7 +201,6 @@ def test_ignored_file_only_leaves_a_clean_tree_clean(
     assert values.get("__dirty__") is False
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_no_git_directory_keeps_clean_defaults(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     plain = tmp_path / "plain"
     plain.mkdir()
@@ -215,7 +210,6 @@ def test_no_git_directory_keeps_clean_defaults(tmp_path: Path, monkeypatch: Monk
     assert "__dirty__: bool = False" in source
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_version_display_and_json_report_dirty(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setattr("mergecraft.__commit__", _SAMPLE_COMMIT, raising=False)
     monkeypatch.setattr("mergecraft.__dirty__", True, raising=False)
@@ -232,7 +226,6 @@ def test_version_display_and_json_report_dirty(monkeypatch: MonkeyPatch) -> None
     assert payload["commit"] == _SAMPLE_COMMIT[:7]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_version_display_and_json_report_clean(monkeypatch: MonkeyPatch) -> None:
     monkeypatch.setattr("mergecraft.__commit__", _SAMPLE_COMMIT, raising=False)
     monkeypatch.setattr("mergecraft.__dirty__", False, raising=False)
