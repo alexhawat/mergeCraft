@@ -233,6 +233,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Internal
 
+- Reviews of this repository may use 16M tokens per run instead of 8M (`runBounds.tokenBudget` in
+  `.mergecraft/config.yaml`). Larger pull requests ran out just before full coverage and ended
+  without a verdict. The default for other repositories is unchanged.
 - The action-pin freshness check accepts a pin more than 250 commits ahead of `main`'s when it
   names a manifest commit cut directly from `main` that changes only the image digest. The
   manifest and the pin now reach `main` in one promotion, and that promotion was refused for the
