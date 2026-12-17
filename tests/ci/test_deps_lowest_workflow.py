@@ -6,8 +6,6 @@ import importlib.util
 import sys
 from types import ModuleType
 
-import pytest
-
 from tests.ci.workflow_support import (
     REPO_ROOT,
     WORKFLOWS,
@@ -41,7 +39,6 @@ def _trigger(doc: dict[str, object]) -> object:
     return triggers
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_workflow_exists_and_triggers_as_decided() -> None:
     path = WORKFLOWS / _WORKFLOW
     assert path.is_file(), f"{_WORKFLOW} is missing"
@@ -59,7 +56,6 @@ def test_workflow_exists_and_triggers_as_decided() -> None:
     assert "workflow_dispatch" in triggers
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_workflow_job_is_read_only_and_runs_the_lowest_target() -> None:
     path = WORKFLOWS / _WORKFLOW
     assert path.is_file(), f"{_WORKFLOW} is missing"
@@ -77,7 +73,6 @@ def test_workflow_job_is_read_only_and_runs_the_lowest_target() -> None:
     assert_third_party_uses_sha_pinned(_WORKFLOW)
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_makefile_target_resolves_lowest_and_audits() -> None:
     body = makefile_target_body("test-lowest")
     assert "--resolution lowest-direct" in body
@@ -87,7 +82,6 @@ def test_makefile_target_resolves_lowest_and_audits() -> None:
     assert "pytest" in body or "make test" in body
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_lower_bound_assertion_helper_flags_a_moved_resolution() -> None:
     helper = _load_helper()
     expected = {"typer": "0.29.0", "pyyaml": "6.0"}
@@ -98,7 +92,6 @@ def test_lower_bound_assertion_helper_flags_a_moved_resolution() -> None:
     assert moved[0].startswith("typer:"), moved
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_lower_bounds_parse_from_declared_ranges() -> None:
     helper = _load_helper()
     bounds = helper.parse_lower_bounds(REPO_ROOT / "pyproject.toml")

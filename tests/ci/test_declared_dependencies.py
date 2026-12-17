@@ -18,8 +18,6 @@ import tomllib
 from importlib.metadata import packages_distributions
 from typing import Final
 
-import pytest
-
 from tests.ci.workflow_support import REPO_ROOT
 
 _PYPROJECT: Final = REPO_ROOT / "pyproject.toml"
@@ -148,7 +146,6 @@ def test_every_runtime_dependency_is_used_or_allowlisted() -> None:
         assert reason.strip(), f"allowlisted dependency {name} needs a written reason"
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_runtime_specifiers_are_bounded_ranges() -> None:
     malformed: dict[str, str] = {}
     for requirement in _runtime_requirements():

@@ -91,12 +91,13 @@ def test_every_exclude_pattern_matches_a_path_on_disk() -> None:
     assert not missing, f"exclude patterns match nothing on disk: {missing}"
 
 
-def test_data_only_eval_corpus_files_are_excluded_from_the_wheel() -> None:
-    excluded = _exclude_patterns()
-    assert "src/mergecraft/evals/cases/**" in excluded
-    assert "src/mergecraft/evals/fixtures/**" in excluded
+def test_unused_eval_force_include_data_is_not_packaged() -> None:
+    wheel = tomllib.loads(_PYPROJECT.read_text(encoding="utf-8"))["tool"]["hatch"]["build"][
+        "targets"
+    ]["wheel"]
+    force_include = wheel.get("force-include", {})
     for relative in ("evals/cases/adversarial", "evals/corpora/recall_pass_corpus.json"):
-        force_include = tomllib.loads(_PYPROJECT.read_text(encoding="utf-8"))["tool"]["hatch"][
-            "build"
-        ]["targets"]["wheel"].get("force-include", {})
         assert relative not in force_include
+    artifacts = wheel.get("artifacts", [])
+    assert "src/mergecraft/evals/cases/**/*.json" in artifacts
+    assert "src/mergecraft/evals/fixtures/**/*.json" in artifacts
