@@ -110,14 +110,18 @@ per call is in
 When Codex runs on `OPENAI_API_KEY` without a usable `CODEX_AUTH_JSON`
 subscription bundle, mergeCraft starts a loopback credential broker in the
 parent process before privilege drop. The Codex subprocess receives a per-run
-throwaway bearer token — not the real API key. A stolen bearer is useless
+throwaway bearer token under `CODEX_API_KEY` (the variable Codex 0.174 sends as
+its API-key sign-in) — not the real API key. A stolen bearer is useless
 outside the container and after the run ends.
 
 **What the broker covers**
 
 - The API-key authentication path only
 - The real `OPENAI_API_KEY` stays in the broker's memory (parent, pre-`setpriv`),
-  not in the agent environment or `$CODEX_HOME/auth.json`
+  never in the agent environment, `$CODEX_HOME/auth.json` or logs
+- Commands Codex starts exclude `CODEX_API_KEY` and `OPENAI_API_KEY` through
+  the written `shell_environment_policy`; `CODEX_API_KEY` is stripped, redacted
+  and checked like `OPENAI_API_KEY`
 - Upstream model calls are allow-listed and proxied via `security/egress.py`
   helpers (`allow_egress`, `pinned_http_transport`)
 
@@ -129,6 +133,8 @@ outside the container and after the run ends.
   broker coverage must clear `CODEX_AUTH_JSON` and configure `OPENAI_API_KEY`
   instead — gaining credential isolation at the cost of per-token API billing
   rather than subscription billing.
+- **Non-brokered API-key runs.** The credential handoff change applies only to
+  the active broker; runs without a broker keep their existing environment.
 - **Outbound egress.** A compromised agent can still reach the internet and
   exfiltrate what it can read (including a private repo tree). This lane makes
   the API credential worthless, not unreachable.

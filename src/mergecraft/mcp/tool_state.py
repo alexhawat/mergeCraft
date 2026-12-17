@@ -175,6 +175,7 @@ class ReviewRecord:
     inline_fingerprints: tuple[str, ...] | None = ()
     requested_event: str | None = None
     published_event: str | None = None
+    author_login: str | None = None
 
 
 @dataclass(slots=True)
@@ -468,6 +469,10 @@ class ToolState:
     active_file_groups: list[str] = field(default_factory=list)
     file_group_row_owners: dict[str, str] = field(default_factory=dict)
     approval: ApprovalRecord | None = None
+    # Retained from the run-start ``mergecraft-approval`` in-progress post so the
+    # final status check PATCHes that same check-run instead of leaving it pending.
+    approval_check_run_id: int | None = None
+    approval_check_run_head: str | None = None
     review_replies: dict[int, ReviewReplyRecord] = field(default_factory=dict)
     dependency_installation: DependencyInstallationState | None = None
     progress_comment: ProgressComment | Literal[False] | None = None

@@ -36,8 +36,8 @@ Structural replay via `list_cases()` still covers the 49 top-level `.md` rows on
 
 ## Dependencies
 
-- Optional extra `langfuse==4.93.1` (Python SDK v4; self-hosted OSS v4.96.0 per [compatibility matrix](https://langfuse.com/docs/compatibility))
-- CI tests use `evals.langfuse_bank.memory_client` only
+- Optional extra `langfuse==5.3.0` (Python SDK v5) requires Langfuse Cloud or a self-hosted server >=4.59.0. The v4.96.0 deployment meets this [server minimum](https://langfuse.com/docs/observability/sdk/upgrade-path/python-v4-to-v5).
+- Default CI uses the in-memory client. The extras job checks the SDK adapter offline with the installed Python SDK.
 
 ## Commands
 

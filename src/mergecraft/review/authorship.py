@@ -34,13 +34,14 @@ from __future__ import annotations
 import asyncio
 import inspect
 import os
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
 if TYPE_CHECKING:
-    from collections.abc import Coroutine, Mapping
+    from collections.abc import Coroutine
 
     from mergecraft.mcp.context import ToolContext
     from mergecraft.scm.protocol import ScmProvider
@@ -53,6 +54,7 @@ __all__ = [
     "is_mergecraft_authored",
     "lookup_publisher_logins",
     "resolve_publisher_logins",
+    "review_author_login",
 ]
 
 # A mergeCraft-authored review carries the run footer, or — for a review whose
@@ -71,10 +73,10 @@ def has_mergecraft_marker(item: Mapping[str, Any]) -> bool:
     return any(marker in body for marker in MERGECRAFT_REVIEW_MARKERS)
 
 
-def _author_login(item: Mapping[str, Any]) -> str:
+def review_author_login(item: Mapping[str, Any]) -> str:
     """Return the casefolded author login of ``item``, or ``""`` when unnamed."""
     user = item.get("user")
-    if not isinstance(user, dict):
+    if not isinstance(user, Mapping):
         return ""
     return str(user.get("login") or "").strip().casefold()
 
@@ -89,7 +91,7 @@ def is_mergecraft_authored(item: Mapping[str, Any], *, publishers: frozenset[str
     """
     if not publishers:
         return False
-    login = _author_login(item)
+    login = review_author_login(item)
     if not login:
         return False
     if login not in {publisher.casefold() for publisher in publishers}:

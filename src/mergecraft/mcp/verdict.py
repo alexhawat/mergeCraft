@@ -530,7 +530,7 @@ def ensure_review_scope_for_terminal(tool_state: ToolState, tool_name: str) -> N
     """
     mode = tool_state.selected_mode
     # A run with no selected mode is adopted as ``Review`` once its terminal
-    # verdict is accepted (``_adopt_review_mode_for_accepted_verdict``), so it
+    # verdict is accepted (``adopt_review_mode_for_accepted_verdict``), so it
     # needs review scope exactly as a Review run does, whatever its phase.
     if (
         not tool_state.checkout_scope_invalidated
@@ -1466,14 +1466,15 @@ def after_terminal_submission_recorded(
     maybe_audit_blocking_terminal_submission(ctx, recorded)
 
 
-def _adopt_review_mode_for_accepted_verdict(ctx: ToolContext) -> None:
+def adopt_review_mode_for_accepted_verdict(ctx: ToolContext, tool_name: str) -> None:
     """Record a modeless run as ``Review`` once its terminal verdict is accepted.
 
     Some agents submit a verdict without ever calling ``select_mode``. Every
     Review-mode gate keys on ``selected_mode``, so such a run published neither
     its verdict nor its run record, and its progress went to a separate issue
-    comment (PR #1021). An accepted ``submit_review_verdict`` is a Review run;
-    an explicitly selected mode is never overwritten.
+    comment (PR #1021). An accepted verdict is a Review run, whether it came
+    through ``submit_review_verdict`` or ``create_pull_request_review``; an
+    explicitly selected mode is never overwritten.
     """
     if ctx.tool_state.selected_mode is not None:
         return
@@ -1481,8 +1482,9 @@ def _adopt_review_mode_for_accepted_verdict(ctx: ToolContext) -> None:
         return
     ctx.tool_state.selected_mode = "Review"
     logger.warning(
-        "submit_review_verdict: no mode was selected; recording this run as Review so "
-        "the run publishes the verdict and its run record"
+        "{}: no mode was selected; recording this run as Review so "
+        "the run publishes the verdict and its run record",
+        tool_name,
     )
 
 
@@ -1629,7 +1631,7 @@ def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
             findings=verdict_inputs,
         )
         replayed = existing_id is not None and recorded.id == existing_id
-        _adopt_review_mode_for_accepted_verdict(ctx)
+        adopt_review_mode_for_accepted_verdict(ctx, "submit_review_verdict")
         after_terminal_submission_recorded(ctx, recorded, replayed=replayed)
         from mergecraft.mcp.review_phase_machine import advance_review_phase
 
@@ -1706,14 +1708,21 @@ def establish_review_scope_tool(ctx: ToolContext) -> ToolSpec:
             await reject_diff_that_does_not_match_the_pr(
                 ctx, diff_path=diff_path, pull_number=int(pull_number)
             )
-        # Bind the head this route proved. The validator refuses a head that does
-        # not match the pull request's head from the API, so a verdict accepted
-        # after this call is recorded against a real reviewed commit instead of
-        # an unbound ``None``. An earlier route's binding is kept: this is the
-        # one binding on this route, and it is what makes publication fail closed
-        # and idempotent (a second publish for the same commit is a no-op).
+        # Bind the head this route proved. A binding is valid for one head only:
+        # proving a different head after an earlier binding is refused (naming
+        # both short SHAs), and the earlier binding is cleared so publication
+        # fails closed as unbound rather than posting on the superseded head. A
+        # matching earlier binding is a no-op, as before.
         primary = primary_repo_state(ctx.tool_state)
-        if not primary.checkout_sha:
+        earlier = primary.checkout_sha
+        if earlier and earlier.lower() != api_head:
+            primary.checkout_sha = None
+            msg = (
+                f"review scope is already bound to {earlier[:12]} but this diff proves "
+                f"{api_head[:12]}; a scope binding is valid for one head only"
+            )
+            raise ValueError(msg)
+        if not earlier:
             primary.checkout_sha = api_head
         register_review_scope(ctx.tool_state, diff_path=diff_path, provenance="local-diff")
         return {
@@ -1762,6 +1771,7 @@ __all__ = [
     "TerminalSubmissionRejectedError",
     "ValidationState",
     "VerdictDiagnostic",
+    "adopt_review_mode_for_accepted_verdict",
     "after_terminal_submission_recorded",
     "build_validation_state",
     "diff_coverage_nudge_for_state",

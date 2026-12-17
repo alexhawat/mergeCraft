@@ -64,6 +64,56 @@ source, and a release never waits for a `dep_test` promotion: changes still on
    `3f2abdc5`). A release moves only `:<version>` and `:analyzers-<version>`. Do
    **not** call the cut stable yet.
 
+## First prerelease through the release path
+
+The new release path has not yet carried a prerelease end to end. Use this
+checklist for the first `a` prerelease after the test-tier and review changes
+are promoted.
+
+**Preconditions**
+
+- The promotion gates and review changes are merged and promoted to `main`
+  (both the CI/test-tier change and the review change), and `main` is green.
+- `.github/rulesets.policy.json` is satisfied on the live `protect-main` and
+  `protect-test` rulesets (the operator checklist in
+  [.github/CONTRIBUTING.md](../.github/CONTRIBUTING.md#operator-branch-protection)).
+
+**Dispatch**
+
+1. Dispatch **Release** (`release.yml`) with the next prerelease `a` version
+   (for example `0.1.0a9`), either from the Actions UI or with
+   `gh workflow run release.yml -f version=<version>`.
+2. Watch these jobs and record what each shows:
+   - **Prepare release branch** — creates `release/<version>`, normalizes the
+     changelog and generated agent packages, and reports the prepared branch
+     and normalized SHA.
+   - **Dispatch CI/CD on the release branch** — dispatches `ci-cd.yml` on that
+     branch; GitHub does not start workflows from the preparation push itself.
+   - **Require full CI on the prepared release SHA** — dispatches full CI on
+     the prepared branch and requires success on the prepared SHA.
+   - **Eval regression gate** — runs the published-detection check. For a
+     prerelease with no published detection inputs yet, the detection step
+     emits its warning annotation and lets the prerelease continue; a refusal
+     or crash is an error and blocks publish.
+   - **Publish release** — waits for the `pypi` environment approval, then
+     creates the tag `v<version>`, the GitHub release marked **prerelease**,
+     the PyPI distributions by Trusted Publishing, the GHCR version tags, and
+     the merge-back pull request into `test`.
+
+**After the run**
+
+- Confirm the tag, GitHub prerelease, PyPI files, GHCR tags and the merge-back
+  pull request exist; record the workflow run URL, the prepared SHA, the
+  version, the `pypi` approval, and the merge-back pull request URL in the
+  release tracking issue or pull request.
+- Merge the merge-back pull request with a merge commit, then promote `test`
+  into `main` with a merge commit before cutting the next release.
+
+Before handing the checklist to the operator, dry-run every step an agent can:
+`uv run python scripts/release_detection_gate.py --version <next a version>`,
+`make test-wheel-corpus`, and `actionlint` over the workflows. A failure caused
+by the tree is fixed before handover; anything else is a finding.
+
 ## Where the dist artifact comes from
 
 The publish step needs the `artifact-python-dist` artifact, and only the CI/CD

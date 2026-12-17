@@ -12,7 +12,7 @@ ARG SOURCE_DATE_EPOCH=1700000000
 
 # Build the upstream gh release from its locked source.
 # The archive, Go toolchain and dependency checksums are immutable inputs.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34 AS gh-builder
+FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS gh-builder
 ARG TARGETARCH
 ENV GOTOOLCHAIN=local CGO_ENABLED=0
 ADD --checksum=sha256:09bc3a29ab105e5cd36589550550ab6246711002b8f53a7237ce316e3482315c \
@@ -124,7 +124,10 @@ ENV IS_SANDBOX=1
 # The base's util-linux packages (2.38.1-5+deb12u3) are vulnerable to
 # CVE-2026-53613 (HIGH); bookworm-security ships 2.38.1-5+deb12u4, pinned for
 # all eight binary packages built from util-linux so they move together. Drop
-# these pins once the pinned base digest carries deb12u4.
+# these pins once the pinned base digest carries deb12u4. The base's shadow
+# packages (login/passwd 1:4.13+dfsg1-1+deb12u2) are vulnerable to
+# CVE-2026-150246; bookworm-security ships 1:4.13.1+dfsg1-0+deb12u1, pinned
+# together. Drop these pins once the base carries the fixed shadow release.
 RUN apt-get update -qq \
     && apt-get install -qq -y --no-install-recommends \
         apt=2.6.2 \
@@ -148,9 +151,11 @@ RUN apt-get update -qq \
         libuuid1=2.38.1-5+deb12u4 \
         libzstd1=1.5.4+dfsg2-5+deb12u1 \
         zlib1g=1:1.2.13.dfsg-1+deb12u1 \
+        login=1:4.13.1+dfsg1-0+deb12u1 \
         mount=2.38.1-5+deb12u4 \
         openssh-client \
         openssl=3.0.22-1~deb12u2 \
+        passwd=1:4.13.1+dfsg1-0+deb12u1 \
         procps \
         sudo \
         unzip \
