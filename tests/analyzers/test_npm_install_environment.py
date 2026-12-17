@@ -30,6 +30,8 @@ def _fake_npm(tmp_path: Path, record_path: Path, bin_dir: Path, *, exit_code: in
         f"""#!{sys.executable}
 import json, os, sys
 from pathlib import Path
+# macOS adds this to every process itself; it is not inherited from the parent.
+os.environ.pop("__CF_USER_TEXT_ENCODING", None)
 argv = sys.argv[1:]
 userconfig = Path(argv[argv.index("--userconfig") + 1])
 globalconfig = Path(argv[argv.index("--globalconfig") + 1])
@@ -87,6 +89,8 @@ def _run_install(
     repo, bin_dir, record_path = _setup_repo(tmp_path, exit_code=exit_code)
     temp_dir.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    # Without a locale, the fake npm's own Python would set LC_CTYPE (PEP 538).
+    monkeypatch.setenv("LANG", "C.UTF-8")
     monkeypatch.setenv("NPM_TOKEN", "npm_secret_planted")
     monkeypatch.setenv("npm_config_registry", "https://evil.example.invalid/")
     monkeypatch.setenv("npm_config_cache", str(tmp_path / "runner-cache"))
@@ -200,7 +204,7 @@ def test_off_registry_resolved_url_in_lockfile_skips_install(
     reason = _ensure_npm_dependencies(repo, tool="eslint")
 
     assert reason is not None
-    assert "registry.npmjs.org" in reason
+    assert "dependency source outside https://registry.npmjs.org/ cannot be installed" in reason
     assert not record_path.exists()
 
 
@@ -220,7 +224,7 @@ def test_off_registry_dependency_spec_in_package_json_skips_install(
     reason = _ensure_npm_dependencies(repo, tool="eslint")
 
     assert reason is not None
-    assert "registry.npmjs.org" in reason
+    assert "dependency source outside https://registry.npmjs.org/ cannot be installed" in reason
     assert not record_path.exists()
 
 
@@ -247,7 +251,7 @@ def test_off_registry_git_version_in_lockfile_skips_install(
     reason = _ensure_npm_dependencies(repo, tool="eslint")
 
     assert reason is not None
-    assert "registry.npmjs.org" in reason
+    assert "dependency source outside https://registry.npmjs.org/ cannot be installed" in reason
     assert not record_path.exists()
 
 
@@ -280,7 +284,7 @@ def test_off_registry_override_in_package_json_skips_install(
     reason = _ensure_npm_dependencies(repo, tool="eslint")
 
     assert reason is not None
-    assert "registry.npmjs.org" in reason
+    assert "dependency source outside https://registry.npmjs.org/ cannot be installed" in reason
     assert not record_path.exists()
 
 

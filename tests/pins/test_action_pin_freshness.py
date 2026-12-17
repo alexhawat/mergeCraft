@@ -18,12 +18,15 @@ the scope tests at the foot of this module.
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, cast
 
 from tests.ci.workflow_support import REPO_ROOT, job, load_workflow
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     import pytest
 
 _SHA_OLD = "0592d72828797005fdc5af1da9e413b0a98bd8a0"
@@ -168,6 +171,166 @@ def test_a_forward_bump_fails_when_the_default_branch_is_unavailable(
     )
     assert len(failures) == 1
     assert "404 commits behind" in failures[0]
+
+
+_ACTION_YML = """name: mergeCraft
+runs:
+  using: docker
+  image: "docker://ghcr.io/alexhawat/mergecraft@sha256:{digest}"
+  entrypoint: "/entrypoint.sh"
+"""
+_DIGEST_OLD = "a" * 64
+_DIGEST_NEW = "b" * 64
+
+
+def _repo_git(repo: Path, *args: str) -> str:
+    """Run git in a scratch repository with a fixed identity."""
+    completed = subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return completed.stdout.strip()
+
+
+def _repo_commit(repo: Path, files: dict[str, str], message: str) -> str:
+    """Write *files*, commit them, and return the new commit's SHA."""
+    for rel_path, text in files.items():
+        target = repo / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    _repo_git(repo, "add", "-A")
+    _repo_git(repo, "commit", "--no-verify", "-m", message)
+    return _repo_git(repo, "rev-parse", "HEAD")
+
+
+def _backlogged_repo(repo: Path) -> None:
+    """Build a ``main`` whose own pin is more than one commit behind its tip.
+
+    Leaves the checkout on a ``test`` branch cut from ``main``'s tip.
+    """
+    repo.mkdir()
+    _repo_git(repo, "init", "-b", "main")
+    old_pin = _repo_commit(repo, {"action.yml": _ACTION_YML.format(digest=_DIGEST_OLD)}, "c0")
+    _repo_commit(repo, {_WORKFLOW: _workflow_text(old_pin)}, "c1")
+    _repo_commit(repo, {"src/mergecraft/a.py": "A = 1\n"}, "c2")
+    _repo_commit(repo, {"src/mergecraft/a.py": "A = 2\n"}, "c3")
+    _repo_git(repo, "switch", "-c", "test")
+
+
+def _freshness_in(
+    module: ModuleType, monkeypatch: pytest.MonkeyPatch, repo: Path, pin: str
+) -> list[str]:
+    """Run the freshness rule in *repo* with a bound its backlog exceeds."""
+    monkeypatch.setattr(module, "REPO", repo)
+    monkeypatch.setattr(module, "DEFAULT_BRANCH", "main")
+    monkeypatch.setattr(module, "MAX_DRIFT", 1)
+    return cast("list[str]", module._check_freshness(_WORKFLOW, pin))
+
+
+def test_a_manifest_commit_cut_from_the_default_branch_is_exempt(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """Manifest and pin reach the default branch in one promotion.
+
+    The manifest commit is not on the default branch yet, but the image it names
+    was built from a commit that is, so the distance is still that branch's debt.
+    """
+    module = _load()
+    repo = tmp_path / "repo"
+    _backlogged_repo(repo)
+    manifest = _repo_commit(
+        repo, {"action.yml": _ACTION_YML.format(digest=_DIGEST_NEW)}, "manifest"
+    )
+
+    assert _freshness_in(module, monkeypatch, repo, manifest) == []
+    out = capsys.readouterr().out
+    assert "changes only the image digest" in out
+    assert "clears them" in out
+
+
+def test_a_manifest_commit_that_changes_product_code_is_not_exempt(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    module = _load()
+    repo = tmp_path / "repo"
+    _backlogged_repo(repo)
+    pin = _repo_commit(
+        repo,
+        {
+            "action.yml": _ACTION_YML.format(digest=_DIGEST_NEW),
+            "src/mergecraft/a.py": "A = 3\n",
+        },
+        "manifest plus code",
+    )
+
+    failures = _freshness_in(module, monkeypatch, repo, pin)
+    assert len(failures) == 1
+    assert "commits behind" in failures[0]
+
+
+def test_a_manifest_commit_that_changes_more_than_the_digest_is_not_exempt(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``action.yml`` also holds the entrypoint and inputs; only the digest may move."""
+    module = _load()
+    repo = tmp_path / "repo"
+    _backlogged_repo(repo)
+    text = _ACTION_YML.format(digest=_DIGEST_NEW).replace("/entrypoint.sh", "/other.sh")
+    pin = _repo_commit(repo, {"action.yml": text}, "manifest plus entrypoint")
+
+    failures = _freshness_in(module, monkeypatch, repo, pin)
+    assert len(failures) == 1
+    assert "commits behind" in failures[0]
+
+
+def test_a_manifest_commit_that_points_at_another_image_is_not_exempt(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    module = _load()
+    repo = tmp_path / "repo"
+    _backlogged_repo(repo)
+    text = _ACTION_YML.format(digest=_DIGEST_NEW).replace("alexhawat/mergecraft", "other/image")
+    pin = _repo_commit(repo, {"action.yml": text}, "another image")
+
+    failures = _freshness_in(module, monkeypatch, repo, pin)
+    assert len(failures) == 1
+    assert "commits behind" in failures[0]
+
+
+def test_a_manifest_commit_cut_from_unpromoted_code_is_not_exempt(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Its image would hold code the default branch has not merged."""
+    module = _load()
+    repo = tmp_path / "repo"
+    _backlogged_repo(repo)
+    _repo_commit(repo, {"src/mergecraft/a.py": "A = 3\n"}, "not promoted")
+    pin = _repo_commit(repo, {"action.yml": _ACTION_YML.format(digest=_DIGEST_NEW)}, "manifest")
+
+    failures = _freshness_in(module, monkeypatch, repo, pin)
+    assert len(failures) == 1
+    assert "commits behind" in failures[0]
+
+
+def test_a_merge_commit_is_not_taken_for_a_manifest_commit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A merge carries whatever its other side held, so it proves nothing by itself."""
+    module = _load()
+    repo = tmp_path / "repo"
+    _backlogged_repo(repo)
+    _repo_git(repo, "switch", "-c", "manifest")
+    _repo_commit(repo, {"action.yml": _ACTION_YML.format(digest=_DIGEST_NEW)}, "manifest")
+    _repo_git(repo, "switch", "test")
+    _repo_git(repo, "merge", "--no-ff", "-m", "merge manifest", "manifest")
+    pin = _repo_git(repo, "rev-parse", "HEAD")
+
+    failures = _freshness_in(module, monkeypatch, repo, pin)
+    assert len(failures) == 1
+    assert "commits behind" in failures[0]
 
 
 def test_a_diverged_default_branch_fails(monkeypatch: pytest.MonkeyPatch) -> None:

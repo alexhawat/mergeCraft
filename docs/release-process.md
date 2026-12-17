@@ -315,10 +315,12 @@ Two checks read the pin on the way:
 - **Freshness, on the promotion pull request.** `make action-pin-check` requires
   `main`'s current pin to be an ancestor of the new one and at most
   `MERGECRAFT_MAX_ACTION_PIN_DRIFT` commits behind it (250). The limit is waived
-  only for a pin that is already on `main`. When C and P are promoted together,
-  C is not on `main` yet and the limit applies. If the pin is further behind
-  than that, promote `test` after the manifest pull request merges, then merge
-  the pin pull request and promote again: C is on `main` by then.
+  for a pin that is already on `main`, and for a manifest commit C cut directly
+  from a commit on `main` whose only change is the image digest in `action.yml`.
+  The second case is the normal cycle, where C and P are promoted together. If C
+  was prepared any other way, the limit applies: promote `test` after the
+  manifest pull request merges, then merge the pin pull request and promote
+  again, so that C is on `main` by then.
 - **Staleness, on each push to `main`.** The lag is counted from C to `main`'s
   tip, so product changes promoted together with the pin count against
   `MERGECRAFT_MAX_ACTION_PIN_PRODUCT_LAG`. Start the manifest stage right after
