@@ -203,6 +203,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `output_tokens`), so a Gemini run's cost no longer leaves them out and a run near a token or
   cost limit reaches it sooner, and assistant text sent in several chunks is joined instead of
   keeping only the last chunk.
+- A passing run whose `mergecraft-approval` check concludes `success` now withdraws mergeCraft's own
+  earlier change-request reviews on the pull request: a `CHANGES_REQUESTED` review marked as
+  mergeCraft's and authored by the account that published this run's review is dismissed with a
+  message naming the later passing run. A human's review, another account's review, an approval
+  or comment, and this run's own review are never touched; a permission refusal is recorded in
+  the trajectory without changing the run's outcome or checks.
+- A failed workflow run or check run from outside the repository's own workflows and not a
+  required status-check context of the base branch is reported as a `Minor` finding with
+  `introduced_by_pr: "false"` instead of blocking approval. Required contexts and an unavailable
+  rules listing keep the existing conservative classification.
 
 ### Internal
 

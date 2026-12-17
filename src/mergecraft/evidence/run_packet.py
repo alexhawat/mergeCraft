@@ -17,6 +17,7 @@ Exports:
     prepare_run_packet: Assemble once with enforce-mode fail-closed fallback.
     resolve_prepared_run_packet: Return the cached packet snapshot (D7).
     emit_run_packet: Write a pre-assembled packet; never rebuilds.
+    refresh_packet_trajectory: Rewrite an emitted packet's trajectory from current state.
     resolve_evidence_dir: Resolve the run's evidence directory (shared policy).
     resolve_packet_path: Resolve the stable on-disk destination.
 """
@@ -1526,6 +1527,34 @@ def emit_run_packet(
     return written
 
 
+def refresh_packet_trajectory(packet_path: str | Path | None, state: ToolState) -> None:
+    """Refresh an emitted packet's trajectory after a late orchestrator call.
+
+    Reloads the full packet through its model and writes it with the canonical
+    packet writer. Best-effort: a refresh failure never changes a run's outcome.
+    """
+    if not packet_path:
+        return
+    path = Path(packet_path)
+    if not path.is_file():
+        return
+    try:
+        from mergecraft.evidence.trajectory import build_trajectory_record
+
+        packet = MergeEvidencePacket.model_validate_json(path.read_text(encoding="utf-8"))
+        existing = packet.trajectory
+        if existing is None:
+            return
+        refreshed = build_trajectory_record(
+            state,
+            files_modified=existing.files_modified,
+            external_trace=existing.external_trace,
+        )
+        write_packet(packet.model_copy(update={"trajectory": refreshed}), output_path=path)
+    except Exception as exc:
+        logger.warning("evidence packet trajectory refresh failed: {}", exc)
+
+
 __all__ = [
     "PACKET_FILENAME",
     "build_run_packet",
@@ -1536,6 +1565,7 @@ __all__ = [
     "fix_proof_signal_for_context",
     "fix_proof_signal_for_state",
     "prepare_run_packet",
+    "refresh_packet_trajectory",
     "resolve_evidence_dir",
     "resolve_packet_path",
     "resolve_prepared_run_packet",
