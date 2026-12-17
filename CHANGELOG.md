@@ -5,6 +5,134 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.1.0a9
+
+### Added
+
+#### Evals
+
+- Campaign dry run; bind prereleases once a result exists by @alexhawat in [#1750](https://github.com/alexhawat/mergeCraft/pull/1750)
+- Live detection eval (mining, replay, scoring, compare) by @alexhawat in [#1743](https://github.com/alexhawat/mergeCraft/pull/1743)
+- Constraint-based trajectory checks and false-block reporting by @alexhawat in [#1724](https://github.com/alexhawat/mergeCraft/pull/1724)
+
+#### Friend
+
+- Ranked Needs a decision view for my-ci queues by @alexhawat in [#1729](https://github.com/alexhawat/mergeCraft/pull/1729)
+- Contract 2 with full-roster my-ci pipelines and preview by @alexhawat in [#1696](https://github.com/alexhawat/mergeCraft/pull/1696)
+- Connect the local editor to a my-ci installation by @alexhawat in [#1695](https://github.com/alexhawat/mergeCraft/pull/1695)
+
+### Fixed
+
+#### CI
+
+- Accept a manifest commit promoted together with its pin by @alexhawat with @claude in [#1787](https://github.com/alexhawat/mergeCraft/pull/1787)
+- Unblock the promotion: evals type check, a macOS-only test failure, a code-scanning false positive by @alexhawat with @claude in [#1731](https://github.com/alexhawat/mergeCraft/pull/1731)
+
+#### Friend
+
+- Read the preview's key state from my-ci's blockers by @alexhawat with @claude in [#1773](https://github.com/alexhawat/mergeCraft/pull/1773)
+- Keep hosted drafts and say what a save did by @alexhawat with @claude in [#1772](https://github.com/alexhawat/mergeCraft/pull/1772)
+- Accept my-ci's preview pull without paths by @alexhawat with @claude in [#1738](https://github.com/alexhawat/mergeCraft/pull/1738)
+- Keep exception text out of contract refusals by @alexhawat in [#1703](https://github.com/alexhawat/mergeCraft/pull/1703)
+- Accept my-ci contracts 1 and 2 and unlink the hosted socket by @alexhawat in [#1701](https://github.com/alexhawat/mergeCraft/pull/1701)
+- Drop the redundant chmod on the hosted socket by @alexhawat with @claude in [#1702](https://github.com/alexhawat/mergeCraft/pull/1702)
+
+#### Review
+
+- Withdraw own stale change requests; foreign checks never block by @alexhawat in [#1777](https://github.com/alexhawat/mergeCraft/pull/1777)
+- Count a directly posted verdict as a review run by @alexhawat with @claude in [#1776](https://github.com/alexhawat/mergeCraft/pull/1776)
+- Protect local review tools and checks from repository filters by @alexhawat in [#1759](https://github.com/alexhawat/mergeCraft/pull/1759)
+- Make completeness signals fail closed by @alexhawat in [#1760](https://github.com/alexhawat/mergeCraft/pull/1760)
+- Evaluate policy before re-approval and draft lite runs by @alexhawat with @claude in [#1720](https://github.com/alexhawat/mergeCraft/pull/1720)
+- Ignore an earlier pull request's runs on a reused head branch by @alexhawat with @claude in [#1715](https://github.com/alexhawat/mergeCraft/pull/1715)
+- Publish refused change requests; unblock init by @alexhawat with @claude in [#1707](https://github.com/alexhawat/mergeCraft/pull/1707)
+
+#### Security
+
+- Preserve Codex responses and refuse WebSocket upgrade by @alexhawat in [#1771](https://github.com/alexhawat/mergeCraft/pull/1771)
+- Isolate reviewer CLIs from the reviewed tree by @alexhawat in [#1751](https://github.com/alexhawat/mergeCraft/pull/1751)
+- Close review-input gaps found by verification by @alexhawat with @claude in [#1706](https://github.com/alexhawat/mergeCraft/pull/1706)
+
+#### Other
+
+- Bind checkout to the head a pull request run was started for by @alexhawat with @claude in [#1709](https://github.com/alexhawat/mergeCraft/pull/1709)
+- Go 1.27.5 rebuild, login/passwd pins, gh x/net waivers by @alexhawat with @claude in [#1775](https://github.com/alexhawat/mergeCraft/pull/1775)
+- Trace and audit Claude Code runs from the stream the CLI sends by @alexhawat with @claude in [#1732](https://github.com/alexhawat/mergeCraft/pull/1732)
+- Harden local diff path and editor safety by @alexhawat in [#1764](https://github.com/alexhawat/mergeCraft/pull/1764)
+- Bump python base and pin util-linux for OS CVEs by @alexhawat with @claude in [#1710](https://github.com/alexhawat/mergeCraft/pull/1710)
+- Mine all changed paths and cover live detection surface by @alexhawat in [#1745](https://github.com/alexhawat/mergeCraft/pull/1745)
+- Run Gemini reviews again without taking instructions from the reviewed tree by @alexhawat with @claude in [#1737](https://github.com/alexhawat/mergeCraft/pull/1737)
+- Render score questions with SDK-required criteria key by @alexhawat in [#1770](https://github.com/alexhawat/mergeCraft/pull/1770)
+- Redact joined shell words and quoted passwords by @alexhawat in [#1763](https://github.com/alexhawat/mergeCraft/pull/1763)
+- Keep catalog-pins exit 1 for stale copies only by @alexhawat with @claude in [#1697](https://github.com/alexhawat/mergeCraft/pull/1697)
+- Drop unfinished-review drafts from findings; per-model Jev floors by @alexhawat with @claude in [#1714](https://github.com/alexhawat/mergeCraft/pull/1714)
+- Derive Dependabot-moved tool pins from their source by @alexhawat with @claude in [#1693](https://github.com/alexhawat/mergeCraft/pull/1693)
+
+### Changed
+
+- Drop unused NativeRule re-export by @alexhawat in [#1711](https://github.com/alexhawat/mergeCraft/pull/1711)
+- Drop unused rules_dir override from load_native_rules by @alexhawat in [#1739](https://github.com/alexhawat/mergeCraft/pull/1739)
+- Drop unused package re-exports by @alexhawat in [#1722](https://github.com/alexhawat/mergeCraft/pull/1722)
+- Drop unused package re-exports by @alexhawat in [#1622](https://github.com/alexhawat/mergeCraft/pull/1622)
+- Drop unused package exports by @alexhawat in [#1649](https://github.com/alexhawat/mergeCraft/pull/1649)
+- Drop unused DEFAULT_PREP_TIMEOUT_S re-export by @alexhawat in [#1655](https://github.com/alexhawat/mergeCraft/pull/1655)
+- Drop unused package re-exports by @alexhawat in [#1601](https://github.com/alexhawat/mergeCraft/pull/1601)
+- Drop test-only resolve_red_green_declaration wrapper by @alexhawat in [#1727](https://github.com/alexhawat/mergeCraft/pull/1727)
+
+### Internal
+
+#### Action
+
+- Pin self-review to verified manifest 0bb94bda by @mergecraft-reviewer and @github-actions in [#1785](https://github.com/alexhawat/mergeCraft/pull/1785)
+- Prepare verified image manifest 27f0e3a4 by @alexhawat with @mergecraft-reviewer and @github-actions in [#1784](https://github.com/alexhawat/mergeCraft/pull/1784)
+- Pin self-review to verified manifest 19b32e59 by @alexhawat in [#1748](https://github.com/alexhawat/mergeCraft/pull/1748)
+- Prepare verified image manifest b145df0e by @alexhawat in [#1746](https://github.com/alexhawat/mergeCraft/pull/1746)
+- Type the lite status so the promotion's new-test type gate passes by @alexhawat with @claude in [#1733](https://github.com/alexhawat/mergeCraft/pull/1733)
+
+#### Deps
+
+- Bump ruff from 0.17.6 to 0.17.7 in the python-ruff group by @alexhawat with @dependabot in [#1753](https://github.com/alexhawat/mergeCraft/pull/1753)
+- Bump the agent-clis-patch-minor group in /docker/agent-clis with 4 updates by @alexhawat with @dependabot in [#1754](https://github.com/alexhawat/mergeCraft/pull/1754)
+- Bump the python-patch-minor group with 7 updates by @alexhawat with @dependabot in [#1755](https://github.com/alexhawat/mergeCraft/pull/1755)
+- Bump the github-actions-patch-minor group across 1 directory with 2 updates by @alexhawat with @dependabot in [#1758](https://github.com/alexhawat/mergeCraft/pull/1758)
+- Bump websockets from 15.0.1 to 17.4 by @alexhawat with @dependabot in [#1757](https://github.com/alexhawat/mergeCraft/pull/1757)
+- Bump langfuse from 4.18.0 to 5.3.0 by @alexhawat with @dependabot in [#1756](https://github.com/alexhawat/mergeCraft/pull/1756)
+- Bump golang from 1.27.4-bookworm to 1.27.5-bookworm in /docker in the docker-patch-minor group by @alexhawat with @dependabot in [#1752](https://github.com/alexhawat/mergeCraft/pull/1752)
+- Bump urllib3 from 1.26.18 to 2.8.0 in /tests/analyzers/fixtures/repo by @alexhawat with @dependabot in [#1735](https://github.com/alexhawat/mergeCraft/pull/1735)
+- Bump minimatch and markdownlint-cli in /scripts by @alexhawat with @dependabot in [#1632](https://github.com/alexhawat/mergeCraft/pull/1632)
+- Bump the python-patch-minor group across 1 directory with 8 updates by @alexhawat with @dependabot in [#1691](https://github.com/alexhawat/mergeCraft/pull/1691)
+- Bump astral-sh/setup-uv from 10.4.0 to 10.4.2 in /.github/actions/bootstrap in the github-actions-patch-minor group across 1 directory by @alexhawat with @dependabot in [#1659](https://github.com/alexhawat/mergeCraft/pull/1659)
+- Bump the agent-clis-patch-minor group across 1 directory with 4 updates by @alexhawat with @dependabot in [#1624](https://github.com/alexhawat/mergeCraft/pull/1624)
+- Bump logfire from 6.1.0 to 6.2.0 in the python-tracing group by @alexhawat with @dependabot in [#1665](https://github.com/alexhawat/mergeCraft/pull/1665)
+- Bump requests from 2.25.0 to 2.33.0 in /tests/analyzers/fixtures/repo by @alexhawat with @dependabot in [#1605](https://github.com/alexhawat/mergeCraft/pull/1605)
+
+#### Other
+
+- Ignore the variable macOS adds to every process by @alexhawat with @claude in [#1781](https://github.com/alexhawat/mergeCraft/pull/1781)
+- Skip the non-UTF-8 file name cases where the filesystem refuses them by @alexhawat with @claude in [#1716](https://github.com/alexhawat/mergeCraft/pull/1716)
+- Record live provider and GitHub shapes; fix the Gemini stream parser by @alexhawat with @claude in [#1721](https://github.com/alexhawat/mergeCraft/pull/1721)
+- Narrow the pipeline chain before measuring it by @alexhawat with @claude in [#1705](https://github.com/alexhawat/mergeCraft/pull/1705)
+- Type the review helper's verdict and trust tier as literals by @alexhawat with @claude in [#1713](https://github.com/alexhawat/mergeCraft/pull/1713)
+- Merge 0.1.0a8 back by @alexhawat with @mergecraft-reviewer and @github-actions in [#1698](https://github.com/alexhawat/mergeCraft/pull/1698)
+- Remove dead `_ESLINT_STRUCTURED` constant (D77) by @alexhawat in [#1762](https://github.com/alexhawat/mergeCraft/pull/1762)
+- Make PINNED_SHA_RE module-private (D78) by @alexhawat in [#1778](https://github.com/alexhawat/mergeCraft/pull/1778)
+- Bring test level with main and clear CodeQL alerts for the promotion by @alexhawat with @claude in [#1780](https://github.com/alexhawat/mergeCraft/pull/1780)
+- Run promotion gates on the test tier and stop repeating the suite by @alexhawat in [#1765](https://github.com/alexhawat/mergeCraft/pull/1765)
+- Land release and action-pin automation through test by @alexhawat with @claude in [#1689](https://github.com/alexhawat/mergeCraft/pull/1689)
+- Require the test tier on protect-test and drop its bypass by @alexhawat with @claude in [#1717](https://github.com/alexhawat/mergeCraft/pull/1717)
+- Pin the uv bootstrap, test PRs into test, harden the release gate by @alexhawat with @claude in [#1708](https://github.com/alexhawat/mergeCraft/pull/1708)
+
+### Other
+
+- Verify Langfuse v5 adapter compatibility for #1766 by @alexhawat in [#1768](https://github.com/alexhawat/mergeCraft/pull/1768)
+- Resolve #1718 conflicts with test after promotion by @alexhawat with @cursoragent, @dependabot and @claude in [#1740](https://github.com/alexhawat/mergeCraft/pull/1740)
+- Friend motion: inspector selection chrome follow-up by @alexhawat in [#1728](https://github.com/alexhawat/mergeCraft/pull/1728)
+- Friend UI: purposeful motion for pipeline editor by @alexhawat in [#1726](https://github.com/alexhawat/mergeCraft/pull/1726)
+- Merge test into dependency staging to unblock #1718 by @alexhawat with @claude and @cursoragent in [#1725](https://github.com/alexhawat/mergeCraft/pull/1725)
+- Structural replay CI gate: per-case zero regression (no 0.02 band) by @alexhawat in [#1723](https://github.com/alexhawat/mergeCraft/pull/1723)
+- Self-maintaining evals P1–P2: Langfuse bank + statistics core by @alexhawat in [#1719](https://github.com/alexhawat/mergeCraft/pull/1719)
+- evals: labeled-PR review accuracy suite (precision/recall) by @alexhawat in [#1683](https://github.com/alexhawat/mergeCraft/pull/1683)
+
 ## [Unreleased]
 
 ### Deprecated
