@@ -216,6 +216,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Internal
 
+- The action-pin freshness check accepts a pin more than 250 commits ahead of `main`'s when it
+  names a manifest commit cut directly from `main` that changes only the image digest. The
+  manifest and the pin now reach `main` in one promotion, and that promotion was refused for the
+  backlog it clears.
 - The recorded `claude-code/ok` run now reads one file, so the span and read-audit tests replay
   a real tool call. `scripts/capture_external_shapes.py` asks for that read in a working
   directory it creates and removes; the sanitiser gives tool-call ids one placeholder wherever
