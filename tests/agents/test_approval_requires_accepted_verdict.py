@@ -40,6 +40,7 @@ from mergecraft.analyzers.finding import make_finding
 from mergecraft.config.settings import RepoSettings
 from mergecraft.config.settings_snapshot import capture_run_scope_snapshot
 from mergecraft.evidence.run_packet import resolve_prepared_run_packet
+from mergecraft.mcp.review import create_pull_request_review_tool
 from mergecraft.mcp.verdict import submit_review_verdict_tool
 from mergecraft.review.outcome_resolution import OutcomeInputs, resolve_run_outcome
 from mergecraft.run_outcome import RunOutcome, run_succeeded_for_outcome
@@ -329,6 +330,82 @@ async def test_modeless_accepted_approve_is_adopted_as_review_and_succeeds() -> 
         assert packet is not None
         await report_status_checks(ctx, run_succeeded=True, packet=packet, conclusion="success")
         assert recorder.approval()["conclusion"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_modeless_approve_posted_directly_is_adopted_as_review_and_succeeds() -> None:
+    """``create_pull_request_review`` records the same verdict, so it counts the same.
+
+    An agent that skipped ``select_mode`` and posted its approval directly left
+    the run modeless: GitHub showed the review, and the gate reported that no
+    verdict was accepted.
+    """
+    with _run_dir() as tmp:
+        recorder = Recording()
+        ctx = publication_ctx(tmp, github=recorder, trust_tier="trusted")
+        ctx.authority_trust = "trusted"
+        ctx.payload.status_checks = True
+        ctx.tool_state.selected_mode = None
+        result = await create_pull_request_review_tool(ctx).execute(
+            {"approved": True, "body": "No blocking issues."}
+        )
+        assert result.is_error is False, result.content[0]["text"]
+        assert ctx.tool_state.selected_mode == "Review"
+        packet = resolve_prepared_run_packet(ctx, run_succeeded=True)
+        assert packet is not None
+        await report_status_checks(ctx, run_succeeded=True, packet=packet, conclusion="success")
+        assert recorder.approval()["conclusion"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_modeless_request_changes_posted_directly_never_succeeds() -> None:
+    """Adopting the mode lets a direct ``request_changes`` bind, never approve."""
+    with _run_dir() as tmp:
+        recorder = Recording()
+        ctx = publication_ctx(tmp, github=recorder, trust_tier="trusted")
+        ctx.authority_trust = "trusted"
+        ctx.payload.status_checks = True
+        ctx.tool_state.selected_mode = None
+        result = await create_pull_request_review_tool(ctx).execute(
+            {
+                "request_changes": True,
+                "body": "One problem.",
+                "comments": [{"path": "a.py", "line": 1, "side": "RIGHT", "body": "Wrong value."}],
+            }
+        )
+        assert result.is_error is False, result.content[0]["text"]
+        assert ctx.tool_state.selected_mode == "Review"
+        packet = resolve_prepared_run_packet(ctx, run_succeeded=True)
+        assert packet is not None
+        await report_status_checks(ctx, run_succeeded=True, packet=packet, conclusion="success")
+        assert recorder.approval()["conclusion"] != "success"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "params",
+    [
+        pytest.param({"body": "Just a note."}, id="plain-comment"),
+        pytest.param({"request_changes": True, "body": "No findings."}, id="rejected-verdict"),
+    ],
+)
+async def test_a_direct_review_without_an_accepted_verdict_stays_modeless(
+    params: dict[str, Any],
+) -> None:
+    """Only an accepted verdict makes the run a Review; a comment never approves."""
+    with _run_dir() as tmp:
+        recorder = Recording()
+        ctx = publication_ctx(tmp, github=recorder, trust_tier="trusted")
+        ctx.authority_trust = "trusted"
+        ctx.payload.status_checks = True
+        ctx.tool_state.selected_mode = None
+        await create_pull_request_review_tool(ctx).execute(params)
+        assert ctx.tool_state.terminal_submission is None
+        assert ctx.tool_state.selected_mode is None
+        packet = resolve_prepared_run_packet(ctx, run_succeeded=True)
+        assert packet is not None
+        await report_status_checks(ctx, run_succeeded=True, packet=packet, conclusion="success")
+        assert recorder.approval()["conclusion"] == "neutral"
 
 
 @pytest.mark.asyncio

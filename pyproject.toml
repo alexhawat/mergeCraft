@@ -36,8 +36,8 @@ dependencies = [
     "pydantic>=2.14.0,<3.0",
     # Imported by src/mergecraft/config/env/ (the typed settings layer).
     "pydantic-settings>=2.16.0,<3.0",
-    "fastapi>=0.165.0,<0.166",
-    "uvicorn[standard]>=0.55.0,<0.56",
+    "fastapi>=0.168.0,<0.169",
+    "uvicorn[standard]>=0.56.0,<0.57",
     "starlette>=1.10.0,<2.0",
     "jsonschema>=4.26.0,<5.0",
     "semver>=3.2.0,<3.3",
@@ -53,7 +53,7 @@ dependencies = [
     "typesafe-sdk>=0.7.0,<0.8",
     # CDP transport for the host-Chrome verify driver (`mergecraft.browser.cdp`).
     # Range aligned with the version locked transitively via uvicorn[standard].
-    "websockets>=15.0,<16.0",
+    "websockets>=17.4,<18.0",
 ]
 
 [project.urls]
@@ -71,8 +71,8 @@ harbor = [
 ]
 # Optional in-process OpenAI Agents SDK integration.
 agents = [
-    "openai-agents==0.26.2",
-    "openai==3.65.0",
+    "openai-agents==0.27.0",
+    "openai==3.68.0",
 ]
 # W8 / D6 — `tracing` extra behind which `logfire` and `opentelemetry-*` live.
 # Imports are lazy and guarded inside the sink factory; `make ci-resume` passes
@@ -88,8 +88,8 @@ tracing = [
 dev = [
     "pytest==9.2.0",
     "pytest-asyncio==1.5.0",
-    "pytest-xdist==3.8.0",
-    "ruff==0.17.6",
+    "ruff==0.17.7",
+    "pytest-xdist==3.9.0",
     "mypy==2.4.1",
     "pre-commit==4.7.0",
     "bandit[toml]==1.9.4",
@@ -110,12 +110,12 @@ dev = [
     # Pinned to analyzers/catalog/typos.yaml — repo-native typo checker (#427).
     "typos==1.53.0",
     # BR0 / D14b — property-based tests for redaction transforms (BR1 RED suite).
-    "hypothesis==6.170.29",
-    "pydantic-evals==2.80.0",
+    "hypothesis==6.173.2",
+    "pydantic-evals==2.81.0",
 ]
 langfuse = [
-    # Python SDK v4 — compatible with self-hosted Langfuse OSS v4.x (see docs/compatibility).
-    "langfuse==4.18.0",
+    # Python SDK v5 requires Langfuse Cloud or self-hosted Langfuse >=4.59.0.
+    "langfuse==5.3.0",
 ]
 
 [tool.uv]

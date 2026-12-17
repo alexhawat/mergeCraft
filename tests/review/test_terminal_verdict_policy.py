@@ -955,6 +955,35 @@ async def test_existing_review_and_comment_behaviour_unchanged(tmp_path: Path) -
     assert github.comment_payloads
     assert "a regular comment" in github.comment_payloads[0]["body"]
 
+    # The accepted verdict made this modeless run a Review, so later progress
+    # stays in the formal review instead of a second comment (#868, #1021).
+    assert ctx.tool_state.selected_mode == "Review"
+    progress = await report_progress_tool(ctx).execute({"body": "still working"})
+    assert progress.is_error is False
+    assert ctx.tool_state.last_progress_body == "still working"
+    assert len(github.comment_payloads) == 1
+
+
+@pytest.mark.asyncio
+async def test_progress_outside_a_review_mode_snapshots_the_body_it_posted(
+    tmp_path: Path,
+) -> None:
+    """An explicitly selected non-review mode keeps its separate progress comment."""
+    github = _RecordingGitHub()
+    ctx = _ctx(tmp_path)
+    bind_github_client(ctx, github)
+    primary_repo_state(ctx.tool_state).checkout_sha = "abc123"
+    ctx.tool_state.selected_mode = "Build"
+    review = await create_pull_request_review_tool(ctx).execute(
+        {
+            "pull_number": 7,
+            "body": "review body",
+            "comments": [{"path": "src/app.py", "line": 12, "body": "A finding."}],
+        }
+    )
+    assert review.is_error is False
+    assert ctx.tool_state.selected_mode == "Build"
+
     progress = await report_progress_tool(ctx).execute({"body": "still working"})
     assert progress.is_error is False
     # LG-D1: every writer snapshots the pre-footer body it posted, so the
@@ -965,6 +994,7 @@ async def test_existing_review_and_comment_behaviour_unchanged(tmp_path: Path) -
     assert posted.startswith("still working")
     assert LEDGER_MARKER_V2_PREFIX in posted
     assert add_footer(ctx, "") not in posted
+    assert len(github.comment_payloads) == 1
 
 
 @pytest.mark.asyncio
