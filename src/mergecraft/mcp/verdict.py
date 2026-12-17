@@ -530,7 +530,7 @@ def ensure_review_scope_for_terminal(tool_state: ToolState, tool_name: str) -> N
     """
     mode = tool_state.selected_mode
     # A run with no selected mode is adopted as ``Review`` once its terminal
-    # verdict is accepted (``_adopt_review_mode_for_accepted_verdict``), so it
+    # verdict is accepted (``adopt_review_mode_for_accepted_verdict``), so it
     # needs review scope exactly as a Review run does, whatever its phase.
     if (
         not tool_state.checkout_scope_invalidated
@@ -1466,14 +1466,15 @@ def after_terminal_submission_recorded(
     maybe_audit_blocking_terminal_submission(ctx, recorded)
 
 
-def _adopt_review_mode_for_accepted_verdict(ctx: ToolContext) -> None:
+def adopt_review_mode_for_accepted_verdict(ctx: ToolContext, tool_name: str) -> None:
     """Record a modeless run as ``Review`` once its terminal verdict is accepted.
 
     Some agents submit a verdict without ever calling ``select_mode``. Every
     Review-mode gate keys on ``selected_mode``, so such a run published neither
     its verdict nor its run record, and its progress went to a separate issue
-    comment (PR #1021). An accepted ``submit_review_verdict`` is a Review run;
-    an explicitly selected mode is never overwritten.
+    comment (PR #1021). An accepted verdict is a Review run, whether it came
+    through ``submit_review_verdict`` or ``create_pull_request_review``; an
+    explicitly selected mode is never overwritten.
     """
     if ctx.tool_state.selected_mode is not None:
         return
@@ -1481,8 +1482,9 @@ def _adopt_review_mode_for_accepted_verdict(ctx: ToolContext) -> None:
         return
     ctx.tool_state.selected_mode = "Review"
     logger.warning(
-        "submit_review_verdict: no mode was selected; recording this run as Review so "
-        "the run publishes the verdict and its run record"
+        "{}: no mode was selected; recording this run as Review so "
+        "the run publishes the verdict and its run record",
+        tool_name,
     )
 
 
@@ -1629,7 +1631,7 @@ def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
             findings=verdict_inputs,
         )
         replayed = existing_id is not None and recorded.id == existing_id
-        _adopt_review_mode_for_accepted_verdict(ctx)
+        adopt_review_mode_for_accepted_verdict(ctx, "submit_review_verdict")
         after_terminal_submission_recorded(ctx, recorded, replayed=replayed)
         from mergecraft.mcp.review_phase_machine import advance_review_phase
 
@@ -1769,6 +1771,7 @@ __all__ = [
     "TerminalSubmissionRejectedError",
     "ValidationState",
     "VerdictDiagnostic",
+    "adopt_review_mode_for_accepted_verdict",
     "after_terminal_submission_recorded",
     "build_validation_state",
     "diff_coverage_nudge_for_state",

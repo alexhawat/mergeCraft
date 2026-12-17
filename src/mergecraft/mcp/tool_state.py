@@ -175,6 +175,7 @@ class ReviewRecord:
     inline_fingerprints: tuple[str, ...] | None = ()
     requested_event: str | None = None
     published_event: str | None = None
+    author_login: str | None = None
 
 
 @dataclass(slots=True)

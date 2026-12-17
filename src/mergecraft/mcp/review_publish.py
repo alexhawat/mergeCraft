@@ -82,6 +82,8 @@ from mergecraft.utils.learnings import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from mergecraft.mcp.context import ToolContext
 
 __all__ = [
@@ -272,6 +274,12 @@ def _receipt_payload_hash(verdict: str, fingerprints: frozenset[str] | set[str])
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
+def _receipt_author_login(review: Mapping[str, Any]) -> str | None:
+    from mergecraft.review.authorship import review_author_login
+
+    return review_author_login(review) or None
+
+
 def _bound_receipt(
     result: dict[str, Any],
     *,
@@ -292,6 +300,7 @@ def _bound_receipt(
         inline_fingerprints=tuple(sorted(inline)),
         requested_event=requested_event,
         published_event=published_event,
+        author_login=_receipt_author_login(result),
     )
 
 
@@ -1383,6 +1392,7 @@ async def recovered_receipt(
         verdict=verdict,
         payload_hash=payload_hash,
         inline_fingerprints=tuple(sorted(inline)) if inline is not None else None,
+        author_login=_receipt_author_login(review),
     )
 
 

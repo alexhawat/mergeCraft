@@ -21,12 +21,12 @@ class Citation:
     end_line: int
 
 
-PINNED_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
+_PINNED_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
 
 
 def validate_pinned_sha(sha: str) -> None:
     """Validate that ``sha`` is a pinned git object id (not a branch name)."""
-    if not PINNED_SHA_RE.fullmatch(sha.lower()):
+    if not _PINNED_SHA_RE.fullmatch(sha.lower()):
         msg = f"commit must be a pinned git object id; got {sha!r}"
         raise ValueError(msg)
 
@@ -61,7 +61,6 @@ def format_citation(citation: Citation) -> str:
 
 
 __all__ = [
-    "PINNED_SHA_RE",
     "Citation",
     "CitationError",
     "format_citation",

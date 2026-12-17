@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 _ASSIGNMENT_SECRET_PATTERN: Pattern[str] = re.compile(
     r"(?<![A-Za-z0-9])"
     r"(?:api[_-]?key|access[_-]?key|private[_-]?key|secret[_-]?key|secret|token|password"
-    r"""|passwd|credential)\s*[:=]\s*(?!["']?<redacted>)"""
+    r"""|passwd|credential)\s*[:=]\s*(?!(?:"<redacted>"|'<redacted>'|<redacted>)(?=$|\s|[\]\)\},;]))"""
     r"""(?:"(?:\\.|[^"\\]){8,}"|'(?:\\.|[^'\\]){8,}'|"""
     r"(?P<unquoted>[^\s'\"]{8,}))",
     re.I,
@@ -30,7 +30,7 @@ _ASSIGNMENT_SECRET_PATTERN: Pattern[str] = re.compile(
 # A password is redacted whatever its length: ``password: hunter2`` falls under
 # the 8-character floor the other credential words keep.
 _PASSWORD_ASSIGNMENT_PATTERN: Pattern[str] = re.compile(
-    r"""(?<![A-Za-z0-9])(?:password|passwd|pwd)[ \t]*[:=][ \t]*(?!["']?<redacted>)"""
+    r"""(?<![A-Za-z0-9])(?:password|passwd|pwd)[ \t]*[:=][ \t]*(?!(?:"<redacted>"|'<redacted>'|<redacted>)(?=$|\s|[\]\)\},;]))"""
     r"""(?:"(?:\\.|[^"\\\n])+"|'(?:\\.|[^'\\\n])+'|"""
     r"(?P<unquoted>[^\s'\"]+))",
     re.I,
@@ -39,35 +39,49 @@ _ASSIGNMENT_PATTERNS: frozenset[Pattern[str]] = frozenset(
     {_ASSIGNMENT_SECRET_PATTERN, _PASSWORD_ASSIGNMENT_PATTERN}
 )
 
+# A shell word is a run of unquoted pieces (backslash plus the next character is
+# part of the word, including escaped spaces and quotes) and quoted segments,
+# which shell joins into one value. Possessive quantifiers keep long inputs
+# linear, and a pure quoted value keeps its quotes in the redacted output.
+_SHELL_WORD_LOOSE_ATOM = r"""(?:['"]|[^\s'"\\]|\\[\s\S]|\\(?=\s|$))"""
+_SHELL_QUOTED_SEGMENT = r"""(?:'(?:\\[\s\S]|[^'\\])*+'|"(?:\\[\s\S]|[^"\\])*+")"""
+_SHELL_WORD = rf"""(?:{_SHELL_QUOTED_SEGMENT}|{_SHELL_WORD_LOOSE_ATOM})++"""
+_SHELL_WORD_BOUNDARY = r"(?=$|\s|[;&|<>()])"
+
 # ``curl -u user:password`` (also glued ``-u``, ``--user[=]``, ``--proxy-user``)
-# keeps the option and user name; only the password half is replaced. Quoted
-# values keep their quotes, and every option on the line is redacted. The option
-# must start a shell token, so a URL path like ``/foo-user:latest`` is untouched.
-# Consume each backslash with the character it escapes, including whitespace.
-_UNQUOTED_CLI_PASSWORD = r"""(?P<password>(?:\\[\s\S]|[^\s'"\\])+)"""
+# keeps the option and user name; only the password half is replaced. A quoted
+# value keeps its quotes, joined shell-word pieces are redacted as one value,
+# and escaped characters stay part of the shell word. The option must start a
+# shell token, so a URL path like ``/foo-user:latest`` is untouched.
 _CLI_USERINFO_PASSWORD_PATTERN: Pattern[str] = re.compile(
     r"(?<![\w./-])"
     r"(?P<prefix>(?:-u\s*|--user(?:=|\s+)|--proxy-user(?:=|\s+)))"
-    r"(?:"
-    r"""(?P<outer_quote>['"])(?P<quoted_user>[^\s:'"]+):(?P<quoted_password>[^'"]+)(?P=outer_quote)"""
-    r"""|(?P<user>(?:"[^\s:'"]+"|'[^\s:'"]+'|[^\s:'"]+)):"""
-    r"""(?:(?P<pw_quote>['"])(?P<quoted_pw>[^'"]+)(?P=pw_quote)"""
-    rf"|{_UNQUOTED_CLI_PASSWORD})"
-    r")"
+    rf"(?P<value>{_SHELL_WORD})"
 )
 # ``wget --password=...``, ``--http-password=...``, ``--proxy-password=...``:
 # the value is the password itself.
 _CLI_PASSWORD_FLAG_PATTERN: Pattern[str] = re.compile(
     r"(?<![\w./-])(?P<prefix>(?:--password|--http-password|--proxy-password)(?:=|\s+))"
     r"(?:"
-    r"""(?P<quote>['"])(?P<quoted_password>[^'"]+)(?P=quote)"""
-    rf"|{_UNQUOTED_CLI_PASSWORD}"
+    rf"""(?P<quote>['"])(?P<quoted_password>(?:\\[\s\S]|(?!(?P=quote))[^\\])++)(?P=quote){_SHELL_WORD_BOUNDARY}"""
+    rf"""|(?P<password>{_SHELL_WORD})"""
     r")"
 )
 # ``scheme://user:password@host`` for any scheme: scheme, user and host stay.
+# A password may contain a quote when the URL is not wrapped in quotes, but a
+# quoted URL stops at its closing quote, so compact JSON fields cannot merge.
 _URL_USERINFO_PASSWORD_PATTERN: Pattern[str] = re.compile(
-    r"(?<![A-Za-z0-9+.-])(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)"
-    r"""(?P<user>[^\s:@/?#\'\"]*):(?P<password>[^\s@/?#\'\"]+)@"""
+    r"""(?<![A-Za-z0-9+.-])(?<!["'])(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)"""
+    r"""(?P<user>[^\s:@/?#]*):"""
+    r"""(?P<password>(?:\\[\s\S]|[^\s@/?#"'\\]|["'](?![,:\]\}]))++)@"""
+)
+_URL_USERINFO_PASSWORD_DOUBLE_QUOTED_PATTERN: Pattern[str] = re.compile(
+    r"""(?<=")(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)"""
+    r"""(?P<user>(?:\\[\s\S]|[^\s:@/?#"])*+):(?P<password>(?:\\[\s\S]|[^\s@/?#"])++)@"""
+)
+_URL_USERINFO_PASSWORD_SINGLE_QUOTED_PATTERN: Pattern[str] = re.compile(
+    r"""(?<=')(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)"""
+    r"""(?P<user>(?:\\[\s\S]|[^\s:@/?#'])*+):(?P<password>(?:\\[\s\S]|[^\s@/?#'])++)@"""
 )
 
 _SECRET_PATTERNS: tuple[Pattern[str], ...] = (
@@ -87,6 +101,8 @@ _SECRET_PATTERNS: tuple[Pattern[str], ...] = (
     _CLI_USERINFO_PASSWORD_PATTERN,
     _CLI_PASSWORD_FLAG_PATTERN,
     _URL_USERINFO_PASSWORD_PATTERN,
+    _URL_USERINFO_PASSWORD_DOUBLE_QUOTED_PATTERN,
+    _URL_USERINFO_PASSWORD_SINGLE_QUOTED_PATTERN,
     _ASSIGNMENT_SECRET_PATTERN,
     _PASSWORD_ASSIGNMENT_PATTERN,
     re.compile(r"Basic [A-Za-z0-9+/=]{16,}"),
@@ -758,22 +774,111 @@ def _redact_bearer(match: re.Match[str]) -> str:
     return match.group("scheme") + REDACTION_SENTINEL
 
 
+_ShellChar = tuple[str, int, int]
+_ShellComponent = tuple[str, int, int, tuple[_ShellChar, ...]]
+
+
+def _shell_word_components(raw: str) -> list[_ShellComponent]:
+    """Split a shell word into quoted and unquoted components with raw spans."""
+    components: list[_ShellComponent] = []
+    i = 0
+    length = len(raw)
+    while i < length:
+        char = raw[i]
+        if char in "'\"":
+            start = i
+            i += 1
+            chars: list[_ShellChar] = []
+            closed = False
+            while i < length:
+                current = raw[i]
+                if current == "\\":
+                    if i + 1 < length:
+                        chars.append((raw[i + 1], i, i + 2))
+                        i += 2
+                        continue
+                    chars.append(("\\", i, i + 1))
+                    i += 1
+                    continue
+                if current == char:
+                    i += 1
+                    closed = True
+                    break
+                chars.append((current, i, i + 1))
+                i += 1
+            if closed:
+                components.append((char, start, i, tuple(chars)))
+                continue
+            components.append(("u", start, start + 1, ((char, start, start + 1),)))
+            i = start + 1
+            continue
+        start = i
+        chars = []
+        while i < length and raw[i] not in "'\"":
+            current = raw[i]
+            if current == "\\":
+                if i + 1 < length:
+                    chars.append((raw[i + 1], i, i + 2))
+                    i += 2
+                else:
+                    chars.append(("\\", i, i + 1))
+                    i += 1
+            else:
+                chars.append((current, i, i + 1))
+                i += 1
+        components.append(("u", start, i, tuple(chars)))
+    return components
+
+
 def _redact_cli_userinfo_password(match: re.Match[str]) -> str:
-    outer_quote = match.group("outer_quote")
-    if outer_quote:
-        user = match.group("quoted_user")
-        return f"{match.group('prefix')}{outer_quote}{user}:{REDACTION_SENTINEL}{outer_quote}"
-    user = match.group("user")
-    pw_quote = match.group("pw_quote")
-    if pw_quote:
-        return f"{match.group('prefix')}{user}:{pw_quote}{REDACTION_SENTINEL}{pw_quote}"
-    return f"{match.group('prefix')}{user}:{REDACTION_SENTINEL}"
+    prefix = match.group("prefix")
+    value = match.group("value")
+    components = _shell_word_components(value)
+    colon: tuple[int, int, int] | None = None
+    for component_index, (_kind, _start, _end, chars) in enumerate(components):
+        for char_index, (char, raw_start, _raw_end) in enumerate(chars):
+            if char == ":":
+                colon = (component_index, char_index, raw_start)
+                break
+        if colon is not None:
+            break
+    if colon is None:
+        return f"{prefix}{value}"
+    component_index, char_index, colon_start = colon
+    kind, component_start, component_end, chars = components[component_index]
+    password_has_characters = bool(chars[char_index + 1 :]) or any(
+        later_chars for _kind, _start, _end, later_chars in components[component_index + 1 :]
+    )
+    if not password_has_characters:
+        return match.group(0)
+    if kind != "u":
+        if char_index > 0:
+            return f"{prefix}{value[:colon_start]}:{REDACTION_SENTINEL}{kind}"
+        return f"{prefix}{value[:component_start]}:{REDACTION_SENTINEL}"
+    user_raw = value[:colon_start]
+    if chars[char_index + 1 :]:
+        return f"{prefix}{user_raw}:{REDACTION_SENTINEL}"
+    after = components[component_index + 1 :]
+    if (
+        len(after) == 1
+        and after[0][0] != "u"
+        and after[0][1] == component_end
+        and after[0][2] == len(value)
+    ):
+        quote = after[0][0]
+        return f"{prefix}{user_raw}:{quote}{REDACTION_SENTINEL}{quote}"
+    return f"{prefix}{user_raw}:{REDACTION_SENTINEL}"
 
 
 def _redact_cli_flag_password(match: re.Match[str]) -> str:
     quote = match.group("quote")
     if quote:
         return f"{match.group('prefix')}{quote}{REDACTION_SENTINEL}{quote}"
+    raw_password = match.group("password")
+    if raw_password and all(
+        not chars for _kind, _start, _end, chars in _shell_word_components(raw_password)
+    ):
+        return match.group(0)
     return f"{match.group('prefix')}{REDACTION_SENTINEL}"
 
 
@@ -785,6 +890,8 @@ _PATTERN_REDACTORS: dict[Pattern[str], Callable[[re.Match[str]], str]] = {
     _CLI_USERINFO_PASSWORD_PATTERN: _redact_cli_userinfo_password,
     _CLI_PASSWORD_FLAG_PATTERN: _redact_cli_flag_password,
     _URL_USERINFO_PASSWORD_PATTERN: _redact_url_userinfo_password,
+    _URL_USERINFO_PASSWORD_DOUBLE_QUOTED_PATTERN: _redact_url_userinfo_password,
+    _URL_USERINFO_PASSWORD_SINGLE_QUOTED_PATTERN: _redact_url_userinfo_password,
 }
 
 

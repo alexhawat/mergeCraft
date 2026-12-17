@@ -1010,6 +1010,10 @@ async def _action_failure_result(ctx: RunContext, error: Exception) -> MainResul
         # the pull request with no accepted verdict behind it. Withdraw it under
         # the same bound as the failure publication.
         await _dismiss_approval_best_effort(ctx, reason=error_message)
+        if ctx.tool_state is not None:
+            from mergecraft.evidence.run_packet import refresh_packet_trajectory
+
+            refresh_packet_trajectory(packet_path, ctx.tool_state)
     return MainResult(
         success=False,
         error=error_message,
