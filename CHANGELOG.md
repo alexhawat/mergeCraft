@@ -199,7 +199,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `output_tokens`), so a Gemini run's cost no longer leaves them out and a run near a token or
   cost limit reaches it sooner, and assistant text sent in several chunks is joined instead of
   keeping only the last chunk.
-- A passing run that earns the `mergecraft-approval` success now withdraws mergeCraft's own
+- A passing run whose `mergecraft-approval` check concludes `success` now withdraws mergeCraft's own
   earlier change-request reviews on the pull request: a `CHANGES_REQUESTED` review marked as
   mergeCraft's and authored by the account that published this run's review is dismissed with a
   message naming the later passing run. A human's review, another account's review, an approval
