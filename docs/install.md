@@ -74,6 +74,12 @@ and `mergecraft version --format json` reports `"dirty": true`; a clean release
 wheel carries the full commit and `"dirty": false`. The release workflow refuses
 a dirty or unstamped wheel before publishing.
 
+Runtime dependencies are declared as bounded ranges (`>=L,<U`) in
+`pyproject.toml`; the exact tested set lives in `uv.lock` and `make lockcheck`
+keeps the lock current. The `Lowest dependencies (py3.11)` CI job resolves each
+runtime dependency at its declared lower bound on Python 3.11, audits that
+resolved set, and runs the unit suite.
+
 Then store a provider credential, make sure the workflow passes it, and open a
 pull request:
 

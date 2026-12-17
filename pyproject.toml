@@ -25,35 +25,35 @@ classifiers = [
     "Topic :: Software Development :: Quality Assurance",
 ]
 dependencies = [
-    "loguru==0.8.0",
-    "httpx==0.29.0",
+    "loguru>=0.8.0,<0.9",
+    "httpx>=0.29.0,<0.30",
     # security/egress.py subclasses the private httpcore._backends.base.NetworkBackend,
     # so httpcore is declared directly rather than left to httpx's transitive tree.
-    "httpcore==1.0.9",
-    "rich==15.0.0",
-    "typer==0.29.3",
-    "pyyaml==6.0.4",
-    "pydantic==2.14.4",
+    "httpcore>=1.0.9,<1.1",
+    "rich>=15.0.0,<16.0",
+    "typer>=0.29.0,<0.30",
+    "pyyaml>=6.0,<7.0",
+    "pydantic>=2.14.0,<3.0",
     # Imported by src/mergecraft/config/env/ (the typed settings layer).
-    "pydantic-settings==2.16.4",
-    "fastapi==0.165.2",
-    "uvicorn[standard]==0.55.0",
-    "starlette==1.10.0",
-    "jsonschema==4.26.0",
-    "semver==3.2.1",
-    "python-dotenv==1.2.4",
-    # Transitive runtime requirement of httpx and starlette; the exact pin is policy.
-    "anyio==4.16.0",
-    "defusedxml==0.7.1",
-    "tenacity==9.2.1",
-    "pyjwt[crypto]==2.15.1",
-    "tree-sitter==0.27.0",
-    "tree-sitter-python==0.25.0",
-    "typing-extensions==4.16.0",
-    "typesafe-sdk==0.7.6",
+    "pydantic-settings>=2.16.0,<3.0",
+    "fastapi>=0.165.0,<0.166",
+    "uvicorn[standard]>=0.55.0,<0.56",
+    "starlette>=1.10.0,<2.0",
+    "jsonschema>=4.26.0,<5.0",
+    "semver>=3.2.0,<3.3",
+    "python-dotenv>=1.2.2,<2.0",
+    # Transitive runtime requirement of httpx and starlette; the bounded range is policy.
+    "anyio>=4.16.0,<5.0",
+    "defusedxml>=0.7.0,<0.8",
+    "tenacity>=9.2.1,<10.0",
+    "pyjwt[crypto]>=2.15.0,<3.0",
+    "tree-sitter>=0.27.0,<0.28",
+    "tree-sitter-python>=0.25.0,<0.26",
+    "typing-extensions>=4.16.0,<5.0",
+    "typesafe-sdk>=0.7.0,<0.8",
     # CDP transport for the host-Chrome verify driver (`mergecraft.browser.cdp`).
     # Pinned to the version already locked transitively via uvicorn[standard].
-    "websockets==15.0.1",
+    "websockets>=15.0,<16.0",
 ]
 
 [project.urls]
@@ -136,8 +136,6 @@ packages = ["src/mergecraft"]
 # (scripts/check_wheel_contents.py; `make wheel-contents-check`). Maintainer
 # commands and eval-only modules run from the checkout, not the wheel.
 exclude = [
-    "src/mergecraft/evals/cases/**",
-    "src/mergecraft/evals/fixtures/**",
     "src/mergecraft/agents/catalog_docs.py",
     "src/mergecraft/agents_sdk/harvest_budget.py",
     "src/mergecraft/agents_sdk/mcp_stdio.py",
@@ -204,6 +202,8 @@ exclude = [
 artifacts = [
     "src/mergecraft/skills/**/*.md",
     "src/mergecraft/policy/packs/**/*.yaml",
+    "src/mergecraft/evals/cases/**/*.json",
+    "src/mergecraft/evals/fixtures/**/*.json",
     "src/mergecraft/data/**/*.yaml",
     "src/mergecraft/data/**/*.tpl",
 ]

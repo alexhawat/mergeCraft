@@ -323,6 +323,33 @@ build: ## Build wheel/sdist
 wheel-contents-check: ## Fail when the built wheel holds modules outside the import closure
 	$(UV) run python scripts/check_wheel_contents.py
 
+LOWEST_VENV := $(CURDIR)/.cache/venv-lowest
+LOWEST_REQS := $(CURDIR)/.cache/requirements-lowest.txt
+test-lowest: ## Resolve runtime deps at their declared floors on Python 3.11, audit and test
+	@set -eu -o pipefail; \
+	mkdir -p .cache; \
+	$(UV) venv --python 3.11 --clear "$(LOWEST_VENV)"; \
+	$(UV) pip compile pyproject.toml --resolution lowest-direct \
+		--python "$(LOWEST_VENV)/bin/python" --quiet --output-file "$(LOWEST_REQS)"; \
+	$(UV) export --frozen --extra dev --extra tracing --no-hashes --no-emit-project \
+		--output-file .cache/requirements-locked.txt; \
+	$(UV) pip install --python "$(LOWEST_VENV)/bin/python" --quiet \
+		-r .cache/requirements-locked.txt; \
+	$(UV) pip install --python "$(LOWEST_VENV)/bin/python" --quiet --reinstall \
+		-r "$(LOWEST_REQS)"; \
+	grep -E '^(logfire|opentelemetry-)' .cache/requirements-locked.txt \
+		> .cache/requirements-tracing-locked.txt; \
+	$(UV) pip install --python "$(LOWEST_VENV)/bin/python" --quiet --no-deps \
+		-r .cache/requirements-tracing-locked.txt; \
+	$(UV) pip install --python "$(LOWEST_VENV)/bin/python" --quiet --no-deps -e .; \
+	"$(LOWEST_VENV)/bin/python" scripts/check_lowest_deps.py; \
+	"$(LOWEST_VENV)/bin/python" -m pip_audit --vulnerability-service=osv \
+		--timeout 60 --cache-dir .cache/pip-audit; \
+	PATH="$(LOWEST_VENV)/bin:$$PATH" "$(LOWEST_VENV)/bin/python" -m pytest tests \
+		-q --tb=short --strict-markers \
+		-m "not integration and not coverage" -n auto \
+		--randomly-seed=$${MERGECRAFT_PYTEST_RANDOM_SEED:-424242}
+
 examples: ## Render example workflow YAML from templates
 	$(UV) run python scripts/render_example_workflows.py
 
