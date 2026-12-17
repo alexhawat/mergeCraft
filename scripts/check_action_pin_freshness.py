@@ -30,6 +30,9 @@ Four rules, split across two scopes by ``--scope``.
    that is itself on the default branch is exempt from the distance bound: it
    can only name code that already merged there, and the distance it measures is
    the default branch's backlog — which the pin bump is the change that clears.
+   So is a manifest commit cut straight from the default branch that changes
+   only ``action.yml``'s image digest: manifest and pin reach the default branch
+   in one promotion, so the pin cannot be there before that promotion merges.
 
 ``--scope all`` (the default) — adds the rule whose subject is the default
 branch itself. Run on a schedule against ``main`` by
@@ -84,6 +87,12 @@ _ENV_SHA_RE = re.compile(
 
 # ``git diff-tree --cc`` prefixes its output with the commit id.
 _SHA_LINE = re.compile(r"[0-9a-f]{40}")
+
+# The one line a manifest commit may change (``make action-manifest-prepare``).
+ACTION_MANIFEST = "action.yml"
+_IMAGE_LINE = re.compile(
+    r"\s*image:\s*[\"']?docker://ghcr\.io/alexhawat/mergecraft@sha256:[0-9a-f]{64}[\"']?\s*"
+)
 
 DEFAULT_BRANCH = os.environ.get("MERGECRAFT_DEFAULT_BRANCH", "main")
 
@@ -205,6 +214,36 @@ def _default_branch_ref() -> str | None:
     return None
 
 
+def _is_manifest_commit_cut_from(sha: str, tip: str) -> bool:
+    """Whether *sha* only moves the Action image digest on top of a commit in *tip*.
+
+    The shape is checked offline: a single parent that is already in *tip*, and
+    a diff of one replaced ``image:`` line in ``action.yml``. That the digest was
+    built from that parent is proven separately, against the registry, by
+    ``scripts/check_action_image_digest.py``. Any git failure reads as "no".
+    """
+    parents = (_git("log", "-1", "--format=%P", sha) or "").split()
+    if len(parents) != 1:
+        return False
+    parent = parents[0]
+    if _git("merge-base", "--is-ancestor", parent, tip) is None:
+        return False
+    if _git("diff", "--no-renames", "--name-only", parent, sha) != ACTION_MANIFEST:
+        return False
+    diff = _git("diff", "--no-ext-diff", "--no-color", "--unified=0", parent, sha)
+    if diff is None:
+        return False
+    # Everything after the first hunk header is content, so a changed line that
+    # itself starts with dashes cannot pass for a file header.
+    _, _, hunks = diff.partition("\n@@")
+    changed = [line for line in hunks.splitlines()[1:] if not line.startswith("@@")]
+    return (
+        len(changed) == 2
+        and [line[:1] for line in changed] == ["-", "+"]
+        and all(_IMAGE_LINE.fullmatch(line[1:]) for line in changed)
+    )
+
+
 def _check_freshness(rel_path: str, head_sha: str) -> list[str]:
     """Compare this branch's pin against the default branch's."""
     base_text = _default_branch_workflow(rel_path)
@@ -247,6 +286,17 @@ def _check_freshness(rel_path: str, head_sha: str) -> list[str]:
             f"action-pin-check: {rel_path}: moves the pin forward to {head_sha[:12]}, "
             f"already on {DEFAULT_BRANCH}; the {drift} commits behind are "
             f"{DEFAULT_BRANCH}'s backlog and this merge clears them",
+        )
+        return []
+    # Manifest and pin are promoted together, so the manifest commit is not on
+    # the default branch yet. It still names no unpromoted code when it changes
+    # only the image digest on top of a commit that is.
+    if tip is not None and _is_manifest_commit_cut_from(head_sha, tip):
+        print(
+            f"action-pin-check: {rel_path}: moves the pin forward to {head_sha[:12]}, "
+            f"which changes only the image digest on top of a commit on "
+            f"{DEFAULT_BRANCH}; the {drift} commits behind are {DEFAULT_BRANCH}'s "
+            f"backlog and this merge clears them",
         )
         return []
     return [
