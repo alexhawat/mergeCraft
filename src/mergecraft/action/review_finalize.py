@@ -45,6 +45,7 @@ from mergecraft.action.review_sinks import _scan_sinks_after_run
 from mergecraft.action.review_state import LiteAgentReview, MainResult, SkipAgentReview
 from mergecraft.action.review_verdict import (
     _approve_event_eligible,
+    _dismiss_stale_change_requests,
     _dismiss_unpassed_approval,
     _publish_recorded_verdict,
 )
@@ -235,8 +236,10 @@ async def _finalize(
         )
 
     _record_final_verdict(tool_state, settings, agent_result, outcome)
+    from mergecraft.evidence.run_packet import refresh_packet_trajectory
 
     if outcome is not RunOutcome.passed:
+        refresh_packet_trajectory(packet_path, tool_state)
         return MainResult(
             success=False,
             error=failure_reason or agent_result.error or "agent execution failed",
@@ -249,6 +252,8 @@ async def _finalize(
             ),
         )
 
+    await _dismiss_stale_change_requests(ctx)
+    refresh_packet_trajectory(packet_path, tool_state)
     output = tool_state.output or agent_result.output
     return MainResult(
         success=True,

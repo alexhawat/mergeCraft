@@ -443,7 +443,7 @@ def test_pull_request_run_uploads_the_tested_tree_proof() -> None:
     )
     assert "ci-tree-proof.json" in str(upload["with"]["path"])
     text = _all_step_text(static)
-    assert "git rev-parse HEAD^{tree}" in text
+    assert 'git rev-parse "HEAD^{tree}"' in text
     assert "needs.test.result" in text
     assert "needs.coverage-gate.result" in text
 

@@ -510,6 +510,16 @@ published `REQUEST_CHANGES`. A refused approval is posted as a comment and the
 run does not pass. To publish the review event itself, publish with a reviewer
 App or another account's token.
 
+When a run passes and `mergecraft-approval` concludes `success`, mergeCraft
+withdraws its own earlier change-request reviews on the pull request: each
+review whose state is `CHANGES_REQUESTED`, whose body carries the mergeCraft
+marker, and whose author is the same account that published this run's review
+is dismissed with the message `mergeCraft: a later run on <short sha> passed;
+this change request is withdrawn.` A human's review, a review from another
+account, an approval or comment, and this run's own review are never dismissed.
+If GitHub refuses a dismissal (`403` or `422`), the refusal is logged and
+recorded in the run trajectory; the run's outcome and checks do not change.
+
 ## Ignoring paths
 
 Two layers, and you usually want both. A workflow-level `paths-ignore` skips the

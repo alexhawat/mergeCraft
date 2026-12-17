@@ -50,6 +50,29 @@ APPROVAL_CHECK = "mergecraft-approval"
 Conclusion = Literal["success", "failure", "neutral"]
 
 
+def review_identity_error(checkout_sha: str | None, packet_sha: str | None) -> str | None:
+    """Return why the approval check cannot claim a reviewed commit, or ``None``."""
+    if checkout_sha and packet_sha and checkout_sha != packet_sha:
+        return "The evidence packet and checkout identify different reviewed commits."
+    if not (checkout_sha or packet_sha):
+        return "No immutable reviewed commit was recorded for this run."
+    return None
+
+
+def approval_check_conclusion(
+    packet: MergeEvidencePacket | None,
+    *,
+    identity_error: str | None = None,
+) -> Conclusion:
+    """Return the ``mergecraft-approval`` conclusion from the packet and identity."""
+    if packet is None or packet.decision is None:
+        return "neutral"
+    conclusion: Conclusion = packet.decision.verdict
+    if conclusion == "success" and identity_error:
+        return "neutral"
+    return conclusion
+
+
 def github_run_url(ctx: ToolContext) -> str | None:
     """Return the Actions run URL, when the run has an ID."""
     if not ctx.run_id:
@@ -591,11 +614,7 @@ async def report_status_checks(
     checkout_sha = primary_repo_state(ctx.tool_state).checkout_sha
     packet_sha = packet.reviewed_head_sha if packet is not None else None
     bound_sha = checkout_sha or packet_sha
-    identity_error = None
-    if checkout_sha and packet_sha and checkout_sha != packet_sha:
-        identity_error = "The evidence packet and checkout identify different reviewed commits."
-    elif not bound_sha:
-        identity_error = "No immutable reviewed commit was recorded for this run."
+    identity_error = review_identity_error(checkout_sha, packet_sha)
     head_sha = bound_sha
     triage_tier = getattr(ctx.tool_state.triage, "tier", None)
     skip_unbound = ctx.tool_state.skip_unbound
@@ -731,12 +750,10 @@ async def report_status_checks(
         decision_reason: str | None = None
         if packet.decision is None:
             logger.debug("status checks: packet has no decision; posting neutral approval")
-            approval_conclusion: Conclusion = "neutral"
         else:
-            approval_conclusion = packet.decision.verdict
             decision_reason = packet.decision.reason
-        if approval_conclusion == "success" and identity_error:
-            approval_conclusion = "neutral"
+        approval_conclusion = approval_check_conclusion(packet, identity_error=identity_error)
+        if packet.decision is not None and approval_conclusion != packet.decision.verdict:
             decision_reason = identity_error
         findings = list(packet.findings)
         if packet.run_health is not None:
@@ -805,9 +822,11 @@ __all__ = [
     "CompletionConclusion",
     "Conclusion",
     "_run_url",
+    "approval_check_conclusion",
     "create_check_run",
     "create_in_progress_check_run",
     "github_run_url",
     "report_status_checks",
+    "review_identity_error",
     "update_check_run",
 ]
