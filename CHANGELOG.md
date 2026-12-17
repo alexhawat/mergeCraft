@@ -279,7 +279,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the written `shell_environment_policy` keeps commands Codex starts from
   inheriting either variable. Subscription logins and non-brokered paths are
   unchanged.
-- CLI credential options (`curl -u`/`--user`/`--proxy-user`, `wget --password=`/`--http-password=`/`--proxy-password=`) and URL userinfo passwords (`scheme://user:password@host`, for any scheme) are now redacted by `redact_secrets`, keeping the option, scheme, user and host readable; scp-style git remotes, passwordless URIs, emails and package ids stay untouched.
+- CLI credential options (`curl -u`/`--user`/`--proxy-user`, `wget --password=`/`--http-password=`/`--proxy-password=`) and URL userinfo passwords (`scheme://user:password@host`, for any scheme) are redacted by `redact_secrets` even when a shell word joins quoted and unquoted pieces, carries backslash-escaped characters, or a URL password contains quotes; the option, scheme, user and host stay readable, and scp-style git remotes, passwordless URIs, emails and package ids stay untouched.
 - The repo-native `npm install` now uses mergeCraft's fixed npm registry, empty user/global configuration files in the run temp directory and an allow-listed environment without runner tokens or `npm_config_*`; it runs in a scratch directory holding only `package.json` and the lockfile and moves `node_modules` into the checkout, so a checkout `.npmrc` cannot choose a registry, and manifests or lockfiles whose dependency sources resolve outside that registry are skipped.
 - Gemini reviews run again with the pinned Gemini CLI, and the reviewed tree cannot instruct or
   configure the run. The CLI refused every run in a folder it did not trust. mergeCraft now
