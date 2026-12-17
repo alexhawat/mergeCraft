@@ -52,7 +52,7 @@ dependencies = [
     "typing-extensions>=4.16.0,<5.0",
     "typesafe-sdk>=0.7.0,<0.8",
     # CDP transport for the host-Chrome verify driver (`mergecraft.browser.cdp`).
-    # Pinned to the version already locked transitively via uvicorn[standard].
+    # Range aligned with the version locked transitively via uvicorn[standard].
     "websockets>=15.0,<16.0",
 ]
 
@@ -130,8 +130,6 @@ override-dependencies = ["filelock>=4.3"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mergecraft"]
-# Maintainer commands and support modules run from the checkout, not the wheel.
-# Corpus readers and quality metrics remain available for benchmark/live consumers.
 # The wheel ships exactly the static import closure of the installed entry points
 # (scripts/check_wheel_contents.py; `make wheel-contents-check`). Maintainer
 # commands and eval-only modules run from the checkout, not the wheel.
@@ -139,6 +137,7 @@ exclude = [
     "src/mergecraft/agents/catalog_docs.py",
     "src/mergecraft/agents_sdk/harvest_budget.py",
     "src/mergecraft/agents_sdk/mcp_stdio.py",
+    "src/mergecraft/analyzers/catalog_docs.py",
     "src/mergecraft/cli/eval_cli_output.py",
     "src/mergecraft/cli/eval_cmd.py",
     "src/mergecraft/cli/eval_detection_cmd.py",

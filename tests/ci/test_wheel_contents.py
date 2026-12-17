@@ -74,12 +74,12 @@ def test_wheel_excludes_maintainer_and_eval_only_modules() -> None:
         "src/mergecraft/cli/eval_detection_cmd.py",
         "src/mergecraft/evals/scoring.py",
         "src/mergecraft/evals/convergence_benchmark.py",
+        "src/mergecraft/analyzers/catalog_docs.py",
     ):
         assert relative in excluded, f"{relative} is not excluded from the wheel"
     for relative in (
         "src/mergecraft/evals/eval_metadata.py",
         "src/mergecraft/evals/faithfulness.py",
-        "src/mergecraft/analyzers/catalog_docs.py",
     ):
         assert relative not in excluded, f"{relative} is reachable and must ship"
 

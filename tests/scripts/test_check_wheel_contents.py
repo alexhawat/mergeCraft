@@ -93,3 +93,30 @@ def test_real_tree_closure_excludes_uninstalled_eval_modules() -> None:
     # D6 locked decision: scoring is only imported by the excluded eval command
     # and by findings/precision_corpus, which no installed entry point reaches.
     assert "mergecraft.evals.scoring" not in closure
+    assert "mergecraft.analyzers.catalog_docs" not in closure
+
+
+def test_find_spec_guarded_import_is_outside_closure_unless_unguarded(tmp_path: Path) -> None:
+    module = _load()
+    package_root = tmp_path / "src" / "pkg"
+    package_root.mkdir(parents=True)
+    (package_root / "__init__.py").write_text("", encoding="utf-8")
+    (package_root / "guarded.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (package_root / "entry_guarded.py").write_text(
+        "from importlib.util import find_spec\n\n"
+        'if find_spec("pkg.guarded") is not None:\n'
+        "    from pkg.guarded import VALUE\n",
+        encoding="utf-8",
+    )
+    (package_root / "entry_unguarded.py").write_text(
+        "from pkg.guarded import VALUE\n",
+        encoding="utf-8",
+    )
+
+    guarded = module.compute_closure(package_root, roots={"pkg.entry_guarded"}, package_name="pkg")
+    assert "pkg.guarded" not in guarded
+
+    unguarded = module.compute_closure(
+        package_root, roots={"pkg.entry_unguarded"}, package_name="pkg"
+    )
+    assert "pkg.guarded" in unguarded

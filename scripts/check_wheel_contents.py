@@ -50,29 +50,96 @@ def _modules(package_root: Path, package_name: str) -> dict[str, Path]:
     return modules
 
 
+def _find_spec_guards(test: ast.expr) -> set[str]:
+    """Return module names guarded by ``if find_spec("module") is not None:``."""
+    if not isinstance(test, ast.Compare):
+        return set()
+    if len(test.ops) != 1 or len(test.comparators) != 1:
+        return set()
+    if not isinstance(test.ops[0], ast.IsNot):
+        return set()
+    comparator = test.comparators[0]
+    if not (isinstance(comparator, ast.Constant) and comparator.value is None):
+        return set()
+    call = test.left
+    if not isinstance(call, ast.Call) or len(call.args) != 1 or call.keywords:
+        return set()
+    function = call.func
+    is_find_spec = (isinstance(function, ast.Name) and function.id == "find_spec") or (
+        isinstance(function, ast.Attribute) and function.attr == "find_spec"
+    )
+    if not is_find_spec:
+        return set()
+    argument = call.args[0]
+    if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
+        return {argument.value}
+    return set()
+
+
+class _ImportCollector(ast.NodeVisitor):
+    """Collect imports, skipping those under a matching ``find_spec`` guard."""
+
+    def __init__(self, package: str, package_name: str, known: set[str]) -> None:
+        self.package = package
+        self.package_name = package_name
+        self.known = known
+        self.guards: list[set[str]] = []
+        self.found: set[str] = set()
+
+    def _is_guarded(self, target: str) -> bool:
+        return any(
+            target == guarded or target.startswith(f"{guarded}.")
+            for guard in self.guards
+            for guarded in guard
+        )
+
+    def _record(self, target: str, aliases: tuple[str, ...] = ()) -> None:
+        if target and not self._is_guarded(target):
+            self.found.add(target)
+        for alias in aliases:
+            candidate = f"{target}.{alias}" if target else alias
+            if candidate in self.known and not self._is_guarded(candidate):
+                self.found.add(candidate)
+
+    def visit_Import(self, node: ast.Import) -> None:
+        for alias in node.names:
+            if not self._is_guarded(alias.name):
+                self.found.add(alias.name)
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        if node.level:
+            base = self.package.split(".")
+            if node.level > 1:
+                base = base[: -(node.level - 1)]
+            target = ".".join(base + ([node.module] if node.module else []))
+        else:
+            target = node.module or ""
+        self._record(target, tuple(alias.name for alias in node.names))
+
+    def visit_If(self, node: ast.If) -> None:
+        guarded = _find_spec_guards(node.test)
+        if not guarded:
+            self.generic_visit(node)
+            return
+        self.visit(node.test)
+        self.guards.append(guarded)
+        for statement in node.body:
+            self.visit(statement)
+        self.guards.pop()
+        for statement in node.orelse:
+            self.visit(statement)
+
+
 def _imports(path: Path, module: str, package_name: str, known: set[str]) -> set[str]:
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     package = module if path.name == "__init__.py" else module.rsplit(".", 1)[0]
-    found: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                found.add(alias.name)
-        elif isinstance(node, ast.ImportFrom):
-            if node.level:
-                base = package.split(".")
-                if node.level > 1:
-                    base = base[: -(node.level - 1)]
-                target = ".".join(base + ([node.module] if node.module else []))
-            else:
-                target = node.module or ""
-            if target:
-                found.add(target)
-            for alias in node.names:
-                candidate = f"{target}.{alias.name}" if target else alias.name
-                if candidate in known:
-                    found.add(candidate)
-    return {item for item in found if item.startswith(package_name)}
+    collector = _ImportCollector(package, package_name, known)
+    collector.visit(tree)
+    return {
+        item
+        for item in collector.found
+        if item.startswith(package_name) and not collector._is_guarded(item)
+    }
 
 
 def _enqueue_with_ancestors(
