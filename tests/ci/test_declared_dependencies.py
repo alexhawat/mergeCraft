@@ -1,14 +1,12 @@
 """``pyproject.toml`` must declare every third-party import and nothing unused.
 
-The source tree imports ``click`` and the private ``httpcore`` backend without
-declaring either, while ``markdownify`` and ``aiofiles`` are declared and
-imported nowhere. PyJWT is the only runtime dependency with a range instead of
-an exact pin. This module pins the dependency contract in both directions:
+This module pins the dependency contract in both directions:
 
 - every third-party top-level import in ``src/mergecraft/`` maps to a declared
   direct dependency (runtime or an extra), and
 - every declared runtime dependency is imported somewhere or allowlisted with
-  a written reason, and every runtime specifier is an exact ``==`` pin.
+  a written reason, and every runtime specifier is a bounded range ``>=L,<U``
+  (exact pins live in ``uv.lock`` only).
 """
 
 from __future__ import annotations
@@ -20,6 +18,8 @@ import tomllib
 from importlib.metadata import packages_distributions
 from typing import Final
 
+import pytest
+
 from tests.ci.workflow_support import REPO_ROOT
 
 _PYPROJECT: Final = REPO_ROOT / "pyproject.toml"
@@ -28,7 +28,7 @@ _SOURCE_ROOT: Final = REPO_ROOT / "src" / "mergecraft"
 # Runtime dependencies that are deliberately declared without a direct import.
 # Each entry must say why; an unexplained entry fails the test below.
 _ALLOWLISTED_RUNTIME: Final[dict[str, str]] = {
-    "anyio": "transitive runtime requirement of httpx and starlette; the exact pin is policy",
+    "anyio": "transitive runtime requirement of httpx and starlette; the bounded range is policy",
     "pydantic-settings": (
         "the settings migration adopts it later; declared ahead of the first import"
     ),
@@ -148,15 +148,30 @@ def test_every_runtime_dependency_is_used_or_allowlisted() -> None:
         assert reason.strip(), f"allowlisted dependency {name} needs a written reason"
 
 
-def test_runtime_specifiers_are_exact_pins() -> None:
-    loose: dict[str, str] = {}
+@pytest.mark.xfail(reason="green after W4", strict=True)
+def test_runtime_specifiers_are_bounded_ranges() -> None:
+    malformed: dict[str, str] = {}
     for requirement in _runtime_requirements():
         head = requirement.split(";", 1)[0].strip()
         match = _REQUIREMENT.match(head)
-        assert match is not None, f"cannot parse requirement {requirement!r}"
+        if match is None:
+            malformed[requirement] = requirement
+            continue
         specifier = match.group("spec").strip()
-        if not specifier.startswith("=="):
-            loose[match.group("name").lower()] = requirement.strip()
-    assert not loose, (
-        f"every runtime dependency must be an exact == pin (uv.lock is the resolver): {loose}"
+        has_lower = ">=" in specifier
+        has_upper = "<" in specifier and "<=" not in specifier and "!=" not in specifier
+        if "==" in specifier or not (has_lower and has_upper):
+            malformed[match.group("name").lower()] = requirement.strip()
+    assert not malformed, (
+        "every runtime dependency must be a bounded range >=L,<U with no == pin "
+        f"(uv.lock holds exact pins): {malformed}"
+    )
+    httpcore = [
+        requirement
+        for requirement in _runtime_requirements()
+        if _requirement_name(requirement) == "httpcore"
+    ]
+    assert len(httpcore) == 1, f"httpcore must be declared once: {httpcore!r}"
+    assert ">=1.0.9,<1.1" in httpcore[0], (
+        f"httpcore must stay >=1.0.9,<1.1 (private backend subclass): {httpcore[0]!r}"
     )
