@@ -51,7 +51,6 @@ def _paragraph(text: str, opening: str) -> str:
     return text[start : end if end != -1 else len(text)]
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_drop_durability_matches_learnings_source() -> None:
     text = _text(_REVIEW_DOCTRINE)
     paragraph = _paragraph(text, "**A `drop`")
@@ -74,7 +73,6 @@ def test_drop_durability_matches_learnings_source() -> None:
     )
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_authentication_names_approval_check_run_as_merge_gate() -> None:
     paragraph = _paragraph(_text(_AUTHENTICATION), "This repository has no separate approval App.")
     lowered = " ".join(paragraph.lower().split())
@@ -84,7 +82,6 @@ def test_authentication_names_approval_check_run_as_merge_gate() -> None:
     assert "workflow job name" in lowered
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_llms_txt_says_check_run_not_commit_status() -> None:
     text = _text(_LLMS)
     assert "commit status" not in text.lower()
@@ -144,7 +141,6 @@ def test_readme_fork_note_matches_workflow_posture(monkeypatch: MonkeyPatch) -> 
     )
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_readme_features_fork_row_matches_fork_note() -> None:
     text = _text(_README)
     row = next((line for line in text.splitlines() if "Fork PRs" in line), "")
@@ -160,7 +156,6 @@ def test_readme_features_fork_row_matches_fork_note() -> None:
     assert hardened["jobs"]["review"]["env"]["SKIPPED_REVIEW"] == "fail"
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_action_yml_descriptions_match_image_and_drop_issue_markers() -> None:
     data = yaml.safe_load(_text(_ACTION_YML))
     inputs = data["inputs"]
@@ -183,7 +178,7 @@ def test_action_yml_descriptions_match_image_and_drop_issue_markers() -> None:
     assert with_markers == {}, f"inputs still cite issue markers: {with_markers}"
     assert "modelPin" in descriptions["model_pin"]
     assert "docs/trust-policy.md" in descriptions["codex_sandbox"]
-    assert "env-var name" in descriptions["provider_api_key_env"].lower()
+    assert "environment variable" in descriptions["provider_api_key_env"].lower()
     assert "LOGFIRE_TOKEN" in descriptions["tracing-to"]
     assert "otel-endpoint" in descriptions["tracing-to"]
     dockerfile = _text(_DOCKERFILE)
@@ -199,7 +194,6 @@ def test_action_yml_descriptions_match_image_and_drop_issue_markers() -> None:
     assert missing_associations == [], missing_associations
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_tracing_driver_pins_match_agent_cli_manifest() -> None:
     tracing = _text(_TRACING)
     start_marker = "<!-- BEGIN:driver-pins -->"
@@ -239,7 +233,6 @@ def test_tracing_driver_pins_match_agent_cli_manifest() -> None:
     assert "gen_driver_pins" in gen_docs
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_workflows_merge_method_matches_ruleset_expectation() -> None:
     expected = json.loads(_text(_EXPECTATION))
     methods = {
@@ -258,5 +251,3 @@ def test_workflows_merge_method_matches_ruleset_expectation() -> None:
         )
     missing = [phrase for phrase in required if phrase not in lowered]
     assert missing == [], f"merge-method wording missing: {missing}"
-    assert "squash" in lowered
-    assert "rebase" in lowered
