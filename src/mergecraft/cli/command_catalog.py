@@ -37,7 +37,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "model": "experimental",
     "models": "experimental",
     "opencode": "experimental",
-    "plan": "experimental",
     "policy": "experimental",
     "profile": "experimental",
     "provider": "core",
@@ -180,12 +179,6 @@ _ENTRIES: dict[str, CommandEntry] = {
         "run",
         False,
         "Replay a stored review run from local traces (read-only).",
-    ),
-    "plan": CommandEntry(
-        "plan_cmd",
-        "run",
-        False,
-        "Preview model chain, toolset, analyzers, and token estimate without provider calls.",
     ),
     "review": CommandEntry(
         "diff_review_cmd",
