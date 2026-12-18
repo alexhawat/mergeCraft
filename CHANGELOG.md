@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `uv.lock` still pins exact versions, and the new `Lowest dependencies (py3.11)` workflow
   installs every runtime dependency at its declared lower bound on Python 3.11, runs
   `pip-audit`, and executes the unit suite via `make test-lowest`.
+- Capture tooling supports a deterministic nonexistent-model provocation for every provider's
+  `error_exit0` scenario, an object-form 422 review scenario, a complete fixture index row for
+  every source and scenario, and sanitisation of Codex/OpenCode session, message, item/call and
+  request identifiers plus organisation and project ids with placeholders and counts. The
+  operator runbook documents the capture commands and the corpus's remaining limits; Codex and
+  OpenCode recordings still require the operator's live keys.
 
 ### Fixed
 
@@ -29,6 +35,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tracing extra is installed in the Action image; the `docs/TRACING.md` driver CLI versions are
   generated from `docker/agent-clis/package.json`; and `docs/workflows.md` names the merge methods
   the committed ruleset expectation still allows.
+- Provider errors now fail an attempt at any exit code, for every CLI harness. A Codex
+  `turn.failed`/`error` stream event at exit 0 and a Claude Code `result` with an `error*`
+  subtype (even with `is_error: false`) no longer count as success, and the model-chain decision
+  for the same error kind (`auth`, `rate_limit`, `quota`, `server`, `other`) is the same at
+  exit 0 and exit 1.
+- A GitHub primary rate limit now waits for `x-ratelimit-reset` when the reset fits the run's
+  wait budget (capped at 900 s and leaving 120 s before the deadline, or 60 s with no deadline)
+  and re-sends once after the reset plus one second; otherwise the write stops at once with a
+  `GitHubRateLimitExceeded` naming the reset time in UTC, recorded in the run record and step
+  summary. Read retries stop above their 60 s cap instead of waiting the cap and re-sending.
 
 ### Internal
 
