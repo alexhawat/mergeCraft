@@ -5,7 +5,7 @@ Two copies of the shared defaults exist — the checkout source of truth under
 ``scripts/example_workflows/`` and the packaged copy under
 ``src/mergecraft/data/example_workflows/`` — plus the embedded fallback in
 ``src/mergecraft/pins.py`` that an install without either file uses. A workflow
-renders the immutable ``action_sha_minimal`` commit while Harbor installs
+renders the immutable ``action_sha_minimal`` commit and
 mergeCraft by the release ``action_pin_minimal`` tag, so the two are updated by
 hand and can rot apart. This script fails when the copies or the fallback drift
 and when the SHA does not equal the commit the tag resolves to.

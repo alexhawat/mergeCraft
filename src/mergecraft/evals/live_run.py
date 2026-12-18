@@ -66,11 +66,8 @@ from mergecraft.evals.scoring import (
 )
 from mergecraft.evals.store import DEFAULT_BANK_DIR
 
-# Verbatim from `harbor/agent.py`'s `_PATCH_CANDIDATES` — deliberately
-# duplicated, not imported, since the `harbor` extra is optional and this
-# in-repo corpus must not require it (B3.0 design-gate finding 1). Do not
-# extend this tuple; it defines the on-disk filename contract every detection
-# case must use.
+# On-disk patch filename contract every detection case must use. Do not extend
+# this tuple without updating the corpus and the case loader together.
 PATCH_CANDIDATES: Final[tuple[str, ...]] = (
     "task.patch",
     "changes.patch",
