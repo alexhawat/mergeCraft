@@ -39,7 +39,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "opencode": "experimental",
     "provider": "core",
     "review": "core",
-    "run": "experimental",
     "support-bundle": "experimental",
     "tracing": "experimental",
     "trust": "experimental",
@@ -190,12 +189,6 @@ _ENTRIES: dict[str, CommandEntry] = {
         "app",
         True,
         "Manage the file-backed Failure Memory and Eval Bank. Cases live under evals/cases/ by default.",
-    ),
-    "run": CommandEntry(
-        "run_cmd",
-        "app",
-        True,
-        "Inspect and compare stored review runs (not analyzer execution).",
     ),
     "config": CommandEntry(
         "tracing_cmd", "config_app", True, "Inspect resolved mergeCraft settings."
