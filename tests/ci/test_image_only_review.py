@@ -136,3 +136,11 @@ def test_verified_image_reviews_skip_wait_and_all_review_rungs() -> None:
     assert "image-review" in gate["needs"]
     assert gate["steps"][0]["env"]["RESULT"] == "${{ needs.image-review.result }}"
     assert gate["steps"][0]["run"] == 'test "$RESULT" = success'
+
+
+def test_empty_pr_skips_classification_and_review_even_with_always() -> None:
+    workflow = load_workflow("mergecraft.yml")
+    for name in ("changes", "wait-for-ci", "review"):
+        assert "toJSON(github.event.pull_request.changed_files) != '0'" in job(workflow, name)["if"]
+    assert "needs.review.result == 'success'" in job(workflow, "review-sonnet")["if"]
+    assert "needs.review-backstop.result != 'skipped'" in job(workflow, "approval-gate")["if"]

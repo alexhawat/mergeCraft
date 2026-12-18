@@ -61,6 +61,14 @@ uv run python scripts/capture_external_shapes.py --github-repo <owner>/<scratch-
 # The GitHub scenarios alone, keeping every provider row of the index
 uv run python scripts/capture_external_shapes.py --providers none \
     --github-repo <owner>/<scratch-repo>
+
+# The Codex and OpenCode recordings (with only the keys those CLIs need)
+uv run python scripts/capture_external_shapes.py --providers codex,opencode \
+    --github-repo <owner>/<scratch-repo>
+
+# The object-form 422 capture attempt, GitHub only, against the same scratch repo
+uv run python scripts/capture_external_shapes.py --providers none \
+    --github-repo <owner>/<scratch-repo> --scenarios review_422_object_form
 ```
 
 A run that selects only some sources or scenarios keeps what it did not
@@ -84,9 +92,22 @@ Provider scenarios: `ok`, `auth_error`, `rate_limit`, `error_exit0`,
 `truncated`. GitHub scenarios: `review_created`,
 `review_422_unanchorable`, `review_422_mixed`, `review_422_approve_own_pr`,
 `review_stale_commit`, `review_422_commit_not_in_pr`,
+`review_422_object_form` (the mixed review shape of the object-form anchor
+refusal; whatever status GitHub sends is recorded),
 `secondary_rate_limit_403` (only with `--allow-secondary-limit-probe`, which
 deliberately trips the limit on the scratch repository) and
 `server_error_5xx`.
+
+`error_exit0` is a deterministic provocation for every provider: the CLI is
+passed a model id that does not exist (`mergecraft-capture-nonexistent-model`)
+using the same model flag the product uses (`--model`; `-m` for Gemini), along
+with the valid key. Whatever the CLI does is recorded. If it exits non-zero,
+the row is `not_captured` with the observed exit code and provocation
+(`<cli> exits <code> on <provocation>; no exit-0 failure observed`), which is
+the corpus's documented limit for that CLI; no failure is invented. The
+`index.json` written by a run has a row for every (source, scenario) of the
+provider and GitHub matrices, including sources the run did not select
+(`not selected for this run`).
 
 Provider scenarios run with `ok` first, and `ok` decides what follows:
 
@@ -126,12 +147,26 @@ Provider scenarios run with `ok` first, and `ok` decides what follows:
   stream without the `result`, or the first five lines of a longer stream.
   To record it alone:
   `uv run python scripts/capture_external_shapes.py --providers claude-code --scenarios ok,truncated`.
-- `rate_limit` runs only with `CAPTURE_RATE_LIMITED_KEY_<PROVIDER>`, and
-  `error_exit0` is filed from the `ok` run when that run carried an error
-  event with exit code 0, else run once more on its own.
+- `rate_limit` runs only with `CAPTURE_RATE_LIMITED_KEY_<PROVIDER>`; without
+  one its row stays `not_captured` with the documented-limit reason. `error_exit0`
+  runs once on its own with the model provocation above.
 
-Each GitHub scenario records only the statuses it names, and the manifest's
-`http_status` is the status GitHub sent. `review_created` accepts 200 or 201:
+### What the corpus does not hold (documented limits)
+
+These shapes must be handled by the code, but the capture script never
+provokes them: a live 429, a primary rate limit (`x-ratelimit-remaining: 0`),
+a secondary rate limit (unless the operator opts in with
+`--allow-secondary-limit-probe`), and a server 5xx are all documented limits,
+not recorded fixtures. A provider `rate_limit` run without a key that is
+already rate-limited stays `not_captured` with the reason
+`documented limit: no rate-limited key; never provoked`; its classification
+test remains in the allow-listed test file labelled `defensive:` for that
+provider. A provider whose `error_exit0` provocation exits non-zero records
+the observed exit code and provocation as its documented limit.
+
+Each GitHub scenario records only the statuses it names (except
+`review_422_object_form`, which records whatever status GitHub sends), and the
+manifest's `http_status` is the status GitHub sent. `review_created` accepts 200 or 201:
 GitHub answered a created review with 200 in the first live run.
 `review_stale_commit` names the pull request's first commit after a second
 commit has moved its head; GitHub accepts that review (200 in the first live

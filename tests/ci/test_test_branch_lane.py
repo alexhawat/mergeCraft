@@ -187,7 +187,10 @@ def test_only_the_test_tier_runs_ci_for_the_integration_branch() -> None:
         if selects_branch(block, INTEGRATION)
     }
     assert TEST_TIER_WORKFLOW in selecting, f"{TEST_TIER_WORKFLOW} no longer runs for 'test'"
-    offenders = sorted(selecting - {TEST_TIER_WORKFLOW} - set(_PULL_REQUEST_ALLOWED))
+    # The path-filtered, non-required dependency floor job also runs on test and main.
+    offenders = sorted(
+        selecting - {TEST_TIER_WORKFLOW, "deps-lowest.yml"} - set(_PULL_REQUEST_ALLOWED)
+    )
     assert offenders == [], (
         "pull_request workflows that would run for a pull request into 'test' "
         f"(add `branches-ignore: [test]` or an explicit branch list): {offenders}"

@@ -45,8 +45,11 @@ review:
       trustedCheckApps:
         - mergecraft-reviewer
 
+# Streamed input is charged on every step, so the budget grows with the steps a
+# review takes, not with the size of the diff. At 8M, reviews of 60 to 120 diff
+# hunks were stopped just short of full coverage and ended without a verdict.
 runBounds:
-  tokenBudget: 8000000
+  tokenBudget: 16000000
 
 # Artifact names must match .github/workflows/ci.yml uploads (not mergecraft.yml).
 ciEvidence:

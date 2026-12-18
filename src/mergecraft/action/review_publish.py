@@ -311,7 +311,9 @@ async def _publish_learnings_and_status(
         rejection_reason = tool_context.tool_state.finalize_failure
     review_run = tool_context.tool_state.selected_mode in {"Review", "IncrementalReview"}
     if rejection_reason is None and tool_context.tool_state.terminal_publication_failed:
-        rejection_reason = "terminal_publication_failed"
+        rejection_reason = (
+            tool_context.tool_state.terminal_publication_failure or "terminal_publication_failed"
+        )
     lite_run = tool_context.tool_state.lite_review is not None
     if (
         rejection_reason is None
