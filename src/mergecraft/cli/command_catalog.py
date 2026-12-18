@@ -27,7 +27,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "agents": "experimental",
     "auth": "core",
     "config": "experimental",
-    "describe": "experimental",
     "doctor": "core",
     "eval": "internal",
     "evidence": "experimental",
@@ -186,12 +185,6 @@ _ENTRIES: dict[str, CommandEntry] = {
         "run",
         False,
         "Reproduce a bug or verify acceptance criteria in a running app.",
-    ),
-    "describe": CommandEntry(
-        "describe_cmd",
-        "run",
-        False,
-        "Print a PR title, summary, walkthrough, risk areas, and testing notes.",
     ),
     "explain": CommandEntry(
         "explain_cmd",
