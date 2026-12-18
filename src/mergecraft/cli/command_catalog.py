@@ -33,7 +33,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "friend": "experimental",
     "gha": "internal",
     "init": "core",
-    "lens": "experimental",
     "mcp": "experimental",
     "memory": "experimental",
     "model": "experimental",
@@ -104,7 +103,6 @@ _ENTRIES: dict[str, CommandEntry] = {
     "agents": CommandEntry(
         "agents_cmd", "app", True, "Inspect and override the mergeCraft agent registry."
     ),
-    "lens": CommandEntry("lens_cmd", "app", True, "Inspect and test bundled review lenses."),
     "mcp": CommandEntry("mcp_cmd", "app", True, "Serve mergeCraft MCP tools to external clients."),
     "auth": CommandEntry(
         "auth_cmd", "app", True, "Manage provider credentials for the current repository."
