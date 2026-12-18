@@ -2423,7 +2423,6 @@ dependencies = [
     { name = "typesafe-sdk" },
     { name = "typing-extensions" },
     { name = "uvicorn", extra = ["standard"] },
-    { name = "websockets" },
 ]
 
 [package.optional-dependencies]
@@ -2520,7 +2519,6 @@ requires-dist = [
     { name = "typos", marker = "extra == 'dev'", specifier = "==1.53.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.56.0,<0.57" },
     { name = "vulture", marker = "extra == 'dev'", specifier = "==2.16" },
-    { name = "websockets", specifier = ">=17.4,<18.0" },
 ]
 provides-extras = ["harbor", "agents", "tracing", "dev", "langfuse"]
 
