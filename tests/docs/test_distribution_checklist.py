@@ -78,10 +78,10 @@ def test_prototype_residue_removed_or_documented() -> None:
         assert mentioned, "meat_python_plus/ remains but is not documented"
 
 
-def test_yes_package_not_renamed_unless_d15_allows() -> None:
-    """D15 — ``src/mergecraft/yes/`` stays unless W5 proves zero consumers."""
+def test_yes_package_is_removed_with_the_cut() -> None:
+    """The cut removed ``src/mergecraft/yes/`` with the watch command."""
     yes_dir = REPO_ROOT / "src" / "mergecraft" / "yes"
-    assert yes_dir.is_dir(), "src/mergecraft/yes/ was renamed; D15 forbids that in this program"
+    assert not yes_dir.exists()
 
 
 def test_python_311_floor_documented() -> None:

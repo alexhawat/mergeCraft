@@ -37,7 +37,6 @@ def _runtime_dependencies() -> list[str]:
 
 
 @pytest.mark.parametrize("package", _REMOVED_PACKAGES, ids=_REMOVED_PACKAGES)
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_removed_package_is_unimportable_and_has_no_extra(package: str) -> None:
     """The removed package module is absent and pyproject declares no extra for it."""
     assert importlib.util.find_spec(f"mergecraft.{package}") is None

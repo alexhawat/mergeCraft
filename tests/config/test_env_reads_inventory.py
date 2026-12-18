@@ -199,7 +199,6 @@ IN_SCOPE: Final[tuple[InScope, ...]] = (
     InScope("MERGECRAFT_AUDIT_ROOT", "PS9", "PathsEnv"),
     InScope("MERGECRAFT_EVIDENCE_DIR", "PS9", "PathsEnv"),
     InScope("MERGECRAFT_KEEP_TMP", "PS9", "PathsEnv"),
-    InScope("MERGECRAFT_CDP_URL", "PS9", "PathsEnv"),
     InScope("MERGECRAFT_ANALYZERS", "PS9", "RunInputsEnv"),
     InScope("MERGECRAFT_CI_WAIT_STATE", "PS9", "RunInputsEnv"),
     InScope("CI_STATE", "PS9", "RunInputsEnv"),
@@ -594,24 +593,6 @@ ALLOWED_READS: Final[tuple[AllowedRead, ...]] = (
         "the workflow writer checks its own YAML env mapping, not the process environment",
     ),
     # ── classes that stay out by decision ──────────────────────────────────
-    AllowedRead(
-        "src/mergecraft/harbor/agent.py",
-        "MERGECRAFT_MODEL",
-        "generated",
-        "the Harbor bench harness reads the values it constructs for a benchmark",
-    ),
-    AllowedRead(
-        "src/mergecraft/harbor/agent.py",
-        "MERGECRAFT_AGENT",
-        "generated",
-        "the Harbor bench harness reads the values it constructs for a benchmark",
-    ),
-    AllowedRead(
-        "src/mergecraft/harbor/agent.py",
-        "MERGECRAFT_INSTALL_REF",
-        "generated",
-        "the Harbor bench harness installs a pinned ref it selects itself",
-    ),
     AllowedRead(
         "src/mergecraft/utils/token.py",
         "INPUT_TOKEN",
