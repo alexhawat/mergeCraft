@@ -501,7 +501,7 @@ def resolve_trace_id(*, pin: bool = False) -> str:
     """Resolve the per-run trace identifier (Logfire / OTel ``trace_id``).
 
     One ``trace_id`` is shared by every span emitted by a single
-    ``mergecraft diff-review`` run; Logfire (and any OTel backend) groups
+    ``mergecraft review`` run; Logfire (and any OTel backend) groups
     those spans under one trace. The precedence mirrors the existing
     session-id resolver (D7 / T3.2):
 

@@ -2067,7 +2067,7 @@ def parse_cli_trust_override(raw: str | None) -> CliTrustOverride | None:
     """Parse the CLI-only ``--trust`` override (D3).
 
     Repo config cannot declare trust — this parser is for explicit operator
-    flags on ``mergecraft diff-review`` only.
+    flags on ``mergecraft review`` only.
     """
     if raw is None:
         return None

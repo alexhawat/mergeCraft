@@ -540,7 +540,7 @@ def resolve_analyzer_base_ref(
 
     Prefers an explicit ``base_ref``, then fixture ``*.base.*`` companions used
     by ``tests/analyzers/fixtures/repo``, then a git-detectable merge base for
-    offline diff-review and PR checkouts.
+    offline review and PR checkouts.
     """
     if base_ref:
         return base_ref

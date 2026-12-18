@@ -176,7 +176,7 @@ def build_offline_review_prompt(
             "`set_output` with key `review`.\n"
         )
     return (
-        "You are running an **offline** local diff review (mergecraft diff-review).\n"
+        "You are running an **offline** local diff review (mergecraft review).\n"
         "There is no GitHub pull request. Do **not** call `checkout_pr`, "
         "`create_pull_request_review`, `create_pull_request`, `push_branch`, "
         "`commit_changes`, or any other GitHub-mutating / push tool.\n\n"
@@ -371,7 +371,7 @@ def _finish_offline_result(
 def _apply_tracing_cli_overrides(
     tracing_cli: list[str] | None,
 ) -> dict[str, str | None]:
-    """Translate ``diff-review`` tracing flags into ``MERGECRAFT_*`` env overrides.
+    """Translate ``review`` tracing flags into ``MERGECRAFT_*`` env overrides.
 
     The agent stream tracers resolve their sink from ``os.environ`` via
     :func:`mergecraft.tracing.resolve.resolve_active_tracing`, so forwarding the
@@ -381,7 +381,7 @@ def _apply_tracing_cli_overrides(
     the caller can restore them after the run.
 
     Args:
-        tracing_cli (list[str] | None): CLI-style tokens from the ``diff-review``
+        tracing_cli (list[str] | None): CLI-style tokens from the ``review``
             command (``--tracing``, ``--no-tracing``, ``--tracing-to X``, …).
 
     Returns:
@@ -1126,7 +1126,7 @@ async def _run_offline_diff_review(
             outcome=RunOutcome.configuration_error,
         )
 
-    # Forward the ``diff-review`` tracing flags as ``MERGECRAFT_*`` env
+    # Forward the ``review`` tracing flags as ``MERGECRAFT_*`` env
     # overrides so the agent stream tracers (which resolve from
     # ``os.environ``) honor CLI > env precedence. Restored in the ``finally``
     # block so the override never leaks into the caller's environment.
@@ -1215,7 +1215,7 @@ async def _run_offline_diff_review(
                 root_span.set_status("error", result.error or "review failed")
             return result
     finally:
-        # Restore the operator's ``.env`` tracing vars so the ``diff-review``
+        # Restore the operator's ``.env`` tracing vars so the ``review``
         # overrides never leak into the caller's environment.
         for key, value in tracing_env_previous.items():
             if value is None:
