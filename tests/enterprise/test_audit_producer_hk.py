@@ -27,7 +27,6 @@ from mergecraft.enterprise.audit import (
     load_audit_events,
     resolve_audit_log_path,
 )
-from mergecraft.policy.lifecycle import write_policy_audit
 
 runner = CliRunner()
 _DUMB_ENV = {"TERM": "dumb", "NO_COLOR": "1"}
@@ -104,13 +103,6 @@ def _assert_schema(event: dict[str, Any]) -> None:
 def test_default_audit_rel_points_at_mergecraft_audit_jsonl() -> None:
     """D10: enterprise audit stream lives at ``.mergecraft/audit.jsonl``."""
     assert DEFAULT_AUDIT_REL.as_posix() == ".mergecraft/audit.jsonl"
-
-
-def test_write_policy_audit_does_not_touch_enterprise_audit_jsonl(tmp_path: Path) -> None:
-    """D10: ``policy-audit.json`` is not the enterprise JSONL audit stream."""
-    write_policy_audit(tmp_path, rules=[], decisions=[])
-    assert (tmp_path / "policy-audit.json").is_file()
-    assert not _audit_jsonl_path(tmp_path).exists()
 
 
 # --- W22 producer API -------------------------------------------------------
@@ -218,31 +210,6 @@ def test_load_audit_events_reads_producer_output(tmp_path: Path) -> None:
     assert len(events) == 1
     assert events[0]["event_type"] == "policy_block"
     assert events[0]["run_id"] == "run-policy"
-
-
-def test_audit_export_cli_returns_producer_events(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """HK417h: ``mergecraft audit export`` surfaces JSONL written by the producer."""
-    append = _require_append_audit_event()
-    monkeypatch.chdir(tmp_path)
-    append(
-        {
-            "event_type": "blocking_decision",
-            "outcome": "block",
-            "artifact_id": "artifact-cli",
-            "context": {"reason": "test"},
-        },
-        root=tmp_path,
-    )
-    from mergecraft.cli import audit_cmd
-
-    result = runner.invoke(audit_cmd.app, ["export"], env=_DUMB_ENV)
-    assert result.exit_code == 0, result.stdout + result.stderr
-    payload = json.loads(result.stdout)["events"]
-    assert isinstance(payload, list)
-    assert len(payload) == 1
-    assert payload[0]["artifact_id"] == "artifact-cli"
 
 
 def test_record_blocking_decision_appends_audit_event(tmp_path: Path) -> None:

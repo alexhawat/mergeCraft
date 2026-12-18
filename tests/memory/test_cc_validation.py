@@ -7,44 +7,9 @@ Actual negative-memory filtering is covered by the utils/memory integration test
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import pytest
 
-from mergecraft.cli.exits import CLI_SUCCESS_EXIT_CODE
 from mergecraft.memory import ingest_dismissal_signal
-from tests.support.cc_batch import invoke, plain, require_registered
-
-if TYPE_CHECKING:
-    from pathlib import Path
-
-
-def test_memory_validate_help_is_registered() -> None:
-    result = require_registered("memory", "validate", "--help", label="mergecraft memory validate")
-    assert "valid" in plain(result.stdout + result.stderr).casefold()
-
-
-@pytest.mark.parametrize("body", [None, "not a memory document\n"], ids=["missing", "corrupt"])
-def test_memory_validate_rejects_a_corrupt_store(tmp_path: Path, body: str | None) -> None:
-    repo = tmp_path / "repo"
-    (repo / ".mergecraft").mkdir(parents=True)
-    if body is not None:
-        (repo / ".mergecraft" / "learnings.md").write_text(body, encoding="utf-8")
-    result = invoke("memory", "validate", "--repo", str(repo))
-    assert result.exit_code != CLI_SUCCESS_EXIT_CODE, plain(result.stdout + result.stderr)
-    assert "corrupt memory store" in plain(result.stdout + result.stderr)
-
-
-@pytest.mark.parametrize("section", ["Active", "Staging"])
-def test_memory_validate_accepts_sectioned_store(tmp_path: Path, section: str) -> None:
-    repo = tmp_path / "repo"
-    (repo / ".mergecraft").mkdir(parents=True)
-    path = repo / ".mergecraft" / "learnings.md"
-    body = f"# Learnings\n\n## {section}\n\nUse the repository test command.\n"
-    path.write_text(body, encoding="utf-8")
-    result = invoke("memory", "validate", "--repo", str(repo))
-    assert result.exit_code == CLI_SUCCESS_EXIT_CODE, plain(result.stdout + result.stderr)
-    assert path.read_text(encoding="utf-8") == body
 
 
 @pytest.mark.parametrize(

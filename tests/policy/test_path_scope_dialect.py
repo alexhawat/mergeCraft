@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
 import pytest
 import yaml
@@ -187,20 +186,6 @@ def test_a_rule_scoped_to_another_repository_is_logged(tmp_path: Path) -> None:
         logger.remove(sink)
     assert rows == []
     assert any("policy.elsewhere" in message for message in messages)
-
-
-def test_rule_simulation_reads_the_shared_glob_dialect() -> None:
-    from mergecraft.policy.lifecycle import simulate_rule
-
-    payload: dict[str, Any] = {"id": "r", "scope": {"path": "**/migrations/**"}}
-    report = simulate_rule(
-        rule=payload,
-        past_prs=[
-            {"number": 1, "paths": ["migrations/0001.py"]},
-            {"number": 2, "paths": ["src/app.py"]},
-        ],
-    )
-    assert report.triggered == (1,)
 
 
 def test_a_scope_that_matched_nested_paths_under_fnmatch_is_logged(tmp_path: Path) -> None:

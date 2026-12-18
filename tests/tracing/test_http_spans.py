@@ -5,7 +5,7 @@ parent + outbound HTTP spans with URL redaction``.
 
 Contract
 --------
-Two new span kinds land on every ``mergecraft diff-review`` run so the
+Two new span kinds land on every ``mergecraft review`` run so the
 Logfire tree matches the operator's sevn reference shape:
 
 1. ``provider.call`` — a real span kind (D10) that opens around every upstream

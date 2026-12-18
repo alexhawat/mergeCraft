@@ -14,6 +14,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tests.ci.workflow_support import REPO_ROOT
 
 CLI_DOC = REPO_ROOT / "docs" / "cli.md"
@@ -204,6 +206,42 @@ def test_audit_log_documented_as_local() -> None:
             ):
                 return
     raise AssertionError("no doc says the Action does not keep the audit log")
+
+
+def _experimental_mention_files() -> list[Path]:
+    """Return tracked product docs and skills that mention the CLI.
+
+    Process documents under ``docs/dev/`` and ``docs/plans/`` are historical
+    working records, not product documentation, and are excluded here.
+    """
+    files = sorted(path for path in (REPO_ROOT / "skills").rglob("*.md") if path.is_file())
+    files.extend(
+        sorted(
+            path
+            for path in (REPO_ROOT / "docs").rglob("*.md")
+            if path.is_file()
+            and not path.relative_to(REPO_ROOT).as_posix().startswith(("docs/dev/", "docs/plans/"))
+        )
+    )
+    files.extend([README, LLMS])
+    return files
+
+
+@pytest.mark.xfail(reason="green after W4", strict=True)
+def test_experimental_command_mentions_are_labelled_experimental() -> None:
+    """Every mention of a kept experimental command says so in the same sentence."""
+    experimental = {name for name, tier in _tiers().items() if tier == "experimental"}
+    problems: list[str] = []
+    for path in _experimental_mention_files():
+        text = _read(path)
+        for sentence in _sentences(text):
+            for name in _MENTION.findall(sentence):
+                if name in experimental and "experimental" not in sentence.lower():
+                    problems.append(
+                        f"{path.relative_to(REPO_ROOT).as_posix()} names experimental "
+                        f"command {name!r} without the label: {sentence.strip()!r}"
+                    )
+    assert not problems, problems
 
 
 def test_opt_out_and_off_disable_export() -> None:
