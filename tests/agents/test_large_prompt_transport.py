@@ -117,8 +117,7 @@ def test_a_200_kib_prompt_reaches_the_cli(
     assert longest < _MAX_ARG_STRLEN, f"{driver.name} put a {longest}-byte string in argv"
     received = json.loads(report.read_text(encoding="utf-8"))["received"]
     assert received >= len(_USER), f"{driver.name} CLI received only {received} bytes"
-    if driver.carries_system:
-        assert received >= len(_USER) + len(_SYSTEM)
+    assert not driver.carries_system or received >= len(_USER) + len(_SYSTEM)
 
 
 def test_the_opencode_1x_fallback_keeps_the_answer(

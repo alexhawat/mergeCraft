@@ -161,8 +161,7 @@ def test_driver_preserves_usage_across_attempt_outcomes(
         assert result.usage is not None
         assert result.usage.input_tokens == tokens_in
         assert result.usage.output_tokens == tokens_out
-        if outcome != "success":
-            assert result.metadata["retryable"] is True
+        assert outcome == "success" or result.metadata["retryable"] is True
         assert result.metadata.get("timeout", False) is (outcome == "timeout")
         assert len(processes) == 1
         assert processes[0].returncode is not None

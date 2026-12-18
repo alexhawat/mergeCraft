@@ -518,8 +518,7 @@ async def test_action_main_calls_engine_run(
     )
     assert timeout_overlays, "engine.run must be awaited"
     overlay = timeout_overlays[0]
-    if overlay is not _MISSING and overlay is not None:
-        assert "review" not in overlay
+    assert overlay is _MISSING or overlay is None or "review" not in overlay
 
 
 @pytest.mark.asyncio

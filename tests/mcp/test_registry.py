@@ -96,6 +96,7 @@ def test_orchestrator_tool_registry_lists_expected_names(tool_ctx: ToolContext) 
 
 def test_tool_list_entries_have_schemas(tool_ctx: ToolContext) -> None:
     tools = build_orchestrator_tools(tool_ctx)
+    assert tools
     for t in tools:
         entry = t.list_entry()
         assert entry["name"] == t.name

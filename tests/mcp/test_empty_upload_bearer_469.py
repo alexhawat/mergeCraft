@@ -39,14 +39,15 @@ def _authorization(headers: dict[str, str]) -> str | None:
 
 
 def _assert_no_empty_bearer(captured: list[dict[str, str]]) -> None:
-    for headers in captured:
-        auth = _authorization(headers)
-        if auth is None:
-            continue
-        credential = auth.removeprefix("Bearer ").removeprefix("bearer ")
-        assert credential.strip(), (
-            f"must not send Authorization with an empty Bearer credential (got {auth!r})"
-        )
+    empty_credentials = [
+        auth
+        for headers in captured
+        for auth in [_authorization(headers)]
+        if auth is not None and not auth.removeprefix("Bearer ").removeprefix("bearer ").strip()
+    ]
+    assert not empty_credentials, (
+        f"must not send Authorization with an empty Bearer credential (got {empty_credentials!r})"
+    )
 
 
 def _ctx(

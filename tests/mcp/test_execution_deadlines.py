@@ -301,16 +301,18 @@ async def test_concurrent_analyzer_calls_keep_distinct_scratch(
     first_ready, second_ready = threading.Event(), threading.Event()
 
     def pipeline(*, repo_root: Path, **kwargs: Any) -> AnalyzerRunState:
-        if repo_root.name == "second":
-            assert first_ready.wait(5)
+        waited_first = first_ready.wait(5) if repo_root.name == "second" else None
         scratch = fresh_analyzer_scratch_dir("same-analyzer")
         marker = scratch / repo_root.name
         marker.write_text("owned")
+        waited_second = None
         if repo_root.name == "first":
             first_ready.set()
-            assert second_ready.wait(5)
+            waited_second = second_ready.wait(5)
         else:
             second_ready.set()
+        assert waited_first is None or waited_first is True
+        assert waited_second is None or waited_second is True
         assert marker.read_text() == "owned", "another call removed this run's scratch"
         return AnalyzerRunState(ran=False, reason="scratch checked")
 
@@ -542,12 +544,12 @@ async def test_repeated_cancellation_joins_only_started_work(started_before_canc
         await asyncio.sleep(0)
         pending.cancel()
         done, _ = await asyncio.wait({pending}, timeout=0.3)
-        if started_before_cancel:
-            assert not done, "cancellation detached the already-running worker"
-            assert not finished.is_set()
-        else:
-            assert done, "repeated queued cancellation waited for a sibling"
-            assert not started.is_set()
+        assert started_before_cancel or done, "repeated queued cancellation waited for a sibling"
+        assert not started_before_cancel or not done, (
+            "cancellation detached the already-running worker"
+        )
+        assert started_before_cancel or not started.is_set()
+        assert not started_before_cancel or not finished.is_set()
     finally:
         release.set()
         release_sibling.set()

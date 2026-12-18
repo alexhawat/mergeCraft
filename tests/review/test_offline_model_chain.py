@@ -112,8 +112,8 @@ async def test_offline_model_precedence(
 async def test_offline_model_fallback_policy(
     dispatch: dict[str, Any], tmp_path: Path, retryable: bool, allow: bool, pin: bool
 ) -> None:
-    dispatch["settings"] = RepoSettings(
-        models=[PRIMARY, BACKUP], allow_fallback=allow, model_pin=pin
+    dispatch["settings"] = RepoSettings.model_validate(
+        {"models": [PRIMARY, BACKUP], "allow_fallback": allow, "model_pin": pin}
     )
     primary = offline_agent.resolve_model(slug=PRIMARY, respect_env_override=False)
     dispatch["results"][primary] = AgentResult(
@@ -121,19 +121,17 @@ async def test_offline_model_fallback_policy(
     )
     result = await run(dispatch, tmp_path)
     assert result.success is (retryable and allow and not pin)
-    if not allow:
-        assert result.outcome == RunOutcome.configuration_error
-    if result.success:
-        assert len(dispatch["models"]) == 2
-    else:
-        assert set(dispatch["models"]) == {primary}
+    assert allow or result.outcome == RunOutcome.configuration_error
+    assert len(dispatch["models"]) == 2 if result.success else set(dispatch["models"]) == {primary}
 
 
 async def test_capped_sdk_harvest_pins_the_actual_dispatch(
     dispatch: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("MERGECRAFT_AGENTS_SDK_HARVEST_PORT", "1234")
-    dispatch["settings"] = RepoSettings(models=[BACKUP, PRIMARY], allow_fallback=True)
+    dispatch["settings"] = RepoSettings.model_validate(
+        {"models": [BACKUP, PRIMARY], "allow_fallback": True}
+    )
     head = offline_agent.resolve_model(slug=BACKUP, respect_env_override=False)
     dispatch["results"][head] = AgentResult(
         success=False, error="provider unavailable", metadata={"retryable": True}
@@ -229,7 +227,7 @@ async def test_offline_no_credentials_never_dispatches(
 async def test_offline_process_success_without_terminal_is_inconclusive(
     dispatch: dict[str, Any], tmp_path: Path
 ) -> None:
-    dispatch["settings"] = RepoSettings(models=[PRIMARY], model_pin=True)
+    dispatch["settings"] = RepoSettings.model_validate({"models": [PRIMARY], "model_pin": True})
     primary = offline_agent.resolve_model(slug=PRIMARY, respect_env_override=False)
     dispatch["results"][primary] = AgentResult(success=True)
     result = await run(dispatch, tmp_path)
@@ -326,8 +324,11 @@ async def test_offline_residency_rejection_never_dispatches(
     from mergecraft.enterprise.controls import EnterpriseSettings
     from mergecraft.enterprise.runtime import bind_enterprise_from_settings
 
-    dispatch["settings"] = RepoSettings(
-        models=[PRIMARY], enterprise=EnterpriseSettings(allowed_regions=("eu-west-1",))
+    dispatch["settings"] = RepoSettings.model_validate(
+        {
+            "models": [PRIMARY],
+            "enterprise": EnterpriseSettings.model_validate({"allowed_regions": ("eu-west-1",)}),
+        }
     )
     try:
         result = await run(dispatch, tmp_path)
@@ -381,12 +382,10 @@ async def test_offline_fallback_budget_is_cumulative(
     assert len(dispatch["models"]) == 2
     assert tracker.tokens_used == 18
     assert tracker.cost_used == pytest.approx(0.012)
-    if kind == "cost":
-        assert result.outcome is RunOutcome.inconclusive
-        assert "cost budget" in result.error.lower()
-    else:
-        assert result.outcome is RunOutcome.passed
-        assert tracker.over_target is True
+    is_cost = kind == "cost"
+    assert result.outcome is (RunOutcome.inconclusive if is_cost else RunOutcome.passed)
+    assert not is_cost or "cost budget" in (result.error or "").lower()
+    assert is_cost or tracker.over_target is True
 
 
 async def test_offline_fallback_charge_is_not_reduced_by_the_failed_stream(
@@ -437,10 +436,12 @@ async def test_offline_attempts_keep_the_nearest_instructions_under_a_tight_cap(
     config = tmp_path / ".mergecraft" / "config.yaml"
     config.parent.mkdir()
     config.write_text("review:\n  instructionBundleByteCap: 768\n", encoding="utf-8")
-    dispatch["settings"] = RepoSettings(
-        models=[PRIMARY, BACKUP],
-        allow_fallback=True,
-        review=ReviewSettings(instructionBundleByteCap=768),
+    dispatch["settings"] = RepoSettings.model_validate(
+        {
+            "models": [PRIMARY, BACKUP],
+            "allow_fallback": True,
+            "review": ReviewSettings(instructionBundleByteCap=768),
+        }
     )
     dispatch["materialization"].path.write_text(
         "diff --git a/packages/z/src.py b/packages/z/src.py\n"
@@ -465,7 +466,9 @@ async def test_offline_attempts_keep_the_nearest_instructions_under_a_tight_cap(
 
     assert result.success, result.error
     assert len(dispatch["prompts"]) == 2
-    for prompt in dispatch["prompts"]:
+    prompts = dispatch["prompts"]
+    assert prompts
+    for prompt in prompts:
         section = section_text(prompt, REPO_INSTRUCTIONS_HEADER)
         assert "NEAREST_PACKAGE_RULE" in section
 

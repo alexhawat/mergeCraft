@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from tests.agents.conftest import make_agent_run_context
@@ -43,7 +43,7 @@ def _clear_provider_env(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(f"MERGECRAFT_CUSTOM_PROVIDER_BASE_URL_{n}", raising=False)
 
 
-def _config(tmp_path: Path, model: str | None) -> dict[str, object]:
+def _config(tmp_path: Path, model: str | None) -> dict[str, Any]:
     ctx = make_agent_run_context(tmp_path, resolved_model=model)
     return json.loads(build_security_config(ctx, model))
 
@@ -254,8 +254,7 @@ def test_opencode_partial_indexed_pair_is_dropped(
     config = _config(tmp_path, "provider_1/some-model")
 
     provider = config.get("provider")
-    if isinstance(provider, dict):
-        assert "provider_1" not in provider
+    assert not isinstance(provider, dict) or "provider_1" not in provider
 
 
 def test_opencode_singleton_alone_emits_default_provider_block(

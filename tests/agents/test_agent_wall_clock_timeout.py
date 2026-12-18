@@ -54,10 +54,13 @@ class _Clock:
 def test_deadline_trips_even_while_events_keep_arriving() -> None:
     clock = _Clock()
     watchdog = IdleWatchdog(label="codex", interval_s=30.0, clock=clock, deadline_s=10.0)
+    checks: list[bool] = []
     for _ in range(9):
         clock.now += 1.0
         watchdog.touch()
-        assert watchdog.check() is False
+        checks.append(watchdog.check())
+    assert len(checks) == 9
+    assert not any(checks)
     clock.now += 1.5
     watchdog.touch()
 
