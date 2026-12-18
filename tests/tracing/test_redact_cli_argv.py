@@ -91,3 +91,4 @@ def test_hypothesis_no_secret_ever_follows_a_flag(flag: str, secret: str) -> Non
 
     redacted = redact_cli_argv(["mergecraft", "run", flag, secret])
     assert secret not in redacted
+    assert redacted == f"mergecraft run {flag} <redacted>"
