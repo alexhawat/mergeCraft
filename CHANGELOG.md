@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Test honesty ratchets now only fall: `scripts/lint_test_honesty.py` rejects
+  `pytest.raises(Exception)` / `BaseException` (including tuple and alias spellings), treats a
+  guarded `for` loop as unconditional, refuses stale baseline entries, and no longer accepts
+  `--write-baseline`. `make lint` checks the test-honesty, text-only-test and
+  pyright-test-error baselines and the `# honesty: allow` count against the pull request's base;
+  `scripts/count_text_only_tests.py --summary` reports the deterministic text-only counts and
+  `--prune` only lowers its baseline; `make pyright-tests-ratchet` enforces the pyright test
+  baseline; and `MERGECRAFT_TEST_TYPE_SCOPE=touched` makes `make pyright-new-tests` cover
+  modified test modules as well as added ones.
 - A wheel built from a tree with a tracked change or an untracked, not-ignored file records
   `__dirty__ = True`; `mergecraft --version` prints `(<short-sha>, dirty)`, `version --format json`
   reports `"dirty"`, and the release workflow refuses a dirty or unstamped wheel. The wheel ships

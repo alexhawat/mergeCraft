@@ -8,6 +8,8 @@ import pytest
 from tests.analyzers.support import FORK_PULL_REQUEST_EVENT
 from tests.trust_credentials.support import import_action_symbol
 
+from mergecraft.action.inputs import ForkCredentialInvariantError
+
 if TYPE_CHECKING:
     from _pytest.monkeypatch import MonkeyPatch
 
@@ -30,7 +32,7 @@ def test_fork_head_with_provider_credential_refuses_run(
     """D2b — fork head + any provider credential in env refuses before review starts."""
     validate = import_action_symbol("validate_fork_credential_invariant")
     monkeypatch.setenv(env_key, "test-credential-value")
-    with pytest.raises(Exception, match=r"fork|credential|refus|skip"):
+    with pytest.raises(ForkCredentialInvariantError, match=r"fork|credential|refus|skip"):
         validate(event=FORK_PULL_REQUEST_EVENT, env=dict(__import__("os").environ))
 
 
@@ -38,7 +40,7 @@ def test_fork_invariant_is_independent_of_agent_sandbox_tier(monkeypatch: Monkey
     """The fork floor applies regardless of trust.agentSandbox configuration."""
     validate = import_action_symbol("validate_fork_credential_invariant")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
-    with pytest.raises(Exception, match=r"fork|credential|refus|skip"):
+    with pytest.raises(ForkCredentialInvariantError, match=r"fork|credential|refus|skip"):
         validate(
             event=FORK_PULL_REQUEST_EVENT,
             env={"ANTHROPIC_API_KEY": "sk-test"},
@@ -67,7 +69,9 @@ def test_comment_on_pr_with_credentials_is_refused() -> None:
     names the PR that could not be bound.
     """
     validate = import_action_symbol("validate_fork_credential_invariant")
-    with pytest.raises(Exception, match=r"unbound|could not be bound") as excinfo:
+    with pytest.raises(
+        ForkCredentialInvariantError, match=r"unbound|could not be bound"
+    ) as excinfo:
         validate(
             event=_comment_on_pr_event(),
             env={"ANTHROPIC_API_KEY": "sk-test"},
@@ -85,5 +89,5 @@ def test_comment_on_pr_without_credentials_is_allowed() -> None:
 def test_bound_fork_refusal_message_names_the_fork() -> None:
     """Guard — a bound fork keeps the fork-specific message."""
     validate = import_action_symbol("validate_fork_credential_invariant")
-    with pytest.raises(Exception, match=r"fork"):
+    with pytest.raises(ForkCredentialInvariantError, match=r"fork"):
         validate(event=FORK_PULL_REQUEST_EVENT, env={"ANTHROPIC_API_KEY": "sk-test"})
