@@ -473,6 +473,7 @@ def test_committed_development_corpus_covers_every_label_state_and_scores_exactl
     assert report.exact_match.eligible_cases == 9
     assert report.exact_match.exact_cases == 9
     assert report.exact_match.rate == 1.0
+    assert RULE_IDS
     for rule_id in RULE_IDS:
         counts = report.eligibility.per_check[rule_id]
         assert counts.positive >= 1

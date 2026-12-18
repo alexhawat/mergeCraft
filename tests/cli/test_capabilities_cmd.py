@@ -128,6 +128,7 @@ def test_capabilities_table_states_review_only() -> None:
     assert result.exit_code == CLI_SUCCESS_EXIT_CODE, output
     collapsed = re.sub(r"\s+", " ", output.casefold())
     assert "review-only" in collapsed or "review only" in collapsed
+    assert PRODUCTION_MODE_NAMES
     for mode in PRODUCTION_MODE_NAMES:
         assert mode.casefold() in collapsed
 
@@ -146,6 +147,7 @@ def test_capabilities_json_forbidden_covers_write_surface() -> None:
     """Edge: manifest forbids edit/commit/push/code-changing PR — #350 write surface."""
     payload = _json_payload(_invoke("--format", "json", "capabilities"))
     forbidden = frozenset(payload["forbidden"])
+    assert FORBIDDEN_CAPABILITIES
     for name in FORBIDDEN_CAPABILITIES:
         assert name in forbidden
 

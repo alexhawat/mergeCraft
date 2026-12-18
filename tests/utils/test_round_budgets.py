@@ -33,16 +33,13 @@ _BASELINE_SUBAGENT_BUDGET = 8
 
 def _tapered_settings() -> RepoSettings:
     """Build settings with explicit round multipliers once W9.2 adds the field."""
-    from mergecraft.config.settings import default_settings
+    from mergecraft.config.settings import RoundBudgetsSettings, default_settings
 
     settings = default_settings()
     review_model = type(settings.review)
     review_fields = review_model.model_fields
     assert "round_budgets" in review_fields, "W9.2: review.roundBudgets on ReviewSettings"
-    field = review_fields["round_budgets"]
-    round_budgets = field.annotation(
-        multipliers=list(_TAPER_MULTIPLIERS),
-    )
+    round_budgets = RoundBudgetsSettings(multipliers=list(_TAPER_MULTIPLIERS))
     review = settings.review.model_copy(update={"round_budgets": round_budgets})
     return settings.model_copy(update={"review": review})
 
@@ -85,7 +82,9 @@ def test_incremental_rounds_taper() -> None:
     settings = _tapered_settings()
     bounds = [_resolve_bounds_for_round(settings, round_index=index) for index in (1, 2, 3, 4)]
 
-    for earlier, later in pairwise(bounds):
+    items = list(pairwise(bounds))
+    assert items
+    for earlier, later in items:
         assert earlier.token_budget >= later.token_budget
         assert earlier.tool_call_budget >= later.tool_call_budget
         assert earlier.cost_budget_usd >= later.cost_budget_usd
@@ -118,17 +117,17 @@ def test_round_budgets_default_preserves_current_totals() -> None:
         assert limits.budget == _BASELINE_SUBAGENT_BUDGET
 
     round_budgets = getattr(settings.review, "round_budgets", None)
-    if round_budgets is not None:
-        multipliers = getattr(round_budgets, "multipliers", None)
-        if multipliers is not None:
-            assert all(multiplier == 1.0 for multiplier in multipliers)
+    multipliers = getattr(round_budgets, "multipliers", None) if round_budgets is not None else None
+    assert multipliers is None or all(multiplier == 1.0 for multiplier in multipliers)
 
     sig = inspect.signature(resolve_run_bounds)
     if "round_index" in sig.parameters:
         round_one = resolve_run_bounds(settings=settings, round_index=1)
         round_three = resolve_run_bounds(settings=settings, round_index=3)
-        assert round_one == flat_bounds
-        assert round_three == flat_bounds
+    else:
+        round_one = round_three = flat_bounds
+    assert round_one == flat_bounds
+    assert round_three == flat_bounds
 
 
 def test_budget_exhaustion_is_still_inconclusive_never_partial_approval() -> None:

@@ -202,21 +202,20 @@ class TestProviderErrorNotSchemaFailure:
             payload={},
         )
         failed = _failed(_NOUS_BILLING_404)
-        try:
-            out = _promote_and_finalize_agent_result(ctx, None, failed)
-        except RuntimeError as exc:
-            text = str(exc)
-            assert not any(marker in text for marker in _SCHEMA_MARKERS), (
-                f"agent never ran; must not surface schema_failure/set_output (got {text!r})"
-            )
-            assert "credits" in text.lower() or "404" in text or "APIError" in text
-            return
-        err = out.error or ""
-        combined = f"{err} {out.output or ''}"
+
+        def _failure_text() -> str:
+            try:
+                out = _promote_and_finalize_agent_result(ctx, None, failed)
+            except RuntimeError as exc:
+                return str(exc)
+            err = out.error or ""
+            return f"{err} {out.output or ''}"
+
+        combined = _failure_text()
         assert not any(marker in combined for marker in _SCHEMA_MARKERS), (
-            f"final error must be the provider refusal, not schema_failure (got {combined!r})"
+            f"agent never ran; must not surface schema_failure/set_output (got {combined!r})"
         )
-        assert "credits" in err.lower() or "APIError" in err or "404" in err
+        assert "credits" in combined.lower() or "404" in combined or "APIError" in combined
 
     def test_successful_run_without_set_output_still_requires_schema(self, tmp_path: Path) -> None:
         """Pin: D5 must not delete the schema check for a run that actually executed."""

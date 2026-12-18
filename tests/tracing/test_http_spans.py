@@ -46,14 +46,10 @@ entirely — the test passes deterministically.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import httpx
 import pytest
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator
-
 
 # ---------------------------------------------------------------------------
 # Shared helpers — minimal redaction + sink fixtures.
@@ -93,7 +89,7 @@ def http_tracer(recording_sink: Any) -> Any:
 
 
 @pytest.fixture
-def unused_tcp_port() -> Iterator[int]:
+def unused_tcp_port() -> int:
     """Bind an ephemeral loopback socket; yield its port; close on teardown.
 
     Used by tests that need a real local server without making assumptions
@@ -361,8 +357,7 @@ def test_provider_call_span_wraps_llm_call_for_anthropic(recording_sink: Any) ->
     assert provider_attrs.get("provider.id") == "anthropic"
     llm_span_id = llm_calls[0].span_id
     assert llm_calls[0].parent_span_id == provider_calls[0].span_id
-    if http_calls:
-        assert http_calls[0].parent_span_id == llm_span_id
+    assert not http_calls or http_calls[0].parent_span_id == llm_span_id
 
 
 # ---------------------------------------------------------------------------
@@ -407,8 +402,7 @@ def test_provider_call_span_wraps_llm_call_for_chat_completions(
     http_calls = by_kind.get("http.client.request", [])
     assert provider_calls[0].attrs["provider.transport_family"] == "chat_completions"
     assert llm_calls[0].parent_span_id == provider_calls[0].span_id
-    if http_calls:
-        assert http_calls[0].parent_span_id == llm_calls[0].span_id
+    assert not http_calls or http_calls[0].parent_span_id == llm_calls[0].span_id
 
 
 # ---------------------------------------------------------------------------

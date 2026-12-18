@@ -55,7 +55,9 @@ def test_tool_call_id_correlates_request_and_response(recording_sink: Any) -> No
         enrich_tool_response(response_span, output="contents", call_id="call-42")
 
     assert len(sink.events) == 2
-    for event in sink.events:
+    events = sink.events
+    assert events
+    for event in events:
         assert event.attrs["gen_ai.tool.call.id"] == "call-42", (
             f"the {event.kind} side must carry the correlating call id"
         )

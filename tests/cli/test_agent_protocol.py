@@ -105,6 +105,7 @@ def test_events_carry_protocol_version(tmp_path: Path, monkeypatch: pytest.Monke
     events = _parse_agent_lines(result.stdout)
     assert events
     version = _protocol_version()
+    assert events
     for event in events:
         assert event.get("protocol_version") == version
 
