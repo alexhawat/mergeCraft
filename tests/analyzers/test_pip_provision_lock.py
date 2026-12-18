@@ -13,13 +13,13 @@ from __future__ import annotations
 
 import subprocess
 import threading
-import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from mergecraft.analyzers import pattern
+from tests.support.waiting import wait_until
 
 
 class _FakeSubprocess:
@@ -28,13 +28,16 @@ class _FakeSubprocess:
     def __init__(self) -> None:
         self.targets: list[Path] = []
         self._lock = threading.Lock()
+        self.install_started = threading.Event()
+        self.release_install = threading.Event()
+        self.release_install.set()
 
     def run(self, cmd: list[str], **kwargs: Any) -> Any:
         target = Path(cmd[cmd.index("--target") + 1])
         with self._lock:
             self.targets.append(target)
-        # A real install takes seconds; the delay is what exposes the race.
-        time.sleep(0.05)
+        self.install_started.set()
+        assert self.release_install.wait(timeout=5), "fake install was never released"
         (target / "bin").mkdir(parents=True, exist_ok=True)
         script = target / "bin" / "semgrep"
         script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
@@ -54,14 +57,29 @@ def fake_subprocess(monkeypatch: pytest.MonkeyPatch) -> _FakeSubprocess:
 def test_concurrent_provisioning_installs_once_and_returns_one_path(
     tmp_path: Path, fake_subprocess: _FakeSubprocess
 ) -> None:
+    from contextlib import contextmanager
+
+    from mergecraft.analyzers import provision
+
     cache_dir = tmp_path / "analyzer-cache"
     results: list[Path] = []
     errors: list[BaseException] = []
-    start = threading.Barrier(4)
+    attempts = 0
+    attempts_lock = threading.Lock()
+    real_lock = provision.cache_provision_lock
+
+    @contextmanager
+    def counting_lock(root: Path) -> Any:
+        nonlocal attempts
+        with attempts_lock:
+            attempts += 1
+        with real_lock(root):
+            yield
+
+    fake_subprocess.release_install.clear()
 
     def _worker() -> None:
         try:
-            start.wait(timeout=5)
             results.append(
                 pattern.provision_pip_script(
                     package="semgrep",
@@ -74,10 +92,21 @@ def test_concurrent_provisioning_installs_once_and_returns_one_path(
             errors.append(exc)
 
     threads = [threading.Thread(target=_worker) for _ in range(4)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(timeout=30)
+    provision.cache_provision_lock = counting_lock
+    try:
+        threads[0].start()
+        assert fake_subprocess.install_started.wait(timeout=5), "install never started"
+        for thread in threads[1:]:
+            thread.start()
+        assert wait_until(lambda: attempts == 4, timeout_s=5, interval_s=0.01), (
+            "other workers never reached the cache lock while the install was held"
+        )
+        fake_subprocess.release_install.set()
+        for thread in threads:
+            thread.join(timeout=30)
+    finally:
+        fake_subprocess.release_install.set()
+        provision.cache_provision_lock = real_lock
 
     assert not errors, f"concurrent provisioning raised: {errors!r}"
     assert len(results) == 4

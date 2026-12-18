@@ -28,6 +28,7 @@ from mergecraft.review.snapshot import (
 )
 from mergecraft.run_outcome import RunOutcome
 from tests.review.hook_review_run import HookReviewRun
+from tests.support.waiting import async_delay
 
 runner = CliRunner()
 _DUMB_ENV = {"TERM": "dumb", "NO_COLOR": "1"}
@@ -291,7 +292,7 @@ async def test_engine_run_timeout_omits_incomplete_stage_from_stages_ran() -> No
     engine = ReviewEngine(snapshot=_short_snapshot())
 
     async def slow_review() -> None:
-        await asyncio.sleep(1)
+        await asyncio.Event().wait()
 
     with pytest.raises(TimeoutError):
         await engine.run(
@@ -315,7 +316,7 @@ async def test_engine_does_not_wait_for_self_timed_review_without_timeouts_overl
     engine = ReviewEngine(snapshot=ReviewSnapshot(entry="cli", stages=stages))
 
     async def slower_than_one_ms() -> str:
-        await asyncio.sleep(0.03)
+        await async_delay(0.03)
         return "self-timed"
 
     result = await engine.run(_hooks(review=slower_than_one_ms))
@@ -329,7 +330,7 @@ async def test_analyze_timeout_does_not_wrap_credentials_owned_by_materialize() 
     engine = ReviewEngine(snapshot=_short_snapshot())
 
     async def credentials_like_materialize() -> None:
-        await asyncio.sleep(0.05)
+        await async_delay(0.05)
 
     result = await engine.run(
         _hooks(materialize=credentials_like_materialize),
@@ -345,7 +346,7 @@ async def test_slow_review_succeeds_under_payload_sized_override() -> None:
     assert engine.timeout_s("review") == 3600.0
 
     async def slow_review() -> str:
-        await asyncio.sleep(0.08)
+        await async_delay(0.08)
         return "payload"
 
     result = await engine.run(
@@ -363,7 +364,7 @@ async def test_publish_timeout_after_successful_review_omits_publish() -> None:
     timed: list[str] = []
 
     async def slow_publish(_payload: object) -> None:
-        await asyncio.sleep(1)
+        await asyncio.Event().wait()
 
     def on_timeout(name: str) -> None:
         timed.append(name)
@@ -456,7 +457,7 @@ def test_cli_review_constructs_exactly_one_engine(
     inits: list[int] = []
     orig = ReviewEngine.__init__
 
-    def counted(self: ReviewEngine, *args: object, **kwargs: object) -> None:
+    def counted(self: ReviewEngine, *args: Any, **kwargs: Any) -> None:
         inits.append(1)
         orig(self, *args, **kwargs)
 
@@ -487,10 +488,10 @@ async def test_action_main_calls_engine_run(
     from tests.support.run_main_harness import run_main_for_test
 
     calls: list[str] = []
-    timeout_overlays: list[object] = []
+    timeout_overlays: list[Any] = []
     original = ReviewEngine.run
 
-    async def wrapped(self: ReviewEngine, driver: object, /, **kwargs: Any) -> ReviewEngineResult:
+    async def wrapped(self: ReviewEngine, driver: Any, /, **kwargs: Any) -> ReviewEngineResult:
         calls.append("run")
         timeout_overlays.append(kwargs.get("timeouts", _MISSING))
         timeouts = kwargs.get("timeouts")
@@ -528,7 +529,7 @@ async def test_skip_agent_publish_is_owned_by_finalize(
     publish_stacks: list[str] = []
     orig_publish = main_mod._publish
 
-    async def wrap_publish(*args: object, **kwargs: object) -> object:
+    async def wrap_publish(*args: Any, **kwargs: Any) -> Any:
         publish_stacks.append("".join(traceback.format_stack()))
         return await orig_publish(*args, **kwargs)
 
@@ -564,7 +565,7 @@ async def test_skip_agent_review_returns_skip_agent_review_not_dummy_agent_resul
     captured: list[object] = []
     orig = main_mod._run_review_after_analyze
 
-    async def wrap_review(ctx: object) -> object:
+    async def wrap_review(ctx: Any) -> Any:
         out = await orig(ctx)
         captured.append(out)
         return out
@@ -602,7 +603,7 @@ async def test_action_publish_timeout_is_timed_out_outcome(
     from tests.support.run_main_harness import run_main_for_test
 
     async def sleepy_finalize(ctx: object, result: AgentResult) -> MainResult:
-        await asyncio.sleep(1.0)
+        await asyncio.Event().wait()
         return MainResult(success=True, outcome=RunOutcome.passed)
 
     monkeypatch.setattr(main_mod, "_finalize", sleepy_finalize)

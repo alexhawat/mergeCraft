@@ -7,9 +7,9 @@ import socket
 import subprocess
 import sys
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 
@@ -62,7 +62,8 @@ def test_environment_scrub_preserves_ci_sandbox_probe(
     monkeypatch.setenv("CI", ci)
     monkeypatch.setenv("GITHUB_TOKEN", "ambient-token")
     monkeypatch.setenv("MERGECRAFT_PROBE_ALLOW_SUDO", "1")
-    hermetic._isolate_environment.__wrapped__(request, monkeypatch, tmp_path_factory)
+    isolate_environment = cast("Any", hermetic._isolate_environment).__wrapped__
+    isolate_environment(request, monkeypatch, tmp_path_factory)
     assert "GITHUB_TOKEN" not in os.environ
     assert "MERGECRAFT_PROBE_ALLOW_SUDO" not in os.environ
     # Simulate a runner where only sudo can provide isolation. No real mount,
@@ -191,4 +192,4 @@ def test_home_and_xdg_live_outside_the_checkout() -> None:
 @pytest.mark.timeout(1)
 def test_per_test_timeout_interrupts_a_hang() -> None:
     with pytest.raises(hermetic.TestTimeoutError):
-        time.sleep(5)
+        threading.Event().wait(5)

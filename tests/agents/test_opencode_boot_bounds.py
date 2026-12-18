@@ -18,7 +18,6 @@ unregisters and reaps on timeout, early exit and cancellation.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import os
 import subprocess
 import sys
@@ -28,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from tests.agents.conftest import make_agent_run_context
+from tests.support.waiting import async_delay
 
 import mergecraft.agents.opencode as oc
 import mergecraft.agents.opencode_serve as opencode_serve
@@ -179,10 +179,8 @@ def _spawn_real_child(
 
 def _kill(proc: subprocess.Popen[bytes]) -> None:
     if proc.poll() is None:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            proc.kill()
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            proc.wait(timeout=5)
+        proc.kill()
+    proc.wait(timeout=5)
     for stream in (proc.stdout, proc.stderr):
         if stream is not None:
             stream.close()
@@ -427,7 +425,7 @@ async def test_run_keeps_the_event_loop_alive_during_boot(
 
     async def _ticker() -> None:
         while len(ticks) < 500:
-            await asyncio.sleep(0.02)
+            await async_delay(0.02)
             ticks.append(time.monotonic())
 
     ticker = asyncio.create_task(_ticker())
@@ -435,8 +433,7 @@ async def test_run_keeps_the_event_loop_alive_during_boot(
     timer.daemon = True
     timer.start()
     try:
-        with contextlib.suppress(asyncio.TimeoutError):
-            await asyncio.wait_for(asyncio.shield(run_task), timeout=_RUN_BOUND_S)
+        await asyncio.wait({run_task}, timeout=_RUN_BOUND_S)
     finally:
         timer.cancel()
         ticker.cancel()
@@ -477,7 +474,7 @@ async def test_cancelling_run_mid_boot_kills_and_reaps_the_child(
         assert starts, "boot never started"
         cancel_at = time.monotonic()
         run_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError, asyncio.TimeoutError):
+        with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(run_task, timeout=_RUN_BOUND_S)
 
         assert run_task.done(), "cancelling _run must complete the task"

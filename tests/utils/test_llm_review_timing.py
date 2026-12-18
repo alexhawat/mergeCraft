@@ -69,14 +69,14 @@ def test_step_summary_includes_llm_review_timing() -> None:
 
 
 def test_model_chain_fallback_accumulates_same_reviewer() -> None:
-    import time
+    import threading
 
     tracker = bind_llm_review_timing_tracker()
     tracker.note_unbound_llm_call_start()
-    time.sleep(0.01)
+    threading.Event().wait(0.01)
     tracker.note_generation_end("claude", role="reviewer")
     tracker.note_unbound_llm_call_start()
-    time.sleep(0.01)
+    threading.Event().wait(0.01)
     tracker.note_generation_end("claude", role="reviewer")
     snapshot = snapshot_llm_review_timing(tracker)
     assert snapshot is not None
@@ -85,11 +85,11 @@ def test_model_chain_fallback_accumulates_same_reviewer() -> None:
 
 
 def test_unbound_llm_call_before_agent_run_attributes_on_reviewer_end() -> None:
-    import time
+    import threading
 
     tracker = bind_llm_review_timing_tracker()
     tracker.note_unbound_llm_call_start()
-    time.sleep(0.01)
+    threading.Event().wait(0.01)
     tracker.note_generation_end("claude", role="reviewer")
     snapshot = snapshot_llm_review_timing(tracker)
     assert snapshot is not None
@@ -108,7 +108,7 @@ def test_tracker_snapshots_from_llm_call_and_reviewer_end() -> None:
 
 
 def test_null_tracer_llm_call_records_timing_when_tracing_disabled() -> None:
-    import time
+    import threading
 
     from mergecraft.tracing import NullTracer
     from mergecraft.tracing.signals import agent_run_span
@@ -116,7 +116,7 @@ def test_null_tracer_llm_call_records_timing_when_tracing_disabled() -> None:
     tracker = bind_llm_review_timing_tracker()
     tracer = NullTracer()
     with tracer.start_span("llm.call"):
-        time.sleep(0.01)
+        threading.Event().wait(0.01)
         with agent_run_span(tracer, agent_id="claude", role="reviewer"):
             pass
     snapshot = snapshot_llm_review_timing(tracker)

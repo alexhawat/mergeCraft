@@ -23,6 +23,7 @@ not asserted here.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -170,7 +171,7 @@ async def test_action_lifecycle_and_detached_mcp_tool_share_one_root(
 
     monkeypatch.setattr(review_dispatch, "ToolContext", _capture_tool_context)
 
-    async def _execute(_arguments: dict[str, Any]) -> ToolResult:
+    async def _execute(_arguments: Mapping[str, Any]) -> ToolResult:
         return ToolResult(content=[{"type": "text", "text": "ok"}])
 
     tool = ToolSpec(
@@ -275,9 +276,8 @@ async def test_action_setup_still_uses_the_materialize_timeout(
     tmp_path: Path,
 ) -> None:
     """Resolving tracing settings cannot move setup outside its stage budget."""
-    import asyncio
-
     from tests.support.run_main_harness import run_main_for_test
+    from tests.support.waiting import async_delay
 
     import mergecraft.main as main_mod
     from mergecraft.review.engine import ReviewEngine
@@ -285,7 +285,7 @@ async def test_action_setup_still_uses_the_materialize_timeout(
     real_setup = main_mod._setup_run
 
     async def _stalled_setup(ctx: Any) -> Any:
-        await asyncio.sleep(0.05)
+        await async_delay(0.05)
         return await real_setup(ctx)
 
     monkeypatch.setattr(main_mod, "_setup_run", _stalled_setup)

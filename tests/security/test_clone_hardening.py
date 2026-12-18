@@ -7,7 +7,6 @@ errors). Authoring wave: **TS3.1** (RED). Implementation: **TS3.2**.
 
 from __future__ import annotations
 
-import contextlib
 import os
 import subprocess
 from pathlib import Path
@@ -15,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from mergecraft.utils.source_resolve import CloneLimitError, CloneUrlError
+from mergecraft.utils.source_resolve import CloneAuthError, CloneLimitError, CloneUrlError
 
 pytestmark = pytest.mark.usefixtures("offline_upstream_resolution")
 
@@ -209,7 +208,9 @@ def test_token_never_appears_in_process_argv(
     monkeypatch.setattr(subprocess, "run", _recording_run)
     acquire = _acquire()
     source = _review_source(url="https://github.com/owner/repo.git", token=token)
-    with contextlib.suppress(Exception):
+    # The clone is expected to fail in the hermetic unit environment; the
+    # assertion is about the argv the real git calls carried.
+    with pytest.raises((CloneAuthError, RuntimeError)):
         acquire(source, dest=tmp_path / "dest")
 
     for argv in argv_snapshots:

@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import shlex
 import sys
 import threading
-import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -78,7 +76,7 @@ async def test_integrity_hashing_does_not_block_concurrent_rpc(
     ctx.tool_state.review_tree_baseline = review_integrity.TreeBaseline(
         repo, review_integrity.hash_tree(repo)
     )
-    entered, finished = threading.Event(), threading.Event()
+    entered, finished, release = threading.Event(), threading.Event(), threading.Event()
     original_snapshot = review_integrity.snapshot_tree
     snap_calls = 0
 
@@ -87,7 +85,8 @@ async def test_integrity_hashing_does_not_block_concurrent_rpc(
         snap_calls += 1
         if snap_calls == hash_index:
             entered.set()
-            time.sleep(0.2)
+            if not release.wait(5):
+                raise AssertionError("snapshot was never released")
             finished.set()
         return original_snapshot(root)
 
@@ -96,6 +95,7 @@ async def test_integrity_hashing_does_not_block_concurrent_rpc(
     try:
         await _list_tools_during_work(entered, finished)
     finally:
+        release.set()
         response = await pending
     assert "error" not in response
     ctx.tool_state.review_tree_baseline.verify()
@@ -112,12 +112,12 @@ async def test_git_subdirectory_confinement_does_not_block_concurrent_rpc(
     monkeypatch.setenv("GITHUB_WORKSPACE", str(tmp_path))
     ctx = git_ctx(tmp_path)
     spec = git_tool(ctx)
-    entered, finished = threading.Event(), threading.Event()
+    entered, finished, release = threading.Event(), threading.Event(), threading.Event()
     original = git_module.absolute_git_dir
 
     def slow_discovery(*args: Any, **kwargs: Any) -> Any:
         entered.set()
-        time.sleep(0.2)
+        assert release.wait(5), "git discovery was never released"
         result = original(*args, **kwargs)
         finished.set()
         return result
@@ -129,6 +129,7 @@ async def test_git_subdirectory_confinement_does_not_block_concurrent_rpc(
     try:
         await _list_tools_during_work(entered, finished)
     finally:
+        release.set()
         response = await pending
     assert "error" not in response
 
@@ -180,11 +181,11 @@ async def test_cancelled_checkout_repins_tree_after_worker_changed_head(
     try:
         assert await asyncio.to_thread(changed.wait, 5)
         pending.cancel()
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
         assert not pending.done(), "checkout cleanup abandoned its worker"
     finally:
         release.set()
-        with contextlib.suppress(asyncio.CancelledError):
+        with pytest.raises(asyncio.CancelledError):
             await pending
     assert pending.cancelled()
     assert ctx.tool_state.checkout_scope_invalidated
@@ -240,7 +241,8 @@ async def test_cancelled_static_gate_finishes_queued_integrity_cleanup(
     pending = asyncio.create_task(_call(run_static_checks_tool(ctx), ctx, {}))
     try:
         await asyncio.wait_for(blocker_started.wait(), timeout=5)
-        await asyncio.sleep(0.02)
+        for _ in range(3):
+            await asyncio.sleep(0)
         pending.cancel()
         await asyncio.sleep(0)
         pending.cancel()
@@ -249,7 +251,7 @@ async def test_cancelled_static_gate_finishes_queued_integrity_cleanup(
         assert ctx.tool_state.checkout_operation_lock.locked()
     finally:
         release_blocker.set()
-        with contextlib.suppress(asyncio.CancelledError):
+        with pytest.raises(asyncio.CancelledError):
             await pending
         await asyncio.gather(*siblings)
     assert pending.cancelled()
@@ -281,7 +283,11 @@ async def test_publication_during_precheckout_hash_must_refuse(
         return original_snapshot(root)
 
     monkeypatch.setattr(review_integrity, "snapshot_tree", delayed_snapshot)
-    pending = asyncio.create_task(checkout_pr_tool(ctx).execute({"pull_number": 1}))
+
+    async def _execute_checkout() -> Any:
+        return await checkout_pr_tool(ctx).execute({"pull_number": 1})
+
+    pending = asyncio.create_task(_execute_checkout())
     receipt = ReviewRecord(id=1, node_id="R1", reviewed_sha=before.strip(), verdict="approve")
     try:
         assert await asyncio.to_thread(entered.wait, 5)

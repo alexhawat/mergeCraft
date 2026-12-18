@@ -15,7 +15,6 @@ behaviour; a stubbed stream cannot exhibit it.
 
 from __future__ import annotations
 
-import contextlib
 import importlib
 import io
 import subprocess
@@ -81,12 +80,10 @@ class _NullProcessGroup:
 
 
 def _kill(proc: subprocess.Popen[str]) -> None:
-    """Best-effort kill + reap so nothing outlives a failing case."""
+    """Kill + reap so nothing outlives a failing case."""
     if proc.poll() is None:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            proc.kill()
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            proc.wait(timeout=5)
+        proc.kill()
+    proc.wait(timeout=5)
     for stream in (proc.stdout, proc.stderr):
         if stream is not None:
             stream.close()

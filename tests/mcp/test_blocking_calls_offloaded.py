@@ -5,13 +5,13 @@ from __future__ import annotations
 import asyncio
 import subprocess
 import threading
-import time
 from io import BytesIO
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from tests.mcp.test_shell_git_guard import _ctx
 from tests.support.tool_context import inner_mutation_guard_probe
+from tests.support.waiting import async_delay
 
 from mergecraft.mcp import git as git_mod
 from mergecraft.mcp import shell as shell_mod
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-async def _ticks_while(work: Any) -> tuple[Any, int]:
+async def _ticks_while(work: Any, *, release: threading.Event | None = None) -> tuple[Any, int]:
     """Run ``work`` while counting 20ms loop ticks; a blocked loop counts ~0."""
     ticks = 0
     stop = asyncio.Event()
@@ -30,8 +30,10 @@ async def _ticks_while(work: Any) -> tuple[Any, int]:
     async def ticker() -> None:
         nonlocal ticks
         while not stop.is_set():
-            await asyncio.sleep(0.02)
+            await async_delay(0.02)
             ticks += 1
+            if release is not None and ticks >= 10:
+                release.set()
 
     task = asyncio.create_task(ticker())
     try:
@@ -71,14 +73,16 @@ async def test_git_handler_runs_the_blocking_call_off_the_loop_thread(
 ) -> None:
     seen: list[int] = []
 
+    release_git = threading.Event()
+
     def slow_git(args: list[str], *, cwd: str) -> str:
         seen.append(threading.get_ident())
-        time.sleep(0.5)
+        assert release_git.wait(5), "event loop never ticked while git work blocked"
         return "ok"
 
     monkeypatch.setattr(git_mod, "_run_git", slow_git)
     spec = git_tool(_ctx(tmp_path, shell="enabled"))
-    result, ticks = await _ticks_while(spec.execute({"command": "status"}))
+    result, ticks = await _ticks_while(spec.execute({"command": "status"}), release=release_git)
     assert not result.is_error, result.content[0]["text"]
     assert seen
     assert seen[0] != threading.get_ident()
@@ -227,6 +231,8 @@ async def test_foreground_cleanup_never_reintroduces_an_unbounded_wait(
     assert killed_groups
     assert all(pid == process.pid for pid in killed_groups)
     assert kills
+    assert process.stdout is not None
+    assert process.stderr is not None
     assert process.stdout.closed
     assert process.stderr.closed
     assert active_process_groups() == groups_before
