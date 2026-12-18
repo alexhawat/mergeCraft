@@ -35,7 +35,7 @@ from loguru import logger
 from mergecraft.tracing.event import TraceEvent
 from mergecraft.tracing.resolve import resolve_active_tracing
 from mergecraft.tracing.review_context import current_review_context
-from mergecraft.tracing.sinks import claim_sink
+from mergecraft.tracing.sinks import claim_sink, flush_sink
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -851,32 +851,13 @@ def tracer_for_trace_parent(parent: TraceParent | None) -> Tracer | None:
     return None
 
 
-def _flush_root_sink(tracer: Tracer | NullTracer) -> None:
-    """Flush the owning tracer's sink once; a failure never changes the run."""
-    sink = getattr(tracer, "sink", None)
-    if sink is None:
-        return
-    flush = getattr(sink, "flush", None)
-    if not callable(flush):
-        return
-    try:
-        flush()
-    except Exception as exc:
-        logger.warning("trace sink {} flush failed: {}", type(sink).__name__, exc)
-
-
 @contextlib.contextmanager
 def run_root_span(
     tracer: Tracer | NullTracer,
     *,
     attrs_source: Callable[[], dict[str, Any]] | None = None,
 ) -> Iterator[Span | NullSpan]:
-    """Reuse the active run root or own one for a standalone lifecycle.
-
-    When this lifecycle owns the root, the root span closes before the sink's
-    ``flush()`` is called once at run end; a flush failure is logged and never
-    changes the run outcome.
-    """
+    """Reuse the active run root or own one; flush the sink once when owning."""
     global _PROCESS_TRACER, _PROCESS_TRACING_FINGERPRINT
 
     active_run = _ACTIVE_RUN_SPAN.get()
@@ -895,12 +876,11 @@ def run_root_span(
                     _ACTIVE_RUN_SPAN.reset(token)
                     _RUN_TRACERS.pop(identity, None)
                     if _PROCESS_TRACER is root.tracer:
-                        _PROCESS_TRACER = None
-                        _PROCESS_TRACING_FINGERPRINT = None
+                        _PROCESS_TRACER, _PROCESS_TRACING_FINGERPRINT = None, None
             else:
                 yield root
     finally:
-        _flush_root_sink(tracer)
+        flush_sink(tracer.sink if isinstance(tracer, Tracer) else None)
 
 
 def resolve_session_id() -> str:
