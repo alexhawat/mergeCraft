@@ -19,7 +19,7 @@ from typing import Literal
 
 Tier = Literal["core", "experimental", "internal"]
 
-# Six core commands, four internal (never advertised), everything else
+# Six core commands, three internal (never advertised), everything else
 # experimental. Keep this map in step with ``COMMANDS`` plus ``version``.
 COMMAND_TIERS: dict[str, Tier] = {
     "agent": "experimental",
@@ -46,8 +46,6 @@ COMMAND_TIERS: dict[str, Tier] = {
 }
 
 _EXPERIMENTAL_PREFIX = "Experimental: "
-_CLI_ONLY_PREFIX = "Experimental, CLI-only: "
-_CLI_ONLY_COMMANDS = frozenset({"audit", "support-bundle"})
 
 
 @dataclass(frozen=True)
@@ -71,7 +69,7 @@ def experimental_help_prefix(name: str) -> str:
     """Return the leading label for an experimental command's help, else ``""``."""
     if COMMAND_TIERS.get(name) != "experimental":
         return ""
-    return _CLI_ONLY_PREFIX if name in _CLI_ONLY_COMMANDS else _EXPERIMENTAL_PREFIX
+    return _EXPERIMENTAL_PREFIX
 
 
 _ENTRIES: dict[str, CommandEntry] = {

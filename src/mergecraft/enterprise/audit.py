@@ -303,7 +303,7 @@ def maybe_audit_blocking_terminal_submission(
 
     All terminal verdicts, including ``approve``, are persisted with
     ``event_type=terminal_verdict``
-    so ``mergecraft audit export`` can replay the full decision surface, not only
+    so an audit export can replay the full decision surface, not only
     runs whose graded state blocks approval.
 
     Fail-open: audit persistence errors are logged and swallowed so a broken
@@ -428,7 +428,7 @@ def verify_audit_chain(
     is flagged on the last line — tail truncation is otherwise indistinguishable
     from an intact chain.
 
-    *path* must be a regular file; callers (e.g. ``mergecraft audit verify``)
+    *path* must be a regular file; callers (e.g. ``audit verify``)
     must reject missing or non-regular paths before treating an empty result as ok.
     """
     if not path.is_file():

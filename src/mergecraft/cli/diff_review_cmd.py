@@ -558,7 +558,7 @@ def run(
         "--use-cache/--no-use-cache",
         help=(
             "Read and write the local review result cache for this diff "
-            "(same policy as --resume; distinct from `mergecraft cache`)."
+            "(same policy as --resume; uses the separate review-result cache)."
         ),
         rich_help_panel=_PANEL_OUTPUT,
     ),
