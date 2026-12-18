@@ -25,7 +25,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "agent": "experimental",
     "agent-local": "experimental",
     "agents": "experimental",
-    "analyzers": "experimental",
     "ask": "experimental",
     "audit": "experimental",
     "auth": "core",
@@ -159,9 +158,6 @@ _ENTRIES: dict[str, CommandEntry] = {
         "app",
         True,
         "Install and diagnose the mergeCraft OpenCode integration.",
-    ),
-    "analyzers": CommandEntry(
-        "analyzers_cmd", "app", True, "Inspect and run the mergeCraft analyzer catalog."
     ),
     "init": CommandEntry(
         "init_cmd",
