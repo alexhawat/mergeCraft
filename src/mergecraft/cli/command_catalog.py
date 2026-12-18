@@ -37,7 +37,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "model": "experimental",
     "models": "experimental",
     "opencode": "experimental",
-    "policy": "experimental",
     "profile": "experimental",
     "provider": "core",
     "replay": "experimental",
@@ -187,12 +186,6 @@ _ENTRIES: dict[str, CommandEntry] = {
         "Review a local git diff offline (no GitHub Action / PR posting).",
     ),
     "gha": CommandEntry("gha_cmd", "app", True, "Run the GitHub Action runtime flow."),
-    "policy": CommandEntry(
-        "policy_cmd",
-        "app",
-        True,
-        "Lint, test, explain, and simulate versioned policy-as-code rules.",
-    ),
     "profile": CommandEntry(
         "profile_cmd", "app", True, "Recommend a review profile from change risk."
     ),
