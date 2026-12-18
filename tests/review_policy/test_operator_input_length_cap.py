@@ -143,6 +143,10 @@ async def test_action_path_caps_learnings_and_xrepo_learnings(
     assert xrepo_path is not None
     assert _read(learnings_path) == expected
     assert _read(xrepo_path) == expected
+    resolved_root = run.tool_context.tool_state.operator_inputs_root
+    assert resolved_root is not None
+    assert _read(str(Path(resolved_root) / ".mergecraft" / "learnings.md")) == expected
+    assert _read(str(Path(resolved_root) / ".mergecraft" / "xrepo-learnings.md")) == expected
     for name in ("learnings.md", "xrepo-learnings.md"):
         assert any(name in message for message in messages), (
             f"missing truncation warning naming {name}: {messages}"
