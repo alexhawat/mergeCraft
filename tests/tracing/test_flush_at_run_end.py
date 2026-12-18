@@ -131,7 +131,6 @@ async def _action_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sink: Any
     return record
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.asyncio
 async def test_offline_review_flushes_recording_sink_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -145,7 +144,6 @@ async def test_offline_review_flushes_recording_sink_once(
     assert sink.flushed_after_events == len(sink.events)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.asyncio
 async def test_action_run_flushes_recording_sink_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -161,7 +159,6 @@ async def test_action_run_flushes_recording_sink_once(
     assert sink.flushed_after_events == len(sink.events)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.asyncio
 async def test_offline_review_flush_failure_leaves_outcome_unchanged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -179,7 +176,6 @@ async def test_offline_review_flush_failure_leaves_outcome_unchanged(
     assert any("flush" in message.lower() and "flush boom" in message for message in messages)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 @pytest.mark.asyncio
 async def test_action_run_flush_failure_leaves_outcome_unchanged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
