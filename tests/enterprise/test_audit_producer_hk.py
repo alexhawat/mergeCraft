@@ -4,7 +4,7 @@ Pins D10: append-only JSONL with timestamp, event type, decision/outcome,
 run/artifact ids, and redacted context. MCB-21 (BR7): default persistence is
 outside the workspace via ``resolve_audit_log_path``; legacy
 ``.mergecraft/audit.jsonl`` is read-only fallback. ``load_audit_events`` /
-``mergecraft audit export`` stay the read path; ``policy-audit.json`` remains
+audit export stays the read path; ``policy-audit.json`` remains
 separate.
 """
 

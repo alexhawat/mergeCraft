@@ -7,7 +7,7 @@ Issue: https://github.com/alexhawat/mergeCraft/issues/74
 W6 will land the provenance record type, the quarantine + staging flow
 in `src/mergecraft/utils/learnings.py`, the opt-in auto-promote flag in
 `RepoSettings`, the seed-time fence reuse from W4, and the influence
-listing CLI subcommand (`mergecraft learnings influence`). This file
+influence listing implementation. This file
 pins the public contract that security-trust W6 landed. Stale
 ``xfail(strict=False)`` markers were promoted in open-issues-sweep
 2026-08-19b W6 (#276).
