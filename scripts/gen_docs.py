@@ -3,7 +3,7 @@
 
 Module: scripts.gen_docs
 Depends: scripts.gen_reference_docs, scripts.gen_docs_index, scripts.gen_provider_docs,
-    scripts.gen_env_example, scripts.gen_review_quality_block
+    scripts.gen_env_example, scripts.gen_driver_pins, scripts.gen_review_quality_block
 
 Runs reference-doc splicing (``docs/cli.md``, ``docs/action-reference.md``),
 manifest-driven index generation (``docs/README.md``), the provider tables and
@@ -101,6 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     review_quality = _load_module(
         "gen_review_quality_block", REPO_ROOT / "scripts" / "gen_review_quality_block.py"
     )
+    driver_pins = _load_module("gen_driver_pins", REPO_ROOT / "scripts" / "gen_driver_pins.py")
 
     # Order matters: provider tables, .env.example and the README block are
     # spliced into pages that the llms-full bundle concatenates, so the bundle
@@ -112,6 +113,7 @@ def main(argv: list[str] | None = None) -> int:
         ("docs index", index),
         ("support matrix", support_matrix),
         ("review-quality block", review_quality),
+        ("driver pins", driver_pins),
         ("llms-full bundle", llms_full),
     ):
         exit_code = module.main(check_args)

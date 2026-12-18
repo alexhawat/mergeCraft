@@ -2,7 +2,7 @@
 
 > AI-powered PR review as a standalone, BYOK GitHub Action. Deterministic
 > analyzers + LLM reviewer + read-only verifier; findings gate merges via the
-> mergecraft-approval commit status. No SaaS; your repo, your keys.
+> mergecraft-approval check run. No SaaS; your repo, your keys.
 
 ## Setup
 

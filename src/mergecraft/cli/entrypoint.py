@@ -18,7 +18,11 @@ def main() -> None:
     if sys.argv[1:] in (["--version"], ["-v"]):
         import mergecraft
 
-        print(mergecraft.format_version_display(mergecraft.__version__, mergecraft.__commit__))
+        print(
+            mergecraft.format_version_display(
+                mergecraft.__version__, mergecraft.__commit__, mergecraft.__dirty__
+            )
+        )
         return
     from mergecraft.cli.app import main as run_cli
 
