@@ -851,34 +851,56 @@ def tracer_for_trace_parent(parent: TraceParent | None) -> Tracer | None:
     return None
 
 
+def _flush_root_sink(tracer: Tracer | NullTracer) -> None:
+    """Flush the owning tracer's sink once; a failure never changes the run."""
+    sink = getattr(tracer, "sink", None)
+    if sink is None:
+        return
+    flush = getattr(sink, "flush", None)
+    if not callable(flush):
+        return
+    try:
+        flush()
+    except Exception as exc:
+        logger.warning("trace sink {} flush failed: {}", type(sink).__name__, exc)
+
+
 @contextlib.contextmanager
 def run_root_span(
     tracer: Tracer | NullTracer,
     *,
     attrs_source: Callable[[], dict[str, Any]] | None = None,
 ) -> Iterator[Span | NullSpan]:
-    """Reuse the active run root or own one for a standalone lifecycle."""
+    """Reuse the active run root or own one for a standalone lifecycle.
+
+    When this lifecycle owns the root, the root span closes before the sink's
+    ``flush()`` is called once at run end; a flush failure is logged and never
+    changes the run outcome.
+    """
     global _PROCESS_TRACER, _PROCESS_TRACING_FINGERPRINT
 
     active_run = _ACTIVE_RUN_SPAN.get()
     if active_run is not None and active_run.tracer is tracer:
         yield active_run
         return
-    with tracer.start_span("mergecraft.run", attrs_source=attrs_source) as root:
-        if isinstance(root, Span):
-            token = _ACTIVE_RUN_SPAN.set(root)
-            identity = TraceParent(trace_id=root.trace_id, span_id=root.span_id)
-            _RUN_TRACERS[identity] = root.tracer
-            try:
+    try:
+        with tracer.start_span("mergecraft.run", attrs_source=attrs_source) as root:
+            if isinstance(root, Span):
+                token = _ACTIVE_RUN_SPAN.set(root)
+                identity = TraceParent(trace_id=root.trace_id, span_id=root.span_id)
+                _RUN_TRACERS[identity] = root.tracer
+                try:
+                    yield root
+                finally:
+                    _ACTIVE_RUN_SPAN.reset(token)
+                    _RUN_TRACERS.pop(identity, None)
+                    if _PROCESS_TRACER is root.tracer:
+                        _PROCESS_TRACER = None
+                        _PROCESS_TRACING_FINGERPRINT = None
+            else:
                 yield root
-            finally:
-                _ACTIVE_RUN_SPAN.reset(token)
-                _RUN_TRACERS.pop(identity, None)
-                if _PROCESS_TRACER is root.tracer:
-                    _PROCESS_TRACER = None
-                    _PROCESS_TRACING_FINGERPRINT = None
-        else:
-            yield root
+    finally:
+        _flush_root_sink(tracer)
 
 
 def resolve_session_id() -> str:
