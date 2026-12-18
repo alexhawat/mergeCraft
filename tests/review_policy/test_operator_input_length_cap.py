@@ -76,9 +76,13 @@ async def _action_dispatch(
     return run
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.parametrize("name", ["learnings.md", "xrepo-learnings.md"])
-def test_operator_inputs_text_caps_at_line_boundary_with_warning(name: str) -> None:
+def test_operator_inputs_text_caps_at_line_boundary_with_warning(
+    name: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
     long_text = _long_learnings()
     expected = _line_boundary_cap(long_text)
     inputs = OperatorInputs(
@@ -89,6 +93,7 @@ def test_operator_inputs_text_caps_at_line_boundary_with_warning(name: str) -> N
     messages, sink_id = _capture_warnings()
     try:
         capped = inputs.text(name)
+        out = capsys.readouterr().out
     finally:
         logger.remove(sink_id)
 
@@ -98,16 +103,21 @@ def test_operator_inputs_text_caps_at_line_boundary_with_warning(name: str) -> N
     assert long_text[len(capped)] == "\n", "the cap cuts at a line boundary"
     joined = " ".join(messages)
     assert name in joined
-    assert str(len(long_text)) in joined
-    assert str(len(capped)) in joined
-    assert str(MAX_LEARNINGS_LENGTH) in joined
+    assert "truncated" in joined
+    assert "::warning::" in out
+    assert name in out
+    assert str(len(long_text)) in out
+    assert str(len(capped)) in out
+    assert str(MAX_LEARNINGS_LENGTH) in out
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 @pytest.mark.asyncio
 async def test_action_path_caps_learnings_and_xrepo_learnings(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
     long_text = _long_learnings()
     expected = _line_boundary_cap(long_text)
     messages, sink_id = _capture_warnings()
@@ -117,6 +127,7 @@ async def test_action_path_caps_learnings_and_xrepo_learnings(
             base_files={"learnings.md": long_text, "xrepo-learnings.md": long_text},
             monkeypatch=monkeypatch,
         )
+        out = capsys.readouterr().out
     finally:
         logger.remove(sink_id)
 
@@ -132,13 +143,14 @@ async def test_action_path_caps_learnings_and_xrepo_learnings(
     assert xrepo_path is not None
     assert _read(learnings_path) == expected
     assert _read(xrepo_path) == expected
-    joined = " ".join(messages)
     for name in ("learnings.md", "xrepo-learnings.md"):
         assert any(name in message for message in messages), (
             f"missing truncation warning naming {name}: {messages}"
         )
-    assert str(len(long_text)) in joined
-    assert str(len(expected)) in joined
+        assert name in out
+    assert "::warning::" in out
+    assert str(len(long_text)) in out
+    assert str(len(expected)) in out
 
 
 @pytest.mark.asyncio
