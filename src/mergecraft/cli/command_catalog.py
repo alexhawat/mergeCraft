@@ -38,7 +38,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "models": "experimental",
     "opencode": "experimental",
     "provider": "core",
-    "report": "experimental",
     "requirements": "experimental",
     "review": "core",
     "run": "experimental",
@@ -143,9 +142,6 @@ _ENTRIES: dict[str, CommandEntry] = {
         "run",
         False,
         "Open the local visual editor for review pipelines.",
-    ),
-    "report": CommandEntry(
-        "report_cmd", "run", False, "Write review metrics from stored evidence packets."
     ),
     "watch": CommandEntry(
         "watch_cmd",
