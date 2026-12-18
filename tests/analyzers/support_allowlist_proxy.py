@@ -145,8 +145,6 @@ def _copy_socket(src: socket.socket, dst: socket.socket) -> None:
         try:
             dst.shutdown(socket.SHUT_WR)
         except OSError as exc:
-            # The peer may have closed or reset first; any other socket error
-            # is a real proxy failure and must not be hidden.
             if exc.errno != errno.ENOTCONN:
                 raise
 

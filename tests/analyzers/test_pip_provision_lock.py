@@ -55,7 +55,7 @@ def fake_subprocess(monkeypatch: pytest.MonkeyPatch) -> _FakeSubprocess:
 
 
 def test_concurrent_provisioning_installs_once_and_returns_one_path(
-    tmp_path: Path, fake_subprocess: _FakeSubprocess
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_subprocess: _FakeSubprocess
 ) -> None:
     from contextlib import contextmanager
 
@@ -91,8 +91,8 @@ def test_concurrent_provisioning_installs_once_and_returns_one_path(
         except BaseException as exc:
             errors.append(exc)
 
+    monkeypatch.setattr(provision, "cache_provision_lock", counting_lock)
     threads = [threading.Thread(target=_worker) for _ in range(4)]
-    provision.cache_provision_lock = counting_lock
     try:
         threads[0].start()
         assert fake_subprocess.install_started.wait(timeout=5), "install never started"
@@ -106,7 +106,6 @@ def test_concurrent_provisioning_installs_once_and_returns_one_path(
             thread.join(timeout=30)
     finally:
         fake_subprocess.release_install.set()
-        provision.cache_provision_lock = real_lock
 
     assert not errors, f"concurrent provisioning raised: {errors!r}"
     assert len(results) == 4

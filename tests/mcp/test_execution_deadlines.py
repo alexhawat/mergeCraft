@@ -531,8 +531,6 @@ async def test_repeated_cancellation_joins_only_started_work(started_before_canc
     if started_before_cancel:
         await asyncio.wait_for(work_started.wait(), timeout=5)
     else:
-        # Let the queued operation reach its executor submission while the
-        # sibling occupies the only worker.
         await asyncio.sleep(0)
         await asyncio.sleep(0)
     try:

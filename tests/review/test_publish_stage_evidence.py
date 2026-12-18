@@ -51,7 +51,6 @@ class _SlowAfterAcceptGitHub(RecordingReviewGitHub):
         self, owner: str, repo: str, pull_number: int, **payload: Any
     ) -> dict[str, Any]:
         await super().create_review(owner, repo, pull_number, **payload)
-        # Stay pending until the stage bound cancels this call.
         await asyncio.Event().wait()
         raise AssertionError("unreachable")
 

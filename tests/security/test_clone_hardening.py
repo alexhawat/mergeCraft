@@ -208,8 +208,6 @@ def test_token_never_appears_in_process_argv(
     monkeypatch.setattr(subprocess, "run", _recording_run)
     acquire = _acquire()
     source = _review_source(url="https://github.com/owner/repo.git", token=token)
-    # The clone is expected to fail in the hermetic unit environment; the
-    # assertion is about the argv the real git calls carried.
     with pytest.raises((CloneAuthError, RuntimeError)):
         acquire(source, dest=tmp_path / "dest")
 
