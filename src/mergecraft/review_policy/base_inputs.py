@@ -218,10 +218,15 @@ def event_base_sha(event: Mapping[str, Any] | None) -> str:
 
 
 def _write_inputs(dest: Path, files: Mapping[str, BaseFile]) -> None:
+    from mergecraft.utils.learnings import MAX_LEARNINGS_LENGTH, truncate_at_line_boundary
+
     target = dest / _OPERATOR_INPUT_DIR
     target.mkdir(parents=True, exist_ok=True)
     for name, resolved in files.items():
-        (target / name).write_text(resolved.text, encoding="utf-8")
+        text = resolved.text
+        if name in _CAPPED_LEARNINGS_INPUTS:
+            text = truncate_at_line_boundary(text, MAX_LEARNINGS_LENGTH)
+        (target / name).write_text(text, encoding="utf-8")
 
 
 async def resolve_operator_inputs(

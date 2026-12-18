@@ -79,8 +79,8 @@ def truncate_at_line_boundary(text: str, max_length: int = MAX_LEARNINGS_LENGTH)
     return truncated
 
 
-def cap_learnings_text(text: str, *, path: Path | str) -> str:
-    """Cap one learnings text at the review limit, warning once when cut.
+def cap_learnings_text(text: str, *, path: Path) -> str:
+    """Cap one learnings text at the review limit, warning when cut.
 
     Args:
         text: The learnings text to bound.
@@ -122,7 +122,7 @@ def load_learnings_text(path: Path) -> str | None:
     return cap_learnings_text(text, path=path)
 
 
-def _warn_truncated_learnings(path: Path | str, *, original: int, kept: int) -> None:
+def _warn_truncated_learnings(path: Path, *, original: int, kept: int) -> None:
     """Report one truncated learnings file to the log and the workflow annotations."""
     from mergecraft.utils import gha_log
 
@@ -161,7 +161,7 @@ async def read_learnings_file(path: str) -> str | None:
         raw = Path(path).read_text(encoding="utf-8")
     except OSError:
         return None
-    return cap_learnings_text(raw.strip(), path=path)
+    return cap_learnings_text(raw.strip(), path=Path(path))
 
 
 def _has_durable_persist_path() -> bool:
