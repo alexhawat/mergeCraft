@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 from mergecraft import cli
+from mergecraft.cli.app import app
 from scripts import helper  # pyright: ignore[reportAttributeAccessIssue]
 
 
@@ -29,7 +30,7 @@ def test_calls_subprocess() -> None:
 def test_calls_cli_runner_invoke() -> None:
     from typer.testing import CliRunner
 
-    CliRunner().invoke(cli, ["--help"])
+    CliRunner().invoke(app, ["--help"])
     _ = Path("docs/guide.md").read_text(encoding="utf-8")
 
 
