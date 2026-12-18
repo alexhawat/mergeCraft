@@ -29,7 +29,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "config": "experimental",
     "doctor": "core",
     "eval": "internal",
-    "evidence": "experimental",
     "explain": "experimental",
     "findings": "experimental",
     "friend": "experimental",
@@ -243,9 +242,6 @@ _ENTRIES: dict[str, CommandEntry] = {
         "app",
         True,
         "Explain cross-repo contract findings from SHA-pinned linked repositories.",
-    ),
-    "evidence": CommandEntry(
-        "evidence_cmd", "app", True, "Show and verify evidence packets for a finding."
     ),
     "findings": CommandEntry(
         "findings_cmd",
