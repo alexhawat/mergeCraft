@@ -41,7 +41,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "review": "core",
     "tracing": "experimental",
     "update": "experimental",
-    "verify-behavior": "experimental",
     "version": "internal",
     "watch": "experimental",
     "workflow": "core",
@@ -150,12 +149,6 @@ _ENTRIES: dict[str, CommandEntry] = {
         "run",
         False,
         "Reinstall mergecraft at the latest release, keeping installed extras.",
-    ),
-    "verify-behavior": CommandEntry(
-        "verify_behavior_cmd",
-        "run",
-        False,
-        "Reproduce a bug or verify acceptance criteria in a running app.",
     ),
     "review": CommandEntry(
         "diff_review_cmd",
