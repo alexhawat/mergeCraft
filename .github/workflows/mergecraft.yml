@@ -167,7 +167,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Skip only an explicit zero. toJSON distinguishes missing counts (including
+  # manual dispatch) from zero. Repeat on the two jobs that use always().
   changes:
+    if: toJSON(github.event.pull_request.changed_files) != '0'
     uses: ./.github/workflows/classify-pr.yml
 
   image-review:
@@ -219,6 +222,7 @@ jobs:
     name: mergecraft wait for CI
     if: >-
       always() && needs.changes.outputs.image_only != 'true' &&
+      toJSON(github.event.pull_request.changed_files) != '0' &&
       (github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false) &&
       github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
@@ -371,6 +375,7 @@ jobs:
     # synchronize, while user.login stays dependabot[bot].
     if: >-
       always() && needs.changes.outputs.image_only != 'true' &&
+      toJSON(github.event.pull_request.changed_files) != '0' &&
       (github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false) &&
       github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
