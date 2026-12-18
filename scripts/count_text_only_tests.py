@@ -93,17 +93,18 @@ def _fixture_functions(
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         for dec in node.decorator_list:
-            text = ast.unparse(dec)
-            if "fixture" in text:
-                fixtures[node.name] = node
-                if isinstance(dec, ast.Call):
-                    for kw in dec.keywords:
-                        if (
-                            kw.arg == "name"
-                            and isinstance(kw.value, ast.Constant)
-                            and isinstance(kw.value.value, str)
-                        ):
-                            fixtures[kw.value.value] = node
+            target = dec.func if isinstance(dec, ast.Call) else dec
+            if _dotted(target) not in {"fixture", "pytest.fixture", "pytest_asyncio.fixture"}:
+                continue
+            fixtures[node.name] = node
+            if isinstance(dec, ast.Call):
+                for kw in dec.keywords:
+                    if (
+                        kw.arg == "name"
+                        and isinstance(kw.value, ast.Constant)
+                        and isinstance(kw.value.value, str)
+                    ):
+                        fixtures[kw.value.value] = node
     return fixtures
 
 
@@ -187,10 +188,25 @@ def _call_closure(
     return order
 
 
+def _open_mode_is_read_only(node: ast.Call, *, mode_index: int) -> bool:
+    mode_node: ast.expr | None = None
+    if len(node.args) > mode_index:
+        mode_node = node.args[mode_index]
+    for kw in node.keywords:
+        if kw.arg == "mode":
+            mode_node = kw.value
+    if isinstance(mode_node, ast.Constant) and isinstance(mode_node.value, str):
+        mode = mode_node.value
+        return "r" in mode or "+" in mode
+    return True
+
+
 def _is_read_call(node: ast.Call) -> bool:
     func = node.func
     if isinstance(func, ast.Name) and func.id == "open":
-        return True
+        return _open_mode_is_read_only(node, mode_index=1)
+    if isinstance(func, ast.Attribute) and func.attr == "open":
+        return _open_mode_is_read_only(node, mode_index=0)
     return isinstance(func, ast.Attribute) and func.attr in READ_ATTRS
 
 

@@ -135,15 +135,6 @@ def check_test_honesty(
     exit_code = 0
     if blocking_new:
         exit_code = 1
-    current_fps = {f.fingerprint for f in result.findings}
-    stale = sorted(fp for fp in baseline.fingerprints if fp not in current_fps)
-    if stale:
-        print(
-            f"test-honesty stale baseline: {len(stale)} fingerprint(s) match no current "
-            "finding; run `make test-honesty-prune`.",
-            file=sys.stderr,
-        )
-        exit_code = 1
     if not skip_ruff:
         ruff_code = run_ruff_test_honesty(repo=repo)
         if ruff_code != 0:
@@ -201,6 +192,16 @@ def main(argv: list[str] | None = None) -> int:
         baseline=baseline,
         skip_ruff=args.skip_ruff,
     )
+    if not args.paths:
+        current_fps = {f.fingerprint for f in result.findings if f.rule != RULE_BROAD_RAISES}
+        stale = sorted(fp for fp in baseline.fingerprints if fp not in current_fps)
+        if stale:
+            print(
+                f"test-honesty stale baseline: {len(stale)} fingerprint(s) match no current "
+                "finding; run `make test-honesty-prune`.",
+                file=sys.stderr,
+            )
+            exit_code = 1
     blocking_new = [f for f in new_findings if f.level == "error"]
     warnings_new = [f for f in new_findings if f.level == "warning"]
     print(

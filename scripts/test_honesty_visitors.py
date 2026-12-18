@@ -172,14 +172,54 @@ def _module_under_test(rel_path: str) -> str | None:
     return f"mergecraft.{stem}"
 
 
+def _pytest_aliases(tree: ast.Module) -> tuple[set[str], set[str]]:
+    """Return module aliases for pytest and callable aliases for pytest.raises."""
+    modules = {"pytest"}
+    raises = {"raises"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "pytest":
+                    modules.add(alias.asname or "pytest")
+        elif isinstance(node, ast.ImportFrom) and node.module == "pytest":
+            for alias in node.names:
+                if alias.name == "raises":
+                    raises.add(alias.asname or "raises")
+    changed = True
+    while changed:
+        changed = False
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Assign) or len(node.targets) != 1:
+                continue
+            target = node.targets[0]
+            if not isinstance(target, ast.Name):
+                continue
+            dotted = _dotted_name(node.value)
+            if dotted is None or not dotted.endswith(".raises"):
+                continue
+            if dotted.rpartition(".")[0] in modules and target.id not in raises:
+                raises.add(target.id)
+                changed = True
+    return modules, raises
+
+
 class _HonestyVisitor(ast.NodeVisitor):
-    def __init__(self, *, rel_path: str, lines: list[str]) -> None:
+    def __init__(
+        self,
+        *,
+        rel_path: str,
+        lines: list[str],
+        pytest_modules: set[str] | None = None,
+        raises_names: set[str] | None = None,
+    ) -> None:
         self.rel_path = rel_path
         self.lines = lines
         self.findings: list[HonestyFinding] = []
         self._under_test = _module_under_test(rel_path)
         self._current_func = "<module>"
         self._anchor_seq: dict[tuple[str, str, str], int] = {}
+        self._pytest_modules = pytest_modules or {"pytest"}
+        self._raises_names = raises_names or {"raises"}
 
     def _scoped_anchor(self, rule: str, base: str) -> str:
         """Return ``func:base#n`` with a per-function occurrence index."""
@@ -193,18 +233,27 @@ class _HonestyVisitor(ast.NodeVisitor):
             return
         self.findings.append(finding)
 
+    def _is_pytest_raises(self, node: ast.Call) -> bool:
+        name = _dotted_name(node.func)
+        if name is None:
+            return False
+        if name in self._raises_names:
+            return True
+        parts = name.split(".")
+        return len(parts) == 2 and parts[1] == "raises" and parts[0] in self._pytest_modules
+
     def visit_Call(self, node: ast.Call) -> None:
-        if _dotted_name(node.func) in {"pytest.raises", "raises"}:
+        if self._is_pytest_raises(node):
             expected = _raises_expected_exception(node)
             if expected is not None and _is_broad_exception(expected):
-                assert_expr = ast.unparse(expected) if hasattr(ast, "unparse") else "Exception"
+                expected_text = ast.unparse(expected)
                 base = _source_line_anchor(self.lines, node.lineno, prefix="raises:")
                 self.findings.append(
                     HonestyFinding(
                         path=self.rel_path,
                         line_no=node.lineno,
                         rule=RULE_BROAD_RAISES,
-                        detail=f"pytest.raises({assert_expr}) catches too much",
+                        detail=f"pytest.raises({expected_text}) catches too much",
                         anchor=self._scoped_anchor(RULE_BROAD_RAISES, base),
                     )
                 )
@@ -491,7 +540,7 @@ def _is_broad_exception(node: ast.expr) -> bool:
 
 
 def _nonempty_guard_before(previous: ast.stmt | None, node: ast.For) -> bool:
-    """D3: an immediately preceding non-empty guard makes a ``for`` body run once."""
+    """Return whether an immediately preceding guard makes a ``for`` body run once."""
     if previous is None or not isinstance(previous, ast.Assert):
         return False
     if not isinstance(node.iter, ast.Name):
@@ -576,7 +625,13 @@ def scan_file(path: Path, *, repo: Path) -> HonestyScanResult:
         tree = ast.parse(source, filename=rel)
     except SyntaxError:
         return HonestyScanResult()
-    visitor = _HonestyVisitor(rel_path=rel, lines=lines)
+    pytest_modules, raises_names = _pytest_aliases(tree)
+    visitor = _HonestyVisitor(
+        rel_path=rel,
+        lines=lines,
+        pytest_modules=pytest_modules,
+        raises_names=raises_names,
+    )
     visitor.visit(tree)
     return HonestyScanResult(findings=visitor.findings)
 

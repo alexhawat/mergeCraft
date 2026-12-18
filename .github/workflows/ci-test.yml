@@ -97,6 +97,8 @@ jobs:
           python-version: "3.14"
       - name: Lint
         if: needs.changes.outputs.code == 'true'
+        env:
+          MERGECRAFT_TEST_TYPE_BASE: ${{ github.event.pull_request.base.sha }}
         run: make lint
       - name: Type check
         if: needs.changes.outputs.code == 'true'

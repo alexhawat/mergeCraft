@@ -47,7 +47,7 @@ from count_text_only_tests import (  # noqa: E402  # import after sys.path boots
 REPO = Path(__file__).resolve().parents[1]
 BASE_ENV = "MERGECRAFT_TEST_TYPE_BASE"
 DEFAULT_BASE = "origin/main"
-_ALLOW_COMMENT = re.compile(r"#\s*honesty:\s*allow", re.IGNORECASE)
+_ALLOW_COMMENT = re.compile(r"#\s*honesty:\s*allow\s+\S", re.IGNORECASE)
 _HONESTY_FILE = "scripts/test_honesty_baseline.json"
 _TEXT_ONLY_FILE = "scripts/text_only_tests_baseline.json"
 _PYRIGHT_FILE = "scripts/pyright_tests_baseline.json"
@@ -95,36 +95,41 @@ def _fingerprints(data: dict[str, Any], *, label: str) -> list[str]:
     return entries
 
 
-def _count_field(data: dict[str, Any], keys: tuple[str, ...]) -> int | None:
-    for key in keys:
-        value = data.get(key)
-        if isinstance(value, int) and not isinstance(value, bool):
-            return value
-    return None
+def _validate_fingerprint_baseline(
+    data: dict[str, Any], *, label: str, count_key: str
+) -> tuple[list[str], list[str]]:
+    """Validate fingerprint baseline shape; return ``(fingerprints, errors)``."""
+    errors: list[str] = []
+    try:
+        fingerprints = _fingerprints(data, label=label)
+    except ValueError as exc:
+        return [], [f"{label}: invalid baseline ({exc})"]
+    documented = data.get(count_key)
+    if not isinstance(documented, int) or isinstance(documented, bool):
+        errors.append(f"{label}: missing integer {count_key}")
+    elif documented != len(fingerprints):
+        errors.append(
+            f"{label}: {count_key} {documented} does not match {len(fingerprints)} fingerprints"
+        )
+    if len(set(fingerprints)) != len(fingerprints):
+        errors.append(f"{label}: duplicate fingerprints in baseline")
+    return fingerprints, errors
 
 
 def _check_fingerprint_baseline(
     rel: str,
     *,
-    count_keys: tuple[str, ...],
+    count_key: str,
     base_text: str | None,
 ) -> list[str]:
     path = _path(rel)
     if not path.is_file():
         return [f"missing baseline file {rel}"]
-    errors: list[str] = []
     try:
         head = _load_json_file(path)
-        head_fps = _fingerprints(head, label=rel)
     except (OSError, ValueError) as exc:
         return [f"{rel}: invalid baseline ({exc})"]
-    documented = _count_field(head, count_keys)
-    if documented is not None and documented != len(head_fps):
-        errors.append(
-            f"{rel}: count field {documented} does not match {len(head_fps)} fingerprints"
-        )
-    if len(set(head_fps)) != len(head_fps):
-        errors.append(f"{rel}: duplicate fingerprints in baseline")
+    head_fps, errors = _validate_fingerprint_baseline(head, label=rel, count_key=count_key)
     if base_text is None:
         return errors
     try:
@@ -142,37 +147,43 @@ def _check_fingerprint_baseline(
     return errors
 
 
+def _validate_pyright_baseline(
+    data: dict[str, Any], *, label: str
+) -> tuple[int, dict[str, int], list[str]]:
+    """Validate ``{total, files}`` shape; return ``(total, files, errors)``."""
+    errors: list[str] = []
+    try:
+        files_raw = data.get("files")
+        total = data.get("total")
+        if not isinstance(files_raw, dict) or not isinstance(total, int) or isinstance(total, bool):
+            raise ValueError("pyright baseline requires integer total and object files")
+        files = {str(key): int(value) for key, value in files_raw.items()}
+    except (ValueError, TypeError) as exc:
+        return 0, {}, [f"{label}: invalid baseline ({exc})"]
+    if total != sum(files.values()):
+        errors.append(
+            f"{label}: total {total} does not match sum of file entries {sum(files.values())}"
+        )
+    return total, files, errors
+
+
 def _check_pyright_baseline(rel: str, *, base_text: str | None) -> list[str]:
     path = _path(rel)
     if not path.is_file():
         return [f"missing baseline file {rel}"]
-    errors: list[str] = []
     try:
         head = _load_json_file(path)
-        head_files_raw = head.get("files")
-        head_total = head.get("total")
-        if not isinstance(head_files_raw, dict) or not isinstance(head_total, int):
-            raise ValueError("pyright baseline requires integer total and object files")
-        head_files = {str(key): int(value) for key, value in head_files_raw.items()}
-    except (OSError, ValueError, TypeError) as exc:
+    except (OSError, ValueError) as exc:
         return [f"{rel}: invalid baseline ({exc})"]
-    if head_total != sum(head_files.values()):
-        errors.append(
-            f"{rel}: total {head_total} does not match sum of file entries "
-            f"{sum(head_files.values())}"
-        )
+    head_total, head_files, errors = _validate_pyright_baseline(head, label=rel)
     if base_text is None:
         return errors
     try:
         base = json.loads(base_text)
         if not isinstance(base, dict):
             raise ValueError("base baseline is not a JSON object")
-        base_files_raw = base.get("files")
-        base_total = base.get("total")
-        if not isinstance(base_files_raw, dict) or not isinstance(base_total, int):
-            raise ValueError("base pyright baseline requires integer total and object files")
-        base_files = {str(key): int(value) for key, value in base_files_raw.items()}
-    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        base_total, base_files, _base_errors = _validate_pyright_baseline(base, label=f"base {rel}")
+    except (ValueError, json.JSONDecodeError) as exc:
         return [*errors, f"{rel}: invalid base baseline ({exc})"]
     if head_total > base_total:
         errors.append(f"{rel}: total rose from {base_total} to {head_total}")
@@ -225,15 +236,9 @@ def _check_text_only_in_tree() -> list[str]:
         return [f"missing baseline file {rel}"]
     try:
         baseline = _load_json_file(path)
-        baseline_fps = _fingerprints(baseline, label=rel)
     except (OSError, ValueError) as exc:
         return [f"{rel}: invalid baseline ({exc})"]
-    errors: list[str] = []
-    documented = _count_field(baseline, ("total", "violation_count"))
-    if documented is not None and documented != len(baseline_fps):
-        errors.append(
-            f"{rel}: count field {documented} does not match {len(baseline_fps)} fingerprints"
-        )
+    baseline_fps, errors = _validate_fingerprint_baseline(baseline, label=rel, count_key="total")
     current = sorted(
         item.fingerprint for item in scan_text_only(REPO) if item.category in RATCHETED_CATEGORIES
     )
@@ -255,6 +260,14 @@ def _check_text_only_in_tree() -> list[str]:
     return errors
 
 
+def _fail(errors: list[str]) -> int:
+    """Print ratchet failures and return the failure exit code."""
+    print("check_test_ratchets FAILED:", file=sys.stderr)
+    for error in errors:
+        print(f"  - {error}", file=sys.stderr)
+    return 1
+
+
 def _run_base_check(base_name: str) -> int:
     errors: list[str] = []
     base = _resolve_base(base_name)
@@ -264,18 +277,25 @@ def _run_base_check(base_name: str) -> int:
             "running in-tree checks only.",
             file=sys.stderr,
         )
+        errors.extend(
+            _check_fingerprint_baseline(_HONESTY_FILE, count_key="violation_count", base_text=None)
+        )
+        errors.extend(
+            _check_fingerprint_baseline(_TEXT_ONLY_FILE, count_key="total", base_text=None)
+        )
+        errors.extend(_check_pyright_baseline(_PYRIGHT_FILE, base_text=None))
     else:
         errors.extend(
             _check_fingerprint_baseline(
                 _HONESTY_FILE,
-                count_keys=("violation_count",),
+                count_key="violation_count",
                 base_text=_base_file(base, _HONESTY_FILE),
             )
         )
         errors.extend(
             _check_fingerprint_baseline(
                 _TEXT_ONLY_FILE,
-                count_keys=("total", "violation_count"),
+                count_key="total",
                 base_text=_base_file(base, _TEXT_ONLY_FILE),
             )
         )
@@ -291,10 +311,7 @@ def _run_base_check(base_name: str) -> int:
             errors.append(f"honesty: allow count grew from {base_allows} to {current_allows}")
     errors.extend(_check_text_only_in_tree())
     if errors:
-        print("check_test_ratchets FAILED:", file=sys.stderr)
-        for error in errors:
-            print(f"  - {error}", file=sys.stderr)
-        return 1
+        return _fail(errors)
     if base is not None:
         print("check_test_ratchets OK")
     return 0
@@ -364,7 +381,7 @@ def _run_pyright_check(*, prune: bool) -> int:
         if current:
             print(
                 f"check_test_ratchets FAILED: missing {_PYRIGHT_FILE} "
-                "(run `make pyright-tests-ratchet -- --prune`)",
+                "(run `make pyright-tests-ratchet PYRIGHT_TESTS_RATCHET_ARGS=--prune`)",
                 file=sys.stderr,
             )
             return 1
@@ -372,13 +389,16 @@ def _run_pyright_check(*, prune: bool) -> int:
         return 0
     try:
         baseline = _load_json_file(path)
-        files_raw = baseline.get("files")
-        total = baseline.get("total")
-        if not isinstance(files_raw, dict) or not isinstance(total, int):
-            raise ValueError("pyright baseline requires integer total and object files")
-        baseline_files = {str(key): int(value) for key, value in files_raw.items()}
-    except (OSError, ValueError, TypeError) as exc:
+    except (OSError, ValueError) as exc:
         print(f"check_test_ratchets: invalid {_PYRIGHT_FILE}: {exc}", file=sys.stderr)
+        return 2
+    total, baseline_files, baseline_errors = _validate_pyright_baseline(
+        baseline, label=_PYRIGHT_FILE
+    )
+    if baseline_errors:
+        print(
+            f"check_test_ratchets: invalid {_PYRIGHT_FILE}: {baseline_errors[0]}", file=sys.stderr
+        )
         return 2
     current_total = sum(current.values())
     errors: list[str] = []
@@ -401,10 +421,7 @@ def _run_pyright_check(*, prune: bool) -> int:
         print(f"check_test_ratchets: pruned pyright baseline: total {total} -> {current_total}")
         return 0
     if errors:
-        print("check_test_ratchets FAILED:", file=sys.stderr)
-        for error in errors:
-            print(f"  - {error}", file=sys.stderr)
-        return 1
+        return _fail(errors)
     print(f"check_test_ratchets: pyright tests ratchet OK ({current_total} baselined errors)")
     return 0
 
