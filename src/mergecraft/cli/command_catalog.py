@@ -33,7 +33,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "friend": "experimental",
     "gha": "internal",
     "init": "core",
-    "learnings": "experimental",
     "lens": "experimental",
     "mcp": "experimental",
     "memory": "experimental",
@@ -198,12 +197,6 @@ _ENTRIES: dict[str, CommandEntry] = {
         "Review a local git diff offline (no GitHub Action / PR posting).",
     ),
     "gha": CommandEntry("gha_cmd", "app", True, "Run the GitHub Action runtime flow."),
-    "learnings": CommandEntry(
-        "learnings_cmd",
-        "app",
-        True,
-        "Inspect the provenance-gated learnings file for a repository.",
-    ),
     "memory": CommandEntry(
         "memory_cmd",
         "app",
