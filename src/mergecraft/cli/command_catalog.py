@@ -26,7 +26,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "agent-local": "experimental",
     "agents": "experimental",
     "auth": "core",
-    "cache": "experimental",
     "capabilities": "experimental",
     "config": "experimental",
     "context": "experimental",
@@ -115,9 +114,6 @@ _ENTRIES: dict[str, CommandEntry] = {
     ),
     "lens": CommandEntry("lens_cmd", "app", True, "Inspect and test bundled review lenses."),
     "mcp": CommandEntry("mcp_cmd", "app", True, "Serve mergeCraft MCP tools to external clients."),
-    "cache": CommandEntry(
-        "cache_cmd", "app", True, "Inspect and maintain the mergeCraft run cache."
-    ),
     "context": CommandEntry(
         "context_cmd", "app", True, "Inspect repository context retrieval for a scope."
     ),
