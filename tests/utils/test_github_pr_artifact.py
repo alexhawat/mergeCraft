@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from mergecraft.utils.github import GitHubClient
+from tests.support.github_error_bodies import github_error_entry
 
 _SHA = "0123456789abcdef0123456789abcdef01234567"
 
@@ -121,13 +122,14 @@ async def test_put_pull_artifact_propagates_http_errors_without_retrying(status:
     assert raised.value.response.status_code == status
 
 
-async def test_put_pull_artifact_500_is_not_replayed() -> None:
+async def test_put_pull_artifact_5xx_is_not_replayed() -> None:
     calls = 0
+    entry = github_error_entry("server_error_502")
 
     def handler(request: httpx.Request) -> httpx.Response:
         nonlocal calls
         calls += 1
-        return httpx.Response(500, json={"message": "boom"})
+        return httpx.Response(entry.status, json=entry.body)
 
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(handler), base_url="https://api.github.com"
