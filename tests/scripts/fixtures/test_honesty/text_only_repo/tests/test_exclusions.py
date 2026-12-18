@@ -1,4 +1,4 @@
-"""Negative text-only fixtures: each D7 exclusion keeps a test out of the count."""
+"""Negative text-only fixtures: each exclusion keeps a test out of the count."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def test_calls_subprocess() -> None:
 def test_calls_cli_runner_invoke() -> None:
     from typer.testing import CliRunner
 
-    CliRunner().invoke(getattr(cli, "app"), ["--help"])
+    CliRunner().invoke(cli, ["--help"])
     _ = Path("docs/guide.md").read_text(encoding="utf-8")
 
 

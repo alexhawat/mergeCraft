@@ -1,4 +1,4 @@
-"""Unit tests for ``scripts/count_text_only_tests.py`` (D7 text-only measure)."""
+"""Unit tests for ``scripts/count_text_only_tests.py`` (text-only measure)."""
 
 from __future__ import annotations
 

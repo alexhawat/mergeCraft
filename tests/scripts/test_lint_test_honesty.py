@@ -352,3 +352,34 @@ def test_d3_still_flagged_shapes_stay_conditional(visitors) -> None:
     result = visitors.scan_file(_FIXTURES / "violation_guarded_loop_shapes.py", repo=_ROOT)
     hits = [finding for finding in result.findings if finding.rule == "conditional_assert"]
     assert len(hits) == 5
+
+
+def test_scan_flags_broad_raises_through_import_aliases(visitors, tmp_path: Path) -> None:
+    path = tmp_path / "tests" / "test_alias.py"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "import pytest as pt\n"
+        "from pytest import raises as r\n\n"
+        "def test_alias_calls() -> None:\n"
+        "    with pt.raises(Exception):\n"
+        '        raise RuntimeError("boom")\n'
+        "    with r(BaseException):\n"
+        '        raise RuntimeError("boom")\n'
+        "    with r((ValueError, Exception)):\n"
+        '        raise ValueError("boom")\n',
+        encoding="utf-8",
+    )
+    result = visitors.scan_file(path, repo=tmp_path)
+    hits = [finding for finding in result.findings if finding.rule == "broad_raises"]
+    assert len(hits) == 3
+
+
+def test_partial_scan_does_not_call_unrelated_baseline_entries_stale(
+    checker, baseline_repo: Path
+) -> None:
+    _write_baseline(
+        baseline_repo,
+        [_OLD_FINGERPRINT, "tests/test_other.py:sleep_constant:test_other:time.sleep(1)#1"],
+    )
+    target = str(baseline_repo / "tests" / "test_old.py")
+    assert checker.main([target, "--skip-ruff"]) == 0
