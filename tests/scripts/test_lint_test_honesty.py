@@ -299,7 +299,6 @@ def test_baseline_prune_refuses_partial_scan(checker, baseline_repo: Path) -> No
     assert not (baseline_repo / "baseline.json").exists()
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_stale_baseline_fingerprint_fails_the_lint(checker, baseline_repo: Path, capsys) -> None:
     _write_baseline(
         baseline_repo,
@@ -309,7 +308,6 @@ def test_stale_baseline_fingerprint_fails_the_lint(checker, baseline_repo: Path,
     assert "make test-honesty-prune" in capsys.readouterr().err
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_write_baseline_option_is_gone(checker, baseline_repo: Path) -> None:
     code = 0
     try:
@@ -320,7 +318,6 @@ def test_write_baseline_option_is_gone(checker, baseline_repo: Path) -> None:
     assert not (baseline_repo / "baseline.json").exists()
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_scan_flags_broad_raises_in_each_spelling(visitors) -> None:
     result = visitors.scan_file(_FIXTURES / "violation_broad_raises.py", repo=_ROOT)
     hits = [finding for finding in result.findings if finding.rule == "broad_raises"]
@@ -333,7 +330,6 @@ def test_scan_does_not_flag_narrow_raises(visitors) -> None:
     assert not [finding for finding in result.findings if finding.rule == "broad_raises"]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_broad_raises_cannot_be_baselined(checker, visitors) -> None:
     target = _FIXTURES / "violation_broad_raises.py"
     result = visitors.scan_file(target, repo=_ROOT)
@@ -347,7 +343,6 @@ def test_broad_raises_cannot_be_baselined(checker, visitors) -> None:
     assert any(item.rule == "broad_raises" for item in new)
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_d3_guarded_for_loops_are_unconditional(visitors) -> None:
     result = visitors.scan_file(_FIXTURES / "allowed_guarded_loop.py", repo=_ROOT)
     assert [finding for finding in result.findings if finding.rule == "conditional_assert"] == []

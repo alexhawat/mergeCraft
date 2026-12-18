@@ -187,7 +187,6 @@ def test_default_scope_still_skips_modified_modules(
     assert not checked.exists()
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_touched_scope_checks_modified_modules(
     repo: Path, checked: Path, monkeypatch: MonkeyPatch
 ) -> None:
