@@ -243,17 +243,19 @@ async def test_integrity_gate_through_run(
 
     _assert_in_checkout_scratch(ctx, tracked)
     if mutate:
-        assert result.success is False
-        assert result.error is not None
-        assert _INTEGRITY_ERROR in result.error
-        return
-    if run_path == "session_error":
-        assert result.success is False
-        assert result.error == "failed to create opencode session: server busy"
-        assert _INTEGRITY_ERROR not in result.error
-        return
-    assert result.success is True
-    assert result.error is None
+        expected_success = False
+        error_ok = result.error is not None and _INTEGRITY_ERROR in result.error
+    elif run_path == "session_error":
+        expected_success = False
+        error_ok = (
+            result.error == "failed to create opencode session: server busy"
+            and _INTEGRITY_ERROR not in result.error
+        )
+    else:
+        expected_success = True
+        error_ok = result.error is None
+    assert result.success is expected_success
+    assert error_ok, f"{run_path=} {mutate=} raised {result.error!r}"
 
 
 async def test_opencode_auth_write_does_not_trip_gate_for_in_checkout_scratch(

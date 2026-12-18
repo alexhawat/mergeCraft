@@ -81,10 +81,10 @@ def test_gitleaks_hook_is_present_and_sha_pinned() -> None:
 
 def test_every_non_local_rev_is_a_sha_with_a_version_comment() -> None:
     raw = _PRE_COMMIT.read_text(encoding="utf-8")
-    for repo in _repos():
+    repos = [repo for repo in _repos() if str(repo.get("repo", "")) != _LOCAL_REPO]
+    assert repos
+    for repo in repos:
         url = str(repo.get("repo", ""))
-        if url == _LOCAL_REPO:
-            continue
         rev = str(repo.get("rev", ""))
         assert _SHA_REV.fullmatch(rev), f"{url} rev must be a 40-character SHA, got {rev!r}"
         line = re.search(rf"^\s*rev:\s*{re.escape(rev)}\b.*$", raw, re.MULTILINE)
@@ -95,7 +95,9 @@ def test_every_non_local_rev_is_a_sha_with_a_version_comment() -> None:
 
 
 def test_pin_tracking_repos_are_frozen_to_known_shas() -> None:
-    for url, (sha, version) in _FROZEN_REVS.items():
+    frozen = list(_FROZEN_REVS.items())
+    assert frozen
+    for url, (sha, version) in frozen:
         repo = _find(url)
         assert repo.get("rev") == sha, f"{url} must freeze to {sha}, got {repo.get('rev')!r}"
         raw = _PRE_COMMIT.read_text(encoding="utf-8")

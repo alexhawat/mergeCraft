@@ -123,6 +123,7 @@ def test_review_and_gate_steps_stay_gated_on_has_auth(relative: str) -> None:
     names = ["Fail when mergeCraft would not approve"]
     if relative != _SELF_WORKFLOW:
         names.append("mergeCraft PR review")
+    assert names
     for name in names:
         assert _HAS_AUTH_TRUE_GATE in by_name[name]["if"], name
 
