@@ -673,12 +673,20 @@ def _run_opencode_cli_streaming(
                 status_code=status_code,
                 returncode=returncode,
             )
+            metadata = provider_error_metadata(
+                kind=kind, returncode=returncode, retryable_hint=is_retryable_hint
+            )
+            if kind == "other" and status_code == 404:
+                # The real unknown-model event carries a plain data.message and
+                # statusCode 404 separately. The classifier returns ``other``,
+                # but the error string omits the status, so make the decision
+                # explicit: prose inference must not treat billing words in
+                # the message as retryable failover.
+                metadata = {**metadata, "retryable": False}
             return AgentResult(
                 success=False,
                 error=f"opencode reported an error: {stream_error}",
-                metadata=provider_error_metadata(
-                    kind=kind, returncode=returncode, retryable_hint=is_retryable_hint
-                ),
+                metadata=metadata,
                 usage=_priced_stream_usage(accumulator, ctx=ctx),
             )
         if returncode != 0:

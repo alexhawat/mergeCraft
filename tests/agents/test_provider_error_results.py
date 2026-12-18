@@ -768,6 +768,40 @@ def test_opencode_actual_unknown_model_404_event_does_not_advance(tmp_path: Path
     assert may_advance_chain(result) is False
 
 
+@pytest.mark.parametrize("code", [1, 2])
+def test_opencode_actual_unknown_model_404_billing_words_does_not_advance(
+    code: int, tmp_path: Path
+) -> None:
+    """Plain data.message plus separate statusCode 404 keeps the unknown-model guard."""
+    result = _run_opencode(
+        tmp_path,
+        [
+            {"type": "step_start", "sessionID": "o1"},
+            {
+                "type": "error",
+                "sessionID": "o1",
+                "error": {
+                    "name": "APIError",
+                    "data": {
+                        "message": (
+                            "Not Found: Model 'totally/not-a-real' does not exist; "
+                            "add credits at the portal"
+                        ),
+                        "statusCode": 404,
+                        "isRetryable": False,
+                    },
+                },
+            },
+        ],
+        code,
+    )
+
+    assert result.success is False
+    assert result.metadata.get("retryable") is False
+    assert is_retryable_failure(result) is False
+    assert may_advance_chain(result) is False
+
+
 _UNKNOWN_MODEL_WITH_BILLING_404 = json.dumps(
     {
         "name": "APIError",
