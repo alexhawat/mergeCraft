@@ -39,7 +39,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "opencode": "experimental",
     "provider": "core",
     "review": "core",
-    "support-bundle": "experimental",
     "tracing": "experimental",
     "trust": "experimental",
     "update": "experimental",
@@ -192,12 +191,6 @@ _ENTRIES: dict[str, CommandEntry] = {
     ),
     "config": CommandEntry(
         "tracing_cmd", "config_app", True, "Inspect resolved mergeCraft settings."
-    ),
-    "support-bundle": CommandEntry(
-        "support_bundle_cmd",
-        "app",
-        True,
-        "Write a gzipped support bundle with secret redaction.",
     ),
     "tracing": CommandEntry(
         "tracing_logfire_cmd", "app", True, "Trace export configuration (Logfire)."
