@@ -18,13 +18,16 @@ _FIXTURE = Path(__file__).resolve().parent / "fixtures" / "git_ls_remote_tags.tx
 
 def _recorded_tag_commits() -> dict[str, str]:
     """Parse recorded ``git ls-remote --tags`` rows into ``tag -> commit``."""
+    rows = [
+        raw_line.strip()
+        for raw_line in _FIXTURE.read_text(encoding="utf-8").splitlines()
+        if raw_line.strip()
+    ]
     commits: dict[str, str] = {}
-    for raw_line in _FIXTURE.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
+    assert rows
+    for line in rows:
         fields = line.split()
-        assert len(fields) >= 2, f"unexpected ls-remote fixture row: {raw_line!r}"
+        assert len(fields) >= 2, f"unexpected ls-remote fixture row: {line!r}"
         sha, ref = fields[0], fields[1]
         tag = ref.removeprefix("refs/tags/").removesuffix("^{}")
         commits[tag] = sha

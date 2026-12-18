@@ -65,19 +65,23 @@ def _run_step(step: dict[str, Any], tmp_path: Path, env: dict[str, str]) -> None
 
 def test_no_review_step_receives_a_packet_through_env() -> None:
     """Only ``outputs.evidence_packet != ''`` (a boolean) may reach a step's env."""
-    for step in _review_steps():
-        for key, value in (step.get("env") or {}).items():
-            text = str(value)
-            if "outputs.evidence_packet" not in text:
-                continue
-            assert "outputs.evidence_packet != ''" in text, (
-                f"step {step.get('name')!r} passes a packet through env {key}; "
-                "pass a file path instead (#923)"
-            )
+    offenders = [
+        (step.get("name"), key)
+        for step in _review_steps()
+        for key, value in (step.get("env") or {}).items()
+        if "outputs.evidence_packet" in str(value)
+        and "outputs.evidence_packet != ''" not in str(value)
+    ]
+    assert not offenders, (
+        f"step {offenders[0][0]!r} passes a packet through env {offenders[0][1]}; "
+        "pass a file path instead (#923)"
+    )
 
 
 def test_each_persist_step_copies_the_file_its_rung_wrote(tmp_path: Path) -> None:
-    for rung in _RUNGS:
+    rungs = list(_RUNGS)
+    assert rungs
+    for rung in rungs:
         runner_temp = tmp_path / rung
         evidence = runner_temp / "mergecraft"
         evidence.mkdir(parents=True)

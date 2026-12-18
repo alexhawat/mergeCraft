@@ -96,7 +96,9 @@ def test_the_allowlist_is_finding_level_and_every_entry_is_reasoned() -> None:
     allowed = dict(module.TRUFFLEHOG_ALLOWED_FINDINGS)
     assert (_CANARY, "URI") in allowed
     assert ("src/mergecraft/tracing/redaction.py", "URI") not in allowed
-    for (path, detector), reason in allowed.items():
+    items = list(allowed.items())
+    assert items
+    for (path, detector), reason in items:
         assert detector, f"{path}: an allowlist entry must name the detector, not just a path"
         assert (REPO_ROOT / path).is_file(), f"stale allowlist entry: {path}"
         assert reason.strip(), f"{path}/{detector} must record why it is exempt"
@@ -115,8 +117,14 @@ def test_documented_basic_auth_examples_stay_below_the_detector(relative: str) -
     The in-review analyzer reports a ``trufflehog:ignore`` marker as self-silencing,
     and did not honour it on this line anyway, so the example avoids the shape instead.
     """
-    for number, line in enumerate(read_text(relative).splitlines(), start=1):
-        assert not _TRUFFLEHOG_URI.search(line), (
-            f"{relative}:{number} spells a URI TruffleHog reports as a secret"
-        )
-        assert "trufflehog:ignore" not in line, f"{relative}:{number} carries a suppression marker"
+    lines = read_text(relative).splitlines()
+    secret_shaped = [
+        number for number, line in enumerate(lines, start=1) if _TRUFFLEHOG_URI.search(line)
+    ]
+    assert not secret_shaped, (
+        f"{relative}:{secret_shaped[0]} spells a URI TruffleHog reports as a secret"
+    )
+    suppressed = [
+        number for number, line in enumerate(lines, start=1) if "trufflehog:ignore" in line
+    ]
+    assert not suppressed, f"{relative}:{suppressed[0]} carries a suppression marker"

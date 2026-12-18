@@ -86,14 +86,17 @@ def test_release_workflow_dispatches_the_build_on_the_prepared_branch() -> None:
 def test_release_dispatch_holds_only_actions_write() -> None:
     """Dispatching a workflow needs ``actions: write`` — nothing else, no secrets."""
     doc = load_workflow(_RELEASE)
-    for name, value in (doc.get("jobs") or {}).items():
-        if not isinstance(value, dict):
-            continue
-        blob = " ".join(
+    dispatchers = [
+        (name, value)
+        for name, value in (doc.get("jobs") or {}).items()
+        if isinstance(value, dict)
+        and "workflow run"
+        in " ".join(
             str(step.get("run", "")) for step in value.get("steps") or [] if isinstance(step, dict)
         )
-        if "workflow run" not in blob:
-            continue
+    ]
+    assert dispatchers, "release.yml has no job that dispatches a workflow"
+    for name, value in dispatchers:
         permissions = value.get("permissions") or {}
         assert permissions.get("actions") == "write", f"{name}: {permissions!r}"
         assert set(permissions) <= {"actions", "contents"}, (

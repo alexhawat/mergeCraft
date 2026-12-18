@@ -85,12 +85,14 @@ def test_verification_section_does_not_claim_the_inline_budget_caps_it() -> None
     # that names `analyzers.inlineBudget` (in any markdown shape, incl. the split
     # `analyzers` `inlineBudget` workaround) must also decouple it from
     # verification: it is the placement control, not the cap (PD-D5 / P-8).
-    for sentence in _inline_budget_sentences(lowered):
-        assert any(term in sentence for term in _DECOUPLING_TERMS), (
-            "the doctrine may name `analyzers.inlineBudget` only to say it is not the "
-            "verification cap; the sentence naming it must also decouple it from the "
-            "cap (one of: independent / placement / governs only) (N20 / PD-D5)"
-        )
+    assert all(
+        any(term in sentence for term in _DECOUPLING_TERMS)
+        for sentence in _inline_budget_sentences(lowered)
+    ), (
+        "the doctrine may name `analyzers.inlineBudget` only to say it is not the "
+        "verification cap; the sentence naming it must also decouple it from the "
+        "cap (one of: independent / placement / governs only) (N20 / PD-D5)"
+    )
 
 
 def test_python_floor_agrees_with_pyproject() -> None:

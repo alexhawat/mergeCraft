@@ -419,6 +419,7 @@ def test_no_new_finding_fields_introduced(tmp_path: Path) -> None:
         check_run_to_finding(_check_run(conclusion="failure")),
         *sarif_findings(_SARIF, artifact="ruff-sarif", repo_root=tmp_path),
     ]
+    assert produced
     for finding in produced:
         assert finding is not None
         assert set(finding.model_dump()) == expected
