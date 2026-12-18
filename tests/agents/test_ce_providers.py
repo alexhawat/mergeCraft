@@ -42,10 +42,10 @@ def test_w25_does_not_edit_tracing_exporters() -> None:
 def test_w25_does_not_publish_measured_cost_per_review() -> None:
     """#371 out of scope — no published cost-per-review numbers."""
     health = SRC_ROOT / "agents" / "provider_health.py"
-    if health.is_file():
-        text = health.read_text(encoding="utf-8").casefold()
-        assert "published_usd" not in text
-        assert "cost per review" not in text
+    assert health.is_file(), f"missing {health}"
+    text = health.read_text(encoding="utf-8").casefold()
+    assert "published_usd" not in text
+    assert "cost per review" not in text
 
 
 def test_capability_catalog_tracks_named_dimensions() -> None:

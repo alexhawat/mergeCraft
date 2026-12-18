@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from tests.support.github_fakes import StrictGitHubClient
@@ -63,6 +63,10 @@ def _review_ctx(tmp_path: Path, *, pr_number: int = 7) -> ToolContext:
     return ctx
 
 
+def _bound_client(ctx: ToolContext) -> _RecordingGitHub:
+    return cast("_RecordingGitHub", github_client_from_ctx(ctx))
+
+
 def _error_text(result: object) -> str:
     from mergecraft.mcp.shared import ToolResult
 
@@ -82,7 +86,7 @@ async def test_mismatched_pull_number_raises(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_mismatched_pull_number_makes_zero_scm_calls(tmp_path: Path) -> None:
     ctx = _review_ctx(tmp_path, pr_number=7)
-    client = github_client_from_ctx(ctx)
+    client = _bound_client(ctx)
     spec = create_pull_request_review_tool(ctx)
     result = await spec.execute({"pull_number": 8, "body": "review body", "comments": []})
     assert result.is_error is True
@@ -157,7 +161,7 @@ async def test_get_issue_mutation_does_not_retarget_publication(tmp_path: Path) 
     ctx = _review_ctx(tmp_path, pr_number=7)
     primary = primary_repo_state(ctx.tool_state)
     primary.issue_number = 8
-    client = github_client_from_ctx(ctx)
+    client = _bound_client(ctx)
     spec = create_pull_request_review_tool(ctx)
     result = await spec.execute({"body": "review body", "comments": []})
     assert result.is_error is not True, _error_text(result) if result.is_error else ""
@@ -170,7 +174,7 @@ async def test_get_issue_mutation_with_wrong_legacy_pull_number_refuses(tmp_path
     ctx = _review_ctx(tmp_path, pr_number=7)
     primary = primary_repo_state(ctx.tool_state)
     primary.issue_number = 8
-    client = github_client_from_ctx(ctx)
+    client = _bound_client(ctx)
     spec = create_pull_request_review_tool(ctx)
     result = await spec.execute({"pull_number": 8, "body": "review body", "comments": []})
     assert result.is_error is True
@@ -187,12 +191,11 @@ async def test_hypothesis_arbitrary_mismatched_targets_never_reach_io(
 ) -> None:
     """Every mutating review tool refuses a PR target that differs from run scope."""
     ctx = _review_ctx(tmp_path, pr_number=7)
-    client = github_client_from_ctx(ctx)
-    if tool_name == "create_pull_request_review":
-        spec = create_pull_request_review_tool(ctx)
-        result = await spec.execute(params)
-        assert result.is_error is True
-        assert "PR" in _error_text(result)
-    else:
+    client = _bound_client(ctx)
+    if tool_name != "create_pull_request_review":
         pytest.fail(f"unknown mutating review tool {tool_name!r}")
+    spec = create_pull_request_review_tool(ctx)
+    result = await spec.execute(params)
+    assert result.is_error is True
+    assert "PR" in _error_text(result)
     assert client.create_review_calls == 0

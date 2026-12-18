@@ -482,7 +482,9 @@ def test_the_packet_doc_lists_every_triage_field() -> None:
     end = text.index("\n### ", start + 1)
     section = text[start:end]
 
-    for name in TriageSection.model_fields:
+    field_names = list(TriageSection.model_fields)
+    assert field_names
+    for name in field_names:
         assert f"| `{name}` |" in section, name
     assert "lite" in section
 

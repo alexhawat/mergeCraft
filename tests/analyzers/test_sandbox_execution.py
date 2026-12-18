@@ -62,23 +62,29 @@ def _assert_setpriv_prefix(joined: str) -> None:
     flags, so a guard that pinned only the caps-only spelling would enshrine the
     very hole SX2 closed.
     """
-    if os.geteuid() == 0:
-        assert "exec setpriv" in joined, joined
-        prefix = joined.split("exec setpriv", 1)[1].split(" -- ", 1)[0]
-        for flag in (
-            "--no-new-privs",
-            "--inh-caps=-all",
-            "--ambient-caps=-all",
-            "--bounding-set=-all",
-        ):
-            assert flag in prefix, (flag, joined)
-        assert "--reuid=" in prefix, joined
-        assert "--regid=" in prefix, joined
-        return
+    is_root = os.geteuid() == 0
+    prefix = (
+        joined.split("exec setpriv", 1)[1].split(" -- ", 1)[0] if "exec setpriv" in joined else ""
+    )
+    flags = (
+        "--no-new-privs",
+        "--inh-caps=-all",
+        "--ambient-caps=-all",
+        "--bounding-set=-all",
+    )
+    assert not is_root or (isinstance(prefix, str) and all(flag in prefix for flag in flags)), (
+        joined
+    )
+    assert not is_root or "--reuid=" in prefix, joined
+    assert not is_root or "--regid=" in prefix, joined
     assert (
-        "exec setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all "
-        "--no-new-privs -- /bin/bash --noprofile --norc"
-    ) in joined, joined
+        is_root
+        or (
+            "exec setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all "
+            "--no-new-privs -- /bin/bash --noprofile --norc"
+        )
+        in joined
+    ), joined
 
 
 def test_sandboxed_argv_wires_net_ro_bind_and_tmpfs(

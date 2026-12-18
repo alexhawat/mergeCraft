@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from mergecraft.analyzers.execution import TrustTier
 from tests.analyzers.support import (
     C2_SUPPLY_CHAIN_TOOLS,
     FORK_PULL_REQUEST_EVENT,
@@ -21,7 +22,7 @@ def _catalog_ids() -> set[str]:
     return {manifest.id for manifest in registry.load_catalog()}
 
 
-def _run(tool_id: str, repo_root: Path, changed_files: list[str], *, tier: str = "trusted"):
+def _run(tool_id: str, repo_root: Path, changed_files: list[str], *, tier: TrustTier = "trusted"):
     import mergecraft.analyzers.adapters as adapters
 
     return adapters.run_adapter(
@@ -52,7 +53,7 @@ def _cve_run_is_transient(tool_id: str, result: Any) -> bool:
 
 
 def _run_expecting_cve(
-    tool_id: str, repo_root: Path, changed_files: list[str], *, tier: str = "trusted"
+    tool_id: str, repo_root: Path, changed_files: list[str], *, tier: TrustTier = "trusted"
 ) -> Any:
     """Run a supply-chain adapter that must report the planted CVE.
 
@@ -260,6 +261,7 @@ def test_userspace_egress_skip_is_named_by_tool_and_probed_namespace(tool_id: st
     reason = _userspace_egress_skip_reason(result)
 
     assert reason == result.skip_reason
+    assert reason is not None
     assert tool_id in reason, "the named skip must identify the tool"
     assert _USERSPACE_EGRESS_NAMESPACE in reason, "the named skip must name the probed namespace"
 
@@ -306,6 +308,7 @@ def test_trufflehog_reports_secret_by_type_and_location(adapter_fixture_repo: Pa
     finding = result.findings[0]
     assert finding.path == path
     assert finding.rule_id, "secret finding must name detector/type"
+    assert finding.start_line is not None
     assert finding.start_line >= 1
 
 
@@ -323,8 +326,7 @@ def test_trufflehog_remediation_is_rotation_first(adapter_fixture_repo: Path) ->
     assert "rotate" in remediation, "remediation must mention rotation first (C2.4)"
     rotate_idx = remediation.find("rotate")
     remove_idx = remediation.find("remove")
-    if remove_idx >= 0:
-        assert rotate_idx < remove_idx, "rotation must precede removal guidance"
+    assert remove_idx < 0 or rotate_idx < remove_idx, "rotation must precede removal guidance"
 
 
 @pytest.mark.integration
@@ -338,7 +340,9 @@ def test_trufflehog_never_emits_secret_value(adapter_fixture_repo: Path) -> None
     result = _run(tool_id, adapter_fixture_repo, [path])
     import mergecraft.analyzers.redact as redact
 
-    for finding in result.findings:
+    findings = result.findings
+    assert findings
+    for finding in findings:
         for field in (finding.message, finding.remediation or "", *finding.evidence):
             cleaned = redact.redact_analyzer_output(field, tool_id=tool_id)
             assert PLANTED_AWS_SECRET not in field

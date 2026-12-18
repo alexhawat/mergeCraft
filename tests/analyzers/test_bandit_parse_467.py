@@ -167,5 +167,6 @@ def test_garbage_bandit_stdout_skip_reason_includes_a_snippet(
 def test_bandit_catalog_command_does_not_add_quiet() -> None:
     """D3: adding ``-q`` is not the product fix (banner hypothesis disproved)."""
     command = _manifest().command
+    assert _QUIET_FLAGS
     for flag in _QUIET_FLAGS:
         assert flag not in command, command

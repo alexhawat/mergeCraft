@@ -179,8 +179,8 @@ async def test_offline_analyze_enabled_shell_does_not_start_pipeline(
     except (RuntimeError, PermissionError) as exc:
         raised = exc
     assert called == [], "fail-closed gate must run before the analyzer pipeline"
+    assert raised is None or _OVERRIDE in str(raised)
     if raised is not None:
-        assert _OVERRIDE in str(raised)
         return
     assert state is not None
     assert state.ran is False
@@ -339,12 +339,14 @@ def test_sandbox_exec_policy_keeps_credential_dirs_under_home_denied(secret_dir:
     rules = _read_rules(sandbox_mod.sandbox_exec_policy(workspace=Path("/ws"), home=home))
     deny_home = rules.index('(deny file-read* (subpath "/Users/me"))')
     target = f"/Users/me/{secret_dir}"
-    for rule in rules[deny_home + 1 :]:
-        if not rule.startswith("(allow file-read*"):
-            continue
-        for allowed in re.findall(r'\(subpath "([^"]+)"\)', rule):
-            assert target != allowed
-            assert not target.startswith(allowed.rstrip("/") + "/")
+    allow_rules = [rule for rule in rules[deny_home + 1 :] if rule.startswith("(allow file-read*")]
+    allowed_paths = [
+        allowed for rule in allow_rules for allowed in re.findall(r'\(subpath "([^"]+)"\)', rule)
+    ]
+    assert all(
+        target != allowed and not target.startswith(allowed.rstrip("/") + "/")
+        for allowed in allowed_paths
+    )
 
 
 @pytest.mark.parametrize("home", [None, Path("/")])
