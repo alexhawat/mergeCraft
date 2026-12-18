@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from mergecraft.mcp.server import build_orchestrator_tools, create_mcp_app
 from tests.security.conftest import PUSH_MODES, SHELL_MODES
+from tests.support.run_main_harness import FakeGitHubClient
 from tests.support.tool_context import github_client_from_ctx
 
 CELL_IDS = [f"shell-{s}__push-{p}" for s in SHELL_MODES for p in PUSH_MODES]
@@ -60,6 +61,7 @@ def test_removed_mutations_cannot_touch_git_or_scm(
         ]
     )
     with TestClient(app, headers={"Authorization": "Bearer test-token"}) as client:
+        assert attempts
         for name, arguments in attempts:
             result = client.post(
                 "/mcp",
@@ -72,4 +74,6 @@ def test_removed_mutations_cannot_touch_git_or_scm(
             ).json()
             assert result["error"]["code"] == -32601
     assert git_calls == []
-    assert github_client_from_ctx(ctx).calls == []
+    client = github_client_from_ctx(ctx)
+    assert isinstance(client, FakeGitHubClient)
+    assert client.calls == []

@@ -105,5 +105,7 @@ def test_the_advertising_wording_is_flagged() -> None:
         "or run the workflow via `workflow_dispatch`.",
         "Tell me I can re-run a review any time by commenting `@mergecraft review`.",
     )
-    for sentence in advertised:
+    sentences = list(advertised)
+    assert sentences
+    for sentence in sentences:
         assert _advertised_trigger_sentences(sentence), sentence

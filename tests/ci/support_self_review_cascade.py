@@ -157,7 +157,9 @@ def stage_trusted_copy(tmp_path: Path, *, run_id: str = RUN_ID) -> Path:
     the copied script rather than the checkout.
     """
     root = tmp_path / f"mergecraft-trusted-{run_id}"
-    for relative in TRUSTED_SCRIPTS:
+    scripts = list(TRUSTED_SCRIPTS)
+    assert scripts
+    for relative in scripts:
         source = REPO_ROOT / relative
         assert source.is_file(), f"missing trusted script at {relative}"
         destination = root / relative
@@ -221,10 +223,9 @@ def claude_step_if_expression() -> str:
 
 def claude_review_if_expression() -> str:
     """Return the ``if:`` expression for the Claude review step."""
-    for step in self_review_steps():
-        if step.get("id") == "mergecraft_claude":
-            expr = step.get("if")
-            assert isinstance(expr, str), "mergecraft_claude missing if:"
-            assert expr.strip(), "mergecraft_claude if: is empty"
-            return expr
-    raise AssertionError("mergecraft_claude step missing")
+    step = next((s for s in self_review_steps() if s.get("id") == "mergecraft_claude"), None)
+    assert step is not None, "mergecraft_claude step missing"
+    expr = step.get("if")
+    assert isinstance(expr, str), "mergecraft_claude missing if:"
+    assert expr.strip(), "mergecraft_claude if: is empty"
+    return expr

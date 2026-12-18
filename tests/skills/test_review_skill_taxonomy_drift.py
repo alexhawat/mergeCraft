@@ -27,19 +27,24 @@ def _skill_text() -> str:
 
 def test_skill_names_every_finding_category() -> None:
     text = _skill_text()
+    assert FINDING_CATEGORIES
     for category in FINDING_CATEGORIES:
         assert category in text
 
 
 def test_skill_names_every_severity_effort_and_confidence() -> None:
     text = _skill_text()
-    for value in (*FINDING_SEVERITIES, *FINDING_EFFORTS, *FINDING_CONFIDENCES):
+    values = (*FINDING_SEVERITIES, *FINDING_EFFORTS, *FINDING_CONFIDENCES)
+    assert values
+    for value in values:
         assert value in text
 
 
 def test_skill_names_every_blocking_severity() -> None:
     text = _skill_text()
-    for severity in sorted(BLOCKING_SEVERITIES):
+    severities = sorted(BLOCKING_SEVERITIES)
+    assert severities
+    for severity in severities:
         assert severity in text
 
 

@@ -133,7 +133,9 @@ def test_every_consumer_joins_the_codex_subscription_auth_group() -> None:
 
 def test_the_group_queues_and_never_cancels_a_running_consumer() -> None:
     """Cancelling a running job mid-refresh would spend the stored refresh token."""
-    for workflow, job_id, job in _consumer_jobs():
+    consumers = _consumer_jobs()
+    assert consumers
+    for workflow, job_id, job in consumers:
         concurrency = job.get("concurrency")
         assert isinstance(concurrency, dict), f"{workflow}:{job_id} has no concurrency block"
         assert concurrency.get("cancel-in-progress") is False, (
@@ -146,17 +148,22 @@ def test_no_workflow_hands_the_secret_to_a_reusable_workflow_unserialised(name: 
     """``secrets: inherit`` would forward the credential to a callee this scan cannot see."""
     text = (WORKFLOWS / name).read_text(encoding="utf-8")
     doc = yaml.safe_load(text)
-    for job_id, job in (doc.get("jobs") or {}).items():
-        if not isinstance(job, dict) or "uses" not in job:
-            continue
-        secrets = job.get("secrets")
-        forwards = secrets == "inherit" or (
-            isinstance(secrets, dict) and "CODEX_AUTH_JSON" in secrets
+    forwarded = [
+        (job_id, job)
+        for job_id, job in (doc.get("jobs") or {}).items()
+        if isinstance(job, dict)
+        and "uses" in job
+        and (
+            job.get("secrets") == "inherit"
+            or (isinstance(job.get("secrets"), dict) and "CODEX_AUTH_JSON" in job["secrets"])
         )
-        if forwards:
-            concurrency = job.get("concurrency")
-            assert isinstance(concurrency, dict), f"{name}:{job_id} has no concurrency block"
-            assert concurrency.get("group") == _GROUP, (
-                f"{name}:{job_id} forwards secrets to a reusable workflow without joining "
-                f"concurrency group {_GROUP!r}"
-            )
+    ]
+    missing_concurrency = [
+        job_id for job_id, job in forwarded if not isinstance(job.get("concurrency"), dict)
+    ]
+    assert not missing_concurrency, f"{name}:{missing_concurrency[0]} has no concurrency block"
+    wrong_group = [job_id for job_id, job in forwarded if job["concurrency"].get("group") != _GROUP]
+    assert not wrong_group, (
+        f"{name}:{wrong_group[0]} forwards secrets to a reusable workflow without joining "
+        f"concurrency group {_GROUP!r}"
+    )

@@ -211,6 +211,7 @@ def test_token_never_appears_in_process_argv(
     with pytest.raises((CloneAuthError, RuntimeError)):
         acquire(source, dest=tmp_path / "dest")
 
+    assert argv_snapshots, "git was never invoked"
     for argv in argv_snapshots:
         joined = " ".join(argv)
         assert token not in joined

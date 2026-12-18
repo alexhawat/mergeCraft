@@ -15,6 +15,7 @@ import ast
 import re
 import sys
 import tomllib
+from collections.abc import Mapping
 from importlib.metadata import packages_distributions
 from typing import Final
 
@@ -95,7 +96,7 @@ def _third_party_roots() -> dict[str, set[str]]:
     }
 
 
-def _resolves(root: str, mapping: dict[str, list[str]], declared: set[str]) -> bool:
+def _resolves(root: str, mapping: Mapping[str, list[str]], declared: set[str]) -> bool:
     """True when a top-level module belongs to a declared distribution."""
     extra_dist = _OPTIONAL_EXTRA_IMPORT_ROOTS.get(root)
     if extra_dist is not None and _normalize(extra_dist) in declared:
@@ -142,8 +143,8 @@ def test_every_runtime_dependency_is_used_or_allowlisted() -> None:
         "declared runtime dependencies with no import and no allowlist reason: "
         f"{unused}; remove them or add a reasoned allowlist entry"
     )
-    for name, reason in _ALLOWLISTED_RUNTIME.items():
-        assert reason.strip(), f"allowlisted dependency {name} needs a written reason"
+    unreasoned = [name for name, reason in _ALLOWLISTED_RUNTIME.items() if not reason.strip()]
+    assert not unreasoned, f"allowlisted dependency {unreasoned[0]} needs a written reason"
 
 
 def test_runtime_specifiers_are_bounded_ranges() -> None:

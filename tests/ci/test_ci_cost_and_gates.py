@@ -69,9 +69,10 @@ def test_py314_shards_do_not_repeat_the_suite_the_coverage_gate_runs() -> None:
     run_steps = [s for s in steps if s.get("run") == "make test"]
     assert len(run_steps) == 1
     assert "matrix.python != '3.14'" in run_steps[0]["if"]
-    for step in steps:
-        if "uses" in step:
-            assert "matrix.python != '3.14'" in step["if"], step.get("name")
+    uses_steps = [step for step in steps if "uses" in step]
+    assert uses_steps
+    for step in uses_steps:
+        assert "matrix.python != '3.14'" in step["if"], step.get("name")
     gate = [s for s in _steps("ci.yml", "coverage-gate") if s.get("run") == "make coverage-gate"]
     assert len(gate) == 1
 
@@ -193,9 +194,14 @@ def test_semgrep_and_trufflehog_steps_pass_fail_on_findings() -> None:
     for name in ("Emit semgrep SARIF", "Emit trufflehog SARIF"):
         assert "--fail-on-findings" in _step("ci.yml", "security", name)["run"]
     # Evidence uploads still run after a failing scan.
-    for step in _steps("ci.yml", "security"):
-        if str(step.get("name", "")).startswith("Upload semgrep"):
-            assert "always()" in step["if"]
+    uploads = [
+        step
+        for step in _steps("ci.yml", "security")
+        if str(step.get("name", "")).startswith("Upload semgrep")
+    ]
+    assert uploads
+    for step in uploads:
+        assert "always()" in step["if"]
 
 
 def test_image_scan_fails_on_unwaived_findings_and_checks_waiver_expiry() -> None:
@@ -258,18 +264,20 @@ def test_dockerignore_is_an_allow_list_covering_every_copy_source() -> None:
     ]
     assert patterns[0] == "*"
     allowed = {p.removeprefix("!") for p in patterns if p.startswith("!")}
-    for name in ("Dockerfile", "Dockerfile.analyzers"):
-        for line in (REPO_ROOT / "docker" / name).read_text(encoding="utf-8").splitlines():
-            if not line.startswith("COPY ") or "--from=" in line:
-                continue
-            for source in line.split()[1:-1]:
-                top = source.removeprefix("./")
-                assert any(
-                    top == a
-                    or top == a.removesuffix("/**")
-                    or top.startswith(a.removesuffix("/**").rstrip("/") + "/")
-                    for a in allowed
-                ), f"{name} COPYs {source}, which .dockerignore drops"
+    missing = [
+        (name, source)
+        for name in ("Dockerfile", "Dockerfile.analyzers")
+        for line in (REPO_ROOT / "docker" / name).read_text(encoding="utf-8").splitlines()
+        if line.startswith("COPY ") and "--from=" not in line
+        for source in line.split()[1:-1]
+        if not any(
+            source.removeprefix("./") == a
+            or source.removeprefix("./") == a.removesuffix("/**")
+            or source.removeprefix("./").startswith(a.removesuffix("/**").rstrip("/") + "/")
+            for a in allowed
+        )
+    ]
+    assert not missing, f"{missing[0][0]} COPYs {missing[0][1]}, which .dockerignore drops"
 
 
 def test_classifier_runs_from_the_base_blob_on_pull_requests() -> None:
@@ -344,12 +352,14 @@ def test_main_push_runs_of_artifact_publishers_are_never_cancelled(workflow: str
     key = group["group"]
     assert "github.sha" in key, f"{workflow}: non-PR runs must not share a concurrency group"
     cancel = group["cancel-in-progress"]
-    if workflow == "ci-cd.yml":
-        assert cancel is False
-        assert "github.sha" in key
-    else:
-        assert cancel == "${{ github.event_name == 'pull_request' }}"
-        assert "github.event_name == 'pull_request' && github.ref || github.sha" in key
+    assert (
+        cancel is False
+        if workflow == "ci-cd.yml"
+        else cancel == "${{ github.event_name == 'pull_request' }}"
+    ), f"{workflow}: unexpected cancel-in-progress {cancel!r}"
+    assert workflow == "ci-cd.yml" or (
+        "github.event_name == 'pull_request' && github.ref || github.sha" in key
+    ), f"{workflow}: PR runs must share a per-ref group and fall back to the SHA"
 
 
 def test_artifact_publishing_workflows_are_all_covered() -> None:
@@ -366,11 +376,15 @@ def test_artifact_publishing_workflows_are_all_covered() -> None:
 def test_commit_keyed_image_builds_are_not_cancelled_by_a_newer_merge() -> None:
     """A shared group cancelled queued builds of older merges (run 43027933983, #1363)."""
     ci_cd = load_workflow("ci-cd.yml")
-    for name, spec in ci_cd["jobs"].items():
-        group = spec.get("concurrency")
-        if group is not None:
-            assert group["cancel-in-progress"] is False, name
-            assert "github.sha" in group["group"] or name == "promote", name
+    groups = [
+        (name, spec["concurrency"])
+        for name, spec in ci_cd["jobs"].items()
+        if spec.get("concurrency") is not None
+    ]
+    assert groups
+    for name, group in groups:
+        assert group["cancel-in-progress"] is False, name
+        assert "github.sha" in group["group"] or name == "promote", name
 
 
 @pytest.mark.parametrize(

@@ -139,7 +139,9 @@ def test_hardened_example_review_job_forwards_wait_env_for_sarif_ingest() -> Non
     assert isinstance(review, dict)
     env = review.get("env")
     assert isinstance(env, dict)
-    for key, expected in _WAIT_ENV_FORWARD:
+    forward_items = list(_WAIT_ENV_FORWARD)
+    assert forward_items
+    for key, expected in forward_items:
         assert env.get(key) == expected
 
 
