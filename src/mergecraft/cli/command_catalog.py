@@ -25,7 +25,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "agent": "experimental",
     "agent-local": "experimental",
     "agents": "experimental",
-    "audit": "experimental",
     "auth": "core",
     "cache": "experimental",
     "capabilities": "experimental",
@@ -294,7 +293,6 @@ _ENTRIES: dict[str, CommandEntry] = {
         True,
         "Liveness + telemetry mode — not a readiness probe (emits JSON).",
     ),
-    "audit": CommandEntry("audit_cmd", "app", True, "Audit-log and usage/cost export."),
     "support-bundle": CommandEntry(
         "support_bundle_cmd",
         "app",
