@@ -38,7 +38,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "models": "experimental",
     "opencode": "experimental",
     "provider": "core",
-    "requirements": "experimental",
     "review": "core",
     "run": "experimental",
     "support-bundle": "experimental",
@@ -174,12 +173,6 @@ _ENTRIES: dict[str, CommandEntry] = {
         "Review a local git diff offline (no GitHub Action / PR posting).",
     ),
     "gha": CommandEntry("gha_cmd", "app", True, "Run the GitHub Action runtime flow."),
-    "requirements": CommandEntry(
-        "requirements_cmd",
-        "app",
-        True,
-        "Inspect and explain requirements mapped from tickets and local specs.",
-    ),
     "xrepo": CommandEntry(
         "xrepo_cmd",
         "app",
