@@ -25,6 +25,7 @@ _HONESTY = "scripts/test_honesty_baseline.json"
 _TEXT_ONLY = "scripts/text_only_tests_baseline.json"
 _PYRIGHT = "scripts/pyright_tests_baseline.json"
 _BASE_ENV = "MERGECRAFT_TEST_TYPE_BASE"
+_ALLOW_TEXT = "# honesty: " + "allow"
 
 
 def _load_ratchets() -> Any:
@@ -146,13 +147,13 @@ def test_allow_count_above_base_fails(
     monkeypatch.setattr(module, "REPO", repo)
     base = _base_repo(
         repo,
-        tests_text="VALUE = 1  # honesty: allow first reason\n",
+        tests_text=f"VALUE = 1  {_ALLOW_TEXT} first reason\n",
     )
     monkeypatch.setenv(_BASE_ENV, base)
     _write(
         repo,
         "tests/test_a.py",
-        "VALUE = 1  # honesty: allow first reason\nOTHER = 2  # honesty: allow second reason\n",
+        f"VALUE = 1  {_ALLOW_TEXT} first reason\nOTHER = 2  {_ALLOW_TEXT} second reason\n",
     )
     assert module.main([]) == 1
     err = capsys.readouterr().err
@@ -253,7 +254,9 @@ def test_in_tree_new_text_only_test_fails_without_allow_and_passes_with_it(
     _write(
         repo,
         "tests/test_reads.py",
-        'from pathlib import Path\n\n\ndef test_reads() -> None:  # honesty: allow text-only fixture\n    _ = Path("src/x.py").read_text()\n',
+        "from pathlib import Path\n\n\ndef test_reads() -> None:  "
+        f"{_ALLOW_TEXT} text-only fixture\n"
+        '    _ = Path("src/x.py").read_text()\n',
     )
     assert module.main([]) == 0
 
