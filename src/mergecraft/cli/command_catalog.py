@@ -43,7 +43,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "update": "experimental",
     "version": "internal",
     "workflow": "core",
-    "xrepo": "experimental",
 }
 
 _EXPERIMENTAL_PREFIX = "Experimental: "
@@ -150,12 +149,6 @@ _ENTRIES: dict[str, CommandEntry] = {
         "Review a local git diff offline (no GitHub Action / PR posting).",
     ),
     "gha": CommandEntry("gha_cmd", "app", True, "Run the GitHub Action runtime flow."),
-    "xrepo": CommandEntry(
-        "xrepo_cmd",
-        "app",
-        True,
-        "Explain cross-repo contract findings from SHA-pinned linked repositories.",
-    ),
     "findings": CommandEntry(
         "findings_cmd",
         "app",
