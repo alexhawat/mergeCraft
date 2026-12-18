@@ -55,6 +55,7 @@ OPERATOR_INPUT_FILES: tuple[str, ...] = (
 MAX_OPERATOR_INPUT_BYTES: int = 1024 * 1024
 
 _OPERATOR_INPUT_DIR = ".mergecraft"
+_CAPPED_LEARNINGS_INPUTS = frozenset({"learnings.md", "xrepo-learnings.md"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,9 +83,19 @@ class OperatorInputs:
     detail: str | None = None
 
     def text(self, name: str) -> str:
-        """Return one input's text; an unknown or unresolved name is empty."""
+        """Return one input's text; an unknown or unresolved name is empty.
+
+        Learnings inputs carry the same line-boundary cap and warning as the CLI
+        path, whichever source the resolver read them from.
+        """
         resolved = self.files.get(name)
-        return resolved.text if resolved is not None else ""
+        if resolved is None:
+            return ""
+        if name in _CAPPED_LEARNINGS_INPUTS:
+            from mergecraft.utils.learnings import cap_learnings_text
+
+            return cap_learnings_text(resolved.text, path=self.root / _OPERATOR_INPUT_DIR / name)
+        return resolved.text
 
 
 def _empty_inputs(

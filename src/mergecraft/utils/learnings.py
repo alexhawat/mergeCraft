@@ -79,6 +79,24 @@ def truncate_at_line_boundary(text: str, max_length: int = MAX_LEARNINGS_LENGTH)
     return truncated
 
 
+def cap_learnings_text(text: str, *, path: Path | str) -> str:
+    """Cap one learnings text at the review limit, warning once when cut.
+
+    Args:
+        text: The learnings text to bound.
+        path: The file path named in the warning.
+
+    Returns:
+        ``text`` when it is within ``MAX_LEARNINGS_LENGTH``; otherwise the
+        line-boundary prefix, with the CLI warning logged for the original and
+        kept sizes.
+    """
+    capped = truncate_at_line_boundary(text, MAX_LEARNINGS_LENGTH)
+    if len(capped) < len(text):
+        _warn_truncated_learnings(path, original=len(text), kept=len(capped))
+    return capped
+
+
 def load_learnings_text(path: Path) -> str | None:
     """Read a learnings file leniently and cap it at the review limit.
 
@@ -101,13 +119,10 @@ def load_learnings_text(path: Path) -> str | None:
         logger.warning("failed to read {}: {}", path, exc)
         return None
     text = raw.decode("utf-8", errors="replace")
-    capped = truncate_at_line_boundary(text, MAX_LEARNINGS_LENGTH)
-    if len(capped) < len(text):
-        _warn_truncated_learnings(path, original=len(text), kept=len(capped))
-    return capped
+    return cap_learnings_text(text, path=path)
 
 
-def _warn_truncated_learnings(path: Path, *, original: int, kept: int) -> None:
+def _warn_truncated_learnings(path: Path | str, *, original: int, kept: int) -> None:
     """Report one truncated learnings file to the log and the workflow annotations."""
     from mergecraft.utils import gha_log
 
@@ -146,7 +161,7 @@ async def read_learnings_file(path: str) -> str | None:
         raw = Path(path).read_text(encoding="utf-8")
     except OSError:
         return None
-    return truncate_at_line_boundary(raw.strip(), MAX_LEARNINGS_LENGTH)
+    return cap_learnings_text(raw.strip(), path=path)
 
 
 def _has_durable_persist_path() -> bool:
@@ -1039,6 +1054,7 @@ __all__ = [
     "apply_repo_memory_to_findings",
     "build_learnings_review_delta",
     "build_provenance_record",
+    "cap_learnings_text",
     "collapse_learnings_sections",
     "ensure_learnings_review_delta",
     "is_trusted_association",
