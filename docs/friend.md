@@ -175,7 +175,7 @@ host that sets neither follows the operating system. `app.css`, `index.html`,
 `routes.js` and `extensions.js` are unchanged by hosted mode.
 
 The hosted security model is in
-[THREAT-MODEL.md](THREAT-MODEL.md#hosted-editor-mergecraft-friend---hosted).
+[THREAT-MODEL.md](THREAT-MODEL.md#hosted-editor-experimental-mergecraft-friend---hosted).
 
 ## What the page shows
 
