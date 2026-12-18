@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Operator inputs on the Action path (`.mergecraft/learnings.md` and
+  `.mergecraft/xrepo-learnings.md`) are capped at the 100,000-character review limit at a line
+  boundary with the same warning as the CLI path, and the resolved copies written for the run are
+  capped too; the 1 MiB per-file resolver refusal is unchanged.
+- Each run now flushes its trace sink once when the root span closes, for offline reviews and
+  Action runs alike; a flush failure is logged and never changes the run outcome.
 - Corrected eight stale documentation statements and tied each to the code with a test: a
   withdrawn-finding `drop` is durable only when its learnings file is committed to the base
   branch; the merge gate is the `mergecraft-approval` check run, not a `mergecraft review` status
