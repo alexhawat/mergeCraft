@@ -10,9 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
 from typing import TYPE_CHECKING
 
 import pytest
@@ -36,6 +34,7 @@ from mergecraft.analyzers.egress import (
     wrap_argv_for_filtered_netns,
 )
 from tests.analyzers.support_allowlist_proxy import AllowlistConnectProxy
+from tests.support.waiting import wait_until
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -46,6 +45,14 @@ if TYPE_CHECKING:
 # setup-uv may install Python under runner-owned mode-0700 directories. The
 # capability-free child deliberately cannot bypass those DAC permissions.
 _PROBE_PYTHON = "/usr/bin/python3" if sys.platform == "linux" else sys.executable
+
+
+def _port_open(host: str, port: int) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=0.2):
+            return True
+    except OSError:
+        return False
 
 
 def _echo_backend() -> tuple[socket.socket, int]:
@@ -326,12 +333,17 @@ class _FakeWanTarget:
         self._server = subprocess.Popen(
             ["ip", "netns", "exec", self.ns, _PROBE_PYTHON, "-c", script]
         )
-        time.sleep(0.3)
+        assert wait_until(lambda: _port_open(self.peer_ip, port), timeout_s=5, interval_s=0.05), (
+            "echo server in target namespace never accepted connections"
+        )
 
     def close(self) -> None:
         if self._server is not None:
             self._server.terminate()
-            with suppress(Exception):
+            try:
+                self._server.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self._server.kill()
                 self._server.wait(timeout=2)
             self._server = None
         subprocess.run(
@@ -433,7 +445,9 @@ def test_filtered_boundary_host_ipv6_concurrency_and_cleanup(monkeypatch: Monkey
         assert _connect_from_netns(denied.ns_name, target.peer_ip, port).startswith("blocked:")
         host = subprocess.Popen([_PROBE_PYTHON, "-c", _ECHO_SERVER_SCRIPT.format(port=port)])
         try:
-            time.sleep(0.3)
+            assert wait_until(
+                lambda: _port_open("127.0.0.1", port), timeout_s=5, interval_s=0.05
+            ), "host echo server never accepted connections"
             assert _connect_from_netns(allowed.ns_name, allowed._host_ip, port).startswith(
                 "blocked:"
             )
@@ -625,7 +639,7 @@ def test_actual_analyzer_wrapper_prevents_namespace_and_ipv6_escape(tmp_path: Pa
             argv=(_PROBE_PYTHON, "-c", script, target.ns, str(marker)),
             env=payload_env,
             cwd=tmp_path,
-            mode="native",
+            mode="repo-native",
         )
         context = build_sandbox_context(
             repo_root=tmp_path,
@@ -716,7 +730,7 @@ def test_actual_analyzer_timeout_reaps_namespace_child(tmp_path: Path) -> None:
                 str(marker),
             ),
             cwd=tmp_path,
-            mode="native",
+            mode="repo-native",
             timeout_s=5,
         )
         completed = run_plan(
@@ -734,14 +748,14 @@ def test_actual_analyzer_timeout_reaps_namespace_child(tmp_path: Path) -> None:
                 str(marker),
             ),
             cwd=tmp_path,
-            mode="native",
+            mode="repo-native",
             timeout_s=1,
         )
         result = run_plan(
             delayed, sandbox_context=context, event_name="pull_request_target", event={}
         )
         assert result.status == "timed_out", result.output
-        time.sleep(3)
+        wait_until(lambda: marker.exists(), timeout_s=3.0, interval_s=0.05)
         assert not marker.exists(), "analyzer survived its timed-out unshare parent"
     finally:
         shutil.rmtree(marker_dir, ignore_errors=True)

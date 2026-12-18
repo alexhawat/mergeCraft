@@ -23,6 +23,7 @@ not asserted here.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -170,7 +171,7 @@ async def test_action_lifecycle_and_detached_mcp_tool_share_one_root(
 
     monkeypatch.setattr(review_dispatch, "ToolContext", _capture_tool_context)
 
-    async def _execute(_arguments: dict[str, Any]) -> ToolResult:
+    async def _execute(_arguments: Mapping[str, Any]) -> ToolResult:
         return ToolResult(content=[{"type": "text", "text": "ok"}])
 
     tool = ToolSpec(
@@ -282,11 +283,9 @@ async def test_action_setup_still_uses_the_materialize_timeout(
     import mergecraft.main as main_mod
     from mergecraft.review.engine import ReviewEngine
 
-    real_setup = main_mod._setup_run
-
     async def _stalled_setup(ctx: Any) -> Any:
-        await asyncio.sleep(0.05)
-        return await real_setup(ctx)
+        await asyncio.Event().wait()
+        return await main_mod._setup_run(ctx)
 
     monkeypatch.setattr(main_mod, "_setup_run", _stalled_setup)
     monkeypatch.setattr(ReviewEngine, "timeout_s", lambda _self, _name: 0.001)

@@ -290,7 +290,7 @@ class _VirtualBudget:
         real_deadline = time.monotonic() + 120.0  # safety net only; never asserted on
         while len(self.agent.entered) < self.wave and not task.done():
             assert time.monotonic() < real_deadline, "groups never entered run()"
-            await asyncio.sleep(0.001)
+            await asyncio.sleep(0)
         if task.done():
             return task.result()
         self.now = max(self.now, fires_at)
@@ -408,7 +408,7 @@ def _build_env(
         github_installation_token="",
         git_token="",
         api_token="",
-        modes=(),
+        modes=[],
         tool_state=tool_state,
         mcp_server_url="http://127.0.0.1:9/mcp/reviewer",
         tmpdir=str(scratch),
@@ -820,7 +820,7 @@ async def test_a_failed_group_is_never_a_roster_hard_error(
     ],
 )
 async def test_sequential_fanout_finishes_each_group_before_starting_the_next(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fanout: dict[str, object]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fanout: dict[str, Any]
 ) -> None:
     groups = _group_paths(_LARGE_DIFF, max_groups=4)
     agent = _RecordingAgent(groups, delay_s=0.02)
@@ -1089,7 +1089,7 @@ async def test_main_runs_the_fanout_before_the_secondary_roster_when_enabled(
     remaining = kwargs["remaining_timeout_s"]
     assert callable(remaining)
     budget = remaining()
-    assert budget is not None
+    assert isinstance(budget, (int, float))
     assert 1.0 <= budget <= 120.0
 
 
@@ -1608,13 +1608,13 @@ async def test_tool_context_agent_id_is_restored_after_a_group_raises(
         return []
 
     monkeypatch.setattr("mergecraft.review.roster_execution.subagent_denied_tool_names", _denied)
-    env.tool_context.agent_id = "primary-sentinel"
-    assert agent.name != "primary-sentinel"
+    env.tool_context.agent_id = "claude"
+    assert agent.name != "claude"
 
     summary = await _fan_out(env)
 
     assert len(denied_calls) == 3
-    assert env.tool_context.agent_id == "primary-sentinel"
+    assert env.tool_context.agent_id == "claude"
     assert _failed_group_ids(summary) == {"group-2", "group-3"}
     assert "denied-tools boom" in env.tool_state.reviewer_dispatch_errors["file-group/group-3"]
     assert _FAILURE_REASON in env.tool_state.reviewer_dispatch_errors["file-group/group-2"]
@@ -1646,7 +1646,7 @@ async def test_fanout_spends_at_most_its_share_of_the_remaining_budget(
     """A group that would finish inside the whole budget is cut off at the share."""
     groups = _group_paths(_LARGE_DIFF, max_groups=1)
     agent = _RecordingAgent(groups, hang_s=remaining)
-    fanout: dict[str, object] = {"enabled": True, "maxGroups": 1}
+    fanout: dict[str, Any] = {"enabled": True, "maxGroups": 1}
     if share is not None:
         fanout["budgetShare"] = share
     env = _build_env(

@@ -8,7 +8,6 @@ and the fork/exec path that runs the analyzer.
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import socket
@@ -416,8 +415,13 @@ def _fake_relay(_unused: Path, *, verdict: bytes) -> tuple[str, threading.Thread
                 request += chunk
             seen.append(request.decode("utf-8").strip())
             conn.sendall(verdict)
-            with contextlib.suppress(OSError):
-                conn.recv(64)
+            while True:
+                try:
+                    chunk = conn.recv(64)
+                except ConnectionResetError:
+                    break
+                if not chunk:
+                    break
         server.close()
 
     worker = threading.Thread(target=_serve, daemon=True)

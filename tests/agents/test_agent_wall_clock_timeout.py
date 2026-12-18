@@ -11,7 +11,6 @@ cannot show.
 
 from __future__ import annotations
 
-import contextlib
 import importlib
 import subprocess
 import sys
@@ -139,10 +138,8 @@ def children() -> Iterator[list[subprocess.Popen[str]]]:
     yield spawned
     for proc in spawned:
         if proc.poll() is None:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                proc.kill()
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                proc.wait(timeout=5)
+            proc.kill()
+        proc.wait(timeout=5)
         for stream in (proc.stdout, proc.stderr):
             if stream is not None:
                 stream.close()
