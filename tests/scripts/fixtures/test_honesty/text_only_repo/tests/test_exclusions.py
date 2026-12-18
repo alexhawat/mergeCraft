@@ -29,10 +29,7 @@ def test_calls_subprocess() -> None:
 def test_calls_cli_runner_invoke() -> None:
     from typer.testing import CliRunner
 
-    CliRunner().invoke(
-        cli.app,
-        ["--help"],  # pyright: ignore[reportAttributeAccessIssue]
-    )
+    CliRunner().invoke(getattr(cli, "app"), ["--help"])
     _ = Path("docs/guide.md").read_text(encoding="utf-8")
 
 

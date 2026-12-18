@@ -24,7 +24,7 @@ from tests.cli.support_provider_registry import (
     stub_mergecraft_env,
     write_env_pairs,
 )
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 from mergecraft.cli.app import app
 from mergecraft.cli.exits import CLI_SUCCESS_EXIT_CODE, CLI_USAGE_EXIT_CODE
@@ -44,7 +44,7 @@ def _plain(text: str) -> str:
     return _ANSI.sub("", text)
 
 
-def _invoke(*argv: str) -> object:
+def _invoke(*argv: str) -> Result:
     return runner.invoke(app, list(argv), env=_DUMB_ENV)
 
 
@@ -85,6 +85,7 @@ def test_provider_harnesses_lists_supported_values_from_code() -> None:
     assert code_rows, "list_supported_harnesses() must not be empty"
     for row in code_rows:
         name = row[0] if isinstance(row, (tuple, list)) else getattr(row, "name", None)
+        assert isinstance(name, str)
         assert name in output.lower()
 
 
@@ -771,5 +772,5 @@ def test_unknown_registry_provider_does_not_default_to_opencode(
     if resolve_fn is None:
         pytest.fail("provider_cmd.resolve_provider_harness is not implemented")
 
-    with pytest.raises(Exception, match=r"harness|configuration|unknown|missing"):
+    with pytest.raises(ValueError, match=r"harness|configuration|unknown|missing"):
         resolve_fn("typo-provider", harness=None)
