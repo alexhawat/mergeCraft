@@ -12,8 +12,6 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from typer.testing import CliRunner
-
 from mergecraft.mcp.shared import ToolClass
 from mergecraft.modes.Review import TEMPLATE
 
@@ -64,10 +62,6 @@ _BACKLOG_LENS_IDS: tuple[str, ...] = (
 _STARTER_MENU_BULLETS: tuple[str, ...] = tuple(
     f"**{title}**" for title in _PROMPT_LENS_TITLES.values()
 )
-
-
-def _cli_runner() -> CliRunner:
-    return CliRunner()
 
 
 def _write_config(tmp_path: Path, body: str = _DEFAULT_MODELS_YAML) -> None:

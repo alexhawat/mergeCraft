@@ -1,5 +1,5 @@
 {
-  "violation_count": 1086,
+  "violation_count": 1084,
   "fingerprints": [
     "tests/action/test_action_yml_contract.py:conditional_assert:test_default_string_is_accepted:assert:assert DiscussActionEnv().discuss == \"disabled\"#1",
     "tests/action/test_action_yml_contract.py:conditional_assert:test_default_string_is_accepted:assert:assert _allow_pr_target_comments_optin() is False#1",
@@ -446,7 +446,6 @@
     "tests/cli/test_machine_output_contract.py:conditional_assert:walk:assert:assert sub is not None#1",
     "tests/cli/test_mcp_public_role.py:conditional_assert:test_list_role_reviewer_still_includes_runtime_primitives:assert:assert sample in names#1",
     "tests/cli/test_models_cmd.py:conditional_assert:test_models_show_prints_config_order_with_env_override:assert:assert slug in output#1",
-    "tests/cli/test_policy_help_honest.py:conditional_assert:test_policy_group_help_says_review_enforces_the_rules_file:assert:assert phrase not in text, f\"the stale non-enforcement claim survived: {phrase!r}\"#1",
     "tests/cli/test_protocol_wired_into_agent.py:conditional_assert:test_start_agent_protocol_negotiates_default_offer:assert:assert field in started#1",
     "tests/cli/test_provider_auth_registry.py:conditional_assert:test_cloud_chain_bedrock_keys_exclude_api_key_suffix:assert:assert indexed_env_key(3, suffix) in keys#1",
     "tests/cli/test_provider_auth_registry.py:conditional_assert:test_cloud_chain_vertex_keys_prefer_credentials_path:assert:assert indexed_env_key(4, suffix) in keys#1",
@@ -785,7 +784,6 @@
     "tests/policy/test_review_evaluation.py:conditional_assert:test_a_required_rule_names_every_missing_evidence_key:assert:assert key in text, f\"the row must name the missing evidence key {key!r}\"#1",
     "tests/policy/test_review_evaluation.py:conditional_assert:test_a_summary_block_is_empty_without_rows_and_names_each_row:assert:assert row.rule_id in block#1",
     "tests/policy/test_review_evaluation.py:conditional_assert:test_three_matched_files_produce_one_row_with_a_deterministic_message:assert:assert path in text, f\"the matched path {path} must be named somewhere in the row\"#1",
-    "tests/policy/test_shipped_packs.py:conditional_assert:test_no_pack_declares_a_mode_that_cannot_gate:assert:assert outcome.status == \"inconclusive\"#1",
     "tests/prompts/test_diff_first_prompt.py:conditional_assert:_rendered:assert:assert mode.prompt is not None#1",
     "tests/prompts/test_prompt_budget_text.py:conditional_assert:_review_prompt:assert:assert mode.prompt is not None, \"Review rendered no prompt\"#1",
     "tests/prompts/test_prompt_budget_text.py:conditional_assert:test_default_render_has_no_leftover_marker:assert:assert \"${\" not in (mode.prompt or \"\"), (#1",

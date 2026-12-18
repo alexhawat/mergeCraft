@@ -14,8 +14,6 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 from tests.ci.workflow_support import REPO_ROOT
 
 CLI_DOC = REPO_ROOT / "docs" / "cli.md"
@@ -227,7 +225,6 @@ def _experimental_mention_files() -> list[Path]:
     return files
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_experimental_command_mentions_are_labelled_experimental() -> None:
     """Every mention of a kept experimental command says so in the same sentence."""
     experimental = {name for name, tier in _tiers().items() if tier == "experimental"}

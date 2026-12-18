@@ -14,7 +14,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-import yaml
 from loguru import logger
 
 from tests.support.policy_fixtures import exception, rule, write_policy
@@ -93,28 +92,6 @@ def test_scope_paths_read_the_shared_glob_dialect(pattern: str, path: str, expec
     from mergecraft.classify.path_globs import path_full_matches_glob
 
     assert path_full_matches_glob(pattern, path) is expected
-
-
-def test_bundled_migrations_pack_fires_on_a_root_migrations_directory(tmp_path: Path) -> None:
-    """The shipped ``migrations.expand-contract`` rule covers the top-level layout."""
-    from mergecraft.policy.review import evaluate_review_policy, load_repo_policy
-
-    pack = Path(__file__).resolve().parents[2] / "src/mergecraft/policy/packs/migrations.yaml"
-    rules = yaml.safe_load(pack.read_text(encoding="utf-8"))["rules"]
-    write_policy(tmp_path, rules=rules)
-    snapshot = load_repo_policy(tmp_path)
-
-    for path in ("migrations/0001_init.py", "app/migrations/0002.py"):
-        rows = evaluate_review_policy(
-            snapshot,
-            changed_paths=[path],
-            org="acme",
-            repo="demo",
-            base_ref="main",
-            exceptions_trusted=True,
-            now=_NOW,
-        )
-        assert [str(row.rule_id) for row in rows] == ["migrations.expand-contract"], path
 
 
 def test_a_prefix_waiver_does_not_cover_a_sibling_directory(tmp_path: Path) -> None:

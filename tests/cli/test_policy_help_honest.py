@@ -9,34 +9,7 @@ The authoring verbs the group really performs stay advertised.
 
 from __future__ import annotations
 
-from tests.support.cc_batch import invoke, plain
-
 from mergecraft.policy import enforcement
-
-_NEGATIONS = (
-    "not enforc",
-    "never enforc",
-    "no enforcement",
-    "does not enforce",
-    "is not enforced",
-)
-
-
-def test_policy_group_help_says_review_enforces_the_rules_file() -> None:
-    """The group help states the wired behaviour and still advertises the verbs."""
-    result = invoke("policy", "--help")
-    assert result.exit_code == 0, plain(result.stdout + result.stderr)
-    text = plain(result.stdout + result.stderr).casefold()
-
-    assert "enforce" in text
-    assert ".mergecraft/policy" in text
-    assert "rules.yaml" in text
-    assert "scope" in text
-    for phrase in _NEGATIONS:
-        assert phrase not in text, f"the stale non-enforcement claim survived: {phrase!r}"
-    # Surviving surface: the verbs the group really performs stay advertised.
-    for verb in ("lint", "test", "explain", "simulate"):
-        assert verb in text
 
 
 def test_enforcement_module_docstring_names_the_review_gate_mapping() -> None:

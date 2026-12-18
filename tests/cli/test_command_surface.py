@@ -106,13 +106,11 @@ def _panel_names(output: str, title: str) -> list[str]:
     return names
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_command_tiers_equal_the_operator_cut_list() -> None:
     """The catalog holds exactly the kept commands with the decided tiers."""
     assert dict(_tiers()) == KEPT_TIERS
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_help_all_lists_only_kept_commands() -> None:
     """``--help-all`` advertises the kept core and experimental commands only."""
     result = _invoke(["--help-all"])
@@ -126,7 +124,6 @@ def test_help_all_lists_only_kept_commands() -> None:
 
 
 @pytest.mark.parametrize("name", REMOVED, ids=REMOVED)
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_removed_command_is_unknown_and_exits_two(name: str) -> None:
     """A removed root command is not a command: exit 2 with Click's error."""
     result = _invoke([name, "--help"])

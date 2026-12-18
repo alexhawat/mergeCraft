@@ -1,5 +1,5 @@
 {
-  "total": 380,
+  "total": 379,
   "fingerprints": [
     "tests/action/test_action_yml_contract.py::TestActionYmlHygiene::test_docker_action_declares_no_output_values",
     "tests/action/test_action_yml_contract.py::TestActionYmlHygiene::test_no_expression_survives_in_any_output_block",
@@ -139,7 +139,6 @@
     "tests/cli/test_auth_logfire_cmd.py::test_auth_logfire_writes_token_unquoted",
     "tests/cli/test_auth_logfire_cmd.py::test_no_real_logfire_call_in_unit_tests",
     "tests/cli/test_auth_scope_cmd.py::test_env_writer_derives_quoting_from_the_value",
-    "tests/cli/test_ce_profiles.py::test_profile_cli_is_a_new_cmd_module",
     "tests/cli/test_cli_exit_codes_ad.py::test_find_cli_bare_exit_violations_parametrized",
     "tests/cli/test_cli_exit_codes_ad.py::test_no_bare_integer_typer_exit_in_cli_module",
     "tests/cli/test_cli_json_schema_version.py::test_cli_json_schema_version_is_assigned_in_global_surface",

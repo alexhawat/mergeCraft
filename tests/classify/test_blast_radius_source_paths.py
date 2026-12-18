@@ -188,7 +188,7 @@ def test_docs_and_test_fixtures_under_deploy_dirs_are_not_deployment(path: str) 
 @pytest.mark.parametrize(
     ("path", "source"),
     [
-        ("src/mergecraft/policy/packs/security.yaml", True),
+        ("src/mergecraft/data/analyzers/catalog.yaml", True),
         ("src/mergecraft/analyzers/catalog/ruff.json", True),
         ("src/main/resources/application.yml", True),
         ("src/pkg/schema.xml", True),
@@ -202,7 +202,7 @@ def test_docs_and_test_fixtures_under_deploy_dirs_are_not_deployment(path: str) 
         ("README.md", False),
     ],
     ids=[
-        "src-policy-pack-yaml",
+        "src-data-yaml",
         "src-catalog-json",
         "src-application-yml",
         "src-xml",
