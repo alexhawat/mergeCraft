@@ -186,7 +186,6 @@ async def test_client_close_settles_shared_inflight_readers() -> None:
             assert await await_until(
                 lambda: producer.done() and waiter.done(),
                 timeout_s=1.0,
-                interval_s=0.01,
             ), "close left work unsettled"
             assert producer.done(), "close left a producer waiting"
             assert waiter.done(), "close left a waiter on an abandoned future"

@@ -27,7 +27,6 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from tests.agents.conftest import make_agent_run_context
-from tests.support.waiting import async_delay
 
 import mergecraft.agents.opencode as oc
 import mergecraft.agents.opencode_serve as opencode_serve
@@ -420,21 +419,29 @@ async def test_run_keeps_the_event_loop_alive_during_boot(
     ends: list[float] = []
     _spy_on_boot(monkeypatch, starts, ends)
 
+    stays_open = asyncio.Event()
     ticks: list[float] = []
     run_task = asyncio.create_task(oc._run(ctx))
 
     async def _ticker() -> None:
-        while len(ticks) < 500:
-            await async_delay(0.02)
-            ticks.append(time.monotonic())
+        while not stays_open.is_set():
+            if starts and not ends:
+                ticks.append(time.monotonic())
+                return
+            await asyncio.sleep(0)
 
     ticker = asyncio.create_task(_ticker())
     timer = threading.Timer(_KILL_AFTER_S, child.kill)
     timer.daemon = True
     timer.start()
     try:
-        await asyncio.wait({run_task}, timeout=_RUN_BOUND_S)
+        done, pending = await asyncio.wait({run_task}, timeout=_RUN_BOUND_S)
+        assert run_task in done, "boot never returned"
+        assert not pending, "boot still pending at the deadline"
+        result = run_task.result()
+        assert result is not None
     finally:
+        stays_open.set()
         timer.cancel()
         ticker.cancel()
 

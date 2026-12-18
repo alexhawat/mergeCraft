@@ -346,7 +346,7 @@ async def test_deadline_cancels_wait_for_analyzer_cache_lock(tmp_path: Path) -> 
         fcntl.flock(lock, fcntl.LOCK_EX)
         pending = asyncio.create_task(_dispatch(spec))
         try:
-            assert await await_until(pending.done, timeout_s=0.5, interval_s=0.01), (
+            assert await await_until(pending.done, timeout_s=0.5), (
                 "cancelled provisioning waited indefinitely for a cache lock"
             )
         finally:
@@ -377,16 +377,20 @@ async def test_same_context_analyzer_operations_wait_for_prior_cleanup(
 
     monkeypatch.setattr("mergecraft.analyzers.pipeline.run_analyzer_pipeline", pipeline)
     ctx = analyzer_ctx(tmp_path)
+    lock = ctx.tool_state.checkout_operation_lock
     first = asyncio.create_task(_execute_tool(run_analyzers_tool(ctx), {}))
     assert await asyncio.to_thread(entered.wait, 5)
     second = asyncio.create_task(_execute_tool(run_analyzers_tool(ctx), {}))
     try:
-        await asyncio.sleep(0)
+        assert await await_until(lambda: bool(getattr(lock, "_waiters", ())), timeout_s=1.0), (
+            "second operation never contended for the checkout lock"
+        )
         assert len(calls) == 1, "same-checkout operations ran concurrently"
         first.cancel()
-        assert await await_until(lambda: first.cancelling() > 0, timeout_s=1)
         await asyncio.sleep(0)
+        await asyncio.wait({second}, timeout=0.05)
         assert len(calls) == 1, "next operation started before cancellation cleanup"
+        assert lock.locked(), "cancellation released the lock before cleanup finished"
     finally:
         release.set()
         first.cancel()
@@ -445,9 +449,9 @@ async def test_deadline_cleanup_does_not_queue_behind_saturated_workers(tmp_path
     spec.timeout_ms = 300
     pending = asyncio.create_task(_dispatch(spec))
     try:
-        assert await await_until(
-            lambda: (tmp_path / "started").exists(), timeout_s=2.0, interval_s=0.01
-        ), "gate process never started"
+        assert await await_until(lambda: (tmp_path / "started").exists(), timeout_s=2.0), (
+            "gate process never started"
+        )
         done, _ = await asyncio.wait({pending}, timeout=1.5)
         assert done, "process cleanup queued behind the blocked worker"
         assert pending.done(), "process cleanup queued behind the blocked worker"

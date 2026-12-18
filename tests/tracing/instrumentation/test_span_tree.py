@@ -276,17 +276,16 @@ async def test_action_setup_still_uses_the_materialize_timeout(
     tmp_path: Path,
 ) -> None:
     """Resolving tracing settings cannot move setup outside its stage budget."""
+    import asyncio
+
     from tests.support.run_main_harness import run_main_for_test
-    from tests.support.waiting import async_delay
 
     import mergecraft.main as main_mod
     from mergecraft.review.engine import ReviewEngine
 
-    real_setup = main_mod._setup_run
-
     async def _stalled_setup(ctx: Any) -> Any:
-        await async_delay(0.05)
-        return await real_setup(ctx)
+        await asyncio.Event().wait()
+        return await main_mod._setup_run(ctx)
 
     monkeypatch.setattr(main_mod, "_setup_run", _stalled_setup)
     monkeypatch.setattr(ReviewEngine, "timeout_s", lambda _self, _name: 0.001)

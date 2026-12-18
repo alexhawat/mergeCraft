@@ -116,7 +116,7 @@ def _wait_until_dead(pid: int, *, timeout_s: float) -> bool:
 
 async def _wait_until_dead_async(pid: int, *, timeout_s: float) -> bool:
     """Poll without blocking the loop, so a scheduled cancellation can run."""
-    return await await_until(lambda: not _pid_alive(pid), timeout_s=timeout_s, interval_s=0.05)
+    return await await_until(lambda: not _pid_alive(pid), timeout_s=timeout_s)
 
 
 def _read_pid(path: Path) -> int | None:
@@ -134,16 +134,14 @@ async def _wait_for_file(path: Path, *, timeout_s: float = 5.0) -> int:
         deadline_pid.append(pid)
         return True
 
-    if await await_until(_ready, timeout_s=timeout_s, interval_s=0.02):
+    if await await_until(_ready, timeout_s=timeout_s):
         return deadline_pid[0]
     msg = f"fake npm never wrote {path.name}"
     raise AssertionError(msg)
 
 
 async def _wait_registered(pid: int, *, timeout_s: float = 5.0) -> bool:
-    return await await_until(
-        lambda: pid in active_process_groups(), timeout_s=timeout_s, interval_s=0.02
-    )
+    return await await_until(lambda: pid in active_process_groups(), timeout_s=timeout_s)
 
 
 async def test_agent_waits_for_install_started_on_another_loop(

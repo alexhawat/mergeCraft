@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from mergecraft.evidence.build import build_packet
 from mergecraft.findings.ledger import render_deterministic_review_block
 from mergecraft.utils.llm_review_timing import (
@@ -68,28 +70,44 @@ def test_step_summary_includes_llm_review_timing() -> None:
     assert "⏱ LLM review time: 45s" in body
 
 
-def test_model_chain_fallback_accumulates_same_reviewer() -> None:
-    import threading
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
 
+    def monotonic(self) -> float:
+        return self.now
+
+
+def test_model_chain_fallback_accumulates_same_reviewer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import mergecraft.utils.llm_review_timing as timing_mod
+
+    clock = _Clock()
+    monkeypatch.setattr(timing_mod, "time", clock)
     tracker = bind_llm_review_timing_tracker()
     tracker.note_unbound_llm_call_start()
-    threading.Event().wait(0.01)
+    clock.now += 0.01
     tracker.note_generation_end("claude", role="reviewer")
     tracker.note_unbound_llm_call_start()
-    threading.Event().wait(0.01)
+    clock.now += 0.01
     tracker.note_generation_end("claude", role="reviewer")
     snapshot = snapshot_llm_review_timing(tracker)
     assert snapshot is not None
     assert snapshot.per_reviewer_seconds == (("claude", snapshot.total_llm_seconds),)
-    assert snapshot.total_llm_seconds >= 0.02
+    assert snapshot.total_llm_seconds == pytest.approx(0.02)
 
 
-def test_unbound_llm_call_before_agent_run_attributes_on_reviewer_end() -> None:
-    import threading
+def test_unbound_llm_call_before_agent_run_attributes_on_reviewer_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import mergecraft.utils.llm_review_timing as timing_mod
 
+    clock = _Clock()
+    monkeypatch.setattr(timing_mod, "time", clock)
     tracker = bind_llm_review_timing_tracker()
     tracker.note_unbound_llm_call_start()
-    threading.Event().wait(0.01)
+    clock.now += 0.01
     tracker.note_generation_end("claude", role="reviewer")
     snapshot = snapshot_llm_review_timing(tracker)
     assert snapshot is not None
@@ -107,16 +125,19 @@ def test_tracker_snapshots_from_llm_call_and_reviewer_end() -> None:
     assert snapshot.per_reviewer_seconds[0][0] == "mergecraft-reviewer"
 
 
-def test_null_tracer_llm_call_records_timing_when_tracing_disabled() -> None:
-    import threading
-
+def test_null_tracer_llm_call_records_timing_when_tracing_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import mergecraft.utils.llm_review_timing as timing_mod
     from mergecraft.tracing import NullTracer
     from mergecraft.tracing.signals import agent_run_span
 
+    clock = _Clock()
+    monkeypatch.setattr(timing_mod, "time", clock)
     tracker = bind_llm_review_timing_tracker()
     tracer = NullTracer()
     with tracer.start_span("llm.call"):
-        threading.Event().wait(0.01)
+        clock.now += 0.01
         with agent_run_span(tracer, agent_id="claude", role="reviewer"):
             pass
     snapshot = snapshot_llm_review_timing(tracker)

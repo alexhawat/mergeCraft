@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from tests.mcp.test_shell_git_guard import _ctx
 from tests.support.tool_context import inner_mutation_guard_probe
-from tests.support.waiting import async_delay
 
 from mergecraft.mcp import git as git_mod
 from mergecraft.mcp import shell as shell_mod
@@ -23,17 +22,17 @@ if TYPE_CHECKING:
 
 
 async def _ticks_while(work: Any, *, release: threading.Event | None = None) -> tuple[Any, int]:
-    """Run ``work`` while counting 20ms loop ticks; a blocked loop counts ~0."""
+    """Run ``work`` while counting loop turns; a blocked loop counts ~0."""
     ticks = 0
     stop = asyncio.Event()
 
     async def ticker() -> None:
         nonlocal ticks
         while not stop.is_set():
-            await async_delay(0.02)
             ticks += 1
             if release is not None and ticks >= 10:
                 release.set()
+            await asyncio.sleep(0)
 
     task = asyncio.create_task(ticker())
     try:

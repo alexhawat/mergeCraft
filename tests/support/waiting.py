@@ -23,29 +23,13 @@ def wait_until(
         gate.wait(min(interval_s, remaining))
 
 
-async def async_delay(seconds: float) -> None:
-    """Wait ``seconds`` on a timer-backed event so the event loop stays free."""
-    if seconds <= 0:
-        await asyncio.sleep(0)
-        return
-    tick = asyncio.Event()
-    handle = asyncio.get_running_loop().call_later(seconds, tick.set)
-    try:
-        await tick.wait()
-    finally:
-        handle.cancel()
-
-
-async def await_until(
-    predicate: Callable[[], bool], *, timeout_s: float, interval_s: float = 0.05
-) -> bool:
+async def await_until(predicate: Callable[[], bool], *, timeout_s: float) -> bool:
     """Async counterpart of :func:`wait_until` for loop-driven conditions."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout_s
     while True:
         if predicate():
             return True
-        remaining = deadline - loop.time()
-        if remaining <= 0:
+        if loop.time() >= deadline:
             return bool(predicate())
-        await async_delay(min(interval_s, remaining))
+        await asyncio.sleep(0)

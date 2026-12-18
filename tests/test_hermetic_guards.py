@@ -192,4 +192,4 @@ def test_home_and_xdg_live_outside_the_checkout() -> None:
 @pytest.mark.timeout(1)
 def test_per_test_timeout_interrupts_a_hang() -> None:
     with pytest.raises(hermetic.TestTimeoutError):
-        threading.Event().wait(5)
+        threading.Event().wait()

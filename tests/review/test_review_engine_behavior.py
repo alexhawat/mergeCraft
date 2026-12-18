@@ -28,7 +28,6 @@ from mergecraft.review.snapshot import (
 )
 from mergecraft.run_outcome import RunOutcome
 from tests.review.hook_review_run import HookReviewRun
-from tests.support.waiting import async_delay
 
 runner = CliRunner()
 _DUMB_ENV = {"TERM": "dumb", "NO_COLOR": "1"}
@@ -45,6 +44,14 @@ def _short_snapshot(*, review_ms: int = 10_000) -> ReviewSnapshot:
 
 async def _noop() -> None:
     return None
+
+
+def _burn_cpu(iterations: int = 500_000) -> None:
+    """Do real CPU work long enough to outlast a small stage timeout."""
+    total = 0
+    for index in range(iterations):
+        total += index * index
+    assert total > 0
 
 
 async def _publish_echo(payload: object) -> object:
@@ -316,7 +323,7 @@ async def test_engine_does_not_wait_for_self_timed_review_without_timeouts_overl
     engine = ReviewEngine(snapshot=ReviewSnapshot(entry="cli", stages=stages))
 
     async def slower_than_one_ms() -> str:
-        await async_delay(0.03)
+        await asyncio.to_thread(_burn_cpu)
         return "self-timed"
 
     result = await engine.run(_hooks(review=slower_than_one_ms))
@@ -330,7 +337,7 @@ async def test_analyze_timeout_does_not_wrap_credentials_owned_by_materialize() 
     engine = ReviewEngine(snapshot=_short_snapshot())
 
     async def credentials_like_materialize() -> None:
-        await async_delay(0.05)
+        await asyncio.to_thread(_burn_cpu)
 
     result = await engine.run(
         _hooks(materialize=credentials_like_materialize),
@@ -346,7 +353,7 @@ async def test_slow_review_succeeds_under_payload_sized_override() -> None:
     assert engine.timeout_s("review") == 3600.0
 
     async def slow_review() -> str:
-        await async_delay(0.08)
+        await asyncio.to_thread(_burn_cpu)
         return "payload"
 
     result = await engine.run(

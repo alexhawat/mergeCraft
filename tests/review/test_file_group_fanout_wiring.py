@@ -64,7 +64,6 @@ from mergecraft.utils.github import GitHubClient
 from mergecraft.utils.instructions import ResolvedInstructions
 from tests.agents.conftest import make_agent_run_context
 from tests.cli.support_agent_roster import DEFAULT_MODELS_YAML, two_reviewer_config, write_config
-from tests.support.waiting import async_delay
 
 _PAYLOAD: dict[str, Any] = {"event": {"trigger": "unknown"}}
 _PRIMARY_MODEL = "anthropic/claude-sonnet"
@@ -291,7 +290,7 @@ class _VirtualBudget:
         real_deadline = time.monotonic() + 120.0  # safety net only; never asserted on
         while len(self.agent.entered) < self.wave and not task.done():
             assert time.monotonic() < real_deadline, "groups never entered run()"
-            await async_delay(0.001)
+            await asyncio.sleep(0)
         if task.done():
             return task.result()
         self.now = max(self.now, fires_at)
