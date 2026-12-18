@@ -286,7 +286,6 @@ ignore = [
 "src/mergecraft/ci/**" = ["ASYNC240", "RUF001"]
 "src/mergecraft/agents/**" = ["ASYNC221", "ASYNC230", "ASYNC240", "SIM105", "SIM102", "FLY002", "RUF001"]
 "src/mergecraft/cli/**" = ["T20", "ASYNC221", "ASYNC230", "ASYNC240", "TC003"]
-"src/mergecraft/yes/**" = ["UP047"]
 "src/mergecraft/utils/learnings.py" = ["ASYNC240"]
 "src/mergecraft/utils/skills.py" = ["ASYNC240"]
 "src/mergecraft/utils/git_setup.py" = ["ASYNC221", "ASYNC240"]
@@ -316,11 +315,6 @@ warn_return_any = false
 [[tool.mypy.overrides]]
 module = ["mergecraft.agents_sdk.driver"]
 disallow_subclassing_any = false
-
-[[tool.mypy.overrides]]
-module = ["mergecraft.yes.*", "mergecraft.yes"]
-disallow_untyped_decorators = false
-warn_return_any = false
 
 [[tool.mypy.overrides]]
 module = ["mergecraft.harbor.*", "mergecraft.harbor"]
