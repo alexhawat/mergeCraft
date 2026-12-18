@@ -29,7 +29,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "config": "experimental",
     "doctor": "core",
     "eval": "internal",
-    "explain": "experimental",
     "findings": "experimental",
     "friend": "experimental",
     "gha": "internal",
@@ -184,12 +183,6 @@ _ENTRIES: dict[str, CommandEntry] = {
         "run",
         False,
         "Reproduce a bug or verify acceptance criteria in a running app.",
-    ),
-    "explain": CommandEntry(
-        "explain_cmd",
-        "run",
-        False,
-        "Explain a stored finding or the current working-tree change.",
     ),
     "replay": CommandEntry(
         "replay_cmd",
