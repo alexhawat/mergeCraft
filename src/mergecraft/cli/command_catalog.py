@@ -25,7 +25,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "agent": "experimental",
     "agent-local": "experimental",
     "agents": "experimental",
-    "ask": "experimental",
     "audit": "experimental",
     "auth": "core",
     "cache": "experimental",
@@ -212,12 +211,6 @@ _ENTRIES: dict[str, CommandEntry] = {
         "run",
         False,
         "Explain a stored finding or the current working-tree change.",
-    ),
-    "ask": CommandEntry(
-        "ask_cmd",
-        "run",
-        False,
-        "Show a file-line excerpt or canned text; does not call a model.",
     ),
     "replay": CommandEntry(
         "replay_cmd",
