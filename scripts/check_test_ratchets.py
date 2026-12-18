@@ -27,6 +27,7 @@ Exports:
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -36,13 +37,19 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-_SCRIPTS = Path(__file__).resolve().parent
-if str(_SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(_SCRIPTS))
-from count_text_only_tests import (  # noqa: E402  # import after sys.path bootstrap
-    RATCHETED_CATEGORIES,
-    scan_text_only,
-)
+
+def _load_count_module() -> Any:
+    path = Path(__file__).resolve().parent / "count_text_only_tests.py"
+    spec = importlib.util.spec_from_file_location("_count_text_only_for_ratchets", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_COUNT = _load_count_module()
 
 REPO = Path(__file__).resolve().parents[1]
 BASE_ENV = "MERGECRAFT_TEST_TYPE_BASE"
@@ -240,7 +247,9 @@ def _check_text_only_in_tree() -> list[str]:
         return [f"{rel}: invalid baseline ({exc})"]
     baseline_fps, errors = _validate_fingerprint_baseline(baseline, label=rel, count_key="total")
     current = sorted(
-        item.fingerprint for item in scan_text_only(REPO) if item.category in RATCHETED_CATEGORIES
+        item.fingerprint
+        for item in _COUNT.scan_text_only(REPO)
+        if item.category in _COUNT.RATCHETED_CATEGORIES
     )
     baseline_set = set(baseline_fps)
     current_set = set(current)

@@ -516,7 +516,6 @@ jobs:
         run: make ci-static
       - name: Type-check test code
         if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && matrix.python == '3.14'
-        continue-on-error: true
         env:
           MERGECRAFT_TEST_TYPE_BASE: ${{ github.event.pull_request.base.sha }}
         run: make pyright-tests-ratchet

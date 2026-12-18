@@ -339,8 +339,23 @@ def test_make_lint_runs_the_ratchet_check_and_defines_prune_targets() -> None:
     assert "\npyright-tests-ratchet:" in makefile
 
 
+def _workflow_step_block(workflow: str, name: str) -> str:
+    marker = f"      - name: {name}\n"
+    assert marker in workflow
+    return workflow.split(marker, 1)[1].split("\n      - ", 1)[0]
+
+
 def test_ci_uses_the_pyright_ratchet_and_drops_the_advisory_word() -> None:
     assert _load_ratchets() is not None
     workflow = (_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert "run: make pyright-tests-ratchet" in workflow
+    step = _workflow_step_block(workflow, "Type-check test code")
+    assert "run: make pyright-tests-ratchet" in step
+    assert "continue-on-error" not in step
+    assert "MERGECRAFT_TEST_TYPE_BASE" in step
     assert "Type-check test code (advisory)" not in workflow
+
+    test_tier = (_ROOT / ".github" / "workflows" / "ci-test.yml").read_text(encoding="utf-8")
+    test_step = _workflow_step_block(test_tier, "Type-check test code")
+    assert "run: make pyright-tests-ratchet" in test_step
+    assert "continue-on-error" not in test_step
+    assert "MERGECRAFT_TEST_TYPE_BASE" in test_step
