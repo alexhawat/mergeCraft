@@ -27,7 +27,7 @@ SHELL := /bin/bash
 
 .PHONY: help setup install lockcheck npm-lockcheck lint format typecheck pyright test security security-bandit security-deps ci-cost-report \
 	precommit build ci ci-static ci-steps ci-resume ci-reset catalog-check catalog-pins catalog-pins-check docker-build clean \
-	lint-test-honesty \
+	lint-test-honesty test-honesty-prune \
 	mutation-test-decisions \
 	mutation-test-gates \
 	examples example-workflows-check agent-packages agent-packages-check cli-examples cli-examples-check docs docs-check llms llms-check mcp-server-json mcp-server-json-check reference-docs reference-docs-check bench-review eval-skill-corpus eval-cases-sync eval-cases-sync-check eval-gate eval-replay eval-convergence eval-harvest-failures eval-trajectory eval-trajectory-gate shadow-compare \
@@ -109,6 +109,7 @@ lint: dead-code-check import-layer-check ## Ruff check + formatting + loguru-onl
 	$(UV) run python scripts/check_called_workflow_permissions.py
 	$(MAKE) lint-test-hygiene
 	$(MAKE) lint-test-honesty
+	$(UV) run python scripts/check_test_ratchets.py
 	@$(MAKE) npm-lockcheck
 
 dead-code-check: ## Vulture confidence-60 scan with reviewed contract exceptions
@@ -122,6 +123,10 @@ lint-test-hygiene: ## Block on tautological test patterns (D16)
 
 lint-test-honesty: ## Block dishonest test patterns (sleeps, flake masking, conditional asserts)
 	$(UV) run python scripts/lint_test_honesty.py
+
+test-honesty-prune: ## Drop stale test-honesty and text-only baseline entries (never adds)
+	$(UV) run python scripts/lint_test_honesty.py --prune-baseline --skip-ruff
+	$(UV) run python scripts/count_text_only_tests.py --prune
 
 action-yml-hygiene-check: ## Fail when an action.yml description embeds a literal ${{ }} expression
 	$(UV) run python scripts/check_action_yml_hygiene.py
@@ -181,11 +186,14 @@ typecheck: ## mypy strict
 pyright: ## Supplemental Pyright pass
 	$(UV) run pyright src/mergecraft
 
-.PHONY: pyright-tests pyright-new-tests
+.PHONY: pyright-tests pyright-tests-ratchet pyright-new-tests
 pyright-tests: ## Report Pyright diagnostics across the complete test tree
 	$(UV) run pyright tests
 
-pyright-new-tests: ## Gate Python test modules added since MERGECRAFT_TEST_TYPE_BASE (default origin/main)
+pyright-tests-ratchet: ## Enforce the pyright tests baseline (PYRIGHT_TESTS_RATCHET_ARGS=--prune lowers entries only)
+	$(UV) run python scripts/check_test_ratchets.py --pyright $(PYRIGHT_TESTS_RATCHET_ARGS)
+
+pyright-new-tests: ## Gate Python test modules added/touched since MERGECRAFT_TEST_TYPE_BASE (default origin/main; MERGECRAFT_TEST_TYPE_SCOPE=added|touched)
 	$(UV) run python scripts/check_new_test_types.py
 
 catalog-check: ## Manifest fixture/doc/severity gate (C5/C6)

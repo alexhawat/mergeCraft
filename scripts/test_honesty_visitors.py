@@ -16,6 +16,7 @@ RULE_TIMEOUT_INFLATED = "timeout_inflated"
 RULE_EXCEPT_SWALLOW = "except_swallow"
 RULE_CONDITIONAL_ASSERT = "conditional_assert"
 RULE_SELF_MOCK = "self_mock"
+RULE_BROAD_RAISES = "broad_raises"
 
 FindingLevel = Literal["error", "warning"]
 
@@ -45,6 +46,9 @@ _RULE_MESSAGES: dict[str, str] = {
     ),
     RULE_SELF_MOCK: (
         "avoid mocking the module under test — patch collaborators instead of the unit under test"
+    ),
+    RULE_BROAD_RAISES: (
+        "name the exception the code under test raises — Exception and BaseException catch everything"
     ),
 }
 
@@ -190,6 +194,21 @@ class _HonestyVisitor(ast.NodeVisitor):
         self.findings.append(finding)
 
     def visit_Call(self, node: ast.Call) -> None:
+        if _dotted_name(node.func) in {"pytest.raises", "raises"}:
+            expected = _raises_expected_exception(node)
+            if expected is not None and _is_broad_exception(expected):
+                assert_expr = ast.unparse(expected) if hasattr(ast, "unparse") else "Exception"
+                base = _source_line_anchor(self.lines, node.lineno, prefix="raises:")
+                self.findings.append(
+                    HonestyFinding(
+                        path=self.rel_path,
+                        line_no=node.lineno,
+                        rule=RULE_BROAD_RAISES,
+                        detail=f"pytest.raises({assert_expr}) catches too much",
+                        anchor=self._scoped_anchor(RULE_BROAD_RAISES, base),
+                    )
+                )
+
         sleep_name = _sleep_callee(node)
         if sleep_name and node.args and _is_const_number(node.args[0]):
             arg0 = node.args[0]
@@ -406,10 +425,17 @@ class _HonestyVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def _visit_assertions_in_body(self, body: list[ast.stmt]) -> None:
-        for stmt in body:
-            self._walk_conditional_asserts(stmt, conditional=False)
+        self._walk_body(body, conditional=False)
 
-    def _walk_conditional_asserts(self, node: ast.stmt, *, conditional: bool) -> None:
+    def _walk_body(self, body: list[ast.stmt], *, conditional: bool) -> None:
+        previous: ast.stmt | None = None
+        for stmt in body:
+            self._walk_conditional_asserts(stmt, conditional=conditional, previous=previous)
+            previous = stmt
+
+    def _walk_conditional_asserts(
+        self, node: ast.stmt, *, conditional: bool, previous: ast.stmt | None = None
+    ) -> None:
         if isinstance(node, ast.Assert):
             if conditional:
                 base = _source_line_anchor(self.lines, node.lineno, prefix="assert:")
@@ -424,44 +450,92 @@ class _HonestyVisitor(ast.NodeVisitor):
                 )
             return
         if isinstance(node, ast.If):
-            for child in node.body:
-                self._walk_conditional_asserts(child, conditional=True)
-            for child in node.orelse:
-                self._walk_conditional_asserts(child, conditional=True)
+            self._walk_body(node.body, conditional=True)
+            self._walk_body(node.orelse, conditional=True)
             return
         if isinstance(node, ast.Try):
-            for child in node.body:
-                self._walk_conditional_asserts(child, conditional=conditional)
+            self._walk_body(node.body, conditional=conditional)
             for handler in node.handlers:
-                for child in handler.body:
-                    self._walk_conditional_asserts(child, conditional=True)
-            for child in node.orelse:
-                self._walk_conditional_asserts(child, conditional=conditional)
-            for child in node.finalbody:
-                self._walk_conditional_asserts(child, conditional=conditional)
+                self._walk_body(handler.body, conditional=True)
+            self._walk_body(node.orelse, conditional=conditional)
+            self._walk_body(node.finalbody, conditional=conditional)
             return
         if isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
-            body_conditional = conditional or not _loop_body_always_runs(node)
-            for child in node.body:
-                self._walk_conditional_asserts(child, conditional=body_conditional)
-            for child in node.orelse:
-                self._walk_conditional_asserts(child, conditional=conditional)
+            body_conditional = conditional or not _loop_body_always_runs(node, previous=previous)
+            self._walk_body(node.body, conditional=body_conditional)
+            self._walk_body(node.orelse, conditional=conditional)
             return
         if isinstance(node, (ast.With, ast.AsyncWith)):
-            for child in node.body:
-                self._walk_conditional_asserts(child, conditional=conditional)
+            self._walk_body(node.body, conditional=conditional)
             return
 
 
-def _loop_body_always_runs(node: ast.For | ast.AsyncFor | ast.While) -> bool:
+def _raises_expected_exception(node: ast.Call) -> ast.expr | None:
+    """Return the expected-exception argument of a ``pytest.raises`` call."""
+    if node.args:
+        return node.args[0]
+    for kw in node.keywords:
+        if kw.arg == "expected_exception":
+            return kw.value
+    return None
+
+
+def _is_broad_exception(node: ast.expr) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id in {"Exception", "BaseException"}
+    if isinstance(node, ast.Attribute):
+        return _dotted_name(node) in {"builtins.Exception", "builtins.BaseException"}
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return any(_is_broad_exception(element) for element in node.elts)
+    return False
+
+
+def _nonempty_guard_before(previous: ast.stmt | None, node: ast.For) -> bool:
+    """D3: an immediately preceding non-empty guard makes a ``for`` body run once."""
+    if previous is None or not isinstance(previous, ast.Assert):
+        return False
+    if not isinstance(node.iter, ast.Name):
+        return False
+    name = node.iter.id
+    test = previous.test
+    if isinstance(test, ast.Name) and test.id == name:
+        return True
+    if isinstance(test, ast.Compare) and len(test.ops) == 1 and len(test.comparators) == 1:
+        left = test.left
+        op = test.ops[0]
+        rhs = test.comparators[0]
+        return bool(
+            isinstance(left, ast.Call)
+            and isinstance(left.func, ast.Name)
+            and left.func.id == "len"
+            and len(left.args) == 1
+            and isinstance(left.args[0], ast.Name)
+            and left.args[0].id == name
+            and isinstance(op, (ast.Eq, ast.GtE, ast.Gt))
+            and isinstance(rhs, ast.Constant)
+            and isinstance(rhs.value, int)
+            and not isinstance(rhs.value, bool)
+            and rhs.value >= 1
+        )
+    return False
+
+
+def _loop_body_always_runs(
+    node: ast.For | ast.AsyncFor | ast.While, *, previous: ast.stmt | None = None
+) -> bool:
     """Return whether every statement in the loop body is reached at least once.
 
-    True only for ``for`` over a non-empty tuple/list/set literal without ``break`` or
+    True for a ``for`` over a non-empty tuple/list/set literal, or for a ``for`` over a
+    name with an immediately preceding non-empty guard (``assert name`` or
+    ``assert len(name) <op> <int >= 1>``), as long as the body has no ``break`` or
     ``continue``: its asserts run exactly as if they were written out one by one.
     """
-    if not isinstance(node, ast.For) or not isinstance(node.iter, (ast.Tuple, ast.List, ast.Set)):
+    if not isinstance(node, ast.For):
         return False
-    if all(isinstance(element, ast.Starred) for element in node.iter.elts):
+    if isinstance(node.iter, (ast.Tuple, ast.List, ast.Set)):
+        if all(isinstance(element, ast.Starred) for element in node.iter.elts):
+            return False
+    elif not _nonempty_guard_before(previous, node):
         return False
     return not any(
         isinstance(child, (ast.Break, ast.Continue))
