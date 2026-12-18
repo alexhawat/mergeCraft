@@ -85,7 +85,8 @@ reachable base the check runs its in-tree checks only and says so.
   file absent from the baseline has errors, or the total rises. Lower the
   baseline after a cleanup with
   `make pyright-tests-ratchet PYRIGHT_TESTS_RATCHET_ARGS=--prune`; prune never
-  raises an entry.
+  raises an entry. The same ratchet gates the static job in both CI tiers
+  (`ci.yml` and `ci-test.yml`), with no `continue-on-error` escape hatch.
 
 `make pyright-new-tests` gates every test module added since the base, and with
 `MERGECRAFT_TEST_TYPE_SCOPE=touched` it also gates modified test modules.
