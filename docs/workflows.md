@@ -162,7 +162,7 @@ permissions:
 jobs:
   review:
     steps:
-      - uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
+      - uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
         with:
           sarif_upload: enabled
 ```
@@ -180,7 +180,7 @@ Every run can emit a per-request span tree — to local JSONL, to
 default:
 
 ```yaml
-- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
+- uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
   with:
     tracing: enabled
     tracing-to: logfire
@@ -536,7 +536,7 @@ on:
       - "host/evals/**/*.jsonl"
       - "CHANGELOG.md"
 # ...
-      - uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
+      - uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
         with:
           # Leave these out of the diff the reviewer sees on a mixed PR.
           # Newline- or comma-separated globs; `**` crosses directories.

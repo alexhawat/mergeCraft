@@ -62,7 +62,7 @@ and Claude Code for `anthropic`
 1. **Install the CLI and scaffold the repo:**
 
 ```bash
-uv tool install mergecraft-action==0.1.0a8
+uv tool install mergecraft-action==0.1.0a9
 mergecraft init   # writes .mergecraft/config.yaml + .github/workflows/mergecraft.yml, no secrets
 ```
 
@@ -99,7 +99,7 @@ mergecraft doctor   # git, providers, analyzers, auth, config, workflow auth, MC
    `@mergecraft review` comments.
 
 Docs on `main` may describe unreleased behavior; the
-[Release documentation](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a8/docs) match
+[Release documentation](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a9/docs) match
 this install. Offline first: `mergecraft review --dry-run` prints the review prompt
 with no credential. Something wrong? [`docs/troubleshooting.md`](docs/troubleshooting.md).
 
@@ -117,7 +117,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
+      - uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
 ```
 
 For ignore paths, comment triggers and hardened workflows, see the [workflow guide](docs/workflows.md).

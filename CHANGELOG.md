@@ -7,13 +7,147 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A wheel built from a tree with a tracked change or an untracked, not-ignored file records
+  `__dirty__ = True`; `mergecraft --version` prints `(<short-sha>, dirty)`, `version --format json`
+  reports `"dirty"`, and the release workflow refuses a dirty or unstamped wheel. The wheel ships
+  only the import closure of the installed entry points: `mergecraft.evals` modules no installed
+  command imports and the unused eval force-included data are left out, enforced by
+  `make wheel-contents-check`. Runtime dependencies are declared as bounded ranges `>=L,<U`;
+  `uv.lock` still pins exact versions, and the new `Lowest dependencies (py3.11)` workflow
+  installs every runtime dependency at its declared lower bound on Python 3.11, runs
+  `pip-audit`, and executes the unit suite via `make test-lowest`.
+
+### Fixed
+
+- Corrected eight stale documentation statements and tied each to the code with a test: a
+  withdrawn-finding `drop` is durable only when its learnings file is committed to the base
+  branch; the merge gate is the `mergecraft-approval` check run, not a `mergecraft review` status
+  check; `llms.txt` says check run; fork pull requests get no secrets, no review, and no passing
+  check; the eight `action.yml` descriptions drop internal issue markers and state that the
+  tracing extra is installed in the Action image; the `docs/TRACING.md` driver CLI versions are
+  generated from `docker/agent-clis/package.json`; and `docs/workflows.md` names the merge methods
+  the committed ruleset expectation still allows.
+
+### Internal
+
+- Reviews of this repository may use 16M tokens per run instead of 8M (`runBounds.tokenBudget` in
+  `.mergecraft/config.yaml`). Larger pull requests ran out just before full coverage and ended
+  without a verdict. The default for other repositories is unchanged.
+
+## 0.1.0a9
+
 ### Deprecated
 
 - Import `AXIS_ORDER`, `AttentionAxis`, `AttentionLevel`, `AxisVerdict`, `MergeAttentionSection`
   and `VerdictSource` from `mergecraft.merge_attention.types`. The package-level imports
   remain available until the next major release.
 
+### Security
+
+- Local diff materialization and remote `--repo` acquisition run no repository-selected filter
+  command, and the hosted editor's outbound my-ci client's refusals (address and loopback rule,
+  no redirects, no proxy environment, 2 MiB answer cap, 10 second timeout, and `--my-ci` refused
+  with `--hosted`) are recorded with enforcing tests in `docs/THREAT-MODEL.md`.
+- Local review's working-tree status reporting, dependency-prep check and analyzer baseline
+  checkout, and the reviewer's git, checkout and cross-repository tools run no repository-selected
+  filter command. The hosted Action keeps its existing filter behavior.
+- Brokered Codex runs now hand the per-run throwaway bearer to the CLI as
+  `CODEX_API_KEY`, the environment variable Codex 0.174 uses for API-key
+  sign-in, instead of `OPENAI_API_KEY`. The live key stays out of the Codex
+  process, its `$CODEX_HOME` files and the logs; `CODEX_API_KEY` is stripped,
+  redacted, rejected on fork heads and listed wherever credentials are, and
+  the written `shell_environment_policy` keeps commands Codex starts from
+  inheriting either variable. Subscription logins and non-brokered paths are
+  unchanged.
+- CLI credential options (`curl -u`/`--user`/`--proxy-user`, `wget --password=`/`--http-password=`/`--proxy-password=`) and URL userinfo passwords (`scheme://user:password@host`, for any scheme) are redacted by `redact_secrets` even when a shell word joins quoted and unquoted pieces, carries backslash-escaped characters, or a URL password contains quotes; the option, scheme, user and host stay readable, and scp-style git remotes, passwordless URIs, emails and package ids stay untouched.
+- The repo-native `npm install` now uses mergeCraft's fixed npm registry, empty user/global configuration files in the run temp directory and an allow-listed environment without runner tokens or `npm_config_*`; it runs in a scratch directory holding only `package.json` and the lockfile and moves `node_modules` into the checkout, so a checkout `.npmrc` cannot choose a registry, and manifests or lockfiles whose dependency sources resolve outside that registry are skipped.
+- Gemini reviews run again with the pinned Gemini CLI, and the reviewed tree cannot instruct or
+  configure the run. The CLI refused every run in a folder it did not trust. mergeCraft now
+  passes the CLI's flag for that and closes what a trusted folder would otherwise allow:
+  project env files, skills, hooks and extra MCP servers are switched off in the settings
+  mergeCraft writes, the built-in write, shell and web tools are excluded under the setting
+  the pinned CLI reads (the earlier one was no longer honoured), files named in `.gitignore`
+  or `.geminiignore` are not hidden from the reviewer, and the instructions go on stdin with
+  `@` escaped, so the CLI pulls no file into the prompt. The CLI loads a `GEMINI.md` and a
+  `.gemini/` folder as its own instructions and configuration, and that cannot be switched
+  off, so the Gemini reviewer is not used on a tree that holds them: a run is refused, and the
+  review falls to the next configured reviewer, when the repository holds a `GEMINI.md`
+  anywhere, the working directory a `.gemini/`, or the working directory or a parent a
+  `.gemini/.env`. The same rule is applied before mergeCraft checks out another commit during
+  a Gemini run and again when the run ends: a result from a run in which such a file was on
+  disk is discarded, a refused run cannot publish, and other reviewers on the same checkout
+  are not held back. A Gemini run is also refused when the installed CLI is not the verified
+  version (0.70.0). See [Review checks](docs/REVIEW-CHECKS.md) and
+  [Troubleshooting](docs/troubleshooting.md).
+- With the Action's `cwd:` input set to a subdirectory, an instruction file the pull request
+  changed there is shown to every reviewer as evidence, never as an instruction. The list of
+  changed files is repository-relative and was compared with paths relative to the
+  subdirectory, so such a file was rendered as a repository instruction, and a change to a
+  file of the same name at the repository root fenced the unchanged one in the subdirectory.
+- A run that names a pull request it could not load treats every instruction file as
+  evidence.
+- An instruction or skill file reached through a symbolic link is treated as changed by the
+  pull request when the link, any link on the way, the file it points to or a directory that
+  holds one of them (a submodule, say) is changed. Its text is then shown to the reviewer as
+  evidence, never as an instruction. A link that leaves the checkout or does not resolve is not
+  read.
+- A model-chain attempt that fails no longer leaves its secondary reviewers' findings and runs
+  behind. The next attempt publishes only what it produced, and a required reviewer must run in
+  the attempt whose verdict is published.
+- An analyzer that fails while the base commit is analysed no longer stops the analyzer
+  pipeline. Only that analyzer loses the comparison with the base, the run says the comparison
+  is incomplete, and every analyzer's findings on the pull request are still reported.
+  Analyzer output that cannot be parsed is reported as a tool error, not as a clean scan.
+- `mergecraft review` withholds more credential files from the diff it sends to the provider:
+  `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, SSH private keys, key and keystore files
+  (`.pem`, `.key`, `.p12`, ...) and `id_rsa*`-style key names, cloud and container credential
+  files, `service-account*.json` and `secrets.*` data files (`secrets.prod.yaml` too), whatever
+  trailing spaces or dots the name carries. A file with such a name is withheld when it is
+  untracked, staged or added on the branch under review; one already present at the comparison
+  base is reviewed as before. A file whose name is not valid UTF-8 is withheld too, since its
+  name cannot be checked. The review names each withheld path. `mergecraft auth` refuses to
+  write a `.env` or a `.gitignore` that is a symbolic link.
+- A pull request whose every changed file is ignored by `review.ignorePaths` is still judged by
+  the repository's policy. The agent review is skipped as before; a blocking policy rule is
+  reported and fails the `mergecraft-approval` check. When the policy cannot be read from the
+  pull request's base commit there, the review runs instead.
+- A pull request that `review.fastPath` skips or sends to the `lite` tier is still judged by the
+  repository's policy: a blocking rule fails the `mergecraft-approval` check. When the policy
+  cannot be evaluated on the pull request's complete file list, the full review runs instead.
+- A re-approval and a draft `lite` run evaluate the repository's policy on the complete list
+  of changed paths before they finish without a full review. A re-approval is used only when
+  the policy was evaluated and matched nothing; otherwise the pull request gets the normal
+  review. A draft with a blocking rule fails both checks, also when the capped review is
+  switched off or unavailable. A draft whose policy cannot be evaluated ends inconclusive; on
+  a `pull_request` event this includes the default shallow checkout, which `fetch-depth: 0`
+  or `pull_request_target` avoids.
+- Reviewer CLIs no longer load instruction, settings, hook or skill files from the reviewed tree.
+  Claude Code runs with `--setting-sources user` and `--strict-mcp-config`; Codex writes
+  `project_doc_max_bytes = 0`, `skills.include_instructions = false` and `model_instructions_file`
+  into its isolated config and refuses a CLI older than 0.174.0; OpenCode already disables project
+  configuration. The minimal workflow checks out the pull request's base commit on `pull_request`.
+- A `workflow_dispatch` run takes the trust tier of the pull request it names: a bound fork head or
+  an unbound named pull request is untrusted, a bound same-repository pull request is trusted, and
+  a dispatch naming none stays trusted; analyzer egress policy follows the same rule.
+- The SSRF guard refuses the shared address space `100.64.0.0/10`, non-global addresses and their
+  IPv4-mapped and abbreviated numeric forms; the threat model moves the range to the refused list
+  and records the remaining DNS-shared-address limitation as a known gap.
+
 ### Added
+
+#### Evals
+
+- Campaign dry run; bind prereleases once a result exists by @alexhawat in [#1750](https://github.com/alexhawat/mergeCraft/pull/1750)
+- Live detection eval (mining, replay, scoring, compare) by @alexhawat in [#1743](https://github.com/alexhawat/mergeCraft/pull/1743)
+- Constraint-based trajectory checks and false-block reporting by @alexhawat in [#1724](https://github.com/alexhawat/mergeCraft/pull/1724)
+
+#### Friend
+
+- Ranked Needs a decision view for my-ci queues by @alexhawat in [#1729](https://github.com/alexhawat/mergeCraft/pull/1729)
+- Contract 2 with full-roster my-ci pipelines and preview by @alexhawat in [#1696](https://github.com/alexhawat/mergeCraft/pull/1696)
+- Connect the local editor to a my-ci installation by @alexhawat in [#1695](https://github.com/alexhawat/mergeCraft/pull/1695)
 
 - `make -C evals campaign-dry-run OUT=<dir>` exercises the operator detection-campaign runbook
   end to end on a synthetic campaign at the release bar's size outside the checkout and stops on
@@ -42,66 +176,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `mergecraft jev set thresholdsByModel.<model-id>.<name> <value>` writes one entry and
   `mergecraft jev status` lists them. No per-model value is calibrated yet (#1645).
 
-### Changed
-
-- A wheel built from a tree with a tracked change or an untracked, not-ignored file records
-  `__dirty__ = True`; `mergecraft --version` prints `(<short-sha>, dirty)`, `version --format json`
-  reports `"dirty"`, and the release workflow refuses a dirty or unstamped wheel. The wheel ships
-  only the import closure of the installed entry points: `mergecraft.evals` modules no installed
-  command imports and the unused eval force-included data are left out, enforced by
-  `make wheel-contents-check`. Runtime dependencies are declared as bounded ranges `>=L,<U`;
-  `uv.lock` still pins exact versions, and the new `Lowest dependencies (py3.11)` workflow
-  installs every runtime dependency at its declared lower bound on Python 3.11, runs
-  `pip-audit`, and executes the unit suite via `make test-lowest`.
-- Local review's diff path runs git on the hardened fixed tier and does not read the global
-  configuration, so a global `safe.directory` entry is no longer read as an ownership exemption.
-  A repository git refuses for ownership exits with the configuration-error code and a message
-  naming `safe.directory` and the path.
-- `mergecraft review --repo` now fetches and checks out with the fixed hardened git environment,
-  keeps attribute-selected filters inert during acquisition, and no longer reads the user's
-  global or system git configuration (configured credential helpers, HTTP proxy and CA settings,
-  and URL rewrites are ignored) or SSH and askpass overrides from the environment (`GIT_SSH`,
-  `GIT_SSH_COMMAND`, `GIT_PROXY_COMMAND`, `GIT_ASKPASS`, `SSH_ASKPASS`). A private repository
-  needs a token from `--token`, `GH_TOKEN`, `GITHUB_TOKEN`, or `gh auth token` (after
-  `gh auth login`); saved git credentials are not used, and `GIT_CURL_VERBOSE` is dropped so
-  verbose curl output cannot expose the token in an error.
-- Pull requests into `test` now run the promotion gates before `test`: the unit suite on
-  Python 3.11 and Python 3.14, plus `make lint`, `make typecheck`, `make evals-check` and
-  `make pyright-new-tests` against the pull request's base. `Verify (test tier)` is the
-  aggregate required check and fails unless every work job succeeded (or was skipped for a
-  documentation-only change).
-- Promotion pull requests run the unit suite once on Python 3.11 and once on Python 3.14; a
-  push to `main` reuses a successful promotion run for the same tested tree, skips the unit
-  and coverage jobs with a notice and re-uploads that run's coverage artifact. `ci-cd.yml`
-  starts delivery when CI completes for a push to `main` instead of holding a runner polling,
-  `ci-matrix.yml` no longer runs on push, and `changed-tests` does not run for a base of
-  `main`. `make ci-cost-report` reports runner-minutes per head and the test-tier p90 from the
-  Actions API.
-- Trivy image scans on pull requests are standalone non-required checks: a HIGH or CRITICAL
-  finding still fails the scan job, but `Verify (static + build …)` no longer needs it. The
-  release pipeline's image scan and the nightly image scan remain blocking.
-- The ruleset drift check enforces `.github/rulesets.policy.json`: `protect-main` and
-  `protect-test` must allow merge only and have no bypass actor; when the API does not return
-  `bypass_actors` it prints "bypass not verifiable with this token". The contributor guide and
-  release process document the operator steps for the ruleset change and the first prerelease
-  through the release path.
-- A prerelease release is refused once the published campaign inputs directory exists and the
-  published-detection gate refuses, instead of shipping with a warning; the release workflow
-  passes that directory to the release gate script. The README's review-quality note is now
-  generated from the published campaign by `make docs`, with 95 percent intervals for precision,
-  recall, unsafe-approval rate and false-block rate, or remains "not yet measured" until a
-  passing campaign is published.
-
 ### Fixed
 
-- Corrected eight stale documentation statements and tied each to the code with a test: a
-  withdrawn-finding `drop` is durable only when its learnings file is committed to the base
-  branch; the merge gate is the `mergecraft-approval` check run, not a `mergecraft review` status
-  check; `llms.txt` says check run; fork pull requests get no secrets, no review, and no passing
-  check; the eight `action.yml` descriptions drop internal issue markers and state that the
-  tracing extra is installed in the Action image; the `docs/TRACING.md` driver CLI versions are
-  generated from `docker/agent-clis/package.json`; and `docs/workflows.md` names the merge methods
-  the committed ruleset expectation still allows.
+#### CI
+
+- Accept a manifest commit promoted together with its pin by @alexhawat with @claude in [#1787](https://github.com/alexhawat/mergeCraft/pull/1787)
+- Unblock the promotion: evals type check, a macOS-only test failure, a code-scanning false positive by @alexhawat with @claude in [#1731](https://github.com/alexhawat/mergeCraft/pull/1731)
+
+#### Friend
+
+- Read the preview's key state from my-ci's blockers by @alexhawat with @claude in [#1773](https://github.com/alexhawat/mergeCraft/pull/1773)
+- Keep hosted drafts and say what a save did by @alexhawat with @claude in [#1772](https://github.com/alexhawat/mergeCraft/pull/1772)
+- Accept my-ci's preview pull without paths by @alexhawat with @claude in [#1738](https://github.com/alexhawat/mergeCraft/pull/1738)
+- Keep exception text out of contract refusals by @alexhawat in [#1703](https://github.com/alexhawat/mergeCraft/pull/1703)
+- Accept my-ci contracts 1 and 2 and unlink the hosted socket by @alexhawat in [#1701](https://github.com/alexhawat/mergeCraft/pull/1701)
+- Drop the redundant chmod on the hosted socket by @alexhawat with @claude in [#1702](https://github.com/alexhawat/mergeCraft/pull/1702)
+
+#### Review
+
+- Withdraw own stale change requests; foreign checks never block by @alexhawat in [#1777](https://github.com/alexhawat/mergeCraft/pull/1777)
+- Count a directly posted verdict as a review run by @alexhawat with @claude in [#1776](https://github.com/alexhawat/mergeCraft/pull/1776)
+- Protect local review tools and checks from repository filters by @alexhawat in [#1759](https://github.com/alexhawat/mergeCraft/pull/1759)
+- Make completeness signals fail closed by @alexhawat in [#1760](https://github.com/alexhawat/mergeCraft/pull/1760)
+- Evaluate policy before re-approval and draft lite runs by @alexhawat with @claude in [#1720](https://github.com/alexhawat/mergeCraft/pull/1720)
+- Ignore an earlier pull request's runs on a reused head branch by @alexhawat with @claude in [#1715](https://github.com/alexhawat/mergeCraft/pull/1715)
+- Publish refused change requests; unblock init by @alexhawat with @claude in [#1707](https://github.com/alexhawat/mergeCraft/pull/1707)
+
+#### Security
+
+- Preserve Codex responses and refuse WebSocket upgrade by @alexhawat in [#1771](https://github.com/alexhawat/mergeCraft/pull/1771)
+- Isolate reviewer CLIs from the reviewed tree by @alexhawat in [#1751](https://github.com/alexhawat/mergeCraft/pull/1751)
+- Close review-input gaps found by verification by @alexhawat with @claude in [#1706](https://github.com/alexhawat/mergeCraft/pull/1706)
+
+#### Other
+
+- Bind checkout to the head a pull request run was started for by @alexhawat with @claude in [#1709](https://github.com/alexhawat/mergeCraft/pull/1709)
+- Go 1.27.5 rebuild, login/passwd pins, gh x/net waivers by @alexhawat with @claude in [#1775](https://github.com/alexhawat/mergeCraft/pull/1775)
+- Trace and audit Claude Code runs from the stream the CLI sends by @alexhawat with @claude in [#1732](https://github.com/alexhawat/mergeCraft/pull/1732)
+- Harden local diff path and editor safety by @alexhawat in [#1764](https://github.com/alexhawat/mergeCraft/pull/1764)
+- Bump python base and pin util-linux for OS CVEs by @alexhawat with @claude in [#1710](https://github.com/alexhawat/mergeCraft/pull/1710)
+- Mine all changed paths and cover live detection surface by @alexhawat in [#1745](https://github.com/alexhawat/mergeCraft/pull/1745)
+- Run Gemini reviews again without taking instructions from the reviewed tree by @alexhawat with @claude in [#1737](https://github.com/alexhawat/mergeCraft/pull/1737)
+- Render score questions with SDK-required criteria key by @alexhawat in [#1770](https://github.com/alexhawat/mergeCraft/pull/1770)
+- Redact joined shell words and quoted passwords by @alexhawat in [#1763](https://github.com/alexhawat/mergeCraft/pull/1763)
+- Keep catalog-pins exit 1 for stale copies only by @alexhawat with @claude in [#1697](https://github.com/alexhawat/mergeCraft/pull/1697)
+- Drop unfinished-review drafts from findings; per-model Jev floors by @alexhawat with @claude in [#1714](https://github.com/alexhawat/mergeCraft/pull/1714)
+- Derive Dependabot-moved tool pins from their source by @alexhawat with @claude in [#1693](https://github.com/alexhawat/mergeCraft/pull/1693)
+
 - Hosted editor: the preview reads a my-ci reviewer's key as missing only when my-ci reports it
   missing, so a stored key no longer reads `missing` there while the pipeline page says it is
   stored.
@@ -231,11 +352,99 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `introduced_by_pr: "false"` instead of blocking approval. Required contexts and an unavailable
   rules listing keep the existing conservative classification.
 
+### Changed
+
+- Drop unused NativeRule re-export by @alexhawat in [#1711](https://github.com/alexhawat/mergeCraft/pull/1711)
+- Drop unused rules_dir override from load_native_rules by @alexhawat in [#1739](https://github.com/alexhawat/mergeCraft/pull/1739)
+- Drop unused package re-exports by @alexhawat in [#1722](https://github.com/alexhawat/mergeCraft/pull/1722)
+- Drop unused package re-exports by @alexhawat in [#1622](https://github.com/alexhawat/mergeCraft/pull/1622)
+- Drop unused package exports by @alexhawat in [#1649](https://github.com/alexhawat/mergeCraft/pull/1649)
+- Drop unused DEFAULT_PREP_TIMEOUT_S re-export by @alexhawat in [#1655](https://github.com/alexhawat/mergeCraft/pull/1655)
+- Drop unused package re-exports by @alexhawat in [#1601](https://github.com/alexhawat/mergeCraft/pull/1601)
+- Drop test-only resolve_red_green_declaration wrapper by @alexhawat in [#1727](https://github.com/alexhawat/mergeCraft/pull/1727)
+
+- Local review's diff path runs git on the hardened fixed tier and does not read the global
+  configuration, so a global `safe.directory` entry is no longer read as an ownership exemption.
+  A repository git refuses for ownership exits with the configuration-error code and a message
+  naming `safe.directory` and the path.
+- `mergecraft review --repo` now fetches and checks out with the fixed hardened git environment,
+  keeps attribute-selected filters inert during acquisition, and no longer reads the user's
+  global or system git configuration (configured credential helpers, HTTP proxy and CA settings,
+  and URL rewrites are ignored) or SSH and askpass overrides from the environment (`GIT_SSH`,
+  `GIT_SSH_COMMAND`, `GIT_PROXY_COMMAND`, `GIT_ASKPASS`, `SSH_ASKPASS`). A private repository
+  needs a token from `--token`, `GH_TOKEN`, `GITHUB_TOKEN`, or `gh auth token` (after
+  `gh auth login`); saved git credentials are not used, and `GIT_CURL_VERBOSE` is dropped so
+  verbose curl output cannot expose the token in an error.
+- Pull requests into `test` now run the promotion gates before `test`: the unit suite on
+  Python 3.11 and Python 3.14, plus `make lint`, `make typecheck`, `make evals-check` and
+  `make pyright-new-tests` against the pull request's base. `Verify (test tier)` is the
+  aggregate required check and fails unless every work job succeeded (or was skipped for a
+  documentation-only change).
+- Promotion pull requests run the unit suite once on Python 3.11 and once on Python 3.14; a
+  push to `main` reuses a successful promotion run for the same tested tree, skips the unit
+  and coverage jobs with a notice and re-uploads that run's coverage artifact. `ci-cd.yml`
+  starts delivery when CI completes for a push to `main` instead of holding a runner polling,
+  `ci-matrix.yml` no longer runs on push, and `changed-tests` does not run for a base of
+  `main`. `make ci-cost-report` reports runner-minutes per head and the test-tier p90 from the
+  Actions API.
+- Trivy image scans on pull requests are standalone non-required checks: a HIGH or CRITICAL
+  finding still fails the scan job, but `Verify (static + build …)` no longer needs it. The
+  release pipeline's image scan and the nightly image scan remain blocking.
+- The ruleset drift check enforces `.github/rulesets.policy.json`: `protect-main` and
+  `protect-test` must allow merge only and have no bypass actor; when the API does not return
+  `bypass_actors` it prints "bypass not verifiable with this token". The contributor guide and
+  release process document the operator steps for the ruleset change and the first prerelease
+  through the release path.
+- A prerelease release is refused once the published campaign inputs directory exists and the
+  published-detection gate refuses, instead of shipping with a warning; the release workflow
+  passes that directory to the release gate script. The README's review-quality note is now
+  generated from the published campaign by `make docs`, with 95 percent intervals for precision,
+  recall, unsafe-approval rate and false-block rate, or remains "not yet measured" until a
+  passing campaign is published.
+
 ### Internal
 
-- Reviews of this repository may use 16M tokens per run instead of 8M (`runBounds.tokenBudget` in
-  `.mergecraft/config.yaml`). Larger pull requests ran out just before full coverage and ended
-  without a verdict. The default for other repositories is unchanged.
+#### Action
+
+- Pin self-review to verified manifest 0bb94bda by @mergecraft-reviewer and @github-actions in [#1785](https://github.com/alexhawat/mergeCraft/pull/1785)
+- Prepare verified image manifest 27f0e3a4 by @alexhawat with @mergecraft-reviewer and @github-actions in [#1784](https://github.com/alexhawat/mergeCraft/pull/1784)
+- Pin self-review to verified manifest 19b32e59 by @alexhawat in [#1748](https://github.com/alexhawat/mergeCraft/pull/1748)
+- Prepare verified image manifest b145df0e by @alexhawat in [#1746](https://github.com/alexhawat/mergeCraft/pull/1746)
+- Type the lite status so the promotion's new-test type gate passes by @alexhawat with @claude in [#1733](https://github.com/alexhawat/mergeCraft/pull/1733)
+
+#### Deps
+
+- Bump ruff from 0.17.6 to 0.17.7 in the python-ruff group by @alexhawat with @dependabot in [#1753](https://github.com/alexhawat/mergeCraft/pull/1753)
+- Bump the agent-clis-patch-minor group in /docker/agent-clis with 4 updates by @alexhawat with @dependabot in [#1754](https://github.com/alexhawat/mergeCraft/pull/1754)
+- Bump the python-patch-minor group with 7 updates by @alexhawat with @dependabot in [#1755](https://github.com/alexhawat/mergeCraft/pull/1755)
+- Bump the github-actions-patch-minor group across 1 directory with 2 updates by @alexhawat with @dependabot in [#1758](https://github.com/alexhawat/mergeCraft/pull/1758)
+- Bump websockets from 15.0.1 to 17.4 by @alexhawat with @dependabot in [#1757](https://github.com/alexhawat/mergeCraft/pull/1757)
+- Bump langfuse from 4.18.0 to 5.3.0 by @alexhawat with @dependabot in [#1756](https://github.com/alexhawat/mergeCraft/pull/1756)
+- Bump golang from 1.27.4-bookworm to 1.27.5-bookworm in /docker in the docker-patch-minor group by @alexhawat with @dependabot in [#1752](https://github.com/alexhawat/mergeCraft/pull/1752)
+- Bump urllib3 from 1.26.18 to 2.8.0 in /tests/analyzers/fixtures/repo by @alexhawat with @dependabot in [#1735](https://github.com/alexhawat/mergeCraft/pull/1735)
+- Bump minimatch and markdownlint-cli in /scripts by @alexhawat with @dependabot in [#1632](https://github.com/alexhawat/mergeCraft/pull/1632)
+- Bump the python-patch-minor group across 1 directory with 8 updates by @alexhawat with @dependabot in [#1691](https://github.com/alexhawat/mergeCraft/pull/1691)
+- Bump astral-sh/setup-uv from 10.4.0 to 10.4.2 in /.github/actions/bootstrap in the github-actions-patch-minor group across 1 directory by @alexhawat with @dependabot in [#1659](https://github.com/alexhawat/mergeCraft/pull/1659)
+- Bump the agent-clis-patch-minor group across 1 directory with 4 updates by @alexhawat with @dependabot in [#1624](https://github.com/alexhawat/mergeCraft/pull/1624)
+- Bump logfire from 6.1.0 to 6.2.0 in the python-tracing group by @alexhawat with @dependabot in [#1665](https://github.com/alexhawat/mergeCraft/pull/1665)
+- Bump requests from 2.25.0 to 2.33.0 in /tests/analyzers/fixtures/repo by @alexhawat with @dependabot in [#1605](https://github.com/alexhawat/mergeCraft/pull/1605)
+
+#### Other
+
+- Ignore the variable macOS adds to every process by @alexhawat with @claude in [#1781](https://github.com/alexhawat/mergeCraft/pull/1781)
+- Skip the non-UTF-8 file name cases where the filesystem refuses them by @alexhawat with @claude in [#1716](https://github.com/alexhawat/mergeCraft/pull/1716)
+- Record live provider and GitHub shapes; fix the Gemini stream parser by @alexhawat with @claude in [#1721](https://github.com/alexhawat/mergeCraft/pull/1721)
+- Narrow the pipeline chain before measuring it by @alexhawat with @claude in [#1705](https://github.com/alexhawat/mergeCraft/pull/1705)
+- Type the review helper's verdict and trust tier as literals by @alexhawat with @claude in [#1713](https://github.com/alexhawat/mergeCraft/pull/1713)
+- Merge 0.1.0a8 back by @alexhawat with @mergecraft-reviewer and @github-actions in [#1698](https://github.com/alexhawat/mergeCraft/pull/1698)
+- Remove dead `_ESLINT_STRUCTURED` constant (D77) by @alexhawat in [#1762](https://github.com/alexhawat/mergeCraft/pull/1762)
+- Make PINNED_SHA_RE module-private (D78) by @alexhawat in [#1778](https://github.com/alexhawat/mergeCraft/pull/1778)
+- Bring test level with main and clear CodeQL alerts for the promotion by @alexhawat with @claude in [#1780](https://github.com/alexhawat/mergeCraft/pull/1780)
+- Run promotion gates on the test tier and stop repeating the suite by @alexhawat in [#1765](https://github.com/alexhawat/mergeCraft/pull/1765)
+- Land release and action-pin automation through test by @alexhawat with @claude in [#1689](https://github.com/alexhawat/mergeCraft/pull/1689)
+- Require the test tier on protect-test and drop its bypass by @alexhawat with @claude in [#1717](https://github.com/alexhawat/mergeCraft/pull/1717)
+- Pin the uv bootstrap, test PRs into test, harden the release gate by @alexhawat with @claude in [#1708](https://github.com/alexhawat/mergeCraft/pull/1708)
+
 - The action-pin freshness check accepts a pin more than 250 commits ahead of `main`'s when it
   names a manifest commit cut directly from `main` that changes only the image digest. The
   manifest and the pin now reach `main` in one promotion, and that promotion was refused for the
@@ -312,96 +521,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scenarios alone), and a failed re-attempt keeps the earlier capture. The `review_created_201`
   scenario is now `review_created`.
 
-### Security
+### Other
 
-- Local diff materialization and remote `--repo` acquisition run no repository-selected filter
-  command, and the hosted editor's outbound my-ci client's refusals (address and loopback rule,
-  no redirects, no proxy environment, 2 MiB answer cap, 10 second timeout, and `--my-ci` refused
-  with `--hosted`) are recorded with enforcing tests in `docs/THREAT-MODEL.md`.
-- Local review's working-tree status reporting, dependency-prep check and analyzer baseline
-  checkout, and the reviewer's git, checkout and cross-repository tools run no repository-selected
-  filter command. The hosted Action keeps its existing filter behavior.
-- Brokered Codex runs now hand the per-run throwaway bearer to the CLI as
-  `CODEX_API_KEY`, the environment variable Codex 0.174 uses for API-key
-  sign-in, instead of `OPENAI_API_KEY`. The live key stays out of the Codex
-  process, its `$CODEX_HOME` files and the logs; `CODEX_API_KEY` is stripped,
-  redacted, rejected on fork heads and listed wherever credentials are, and
-  the written `shell_environment_policy` keeps commands Codex starts from
-  inheriting either variable. Subscription logins and non-brokered paths are
-  unchanged.
-- CLI credential options (`curl -u`/`--user`/`--proxy-user`, `wget --password=`/`--http-password=`/`--proxy-password=`) and URL userinfo passwords (`scheme://user:password@host`, for any scheme) are redacted by `redact_secrets` even when a shell word joins quoted and unquoted pieces, carries backslash-escaped characters, or a URL password contains quotes; the option, scheme, user and host stay readable, and scp-style git remotes, passwordless URIs, emails and package ids stay untouched.
-- The repo-native `npm install` now uses mergeCraft's fixed npm registry, empty user/global configuration files in the run temp directory and an allow-listed environment without runner tokens or `npm_config_*`; it runs in a scratch directory holding only `package.json` and the lockfile and moves `node_modules` into the checkout, so a checkout `.npmrc` cannot choose a registry, and manifests or lockfiles whose dependency sources resolve outside that registry are skipped.
-- Gemini reviews run again with the pinned Gemini CLI, and the reviewed tree cannot instruct or
-  configure the run. The CLI refused every run in a folder it did not trust. mergeCraft now
-  passes the CLI's flag for that and closes what a trusted folder would otherwise allow:
-  project env files, skills, hooks and extra MCP servers are switched off in the settings
-  mergeCraft writes, the built-in write, shell and web tools are excluded under the setting
-  the pinned CLI reads (the earlier one was no longer honoured), files named in `.gitignore`
-  or `.geminiignore` are not hidden from the reviewer, and the instructions go on stdin with
-  `@` escaped, so the CLI pulls no file into the prompt. The CLI loads a `GEMINI.md` and a
-  `.gemini/` folder as its own instructions and configuration, and that cannot be switched
-  off, so the Gemini reviewer is not used on a tree that holds them: a run is refused, and the
-  review falls to the next configured reviewer, when the repository holds a `GEMINI.md`
-  anywhere, the working directory a `.gemini/`, or the working directory or a parent a
-  `.gemini/.env`. The same rule is applied before mergeCraft checks out another commit during
-  a Gemini run and again when the run ends: a result from a run in which such a file was on
-  disk is discarded, a refused run cannot publish, and other reviewers on the same checkout
-  are not held back. A Gemini run is also refused when the installed CLI is not the verified
-  version (0.70.0). See [Review checks](docs/REVIEW-CHECKS.md) and
-  [Troubleshooting](docs/troubleshooting.md).
-- With the Action's `cwd:` input set to a subdirectory, an instruction file the pull request
-  changed there is shown to every reviewer as evidence, never as an instruction. The list of
-  changed files is repository-relative and was compared with paths relative to the
-  subdirectory, so such a file was rendered as a repository instruction, and a change to a
-  file of the same name at the repository root fenced the unchanged one in the subdirectory.
-- A run that names a pull request it could not load treats every instruction file as
-  evidence.
-- An instruction or skill file reached through a symbolic link is treated as changed by the
-  pull request when the link, any link on the way, the file it points to or a directory that
-  holds one of them (a submodule, say) is changed. Its text is then shown to the reviewer as
-  evidence, never as an instruction. A link that leaves the checkout or does not resolve is not
-  read.
-- A model-chain attempt that fails no longer leaves its secondary reviewers' findings and runs
-  behind. The next attempt publishes only what it produced, and a required reviewer must run in
-  the attempt whose verdict is published.
-- An analyzer that fails while the base commit is analysed no longer stops the analyzer
-  pipeline. Only that analyzer loses the comparison with the base, the run says the comparison
-  is incomplete, and every analyzer's findings on the pull request are still reported.
-  Analyzer output that cannot be parsed is reported as a tool error, not as a clean scan.
-- `mergecraft review` withholds more credential files from the diff it sends to the provider:
-  `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, SSH private keys, key and keystore files
-  (`.pem`, `.key`, `.p12`, ...) and `id_rsa*`-style key names, cloud and container credential
-  files, `service-account*.json` and `secrets.*` data files (`secrets.prod.yaml` too), whatever
-  trailing spaces or dots the name carries. A file with such a name is withheld when it is
-  untracked, staged or added on the branch under review; one already present at the comparison
-  base is reviewed as before. A file whose name is not valid UTF-8 is withheld too, since its
-  name cannot be checked. The review names each withheld path. `mergecraft auth` refuses to
-  write a `.env` or a `.gitignore` that is a symbolic link.
-- A pull request whose every changed file is ignored by `review.ignorePaths` is still judged by
-  the repository's policy. The agent review is skipped as before; a blocking policy rule is
-  reported and fails the `mergecraft-approval` check. When the policy cannot be read from the
-  pull request's base commit there, the review runs instead.
-- A pull request that `review.fastPath` skips or sends to the `lite` tier is still judged by the
-  repository's policy: a blocking rule fails the `mergecraft-approval` check. When the policy
-  cannot be evaluated on the pull request's complete file list, the full review runs instead.
-- A re-approval and a draft `lite` run evaluate the repository's policy on the complete list
-  of changed paths before they finish without a full review. A re-approval is used only when
-  the policy was evaluated and matched nothing; otherwise the pull request gets the normal
-  review. A draft with a blocking rule fails both checks, also when the capped review is
-  switched off or unavailable. A draft whose policy cannot be evaluated ends inconclusive; on
-  a `pull_request` event this includes the default shallow checkout, which `fetch-depth: 0`
-  or `pull_request_target` avoids.
-- Reviewer CLIs no longer load instruction, settings, hook or skill files from the reviewed tree.
-  Claude Code runs with `--setting-sources user` and `--strict-mcp-config`; Codex writes
-  `project_doc_max_bytes = 0`, `skills.include_instructions = false` and `model_instructions_file`
-  into its isolated config and refuses a CLI older than 0.174.0; OpenCode already disables project
-  configuration. The minimal workflow checks out the pull request's base commit on `pull_request`.
-- A `workflow_dispatch` run takes the trust tier of the pull request it names: a bound fork head or
-  an unbound named pull request is untrusted, a bound same-repository pull request is trusted, and
-  a dispatch naming none stays trusted; analyzer egress policy follows the same rule.
-- The SSRF guard refuses the shared address space `100.64.0.0/10`, non-global addresses and their
-  IPv4-mapped and abbreviated numeric forms; the threat model moves the range to the refused list
-  and records the remaining DNS-shared-address limitation as a known gap.
+- Verify Langfuse v5 adapter compatibility for #1766 by @alexhawat in [#1768](https://github.com/alexhawat/mergeCraft/pull/1768)
+- Resolve #1718 conflicts with test after promotion by @alexhawat with @cursoragent, @dependabot and @claude in [#1740](https://github.com/alexhawat/mergeCraft/pull/1740)
+- Friend motion: inspector selection chrome follow-up by @alexhawat in [#1728](https://github.com/alexhawat/mergeCraft/pull/1728)
+- Friend UI: purposeful motion for pipeline editor by @alexhawat in [#1726](https://github.com/alexhawat/mergeCraft/pull/1726)
+- Merge test into dependency staging to unblock #1718 by @alexhawat with @claude and @cursoragent in [#1725](https://github.com/alexhawat/mergeCraft/pull/1725)
+- Structural replay CI gate: per-case zero regression (no 0.02 band) by @alexhawat in [#1723](https://github.com/alexhawat/mergeCraft/pull/1723)
+- Self-maintaining evals P1–P2: Langfuse bank + statistics core by @alexhawat in [#1719](https://github.com/alexhawat/mergeCraft/pull/1719)
+- evals: labeled-PR review accuracy suite (precision/recall) by @alexhawat in [#1683](https://github.com/alexhawat/mergeCraft/pull/1683)
 
 ## 0.1.0a8
 ### Security
