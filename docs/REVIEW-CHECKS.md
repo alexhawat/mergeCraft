@@ -87,15 +87,6 @@ check-run summary or in the agent's prose:
   `declared-but-cannot-run` / `timed_out` are explicit and visible; the
   absence of evidence is itself evidence the verdict must surface.
 
-A behaviour-verification report (from `mergecraft verify-behavior`, consumed
-via `--verification-report`) is **not** a typed `Finding` and is **not**
-mechanical evidence for the approval gate. It is a separate artifact: page
-text and console output the change under review can control, so it is fenced
-before any prompt. Treat it as evidence about the running app, not a
-substitute for reading the diff. `skipped` and `blocked` are not a pass —
-`blocked` names the missing input and stays visible; omitting the report
-leaves the review unchanged.
-
 A fail-then-pass receipt is how a fix pull request proves itself, and mergeCraft
 still never runs a consumer's tests to get one. The repository's own CI runs
 them on the base and on the head and uploads a JSON receipt as the workflow
@@ -450,11 +441,11 @@ Ruby, …) — each is YAML plus an existing parser, not bespoke adapter code.
 
 Reference: [`docs/ANALYZERS.md`](ANALYZERS.md) (generated from manifests; CI-enforced).
 Contributor path: [`docs/CONTRIBUTING-ANALYZERS.md`](CONTRIBUTING-ANALYZERS.md).
-Offline inspection: `mergecraft analyzers list|detect|run|explain|export --sarif|lock`.
+Offline inspection: `mergecraft review --dry-run` renders the prompt without calling a model; the analyzer catalog is in [`docs/ANALYZERS.md`](ANALYZERS.md).
 
 **Execution preference:** `repo-native` → existing CI result → managed pinned binary → container → **skip with a named reason**. A `managed` analyzer runs only when its manifest pins a download for the platform; container analyzers are not run by the Action or the CLI, so a `container` row is always skipped; a skipped analyzer is skipped — never a finding, never a failed pre-merge row. The provisioning state of each analyzer is on the generated [catalogue page](ANALYZERS.md).
 
-**Trust tiers:** `trusted` (same-repo PR, `workflow_dispatch`, offline `diff-review`) vs `untrusted` (fork PR / `pull_request_target` — no secrets, network deny-by-default, no PR-authored command construction; trusted-only manifests skip with reasons). Offline `diff-review` runs analyzers at trusted tier without shell.
+**Trust tiers:** `trusted` (same-repo PR, `workflow_dispatch`, offline `mergecraft review`) vs `untrusted` (fork PR / `pull_request_target` — no secrets, network deny-by-default, no PR-authored command construction; trusted-only manifests skip with reasons). Offline `mergecraft review` runs analyzers at trusted tier without shell.
 
 **`shell: disabled` (#35):** hardening the workflow no longer costs you the catalog. Repo-declared gates stay withheld — they run command strings the PR author controls — but mergeCraft's own **`managed` analyzers still run when their manifest pins a download for the platform**; a managed analyzer without pinned provenance is reported `unavailable` for that reason. Container analyzers are not run by the Action or the CLI, so Presidio's `container` row is always skipped. `repo-native` manifests are withheld, each with a named reason, since they exist to run the repo's own tool against the repo's own config. What a consumer sees on a `pull_request_target` + `shell: disabled` run: analyzer rows for the managed tools that matched the diff, `unavailable` rows naming why each other manifest was withheld, and the `staticChecks` gates reported as `declared-but-cannot-run`. The full runtime × shell × trust matrix and each analyzer's provisioning state are generated into [`docs/ANALYZERS.md`](ANALYZERS.md).
 
@@ -647,10 +638,9 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   section of `.mergecraft/learnings.md` in the job's checkout and are lost when the job ends; a
   maintainer keeps a curated `## Withdrawn review findings (known non-issues)` section by
   committing the file, and a later run treats the entries in that section as binding only when the
-  checkout carries them. `mergecraft memory` edits the same file in your local checkout;
-  `mergecraft review` does not read or write it.
+  checkout carries them. `mergecraft review` edits neither file and does not read or write the review memory section.
 - **Finding fingerprints** — each inline comment is stamped server-side with a content hash of its path and body (`<!-- mergecraft-finding:v1:… -->`). Whitespace and case are normalized, so a re-raised finding is recognizable across runs even when reworded.
-- **Open-PR finding ledger** — mergeCraft's formal reviews carry `<!-- mergecraft-ledger:v2:<fingerprint>:<state>:<metadata> -->` markers (metadata is URL-encoded JSON: `round_index`, `recorded_at`, `source`, `reason`) for every finding this pull request's reviews considered, including published inline findings (`open`), deferred overflow, verifier drops (`withdrawn`), and over-budget verifications (`unpublished`). A legacy sticky progress comment is read only for migration. Persistence is GitHub-only; inspect with `mergecraft findings ledger --pr N`. The ledger never files GitHub issues — post-merge carryover owns issue filing, and it skips ledger fingerprints only while the pull request is still open ([findings carryover](findings-carryover.md#open-pr-finding-ledger)).
+- **Open-PR finding ledger** — mergeCraft's formal reviews carry `<!-- mergecraft-ledger:v2:<fingerprint>:<state>:<metadata> -->` markers (metadata is URL-encoded JSON: `round_index`, `recorded_at`, `source`, `reason`) for every finding this pull request's reviews considered, including published inline findings (`open`), deferred overflow, verifier drops (`withdrawn`), and over-budget verifications (`unpublished`). A legacy sticky progress comment is read only for migration. Persistence is GitHub-only; inspect with the experimental `mergecraft findings ledger --pr N`. The ledger never files GitHub issues — post-merge carryover owns issue filing, and it skips ledger fingerprints only while the pull request is still open ([findings carryover](findings-carryover.md#open-pr-finding-ledger)).
 - **Repo learnings** — test commands, conventions, gotchas, and architecture notes are written to the same file. They have the same lifetime as the section above: in the Action the copy is workspace-local and a maintainer must commit `.mergecraft/learnings.md` for a later run to see it; the CLI writes it in the local checkout. On a pull-request event the run reads the base commit's copy, as described next.
 - **Review memory is read from the base commit** — on a pull-request event,
   `.mergecraft/learnings.md`, `.mergecraft/xrepo-learnings.md`,
@@ -969,7 +959,5 @@ matching, and the row's evidence names the dimension, so an unset context can
 never fail open.
 
 **No file, no rules.** A repository without `.mergecraft/policy/rules.yaml`
-reviews exactly as it did before this feature existed. The example packs that
-`mergecraft policy` lints, tests, explains and simulates against are authoring
-material; review never loads them, because they assume a detector that does not
-exist and would block every pull request touching `src/**`.
+reviews exactly as it did before this feature existed. Review never loads
+example packs; only the repository's own rules file applies.

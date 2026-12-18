@@ -42,9 +42,10 @@ No SaaS account. No dashboard. Your repo, your keys, your reviewers.
 > `pull_request_target` template's same-repo guard withholds them — so no review runs and the
 > workflow must not report a passing check. See the [trust policy](docs/trust-policy.md).
 >
-> **Some features are experimental and CLI-only.** The repository map and call graph
-> (`mergecraft context`), behaviour verification (`mergecraft verify-behavior`), and the `friend`
-> editor (`mergecraft friend`) are experimental and run from the CLI, not in the Action.
+> **Some features are experimental and CLI-only.** The `friend` editor
+> (`mergecraft friend`), the MCP server (`mergecraft mcp serve`), and the other
+> experimental commands listed by `mergecraft --help-all` are experimental and run from the CLI,
+> not in the Action.
 <!-- /mergecraft-status -->
 
 ## Quickstart
@@ -174,7 +175,7 @@ completion; `mergecraft --help-all` lists them, and the
 | 🛡️ **Trust tiers** | Fork PRs get no secrets and no review, and a fork PR must not report a passing check; `mergecraft review` also works offline |
 | 🤖 **Agent-native** | `--agent` JSONL protocol, contractual exit codes, MCP server, shipped skill + plugin |
 | 🌐 **Opt-in extras** | SARIF upload, tracing ([`docs/TRACING.md`](docs/TRACING.md)) |
-| 💻 **CLI only** | The repository map and call graph (`mergecraft context`), behaviour verification ([`docs/verify-behavior.md`](docs/verify-behavior.md)), and the `friend` editor ([`docs/friend.md`](docs/friend.md)) are experimental and not available in the Action |
+| 💻 **CLI only** | The `friend` editor ([`docs/friend.md`](docs/friend.md)) and the other experimental commands listed by `mergecraft --help-all` are experimental and not available in the Action |
 
 ## Authentication
 
@@ -483,15 +484,6 @@ check-run summary or in the agent's prose:
 - A "green" status with no underlying typed finding — `unavailable` /
   `declared-but-cannot-run` / `timed_out` are explicit and visible; the
   absence of evidence is itself evidence the verdict must surface.
-
-A behaviour-verification report (from `mergecraft verify-behavior`, consumed
-via `--verification-report`) is **not** a typed `Finding` and is **not**
-mechanical evidence for the approval gate. It is a separate artifact: page
-text and console output the change under review can control, so it is fenced
-before any prompt. Treat it as evidence about the running app, not a
-substitute for reading the diff. `skipped` and `blocked` are not a pass —
-`blocked` names the missing input and stays visible; omitting the report
-leaves the review unchanged.
 
 A fail-then-pass receipt is how a fix pull request proves itself, and mergeCraft
 still never runs a consumer's tests to get one. The repository's own CI runs
@@ -847,11 +839,11 @@ Ruby, …) — each is YAML plus an existing parser, not bespoke adapter code.
 
 Reference: [`docs/ANALYZERS.md`](ANALYZERS.md) (generated from manifests; CI-enforced).
 Contributor path: [`docs/CONTRIBUTING-ANALYZERS.md`](CONTRIBUTING-ANALYZERS.md).
-Offline inspection: `mergecraft analyzers list|detect|run|explain|export --sarif|lock`.
+Offline inspection: `mergecraft review --dry-run` renders the prompt without calling a model; the analyzer catalog is in [`docs/ANALYZERS.md`](ANALYZERS.md).
 
 **Execution preference:** `repo-native` → existing CI result → managed pinned binary → container → **skip with a named reason**. A `managed` analyzer runs only when its manifest pins a download for the platform; container analyzers are not run by the Action or the CLI, so a `container` row is always skipped; a skipped analyzer is skipped — never a finding, never a failed pre-merge row. The provisioning state of each analyzer is on the generated [catalogue page](ANALYZERS.md).
 
-**Trust tiers:** `trusted` (same-repo PR, `workflow_dispatch`, offline `diff-review`) vs `untrusted` (fork PR / `pull_request_target` — no secrets, network deny-by-default, no PR-authored command construction; trusted-only manifests skip with reasons). Offline `diff-review` runs analyzers at trusted tier without shell.
+**Trust tiers:** `trusted` (same-repo PR, `workflow_dispatch`, offline `mergecraft review`) vs `untrusted` (fork PR / `pull_request_target` — no secrets, network deny-by-default, no PR-authored command construction; trusted-only manifests skip with reasons). Offline `mergecraft review` runs analyzers at trusted tier without shell.
 
 **`shell: disabled` (#35):** hardening the workflow no longer costs you the catalog. Repo-declared gates stay withheld — they run command strings the PR author controls — but mergeCraft's own **`managed` analyzers still run when their manifest pins a download for the platform**; a managed analyzer without pinned provenance is reported `unavailable` for that reason. Container analyzers are not run by the Action or the CLI, so Presidio's `container` row is always skipped. `repo-native` manifests are withheld, each with a named reason, since they exist to run the repo's own tool against the repo's own config. What a consumer sees on a `pull_request_target` + `shell: disabled` run: analyzer rows for the managed tools that matched the diff, `unavailable` rows naming why each other manifest was withheld, and the `staticChecks` gates reported as `declared-but-cannot-run`. The full runtime × shell × trust matrix and each analyzer's provisioning state are generated into [`docs/ANALYZERS.md`](ANALYZERS.md).
 
@@ -1044,10 +1036,9 @@ What mergecraft deliberately does **not** report — this is most of what keeps 
   section of `.mergecraft/learnings.md` in the job's checkout and are lost when the job ends; a
   maintainer keeps a curated `## Withdrawn review findings (known non-issues)` section by
   committing the file, and a later run treats the entries in that section as binding only when the
-  checkout carries them. `mergecraft memory` edits the same file in your local checkout;
-  `mergecraft review` does not read or write it.
+  checkout carries them. `mergecraft review` edits neither file and does not read or write the review memory section.
 - **Finding fingerprints** — each inline comment is stamped server-side with a content hash of its path and body (`<!-- mergecraft-finding:v1:… -->`). Whitespace and case are normalized, so a re-raised finding is recognizable across runs even when reworded.
-- **Open-PR finding ledger** — mergeCraft's formal reviews carry `<!-- mergecraft-ledger:v2:<fingerprint>:<state>:<metadata> -->` markers (metadata is URL-encoded JSON: `round_index`, `recorded_at`, `source`, `reason`) for every finding this pull request's reviews considered, including published inline findings (`open`), deferred overflow, verifier drops (`withdrawn`), and over-budget verifications (`unpublished`). A legacy sticky progress comment is read only for migration. Persistence is GitHub-only; inspect with `mergecraft findings ledger --pr N`. The ledger never files GitHub issues — post-merge carryover owns issue filing, and it skips ledger fingerprints only while the pull request is still open ([findings carryover](findings-carryover.md#open-pr-finding-ledger)).
+- **Open-PR finding ledger** — mergeCraft's formal reviews carry `<!-- mergecraft-ledger:v2:<fingerprint>:<state>:<metadata> -->` markers (metadata is URL-encoded JSON: `round_index`, `recorded_at`, `source`, `reason`) for every finding this pull request's reviews considered, including published inline findings (`open`), deferred overflow, verifier drops (`withdrawn`), and over-budget verifications (`unpublished`). A legacy sticky progress comment is read only for migration. Persistence is GitHub-only; inspect with the experimental `mergecraft findings ledger --pr N`. The ledger never files GitHub issues — post-merge carryover owns issue filing, and it skips ledger fingerprints only while the pull request is still open ([findings carryover](findings-carryover.md#open-pr-finding-ledger)).
 - **Repo learnings** — test commands, conventions, gotchas, and architecture notes are written to the same file. They have the same lifetime as the section above: in the Action the copy is workspace-local and a maintainer must commit `.mergecraft/learnings.md` for a later run to see it; the CLI writes it in the local checkout. On a pull-request event the run reads the base commit's copy, as described next.
 - **Review memory is read from the base commit** — on a pull-request event,
   `.mergecraft/learnings.md`, `.mergecraft/xrepo-learnings.md`,
@@ -1366,10 +1357,8 @@ matching, and the row's evidence names the dimension, so an unset context can
 never fail open.
 
 **No file, no rules.** A repository without `.mergecraft/policy/rules.yaml`
-reviews exactly as it did before this feature existed. The example packs that
-`mergecraft policy` lints, tests, explains and simulates against are authoring
-material; review never loads them, because they assume a detector that does not
-exist and would block every pull request touching `src/**`.
+reviews exactly as it did before this feature existed. Review never loads
+example packs; only the repository's own rules file applies.
 
 ===== FILE: docs/ANALYZERS.md =====
 
@@ -2474,7 +2463,7 @@ uv sync --extra tracing
 # 2. run the auth command (validates the token, writes .env + gh secret)
 mergecraft auth logfire
 
-# 3. verify wiring (token is redacted in the table)
+# 3. verify wiring (token is redacted in the table; experimental command)
 mergecraft config tracing
 
 # 4. ship a trace
@@ -2504,6 +2493,7 @@ is read from `MERGECRAFT_TRACING_PROJECT` or the YAML
 Rather than editing the workflow by hand, let the CLI write it:
 
 ```bash
+# experimental command
 mergecraft tracing logfire wire-workflow --step all --region eu   # dry-run diff
 mergecraft tracing logfire wire-workflow --step all --region eu --apply
 ```
@@ -2523,8 +2513,8 @@ US one:
 
 | Surface | How |
 | ------- | --- |
-| Local   | `mergecraft tracing logfire enable --region eu` (writes `MERGECRAFT_TRACING_REGION` to `.env`) |
-| Action  | `mergecraft tracing logfire wire-workflow --region eu --apply` (writes it to the step's `env:`). The Action applies that env onto the logfire sink even when tracing is enabled via the `tracing` input rather than `MERGECRAFT_TRACING` |
+| Local   | experimental `mergecraft tracing logfire enable --region eu` (writes `MERGECRAFT_TRACING_REGION` to `.env`) |
+| Action  | experimental `mergecraft tracing logfire wire-workflow --region eu --apply` (writes it to the step's `env:`). The Action applies that env onto the logfire sink even when tracing is enabled via the `tracing` input rather than `MERGECRAFT_TRACING` |
 
 Both paths converge on the same precedence layer
 (`cli/tracing_precedence.py`) and the same resolver
@@ -3253,7 +3243,7 @@ reference is unset, the resolver falls back to the canonical
 (`MERGECRAFT_LOGFIRE_TOKEN`, `LOGFIRE_TOKEN`, `MERGECRAFT_TRACING_TOKEN_*`);
 a `tokenRef` naming any other variable makes the sink a no-op. The resolved value is held in
 runtime memory only — it never appears in config dumps, YAML
-round-trips, or the `mergecraft config tracing` output. The CLI
+round-trips, or the experimental `mergecraft config tracing` output. The CLI
 renders the value as `*** (redacted)` even in the table form.
 
 When the token cannot be resolved, the sink is constructed but emits a
@@ -3290,8 +3280,8 @@ code, with a message naming the variable (`INPUT_TRACING_TO`,
 `MERGECRAFT_TRACING_TO` or `--tracing-to`) and the value. With tracing off the
 value changes nothing about the run, so it is ignored and a warning names it.
 
-`mergecraft config tracing` lists the config files it read, the same set
-`mergecraft doctor` and `mergecraft config explain` use (the committed
+The experimental `mergecraft config tracing` lists the config files it read, the same set
+`mergecraft doctor` and the experimental `mergecraft config explain` use (the committed
 `.mergecraft/config.yaml`, `config.local.yaml` off CI, or `MERGECRAFT_CONFIG`
 when it names an existing file), and says so when `MERGECRAFT_CONFIG` names a
 file that is missing.
@@ -3299,13 +3289,13 @@ file that is missing.
 ## CLI surface
 
 ```text
+# experimental commands
 mergecraft review --tracing|--no-tracing [--tracing-to <shorthand>] \
                        [--trace-dir <path>] [--logfire-token -] \
                        [--otel-endpoint <url>] \
                        [--tracing-content off|metadata|redacted|full] \
                        [--tracing-export-untrusted-content]
 mergecraft config tracing     # render resolved state with token redacted
-mergecraft traces <run-id>    # read back local JSONL spans for a run id
 ```
 
 The precedence order is **CLI flag > env var > `.mergecraft/config.yaml`
@@ -3317,7 +3307,7 @@ never re-enables from a repository `enabled: true` (on the Action path the
 `tests/tracing/exporters/test_cli_precedence.py` and
 `tests/tracing/exporters/test_operator_disable_precedence.py`.
 
-`mergecraft config tracing` does **not** require the `tracing` extra
+The experimental `mergecraft config tracing` does **not** require the `tracing` extra
 — it operates on resolved settings, not on the live exporters.
 
 ## Artifact upload
@@ -3533,7 +3523,7 @@ mergecraft doctor                                # the workflow auth row must be
 `mergecraft init` scaffolds `.mergecraft/config.yaml` and the workflow. The first
 successful `provider auth` seeds `agents.reviewer` p0 with that provider's
 preferred catalog model and inserts the slug into `models:` when needed. Inspect
-the result with `mergecraft agent list`.
+the result with the experimental `mergecraft agent list`.
 
 `--scope` picks where the credential goes: `github` (the default) stores a
 GitHub Actions secret only, `local` writes the local `.env` only, and `both` does
@@ -3547,7 +3537,7 @@ When the scope includes `github`, `provider auth` stores the indexed
 (it lists the repository's secrets with `gh`; without `gh` it warns instead).
 
 To override models for local runs only — without changing what CI sees — use
-`mergecraft agent-local` (see [`docs/agent-roster.md`](agent-roster.md)).
+the experimental `mergecraft agent-local` (see [`docs/agent-roster.md`](agent-roster.md)).
 
 Commit `.mergecraft/config.yaml` and `.github/workflows/mergecraft.yml` after
 auth. If you later assign roster models whose providers the workflow does not
@@ -3621,7 +3611,7 @@ mergecraft provider enable tokenhub --scope both      # re-authenticate
 ```
 
 It takes the same `--scope local|github|both` as `auth` and
-`mergecraft tracing logfire disable`, and the `auth` subcommand names work as
+the experimental `mergecraft tracing logfire disable`, and the `auth` subcommand names work as
 labels (`provider disable codex` is `provider disable openai`). Both credential
 shapes are cleared — the flat secret the workflow names (`TOKENHUB_API_KEY`) and the
 indexed registry key (`LLM_PROVIDER_<N>_API_KEY`), and every alias a provider
@@ -3928,7 +3918,7 @@ preserved as the first entry):
 When a model is named explicitly — the Action `with: model:` input or the
 CLI `--model` flag — that one heads the chain and `MERGECRAFT_MODEL`
 follows it, matching the CLI > env > YAML > default precedence that
-`mergecraft config explain model` reports.
+the experimental `mergecraft config explain model` reports.
 
 #### Escape hatch — `model_pin: enabled`
 

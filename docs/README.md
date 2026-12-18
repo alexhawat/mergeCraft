@@ -46,7 +46,7 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [evidence-packet](evidence-packet.md) | contributor | Merge evidence packet schema emitted as the evidence_packet action output. |
 | [failure-trajectory-harvest](failure-trajectory-harvest.md) | contributor | Recipe for harvesting failure-shaped auditor trajectories from public commits as unlabelled drafts (operator-run). |
 | [findings-carryover](findings-carryover.md) | contributor | Findings carryover and export CLI behaviour for unresolved review items. |
-| [friend](friend.md) | consumer | mergecraft friend: the local pipeline editor server, its page, and its security model. |
+| [friend](friend.md) | consumer | Experimental mergecraft friend: the local pipeline editor server, its page, and its security model. |
 | [glossary](glossary.md) | consumer | Plain-language definitions for landing-page jargon — trust tier, typed findings, and related terms. |
 | [install](install.md) | consumer | Install paths — Python 3.11+ floor, Action vs CLI, Docker fallback. |
 | [jev-architecture-checklist](jev-architecture-checklist.md) | contributor | TypeSafe System One checklist — fan-out routing, state filtering, stakes floors, and jaggedness constraints for Jev call sites. |
@@ -69,7 +69,6 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [ultramarine-second-reviewer](ultramarine-second-reviewer.md) | consumer | Configure Paper Instruments Ultramarine 1 Flash as a second reviewer with cost and env wiring. |
 | [uninstall](uninstall.md) | consumer | Pause reviews or remove mergeCraft, its credentials and its integrations from a repository. |
 | [upgrade](upgrade.md) | consumer | Move the CLI and the GitHub Action pin to a new release together, and roll back. |
-| [verify-behavior](verify-behavior.md) | consumer | mergecraft verify-behavior and review --verification-report: flags, trust rule, artifact layout. |
 | [workflows](workflows.md) | consumer | Workflow examples 2–6, trust tiers, [security model](workflows.md#security-model), and pull_request_target placement gotchas. |
 | [evals README](../evals/README.md) | satellite | Eval bank vs ReviewBench — what each mechanism measures and how to run gates. |
 | [llms-full.txt](../llms-full.txt) | consumer | Concatenated LLM bundle of core consumer and contributor docs (generated). |

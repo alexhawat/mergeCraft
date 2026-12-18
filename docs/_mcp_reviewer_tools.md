@@ -2,7 +2,7 @@
 
 Hand-maintained section appended to [`mcp-tools.md`](mcp-tools.md) by
 `scripts/gen_mcp_server_json.py`. Documents the **in-run reviewer harness**
-served at `mergecraft mcp serve` (role `reviewer`, Bearer on HTTP). Not part of
+served at the experimental `mergecraft mcp serve` (role `reviewer`, Bearer on HTTP). Not part of
 the six-tool **public** profile above.
 
 Install surface: [`docs/mcp.md`](mcp.md) (runtime harness vs public stdio).

@@ -1,6 +1,6 @@
-# Local pipeline editor (`mergecraft friend`)
+# Local pipeline editor (experimental `mergecraft friend`)
 
-`mergecraft friend` starts a small web page on your machine that shows the
+The experimental `mergecraft friend` starts a small web page on your machine that shows the
 review pipeline in the current checkout, reports what is wrong with it, and
 saves a corrected configuration through the same writer the CLI uses. It is a
 local, single-user tool: it binds `127.0.0.1` and never reaches another host.
@@ -11,11 +11,11 @@ described in [Hosted by my-ci](#hosted-by-my-ci).
 ## Start and stop
 
 ```bash
+# experimental command
 mergecraft friend
 ```
 
-The command prints one address and opens it in your browser:
-
+The experimental command prints one address and opens it in your browser:
 ```text
 mergecraft friend listening on http://127.0.0.1:<port>/#token=<token>
 ```
@@ -38,7 +38,7 @@ address. Outside a git checkout the page starts with no workspace and says so.
 
 ## Hosted by my-ci
 
-`mergecraft friend --hosted` runs a second, separate mode for a host: my-ci's
+The experimental `mergecraft friend --hosted` runs a second, separate mode for a host: my-ci's
 dashboard embeds the same editor page in a sandboxed frame, proxies its static
 files and forwards a small set of stateless compute calls to this process over a
 Unix socket. The process is given documents and returns documents. It holds no
@@ -55,7 +55,7 @@ write. It is not a second way to run the laptop editor.
 | `--print-contract` | With `--hosted` and nothing else, print the editor contract number and exit `0`. |
 
 This release speaks editor contract `2`. A host that speaks another number must
-not use the process, and `mergecraft friend --hosted --print-contract` prints
+not use the process, and the experimental `mergecraft friend --hosted --print-contract` prints
 `2` so a build can check it. Contract 2 adds the reviewer shape described under
 [What the page shows](#the-page-inside-the-frame), the `preview` and `try`
 messages, and the `catalog` and `plan` compute routes. A host still pinned to
@@ -455,7 +455,7 @@ nothing.
 
 ## Connecting to my-ci
 
-`mergecraft friend --my-ci URL` connects the laptop editor to one my-ci
+The experimental `mergecraft friend --my-ci URL` connects the laptop editor to one my-ci
 installation with an agent token. The address must be `https://`, or `http://`
 on `127.0.0.1`, `::1` or `localhost`; it carries no user, password, query,
 fragment or path. The token comes from `MERGECRAFT_MY_CI_TOKEN`, or from a

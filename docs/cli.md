@@ -216,31 +216,11 @@ needs a new review.
 | `mergecraft agents set <role>` | Experimental. Write a single agent binding override into `.mergecraft/config.yaml`. |
 | `mergecraft agents setmodel` | Experimental. Replace the primary model for an agent role; backups are preserved. |
 | `mergecraft agents show <role>` | Experimental. Show resolved prompt text and MCP tool names for one role. |
-| `mergecraft analyzers detect` | Experimental. Show analyzers that would run for changed paths in this repo. |
-| `mergecraft analyzers explain <analyzer-id>` | Experimental. Print manifest fields and notes for one analyzer. |
-| `mergecraft analyzers export <analyzer-id>` | Experimental. Run one analyzer and export findings as SARIF. |
-| `mergecraft analyzers list` | Experimental. List catalog analyzers and whether they would enable here. |
-| `mergecraft analyzers lock` | Experimental. Write or refresh `.mergecraft/analyzers.lock` for managed tools. |
-| `mergecraft analyzers run <analyzer-id>` | Experimental. Execute one analyzer against the working tree. |
-| `mergecraft ask` | Experimental. Show a file-line excerpt or canned text; does not call a model. |
-| `mergecraft audit export` | Experimental. Export the audit log as a versioned JSON object with an events array. |
-| `mergecraft audit verify` | Experimental. Verify the audit hash chain and print any broken line numbers. |
-| `mergecraft cache clear` | Experimental. Remove every entry from the run cache. |
-| `mergecraft cache info` | Experimental. Show cache location, byte ceiling, and current usage. |
-| `mergecraft cache prune` | Experimental. Evict oldest entries until usage is within the byte ceiling. |
-| `mergecraft capabilities` | Experimental. Print the review-only capability manifest. |
 | `mergecraft config explain <key>` | Experimental. Explain which precedence layer wins for a config key. |
 | `mergecraft config set <key> <value>` | Experimental. Write a supported config key into `.mergecraft/config.yaml`. |
 | `mergecraft config show <key>` | Experimental. Show a resolved config value and the precedence layer that supplied it. |
 | `mergecraft config tracing` | Experimental. Render the resolved tracing config — sinks, retention, redaction, token redacted. |
 | `mergecraft config validate` | Experimental. Strictly parse contributing files and validate their merged configuration. |
-| `mergecraft context explain` | Experimental. Explain why retrieved context was selected for a review. |
-| `mergecraft context inspect` | Experimental. Report sources, scope, provenance citations, and token totals. |
-| `mergecraft context search <query>` | Experimental. Search retrieved review context for a query. |
-| `mergecraft describe` | Experimental. Print a PR title, summary, walkthrough, risk areas, and testing notes. |
-| `mergecraft evidence show <finding-id>` | Experimental. Show the evidence packet for a finding. |
-| `mergecraft evidence verify <finding-id>` | Experimental. Replay verification for a finding's evidence packet (not an approval). |
-| `mergecraft explain` | Experimental. Explain a stored finding or the current working-tree change. |
 | `mergecraft findings brief <source>` | Experimental. Validate and export a fix brief. Never invokes an agent or writes files. |
 | `mergecraft findings brief-schema` | Experimental. Print the machine-readable schema for a fix brief. |
 | `mergecraft findings carryover --pr N` | Experimental. File one issue per unresolved mergeCraft finding. Dry run unless `--apply`. |
@@ -248,26 +228,8 @@ needs a new review.
 | `mergecraft findings ledger --pr N` | Experimental. Print the open-PR finding ledger from formal reviews. Never writes. |
 | `mergecraft findings outcomes --pr N` | Experimental. Advisory human outcomes for published mergeCraft findings. |
 | `mergecraft friend` | Experimental. Open the local visual editor for review pipelines. |
-| `mergecraft health run` | Experimental. Emit JSON health status for the running mergeCraft installation. |
-| `mergecraft jev disable` | Experimental. Write `jev.enabled: false` to the committed config. |
-| `mergecraft jev enable` | Experimental. Write `jev.enabled: true`. Prompt for and save `TYPESAFE_API_KEY` when unset. |
-| `mergecraft jev set <key> <value>` | Experimental. Write one Jev parameter, validated through `JevSettings` before writing. |
-| `mergecraft jev status` | Experimental. Show config, credential presence, and effective Jev values. |
-| `mergecraft learnings active` | Experimental. List only the active (promoted) learning entries. |
-| `mergecraft learnings influence` | Experimental. List active + staging learning entries with their provenance. |
-| `mergecraft learnings staging` | Experimental. List only the staging (quarantined) learning entries. |
-| `mergecraft lens list` | Experimental. List bundled lens ids and display titles. |
-| `mergecraft lens show <lens-id>` | Experimental. Show rubric, triggers, evidence, and tool classes for one lens. |
-| `mergecraft lens test <lens-id>` | Experimental. Preview one lens dispatch (rubric + routing context) for a diff fixture. |
 | `mergecraft mcp list` | Experimental. Print the resolved MCP tool names for a role. |
 | `mergecraft mcp serve` | Experimental. Start the MCP server over HTTP or stdio (public role only) for a workspace and role. |
-| `mergecraft memory export --output OUTPUT` | Experimental. Export repo memory to a JSON bundle. |
-| `mergecraft memory feedback` | Experimental. Record accepted / dismissed / disputed feedback for a finding fingerprint. |
-| `mergecraft memory forget` | Experimental. Remove one active memory entry. |
-| `mergecraft memory import <bundle-path>` | Experimental. Import a memory export bundle into a repository. |
-| `mergecraft memory list` | Experimental. List active memory entries for a repository. |
-| `mergecraft memory show` | Experimental. Show one memory entry by id. |
-| `mergecraft memory validate` | Experimental. Validate the repo memory document for structure, staleness, and conflicts. |
 | `mergecraft model add <model-id>` | Experimental. Register a model on a provider in config (env override optional). |
 | `mergecraft model delete <provider> <model-id>` | Experimental. Remove a model from a provider (model index gap is preserved). |
 | `mergecraft model list` | Experimental. List models registered on each provider. |
@@ -276,80 +238,17 @@ needs a new review.
 | `mergecraft models show` | Experimental. Show effective model order, env override, and the slug that would win now. |
 | `mergecraft opencode doctor` | Experimental. Report whether the OpenCode integration is fully wired. |
 | `mergecraft opencode install` | Experimental. Install OpenCode commands, subagents, plugin, and MCP config. |
-| `mergecraft plan` | Experimental. Preview model chain, toolset, analyzers, and token estimate without provider calls. |
-| `mergecraft policy effective` | Experimental. Show the effective policy set and the source of every rule. |
-| `mergecraft policy explain --path PATH` | Experimental. List effective rules for a path and name each rule's source layer. |
-| `mergecraft policy lint` | Experimental. Validate policy rule YAML under `.mergecraft/policy/`. |
-| `mergecraft policy simulate` | Experimental. Simulate a proposed rule against past PRs. |
-| `mergecraft policy test --fixtures FIXTURES` | Experimental. Run should-trigger and should-not policy fixtures. |
-| `mergecraft profile recommend --risk RISK` | Experimental. Print the review profile auto-selected from `--risk`. |
-| `mergecraft replay` | Experimental. Replay a stored review run from local traces (read-only). |
-| `mergecraft report <packets>` | Experimental. Write review metrics from stored evidence packets. |
-| `mergecraft requirements explain <requirement-id>` | Experimental. Explain one requirement by id; unknown ids are an error. |
-| `mergecraft requirements inspect` | Experimental. List ingested requirements and their states. |
-| `mergecraft run diff` | Experimental. Compare two stored review runs by event kind. |
-| `mergecraft run inspect` | Experimental. Inspect a stored review run (or list known run ids). |
-| `mergecraft support-bundle write` | Experimental. Write a support bundle archive to OUTPUT. |
-| `mergecraft traces show <run-id>` | Experimental. Read back the local JSONL traces for the given run id (re-redacts on render). |
 | `mergecraft tracing logfire disable` | Experimental. Disable Logfire tracing by removing the token + project locally and on GitHub. |
 | `mergecraft tracing logfire enable` | Experimental. Enable Logfire tracing by writing the token + project locally and on GitHub. |
 | `mergecraft tracing logfire unwire-workflow` | Experimental. Remove Logfire tracing wiring from the consumer workflow. |
 | `mergecraft tracing logfire wire-workflow` | Experimental. Wire Logfire tracing into the consumer workflow. |
-| `mergecraft trust set-agent-sandbox <tier>` | Experimental. Write `trust.agentSandbox` to the committed config at `--cwd`. |
-| `mergecraft trust set-self-review <level>` | Experimental. Write `trust.selfReview` to the committed config at `--cwd`. |
-| `mergecraft trust show` | Experimental. Show the effective trust policy, level, and resolution source. |
 | `mergecraft update` | Experimental. Reinstall mergecraft at the latest release, keeping installed extras. |
-| `mergecraft verify-behavior` | Experimental. Reproduce a bug or verify acceptance criteria in a running app. |
-| `mergecraft watch --pr N` | Experimental. Stream a PR/issue timeline as one JSON line per new event. |
-| `mergecraft xrepo explain` | Experimental. Explain a cross-repo finding, or report producer/consumer contract breakage. |
 <!-- END:cli-commands -->
 
 The bare `gha` group invocation (no subcommand) is the Docker action's runtime
 entry point — it is a Typer group callback, not a `registered_commands` leaf
 itself, so it is described here in prose rather than as its own table row;
 `mergecraft gha token` above is the one real leaf command under that group.
-
-## Reports from stored review packets
-
-`mergecraft report` reads packet files or directories of downloaded artifacts and
-writes a new JSON file. It runs locally without provider calls:
-
-```sh
-mergecraft report ./review-artifacts --output ./review-report.json
-```
-
-The output path must not already exist. Directory discovery includes
-`*-merge-evidence-packet.json`, `merge-evidence-packet.json`, `run-packet.json`,
-and `packet-*.json`; explicit file arguments can use other names. Symlinked
-packet files and non-regular files are not read. Invalid packets and non-PR
-packets are counted separately.
-
-The three metrics have deliberately narrow definitions:
-
-- `acceptance_rate` is the **review pass rate** among full reviews with a decisive
-  success or failure verdict. It does not measure whether a human accepted a
-  finding. Neutral outcomes, unknown verdicts, lite reviews, and skips are
-  reported separately and excluded from this denominator.
-- `cost_per_pr_usd` is the mean sum of recorded reviewer model costs per PR,
-  including distinct runs, for PRs whose included non-skip runs all have known
-  cost. Partial or unavailable costs remain explicit; they are not treated as
-  zero. Estimate and subscription-equivalent qualifications are retained. This
-  is recorded reviewer usage, not a provider invoice or a complete accounting of
-  every auxiliary model call.
-- `time_to_review_seconds` is mean recorded reviewer execution duration for
-  measured non-skip runs. It is not the wait between opening a PR and receiving
-  its first review, and overlapping analyzer or judge timings are not added.
-
-Sample counts accompany each metric. A metric without observations is `null`.
-Copied packets from the same run are deduplicated; conflicting snapshots of one
-run are excluded and counted. Older packets without run identity are deduplicated
-by content, so identical historical runs cannot be distinguished from copies.
-Older packets also lack cost measurements and contribute no invented cost.
-
-Keep separate downloaded artifact directories for the runs you want to compare.
-The report describes the files supplied to it; it does not fetch missing history.
-Repeated runs written to the same evidence directory can overwrite the previous
-packet for that PR.
 
 ## Local coverage toolchain
 

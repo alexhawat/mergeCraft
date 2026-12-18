@@ -6,17 +6,12 @@ agent: build
 Configure or inspect JEV (TypeSafe System One), mergeCraft's pre-LLM screening
 gate. $ARGUMENTS
 
-```bash
-mergecraft jev status
-mergecraft jev enable     # prompts for TYPESAFE_API_KEY when unset
-mergecraft jev disable
-mergecraft jev set <key> <value>
-```
+Set `jev.enabled: true` and any `jev.packs` / `jev.thresholds` fields in
+`.mergecraft/config.yaml`; put `TYPESAFE_API_KEY` in the environment or the
+local `.env` (never paste it into a tracked file). The experimental
+`mergecraft config validate` checks the resulting configuration.
 
 JEV ranks and annotates units before the generative reviewer. It is a **shadow**
 gate today: `predict_jev_action` returns `enforced=False`, so it never withholds a
 unit from the reviewer and never blocks a merge. Say so if anyone asks whether it
 can gate a merge on its own.
-
-Never paste a `TYPESAFE_API_KEY` into a file or a prompt; `mergecraft jev enable`
-prompts for it and writes it to the local `.env`.

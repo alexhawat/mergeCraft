@@ -8,7 +8,7 @@ diff --git a/src/mergecraft/cli/review_cmd.py b/src/mergecraft/cli/review_cmd.py
 -
 -
 -def legacy_review_command(pr_number: int) -> None:
--    """Deprecated: use `mergecraft diff-review` instead."""
+-    """Deprecated: use `mergecraft review` instead."""
 -    raise NotImplementedError
 diff --git a/src/mergecraft/cli/main.py b/src/mergecraft/cli/main.py
 --- a/src/mergecraft/cli/main.py

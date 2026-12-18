@@ -33,7 +33,7 @@ uv sync --extra tracing
 # 2. run the auth command (validates the token, writes .env + gh secret)
 mergecraft auth logfire
 
-# 3. verify wiring (token is redacted in the table)
+# 3. verify wiring (token is redacted in the table; experimental command)
 mergecraft config tracing
 
 # 4. ship a trace
@@ -63,6 +63,7 @@ is read from `MERGECRAFT_TRACING_PROJECT` or the YAML
 Rather than editing the workflow by hand, let the CLI write it:
 
 ```bash
+# experimental command
 mergecraft tracing logfire wire-workflow --step all --region eu   # dry-run diff
 mergecraft tracing logfire wire-workflow --step all --region eu --apply
 ```
@@ -82,8 +83,8 @@ US one:
 
 | Surface | How |
 | ------- | --- |
-| Local   | `mergecraft tracing logfire enable --region eu` (writes `MERGECRAFT_TRACING_REGION` to `.env`) |
-| Action  | `mergecraft tracing logfire wire-workflow --region eu --apply` (writes it to the step's `env:`). The Action applies that env onto the logfire sink even when tracing is enabled via the `tracing` input rather than `MERGECRAFT_TRACING` |
+| Local   | experimental `mergecraft tracing logfire enable --region eu` (writes `MERGECRAFT_TRACING_REGION` to `.env`) |
+| Action  | experimental `mergecraft tracing logfire wire-workflow --region eu --apply` (writes it to the step's `env:`). The Action applies that env onto the logfire sink even when tracing is enabled via the `tracing` input rather than `MERGECRAFT_TRACING` |
 
 Both paths converge on the same precedence layer
 (`cli/tracing_precedence.py`) and the same resolver
@@ -812,7 +813,7 @@ reference is unset, the resolver falls back to the canonical
 (`MERGECRAFT_LOGFIRE_TOKEN`, `LOGFIRE_TOKEN`, `MERGECRAFT_TRACING_TOKEN_*`);
 a `tokenRef` naming any other variable makes the sink a no-op. The resolved value is held in
 runtime memory only — it never appears in config dumps, YAML
-round-trips, or the `mergecraft config tracing` output. The CLI
+round-trips, or the experimental `mergecraft config tracing` output. The CLI
 renders the value as `*** (redacted)` even in the table form.
 
 When the token cannot be resolved, the sink is constructed but emits a
@@ -849,8 +850,8 @@ code, with a message naming the variable (`INPUT_TRACING_TO`,
 `MERGECRAFT_TRACING_TO` or `--tracing-to`) and the value. With tracing off the
 value changes nothing about the run, so it is ignored and a warning names it.
 
-`mergecraft config tracing` lists the config files it read, the same set
-`mergecraft doctor` and `mergecraft config explain` use (the committed
+The experimental `mergecraft config tracing` lists the config files it read, the same set
+`mergecraft doctor` and the experimental `mergecraft config explain` use (the committed
 `.mergecraft/config.yaml`, `config.local.yaml` off CI, or `MERGECRAFT_CONFIG`
 when it names an existing file), and says so when `MERGECRAFT_CONFIG` names a
 file that is missing.
@@ -858,13 +859,13 @@ file that is missing.
 ## CLI surface
 
 ```text
+# experimental commands
 mergecraft review --tracing|--no-tracing [--tracing-to <shorthand>] \
                        [--trace-dir <path>] [--logfire-token -] \
                        [--otel-endpoint <url>] \
                        [--tracing-content off|metadata|redacted|full] \
                        [--tracing-export-untrusted-content]
 mergecraft config tracing     # render resolved state with token redacted
-mergecraft traces <run-id>    # read back local JSONL spans for a run id
 ```
 
 The precedence order is **CLI flag > env var > `.mergecraft/config.yaml`
@@ -876,7 +877,7 @@ never re-enables from a repository `enabled: true` (on the Action path the
 `tests/tracing/exporters/test_cli_precedence.py` and
 `tests/tracing/exporters/test_operator_disable_precedence.py`.
 
-`mergecraft config tracing` does **not** require the `tracing` extra
+The experimental `mergecraft config tracing` does **not** require the `tracing` extra
 — it operates on resolved settings, not on the live exporters.
 
 ## Artifact upload
