@@ -171,3 +171,30 @@ def test_make_ci_runs_the_gate() -> None:
 
     assert "pyright-new-tests" in makefile_prerequisite_tokens(makefile, "ci")
     assert "pyright-new-tests" in ci_steps()
+
+
+_SCOPE_ENV = "MERGECRAFT_TEST_TYPE_SCOPE"
+
+
+def test_default_scope_still_skips_modified_modules(
+    repo: Path, checked: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """The default scope remains ``added`` until the flip."""
+    _commit_file(repo, "tests/test_existing.py", "X = 2\n")
+    monkeypatch.delenv(_SCOPE_ENV, raising=False)
+
+    assert main() == 0
+    assert not checked.exists()
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_touched_scope_checks_modified_modules(
+    repo: Path, checked: Path, monkeypatch: MonkeyPatch
+) -> None:
+    """``MERGECRAFT_TEST_TYPE_SCOPE=touched`` includes modified test modules."""
+    _commit_file(repo, "tests/test_existing.py", "X = 2\n")
+    monkeypatch.setenv(_SCOPE_ENV, "touched")
+
+    assert main() == 0
+    assert checked.exists()
+    assert checked.read_text(encoding="utf-8").split() == ["tests/test_existing.py"]

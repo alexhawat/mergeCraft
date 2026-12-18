@@ -253,21 +253,20 @@ def fixture_baseline_repo(checker, tmp_path: Path, monkeypatch: pytest.MonkeyPat
     return tmp_path
 
 
-def test_write_baseline_records_the_tree_and_makes_it_pass(checker, baseline_repo: Path) -> None:
-    assert checker.main(["--skip-ruff"]) == 1
-    assert checker.main(["--write-baseline", "--skip-ruff"]) == 0
-    payload = json.loads((baseline_repo / "baseline.json").read_text(encoding="utf-8"))
-    assert payload == {
-        "violation_count": 1,
-        "fingerprints": ["tests/test_old.py:sleep_constant:test_old:time.sleep(0.5)#1"],
-    }
-    assert checker.main(["--skip-ruff"]) == 0
+def _write_baseline(baseline_repo: Path, fingerprints: list[str]) -> None:
+    (baseline_repo / "baseline.json").write_text(
+        json.dumps({"violation_count": len(fingerprints), "fingerprints": fingerprints}),
+        encoding="utf-8",
+    )
+
+
+_OLD_FINGERPRINT = "tests/test_old.py:sleep_constant:test_old:time.sleep(0.5)#1"
 
 
 def test_prune_baseline_drops_fixed_entries_without_adding_new_ones(
     checker, baseline_repo: Path
 ) -> None:
-    assert checker.main(["--write-baseline", "--skip-ruff"]) == 0
+    _write_baseline(baseline_repo, [_OLD_FINGERPRINT])
     (baseline_repo / "tests" / "test_old.py").write_text(
         "import asyncio\n\nasync def test_new():\n    await asyncio.sleep(0.7)\n",
         encoding="utf-8",
@@ -278,7 +277,83 @@ def test_prune_baseline_drops_fixed_entries_without_adding_new_ones(
     assert checker.main(["--skip-ruff"]) == 1
 
 
-def test_baseline_rewrite_refuses_partial_scan(checker, baseline_repo: Path) -> None:
+def test_prune_baseline_only_drops_entries_and_never_adds_new_ones(
+    checker, baseline_repo: Path
+) -> None:
+    _write_baseline(
+        baseline_repo,
+        [_OLD_FINGERPRINT, "tests/test_gone.py:sleep_constant:test_gone:time.sleep(1)#1"],
+    )
+    (baseline_repo / "tests" / "test_new.py").write_text(
+        "import time\n\ndef test_new():\n    time.sleep(0.7)\n", encoding="utf-8"
+    )
+    assert checker.main(["--prune-baseline", "--skip-ruff"]) == 0
+    payload = json.loads((baseline_repo / "baseline.json").read_text(encoding="utf-8"))
+    assert payload == {"violation_count": 1, "fingerprints": [_OLD_FINGERPRINT]}
+    assert checker.main(["--skip-ruff"]) == 1
+
+
+def test_baseline_prune_refuses_partial_scan(checker, baseline_repo: Path) -> None:
     target = str(baseline_repo / "tests" / "test_old.py")
-    assert checker.main(["--write-baseline", target]) == 2
+    assert checker.main(["--prune-baseline", target]) == 2
     assert not (baseline_repo / "baseline.json").exists()
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_stale_baseline_fingerprint_fails_the_lint(checker, baseline_repo: Path, capsys) -> None:
+    _write_baseline(
+        baseline_repo,
+        [_OLD_FINGERPRINT, "tests/test_gone.py:sleep_constant:test_gone:time.sleep(1)#1"],
+    )
+    assert checker.main(["--skip-ruff"]) == 1
+    assert "make test-honesty-prune" in capsys.readouterr().err
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_write_baseline_option_is_gone(checker, baseline_repo: Path) -> None:
+    code = 0
+    try:
+        code = checker.main(["--write-baseline", "--skip-ruff"])
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else 1
+    assert code == 2
+    assert not (baseline_repo / "baseline.json").exists()
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_scan_flags_broad_raises_in_each_spelling(visitors) -> None:
+    result = visitors.scan_file(_FIXTURES / "violation_broad_raises.py", repo=_ROOT)
+    hits = [finding for finding in result.findings if finding.rule == "broad_raises"]
+    assert len(hits) == 7
+    assert all(finding.level == "error" for finding in hits)
+
+
+def test_scan_does_not_flag_narrow_raises(visitors) -> None:
+    result = visitors.scan_file(_FIXTURES / "allowed_narrow_raises.py", repo=_ROOT)
+    assert not [finding for finding in result.findings if finding.rule == "broad_raises"]
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_broad_raises_cannot_be_baselined(checker, visitors) -> None:
+    target = _FIXTURES / "violation_broad_raises.py"
+    result = visitors.scan_file(target, repo=_ROOT)
+    assert result.findings
+    finding = result.findings[0]
+    baseline = checker.BaselineFile(frozenset({finding.fingerprint}), documented_count=1)
+    code, _, new, _ = checker.check_test_honesty(
+        [target], repo=_ROOT, baseline=baseline, skip_ruff=True
+    )
+    assert code == 1
+    assert any(item.rule == "broad_raises" for item in new)
+
+
+@pytest.mark.xfail(reason="green after W2", strict=True)
+def test_d3_guarded_for_loops_are_unconditional(visitors) -> None:
+    result = visitors.scan_file(_FIXTURES / "allowed_guarded_loop.py", repo=_ROOT)
+    assert [finding for finding in result.findings if finding.rule == "conditional_assert"] == []
+
+
+def test_d3_still_flagged_shapes_stay_conditional(visitors) -> None:
+    result = visitors.scan_file(_FIXTURES / "violation_guarded_loop_shapes.py", repo=_ROOT)
+    hits = [finding for finding in result.findings if finding.rule == "conditional_assert"]
+    assert len(hits) == 5
