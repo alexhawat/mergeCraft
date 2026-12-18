@@ -63,7 +63,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "run": "experimental",
     "support-bundle": "experimental",
     "tracing": "experimental",
-    "traces": "experimental",
     "trust": "experimental",
     "update": "experimental",
     "verify-behavior": "experimental",
@@ -306,12 +305,6 @@ _ENTRIES: dict[str, CommandEntry] = {
     ),
     "config": CommandEntry(
         "tracing_cmd", "config_app", True, "Inspect resolved mergeCraft settings."
-    ),
-    "traces": CommandEntry(
-        "tracing_cmd",
-        "app",
-        True,
-        "Read back local JSONL traces: mergecraft traces show RUN_ID (mergecraft traces RUN_ID is a synonym).",
     ),
     "health": CommandEntry(
         "health_cmd",
