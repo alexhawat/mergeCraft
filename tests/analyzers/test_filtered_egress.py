@@ -216,17 +216,12 @@ def test_probe_does_not_fake_availability_on_this_host() -> None:
     """macOS / unprivileged containers report unavailable rather than lying."""
     reset_filtered_egress_cache()
     probe = probe_filtered_egress()
-    if not probe.available:
-        assert probe.reason
-        assert "unavailable" in probe.reason
-    else:
-        assert probe.network_namespace
-        assert probe.iptables
-        if probe.backend == "kernel":
-            assert probe.veth
-            assert probe.ip_netns
-        else:
-            assert probe.backend == "userspace"
+    reason = probe.reason or ""
+    assert probe.available or (reason and "unavailable" in reason)
+    assert not probe.available or (probe.network_namespace and probe.iptables)
+    kernel_backend = probe.available and probe.backend == "kernel"
+    assert not kernel_backend or (probe.veth and probe.ip_netns)
+    assert not probe.available or probe.backend in {"kernel", "userspace"}
 
 
 def test_session_start_fails_closed_when_unavailable() -> None:

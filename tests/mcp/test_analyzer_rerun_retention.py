@@ -205,7 +205,7 @@ def test_overlapping_scopes_preserve_strongest_occurrence_in_every_order(tmp_pat
     from mergecraft.mcp.tool_state import analyzer_run_key
 
     states = []
-    for index, severity in enumerate(["Minor", "Major", "Minor"]):
+    for index, severity in ((0, "Minor"), (1, "Major"), (2, "Minor")):
         row = _row("shared", severity)
         row["evidence"] = [f"scope-{index}"]
         key = analyzer_run_key(
@@ -238,7 +238,9 @@ def test_overlapping_scopes_preserve_strongest_occurrence_in_every_order(tmp_pat
             )
         )
     reference = None
-    for ordering in permutations(states):
+    orderings = list(permutations(states))
+    assert orderings
+    for ordering in orderings:
         ctx = _ctx(tmp_path)
         for state in ordering:
             _store_run_state(ctx, state)

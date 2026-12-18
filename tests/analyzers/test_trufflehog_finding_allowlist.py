@@ -81,7 +81,9 @@ def test_the_pair_does_not_leak_to_another_file() -> None:
 
 @pytest.mark.parametrize("detector", [None, "AWS", "URI"])
 def test_path_level_fixture_suppressions_are_unchanged(detector: str | None) -> None:
-    for path in trufflehog_named_fixture_suppressions():
+    paths = list(trufflehog_named_fixture_suppressions())
+    assert paths
+    for path in paths:
         assert is_trufflehog_path_suppressed(path, detector=detector) is True, path
     assert is_trufflehog_path_suppressed(".venv/lib/x.py", detector=detector) is True
 

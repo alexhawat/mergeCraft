@@ -179,14 +179,19 @@ async def test_config_file_sits_where_review_permissions_deny(
     resolved = await asyncio.to_thread(Path(launched["env"]["OPENCODE_CONFIG"]).resolve)
     config_path = resolved.as_posix()
     permission = json.loads(launched["env"]["OPENCODE_CONFIG_CONTENT"])["permission"]
-    verdict = None
-    for pattern, action in permission["external_directory"].items():
-        if fnmatch.fnmatchcase(config_path, pattern.replace("**", "*")):
-            verdict = action
-    assert verdict == "deny"
-    for pattern, action in permission["read"].items():
-        if action == "allow":
-            assert not fnmatch.fnmatchcase(config_path, pattern.replace("**", "*"))
+    external_matches = [
+        action
+        for pattern, action in permission["external_directory"].items()
+        if fnmatch.fnmatchcase(config_path, pattern.replace("**", "*"))
+    ]
+    assert external_matches
+    assert external_matches[-1] == "deny"
+    allowed_reads = [
+        pattern
+        for pattern, action in permission["read"].items()
+        if action == "allow" and fnmatch.fnmatchcase(config_path, pattern.replace("**", "*"))
+    ]
+    assert not allowed_reads
 
 
 # ── the real CLI substitutes the references ──────────────────────────────────
@@ -221,6 +226,7 @@ def test_env_references_resolve_in_the_real_cli(tmp_path: Path) -> None:
     cli = _opencode_2x()
     if cli is None:
         pytest.skip("opencode 2.x CLI not installed")
+    assert cli is not None
     _HeaderLog.seen = []
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HeaderLog)
     threading.Thread(target=server.serve_forever, daemon=True).start()

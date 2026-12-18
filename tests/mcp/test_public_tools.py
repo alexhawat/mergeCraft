@@ -33,6 +33,10 @@ if TYPE_CHECKING:
     from _pytest.monkeypatch import MonkeyPatch
 
 
+async def _execute_tool(spec: Any) -> Any:
+    return await spec.execute({})
+
+
 def _tool_result_text(body: dict[str, Any]) -> dict[str, Any]:
     result = body.get("result")
     assert isinstance(result, dict), body
@@ -186,8 +190,7 @@ def test_review_change_returns_short_ids(
     )
     findings = payload.get("findings")
     assert isinstance(findings, list), payload
-    if not findings:
-        pytest.skip("dry_run produced no findings — short-id shape still required when present")
+    assert findings, payload
     for item in findings:
         assert isinstance(item, dict), item
         short_id = item.get("short_id")
@@ -320,8 +323,9 @@ def test_get_policy_is_read_only(
     assert schema.get("type") == "object"
     assert schema.get("additionalProperties") is False
     assert "properties" in schema
-    for prop in schema["properties"]:
-        assert not str(prop).lower().startswith("set_"), prop
+    properties = schema["properties"]
+    setter_props = [prop for prop in properties if str(prop).lower().startswith("set_")]
+    assert not setter_props, setter_props
 
     payload = _call_public_tool(tmp_path, monkeypatch, "get_policy", {})
     rule_ids = payload.get("policy_rule_ids")
@@ -330,7 +334,9 @@ def test_get_policy_is_read_only(
     policies = payload.get("policies")
     assert isinstance(policies, dict), payload
     assert set(policies).issuperset(set(DEFAULT_GATE_POLICIES))
-    for rule_id, action in DEFAULT_GATE_POLICIES.items():
+    policy_items = list(DEFAULT_GATE_POLICIES.items())
+    assert policy_items
+    for rule_id, action in policy_items:
         assert policies.get(rule_id) == action.value
 
 
@@ -354,7 +360,7 @@ def test_get_policy_reflects_gate_override(
     ctx = build_mcp_tool_context(cwd=tmp_path)
     spec = next(tool for tool in public_mod.build_public_tools(ctx) if tool.name == "get_policy")
 
-    payload = json.loads(asyncio.run(spec.execute({})).content[0]["text"])
+    payload = json.loads(asyncio.run(_execute_tool(spec)).content[0]["text"])
     policies = payload.get("policies")
     assert isinstance(policies, dict), payload
     assert policies["low_risk_passing"] == GateAction.REQUIRE_HUMAN_REVIEW.value
@@ -381,7 +387,7 @@ def test_get_policy_returns_structured_error_on_invalid_gate_override(
     ctx = build_mcp_tool_context(cwd=tmp_path)
     spec = next(tool for tool in public_mod.build_public_tools(ctx) if tool.name == "get_policy")
 
-    payload = json.loads(asyncio.run(spec.execute({})).content[0]["text"])
+    payload = json.loads(asyncio.run(_execute_tool(spec)).content[0]["text"])
     error = payload.get("error")
     assert isinstance(error, str), payload
     assert error

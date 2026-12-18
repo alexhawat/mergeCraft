@@ -418,10 +418,14 @@ def test_text_returns_tail_while_the_reader_is_still_appending() -> None:
             "reader still active (the path this pin targets)"
         )
 
-        for _ in range(_SNAPSHOT_PROBES):
+        probes = range(_SNAPSHOT_PROBES)
+        assert probes
+        for _ in probes:
             snapshot = drain.text()
             assert isinstance(snapshot, str)
-            for line in snapshot.splitlines():
+            lines = snapshot.splitlines()
+            assert lines, "the reader produced no snapshot lines"
+            for line in lines:
                 assert line.startswith("line-"), f"torn snapshot line: {line!r}"
     finally:
         stop.set()

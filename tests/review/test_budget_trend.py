@@ -154,9 +154,15 @@ class BudgetGithub:
             payload = json.loads(request.content)
             query = payload["variables"]
             if "publisher" in query:
-                assert query["publisher"] == _AUTHOR
-                assert "DISMISSED" in payload["query"]
-                assert "PENDING" not in payload["query"]
+                if (
+                    query["publisher"] != _AUTHOR
+                    or "DISMISSED" not in payload["query"]
+                    or "PENDING" in payload["query"]
+                ):
+                    pytest.fail(
+                        "unexpected history query: "
+                        f"publisher={query['publisher']!r} query={payload['query']!r}"
+                    )
                 groups = [[record] for record in self.records.values()]
                 if self.single_pull:
                     groups = [list(self.records.values())]
@@ -189,7 +195,10 @@ class BudgetGithub:
                 },
             )
         if route == f"/repos/{_REPO}/contents/.mergecraft/config.yaml":
-            assert request.url.params["ref"] == _BASE_SHA
+            if request.url.params["ref"] != _BASE_SHA:
+                pytest.fail(
+                    f"config read at {request.url.params['ref']!r}, expected base {_BASE_SHA!r}"
+                )
             return httpx.Response(
                 200,
                 json={
@@ -210,11 +219,13 @@ class BudgetGithub:
             if method == "GET":
                 if self.fail_issues:
                     return httpx.Response(403)
-                assert request.url.params["state"] == "all"
+                if request.url.params["state"] != "all":
+                    pytest.fail(f"issue list used state={request.url.params['state']!r}")
                 label = request.url.params["labels"]
                 return httpx.Response(200, json=[i for i in self.issues if label in i["labels"]])
             body = json.loads(request.content)
-            assert set(body["labels"]) <= self.labels
+            if not set(body["labels"]) <= self.labels:
+                pytest.fail(f"issue filed with unknown labels: {body['labels']!r}")
             self.creates.append(body)
             issue = {
                 **body,
@@ -264,8 +275,8 @@ class BudgetGithub:
             resolved_model=_MODEL,
         )
         repo_settings = RepoSettings()
-        repo_settings.review.budget = settings or ReviewBudgetSettings(
-            target=ReviewBudgetTargetSettings(tokens_p50=500)
+        repo_settings.review.budget = settings or ReviewBudgetSettings.model_validate(
+            {"target": ReviewBudgetTargetSettings.model_validate({"tokens_p50": 500})}
         )
         return RunContext(
             tool_context=ctx,
@@ -336,9 +347,13 @@ async def test_window_size_and_missing_cost_measurements(
     github.record(1, 1_500, recorded_cost=0.90)
     github.record(2, 2_000, recorded_cost=None)
     github.record(3, 3_000, recorded_cost=0.30, tracked=True)
-    settings = ReviewBudgetSettings(
-        window_size=3,
-        target=ReviewBudgetTargetSettings(tokens_p50=100, cost_usd_p50=0.05, wall_seconds_p50=15),
+    settings = ReviewBudgetSettings.model_validate(
+        {
+            "window_size": 3,
+            "target": ReviewBudgetTargetSettings.model_validate(
+                {"tokens_p50": 100, "cost_usd_p50": 0.05, "wall_seconds_p50": 15}
+            ),
+        }
     )
     async with httpx.AsyncClient(
         base_url="https://api.github.test", transport=httpx.MockTransport(github.respond)
@@ -385,9 +400,11 @@ async def test_large_single_pr_history_discloses_truncation(
     github.single_pull = True
     for index in range(1, 106):
         github.record(index, 1_000)
-    settings = ReviewBudgetSettings(
-        window_size=110,
-        target=ReviewBudgetTargetSettings(tokens_p50=500),
+    settings = ReviewBudgetSettings.model_validate(
+        {
+            "window_size": 110,
+            "target": ReviewBudgetTargetSettings.model_validate({"tokens_p50": 500}),
+        }
     )
     async with httpx.AsyncClient(
         base_url="https://api.github.test", transport=httpx.MockTransport(github.respond)

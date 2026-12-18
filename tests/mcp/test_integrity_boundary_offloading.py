@@ -171,9 +171,11 @@ async def test_cancelled_checkout_repins_tree_after_worker_changed_head(
 
     def delayed_checkout(args: list[str], **kwargs: Any) -> str:
         result = original(args, **kwargs)
-        if args[:2] == ["checkout", "-B"]:
+        is_checkout = args[:2] == ["checkout", "-B"]
+        if is_checkout:
             changed.set()
-            assert release.wait(5)
+        waited = release.wait(5) if is_checkout else None
+        assert waited is None or waited is True
         return result
 
     monkeypatch.setattr(checkout_module, "_run_git", delayed_checkout)
@@ -194,11 +196,11 @@ async def test_cancelled_checkout_repins_tree_after_worker_changed_head(
     assert ctx.repo_settings_snapshot is not None
     assert ctx.repo_settings_snapshot.settings is prior_settings.settings
     assert ctx.repo_settings_snapshot.operator_owned
-    if integrity_state == "clean":
+    is_clean = integrity_state == "clean"
+    assert is_clean or (baseline.broken and baseline.digest == original_digest)
+    if is_clean:
         baseline.verify()
     else:
-        assert baseline.broken
-        assert baseline.digest == original_digest
         with pytest.raises(RuntimeError, match="checkout integrity failure"):
             baseline.verify()
 

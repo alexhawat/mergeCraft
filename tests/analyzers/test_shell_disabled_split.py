@@ -49,7 +49,7 @@ from mergecraft.modes import compute_modes
 from mergecraft.utils.github import GitHubClient
 
 if TYPE_CHECKING:
-    from mergecraft.analyzers.manifest import AnalyzerManifest
+    from mergecraft.analyzers.manifest import AnalyzerManifest, TrustTier
 
 
 def _evaluate_manifest_for_shell(*, manifest: AnalyzerManifest, shell: str) -> Any:
@@ -59,7 +59,7 @@ def _evaluate_manifest_for_shell(*, manifest: AnalyzerManifest, shell: str) -> A
     return trust.evaluate_manifest_for_shell(manifest=manifest, shell=shell)
 
 
-def _allow_repo_provided_binaries(*, shell: str, tier: str = "trusted") -> Any:
+def _allow_repo_provided_binaries(*, shell: str, tier: TrustTier = "trusted") -> Any:
     import mergecraft.analyzers.trust as trust
 
     return trust.allow_repo_provided_binaries(shell=shell, tier=tier)
@@ -221,10 +221,16 @@ def test_shell_gate_is_inert_when_shell_is_not_disabled(shell: str) -> None:
 
 def test_skip_reasons_are_named_not_silent() -> None:
     """D9: every skip is an outcome with a human-readable reason, never a silent drop."""
-    for manifest in _catalog_manifests():
-        decision = _evaluate_manifest_for_shell(manifest=manifest, shell="disabled")
-        if not decision.skipped:
-            continue
+    manifests = list(_catalog_manifests())
+    assert manifests
+    skipped = [
+        (manifest, decision)
+        for manifest in manifests
+        for decision in [_evaluate_manifest_for_shell(manifest=manifest, shell="disabled")]
+        if decision.skipped
+    ]
+    assert skipped
+    for manifest, decision in skipped:
         reason = decision.reason or ""
         assert reason.startswith(f"skipped {manifest.id}:")
         assert "shell: disabled" in reason
