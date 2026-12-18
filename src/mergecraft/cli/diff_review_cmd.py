@@ -1,4 +1,4 @@
-"""``mergecraft diff-review`` — offline local git/patch review (no GitHub PR posting)."""
+"""``mergecraft review`` — offline local git/patch review (no GitHub PR posting)."""
 
 from __future__ import annotations
 
@@ -268,11 +268,6 @@ def _finish_agent_protocol(
     )
     stream.verdict(outcome.value, exit_code)
     stream.run_finished(exit_code)
-
-
-_DIFF_REVIEW_DEPRECATION = (
-    "warning: `mergecraft diff-review` is deprecated; use `mergecraft review` instead."
-)
 
 
 def run(
@@ -588,8 +583,6 @@ def run(
         rich_help_panel=_PANEL_TRUST,
     ),
 ) -> None:
-    if ctx.info_name == "diff-review":
-        console.print(_DIFF_REVIEW_DEPRECATION)
     from mergecraft.cli.interactive import (
         command_was_invoked_bare,
         is_interactive_session,

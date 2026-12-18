@@ -34,7 +34,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "config": "experimental",
     "context": "experimental",
     "describe": "experimental",
-    "diff-review": "internal",
     "doctor": "core",
     "eval": "internal",
     "evidence": "experimental",
@@ -237,12 +236,6 @@ _ENTRIES: dict[str, CommandEntry] = {
         "Preview model chain, toolset, analyzers, and token estimate without provider calls.",
     ),
     "review": CommandEntry(
-        "diff_review_cmd",
-        "run",
-        False,
-        "Review a local git diff offline (no GitHub Action / PR posting).",
-    ),
-    "diff-review": CommandEntry(
         "diff_review_cmd",
         "run",
         False,
