@@ -94,7 +94,7 @@ def test_sandboxed_argv_wires_net_ro_bind_and_tmpfs(
         manifest_id="actionlint",
         argv=("echo", "probe"),
         cwd=tmp_path,
-        mode="native",
+        mode="repo-native",
     )
     argv, _preexec = _sandboxed_argv(plan, _sandbox_context(tmp_path))
     joined = " ".join(argv)
@@ -122,7 +122,7 @@ def test_untrusted_sudo_backend_refuses_private_fd_loss(
         manifest_id="actionlint",
         argv=("true",),
         cwd=tmp_path,
-        mode="native",
+        mode="repo-native",
     )
     from mergecraft.analyzers.egress import FilteredEgressSetupError
 
@@ -168,7 +168,7 @@ def test_sandboxed_execution_blocks_repo_write_and_network(
         manifest_id="probe",
         argv=("bash", "-c", probe_script),
         cwd=tmp_path,
-        mode="native",
+        mode="repo-native",
     )
     argv, preexec = _sandboxed_argv(plan, context)
     from mergecraft.analyzers.run import _run_subprocess
@@ -200,7 +200,9 @@ def test_untrusted_backend_disagreement_never_launches_payload(
     monkeypatch.setattr(
         subprocess, "run", lambda *a, **k: pytest.fail("bare untrusted command launched")
     )
-    plan = AnalyzerPlan(manifest_id="probe", argv=("touch", "escaped"), cwd=tmp_path, mode="native")
+    plan = AnalyzerPlan(
+        manifest_id="probe", argv=("touch", "escaped"), cwd=tmp_path, mode="repo-native"
+    )
     result = run_plan(
         plan, sandbox_context=_sandbox_context(tmp_path), event_name="pull_request_target", event={}
     )
@@ -218,7 +220,7 @@ def test_privileged_bootstrap_never_inherits_payload_environment(
         manifest_id="probe",
         argv=("true",),
         cwd=tmp_path,
-        mode="native",
+        mode="repo-native",
         env={
             "PATH": "/repo/bin",
             "BASH_ENV": "/repo/startup",
@@ -259,7 +261,11 @@ def test_payload_environment_values_use_private_fd_not_argv(
 
     secret = "fake-secret-with-spaces $() = value"
     plan = AnalyzerPlan(
-        manifest_id="probe", argv=("true",), cwd=tmp_path, mode="native", env={"OPAQUE": secret}
+        manifest_id="probe",
+        argv=("true",),
+        cwd=tmp_path,
+        mode="repo-native",
+        env={"OPAQUE": secret},
     )
     observed: list[int] = []
 
@@ -310,7 +316,11 @@ def test_payload_environment_restore_is_literal_and_private(tmp_path: Path) -> N
     ]
     assert secret not in repr(argv)
     plan = AnalyzerPlan(
-        manifest_id="probe", argv=("true",), cwd=tmp_path, mode="native", env={"OPAQUE": secret}
+        manifest_id="probe",
+        argv=("true",),
+        cwd=tmp_path,
+        mode="repo-native",
+        env={"OPAQUE": secret},
     )
     result = _run_subprocess(
         argv,

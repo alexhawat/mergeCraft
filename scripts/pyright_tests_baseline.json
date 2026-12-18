@@ -1,5 +1,5 @@
 {
-  "total": 1276,
+  "total": 1270,
   "files": {
     "tests/action/test_action_yml_contract.py": 4,
     "tests/action/test_feedback_learning.py": 2,
@@ -63,7 +63,6 @@
     "tests/analyzers/test_run_sandbox_limits.py": 1,
     "tests/analyzers/test_run_timeout_process_group.py": 1,
     "tests/analyzers/test_sandbox.py": 4,
-    "tests/analyzers/test_sandbox_execution.py": 6,
     "tests/analyzers/test_sandbox_failure_signatures.py": 1,
     "tests/analyzers/test_sandbox_network_allowlist.py": 3,
     "tests/analyzers/test_sandbox_platform.py": 1,
