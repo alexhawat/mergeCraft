@@ -42,7 +42,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "tracing": "experimental",
     "update": "experimental",
     "version": "internal",
-    "watch": "experimental",
     "workflow": "core",
     "xrepo": "experimental",
 }
@@ -131,12 +130,6 @@ _ENTRIES: dict[str, CommandEntry] = {
         "run",
         False,
         "Open the local visual editor for review pipelines.",
-    ),
-    "watch": CommandEntry(
-        "watch_cmd",
-        "run",
-        False,
-        "Stream a PR/issue timeline as one JSON line per new event.",
     ),
     "doctor": CommandEntry(
         "doctor_cmd",
