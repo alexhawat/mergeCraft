@@ -32,7 +32,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "findings": "experimental",
     "friend": "experimental",
     "gha": "internal",
-    "health": "experimental",
     "init": "core",
     "jev": "experimental",
     "learnings": "experimental",
@@ -256,12 +255,6 @@ _ENTRIES: dict[str, CommandEntry] = {
     ),
     "config": CommandEntry(
         "tracing_cmd", "config_app", True, "Inspect resolved mergeCraft settings."
-    ),
-    "health": CommandEntry(
-        "health_cmd",
-        "app",
-        True,
-        "Liveness + telemetry mode — not a readiness probe (emits JSON).",
     ),
     "support-bundle": CommandEntry(
         "support_bundle_cmd",
