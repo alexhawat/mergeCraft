@@ -40,7 +40,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "provider": "core",
     "review": "core",
     "tracing": "experimental",
-    "trust": "experimental",
     "update": "experimental",
     "verify-behavior": "experimental",
     "version": "internal",
@@ -103,12 +102,6 @@ _ENTRIES: dict[str, CommandEntry] = {
         "app",
         True,
         "Add, list, edit, and delete LLM providers in the operator registry.",
-    ),
-    "trust": CommandEntry(
-        "trust_cmd",
-        "app",
-        True,
-        "Inspect and configure mergeCraft trust policy for this repository.",
     ),
     "model": CommandEntry(
         "model_cmd", "app", True, "Add, list, and delete models on registered LLM providers."
