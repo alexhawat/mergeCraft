@@ -9,6 +9,7 @@ import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final
+from urllib.parse import quote
 
 import httpx
 from loguru import logger
@@ -918,6 +919,43 @@ class GitHubClient:
                 json=payload,
             )
         )
+
+    async def put_pull_artifact(
+        self,
+        owner: str,
+        repo: str,
+        pull_number: int,
+        name: str,
+        *,
+        body: str,
+        artifact_type: str = "generic",
+        commit_oid: str | None = None,
+    ) -> dict[str, Any]:
+        """Create or replace one pull request artifact (public-preview REST API).
+
+        Sends ``PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{name}``
+        with the JSON body GitHub's ``gh-pr-artifact`` client sends: ``type``
+        (``generic`` for Markdown or ``embedded_html`` for raw HTML), ``body``
+        and, when given, the full ``commit_oid`` the artifact describes. A
+        ``PUT`` is a mutation, so the client's retry wrapper never replays it
+        automatically. Errors propagate for the caller to degrade gracefully.
+        """
+        if artifact_type not in {"generic", "embedded_html"}:
+            msg = f"unsupported pull request artifact type: {artifact_type!r}"
+            raise ValueError(msg)
+        if not name.strip():
+            msg = "pull request artifact name must not be blank"
+            raise ValueError(msg)
+        payload: dict[str, Any] = {"type": artifact_type, "body": body}
+        if commit_oid:
+            payload["commit_oid"] = commit_oid
+        data = await self.put(
+            f"/repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{quote(name, safe='')}",
+            json=payload,
+        )
+        if data is None:
+            return {}
+        return _as_dict(data)
 
     async def delete_pending_review(
         self,

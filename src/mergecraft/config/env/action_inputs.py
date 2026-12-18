@@ -96,6 +96,7 @@ class ActionInputEnv(EnvSettings):
     # ── analyzers and setup ─────────────────────────────────────────────────
     analyzers: _StripOrNone = Field(default=None, validation_alias="INPUT_ANALYZERS")
     sarif_upload: _StripOrNone = Field(default=None, validation_alias="INPUT_SARIF_UPLOAD")
+    review_artifacts: _StripOrNone = Field(default=None, validation_alias="INPUT_REVIEW_ARTIFACTS")
     setup_failure_policy: _StripOrNone = Field(
         default=None, validation_alias="INPUT_SETUP_FAILURE_POLICY"
     )

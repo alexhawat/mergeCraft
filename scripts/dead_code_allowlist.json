@@ -312,7 +312,6 @@
       "src/mergecraft/classify/blast_radius.py:variable:generated_files",
       "src/mergecraft/classify/blast_radius.py:variable:irreversible_infra",
       "src/mergecraft/classify/blast_radius.py:variable:migrations",
-      "src/mergecraft/classify/blast_radius.py:variable:next_action",
       "src/mergecraft/classify/blast_radius.py:variable:public_api_changes",
       "src/mergecraft/classify/blast_radius.py:variable:review_config",
       "src/mergecraft/classify/blast_radius.py:variable:secrets_config_deployment",

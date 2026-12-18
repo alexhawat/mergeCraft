@@ -171,6 +171,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   protocol, campaign id and case ids marked synthetic, and the runbook pins the frozen label
   receipt hash in the manifest and refreshes the protocol after adjudication.
 
+- Pull request review artifacts (prototype, GitHub public preview): opt in with
+  `review.artifacts: true` or the `review_artifacts` Action input and each
+  published review is attached to the pull request's Artifacts tab as one
+  self-contained, escaped `embedded_html` document named `mergecraft-review`,
+  pinned to the reviewed head commit via `commit_oid`. It renders the verdict,
+  callout tier, pre-merge checks, all findings grouped by severity, analyzer
+  findings and disposition ledger, CI-sourced findings, coverage and run
+  details from the existing evidence packet. CI failure clusters and mutation
+  evidence are not in the packet schema and are named as gaps. Off by default;
+  publishing is best effort after formal review publication and any HTTP or
+  render failure is skipped without changing the review or its checks. See
+  `docs/pr-artifacts.md`.
+
 - Hosted editor, contract 2: a my-ci pipeline can hold reviewers in parallel as well as in
   sequence, each with a lens, a "required" flag and a timeout; pipelines stored in the earlier
   shape are read unchanged. The page gets a catalog of models, lenses and starter templates; a
