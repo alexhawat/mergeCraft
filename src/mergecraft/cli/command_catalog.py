@@ -33,7 +33,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "friend": "experimental",
     "gha": "internal",
     "init": "core",
-    "jev": "experimental",
     "learnings": "experimental",
     "lens": "experimental",
     "mcp": "experimental",
@@ -122,9 +121,6 @@ _ENTRIES: dict[str, CommandEntry] = {
         "app",
         True,
         "Inspect and configure mergeCraft trust policy for this repository.",
-    ),
-    "jev": CommandEntry(
-        "jev_cmd", "app", True, "Enable and configure the Jev advisory screening gate."
     ),
     "model": CommandEntry(
         "model_cmd", "app", True, "Add, list, and delete models on registered LLM providers."
