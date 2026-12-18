@@ -225,13 +225,25 @@ def _experimental_mention_files() -> list[Path]:
     return files
 
 
+def _d8_sentences(text: str) -> list[str]:
+    """Split prose into sentences while keeping each markdown table row separate."""
+    segments: list[str] = []
+    for block in re.split(r"\n\s*\n", text):
+        lines = block.splitlines()
+        if any(line.lstrip().startswith("|") for line in lines):
+            segments.extend(line for line in lines if line.strip())
+        else:
+            segments.extend(_sentences(block))
+    return segments
+
+
 def test_experimental_command_mentions_are_labelled_experimental() -> None:
     """Every mention of a kept experimental command says so in the same sentence."""
     experimental = {name for name, tier in _tiers().items() if tier == "experimental"}
     problems: list[str] = []
     for path in _experimental_mention_files():
         text = _read(path)
-        for sentence in _sentences(text):
+        for sentence in _d8_sentences(text):
             for name in _MENTION.findall(sentence):
                 if name in experimental and "experimental" not in sentence.lower():
                     problems.append(
