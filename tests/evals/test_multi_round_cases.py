@@ -31,14 +31,14 @@ def test_bank_carries_at_least_three_multi_round_cases() -> None:
 )
 def test_multi_round_case_round_trips_and_scores(case_id: str) -> None:
     case = load_case(DEFAULT_BANK_DIR / f"{case_id}.md")
-    findings = case.rounds or []
-    assert len(findings) >= 3
+    case_rounds = case.rounds or []
+    assert len(case_rounds) >= 3
     rounds = convergence_rounds_from_case(case)
-    assert len(rounds) == len(findings)
+    assert len(rounds) == len(case_rounds)
     report = score_convergence(rounds)
     assert 0.0 <= report.first_pass_recall <= 1.0
     assert 0.0 <= report.leakage_rate <= 1.0
-    rows = [row for finding in findings for row in finding.findings]
+    rows = [row for case_round in case_rounds for row in case_round.findings]
     assert rows
     for row in rows:
         assert row.first_appeared_round >= 1

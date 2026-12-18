@@ -203,19 +203,21 @@ class TestProviderErrorNotSchemaFailure:
         )
         failed = _failed(_NOUS_BILLING_404)
 
-        def _failure_text() -> str:
+        def _failure_texts() -> tuple[str, str]:
             try:
                 out = _promote_and_finalize_agent_result(ctx, None, failed)
             except RuntimeError as exc:
-                return str(exc)
+                return str(exc), str(exc)
             err = out.error or ""
-            return f"{err} {out.output or ''}"
+            return err, f"{err} {out.output or ''}"
 
-        combined = _failure_text()
+        refusal_text, combined = _failure_texts()
         assert not any(marker in combined for marker in _SCHEMA_MARKERS), (
             f"agent never ran; must not surface schema_failure/set_output (got {combined!r})"
         )
-        assert "credits" in combined.lower() or "404" in combined or "APIError" in combined
+        assert (
+            "credits" in refusal_text.lower() or "404" in refusal_text or "APIError" in refusal_text
+        )
 
     def test_successful_run_without_set_output_still_requires_schema(self, tmp_path: Path) -> None:
         """Pin: D5 must not delete the schema check for a run that actually executed."""

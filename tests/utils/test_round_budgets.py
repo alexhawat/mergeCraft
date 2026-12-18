@@ -121,11 +121,9 @@ def test_round_budgets_default_preserves_current_totals() -> None:
     assert multipliers is None or all(multiplier == 1.0 for multiplier in multipliers)
 
     sig = inspect.signature(resolve_run_bounds)
-    if "round_index" in sig.parameters:
-        round_one = resolve_run_bounds(settings=settings, round_index=1)
-        round_three = resolve_run_bounds(settings=settings, round_index=3)
-    else:
-        round_one = round_three = flat_bounds
+    assert "round_index" in sig.parameters, "W9.2: resolve_run_bounds(round_index=…)"
+    round_one = resolve_run_bounds(settings=settings, round_index=1)
+    round_three = resolve_run_bounds(settings=settings, round_index=3)
     assert round_one == flat_bounds
     assert round_three == flat_bounds
 

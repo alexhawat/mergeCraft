@@ -90,7 +90,7 @@ def http_tracer(recording_sink: Any) -> Any:
 
 @pytest.fixture
 def unused_tcp_port() -> int:
-    """Bind an ephemeral loopback socket; yield its port; close on teardown.
+    """Bind and close an ephemeral loopback socket, returning its free port.
 
     Used by tests that need a real local server without making assumptions
     about ports that may be in use on the test host.
