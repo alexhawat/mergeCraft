@@ -27,7 +27,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "agents": "experimental",
     "auth": "core",
     "config": "experimental",
-    "context": "experimental",
     "describe": "experimental",
     "doctor": "core",
     "eval": "internal",
@@ -113,9 +112,6 @@ _ENTRIES: dict[str, CommandEntry] = {
     ),
     "lens": CommandEntry("lens_cmd", "app", True, "Inspect and test bundled review lenses."),
     "mcp": CommandEntry("mcp_cmd", "app", True, "Serve mergeCraft MCP tools to external clients."),
-    "context": CommandEntry(
-        "context_cmd", "app", True, "Inspect repository context retrieval for a scope."
-    ),
     "auth": CommandEntry(
         "auth_cmd", "app", True, "Manage provider credentials for the current repository."
     ),
