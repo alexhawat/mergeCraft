@@ -8,11 +8,11 @@ import subprocess
 from pathlib import Path
 
 from mergecraft import cli
-from scripts import helper
+from scripts import helper  # pyright: ignore[reportAttributeAccessIssue]
 
 
 def test_calls_mergecraft_product() -> None:
-    cli.run_review()
+    cli.run_review()  # pyright: ignore[reportAttributeAccessIssue]
     _ = Path("docs/guide.md").read_text(encoding="utf-8")
 
 
@@ -29,7 +29,10 @@ def test_calls_subprocess() -> None:
 def test_calls_cli_runner_invoke() -> None:
     from typer.testing import CliRunner
 
-    CliRunner().invoke(cli.app, ["--help"])
+    CliRunner().invoke(
+        cli.app,
+        ["--help"],  # pyright: ignore[reportAttributeAccessIssue]
+    )
     _ = Path("docs/guide.md").read_text(encoding="utf-8")
 
 
@@ -49,7 +52,7 @@ def test_takes_fixture_defined_outside_file(outside_fixture: int) -> None:
 
 
 def _product_helper() -> None:
-    cli.run_review()
+    cli.run_review()  # pyright: ignore[reportAttributeAccessIssue]
     _ = Path("docs/guide.md").read_text(encoding="utf-8")
 
 

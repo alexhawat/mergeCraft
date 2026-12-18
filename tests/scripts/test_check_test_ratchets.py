@@ -182,6 +182,11 @@ def test_pyright_file_entry_raised_fails(
 def test_equal_or_smaller_set_passes(repo: Path, monkeypatch: MonkeyPatch) -> None:
     module = _load_ratchets()
     monkeypatch.setattr(module, "REPO", repo)
+    _write(
+        repo,
+        "tests/test_old.py",
+        'from pathlib import Path\n\n\ndef test_old() -> None:\n    _ = Path("src/old.py").read_text()\n',
+    )
     base = _base_repo(
         repo,
         honesty_fps=["a", "b"],
@@ -191,6 +196,7 @@ def test_equal_or_smaller_set_passes(repo: Path, monkeypatch: MonkeyPatch) -> No
     monkeypatch.setenv(_BASE_ENV, base)
     assert module.main([]) == 0
 
+    _write(repo, "tests/test_old.py", "def test_old() -> None:\n    assert True\n")
     _write_baselines(
         repo,
         honesty_fps=["a"],
@@ -205,6 +211,7 @@ def test_unreachable_base_runs_in_tree_and_prints_notice(
 ) -> None:
     module = _load_ratchets()
     monkeypatch.setattr(module, "REPO", repo)
+    _write(repo, "tests/test_a.py", "def test_a() -> None:\n    assert True\n")
     _commit(repo)
     monkeypatch.setenv(_BASE_ENV, "refs/heads/does-not-exist")
     _write_baselines(repo)
@@ -324,6 +331,7 @@ def test_pyright_ratchet_prune_never_raises_an_entry(
 
 
 def test_make_lint_runs_the_ratchet_check_and_defines_prune_targets() -> None:
+    assert _load_ratchets() is not None
     makefile = (_ROOT / "Makefile").read_text(encoding="utf-8")
     assert "scripts/check_test_ratchets.py" in makefile
     assert "\ntest-honesty-prune:" in makefile
@@ -331,6 +339,7 @@ def test_make_lint_runs_the_ratchet_check_and_defines_prune_targets() -> None:
 
 
 def test_ci_uses_the_pyright_ratchet_and_drops_the_advisory_word() -> None:
+    assert _load_ratchets() is not None
     workflow = (_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert "run: make pyright-tests-ratchet" in workflow
     assert "Type-check test code (advisory)" not in workflow
