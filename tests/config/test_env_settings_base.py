@@ -292,7 +292,6 @@ def test_no_registered_model_dump_leaks_a_secret() -> None:
             for name, field in model.model_fields.items()
             if _is_secret_annotation(field.annotation)
             and not isinstance(getattr(instance, name), SecretStr)
-            and not isinstance(getattr(instance, name, None), SecretStr)
         )
 
     assert not leaking_models, (

@@ -29,17 +29,14 @@ def _status_contexts(listed: object) -> list[object]:
     return [row.get("context") for row in statuses if isinstance(row, dict)]
 
 
-def _require_dict_listing(listed: object) -> dict[str, object]:
-    assert isinstance(listed, dict), listed
-    return listed
-
-
 async def _poll_until_status_listed(client: GitHubClient, path: str, context: str) -> object:
     """Re-read the status list until ``context`` appears or the bounded wait runs out."""
     loop = asyncio.get_running_loop()
     deadline = loop.time() + _STATUS_VISIBLE_TIMEOUT_S
     while True:
-        listed = _require_dict_listing(await client.get(path))
+        listed = await client.get(path)
+        if not isinstance(listed, dict):
+            pytest.fail(f"status listing must be a dict, got {listed!r}")
         if context in _status_contexts(listed) or loop.time() >= deadline:
             return listed
         await asyncio.sleep(_STATUS_POLL_INTERVAL_S)

@@ -314,9 +314,8 @@ class TestRunOutcomeHelpers:
         conclusion_items = list(RUN_OUTCOME_CONCLUSION.items())
         assert conclusion_items
         for outcome, conclusion in conclusion_items:
-            assert outcome is not RunOutcome.passed or conclusion == "success"
-            assert outcome is RunOutcome.passed or conclusion != "success", (
-                f"non-passed outcome {outcome!r} mapped to success conclusion"
+            assert (conclusion == "success") is (outcome is RunOutcome.passed), (
+                f"{outcome!r} mapped to {conclusion!r}; only passed may map to success"
             )
 
     @pytest.mark.parametrize("outcome", list(RunOutcome))

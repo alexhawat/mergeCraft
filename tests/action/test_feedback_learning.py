@@ -154,14 +154,6 @@ async def _run(
             "object": {"text": text, "isTruncated": False, "isBinary": False},
         }
 
-    def require_thread_query(query: str) -> None:
-        assert "comments(first: 20, after: $cursor)" in query
-
-    def require_review_threads_query(query: str) -> None:
-        assert "reviewThreads(first: 50, after: $cursor)" in query
-        assert "comments(first: 20)" in query
-        assert "reactions(first: 1, content: THUMBS_DOWN)" in query
-
     class GitHub(run_main_harness.FakeGitHubClient):
         async def get(self, path: str, **kwargs: Any) -> Any:
             if path == "/app" and app_slug:
@@ -202,8 +194,15 @@ async def _run(
             return _pull()
 
         async def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+            assert "threadId" not in variables or "comments(first: 20, after: $cursor)" in query
+            assert "reviewThreads" not in query or (
+                "reviewThreads(first: 50, after: $cursor)" in query
+            )
+            assert "reviewThreads" not in query or "comments(first: 20)" in query
+            assert "reviewThreads" not in query or (
+                "reactions(first: 1, content: THUMBS_DOWN)" in query
+            )
             if "threadId" in variables:
-                require_thread_query(query)
                 thread = next(
                     row
                     for rows in history.values()
@@ -220,7 +219,6 @@ async def _run(
                     }
                 }
             if "reviewThreads" in query:
-                require_review_threads_query(query)
                 n = variables["number"]
                 if n == 9 and history_error:
                     raise httpx.ReadError("transport failed")
@@ -420,17 +418,12 @@ async def test_unproven_feedback_cannot_stage_a_learning(
 async def test_trusted_resolutions_and_reactions_are_proposal_evidence_only(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, signal: str, reason: str
 ) -> None:
-    history = {
-        n: [
-            _thread(
-                n * 100 + 11,
-                reasons=(),
-                resolved=signal == "resolved",
-                thumbs_down=signal == "thumbs_down",
-            )
-        ]
-        for n in (8, 9)
+    builders = {
+        "resolved": lambda comment: _thread(comment, reasons=(), resolved=True),
+        "thumbs_down": lambda comment: _thread(comment, reasons=(), thumbs_down=True),
     }
+    build_signal_thread = builders[signal]
+    history = {n: [build_signal_thread(n * 100 + 11)] for n in (8, 9)}
     for permission in ("write", "read", "404"):
         report, agent, _ = await _run(
             monkeypatch, tmp_path / permission, history=history, permission=permission

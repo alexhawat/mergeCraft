@@ -107,21 +107,19 @@ class Discussion:
         self.event_path.write_text(json.dumps(self.event), encoding="utf-8")
         return await action_main.main()
 
-    def _model_response(self, request: httpx.Request) -> httpx.Response:
-        assert request.method == "POST"
-        self.model_http.append(request)
-        self.model_requests.append(json.loads(request.content))
-        if self.after_generation:
-            self.after_generation()
-        return httpx.Response(
-            self.model_status, json={"choices": [{"message": {"content": self.answer}}]}
-        )
-
     def respond(self, request: httpx.Request) -> httpx.Response:
         url = request.url
         path = url.path
-        if url.host in {"inference.example", "opencode.ai", "api.openai.com"}:
-            return self._model_response(request)
+        is_model_host = url.host in {"inference.example", "opencode.ai", "api.openai.com"}
+        assert not is_model_host or request.method == "POST"
+        if is_model_host:
+            self.model_http.append(request)
+            self.model_requests.append(json.loads(request.content))
+            if self.after_generation:
+                self.after_generation()
+            return httpx.Response(
+                self.model_status, json={"choices": [{"message": {"content": self.answer}}]}
+            )
 
         assert url.host == "api.github.com"
         assert request.headers["Authorization"] == "Bearer fake-discuss-pat"

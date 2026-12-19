@@ -648,14 +648,21 @@ def _is_env_name(value: object) -> TypeGuard[str]:
     )
 
 
+def _constant_env_name(node: ast.AST | None) -> str | None:
+    """Return the env name a constant AST node holds, if it is one."""
+    if not isinstance(node, ast.Constant):
+        return None
+    literal = node.value
+    return literal if _is_env_name(literal) else None
+
+
 def _names(node: ast.AST) -> list[str]:
     """Return every env name in *node* that is a literal or a module constant."""
     found: list[str] = []
     for child in ast.walk(node):
-        if isinstance(child, ast.Constant):
-            literal = child.value
-            if _is_env_name(literal):
-                found.append(literal)
+        literal = _constant_env_name(child)
+        if literal is not None:
+            found.append(literal)
     return found
 
 
@@ -708,12 +715,11 @@ def _constants_in_module(tree: ast.Module) -> dict[str, str]:
         elif isinstance(node, ast.AnnAssign) and node.value is not None:
             targets = [node.target]
             value = node.value
-        if isinstance(value, ast.Constant):
-            literal = value.value
-            if _is_env_name(literal):
-                for target in targets:
-                    if isinstance(target, ast.Name) and target.id.isupper():
-                        constants[target.id] = literal
+        literal = _constant_env_name(value)
+        if literal is not None:
+            for target in targets:
+                if isinstance(target, ast.Name) and target.id.isupper():
+                    constants[target.id] = literal
     return constants
 
 
@@ -742,10 +748,9 @@ def _global_constants() -> dict[str, str]:
 
 def _resolve(node: ast.AST, constants: dict[str, str]) -> str | None:
     """Resolve one argument to an environment-variable name, if it is literal."""
-    if isinstance(node, ast.Constant):
-        literal = node.value
-        if _is_env_name(literal):
-            return literal
+    literal = _constant_env_name(node)
+    if literal is not None:
+        return literal
     if isinstance(node, ast.Name) and node.id in constants:
         return constants[node.id]
     return None
@@ -951,18 +956,16 @@ def _scan_tree(
             # A module constant that *is* an environment name is a read-site
             # surrogate where the name is used dynamically — but only while the
             # constant is referenced; a dead export is not a read.
-            value = node.value
-            if isinstance(value, ast.Constant):
-                literal = value.value
-                if _is_env_name(literal):
-                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                    for target in targets:
-                        if (
-                            isinstance(target, ast.Name)
-                            and target.id.isupper()
-                            and _referenced(tree, target.id)
-                        ):
-                            sites.append(ReadSite(rel, node.lineno, literal, "constant"))
+            literal = _constant_env_name(node.value)
+            if literal is not None:
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                for target in targets:
+                    if (
+                        isinstance(target, ast.Name)
+                        and target.id.isupper()
+                        and _referenced(tree, target.id)
+                    ):
+                        sites.append(ReadSite(rel, node.lineno, literal, "constant"))
             continue
         if isinstance(node, ast.Call):
             callee = _callee(node.func)

@@ -32,6 +32,10 @@ EXPECTED_MODE_NAMES = [
     "IncrementalReview",
     "Plan",
 ]
+_AGENT_TOOL_REF_PREFIXES: tuple[tuple[AgentId, str], ...] = (
+    ("claude", "mcp__mergecraft__"),
+    ("opencode", "mergecraft_"),
+)
 
 
 def test_compute_modes_returns_all_built_ins() -> None:
@@ -116,12 +120,8 @@ def test_pr_summary_format_includes_mechanical_findings_section() -> None:
 
 
 def test_review_modes_reference_ci_intelligence_tool() -> None:
-    agents: tuple[tuple[AgentId, str], ...] = (
-        ("claude", "mcp__mergecraft__"),
-        ("opencode", "mergecraft_"),
-    )
-    assert agents
-    for agent, prefix in agents:
+    assert _AGENT_TOOL_REF_PREFIXES
+    for agent, prefix in _AGENT_TOOL_REF_PREFIXES:
         for name in ("Review", "IncrementalReview"):
             prompt = next(m for m in compute_modes(agent) if m.name == name).prompt or ""
             assert f"{prefix}analyze_ci_failures" in prompt, (agent, name)
@@ -129,12 +129,8 @@ def test_review_modes_reference_ci_intelligence_tool() -> None:
 
 
 def test_review_modes_reference_analyzer_tools() -> None:
-    agents: tuple[tuple[AgentId, str], ...] = (
-        ("claude", "mcp__mergecraft__"),
-        ("opencode", "mergecraft_"),
-    )
-    assert agents
-    for agent, prefix in agents:
+    assert _AGENT_TOOL_REF_PREFIXES
+    for agent, prefix in _AGENT_TOOL_REF_PREFIXES:
         for name in ("Review", "IncrementalReview"):
             prompt = next(m for m in compute_modes(agent) if m.name == name).prompt or ""
             assert f"{prefix}run_analyzers" in prompt, (agent, name)
@@ -149,12 +145,8 @@ def test_trivial_findings_routed_to_nitpicks() -> None:
 
 
 def test_review_modes_run_static_checks_and_read_withdrawn_findings() -> None:
-    agents: tuple[tuple[AgentId, str], ...] = (
-        ("claude", "mcp__mergecraft__"),
-        ("opencode", "mergecraft_"),
-    )
-    assert agents
-    for agent, expected_ref in agents:
+    assert _AGENT_TOOL_REF_PREFIXES
+    for agent, expected_ref in _AGENT_TOOL_REF_PREFIXES:
         for name in ("Review", "IncrementalReview"):
             prompt = next(m for m in compute_modes(agent) if m.name == name).prompt or ""
             assert f"{expected_ref}run_static_checks" in prompt, (agent, name)
@@ -195,14 +187,14 @@ def test_format_mcp_tool_ref_helpers() -> None:
 def test_expanded_prompts_have_no_template_markers() -> None:
     agents: tuple[AgentId, ...] = ("claude", "opencode")
     signed_options = (False, True)
-    expanded = [
-        (agent, signed, mode)
+    expanded_modes = [
+        mode
         for agent in agents
         for signed in signed_options
         for mode in compute_modes(agent, signed_commits=signed)
     ]
-    assert expanded
-    for _agent, _signed, mode in expanded:
+    assert expanded_modes
+    for mode in expanded_modes:
         prompt = mode.prompt or ""
         assert "${" not in prompt, mode.name
         assert "<<<NEST>>>" not in prompt, mode.name
@@ -444,11 +436,11 @@ def test_mode_prompt_text_is_byte_identical_after_split() -> None:
             # end with a ``Scope paths:`` block; everything else stays verbatim.
             live_text: str | None = _without_scope_paths_line(prompt or "")
             frozen_text = _without_scope_paths_line(expected["prompt"])
-            drift_detail = "outside the Scope paths line"
+            drift_detail = " outside the Scope paths line"
         elif markers is None:
             live_text = prompt
             frozen_text = expected["prompt"]
-            drift_detail = "verbatim"
+            drift_detail = ""
         else:
             start, keep = markers
             live_text = _outside_terminal(prompt or "", start=start, keep=keep)
@@ -458,8 +450,8 @@ def test_mode_prompt_text_is_byte_identical_after_split() -> None:
                 frozen_text = frozen_text.replace(
                     "; pushing a fix commit stays behind the existing `push` permission", ""
                 )
-            drift_detail = "outside the terminal-protocol paragraph"
-        assert live_text == frozen_text, f"{name}: prompt drifted {drift_detail}"
+            drift_detail = " outside the terminal-protocol paragraph"
+        assert live_text == frozen_text, f"{name}: prompt drifted{drift_detail}"
 
 
 def test_custom_modes_from_config_still_merge() -> None:

@@ -22,7 +22,6 @@ import tomllib
 from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -114,13 +113,13 @@ def find_unparenthesized_except_violations(
 
 def _find_pep750_t_string_lines(source: str) -> list[int]:
     """Return 1-based line numbers that contain PEP 750 t-string tokens."""
-    tokenize_module: Any = tokenize
-    if not hasattr(tokenize_module, "TSTRING_START"):
+    tstring_start = getattr(tokenize, "TSTRING_START", None)
+    if tstring_start is None:
         return []
     tstring_types = {
-        tokenize_module.TSTRING_START,
-        tokenize_module.TSTRING_MIDDLE,
-        tokenize_module.TSTRING_END,
+        tstring_start,
+        getattr(tokenize, "TSTRING_MIDDLE", None),
+        getattr(tokenize, "TSTRING_END", None),
     }
     hits: list[int] = []
     try:
@@ -243,8 +242,8 @@ def test_af_src_compiles_under_python_311_syntax() -> None:
         (REPO_ROOT / "src" / rel).resolve() for rel in AF343_19E_SKIPPED_EXCEPT_PARENTHESES
     }
     python311 = shutil.which("python3.11")
-    failures: list[str] = []
     if python311 is not None:
+        failures: list[str] = []
         for path in sorted(_SRC_ROOT.rglob("*.py")):
             if path.resolve() in skipped_paths:
                 continue
@@ -252,16 +251,17 @@ def test_af_src_compiles_under_python_311_syntax() -> None:
             error = _py_compile_with_interpreter(python311, path)
             if error is not None:
                 failures.append(f"{rel}: {error.splitlines()[-1]}")
-    assert python311 is None or not failures, "\n".join(failures[:20])
-    if python311 is not None:
-        return
-
-    # Host may be 3.14 — fall back to the static PEP 758 inventory (same failure surface).
-    violations = _filter_skipped_except_violations(find_unparenthesized_except_violations())
-    assert not violations, (
-        "python3.11 not on PATH; static PEP 758 scan found bare except tuples:\n"
-        + _format_violation_lines(violations)
-    )
+        ok = not failures
+        detail = "\n".join(failures[:20])
+    else:
+        # Host may be 3.14 — fall back to the static PEP 758 inventory (same failure surface).
+        violations = _filter_skipped_except_violations(find_unparenthesized_except_violations())
+        ok = not violations
+        detail = (
+            "python3.11 not on PATH; static PEP 758 scan found bare except tuples:\n"
+            + _format_violation_lines(violations)
+        )
+    assert ok, detail
 
 
 def test_af_no_python_314_only_apis_block_floor() -> None:

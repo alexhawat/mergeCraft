@@ -319,9 +319,11 @@ async def test_the_pull_request_body_is_never_a_requirements_source(
 
     if expected_present:
         _assert_record(evidence, "requirements", source="linked-issue-criteria")
-    reason = "" if expected_present else _absent_reason(evidence, "requirements").casefold()
-    assert expected_present or "acceptance criteri" in reason
-    assert expected_present or "linked issue" in reason
+    assert (
+        expected_present
+        or "acceptance criteri" in _absent_reason(evidence, "requirements").casefold()
+    )
+    assert expected_present or "linked issue" in _absent_reason(evidence, "requirements").casefold()
 
 
 async def test_unread_closing_issues_keep_requirements_absent(tmp_path: Path) -> None:
@@ -571,8 +573,9 @@ async def test_a_declared_check_run_is_evidence_only_on_trusted_success(
 
     if expected_present:
         _assert_record(evidence, "health_check", source="declared-check-run")
-    reason = "" if expected_present else _absent_reason(evidence, "health_check")
-    assert expected_present or CHECK_NAME in reason, "the reason must name the declared check run"
+    assert expected_present or CHECK_NAME in _absent_reason(evidence, "health_check"), (
+        "the reason must name the declared check run"
+    )
     assert ("list_check_runs_for_ref", ("acme", "demo", HEAD_SHA)) in github.calls
 
 
@@ -774,8 +777,11 @@ async def test_an_artifact_document_is_bounded_at_64_kib(
 
     if expected_present:
         _assert_record(evidence, "rollback_plan", source="declared-artifact")
-    reason = "" if expected_present else _absent_reason(evidence, "rollback_plan")
-    assert expected_present or str(ARTIFACT_CAP_BYTES) in reason or "64 KiB" in reason, reason
+    assert (
+        expected_present
+        or str(ARTIFACT_CAP_BYTES) in _absent_reason(evidence, "rollback_plan")
+        or "64 KiB" in _absent_reason(evidence, "rollback_plan")
+    ), _absent_reason(evidence, "rollback_plan")
 
 
 async def test_an_oversized_artifact_is_never_read_past_the_cap(
