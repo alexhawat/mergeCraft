@@ -1,5 +1,5 @@
 {
-  "total": 877,
+  "total": 876,
   "files": {
     "tests/action/test_risk_and_same_head_gates.py": 2,
     "tests/agents/test_agent_roster_registry.py": 7,
@@ -174,7 +174,6 @@
     "tests/utils/test_process_scope.py": 1,
     "tests/utils/test_review_result_cache.py": 6,
     "tests/utils/test_run_bounds_env_parity.py": 1,
-    "tests/utils/test_workspace.py": 2,
-    "tests/yes/test_op.py": 1
+    "tests/utils/test_workspace.py": 2
   }
 }
