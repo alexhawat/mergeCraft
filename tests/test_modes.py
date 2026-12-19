@@ -24,7 +24,7 @@ from mergecraft.review_taxonomy import (
     VERIFY_FIRST_PREAMBLE,
     WITHDRAWN_FINDINGS_HEADING,
 )
-from mergecraft.types import format_mcp_tool_ref
+from mergecraft.types import AgentId, format_mcp_tool_ref
 
 # Production registry is review-only.
 EXPECTED_MODE_NAMES = [
@@ -69,7 +69,9 @@ def test_pr_summary_format_embedded_in_review_modes() -> None:
 
 def test_pr_summary_format_names_every_taxonomy_value() -> None:
     """The prompt is the only consumer of the taxonomy — it must name all of it."""
-    for value in (*FINDING_CATEGORIES, *FINDING_SEVERITIES, *FINDING_EFFORTS):
+    values = (*FINDING_CATEGORIES, *FINDING_SEVERITIES, *FINDING_EFFORTS)
+    assert values
+    for value in values:
         assert value in PR_SUMMARY_FORMAT, value
 
 
@@ -92,6 +94,7 @@ def test_pre_merge_checks_table_present() -> None:
 
 
 def test_pr_summary_format_names_every_confidence_value() -> None:
+    assert FINDING_CONFIDENCES
     for value in FINDING_CONFIDENCES:
         assert value in PR_SUMMARY_FORMAT, value
 
@@ -113,7 +116,12 @@ def test_pr_summary_format_includes_mechanical_findings_section() -> None:
 
 
 def test_review_modes_reference_ci_intelligence_tool() -> None:
-    for agent, prefix in (("claude", "mcp__mergecraft__"), ("opencode", "mergecraft_")):
+    agents: tuple[tuple[AgentId, str], ...] = (
+        ("claude", "mcp__mergecraft__"),
+        ("opencode", "mergecraft_"),
+    )
+    assert agents
+    for agent, prefix in agents:
         for name in ("Review", "IncrementalReview"):
             prompt = next(m for m in compute_modes(agent) if m.name == name).prompt or ""
             assert f"{prefix}analyze_ci_failures" in prompt, (agent, name)
@@ -121,7 +129,12 @@ def test_review_modes_reference_ci_intelligence_tool() -> None:
 
 
 def test_review_modes_reference_analyzer_tools() -> None:
-    for agent, prefix in (("claude", "mcp__mergecraft__"), ("opencode", "mergecraft_")):
+    agents: tuple[tuple[AgentId, str], ...] = (
+        ("claude", "mcp__mergecraft__"),
+        ("opencode", "mergecraft_"),
+    )
+    assert agents
+    for agent, prefix in agents:
         for name in ("Review", "IncrementalReview"):
             prompt = next(m for m in compute_modes(agent) if m.name == name).prompt or ""
             assert f"{prefix}run_analyzers" in prompt, (agent, name)
@@ -136,7 +149,12 @@ def test_trivial_findings_routed_to_nitpicks() -> None:
 
 
 def test_review_modes_run_static_checks_and_read_withdrawn_findings() -> None:
-    for agent, expected_ref in (("claude", "mcp__mergecraft__"), ("opencode", "mergecraft_")):
+    agents: tuple[tuple[AgentId, str], ...] = (
+        ("claude", "mcp__mergecraft__"),
+        ("opencode", "mergecraft_"),
+    )
+    assert agents
+    for agent, expected_ref in agents:
         for name in ("Review", "IncrementalReview"):
             prompt = next(m for m in compute_modes(agent) if m.name == name).prompt or ""
             assert f"{expected_ref}run_static_checks" in prompt, (agent, name)
@@ -175,12 +193,19 @@ def test_format_mcp_tool_ref_helpers() -> None:
 
 
 def test_expanded_prompts_have_no_template_markers() -> None:
-    for agent in ("claude", "opencode"):
-        for signed in (False, True):
-            for mode in compute_modes(agent, signed_commits=signed):
-                prompt = mode.prompt or ""
-                assert "${" not in prompt, mode.name
-                assert "<<<NEST>>>" not in prompt, mode.name
+    agents: tuple[AgentId, ...] = ("claude", "opencode")
+    signed_options = (False, True)
+    expanded = [
+        (agent, signed, mode)
+        for agent in agents
+        for signed in signed_options
+        for mode in compute_modes(agent, signed_commits=signed)
+    ]
+    assert expanded
+    for _agent, _signed, mode in expanded:
+        prompt = mode.prompt or ""
+        assert "${" not in prompt, mode.name
+        assert "<<<NEST>>>" not in prompt, mode.name
 
 
 # ── S5 — per-mode prompt version + byte-identical split (#145) ───────────────
@@ -408,29 +433,33 @@ def test_mode_prompt_text_is_byte_identical_after_split() -> None:
         "IncrementalReview": (_INCREMENTAL_TERMINAL_START, _INCREMENTAL_TERMINAL_KEEP),
     }
 
-    for name, (description, prompt) in current.items():
+    current_items = list(current.items())
+    assert current_items
+    for name, (description, prompt) in current_items:
         expected = snapshot[name]
         assert description == expected["description"], (f"{name}: description drifted",)
+        markers = terminal_markers.get(name)
         if name == "Plan":
             # #1056 part 3 adds exactly one checklist line asking the plan body to
             # end with a ``Scope paths:`` block; everything else stays verbatim.
-            assert _without_scope_paths_line(prompt or "") == _without_scope_paths_line(
-                expected["prompt"]
-            ), f"{name}: prompt drifted outside the Scope paths line"
-            continue
-        markers = terminal_markers.get(name)
-        if markers is None:
-            assert prompt == expected["prompt"], f"{name}: prompt drifted"
-            continue
-        start, keep = markers
-        live = _outside_terminal(prompt or "", start=start, keep=keep)
-        frozen = _outside_terminal(expected["prompt"], start=start, keep=keep)
-        if name == "Review":
-            # Review-only cleanup retired this capability after the historical capture.
-            frozen = frozen.replace(
-                "; pushing a fix commit stays behind the existing `push` permission", ""
-            )
-        assert live == frozen, f"{name}: prompt drifted outside the terminal-protocol paragraph"
+            live_text: str | None = _without_scope_paths_line(prompt or "")
+            frozen_text = _without_scope_paths_line(expected["prompt"])
+            drift_detail = "outside the Scope paths line"
+        elif markers is None:
+            live_text = prompt
+            frozen_text = expected["prompt"]
+            drift_detail = "verbatim"
+        else:
+            start, keep = markers
+            live_text = _outside_terminal(prompt or "", start=start, keep=keep)
+            frozen_text = _outside_terminal(expected["prompt"], start=start, keep=keep)
+            if name == "Review":
+                # Review-only cleanup retired this capability after the historical capture.
+                frozen_text = frozen_text.replace(
+                    "; pushing a fix commit stays behind the existing `push` permission", ""
+                )
+            drift_detail = "outside the terminal-protocol paragraph"
+        assert live_text == frozen_text, f"{name}: prompt drifted {drift_detail}"
 
 
 def test_custom_modes_from_config_still_merge() -> None:

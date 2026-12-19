@@ -23,6 +23,7 @@ def test_shipped_policy_packs_cover_the_named_domains() -> None:
     module = load_module("mergecraft.policy.packs")
     pack_ids = tuple(getattr(module, "PACK_IDS", POLICY_PACK_IDS))
     assert tuple(pack_ids) == POLICY_PACK_IDS
+    assert POLICY_PACK_IDS
     for pack_id in POLICY_PACK_IDS:
         path = _PACKS_DIR / f"{pack_id}.yaml"
         assert path.is_file(), f"missing pack {path}"
@@ -32,10 +33,13 @@ def test_shipped_policy_packs_cover_the_named_domains() -> None:
 
 def test_each_pack_rule_carries_stable_identity_fields() -> None:
     """#359 — each rule has id, owner, version, rationale, severity, scope."""
+    assert POLICY_PACK_IDS
     for pack_id in POLICY_PACK_IDS:
         path = _PACKS_DIR / f"{pack_id}.yaml"
         assert path.is_file()
-        for rule in parse_rules_document(path.read_text(encoding="utf-8")):
+        rules = parse_rules_document(path.read_text(encoding="utf-8"))
+        assert rules
+        for rule in rules:
             assert isinstance(rule, PolicyRule)
             assert rule.id
             assert rule.owner
@@ -49,6 +53,7 @@ def test_packs_do_not_widen_the_policy_schema() -> None:
     """#359 out of scope — packs validate as existing ``PolicyRule`` documents."""
     extra_forbid = PolicyRule.model_config.get("extra")
     assert extra_forbid == "forbid"
+    assert POLICY_PACK_IDS
     for pack_id in POLICY_PACK_IDS:
         path = _PACKS_DIR / f"{pack_id}.yaml"
         assert path.is_file()

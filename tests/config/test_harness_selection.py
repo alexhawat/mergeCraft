@@ -119,6 +119,7 @@ def test_claude_gemini_cursor_remain_selectable() -> None:
         (GEMINI_SLUG, "gemini"),
         (CURSOR_SLUG, "cursor"),
     )
+    assert expected
     for slug, harness in expected:
         assert getattr(RepoSettings.model_validate({"model": slug}), "harness", None) is None
         assert _agent_mode_for_slug(slug) == harness, (
@@ -146,6 +147,7 @@ def test_inference_path_unchanged_when_harness_unset(
     from tests.cli.support_provider_registry import bootstrap_nous_registry
 
     bootstrap_nous_registry(tmp_path, monkeypatch, model_id="deepseek/deepseek-v4-flash")
+    assert _INFERENCE_MATRIX
     for slug, expected in _INFERENCE_MATRIX:
         settings = RepoSettings.model_validate({"model": slug})
         assert getattr(settings, "harness", None) is None, (
@@ -173,6 +175,7 @@ def test_explicit_harness_overrides_inference() -> None:
         (OPENAI_SLUG, "codex", "opencode"),
         (ANTHROPIC_SLUG, "claude", "opencode"),
     )
+    assert cases
     for slug, inferred, explicit in cases:
         assert _agent_mode_for_slug(slug) == inferred
         settings = RepoSettings.model_validate({"model": slug, "harness": explicit})
@@ -285,6 +288,7 @@ def test_unknown_harness_value_fails_closed() -> None:
 
     assert "harness" in RepoSettings.model_fields
     assert RepoSettings.model_validate({}).harness is None
+    assert _ALLOWED_HARNESSES
     for value in _ALLOWED_HARNESSES:
         parsed = RepoSettings.model_validate({"harness": value})
         assert parsed.harness == value

@@ -772,7 +772,9 @@ class TestFinalizeCarriesTheVerdictDiagnostic:
             "inconclusive": {"prep_failure": "install failed"},
         }
         observed: dict[str, str | None] = {}
-        for name, kwargs in scenarios.items():
+        scenario_items = list(scenarios.items())
+        assert scenario_items
+        for name, kwargs in scenario_items:
             scenario_tmp = tmp_path / name
             scenario_tmp.mkdir()
             rec = await run_main_for_test(monkeypatch=monkeypatch, tmp_path=scenario_tmp, **kwargs)

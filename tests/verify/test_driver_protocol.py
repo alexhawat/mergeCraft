@@ -71,6 +71,7 @@ def test_protocol_declares_every_driver_method() -> None:
     driver_mod = import_verify("driver")
     protocol = require_symbol(driver_mod, "BrowserDriver")
     hints = get_type_hints(protocol)
+    assert PROTOCOL_METHODS
     for name in PROTOCOL_METHODS:
         assert hasattr(protocol, name), name
         assert name in hints or callable(getattr(protocol, name, None))
@@ -100,6 +101,7 @@ def test_protocol_method_set_matches_the_fake() -> None:
         if not name.startswith("_") and callable(getattr(protocol, name, None))
     }
     assert declared == set(PROTOCOL_METHODS)
+    assert PROTOCOL_METHODS
     for name in PROTOCOL_METHODS:
         assert callable(getattr(FakeBrowserDriver, name, None)), name
 

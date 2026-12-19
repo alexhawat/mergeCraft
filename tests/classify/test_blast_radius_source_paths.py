@@ -220,5 +220,4 @@ def test_config_under_package_roots_keeps_its_source_signal(path: str, *, source
     result = _classify([path])
 
     assert ("source.changed" in _codes(result)) is source
-    if source:
-        assert result.auto_merge_lane != "eligible"
+    assert not source or result.auto_merge_lane != "eligible"

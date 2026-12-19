@@ -64,12 +64,11 @@ async def test_action_risk_grade_passes_resolved_trust_to_jev(
 
     assert transport.calls == 1
     assert set(transport.state) == {"diff"}
-    if trust_tier == "untrusted":
-        assert "tier=untrusted trust=untrusted" in transport.state["diff"]
-        assert "field=jev.risk/v1.diff" in transport.state["diff"]
-        assert APP_DIFF in transport.state["diff"]
-    else:
-        assert transport.state["diff"] == APP_DIFF
+    diff_state = transport.state["diff"]
+    assert APP_DIFF in diff_state
+    assert trust_tier == "untrusted" or diff_state == APP_DIFF
+    assert trust_tier != "untrusted" or "tier=untrusted trust=untrusted" in diff_state
+    assert trust_tier != "untrusted" or "field=jev.risk/v1.diff" in diff_state
     assert set(transport.questions) == {"authz", "data_loss", "flag_enabled", "secrets"}
     assert all(question["type"] == "noul" for question in transport.questions.values())
     assert packet.blast_radius == ctx.tool_state.risk_classification

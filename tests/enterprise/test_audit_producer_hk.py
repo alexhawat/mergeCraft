@@ -71,6 +71,12 @@ def _audit_jsonl_path(root: Path) -> Path:
     return resolve_audit_log_path(root=root)
 
 
+def _parse_jsonl_object(stripped: str) -> dict[str, Any]:
+    payload = json.loads(stripped)
+    assert isinstance(payload, dict)
+    return payload
+
+
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     if not path.is_file():
         return []
@@ -79,9 +85,7 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
         stripped = line.strip()
         if not stripped:
             continue
-        payload = json.loads(stripped)
-        assert isinstance(payload, dict)
-        events.append(payload)
+        events.append(_parse_jsonl_object(stripped))
     return events
 
 

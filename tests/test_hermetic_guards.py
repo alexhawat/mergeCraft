@@ -44,8 +44,9 @@ def test_network_marker_lifts_the_guard() -> None:
 
 
 def test_ambient_environment_is_scrubbed() -> None:
-    for name in os.environ:
-        assert not name.startswith(("MERGECRAFT_LIVE", "GITHUB_", "OTEL_", "OPENAI_"))
+    assert not any(
+        name.startswith(("MERGECRAFT_LIVE", "GITHUB_", "OTEL_", "OPENAI_")) for name in os.environ
+    )
     assert "GITHUB_TOKEN" not in os.environ
     assert "GH_TOKEN" not in os.environ
 

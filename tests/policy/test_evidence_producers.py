@@ -234,7 +234,9 @@ async def test_present_and_absent_partition_the_requested_keys(tmp_path: Path) -
     assert set(evidence.present) | set(evidence.absent) == set(requested)
     assert not set(evidence.present) & set(evidence.absent)
     assert set(evidence.present) == {"health_check", "xrepo"}
-    for key, record in evidence.present.items():
+    present_items = list(evidence.present.items())
+    assert present_items
+    for key, record in present_items:
         assert record.key == key
         assert record.source in _SOURCES
 
@@ -317,10 +319,9 @@ async def test_the_pull_request_body_is_never_a_requirements_source(
 
     if expected_present:
         _assert_record(evidence, "requirements", source="linked-issue-criteria")
-    else:
-        reason = _absent_reason(evidence, "requirements").casefold()
-        assert "acceptance criteri" in reason
-        assert "linked issue" in reason
+    reason = "" if expected_present else _absent_reason(evidence, "requirements").casefold()
+    assert expected_present or "acceptance criteri" in reason
+    assert expected_present or "linked issue" in reason
 
 
 async def test_unread_closing_issues_keep_requirements_absent(tmp_path: Path) -> None:
@@ -570,9 +571,8 @@ async def test_a_declared_check_run_is_evidence_only_on_trusted_success(
 
     if expected_present:
         _assert_record(evidence, "health_check", source="declared-check-run")
-    else:
-        reason = _absent_reason(evidence, "health_check")
-        assert CHECK_NAME in reason, "the reason must name the declared check run"
+    reason = "" if expected_present else _absent_reason(evidence, "health_check")
+    assert expected_present or CHECK_NAME in reason, "the reason must name the declared check run"
     assert ("list_check_runs_for_ref", ("acme", "demo", HEAD_SHA)) in github.calls
 
 
@@ -774,9 +774,8 @@ async def test_an_artifact_document_is_bounded_at_64_kib(
 
     if expected_present:
         _assert_record(evidence, "rollback_plan", source="declared-artifact")
-    else:
-        reason = _absent_reason(evidence, "rollback_plan")
-        assert str(ARTIFACT_CAP_BYTES) in reason or "64 KiB" in reason, reason
+    reason = "" if expected_present else _absent_reason(evidence, "rollback_plan")
+    assert expected_present or str(ARTIFACT_CAP_BYTES) in reason or "64 KiB" in reason, reason
 
 
 async def test_an_oversized_artifact_is_never_read_past_the_cap(

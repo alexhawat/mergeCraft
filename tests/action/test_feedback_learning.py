@@ -154,6 +154,14 @@ async def _run(
             "object": {"text": text, "isTruncated": False, "isBinary": False},
         }
 
+    def require_thread_query(query: str) -> None:
+        assert "comments(first: 20, after: $cursor)" in query
+
+    def require_review_threads_query(query: str) -> None:
+        assert "reviewThreads(first: 50, after: $cursor)" in query
+        assert "comments(first: 20)" in query
+        assert "reactions(first: 1, content: THUMBS_DOWN)" in query
+
     class GitHub(run_main_harness.FakeGitHubClient):
         async def get(self, path: str, **kwargs: Any) -> Any:
             if path == "/app" and app_slug:
@@ -195,7 +203,7 @@ async def _run(
 
         async def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
             if "threadId" in variables:
-                assert "comments(first: 20, after: $cursor)" in query
+                require_thread_query(query)
                 thread = next(
                     row
                     for rows in history.values()
@@ -212,9 +220,7 @@ async def _run(
                     }
                 }
             if "reviewThreads" in query:
-                assert "reviewThreads(first: 50, after: $cursor)" in query
-                assert "comments(first: 20)" in query
-                assert "reactions(first: 1, content: THUMBS_DOWN)" in query
+                require_review_threads_query(query)
                 n = variables["number"]
                 if n == 9 and history_error:
                     raise httpx.ReadError("transport failed")
@@ -398,8 +404,10 @@ async def test_unproven_feedback_cannot_stage_a_learning(
         incomplete_pull=incomplete_pull,
     )
     assert report.get("staged", []) == []
-    if incomplete_pull or second_thread["comments"]["pageInfo"]["hasNextPage"]:
-        assert report.get("status") == "partial"
+    assert (
+        not (incomplete_pull or second_thread["comments"]["pageInfo"]["hasNextPage"])
+        or report.get("status") == "partial"
+    )
     assert "APPROVED REVIEW FEEDBACK" not in agent.system_prompt
 
 
@@ -412,7 +420,17 @@ async def test_unproven_feedback_cannot_stage_a_learning(
 async def test_trusted_resolutions_and_reactions_are_proposal_evidence_only(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, signal: str, reason: str
 ) -> None:
-    history = {n: [_thread(n * 100 + 11, reasons=(), **{signal: True})] for n in (8, 9)}
+    history = {
+        n: [
+            _thread(
+                n * 100 + 11,
+                reasons=(),
+                resolved=signal == "resolved",
+                thumbs_down=signal == "thumbs_down",
+            )
+        ]
+        for n in (8, 9)
+    }
     for permission in ("write", "read", "404"):
         report, agent, _ = await _run(
             monkeypatch, tmp_path / permission, history=history, permission=permission
@@ -438,12 +456,11 @@ async def test_feedback_reuses_proven_publisher_without_a_workflow_declaration(
         declared_publisher=None,
         app_slug=app_slug,
     )
-    if app_slug == "github-actions":
-        assert report["status"] == "unavailable"
-        assert report["staged"] == []
-    else:
-        assert report["status"] == "complete"
-        assert [entry["reason"] for entry in report["staged"]] == ["by_design"]
+    expected_status, expected_reasons = (
+        ("unavailable", []) if app_slug == "github-actions" else ("complete", ["by_design"])
+    )
+    assert report["status"] == expected_status
+    assert [entry["reason"] for entry in report["staged"]] == expected_reasons
 
 
 @pytest.mark.asyncio

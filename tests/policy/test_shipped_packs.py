@@ -26,6 +26,7 @@ def test_no_pack_declares_a_mode_that_cannot_gate() -> None:
     from mergecraft.policy.evidence import evaluate_rule_evidence
 
     required_rules = _required_rules()
+    unenforceable: list[str] = []
     assert required_rules, "expected shipped packs with enforcement: required"
     for rule in required_rules:
         evidence = rule.get("evidence")
@@ -34,7 +35,8 @@ def test_no_pack_declares_a_mode_that_cannot_gate() -> None:
             required_keys = evidence.get("required")
             if isinstance(required_keys, list):
                 outcome = evaluate_rule_evidence(rule, available_evidence=available)
-                assert outcome.status == "inconclusive"
+                if outcome.status != "inconclusive":
+                    unenforceable.append(str(rule.get("id", "policy")))
         violation = {
             "rule_id": str(rule.get("id", "policy")),
             "severity": str(rule.get("severity", "Major")),
@@ -46,3 +48,4 @@ def test_no_pack_declares_a_mode_that_cannot_gate() -> None:
         assert result.contributes_blocker or (
             result.finding is not None and result.finding.severity != "Minor"
         )
+    assert not unenforceable, f"required pack rules must not gate without evidence: {unenforceable}"

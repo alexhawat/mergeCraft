@@ -497,7 +497,9 @@ def test_a_high_code_wins_over_a_low_generated_reason() -> None:
 def test_the_rendered_reason_names_every_code_and_keeps_the_sentence() -> None:
     result = _classify(_c(["migrations/0001_init.sql", "uv.lock"]))
 
-    for reason in result.reasons:
+    reasons = list(result.reasons)
+    assert reasons
+    for reason in reasons:
         assert reason.code in result.reason
     assert "Detected blast-radius categories" in result.reason
     assert "migrations" in result.categories
@@ -600,7 +602,9 @@ def _classify_run(diff_text: str) -> Any:
     from mergecraft.evidence.run_packet import classify_run_blast_radius
 
     if "scope" in inspect.signature(classify_run_blast_radius).parameters:
-        undeclared = {"declared": False, "globs": [], "invalid": False}
+        from mergecraft.classify.blast_radius import ScopeSignal
+
+        undeclared: ScopeSignal = {"declared": False, "globs": [], "invalid": False}
         return classify_run_blast_radius(
             diff_text, scope=undeclared, **_fix_proof_kwargs(classify_run_blast_radius)
         )
@@ -687,11 +691,8 @@ def test_a_generated_sibling_does_not_mask_a_source_change(
     assert result.auto_merge_lane == "assisted"
     assert reasons["source.changed"].lane == "medium"
     assert _gates(result)["source"] is False
-    if has_tests:
-        assert _gates(result)["tests"] is True
-    else:
-        assert reasons["tests.missing"].lane == "medium"
-        assert _gates(result)["tests"] is False
+    assert _gates(result)["tests"] is has_tests
+    assert has_tests or reasons["tests.missing"].lane == "medium"
 
 
 @pytest.mark.parametrize(

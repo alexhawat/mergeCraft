@@ -15,19 +15,24 @@ from tests.jev.support import (
 def test_corpus_has_at_least_three_scenarios_per_pack() -> None:
     index = json.loads((CORPUS_DIR / "index.json").read_text(encoding="utf-8"))
     rows = load_corpus()
-    assert rows
+    assert PACK_IDS
     by_pack: dict[str, int] = {pack_id: 0 for pack_id in PACK_IDS}
+    assert rows
     for row in rows:
         pack_id = str(row["pack_id"])
         assert pack_id in PACK_IDS
         by_pack[pack_id] += 1
     minimum = int(index["min_scenarios_per_pack"])
-    for pack_id, count in by_pack.items():
+    pack_counts = list(by_pack.items())
+    assert pack_counts
+    for pack_id, count in pack_counts:
         assert count >= minimum, f"{pack_id} has {count} scenarios, need {minimum}"
 
 
 def test_every_corpus_row_traces_to_a_shipped_defect() -> None:
-    for row in load_corpus():
+    rows = load_corpus()
+    assert rows
+    for row in rows:
         defect = row["shipped_defect"]
         assert isinstance(defect, dict)
         assert defect.get("ref")
@@ -38,7 +43,9 @@ def test_every_corpus_row_traces_to_a_shipped_defect() -> None:
 
 
 def test_every_corpus_row_declares_calibration_targets() -> None:
-    for row in load_corpus():
+    rows = load_corpus()
+    assert rows
+    for row in rows:
         targets = row.get("calibrates")
         assert isinstance(targets, list)
         assert targets
