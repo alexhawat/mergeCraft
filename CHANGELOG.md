@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`1.25.0`) records `coverage.hunks_credited` and `coverage.credited_pulls`.
 - This repository's own review workflow takes a `read_full_diff` input on manual runs. It asks
   the reviewer to read the whole pull request, which a re-review otherwise does not do.
+- This repository's own review workflow takes a `split_parts` input on manual runs. It reviews
+  a pull request that no single review can finish in 2 to 20 parts and passes only when every
+  part approved and all changed lines were read between them. The parts' findings are
+  published as one review.
 
 ### Changed
 
