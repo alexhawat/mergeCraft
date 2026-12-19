@@ -1678,8 +1678,8 @@ jobs:
   # into consecutive line ranges, `split-part` runs one full review per range, and
   # `split-verdict` combines their evidence packets. The approval gate below then
   # judges the combined verdict exactly as it judges a normal manual run. The rules
-  # are in scripts/split_review.py. The parts publish COMMENT reviews with the job
-  # token and no check-runs, so no part can pass for an approval by itself.
+  # are in scripts/split_review.py. The parts hold a token that cannot write to pull
+  # requests, so they post nothing; `split-verdict` publishes one review for all.
   split-plan:
     name: mergecraft split review (plan)
     needs: changes
@@ -1771,11 +1771,11 @@ jobs:
       contents: read
       # Read workflow artifacts (the plan, SARIF evidence).
       actions: read
-      # Post the part's COMMENT review and its inline comments.
-      pull-requests: write
-      issues: write
-      # mergeCraft can mint short-lived tokens via OIDC when configured.
-      id-token: write
+      # MUST stay read-only, with no id-token: this is what keeps a part from
+      # posting its own review, whatever the reviewer tries. The combined review is
+      # published by split-verdict.
+      pull-requests: read
+      issues: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1828,8 +1828,8 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
       - name: mergeCraft PR review (one part, OpenCode Go DeepSeek V4.1 Flash)
         id: review_part
-        # The part always ends red by itself, because it leaves the other parts'
-        # lines unread. `check-part` below decides whether that was the only reason.
+        # The part always ends red by itself, because GitHub refuses its review.
+        # `check-part` below decides whether that was the only reason.
         continue-on-error: true
         # Same mandatory full-SHA pin as the cascade rungs — keep in lockstep.
         uses: alexhawat/mergeCraft@0bb94bda1443e9db7f72d0b8c4a1932b17586444 # env.MERGECRAFT_ACTION_SHA / digest commit / pin 10
@@ -1891,7 +1891,7 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 14
-      - name: Fail unless the part approved and read all its lines
+      - name: Fail unless the part read all its lines and reached a verdict
         env:
           PART: ${{ matrix.part }}
           ROOT: ${{ steps.staged.outputs.root }}
@@ -1910,6 +1910,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      # Publish the one review that carries the findings of all parts.
+      pull-requests: write
     outputs:
       approval_verdict: ${{ steps.verdict.outputs.approval_verdict }}
       approval_head_sha: ${{ steps.verdict.outputs.approval_head_sha }}
@@ -1922,14 +1924,17 @@ jobs:
           pattern: mergecraft-split-review-*
           path: ${{ runner.temp }}/split
           merge-multiple: true
-      - name: Combine the parts
+      - name: Combine the parts and publish one review
         id: verdict
         env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.split-plan.outputs.pr_number }}
           PARTS_RESULT: ${{ needs.split-part.result }}
         run: |
           set -euo pipefail
           python3 -I scripts/split_review.py verdict --plan "${RUNNER_TEMP}/split/split-plan.json" \
-            --head "${GITHUB_SHA}" --records "${RUNNER_TEMP}/split" --parts-result "${PARTS_RESULT}"
+            --head "${GITHUB_SHA}" --records "${RUNNER_TEMP}/split" --parts-result "${PARTS_RESULT}" \
+            --repo "${GITHUB_REPOSITORY}" --pr "${PR_NUMBER}"
 
   approval-gate:
     name: mergecraft review

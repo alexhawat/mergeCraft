@@ -17,9 +17,11 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from mergecraft.evidence.coverage import account_coverage, coverage_summary_line, coverage_universe
+from mergecraft.agents.shared import AgentResult
+from mergecraft.evidence.coverage import account_coverage, coverage_universe
 from mergecraft.evidence.diff_coverage import compute_diff_coverage, parse_diff_toc
 from mergecraft.evidence.trajectory import ToolCallRecord
+from mergecraft.review.outcome_resolution import OutcomeInputs, resolve_run_outcome
 from scripts import split_review
 from tests.ci.workflow_support import REPO_ROOT, job, load_workflow, workflow_on
 
@@ -28,6 +30,7 @@ if TYPE_CHECKING:
 
 _HEAD = "a" * 40
 _OTHER = "b" * 40
+_CHANGE = "o/r#1"
 _DIFF_PATH = "/work/pr.diff"
 _SCRIPT = REPO_ROOT / "scripts" / "split_review.py"
 _WORKFLOW = "mergecraft.yml"
@@ -60,6 +63,7 @@ def _plan(diff: str = _DIFF, parts: int = 4) -> dict[str, Any]:
         "hunks_total": len(coverage_universe(diff)),
         "added_lines_total": sum(entry.line_count for entry in parse_diff_toc(diff)),
         "ignored_paths": [],
+        "hunks": [[h.path, h.start_line, h.end_line] for h in coverage_universe(diff)],
         "parts": split_review.plan_parts(diff, parts),
     }
 
@@ -87,20 +91,29 @@ def _record(part: dict[str, Any], *, first: int | None = None, last: int | None 
         reads_observed=seen.observed,
         added_lines=(seen.covered_lines, seen.total_lines),
     )
-    reason = coverage_summary_line(coverage, on_incomplete="inconclusive")
+    # What the Action reports when GitHub refuses the review of a read-only token.
+    outcome, reason = resolve_run_outcome(
+        OutcomeInputs(
+            result=AgentResult(success=True, terminal_submission_received=True),
+            mode="Review",
+            verdict_protocol="enforce",
+            terminal_publication_failed=True,
+            terminal_publication_receipt=False,
+            coverage_incomplete_reason="Coverage: 1/2 hunks",
+        )
+    )
     return {
         "part": part["part"],
         "outcome": "failure",
-        "result": json.dumps(
-            {"outcome": "inconclusive", "error": {"code": "x", "message": reason}}
-        ),
+        "result": json.dumps({"outcome": outcome.value, "error": {"message": reason}}),
         "packet": {
-            "change_id": "o/r#1",
+            "change_id": _CHANGE,
             "reviewed_head_sha": _HEAD,
             "agent_terminal_verdict": "approve",
             "decision": {"verdict": "neutral"},
             "triage": {"tier": "full"},
             "findings": [],
+            "draft_notes": [],
             "coverage": coverage.model_dump(mode="json"),
         },
     }
@@ -111,7 +124,7 @@ def _records(plan: dict[str, Any]) -> dict[int, Any]:
 
 
 def _verdict(plan: dict[str, Any], records: dict[int, Any]) -> tuple[str, str]:
-    verdict, reasons = split_review.combine(plan, records, parts_result="success")
+    verdict, reasons = split_review.combine(plan, records, change_id=_CHANGE)
     return verdict, "\n".join(reasons)
 
 
@@ -213,47 +226,51 @@ def _set(record: dict[str, Any], path: str, value: object) -> None:
 
 
 @pytest.mark.parametrize(
-    ("path", "value", "reason"),
+    ("path", "value", "verdict", "reason"),
     [
-        ("packet.agent_terminal_verdict", "request_changes", "verdict is request_changes"),
-        ("packet.agent_terminal_verdict", None, "verdict is None"),
-        ("packet.decision", {"verdict": "failure"}, "decided failure"),
-        ("packet.findings", [{"severity": "Major"}], "blocking finding"),
-        ("packet.findings", [{"severity": "Critical"}], "blocking finding"),
-        ("packet.reviewed_head_sha", _OTHER, f"reviewed {_OTHER}"),
-        ("packet.triage", {"tier": "lite"}, "lite review"),
-        ("packet.coverage.hunks_total", 3, "hunks_total=3"),
-        ("packet.coverage.added_lines_total", None, "added_lines_total=None"),
-        ("packet.coverage", None, "malformed"),
-        ("packet.change_id", "o/r#2", "different pull requests"),
-        ("packet", None, "no evidence packet"),
-        ("part", 9, "no record"),
-        ("result", "", "without a usable result"),
-        (
-            "result",
-            json.dumps({"outcome": "infra_error", "error": {"message": "Coverage: 1/2 hunks"}}),
-            "ended infra_error",
-        ),
+        ("packet.agent_terminal_verdict", "request_changes", "failure", "requested changes"),
+        ("packet.decision", {"verdict": "failure"}, "failure", "decided failure"),
+        ("packet.findings", [{"severity": "Major"}], "failure", "blocking finding"),
+        ("packet.findings", [{"severity": "Critical"}], "failure", "blocking finding"),
+        ("packet.agent_terminal_verdict", None, "neutral", "verdict is None"),
+        ("packet.draft_notes", [{"severity": "Minor"}], "neutral", "draft notes"),
+        ("packet.reviewed_head_sha", _OTHER, "neutral", f"reviewed {_OTHER}"),
+        ("packet.triage", {"tier": "lite"}, "neutral", "lite review"),
+        ("packet.coverage.hunks_total", 3, "neutral", "hunks_total=3"),
+        ("packet.coverage.added_lines_total", None, "neutral", "added_lines_total=None"),
+        ("packet.coverage", None, "neutral", "malformed"),
+        ("packet.change_id", "o/r#2", "neutral", "another pull request"),
+        ("packet", None, "neutral", "no evidence packet"),
+        ("part", 9, "neutral", "no record"),
+        ("outcome", "success", "neutral", "published by itself"),
+        ("result", "", "neutral", "without a usable result"),
         (
             "result",
             json.dumps({"outcome": "inconclusive", "error": {"message": "token budget reached"}}),
+            "neutral",
             "token budget reached",
         ),
-        ("outcome", "cancelled", None),
     ],
 )
 def test_anything_but_a_clean_approval_of_a_part_fails(
-    path: str, value: object, reason: str | None
+    path: str, value: object, verdict: str, reason: str
 ) -> None:
     plan = _plan()
     records = _records(plan)
     _set(records[2], path, value)
-    if reason is None:
-        records[2]["result"] = ""
-        reason = "without a usable result"
+    found, reasons = _verdict(plan, records)
+    assert found == verdict
+    assert reason in reasons
+
+
+def test_an_objection_does_not_hide_an_unfinished_part() -> None:
+    plan = _plan()
+    records = _records(plan)
+    records[1]["packet"]["agent_terminal_verdict"] = "request_changes"
+    del records[3]
     verdict, reasons = _verdict(plan, records)
     assert verdict == "neutral"
-    assert reason in reasons
+    assert "part 1: the reviewer requested changes" in reasons
 
 
 def test_a_minor_finding_does_not_block() -> None:
@@ -263,14 +280,6 @@ def test_a_minor_finding_does_not_block() -> None:
     assert _verdict(plan, records) == ("success", "")
 
 
-@pytest.mark.parametrize("result", ["failure", "cancelled", "skipped", ""])
-def test_a_part_job_that_did_not_succeed_fails_the_verdict(result: str) -> None:
-    plan = _plan()
-    verdict, reasons = split_review.combine(plan, _records(plan), parts_result=result)
-    assert verdict == "neutral"
-    assert "did not all succeed" in reasons[0]
-
-
 def test_a_missing_part_fails_the_verdict() -> None:
     plan = _plan()
     records = _records(plan)
@@ -278,49 +287,173 @@ def test_a_missing_part_fails_the_verdict() -> None:
     assert _verdict(plan, records) == ("neutral", "part 3: no record of this part")
 
 
+# ── the one review ───────────────────────────────────────────────────────────
+
+
+def _finding(**fields: object) -> dict[str, Any]:
+    row = {"severity": "Minor", "message": "m", "path": "b.py", "start_line": 5, "end_line": 5}
+    return {**row, "source": "agent", "remediation": None, **fields}
+
+
+def _review(findings: dict[int, list[dict[str, Any]]]) -> dict[str, Any]:
+    plan = _plan()
+    records = _records(plan)
+    for number, rows in findings.items():
+        records[number]["packet"]["findings"] = rows
+    verdict, reasons = split_review.combine(plan, records, change_id=_CHANGE)
+    packets = [records[number]["packet"] for number in sorted(records)]
+    return split_review.render_review(plan, packets, verdict, reasons)
+
+
+def test_the_findings_of_all_parts_become_one_comment_review() -> None:
+    review = _review(
+        {
+            1: [_finding(message="first", path="a.py", start_line=2, end_line=3)],
+            2: [_finding(message="second", severity="Major", remediation="do this")],
+            3: [_finding(message="second", severity="Major", remediation="do this")],
+        }
+    )
+    assert review["event"] == "COMMENT"
+    assert review["commit_id"] == _HEAD
+    assert review["comments"] == [
+        {
+            "path": "b.py",
+            "line": 5,
+            "side": "RIGHT",
+            "body": "**Major** · second\n\n**Suggested fix:** do this",
+        },
+        {"path": "a.py", "line": 3, "side": "RIGHT", "body": "**Minor** · first"},
+    ]
+    assert "changes requested" in review["body"]
+    assert "2 finding(s), 2 of them commented inline" in review["body"]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"path": "untouched.py"},
+        {"start_line": 5000, "end_line": 5000},
+        {"start_line": None, "end_line": None},
+        {"source": "analyzer"},
+    ],
+    ids=["other-file", "outside-the-diff", "no-line", "analyzer"],
+)
+def test_a_finding_that_cannot_be_inline_is_listed_in_the_body(fields: dict[str, object]) -> None:
+    review = _review({1: [_finding(message="keep me", **fields)]})
+    assert review["comments"] == []
+    assert "keep me" in review["body"]
+
+
+def test_reviewer_text_cannot_notify_people_or_forge_a_marker() -> None:
+    review = _review({1: [_finding(message="ping @someone <!-- hidden -->")]})
+    assert review["comments"][0]["body"] == "**Minor** · ping @\u200bsomeone &lt;!-- hidden -->"
+
+
 def _cli(*args: str, cwd: Path, env: dict[str, str] | None = None) -> Any:
     """Run the script the way the bare runner does: isolated, standard library only."""
+    path = os.environ.get("PATH", "/usr/bin:/bin")
     return subprocess.run(
         [sys.executable, "-I", str(_SCRIPT), *args],
         check=False,
         capture_output=True,
         text=True,
         cwd=cwd,
-        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **(env or {})},
+        env={"PATH": f"{cwd / 'bin'}:{path}", **(env or {})},
     )
 
 
-def test_the_commands_record_check_and_combine_the_parts(tmp_path: Path) -> None:
+def _run_verdict(
+    tmp_path: Path,
+    records: dict[int, Any],
+    *,
+    gh: str = "exit 0",
+    parts_result: str = "success",
+) -> tuple[int, str, list[dict[str, Any]]]:
+    """Run ``verdict`` with a fake ``gh``; return exit code, outputs and posted reviews."""
+    (tmp_path / "split-plan.json").write_text(json.dumps(_plan()), encoding="utf-8")
+    for number, record in records.items():
+        (tmp_path / f"part-{number}.json").write_text(json.dumps(record), encoding="utf-8")
+    fake = tmp_path / "bin" / "gh"
+    fake.parent.mkdir()
+    fake.write_text(
+        f'#!/bin/sh\necho "$*" >> calls\ncat >> posted\necho >> posted\n{gh}\n', encoding="utf-8"
+    )
+    fake.chmod(0o755)
+    output = tmp_path / "output"
+    output.touch()
+    done = _cli(
+        *("verdict", "--plan", "split-plan.json", "--head", _HEAD, "--records", "."),
+        *("--parts-result", parts_result, "--repo", "o/r", "--pr", "1"),
+        cwd=tmp_path,
+        env={"GITHUB_OUTPUT": str(output)},
+    )
+    posted = tmp_path / "posted"
+    lines = posted.read_text(encoding="utf-8").splitlines() if posted.exists() else []
+    return done.returncode, output.read_text(encoding="utf-8"), [json.loads(x) for x in lines]
+
+
+def test_an_approval_posts_one_review_and_then_reports_it(tmp_path: Path) -> None:
+    code, output, posted = _run_verdict(tmp_path, _records(_plan()))
+    assert (code, len(posted)) == (0, 1)
+    assert output == f"approval_verdict=success\napproval_head_sha={_HEAD}\n"
+    calls = (tmp_path / "calls").read_text(encoding="utf-8")
+    assert calls == "api repos/o/r/pulls/1/reviews --input -\n"
+
+
+def test_blocking_findings_are_posted_and_fail_the_check(tmp_path: Path) -> None:
+    records = _records(_plan())
+    records[2]["packet"]["findings"] = [_finding(severity="Major", message="broken")]
+    code, output, posted = _run_verdict(tmp_path, records)
+    assert (code, len(posted)) == (1, 1)
+    assert "approval_verdict=failure" in output
+    assert "broken" in posted[0]["comments"][0]["body"]
+
+
+@pytest.mark.parametrize("parts_result", ["failure", "cancelled", "skipped", ""])
+def test_an_unfinished_run_posts_nothing(tmp_path: Path, parts_result: str) -> None:
+    code, output, posted = _run_verdict(tmp_path, _records(_plan()), parts_result=parts_result)
+    assert (code, posted) == (1, [])
+    assert "approval_verdict=neutral" in output
+
+
+def test_a_review_that_cannot_be_posted_leaves_no_verdict(tmp_path: Path) -> None:
+    code, output, posted = _run_verdict(
+        tmp_path, _records(_plan()), gh='echo "gh: no (HTTP 403)" >&2; exit 1'
+    )
+    assert (code, output, len(posted)) == (1, "", 1)
+
+
+def test_a_refused_inline_comment_moves_into_the_body(tmp_path: Path) -> None:
+    records = _records(_plan())
+    records[2]["packet"]["findings"] = [_finding(message="keep me")]
+    refuse_once = 'grep -c . calls | grep -qx 2 || { echo "gh: no (HTTP 422)" >&2; exit 1; }'
+    code, output, posted = _run_verdict(tmp_path, records, gh=refuse_once)
+    assert (code, len(posted)) == (0, 2)
+    assert "approval_verdict=success" in output
+    assert posted[1]["comments"] == []
+    assert "keep me" in posted[1]["body"]
+
+
+def test_a_part_is_recorded_and_checked_by_the_commands(tmp_path: Path) -> None:
     plan = _plan()
     (tmp_path / "split-plan.json").write_text(json.dumps(plan), encoding="utf-8")
-    output = tmp_path / "output"
+    objecting = _record(plan["parts"][0])
+    objecting["packet"]["agent_terminal_verdict"] = "request_changes"
     codes: list[tuple[int, int, int]] = []
-    for number, record in _records(plan).items():
+    for record in (_record(plan["parts"][0]), objecting, _record(plan["parts"][0], last=3)):
         packet = tmp_path / "packet.json"
         packet.write_text(json.dumps(record["packet"]), encoding="utf-8")
         recorded = _cli(
-            *("record", "--part", str(number), "--packet", str(packet)),
-            *("--out", f"part-{number}.json"),
+            *("record", "--part", "1", "--packet", str(packet), "--out", "part-1.json"),
             cwd=tmp_path,
             env={"PART_OUTCOME": record["outcome"], "PART_RESULT": record["result"]},
         )
-        check = ("check-part", "--plan", "split-plan.json", "--part", str(number))
-        check = (*check, "--record", f"part-{number}.json", "--head")
+        check = ("check-part", "--plan", "split-plan.json", "--part", "1")
+        check = (*check, "--record", "part-1.json", "--head")
         right, wrong = (_cli(*check, head, cwd=tmp_path) for head in (_HEAD, _OTHER))
         codes.append((recorded.returncode, right.returncode, wrong.returncode))
-    assert codes == [(0, 0, 1)] * 4
-    combine = ("verdict", "--plan", "split-plan.json", "--head", _HEAD, "--records", ".")
-    env = {"GITHUB_OUTPUT": str(output)}
-    done = _cli(*combine, "--parts-result", "success", cwd=tmp_path, env=env)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert output.read_text(encoding="utf-8") == (
-        f"approval_verdict=success\napproval_head_sha={_HEAD}\n"
-    )
-    (tmp_path / "part-2.json").write_text("{", encoding="utf-8")
-    output.unlink()
-    done = _cli(*combine, "--parts-result", "success", cwd=tmp_path, env=env)
-    assert done.returncode == 1
-    assert "approval_verdict=neutral" in output.read_text(encoding="utf-8")
+    # approved, objected (complete, so not to be rerun), and not finished
+    assert codes == [(0, 0, 1), (0, 0, 1), (0, 1, 1)]
 
 
 def test_the_plan_uses_the_pull_requests_own_diff_and_ignore_paths(
@@ -377,14 +510,26 @@ def test_a_split_run_replaces_the_usual_reviewers_and_never_runs_on_a_pull_reque
     assert job(doc, "split-part")["needs"] == "split-plan"
 
 
-def test_a_part_cannot_approve_by_itself() -> None:
+def test_a_part_cannot_post_or_approve() -> None:
+    doc = load_workflow(_WORKFLOW)
+    assert set(job(doc, "split-part")["permissions"].values()) == {"read"}
     step = _step("split-part", uses="alexhawat/mergeCraft@")
+    assert step["with"]["token"] == "${{ github.token }}"
     assert step["with"]["status_checks"] == "disabled"
-    assert step["with"]["review_event"] == "comment"
     assert step["with"]["model_pin"] == "enabled"
-    assert "checks" not in job(load_workflow(_WORKFLOW), "split-part")["permissions"]
+    assert "secrets.MERGECRAFT_APP" not in json.dumps(job(doc, "split-part"))
     uploads = _step("split-part", uses="actions/upload-artifact@")
     assert not uploads["with"]["name"].startswith("mergecraft-evidence-")
+
+
+def test_only_the_verdict_job_can_write_to_the_pull_request() -> None:
+    doc = load_workflow(_WORKFLOW)
+    assert job(doc, "split-verdict")["permissions"] == {
+        "contents": "read",
+        "actions": "read",
+        "pull-requests": "write",
+    }
+    assert "write" not in job(doc, "split-plan")["permissions"].values()
 
 
 def test_the_part_steps_use_the_pinned_action() -> None:

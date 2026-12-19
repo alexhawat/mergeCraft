@@ -11,11 +11,14 @@ blocking finding, every part reviewed the same commit and the same diff, every p
 read the lines it was given, and no changed line is listed as unread by all of them.
 Anything else, including a missing or malformed record, is not an approval.
 
+The parts run with a token that cannot write to pull requests, so GitHub refuses
+whatever they try to post. ``verdict`` publishes the findings of all parts as one review.
+
 Commands:
     plan: Write the parts of ``merge-base(base, head)..head`` (needs mergeCraft installed).
     record: Store one review run's packet and result.
-    check-part: Exit 1 unless one recorded part approved and read its lines.
-    verdict: Combine the recorded parts and write the approval outputs.
+    check-part: Exit 1 unless one recorded part read its lines and reached a verdict.
+    verdict: Combine the recorded parts, publish one review and write the outputs.
 
 Only ``plan`` imports mergeCraft; the others are standard library only, so they run from
 a staged copy on a bare runner.
@@ -35,10 +38,13 @@ from typing import Any, Final
 MIN_PARTS: Final = 2
 MAX_PARTS: Final = 20
 _BLOCKING: Final = frozenset({"Critical", "Major"})
-# The one reason a part may end inconclusive: it did not read the other parts' lines.
-# Coverage is the last gate the Action applies, so this reason also says that every
-# earlier gate (setup, verdict, publication) passed.
-_COVERAGE_REASON: Final = re.compile(r"^Coverage: \d+/\d+ hunks, \d+ uncovered → inconclusive ")
+# The one way a part may end: its verdict was recorded and GitHub refused the post,
+# because the part's token is read-only. The Action reports this only after setup, budget
+# and verdict validation passed. It hides the coverage result, which the packet carries.
+_WITHHELD: Final = "terminal review verdict was recorded but never published to GitHub"
+_MARKER: Final = "<!-- mergecraft-split-review -->"
+_MAX_MESSAGE: Final = 4_000
+_MAX_BODY: Final = 60_000
 _SHA: Final = re.compile(r"^[0-9a-f]{40}$")
 
 Row = tuple[str, int, int]
@@ -202,6 +208,10 @@ def build_plan(*, base: str, head: str, parts: int) -> dict[str, Any]:
         "hunks_total": len(coverage_universe(filtered.text)),
         "added_lines_total": sum(entry.line_count for entry in parse_diff_toc(filtered.text)),
         "ignored_paths": filtered.ignored_paths,
+        # The new-side lines a review comment can be attached to.
+        "hunks": [
+            [hunk.path, hunk.start_line, hunk.end_line] for hunk in coverage_universe(filtered.text)
+        ],
         "parts": plan_parts(filtered.text, parts),
     }
 
@@ -232,85 +242,232 @@ def _overlap(left: list[Row], right: list[Row]) -> list[Row]:
 
 
 def _result_problem(record: dict[str, Any]) -> str | None:
-    """Say why the run itself did not end well, or ``None``."""
+    """Say why the run itself did not end as a silent part must, or ``None``."""
     if record.get("outcome") == "success":
-        return None
+        return "the review run published by itself; a part must not be able to"
     try:
         result = json.loads(record.get("result") or "")
         outcome, message = result["outcome"], str(result["error"]["message"])
     except (ValueError, KeyError, TypeError):
         return "the review run failed without a usable result"
-    if outcome == "inconclusive" and _COVERAGE_REASON.match(message):
+    if outcome == "inconclusive" and message == _WITHHELD:
         return None
     return f"the review run ended {outcome}: {message[:300]}"
 
 
-def part_problems(plan: dict[str, Any], number: int, record: object) -> list[str]:
-    """Return every reason part ``number`` is not an approval of its own lines."""
+def review_part(plan: dict[str, Any], number: int, record: object) -> tuple[list[str], list[str]]:
+    """Return ``(unfinished, objections)`` for part ``number``.
+
+    ``unfinished`` says why the part is no complete review of its own lines, so it has to
+    run again. ``objections`` are a complete review's reasons not to approve.
+    """
     planned = next((part for part in plan["parts"] if part["part"] == number), None)
     if planned is None:
-        return ["the plan has no such part"]
+        return ["the plan has no such part"], []
     if not isinstance(record, dict) or record.get("part") != number:
-        return ["no record of this part"]
-    problems = [problem] if (problem := _result_problem(record)) else []
+        return ["no record of this part"], []
+    unfinished = [problem] if (problem := _result_problem(record)) else []
+    objections: list[str] = []
     packet = record.get("packet")
     if not isinstance(packet, dict):
-        return [*problems, "the review produced no evidence packet"]
+        return [*unfinished, "the review produced no evidence packet"], []
     try:
         coverage = packet["coverage"]
         if packet["reviewed_head_sha"] != plan["head_sha"]:
-            problems.append(f"it reviewed {packet['reviewed_head_sha']}, not {plan['head_sha']}")
-        if packet["agent_terminal_verdict"] != "approve":
-            problems.append(f"the reviewer's verdict is {packet['agent_terminal_verdict']}")
-        if packet["decision"]["verdict"] not in {"success", "neutral"}:
-            problems.append(f"mergeCraft decided {packet['decision']['verdict']}")
+            unfinished.append(f"it reviewed {packet['reviewed_head_sha']}, not {plan['head_sha']}")
         triage = packet.get("triage")
         if triage is not None and triage["tier"] != "full":
-            problems.append(f"it was a {triage['tier']} review, not a full one")
-        blocking = [row for row in packet["findings"] if row["severity"] in _BLOCKING]
-        if blocking:
-            problems.append(f"{len(blocking)} blocking finding(s)")
+            unfinished.append(f"it was a {triage['tier']} review, not a full one")
         for key in ("hunks_total", "added_lines_total"):
             if coverage[key] != plan[key]:
-                problems.append(f"its diff has {key}={coverage[key]}, the plan has {plan[key]}")
+                unfinished.append(f"its diff has {key}={coverage[key]}, the plan has {plan[key]}")
+        if packet["draft_notes"]:
+            unfinished.append("it left draft notes that no verdict carried")
         assigned: list[Row] = [(path, start, end) for path, start, end in planned["rows"]]
         unread = _overlap(assigned, _unread(packet))
+        if packet["agent_terminal_verdict"] == "request_changes":
+            objections.append("the reviewer requested changes")
+        elif packet["agent_terminal_verdict"] != "approve":
+            unfinished.append(f"the reviewer's verdict is {packet['agent_terminal_verdict']}")
+        blocking = [row for row in packet["findings"] if row["severity"] in _BLOCKING]
+        if blocking:
+            objections.append(f"{len(blocking)} blocking finding(s)")
+        if packet["decision"]["verdict"] not in {"success", "neutral"}:
+            objections.append(f"mergeCraft decided {packet['decision']['verdict']}")
     except (KeyError, TypeError, ValueError) as err:
-        return [*problems, f"its evidence packet is malformed ({type(err).__name__}: {err})"]
+        return [*unfinished, f"its evidence packet is malformed ({type(err).__name__}: {err})"], []
     if unread:
         shown = ", ".join(f"{path}:{start}-{end}" for path, start, end in unread[:5])
-        problems.append(f"{len(unread)} of its own range(s) were not read ({shown})")
-    return problems
+        unfinished.append(f"{len(unread)} of its own range(s) were not read ({shown})")
+    return unfinished, objections
 
 
 def combine(
-    plan: dict[str, Any], records: dict[int, object], *, parts_result: str
+    plan: dict[str, Any], records: dict[int, object], *, change_id: str
 ) -> tuple[str, list[str]]:
-    """Return the combined verdict and the reasons it is not ``success``."""
+    """Return the combined verdict and the reasons it is not ``success``.
+
+    ``success``: every part finished and approved. ``failure``: every part finished and at
+    least one objected. ``neutral``: the review is not complete, so there is no verdict.
+    """
     numbers = [part["part"] for part in plan["parts"]]
-    reasons: list[str] = []
     if not numbers or numbers != list(range(1, len(numbers) + 1)):
-        reasons.append("the plan's parts are not numbered 1..n")
-    if parts_result != "success":
-        reasons.append(f"the part reviews did not all succeed ({parts_result or 'no result'})")
+        return "neutral", ["the plan's parts are not numbered 1..n"]
+    unfinished: list[str] = []
+    objections: list[str] = []
     for number in numbers:
-        reasons.extend(
-            f"part {number}: {problem}"
-            for problem in part_problems(plan, number, records.get(number))
-        )
-    if reasons:
-        return "neutral", reasons
+        missing, against = review_part(plan, number, records.get(number))
+        unfinished.extend(f"part {number}: {reason}" for reason in missing)
+        objections.extend(f"part {number}: {reason}" for reason in against)
+    if unfinished:
+        return "neutral", [*unfinished, *objections]
+    packets = _packets(plan, records)
+    if any(packet.get("change_id") != change_id for packet in packets):
+        return "neutral", [f"a part reviewed another pull request than {change_id}"]
     # Independent of the plan: a line no part read is in every packet's unread list.
-    packets = [record["packet"] for record in records.values() if isinstance(record, dict)]
-    if len({str(packet.get("change_id")) for packet in packets}) != 1:
-        return "neutral", ["the parts reviewed different pull requests"]
     left = _unread(packets[0])
     for packet in packets[1:]:
         left = _overlap(left, _unread(packet))
     if left:
         shown = ", ".join(f"{path}:{start}-{end}" for path, start, end in left[:5])
         return "neutral", [f"{len(left)} range(s) were read by no part ({shown})"]
-    return "success", []
+    return ("failure", objections) if objections else ("success", [])
+
+
+def _packets(plan: dict[str, Any], records: dict[int, object]) -> list[dict[str, Any]]:
+    """Return the packets that exist, in part order."""
+    found = (records.get(part["part"]) for part in plan["parts"])
+    return [
+        record["packet"]
+        for record in found
+        if isinstance(record, dict) and isinstance(record.get("packet"), dict)
+    ]
+
+
+# ── the one published review ─────────────────────────────────────────────────
+
+
+def _plain(text: object) -> str:
+    """Return reviewer text that cannot notify anyone or hide itself in a comment."""
+    safe = str(text).strip().replace("<!--", "&lt;!--").replace("@", "@\u200b")
+    return safe if len(safe) <= _MAX_MESSAGE else f"{safe[:_MAX_MESSAGE]}… (cut)"
+
+
+def merged_findings(packets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return every finding once, most severe first.
+
+    Each part runs the analyzers on the whole pull request, so the same finding arrives
+    up to once per part.
+    """
+    order = ("Critical", "Major", "Minor", "Trivial")
+    unique: dict[tuple[str, object, str], dict[str, Any]] = {}
+    for packet in packets:
+        for row in packet.get("findings") or []:
+            key = (str(row.get("path")), row.get("start_line"), str(row.get("message")).strip())
+            unique.setdefault(key, row)
+
+    def rank(row: dict[str, Any]) -> tuple[int, str, int]:
+        severity = str(row.get("severity"))
+        place = order.index(severity) if severity in order else len(order)
+        return place, str(row.get("path")), row.get("start_line") or 0
+
+    return sorted(unique.values(), key=rank)
+
+
+def _comment_line(row: dict[str, Any], hunks: list[list[Any]]) -> int | None:
+    """Return the line a comment on ``row`` can be attached to, or ``None``."""
+    for line in (row.get("end_line"), row.get("start_line")):
+        if isinstance(line, int) and any(
+            path == row.get("path") and start <= line <= end for path, start, end in hunks
+        ):
+            return line
+    return None
+
+
+def render_review(
+    plan: dict[str, Any], packets: list[dict[str, Any]], verdict: str, reasons: list[str]
+) -> dict[str, Any]:
+    """Return the GitHub request for the single review of all parts.
+
+    A finding on a changed line becomes one inline comment; the others are listed in the
+    body. The event is always ``COMMENT``: the required check carries the verdict.
+    """
+    words = {"success": "approved", "failure": "changes requested", "neutral": "not complete"}
+    findings = merged_findings(packets)
+    comments: list[dict[str, Any]] = []
+    listed: list[str] = []
+    for row in findings:
+        text = f"**{_plain(row.get('severity'))}** · {_plain(row.get('message'))}"
+        if row.get("remediation"):
+            text += f"\n\n**Suggested fix:** {_plain(row['remediation'])}"
+        line = _comment_line(row, plan["hunks"]) if row.get("source") == "agent" else None
+        if line is not None:
+            comments.append({"path": row["path"], "line": line, "side": "RIGHT", "body": text})
+            continue
+        where = _plain(row.get("path") or "the pull request")
+        if row.get("start_line"):
+            where += f":{row['start_line']}"
+        listed.append(f"- `{where}` {_one_line(text)}")
+    body = [
+        _MARKER,
+        f"### mergeCraft split review: {words[verdict]}",
+        "",
+        f"{plan['hunks_total']} changed hunks on `{plan['head_sha'][:12]}`, reviewed in "
+        f"{len(plan['parts'])} parts and combined here. {len(findings)} finding(s), "
+        f"{len(comments)} of them commented inline.",
+        "",
+        "No single reviewer saw the whole change at once.",
+    ]
+    if plan.get("ignored_paths"):
+        ignored = ", ".join(f"`{path}`" for path in plan["ignored_paths"][:20])
+        body.append(f"Left out by the review ignore paths: {ignored}.")
+    if reasons:
+        body.extend(["", "**Why it is not an approval**", ""])
+        body.extend(f"- {_plain(_one_line(reason))}" for reason in reasons)
+    if listed:
+        body.extend(["", "**Findings without an inline comment**", "", *listed])
+    text = "\n".join(body)
+    if len(text) > _MAX_BODY:
+        text = f"{text[:_MAX_BODY]}\n\n… (cut; the run's artifacts hold every finding)"
+    return {
+        "commit_id": plan["head_sha"],
+        "event": "COMMENT",
+        "body": text,
+        "comments": comments,
+    }
+
+
+def _inline_as_text(review: dict[str, Any]) -> dict[str, Any]:
+    """Return ``review`` with its inline comments moved into the body."""
+    rows = [f"- `{c['path']}:{c['line']}` {_one_line(c['body'])}" for c in review["comments"]]
+    text = "\n".join([review["body"], "", "**Inline findings**", "", *rows])
+    return {**review, "body": text[:_MAX_BODY], "comments": []}
+
+
+def publish_review(review: dict[str, Any], *, repo: str, pull_number: int) -> None:
+    """Post the review, or raise. Retried once without inline comments.
+
+    GitHub refuses a whole review when it cannot place one inline comment (HTTP 422).
+    Nothing was created then, so the second attempt is still the only review.
+    """
+    attempts = [review, _inline_as_text(review)] if review["comments"] else [review]
+    error = ""
+    for attempt in attempts:
+        done = subprocess.run(
+            ["gh", "api", f"repos/{repo}/pulls/{pull_number}/reviews", "--input", "-"],
+            input=json.dumps(attempt),
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if done.returncode == 0:
+            return
+        error = done.stderr.strip()
+        if "HTTP 422" not in error:
+            break
+    msg = f"the combined review could not be published: {error[:300]}"
+    raise SplitReviewError(msg)
 
 
 # ── command line ─────────────────────────────────────────────────────────────
@@ -365,39 +522,42 @@ def _cmd_record(args: argparse.Namespace) -> int:
 
 
 def _cmd_check_part(args: argparse.Namespace) -> int:
+    """Fail an unfinished part only: one that objects is complete, and must not be rerun."""
     plan = _load_plan(Path(args.plan), head=args.head)
-    problems = part_problems(plan, args.part, _load(Path(args.record)))
-    for problem in problems:
+    unfinished, objections = review_part(plan, args.part, _load(Path(args.record)))
+    for problem in unfinished:
         print(f"::error title=mergecraft split review part {args.part}::{_one_line(problem)}")
-    if not problems:
-        print(f"part {args.part} approved and read all its lines")
-    return 1 if problems else 0
+    for problem in objections:
+        print(f"::warning title=mergecraft split review part {args.part}::{_one_line(problem)}")
+    if not unfinished:
+        print(f"part {args.part} read all its lines and reached a verdict")
+    return 1 if unfinished else 0
 
 
 def _cmd_verdict(args: argparse.Namespace) -> int:
+    """Publish one review for a complete run, then write the outputs the gate reads.
+
+    An incomplete run publishes nothing: its failed parts can be repeated, and the review
+    is posted once they are done. The outputs come last, so a review that could not be
+    published leaves the gate without a verdict.
+    """
     plan = _load_plan(Path(args.plan), head=args.head)
-    records = {
+    records: dict[int, object] = {
         part["part"]: _load(Path(args.records) / f"part-{part['part']}.json")
         for part in plan["parts"]
     }
-    verdict, reasons = combine(plan, records, parts_result=args.parts_result)
-    _append("GITHUB_OUTPUT", f"approval_verdict={verdict}\napproval_head_sha={plan['head_sha']}\n")
-    summary = [
-        "### mergecraft split review",
-        "",
-        f"Verdict: **{verdict}** on `{plan['head_sha']}`, "
-        f"{plan['hunks_total']} hunks in {len(plan['parts'])} parts.",
-        "",
-        "Each part was reviewed on its own, so no reviewer saw the whole change at once.",
-    ]
-    if plan.get("ignored_paths"):
-        ignored = ", ".join(f"`{path}`" for path in plan["ignored_paths"][:20])
-        summary.append(f"Left out by the review ignore paths: {ignored}.")
-    summary.extend(f"- {_one_line(reason)}" for reason in reasons)
-    _append("GITHUB_STEP_SUMMARY", "\n".join(summary) + "\n")
+    verdict, reasons = combine(plan, records, change_id=f"{args.repo}#{args.pr}")
+    if args.parts_result != "success":
+        verdict = "neutral"
+        reasons.insert(0, f"not every part finished ({args.parts_result or 'no result'})")
+    review = render_review(plan, _packets(plan, records), verdict, reasons)
+    _append("GITHUB_STEP_SUMMARY", _inline_as_text(review)["body"] + "\n")
     for reason in reasons:
         print(f"::error title=mergecraft split review::{_one_line(reason)}")
     print(f"combined verdict: {verdict}")
+    if verdict != "neutral":
+        publish_review(review, repo=args.repo, pull_number=args.pr)
+    _append("GITHUB_OUTPUT", f"approval_verdict={verdict}\napproval_head_sha={plan['head_sha']}\n")
     return 0 if verdict == "success" else 1
 
 
@@ -430,6 +590,8 @@ def _parser() -> argparse.ArgumentParser:
     verdict.add_argument("--head", required=True)
     verdict.add_argument("--records", required=True)
     verdict.add_argument("--parts-result", required=True)
+    verdict.add_argument("--repo", required=True)
+    verdict.add_argument("--pr", required=True, type=int)
     verdict.set_defaults(run=_cmd_verdict)
     return parser
 

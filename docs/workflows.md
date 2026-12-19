@@ -699,10 +699,15 @@ reviewers for that run. `mergecraft review` passes only when all of these hold:
 - every part read all the changed lines it was given;
 - no changed line is listed as unread by every part.
 
-A part that fails for any other reason than the other parts' unread lines fails the
-run. `gh run rerun <run-id> --failed` repeats only the failed parts; read a part's
-review before repeating one that requested changes. A push to the branch makes the
-result worthless, so start a new run.
+The pull request gets one review. The parts post nothing: their token cannot write to
+pull requests. When every part is done, the run merges their findings, drops duplicates
+and publishes a single comment review, with an inline comment for each reviewer finding
+on a changed line and the rest in its body. If the parts raised blocking findings, that
+review says so and the check fails.
+
+A part that did not finish reading its lines fails the run, and nothing is published yet.
+`gh run rerun <run-id> --failed` repeats only those parts and then publishes the review.
+A push to the branch makes the result worthless, so start a new run.
 
 Each reviewer sees one part of the diff. It can open any file, but no reviewer reads
 the whole change, so a problem that only shows when two distant parts are compared can
