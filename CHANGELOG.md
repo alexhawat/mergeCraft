@@ -53,6 +53,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A manual run of this repository's review workflow no longer reports `mergecraft review` as
   passed whatever the review said. It passes only when the review approved the exact commit the
   run was started on.
+- A provider's JSON error on stderr with a 429 or 5xx `statusCode` moves the review to the next
+  model again, also when the reported message does not name the outage.
+- A publication stopped after its last re-send reports how long it had already waited, not the
+  next wait GitHub asked for.
 - Operator inputs on the Action path (`.mergecraft/learnings.md` and
   `.mergecraft/xrepo-learnings.md`) are capped at the 100,000-character review limit at a line
   boundary with the same warning as the CLI path, and the resolved copies written for the run are

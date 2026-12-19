@@ -209,6 +209,7 @@ def build_plan(*, base: str, head: str, parts: int) -> dict[str, Any]:
     from mergecraft.evidence.coverage import coverage_universe
     from mergecraft.evidence.diff_coverage import parse_diff_toc
     from mergecraft.review_policy.ignore_paths import build_review_ignore, filter_diff
+    from mergecraft.utils.run_bounds import apply_diff_line_budget, resolve_run_bounds
 
     if not MIN_PARTS <= parts <= MAX_PARTS:
         msg = f"split_parts must be between {MIN_PARTS} and {MAX_PARTS}, got {parts}"
@@ -219,9 +220,22 @@ def build_plan(*, base: str, head: str, parts: int) -> dict[str, Any]:
         raise SplitReviewError(msg)
     # The same two steps checkout_pr takes: the merge-base diff, then the ignore paths.
     root = Path(_git("rev-parse", "--show-toplevel").strip())
-    review = load_repo_settings(root=root, load_learnings_files=False).review
-    ignore = build_review_ignore(input_value=None, review=review, source="run_start_snapshot")
+    settings = load_repo_settings(root=root, load_learnings_files=False)
+    ignore = build_review_ignore(
+        input_value=None, review=settings.review, source="run_start_snapshot"
+    )
     filtered = filter_diff(_git("diff", merge_bases[0], head), ignore)
+    # checkout_pr then drops whole files from a diff over the line limit. No part could
+    # read those, so such a run can never approve: say so before paying for it.
+    limit = resolve_run_bounds(settings=settings).max_diff_lines
+    _reduced, omission = apply_diff_line_budget(filtered.text, max_lines=limit)
+    if omission is not None:
+        msg = (
+            f"the diff has {omission.original_lines} lines and runBounds.maxDiffLines is {limit}, "
+            f"so the reviewers would not be shown {len(omission.omitted_paths)} file(s); "
+            "raise the limit or promote less at once"
+        )
+        raise SplitReviewError(msg)
     return {
         "head_sha": _git("rev-parse", f"{head}^{{commit}}").strip(),
         "merge_base": merge_bases[0],
@@ -390,6 +404,11 @@ def _plain(text: object) -> str:
     return safe if len(safe) <= _MAX_MESSAGE else f"{safe[:_MAX_MESSAGE]}… (cut)"
 
 
+def _code(text: object) -> str:
+    """Return a path as one code span that its own characters cannot end."""
+    return f"`{_one_line(_plain(text)).replace('`', chr(39))}`"
+
+
 def merged_findings(packets: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Return every finding once, most severe first.
 
@@ -441,10 +460,10 @@ def render_review(
         if line is not None:
             comments.append({"path": row["path"], "line": line, "side": "RIGHT", "body": text})
             continue
-        where = _plain(row.get("path") or "the pull request")
+        where = str(row.get("path") or "the pull request")
         if row.get("start_line"):
             where += f":{row['start_line']}"
-        listed.append(f"- `{where}` {_one_line(text)}")
+        listed.append(f"- {_code(where)} {_one_line(text)}")
     body = [
         _MARKER,
         f"### mergeCraft split review: {words[verdict]}",
@@ -456,7 +475,7 @@ def render_review(
         "No single reviewer saw the whole change at once.",
     ]
     if plan.get("ignored_paths"):
-        ignored = ", ".join(f"`{path}`" for path in plan["ignored_paths"][:20])
+        ignored = ", ".join(_code(path) for path in plan["ignored_paths"][:20])
         body.append(f"Left out by the review ignore paths: {ignored}.")
     if reasons:
         body.extend(["", "**Why it is not an approval**", ""])
@@ -476,7 +495,10 @@ def render_review(
 
 def _inline_as_text(review: dict[str, Any]) -> dict[str, Any]:
     """Return ``review`` with its inline comments moved into the body."""
-    rows = [f"- `{c['path']}:{c['line']}` {_one_line(c['body'])}" for c in review["comments"]]
+    rows = []
+    for comment in review["comments"]:
+        where = _code(f"{comment['path']}:{comment['line']}")
+        rows.append(f"- {where} {_one_line(comment['body'])}")
     text = "\n".join([review["body"], "", "**Inline findings**", "", *rows])
     return {**review, "body": text[:_MAX_BODY], "comments": []}
 

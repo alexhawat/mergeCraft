@@ -1058,7 +1058,7 @@ async def _post_review_with_write_retry(
                         request=exc.request,
                         response=exc.response,
                         reset_at=details.reset_at,
-                        wait_s=sleep_for,
+                        wait_s=waited if reason == "resends" else sleep_for,
                         budget_s=max(0.0, wait_budget - waited),
                         reason=reason,
                     ) from exc

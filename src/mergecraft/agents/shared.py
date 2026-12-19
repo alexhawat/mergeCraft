@@ -426,7 +426,20 @@ _HTTP_404_CONTEXT: Final[re.Pattern[str]] = re.compile(
 def classify_provider_error_kind(
     message: str, *, status_code: int | None = None, returncode: int | None = None
 ) -> ProviderErrorKind:
-    """Map one provider error message, optional HTTP status and exit code to its kind (D2)."""
+    """Map one provider error message, optional HTTP status and exit code to its kind (D2).
+
+    Without ``status_code``, the ``statusCode`` of a JSON error in ``message`` is used:
+    the prose patterns below do not read a quoted JSON key.
+    """
+    from mergecraft.utils.json_load import try_load_json_object
+    from mergecraft.utils.provider_failure import (
+        ProviderFailureClass,
+        classify_provider_failure,
+        structured_status_code,
+    )
+
+    if status_code is None:
+        status_code = structured_status_code(try_load_json_object(message))
     if status_code == 401:
         return "auth"
     if status_code == 429 or returncode in {429, 498}:
@@ -439,8 +452,6 @@ def classify_provider_error_kind(
         return "server"
     # #466 — a parsed, non-unknown-model HTTP 404 is retryable failover. The
     # legacy classifier owns that distinction (unknown-model 404 stays other).
-    from mergecraft.utils.provider_failure import ProviderFailureClass, classify_provider_failure
-
     legacy = classify_provider_failure(message, status_code=status_code)
     if legacy is ProviderFailureClass.UNKNOWN_MODEL:
         return "other"

@@ -709,6 +709,10 @@ A part that did not finish reading its lines fails the run, and nothing is publi
 `gh run rerun <run-id> --failed` repeats only those parts and then publishes the review.
 A push to the branch makes the result worthless, so start a new run.
 
+A diff longer than `runBounds.maxDiffLines` (50,000 lines by default) stops the run before
+any review starts: the Action leaves whole files out of such a diff, so no part could read
+them. Raise the limit or promote less at once.
+
 Add `-f split_only=3` to run part 3 alone as a trial before paying for all of them. Its
 job shows whether a part can finish; `mergecraft review` stays red, because the other
 parts are missing.

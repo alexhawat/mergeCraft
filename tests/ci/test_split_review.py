@@ -452,6 +452,19 @@ def test_reviewer_text_cannot_notify_people_or_forge_a_marker() -> None:
     assert review["comments"][0]["body"] == "**Minor** · ping @\u200bsomeone &lt;!-- hidden -->"
 
 
+def test_a_path_cannot_leave_its_code_span_or_notify_people() -> None:
+    path = "a` @someone <!-- x.py"
+    shown = "`a' @\u200bsomeone &lt;!-- x.py"
+    plan = {**_plan(), "ignored_paths": [path], "hunks": [[path, 1, 9]]}
+    packet = {"findings": [_finding(path=path, start_line=line, end_line=line) for line in (5, 50)]}
+    review = split_review.render_review(plan, [packet], "success", [])
+    assert review["comments"][0]["path"] == path
+    body = split_review._inline_as_text(review)["body"]
+    assert f"ignore paths: {shown}`." in body
+    assert f"- {shown}:50` " in body
+    assert f"- {shown}:5` " in body
+
+
 def _cli(*args: str, cwd: Path, env: dict[str, str] | None = None) -> Any:
     """Run the script the way the bare runner does: isolated, standard library only."""
     path = os.environ.get("PATH", "/usr/bin:/bin")
@@ -587,6 +600,10 @@ def test_the_plan_uses_the_pull_requests_own_diff_and_ignore_paths(
     for parts in (0, 1, 21):
         with pytest.raises(split_review.SplitReviewError, match="between 2 and 20"):
             split_review.build_plan(base="base", head="HEAD", parts=parts)
+    # The Action would drop the file from this diff, so no part could ever read it.
+    monkeypatch.setenv("MERGECRAFT_MAX_DIFF_LINES", "40")
+    with pytest.raises(split_review.SplitReviewError, match=r"maxDiffLines is 40, .* 1 file"):
+        split_review.build_plan(base="base", head="HEAD", parts=2)
 
 
 def test_one_part_can_be_run_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
