@@ -1,5 +1,5 @@
 {
-  "total": 876,
+  "total": 875,
   "files": {
     "tests/action/test_risk_and_same_head_gates.py": 2,
     "tests/agents/test_agent_roster_registry.py": 7,
@@ -86,7 +86,7 @@
     "tests/config/test_publication_guard_w2b.py": 2,
     "tests/config/test_settings.py": 2,
     "tests/config/test_setup_failure_policy.py": 16,
-    "tests/config/test_setup_timeout_precedence.py": 49,
+    "tests/config/test_setup_timeout_precedence.py": 48,
     "tests/conftest.py": 1,
     "tests/context/test_repo_paths.py": 1,
     "tests/docs/test_agent_packages.py": 2,

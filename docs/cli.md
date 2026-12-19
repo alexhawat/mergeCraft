@@ -242,8 +242,6 @@ needs a new review.
 | `mergecraft tracing logfire unwire-workflow` | Experimental. Remove Logfire tracing wiring from the consumer workflow. |
 | `mergecraft tracing logfire wire-workflow` | Experimental. Wire Logfire tracing into the consumer workflow. |
 | `mergecraft update` | Experimental. Reinstall mergecraft at the latest release, keeping installed extras. |
-| `mergecraft verify-behavior` | Experimental. Reproduce a bug or verify acceptance criteria in a running app. |
-| `mergecraft watch --pr N` | Experimental. Stream a PR/issue timeline as one JSON line per new event. |
 <!-- END:cli-commands -->
 
 The bare `gha` group invocation (no subcommand) is the Docker action's runtime
@@ -295,7 +293,6 @@ not part of the operator contract.
 | `MERGECRAFT_CACHE_DIR` | Run-cache root directory | `~/.cache/mergecraft/run-cache` (honours `XDG_CACHE_HOME`) | CLI runs that use the cache |
 | `MERGECRAFT_CACHE_MAX_BYTES` | Byte ceiling for the run cache, in bytes | `536870912` (512 MiB) | cache prune and eviction |
 | `MERGECRAFT_CAPTURE_VERDICTS` | Opt-in verifier-verdict capture; `1` appends one redacted line per verdict (including dropped findings) to `judge-verdicts.jsonl` in the run's evidence directory | unset — capture off | offline `mergecraft review --capture-verdicts` and Action review runs |
-| `MERGECRAFT_CDP_URL` | Chrome DevTools Protocol base URL for the browser driver | `http://127.0.0.1:9222` | `verify-behavior` browser driver |
 | `MERGECRAFT_CONFIG` | Explicit path to the repo config file | unset — discovered at `<repo>/.mergecraft/config.yaml` | config resolution and the `config`/`tracing` commands |
 | `MERGECRAFT_CONTEXT_RETRIEVAL_TIMEOUT_S` | Seconds allowed for one context-retrieval call | `30` | review context retrieval |
 | `MERGECRAFT_COST_BUDGET_USD` | Per-run spend ceiling, in US dollars | `3.0` | budget enforcement (exhaustion maps to inconclusive) |

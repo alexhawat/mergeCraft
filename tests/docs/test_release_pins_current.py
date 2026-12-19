@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import re
 
-from mergecraft.pins import action_pin_minimal
 from tests.ci.workflow_support import read_text
 
 # ``uv tool install mergecraft-action==<release>`` -- the distribution name is
@@ -61,31 +60,4 @@ def test_security_doc_names_the_current_pre_release() -> None:
     assert named == [release], (
         f"SECURITY.md Supported Versions names {named}; only the current release "
         f"{release} that README.md installs may be the supported pre-release"
-    )
-
-
-def test_evals_readme_names_the_action_pin_minimal_value() -> None:
-    """``evals/README.md`` quotes the ref the Harbor agent really defaults to."""
-    pin = action_pin_minimal()
-    text = read_text("evals/README.md")
-    assert "action_pin_minimal" in text, (
-        "evals/README.md must say the default install ref is whatever "
-        "`action_pin_minimal()` returns"
-    )
-    assert pin in text, (
-        f"evals/README.md never names the default install ref {pin!r} that "
-        "`action_pin_minimal()` returns"
-    )
-
-
-def test_evals_readme_does_not_claim_the_readme_example_pins_the_same_ref() -> None:
-    """The default-ref sentence must not restate an undrived same-pin claim."""
-    offenders = [
-        line.strip()
-        for line in read_text("evals/README.md").splitlines()
-        if "same pin" in line.lower()
-    ]
-    assert not offenders, (
-        "evals/README.md still claims the default ref is the same pin as the README "
-        f"example ({offenders}); name the value `action_pin_minimal()` returns instead"
     )

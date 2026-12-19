@@ -2,10 +2,10 @@
 """Check the built wheel against the static import closure of its entry points (D6).
 
 The roots are ``mergecraft.cli.entrypoint``, the module of every ``COMMANDS``
-entry that is not excluded, the MCP server entry points, ``mergecraft.harbor.agent``
-while the ``harbor`` extra exists, and the installed ``python -m mergecraft``
-entry plus the runtime resource/subprocess modules the commands reach. Every
-module in the closure must be in the wheel, and no module outside it may be.
+entry that is not excluded, the MCP server entry points, and the installed
+``python -m mergecraft`` entry plus the runtime resource/subprocess modules the
+commands reach. Every module in the closure must be in the wheel, and no module
+outside it may be.
 
 Exports:
     compute_closure — Static import closure of *roots* within a package directory.
@@ -192,7 +192,6 @@ def real_tree_closure(repo_root: Path = REPO_ROOT) -> set[str]:
         "mergecraft.cli.entrypoint",
         "mergecraft.mcp.server",
         "mergecraft.mcp.stdio",
-        "mergecraft.harbor.agent",
         # Installed `python -m mergecraft` entry and the package-resource /
         # subprocess modules the installed commands invoke by string name.
         "mergecraft.__main__",

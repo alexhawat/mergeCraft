@@ -38,8 +38,6 @@ KEPT_TIERS: dict[str, str] = {
     "config": "experimental",
     "update": "experimental",
     "opencode": "experimental",
-    "verify-behavior": "experimental",
-    "watch": "experimental",
 }
 
 REMOVED = (
@@ -68,6 +66,8 @@ REMOVED = (
     "support-bundle",
     "traces",
     "trust",
+    "verify-behavior",
+    "watch",
     "xrepo",
 )
 

@@ -37,8 +37,6 @@ EXPERIMENTAL = (
     "opencode",
     "tracing",
     "update",
-    "verify-behavior",
-    "watch",
 )
 
 ENV = {"NO_COLOR": "1", "TERM": "dumb", "COLUMNS": "200"}

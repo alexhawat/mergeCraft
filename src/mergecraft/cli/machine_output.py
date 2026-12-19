@@ -50,7 +50,6 @@ ROOT_FORMAT_COMMANDS: frozenset[tuple[str, ...]] = frozenset(
         ("findings", "export"),
         ("findings", "ledger"),
         ("review",),
-        ("watch",),
     }
 )
 
