@@ -146,6 +146,13 @@ on:
         description: Prompt for the agent (workflow_dispatch only)
         required: false
         type: string
+      read_full_diff:
+        description: >-
+          Ask the reviewer to read the whole pull request diff, also when an earlier
+          review covered part of it. Ignored when a prompt is given.
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -546,6 +553,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number || steps.dispatch_pr.outputs.number }}
           BASE_REF: ${{ github.event.pull_request.base.ref || steps.dispatch_pr.outputs.base_ref }}
           DISPATCH_PROMPT: ${{ inputs.prompt }}
+          READ_FULL_DIFF: ${{ inputs.read_full_diff }}
           CI_FAILED_NAMES: ${{ needs.wait-for-ci.outputs.failed_names }}
           CI_CHECK_SUITE_ID: ${{ needs.wait-for-ci.outputs.check_suite_id }}
         run: |
@@ -577,6 +585,13 @@ jobs:
                 text="${text} CI results are NOT available for this head commit (wait state: ${CI_STATE}), so no lint/typecheck/test signal informs this review. Do not assert that the change passes or fails those gates."
                 ;;
             esac
+            # Manual runs only. The coverage gate measures the whole pull request,
+            # while a re-review is told to read only what changed since the last
+            # one, so a large promotion never reaches full coverage on its own.
+            # This says what to read, never what to conclude.
+            if [ "${READ_FULL_DIFF:-}" = "true" ]; then
+              text="${text} This run must cover the WHOLE pull request. Use the Review mode, not IncrementalReview, and ignore incrementalDiffPath: for this run the review scope is the full diff at diffPath, which replaces any instruction not to re-read the whole PR. Read the diffPath file itself from its first line to its last in consecutive line ranges with your file read tool, several ranges per turn, and keep track of the last line you read. A search, a file list or a summary does not count as reading. Include tests, docs and generated files. Submit your verdict only after the last line. If you cannot finish, say which ranges are unread and do not approve."
+            fi
           fi
           {
             echo "text<<MERGECRAFT_PROMPT_EOF"
@@ -1123,6 +1138,9 @@ jobs:
       # A closed no-review reason from this run's neutral packet: ignore_paths
       # or review_policy. Every other neutral remains a failed gate.
       approval_reason: ${{ steps.approval_verdict.outputs.approval_reason }}
+      # The commit that packet says was checked out and reviewed. The gate of a
+      # manual run compares it with the commit the run was started on.
+      approval_head_sha: ${{ steps.approval_verdict.outputs.approval_head_sha }}
       approval_ignored_count: ${{ steps.approval_verdict.outputs.approval_ignored_count }}
 
     steps:
@@ -1458,9 +1476,10 @@ jobs:
           elif [ -s "${OPENCODE_GO_PACKET_FILE}" ]; then
             packet_file="${OPENCODE_GO_PACKET_FILE}"; rung="opencode-go"
           fi
-          verdict=""; reason=""; ignored_count=""
+          verdict=""; reason=""; ignored_count=""; reviewed_head=""
           if [ -n "${packet_file}" ]; then
             verdict="$(jq -r '.decision.verdict // empty' "${packet_file}" 2>/dev/null || true)"
+            reviewed_head="$(jq -r '.reviewed_head_sha // empty' "${packet_file}" 2>/dev/null || true)"
             # The orchestrator records a `skip` triage tier with the
             # `ignorePaths` recognizer only when every changed file matched the
             # ignore paths resolved from base configuration and no review ran.
@@ -1486,6 +1505,7 @@ jobs:
             echo "approval_rung=${rung}"
             echo "approval_reason=${reason}"
             echo "approval_ignored_count=${ignored_count}"
+            echo "approval_head_sha=${reviewed_head}"
           } >> "${GITHUB_OUTPUT}"
 
 
@@ -1701,6 +1721,41 @@ jobs:
           fi
           echo "::error title=mergeCraft skipped::${reason} Failing so a required check cannot pass unreviewed (set SKIPPED_REVIEW: pass on the approval-gate job to allow)."
           exit 1
+      - name: Fail when a manual review would not approve
+        # A manual run reports this job on the tip of the branch it was started
+        # on, which is the head of that branch's pull request, so a green result
+        # satisfies the required check there. It must therefore mean an approval.
+        # The verdict and the reviewed commit come from this run's own evidence
+        # packet, through job outputs no other workflow can write. The
+        # `mergecraft-approval` check is not consulted: the Action does not
+        # complete it on `workflow_dispatch`. Only `success` on this exact commit
+        # passes. A neutral verdict, no verdict, no pull request or a head that
+        # moved during the run all fail closed.
+        if: >-
+          github.event_name == 'workflow_dispatch' &&
+          needs.changes.outputs.image_only != 'true' && env.HAS_AUTH == 'true'
+        env:
+          RUN_SHA: ${{ github.sha }}
+          REVIEWED_SHA: ${{ needs.review-backstop.outputs.approval_head_sha }}
+          APPROVAL_VERDICT: ${{ needs.review-backstop.outputs.approval_verdict }}
+          APPROVAL_RUNG: ${{ needs.review-backstop.outputs.approval_rung }}
+        run: |
+          set -euo pipefail
+          verdict="${APPROVAL_VERDICT:-}"
+          rung="${APPROVAL_RUNG:-none}"
+          if [ -z "${verdict}" ]; then
+            echo "::error title=mergecraft review incomplete::The manual review recorded no approval verdict (rung=${rung}). Failing closed."
+            exit 1
+          fi
+          if [ -z "${RUN_SHA:-}" ] || [ "${REVIEWED_SHA:-}" != "${RUN_SHA}" ]; then
+            echo "::error title=mergecraft review on another commit::The manual review covered ${REVIEWED_SHA:-no pull request commit}, but this run was started on ${RUN_SHA:-an unknown commit} (rung=${rung}). Failing closed."
+            exit 1
+          fi
+          if [ "${verdict}" != "success" ]; then
+            echo "::error title=mergecraft requested changes::The manual review verdict is ${verdict} (rung=${rung}). Failing closed."
+            exit 1
+          fi
+          echo "mergecraft approval: manual review verdict=success on ${RUN_SHA} (rung=${rung})."
       - name: Fail when mergeCraft would not approve
         # The verdict comes from this run's own review job output, which no other
         # workflow can write. A `mergecraft-approval` check-run only corroborates

@@ -141,6 +141,7 @@ def test_the_verdict_recorder_reads_the_last_rung_from_its_file(tmp_path: Path) 
         "approval_rung": "codex",
         "approval_reason": "",
         "approval_ignored_count": "",
+        "approval_head_sha": "",
     }
 
 
