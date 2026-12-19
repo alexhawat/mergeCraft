@@ -7,13 +7,14 @@ errors). Authoring wave: **TS3.1** (RED). Implementation: **TS3.2**.
 
 from __future__ import annotations
 
-import contextlib
 import os
 import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+from mergecraft.utils.source_resolve import CloneAuthError, CloneLimitError, CloneUrlError
 
 pytestmark = pytest.mark.usefixtures("offline_upstream_resolution")
 
@@ -100,7 +101,7 @@ def _init_repo_with_commit(tmp_path: Path, name: str = "content") -> Path:
 def test_file_scheme_is_rejected() -> None:
     """Only ``https`` clone URLs are accepted — ``file://`` is attacker-controlled."""
     validate = _validate_clone_url()
-    with pytest.raises(Exception, match=r"scheme|file"):
+    with pytest.raises(CloneUrlError, match=r"scheme|file"):
         validate("file:///etc/passwd")
 
 
@@ -111,14 +112,14 @@ def test_ssh_scheme_is_rejected() -> None:
         "git@github.com:owner/repo.git",
         "ssh://git@github.com/owner/repo.git",
     ):
-        with pytest.raises(Exception, match=r"ssh|scheme|transport"):
+        with pytest.raises(CloneUrlError, match=r"ssh|scheme|transport"):
             validate(url)
 
 
 def test_non_allowlisted_host_is_rejected() -> None:
     """Clone host must be on the GitHub allowlist — arbitrary hosts are rejected."""
     validate = _validate_clone_url()
-    with pytest.raises(Exception, match=r"host|allowlist"):
+    with pytest.raises(CloneUrlError, match=r"host|allowlist"):
         validate("https://evil.example.com/owner/repo.git")
 
 
@@ -207,9 +208,10 @@ def test_token_never_appears_in_process_argv(
     monkeypatch.setattr(subprocess, "run", _recording_run)
     acquire = _acquire()
     source = _review_source(url="https://github.com/owner/repo.git", token=token)
-    with contextlib.suppress(Exception):
+    with pytest.raises((CloneAuthError, RuntimeError)):
         acquire(source, dest=tmp_path / "dest")
 
+    assert argv_snapshots, "git was never invoked"
     for argv in argv_snapshots:
         joined = " ".join(argv)
         assert token not in joined
@@ -257,7 +259,7 @@ def test_clone_size_ceiling_aborts_cleanly(tmp_path: Path) -> None:
 
     acquire = _acquire()
     source = _review_source(url=str(bare))
-    with pytest.raises(Exception, match=r"size|limit|ceiling|bytes"):
+    with pytest.raises(CloneLimitError, match=r"size|limit|ceiling|bytes"):
         acquire(source, dest=tmp_path / "dest", max_bytes=1024)
 
 
@@ -275,7 +277,7 @@ def test_file_count_ceiling_aborts_cleanly(tmp_path: Path) -> None:
 
     acquire = _acquire()
     source = _review_source(url=str(bare))
-    with pytest.raises(Exception, match=r"file|count|limit|ceiling"):
+    with pytest.raises(CloneLimitError, match=r"file|count|limit|ceiling"):
         acquire(source, dest=tmp_path / "dest", max_files=5)
 
 

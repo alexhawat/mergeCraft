@@ -48,9 +48,13 @@ def test_env_example_is_generated_and_current() -> None:
 
 def test_env_example_ships_names_only() -> None:
     """Copying the file must not change a run: nothing active, nothing with a value."""
-    for line in _ENV_EXAMPLE.read_text(encoding="utf-8").splitlines():
-        if not line.strip() or (line.startswith("#") and "=" not in line):
-            continue
+    lines = [
+        line
+        for line in _ENV_EXAMPLE.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not (line.startswith("#") and "=" not in line)
+    ]
+    assert lines
+    for line in lines:
         assert line.startswith("# "), f".env.example has an active assignment: {line!r}"
         assert line.rstrip().endswith("="), f".env.example line carries a value: {line!r}"
 
@@ -98,11 +102,13 @@ def test_cli_env_table_rows_are_all_in_env_example() -> None:
 
 def test_provider_table_recommended_model_is_what_provider_auth_seeds() -> None:
     table = _provider_script().render_provider_table()
-    for label, provider in PROVIDERS.items():
+    provider_items = list(PROVIDERS.items())
+    assert provider_items
+    for label, provider in provider_items:
         row = next(line for line in table.splitlines() if f"provider auth {label}`" in line)
         assert provider.display_name in row
-        if any(model.preferred for model in provider.models.values()):
-            assert f"`{preferred_model_slug(label)}`" in row
+        has_preferred = any(model.preferred for model in provider.models.values())
+        assert not has_preferred or f"`{preferred_model_slug(label)}`" in row
 
 
 def test_every_catalog_provider_is_in_the_compatibility_matrix() -> None:
@@ -113,7 +119,9 @@ def test_every_catalog_provider_is_in_the_compatibility_matrix() -> None:
 
 def test_provider_docs_are_current() -> None:
     script = _provider_script()
-    for rel, new_text in script._generate().items():
+    generated = list(script._generate().items())
+    assert generated
+    for rel, new_text in generated:
         assert (REPO_ROOT / rel).read_text(encoding="utf-8") == new_text, rel
 
 

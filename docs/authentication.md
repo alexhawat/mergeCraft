@@ -241,7 +241,7 @@ For the common single-provider case, two top-level `with:` inputs map
 onto the singleton env vars — no need to name them in `env:`:
 
 ```yaml
-- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
+- uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
   with:
     model: default/your-model-id
     provider_base_url: https://api.example.com/v1
@@ -308,7 +308,7 @@ Two distinct OpenAI-compatible providers in one workflow (e.g. MiniMax
 and Nous alongside OpenAI):
 
 ```yaml
-- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
+- uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
   with:
     model: provider_1/deepseek-v4-flash           # active provider_1
   env:
@@ -388,7 +388,7 @@ modelFallbacks:
 ```yaml
 # .github/workflows/mergecraft.yml — a single ``uses:`` step walks the
 # chain. ``model:`` is the head; the configured tail follows.
-- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
+- uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
   with:
     model: anthropic/claude-sonnet        # ← chain head (your pick)
     # model_pin: enabled                 # ← uncomment to collapse to one model
@@ -419,7 +419,7 @@ semantics, set `model_pin: enabled` on the `with:` block, or
 `modelPin: true` in `.mergecraft/config.yaml` (the action input wins):
 
 ```yaml
-- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
+- uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
   with:
     model: anthropic/claude-sonnet
     model_pin: enabled                 # ← chain collapses to [claude-sonnet]
@@ -464,9 +464,11 @@ but this is not a security boundary: GitHub pull-request write permission also
 allows APPROVE, and a compromised review action can forge its own checks.
 
 This repository has no separate approval App. Do not treat a review from the
-reviewer App as privileged approval in repository policy: the `mergecraft review`
-status check is the merge gate, and an App review is not an eligible CODEOWNER
-approval. App registration, installation and secret entry are operator steps;
+reviewer App as privileged approval in repository policy: the product's merge
+gate is the `mergecraft-approval` check run (with the companion `mergecraft`
+check run), and an App review is not an eligible CODEOWNER approval. The
+`mergecraft review` name is this repository's workflow job name, not a commit
+status. App registration, installation and secret entry are operator steps;
 merging workflow code does not configure the App. Validate checks and review
 authorship on a benign same-repository PR after the workflow reaches the default
 branch. Do not retire the old PAT secret until all users of it have been

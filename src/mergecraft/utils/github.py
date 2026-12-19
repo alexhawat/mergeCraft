@@ -6,7 +6,10 @@ import asyncio
 import contextlib
 import os
 import time
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final
+from urllib.parse import quote
 
 import httpx
 from loguru import logger
@@ -223,9 +226,10 @@ def usable_github_token(token: str) -> str:
 
 
 # GitHub answers a primary or secondary rate limit with 403 (or 429), and says
-# how long to wait in ``Retry-After`` or ``x-ratelimit-reset``. A wait it asks
-# for is honoured up to this cap, so a reset an hour away fails the call rather
-# than stalling the run.
+# how long to wait in ``Retry-After`` or ``x-ratelimit-reset``. The client's
+# read retry stops rather than waiting and re-sending when the requested wait is
+# above this cap (D9); the uncapped wait is still reported by
+# ``rate_limit_wait_s`` so callers with their own budget can decide.
 # https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
 RATE_LIMIT_MAX_WAIT_S: Final[float] = 60.0
 # A secondary limit without ``Retry-After``: GitHub asks for at least a minute.
@@ -256,25 +260,76 @@ def is_rate_limited_response(exc: BaseException) -> bool:
     )
 
 
-def rate_limit_wait_s(exc: BaseException | None) -> float | None:
-    """Return the wait GitHub asked for on a rate-limited response, capped, or ``None``."""
+@dataclass(frozen=True, slots=True)
+class RateLimitWait:
+    """The wait GitHub asked for: seconds, UTC reset time, and whether it is a primary reset."""
+
+    wait_s: float
+    reset_at: datetime
+    primary: bool
+
+
+class GitHubRateLimitExceeded(httpx.HTTPStatusError):
+    """A GitHub rate limit the caller stops on instead of waiting or re-sending (D9).
+
+    Subclasses ``httpx.HTTPStatusError`` so existing publication failure handling
+    keeps its HTTP refusal path; the message and attributes name the reset time
+    in UTC and why the call stopped.
+    """
+
+    def __init__(
+        self,
+        *,
+        request: httpx.Request,
+        response: httpx.Response,
+        reset_at: datetime,
+        wait_s: float,
+        budget_s: float,
+        reason: str = "budget",
+    ) -> None:
+        reset_utc = reset_at.astimezone(UTC)
+        rendered = reset_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+        if reason == "resends":
+            detail = f"resend limit reached after waiting {wait_s:.1f}s"
+        else:
+            detail = f"wait {wait_s:.1f}s exceeds budget {budget_s:.1f}s"
+        message = f"GitHub rate limit exceeded: reset at {rendered} (UTC); {detail}"
+        super().__init__(message, request=request, response=response)
+        self.reset_at = reset_utc
+        self.wait_s = wait_s
+        self.budget_s = budget_s
+        self.reason = reason
+
+
+def rate_limit_wait_details(exc: BaseException | None) -> RateLimitWait | None:
+    """Return the uncapped wait, UTC reset time and source for a rate-limited response."""
     if exc is None or not is_rate_limited_response(exc):
         return None
     assert isinstance(exc, httpx.HTTPStatusError)  # narrowed by is_rate_limited_response
     headers = exc.response.headers
-    wait: float | None = None
+    now = datetime.now(tz=UTC)
     retry_after = headers.get("retry-after")
     if retry_after is not None:
         with contextlib.suppress(ValueError):
-            wait = float(retry_after)
-    if wait is None and headers.get("x-ratelimit-remaining") == "0":
-        with contextlib.suppress(ValueError):
-            wait = float(headers.get("x-ratelimit-reset", "")) - time.time()
-    if wait is None and _is_secondary_rate_limit(exc.response):
+            wait = max(float(retry_after), 0.0)
+            return RateLimitWait(wait, now + timedelta(seconds=wait), False)
+    if headers.get("x-ratelimit-remaining") == "0":
+        raw_reset = headers.get("x-ratelimit-reset")
+        if raw_reset is not None:
+            with contextlib.suppress(ValueError, OverflowError):
+                epoch = float(raw_reset)
+                reset_at = datetime.fromtimestamp(epoch, tz=UTC)
+                return RateLimitWait(max(epoch - time.time(), 0.0), reset_at, True)
+    if _is_secondary_rate_limit(exc.response):
         wait = _SECONDARY_RATE_LIMIT_WAIT_S
-    if wait is None:
-        return None
-    return min(max(wait, 0.0), RATE_LIMIT_MAX_WAIT_S)
+        return RateLimitWait(wait, now + timedelta(seconds=wait), False)
+    return None
+
+
+def rate_limit_wait_s(exc: BaseException | None) -> float | None:
+    """Return the uncapped wait GitHub asked for on a rate-limited response, or ``None``."""
+    details = rate_limit_wait_details(exc)
+    return None if details is None else details.wait_s
 
 
 class _WaitRateLimitOrExponentialJitter(wait_exponential_jitter):
@@ -308,7 +363,21 @@ class _RetryGitHubTransient(retry_base):
             method = retry_state.args[1]
         if not isinstance(method, str):
             return False
-        return is_safe_http_method(method) or _is_graphql_query_request(retry_state)
+        eligible = is_safe_http_method(method) or _is_graphql_query_request(retry_state)
+        if not eligible:
+            return False
+        if is_rate_limited_response(exc):
+            details = rate_limit_wait_details(exc)
+            if details is not None and details.wait_s > RATE_LIMIT_MAX_WAIT_S:
+                assert isinstance(exc, httpx.HTTPStatusError)
+                raise GitHubRateLimitExceeded(
+                    request=exc.request,
+                    response=exc.response,
+                    reset_at=details.reset_at,
+                    wait_s=details.wait_s,
+                    budget_s=RATE_LIMIT_MAX_WAIT_S,
+                )
+        return True
 
 
 def _is_graphql_query_request(retry_state: RetryCallState) -> bool:
@@ -850,6 +919,43 @@ class GitHubClient:
                 json=payload,
             )
         )
+
+    async def put_pull_artifact(
+        self,
+        owner: str,
+        repo: str,
+        pull_number: int,
+        name: str,
+        *,
+        body: str,
+        artifact_type: str = "generic",
+        commit_oid: str | None = None,
+    ) -> dict[str, Any]:
+        """Create or replace one pull request artifact (public-preview REST API).
+
+        Sends ``PUT /repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{name}``
+        with the JSON body GitHub's ``gh-pr-artifact`` client sends: ``type``
+        (``generic`` for Markdown or ``embedded_html`` for raw HTML), ``body``
+        and, when given, the full ``commit_oid`` the artifact describes. A
+        ``PUT`` is a mutation, so the client's retry wrapper never replays it
+        automatically. Errors propagate for the caller to degrade gracefully.
+        """
+        if artifact_type not in {"generic", "embedded_html"}:
+            msg = f"unsupported pull request artifact type: {artifact_type!r}"
+            raise ValueError(msg)
+        if not name.strip():
+            msg = "pull request artifact name must not be blank"
+            raise ValueError(msg)
+        payload: dict[str, Any] = {"type": artifact_type, "body": body}
+        if commit_oid:
+            payload["commit_oid"] = commit_oid
+        data = await self.put(
+            f"/repos/{owner}/{repo}/pulls/{pull_number}/artifacts/{quote(name, safe='')}",
+            json=payload,
+        )
+        if data is None:
+            return {}
+        return _as_dict(data)
 
     async def delete_pending_review(
         self,

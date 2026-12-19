@@ -233,6 +233,7 @@ def test_gh_apply_opens_default_branch_pr_for_enable() -> None:
     current = "jev:\n  enabled: false\n"
     encoded = base64.b64encode(current.encode("utf-8")).decode("ascii")
     calls: list[list[str]] = []
+    put_payloads: list[str | None] = []
 
     def _gh(args: list[str], *, input_text: str | None = None) -> str:
         calls.append(args)
@@ -247,23 +248,26 @@ def test_gh_apply_opens_default_branch_pr_for_enable() -> None:
         if args[:3] == ["api", "-X", "POST"]:
             return json.dumps({"ref": "refs/heads/mergecraft/jev-enable"})
         if args[:3] == ["api", "-X", "PUT"]:
-            assert input_text is not None
-            body = json.loads(input_text)
-            assert body["branch"] == "mergecraft/jev-enable"
-            decoded = base64.b64decode(body["content"]).decode("utf-8")
-            assert "enabled: true" in decoded
+            put_payloads.append(input_text)
             return json.dumps({"content": {"sha": "new"}})
         if args[:2] == ["pr", "list"]:
             return "[]"
         if args[:2] == ["pr", "create"]:
-            assert "${{" not in (args[-1] or "")
             return "https://github.com/acme/demo/pull/786\n"
         raise AssertionError(args)
 
     url = apply_jev_enabled_on_default_branch(enabled=True, runner=_gh)
 
     assert url == "https://github.com/acme/demo/pull/786"
-    assert any(call[:2] == ["pr", "create"] for call in calls)
+    assert len(put_payloads) == 1
+    assert put_payloads[0] is not None
+    body = json.loads(put_payloads[0])
+    assert body["branch"] == "mergecraft/jev-enable"
+    decoded = base64.b64decode(body["content"]).decode("utf-8")
+    assert "enabled: true" in decoded
+    pr_create_calls = [call for call in calls if call[:2] == ["pr", "create"]]
+    assert len(pr_create_calls) == 1
+    assert "${{" not in (pr_create_calls[0][-1] or "")
 
 
 # --- MC-24045d: a commented config must never gain a second ``jev:`` key -------
@@ -478,6 +482,7 @@ def test_subcommand_help_documents_its_options(args: list[str], needles: tuple[s
     result = runner.invoke(app, args, env=_DUMB_ENV)
     assert result.exit_code == 0, result.output
     out = result.output.lower()
+    assert needles
     for needle in needles:
         assert needle in out, f"missing {needle!r} in {' '.join(args)}:\n{result.output}"
 

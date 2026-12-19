@@ -49,6 +49,7 @@ def test_cli_exposes_issue_61_flags_plus_absorbed_extras() -> None:
     result = _RUNNER.invoke(app, ["verify-behavior", "--help"])
     assert result.exit_code == 0
     text = result.stdout
+    assert CLI_FLAGS
     for flag in CLI_FLAGS:
         assert flag in text, flag
 

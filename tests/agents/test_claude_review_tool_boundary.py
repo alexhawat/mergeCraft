@@ -111,6 +111,7 @@ def test_reviewer_denies_write_and_web_tools(
 
     rules = _deny_rules(_disallowed_value(_captured_argv(monkeypatch, tmp_path)))
 
+    assert _REVIEW_DENIED_TOOLS
     for tool in _REVIEW_DENIED_TOOLS:
         assert tool in rules, f"{tool} must be denied unconditionally; rules={sorted(rules)}"
         assert f"Agent({tool})" in rules, f"Agent({tool}) must be denied too"
@@ -126,6 +127,7 @@ def test_execution_tools_stay_denied(ci: bool, tmp_path: Path, monkeypatch: Monk
 
     rules = _deny_rules(_disallowed_value(_captured_argv(monkeypatch, tmp_path)))
 
+    assert _EXEC_TOOLS
     for tool in _EXEC_TOOLS:
         assert tool in rules
         assert f"Agent({tool})" in rules
@@ -165,9 +167,10 @@ def test_agent_definitions_do_not_regrant_denied_tools() -> None:
         )
     )
     denied = {*_REVIEW_DENIED_TOOLS, *_EXEC_TOOLS}
-    for name, spec in payload.items():
-        allowed = spec.get("tools")
-        if allowed is None:
-            continue
-        overlap = sorted(set(allowed) & denied)
-        assert not overlap, f"{name} re-grants denied tools: {overlap}"
+    assert payload, "build_agents_json returned no agent definitions"
+    overlaps = {
+        name: sorted(set(spec["tools"]) & denied)
+        for name, spec in payload.items()
+        if spec.get("tools") is not None and set(spec["tools"]) & denied
+    }
+    assert not overlaps, f"agent definitions re-grant denied tools: {overlaps}"

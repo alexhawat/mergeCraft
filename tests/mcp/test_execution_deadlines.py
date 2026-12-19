@@ -3,17 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
 import shlex
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 from tests.mcp.test_static_checks import _ctx
 from tests.support.tool_context import inner_mutation_guard_probe
+from tests.support.waiting import await_until, wait_until
 
 from mergecraft.mcp import rpc
 from mergecraft.mcp.rpc import dispatch_mcp_rpc
@@ -22,12 +21,14 @@ from mergecraft.mcp.static_checks import run_static_checks_tool
 from mergecraft.review_checks import StaticCheckConfig
 
 
+async def _execute_tool(tool: ToolSpec, arguments: dict[str, Any]) -> Any:
+    return await tool.execute(arguments)
+
+
 def _wait_for_file(path: Path) -> None:
-    deadline = time.monotonic() + 5
-    while not path.exists():
-        if time.monotonic() >= deadline:
-            raise AssertionError(f"child did not create {path.name}")
-        time.sleep(0.005)
+    assert wait_until(path.exists, timeout_s=5, interval_s=0.005), (
+        f"child did not create {path.name}"
+    )
 
 
 async def _dispatch(spec: ToolSpec, *, ctx: Any = None) -> dict[str, Any]:
@@ -57,7 +58,7 @@ async def test_rpc_deadline_cancels_coroutine_before_result_publication() -> Non
 
     async def slow(_params: Any) -> dict[str, str]:
         try:
-            await asyncio.sleep(0.2)
+            await asyncio.Event().wait()
             completed.set()
             return {"status": "late"}
         finally:
@@ -237,7 +238,7 @@ async def test_checkout_fetch_yields_and_cancellation_invalidates_scope(
         assert not finished.exists(), "fetch blocked the shared MCP event loop"
     finally:
         pending.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
+        with pytest.raises(asyncio.CancelledError):
             await pending
     assert pending.cancelled()
     assert ctx.tool_state.checkout_scope_invalidated
@@ -300,16 +301,18 @@ async def test_concurrent_analyzer_calls_keep_distinct_scratch(
     first_ready, second_ready = threading.Event(), threading.Event()
 
     def pipeline(*, repo_root: Path, **kwargs: Any) -> AnalyzerRunState:
-        if repo_root.name == "second":
-            assert first_ready.wait(5)
+        waited_first = first_ready.wait(5) if repo_root.name == "second" else None
         scratch = fresh_analyzer_scratch_dir("same-analyzer")
         marker = scratch / repo_root.name
         marker.write_text("owned")
+        waited_second = None
         if repo_root.name == "first":
             first_ready.set()
-            assert second_ready.wait(5)
+            waited_second = second_ready.wait(5)
         else:
             second_ready.set()
+        assert waited_first is None or waited_first is True
+        assert waited_second is None or waited_second is True
         assert marker.read_text() == "owned", "another call removed this run's scratch"
         return AnalyzerRunState(ran=False, reason="scratch checked")
 
@@ -345,8 +348,9 @@ async def test_deadline_cancels_wait_for_analyzer_cache_lock(tmp_path: Path) -> 
         fcntl.flock(lock, fcntl.LOCK_EX)
         pending = asyncio.create_task(_dispatch(spec))
         try:
-            await asyncio.sleep(0.3)
-            assert pending.done(), "cancelled provisioning waited indefinitely for a cache lock"
+            assert await await_until(pending.done, timeout_s=0.5), (
+                "cancelled provisioning waited indefinitely for a cache lock"
+            )
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
             response = await pending
@@ -375,19 +379,24 @@ async def test_same_context_analyzer_operations_wait_for_prior_cleanup(
 
     monkeypatch.setattr("mergecraft.analyzers.pipeline.run_analyzer_pipeline", pipeline)
     ctx = analyzer_ctx(tmp_path)
-    first = asyncio.create_task(run_analyzers_tool(ctx).execute({}))
+    lock = ctx.tool_state.checkout_operation_lock
+    first = asyncio.create_task(_execute_tool(run_analyzers_tool(ctx), {}))
     assert await asyncio.to_thread(entered.wait, 5)
-    second = asyncio.create_task(run_analyzers_tool(ctx).execute({}))
+    second = asyncio.create_task(_execute_tool(run_analyzers_tool(ctx), {}))
     try:
-        await asyncio.sleep(0.05)
+        assert await await_until(lambda: bool(getattr(lock, "_waiters", ())), timeout_s=1.0), (
+            "second operation never contended for the checkout lock"
+        )
         assert len(calls) == 1, "same-checkout operations ran concurrently"
         first.cancel()
-        await asyncio.sleep(0.05)
+        await asyncio.sleep(0)
+        await asyncio.wait({second}, timeout=0.05)
         assert len(calls) == 1, "next operation started before cancellation cleanup"
+        assert lock.locked(), "cancellation released the lock before cleanup finished"
     finally:
         release.set()
         first.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
+        with pytest.raises(asyncio.CancelledError):
             await first
         await second
     assert len(calls) == 2
@@ -406,12 +415,12 @@ async def test_base_settings_git_reads_do_not_block_rpc(
     from mergecraft.mcp.tool_state import AnalyzerRunState
 
     repo, sha = await asyncio.to_thread(_pr_checkout, tmp_path)
-    entered, finished = threading.Event(), threading.Event()
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
     original = settings_pin._git
 
     def slow_git(root: Path, *args: str) -> Any:
         entered.set()
-        time.sleep(0.15)
+        assert release.wait(5), "base-settings git read was never released"
         result = original(root, *args)
         finished.set()
         return result
@@ -430,6 +439,7 @@ async def test_base_settings_git_reads_do_not_block_rpc(
         )
         assert not finished.is_set(), "base-settings Git reads blocked the RPC loop"
     finally:
+        release.set()
         await pending
 
 
@@ -441,8 +451,11 @@ async def test_deadline_cleanup_does_not_queue_behind_saturated_workers(tmp_path
     spec.timeout_ms = 300
     pending = asyncio.create_task(_dispatch(spec))
     try:
-        await asyncio.sleep(0.8)
-        assert (tmp_path / "started").exists()
+        assert await await_until(lambda: (tmp_path / "started").exists(), timeout_s=2.0), (
+            "gate process never started"
+        )
+        done, _ = await asyncio.wait({pending}, timeout=1.5)
+        assert done, "process cleanup queued behind the blocked worker"
         assert pending.done(), "process cleanup queued behind the blocked worker"
     finally:
         response = await pending
@@ -524,24 +537,25 @@ async def test_repeated_cancellation_joins_only_started_work(started_before_canc
     if started_before_cancel:
         await asyncio.wait_for(work_started.wait(), timeout=5)
     else:
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
     try:
         pending.cancel()
         await asyncio.sleep(0)
         pending.cancel()
         done, _ = await asyncio.wait({pending}, timeout=0.3)
-        if started_before_cancel:
-            assert not done, "cancellation detached the already-running worker"
-            assert not finished.is_set()
-        else:
-            assert done, "repeated queued cancellation waited for a sibling"
-            assert not started.is_set()
+        assert started_before_cancel or done, "repeated queued cancellation waited for a sibling"
+        assert not started_before_cancel or not done, (
+            "cancellation detached the already-running worker"
+        )
+        assert started_before_cancel or not started.is_set()
+        assert not started_before_cancel or not finished.is_set()
     finally:
         release.set()
         release_sibling.set()
         if sibling is not None:
             await sibling
-        with contextlib.suppress(asyncio.CancelledError):
+        with pytest.raises(asyncio.CancelledError):
             await pending
     assert pending.cancelled()
     assert not published

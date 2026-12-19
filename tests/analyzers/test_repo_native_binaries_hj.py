@@ -70,6 +70,7 @@ def _resolution_or_skip(manifest: AnalyzerManifest) -> RepoToolResolution:
             f"{binary} not installed under repo tooling (node_modules/.bin) — "
             f"run `make setup` (npm ci) to install {manifest.id} locally"
         )
+    assert resolution is not None
     return resolution
 
 
@@ -334,7 +335,9 @@ def test_catalog_versions_are_pinned_for_installed_tools() -> None:
         "markdownlint": "0.42.2",
         "jscpd": "4.1.0",
     }
-    for tool_id, version in expected.items():
+    items = list(expected.items())
+    assert items
+    for tool_id, version in items:
         assert _manifest(tool_id).version == version
 
 

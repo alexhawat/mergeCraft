@@ -6,9 +6,10 @@ from typing import Any
 
 import pytest
 
+from mergecraft.policy.enforcement import EnforcementMode
 from mergecraft.review_taxonomy import FINDING_SEVERITIES
 
-_ENFORCEMENT_MODES: tuple[str, ...] = ("advisory", "warning", "required", "blocking")
+_ENFORCEMENT_MODES: tuple[EnforcementMode, ...] = ("advisory", "warning", "required", "blocking")
 _VIOLATION: dict[str, Any] = {
     "rule_id": "policy.test",
     "severity": "Major",
@@ -17,7 +18,9 @@ _VIOLATION: dict[str, Any] = {
 }
 
 
-def _evaluate(mode: str, *, severity: str = "Major", rule: dict[str, Any] | None = None) -> Any:
+def _evaluate(
+    mode: EnforcementMode, *, severity: str = "Major", rule: dict[str, Any] | None = None
+) -> Any:
     from mergecraft.policy.enforcement import evaluate_enforcement
 
     violation = dict(_VIOLATION)
@@ -29,7 +32,7 @@ def _evaluate(mode: str, *, severity: str = "Major", rule: dict[str, Any] | None
 
 @pytest.mark.parametrize("mode", _ENFORCEMENT_MODES)
 @pytest.mark.parametrize("severity", FINDING_SEVERITIES)
-def test_mode_by_severity_truth_table(mode: str, severity: str) -> None:
+def test_mode_by_severity_truth_table(mode: EnforcementMode, severity: str) -> None:
     result = _evaluate(mode, severity=severity)
     assert result.finding is not None
     assert result.finding.severity in FINDING_SEVERITIES
@@ -57,7 +60,9 @@ def test_every_mode_agrees_with_the_gate() -> None:
     from mergecraft.agents.gates import decide_approval
 
     rule = {"evidence": {"required": ["contract_schema"]}}
+    assert _ENFORCEMENT_MODES
     for mode in _ENFORCEMENT_MODES:
+        assert FINDING_SEVERITIES
         for severity in FINDING_SEVERITIES:
             result = _evaluate(mode, severity=severity, rule=rule if mode == "required" else None)
             assert result.finding is not None

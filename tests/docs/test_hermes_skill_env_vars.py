@@ -39,12 +39,10 @@ def _hermes_harness_row(manifest: dict[str, Any]) -> dict[str, Any]:
 
 def _coerce_env_var_list(raw: object, *, label: str) -> list[str]:
     assert isinstance(raw, list), f"{label} must declare required_environment_variables as a list"
-    env_vars: list[str] = []
-    for item in raw:
-        assert isinstance(item, str), (
-            f"{label} required_environment_variables entries must be strings"
-        )
-        env_vars.append(item)
+    env_vars = [item for item in raw if isinstance(item, str)]
+    assert len(env_vars) == len(raw), (
+        f"{label} required_environment_variables entries must be strings"
+    )
     return env_vars
 
 
@@ -121,21 +119,22 @@ def test_hermes_required_env_var(
     """Hermes manifest and generated SKILL.md must agree on auth env var names."""
     env_vars = _ENV_GETTERS[source]()
     if must_present:
-        assert env_name in env_vars, (
+        detail = (
             f"{source} required_environment_variables must include {env_name} "
             "per docs/authentication.md"
         )
     else:
-        assert env_name not in env_vars, (
-            f"{source} must not list {env_name}; use {_GEMINI_ENV} per docs/authentication.md"
-        )
+        detail = f"{source} must not list {env_name}; use {_GEMINI_ENV} per docs/authentication.md"
+    assert (env_name in env_vars) == must_present, detail
 
 
 def test_hermes_env_names_match_authentication_doc() -> None:
     """Hermes manifest and SKILL.md env vars must include the auth-doc Gemini name."""
     gemini_envs = _auth_doc_env_names_for_provider("Google")
     assert _GEMINI_ENV in gemini_envs, "docs/authentication.md must document GEMINI_API_KEY"
-    for source, getter in _ENV_GETTERS.items():
+    getter_items = list(_ENV_GETTERS.items())
+    assert getter_items
+    for source, getter in getter_items:
         env_vars = set(getter())
         assert _GEMINI_ENV in env_vars, (
             f"Hermes {source} required_environment_variables missing {_GEMINI_ENV}"

@@ -138,10 +138,9 @@ def test_openai_base_url_points_at_loopback_broker_without_model_providers_opena
     assert openai_base_url == broker_base
 
     providers = parsed.get("model_providers")
-    if isinstance(providers, dict):
-        assert "openai" not in providers, (
-            "broker must not occupy model_providers.openai — Codex 0.149 reserves that id"
-        )
+    assert not isinstance(providers, dict) or "openai" not in providers, (
+        "broker must not occupy model_providers.openai — Codex 0.149 reserves that id"
+    )
 
 
 def test_mcp_table_unchanged_under_broker(
@@ -160,8 +159,7 @@ def test_mcp_table_unchanged_under_broker(
 
     assert before.keys() == after.keys()
     for name in (MERGECRAFT_MCP_NAME, MERGECRAFT_VERIFIER_MCP_NAME):
-        if name in before:
-            assert before[name] == after[name]
+        assert before.get(name) == after.get(name)
 
 
 def test_subscription_auth_marks_broker_inactive_and_run_record_says_so(
@@ -225,12 +223,16 @@ def test_broker_start_failure_does_not_silently_reinject_openai_key(
 
     # Implementation may refuse (exception) or return an explicit unbrokered record.
     outcome: Any
+    refusal_message = ""
     try:
         outcome = prepare(ctx, openai_api_key=REAL_OPENAI_API_KEY_FIXTURE)
     except Exception as exc:
-        message = str(exc).casefold()
-        assert "broker" in message or "credential" in message
+        refusal_message = str(exc).casefold()
+
+    assert not refusal_message or "broker" in refusal_message or "credential" in refusal_message
+    if refusal_message:
         return
+    assert outcome is not None
 
     env = outcome.agent_env
     record = broker_run_record_fields(outcome.posture)
@@ -265,6 +267,7 @@ def test_prepare_codex_brokered_run_does_not_reference_lane_b_sandbox_symbols() 
 def test_lane_b_sandbox_symbols_remain_defined_in_codex_module() -> None:
     """D8 regression guard — lane-B symbols must remain present for parallel lane B."""
     codex_module = load_codex_module()
+    assert LANE_B_SANDBOX_SYMBOLS
     for symbol in LANE_B_SANDBOX_SYMBOLS:
         assert hasattr(codex_module, symbol), f"{symbol} must remain in agents/codex.py"
 

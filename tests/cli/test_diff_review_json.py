@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 import pytest
 from tests.analyzers.support import import_module as import_analyzer_module
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 from mergecraft.analyzers.finding import Finding, findings_export_schema, validate_findings_export
 from mergecraft.cli.app import app
@@ -147,7 +148,7 @@ def _install_fake_agent_review(
 ) -> None:
     import mergecraft.offline_review as offline_mod
 
-    async def fake_run_agent_review(**kwargs: object) -> OfflineReviewResult:
+    async def fake_run_agent_review(**kwargs: Any) -> OfflineReviewResult:
         materialization = kwargs["materialization"]
         payload = json.dumps({"findings": findings})
         if not success:
@@ -164,6 +165,30 @@ def _install_fake_agent_review(
         )
 
     monkeypatch.setattr(offline_mod, "run_offline_agent_review", fake_run_agent_review)
+
+
+def _assert_valid_json_export(result: Result, json_out: Path, combined: str) -> None:
+    assert result.exit_code == 10, combined
+    assert json_out.is_file(), combined
+    payload = json.loads(json_out.read_text(encoding="utf-8"))
+    assert isinstance(payload.get("findings"), list)
+    validate_findings_export(payload)
+    findings_payload = list(payload["findings"])
+    assert findings_payload
+    for item in findings_payload:
+        assert isinstance(item.get("short_id"), str)
+        assert item["short_id"].startswith("MC-")
+
+
+def _assert_invalid_json_report(result: Result, json_out: Path, combined: str) -> None:
+    assert result.exit_code != 0, combined
+    assert json_out.is_file(), combined
+    report = json.loads(json_out.read_text(encoding="utf-8"))
+    assert report["completion_status"] == "incomplete"
+    assert report["outcome"] == "inconclusive"
+    assert any(
+        token in combined.lower() for token in ("valid", "finding", "validation", "conform")
+    ), combined
 
 
 @pytest.mark.parametrize(
@@ -201,22 +226,9 @@ def test_cli_diff_review_json_validates_findings(
 
     combined = _plain(result.stdout + result.stderr)
     if expect_ok:
-        assert result.exit_code == 10, combined
-        assert json_out.is_file(), combined
-        payload = json.loads(json_out.read_text(encoding="utf-8"))
-        assert isinstance(payload.get("findings"), list)
-        validate_findings_export(payload)
-        for item in payload["findings"]:
-            assert isinstance(item.get("short_id"), str)
-            assert item["short_id"].startswith("MC-")
+        _assert_valid_json_export(result, json_out, combined)
     else:
-        assert result.exit_code != 0, combined
-        report = json.loads(json_out.read_text())
-        assert report["completion_status"] == "incomplete"
-        assert report["outcome"] == "inconclusive"
-        assert any(
-            token in combined.lower() for token in ("valid", "finding", "validation", "conform")
-        ), combined
+        _assert_invalid_json_report(result, json_out, combined)
 
 
 def test_cli_diff_review_help_lists_json() -> None:

@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from mergecraft.classify.triage import TriageDecision
+from mergecraft.config.env import ActionInputEnv
+from mergecraft.evidence.artifact import publish_review_artifact
 from mergecraft.evidence.run_packet import emit_run_packet, resolve_prepared_run_packet
 from mergecraft.findings.fix_brief import fix_brief_path
 from mergecraft.run_outcome import (
@@ -161,6 +163,19 @@ async def _publish(
         # #39 — opt-in, off by default, and never a gate: with `sarif_upload`
         # unset this returns before making any request.
         await upload_sarif(tool_context)
+        # Pull request artifacts prototype: opt-in (`review.artifacts` or the
+        # `review_artifacts` Action input), off by default. Publishing runs
+        # after the formal review and the checks exist, is pinned to the
+        # reviewed head and swallows every failure, so an unavailable preview or
+        # a rejected artifact can never change the review result. A run whose
+        # emitted evidence tripped the sink scan publishes nothing.
+        if prepared is not None and effective_sink_error is None:
+            await publish_review_artifact(
+                tool_context,
+                prepared,
+                settings=ctx.settings,
+                action_input=ActionInputEnv().review_artifacts,
+            )
         return str(written) if written else None
 
 
@@ -296,7 +311,9 @@ async def _publish_learnings_and_status(
         rejection_reason = tool_context.tool_state.finalize_failure
     review_run = tool_context.tool_state.selected_mode in {"Review", "IncrementalReview"}
     if rejection_reason is None and tool_context.tool_state.terminal_publication_failed:
-        rejection_reason = "terminal_publication_failed"
+        rejection_reason = (
+            tool_context.tool_state.terminal_publication_failure or "terminal_publication_failed"
+        )
     lite_run = tool_context.tool_state.lite_review is not None
     if (
         rejection_reason is None

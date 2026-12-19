@@ -162,7 +162,9 @@ def _cli_doc_documented_cli_paths() -> set[tuple[str, ...]]:
 
 def _auth_registry_providers() -> set[str]:
     providers: set[str] = set()
-    for command in auth_app.registered_commands:
+    commands = list(auth_app.registered_commands)
+    assert commands
+    for command in commands:
         assert command.name, "unnamed command under auth"
         providers.add(command.name)
     return providers
@@ -172,14 +174,14 @@ def _cli_doc_auth_providers() -> set[str]:
     """Return provider names documented for ``mergecraft auth`` in ``docs/cli.md``."""
     text = _cli_doc_text()
     row_match = re.search(r"^\|\s*`mergecraft auth <provider>`.*$", text, re.MULTILINE)
-    if row_match:
-        paren_match = re.search(r"\(([^)]*)\)", row_match.group(0))
-        assert paren_match, (
-            f"CLI doc auth row has no parenthetical provider list: {row_match.group(0)!r}"
-        )
-        return {name.strip().strip("`") for name in paren_match.group(1).split(",") if name.strip()}
-    documented_paths = _cli_doc_documented_cli_paths()
-    return {path[1] for path in documented_paths if len(path) >= 2 and path[0] == "auth"}
+    if row_match is None:
+        documented_paths = _cli_doc_documented_cli_paths()
+        return {path[1] for path in documented_paths if len(path) >= 2 and path[0] == "auth"}
+    paren_match = re.search(r"\(([^)]*)\)", row_match.group(0))
+    assert paren_match, (
+        f"CLI doc auth row has no parenthetical provider list: {row_match.group(0)!r}"
+    )
+    return {name.strip().strip("`") for name in paren_match.group(1).split(",") if name.strip()}
 
 
 # ---------------------------------------------------------------------------

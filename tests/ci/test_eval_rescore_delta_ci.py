@@ -100,10 +100,11 @@ print(payload)
     assert _git(repo, "rev-parse", "--abbrev-ref", "HEAD") == original_ref
     assert _git(repo, "status", "--porcelain") == ""
     assert (repo / latest).read_text() == "head baseline\n"
-    if not fail_base:
-        assert json.loads((results_dir / "rescore-base.json").read_text())["commit"] == base
-        assert json.loads((results_dir / "rescore-head.json").read_text())["commit"] == head
-        assert "Pass-rate" in summary.read_text()
+    assert fail_base or (
+        json.loads((results_dir / "rescore-base.json").read_text())["commit"] == base
+        and json.loads((results_dir / "rescore-head.json").read_text())["commit"] == head
+        and "Pass-rate" in summary.read_text()
+    )
 
 
 def test_rescore_delta_cli_prints_summary_on_stdout(tmp_path: Path) -> None:

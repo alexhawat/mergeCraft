@@ -15,7 +15,7 @@ from tests.cli.support_agent_roster import (
     register_nous_model,
     write_config,
 )
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 from mergecraft.cli.app import app
 from mergecraft.cli.exits import CLI_SUCCESS_EXIT_CODE
@@ -29,7 +29,7 @@ runner = CliRunner()
 _DUMB_ENV = {"TERM": "dumb", "NO_COLOR": "1"}
 
 
-def _invoke(*argv: str) -> object:
+def _invoke(*argv: str) -> Result:
     return runner.invoke(app, list(argv), env=_DUMB_ENV)
 
 
@@ -85,7 +85,7 @@ def test_after_unknown_agent_is_load_time_error(tmp_path: Path, monkeypatch: Mon
             },
         },
     }
-    with pytest.raises(Exception, match=r"unknown|after|missing-agent"):
+    with pytest.raises(mod.AgentRosterError, match=r"unknown|after|missing-agent"):
         mod.load_roster(raw)
 
 
@@ -106,7 +106,7 @@ def test_after_cycle_is_load_time_error(tmp_path: Path, monkeypatch: MonkeyPatch
             },
         },
     }
-    with pytest.raises(Exception, match=r"cycle|after"):
+    with pytest.raises(mod.AgentRosterError, match=r"cycle|after"):
         mod.load_roster(raw)
 
 

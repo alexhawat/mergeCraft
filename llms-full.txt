@@ -66,7 +66,7 @@ and Claude Code for `anthropic`
 1. **Install the CLI and scaffold the repo:**
 
 ```bash
-uv tool install mergecraft-action==0.1.0a8
+uv tool install mergecraft-action==0.1.0a9
 mergecraft init   # writes .mergecraft/config.yaml + .github/workflows/mergecraft.yml, no secrets
 ```
 
@@ -103,7 +103,7 @@ mergecraft doctor   # git, providers, analyzers, auth, config, workflow auth, MC
    `@mergecraft review` comments.
 
 Docs on `main` may describe unreleased behavior; the
-[Release documentation](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a8/docs) match
+[Release documentation](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a9/docs) match
 this install. Offline first: `mergecraft review --dry-run` prints the review prompt
 with no credential. Something wrong? [`docs/troubleshooting.md`](docs/troubleshooting.md).
 
@@ -121,7 +121,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
+      - uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
 ```
 
 For ignore paths, comment triggers and hardened workflows, see the [workflow guide](docs/workflows.md).
@@ -171,7 +171,7 @@ completion; `mergecraft --help-all` lists them, and the
 |---|---|
 | 🔍 **Deep PR review** | Correctness, risk, [blast radius](docs/glossary.md#blast-radius) and hygiene lenses; inline findings + narrative verdict |
 | ✅ **[Structural approval gate](docs/glossary.md#structural-approval-gate)** | `mergecraft-approval` is a pure function of typed findings |
-| 🛡️ **Trust tiers** | Fork PRs degrade to untrusted: no secrets, read-only analyzers; `mergecraft review` also works offline |
+| 🛡️ **Trust tiers** | Fork PRs get no secrets and no review, and a fork PR must not report a passing check; `mergecraft review` also works offline |
 | 🤖 **Agent-native** | `--agent` JSONL protocol, contractual exit codes, MCP server, shipped skill + plugin |
 | 🌐 **Opt-in extras** | SARIF upload, tracing ([`docs/TRACING.md`](docs/TRACING.md)) |
 | 💻 **CLI only** | The repository map and call graph (`mergecraft context`), behaviour verification ([`docs/verify-behavior.md`](docs/verify-behavior.md)), and the `friend` editor ([`docs/friend.md`](docs/friend.md)) are experimental and not available in the Action |
@@ -276,12 +276,12 @@ Use this when asked to add AI PR review to another repository.
    CLI binary is still `mergecraft`:
 
    ```bash
-   uv tool install mergecraft-action==0.1.0a8
+   uv tool install mergecraft-action==0.1.0a9
    mergecraft --install-completion   # optional shell completion
    ```
 
    Docs on `main` may describe unreleased behavior. Use the
-   [matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a8/docs)
+   [matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a9/docs)
    for this install; do not assume newer CLI flags or fixes are included.
 
    To run an unreleased commit instead, pin the distribution to the repository:
@@ -566,6 +566,14 @@ second refusal falls back to a body-only review (`publicationIncomplete`), and
 a run whose published review is missing any recorded finding inline ends
 `inconclusive`. Each fresh run still posts its own review.
 
+**GitHub rate limits.** A review write refused with a rate limit waits for the reset
+GitHub names when it fits the run's budget (`min(900 s, time left before the run deadline
+minus 120 s)`, or 60 s when the run has no deadline); a primary limit's reset wait is
+padded by one second. A reset beyond the budget stops the write at once with a named
+rate-limit error reporting the reset time in UTC, instead of waiting and re-sending a
+refusal GitHub will repeat. Read retries follow the same rule within their 60 s cap; a
+`Retry-After` within the budget is still honoured as asked.
+
 **Changed-line coverage.** A verdict is only worth reading if the whole change
 reached the reviewer. At the end of the run mergeCraft accounts for every
 changed hunk of the PR diff: a hunk is *covered* only when every added line in
@@ -593,6 +601,10 @@ it (`Coverage: 41/44 hunks, 3 uncovered → inconclusive`) and the packet's
 to keep the verdict and only report the gap. Claude's, Gemini's and Cursor's
 native reads are not observed, so a reviewer that reads only that way ends
 `not_observed` and `inconclusive`.
+
+On a promotion, `review.promotionCredit` (off by default) lets the gate skip files
+that only already-reviewed pull requests touched; see
+[Promotion credit](workflows.md#promotion-credit).
 
 **Deterministic triage before dispatch (`review.fastPath`).** Off by default.
 When enabled in the operator's base-side config (a `pull_request_target`
@@ -1900,10 +1912,15 @@ by `review.roundBudgets`**, and spent on `Critical` before `Major`. **Cost:** on
 more than the round budget of blocking findings, the overflow publishes unverified — the
 alternative (unbounded judge dispatches on the worst diffs) is worse.
 
-**A `drop` is durable.** It writes the verifier's reason under `WITHDRAWN_FINDINGS_HEADING` with
-the finding's own fingerprint, so the same claim is skipped before verification on every later
-run — the same section, parser and identity analyzer suppression already uses. Verifying a
-finding the author refuted last month is the failure this prevents.
+**A `drop` is durable only when its learnings file is committed to the base branch.** It writes
+the verifier's reason under `## Withdrawn review findings (known non-issues)` with the finding's
+own fingerprint, so the same claim is skipped before verification on every later run that reads
+that learnings file — the same section, parser and identity analyzer suppression already uses.
+On a pull-request event the learnings file comes from the base commit (the pull request's own
+copy never steers the review), and the run's write is workspace-local and ephemeral: it is
+returned as a learnings delta in the review body. The drop therefore survives on later runs
+only once the updated learnings file is committed to the base branch; verifying a finding the
+author refuted last month is the failure this prevents.
 
 ## Recall pass — the verifier's mirror
 
@@ -2119,6 +2136,12 @@ Major finding still yields `failure`. `review.coverage.onIncomplete`
 snapshot. The packet's `coverage` section (see
 [`evidence-packet.md`](evidence-packet.md)) records the totals and every
 uncovered range with its cause.
+
+A promotion sums pull requests that were each reviewed already. With
+`review.promotionCredit` on, a hunk nothing read is credited instead of uncovered
+when every merge that touched its file is proven clean and carries a trusted pass.
+Credited hunks are counted apart from read ones, need at least one observed read in
+the run, and never stand in for the verdict.
 
 ### Deterministic triage
 
@@ -2889,13 +2912,15 @@ depends on what the upstream CLI emits; this table pins the version the
 plan was authored against and the per-event coverage each driver
 delivers today.
 
+<!-- BEGIN:driver-pins -->
 | Driver   | CLI version pinned        | Streaming flag                                | Coverage                                                                                  |
 | -------- | ------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `claude` | Claude Code 2.1.226       | `--print --verbose --output-format stream-json` | **Per-event**: one `provider.call` / `llm.call` per API message (`message.id`), opened by its first `assistant` snapshot and closed once the `user` message answering its tool calls arrives; one `tool.call` per `tool_use` block, closed by the matching `tool_result` block (failed when `is_error`). `Read`/`Glob`/`Grep` paths also feed the read-boundary audit, which warns on a read outside the checkout and run tmpdir; a read of a large tool result the CLI saved in this session's own `tool-results` directory under its config dir is recorded but not warned about. Several snapshots of one message, or the same message also sent as streaming-API events (`stream_event`, with `--include-partial-messages`), make one span and count its tokens once. Authoritative usage from the final `result` event. |
-| `codex`  | codex-cli 0.146.0         | `codex exec --json`                           | **Per-event**: one `llm.call` per `thread.started`; one `tool.call` per `item.started`/`item.completed`. Authoritative usage from the `turn.completed` event. |
-| `gemini` | gemini-cli 0.53.0         | `-p <prompt> --output-format stream-json`     | **Per-event**: one `llm.call` per `init`; one `tool.call` per `tool_use`/`tool_result`. Final usage from the `result` event. |
-| `opencode` | @opencode/cli 2.0.29    | `opencode run --standalone --format json` (1.x: HTTP via serve) | **Run-level only** — opencode's events are partial, so the driver degrades to a `run`-level span per `agent.attempt`. The HTTP polling path emits no NDJSON stream to consume. On 2.x, the opt-in [OpenTelemetry plugin](#opencode-plugin-spans) adds per-step and per-tool spans from inside the run. |
+| `claude` | Claude Code 2.1.346 | `--print --verbose --output-format stream-json` | **Per-event**: one `provider.call` / `llm.call` per API message (`message.id`), opened by its first `assistant` snapshot and closed once the `user` message answering its tool calls arrives; one `tool.call` per `tool_use` block, closed by the matching `tool_result` block (failed when `is_error`). `Read`/`Glob`/`Grep` paths also feed the read-boundary audit, which warns on a read outside the checkout and run tmpdir; a read of a large tool result the CLI saved in this session's own `tool-results` directory under its config dir is recorded but not warned about. Several snapshots of one message, or the same message also sent as streaming-API events (`stream_event`, with `--include-partial-messages`), make one span and count its tokens once. Authoritative usage from the final `result` event. |
+| `codex`  | codex-cli 0.177.3 | `codex exec --json`                           | **Per-event**: one `llm.call` per `thread.started`; one `tool.call` per `item.started`/`item.completed`. Authoritative usage from the `turn.completed` event. |
+| `gemini` | gemini-cli 0.70.0 | `-p <prompt> --output-format stream-json`     | **Per-event**: one `llm.call` per `init`; one `tool.call` per `tool_use`/`tool_result`. Final usage from the `result` event. |
+| `opencode` | @opencode/cli 2.5.1 | `opencode run --standalone --format json` (1.x: HTTP via serve) | **Run-level only** — opencode's events are partial, so the driver degrades to a `run`-level span per `agent.attempt`. The HTTP polling path emits no NDJSON stream to consume. On 2.x, the opt-in [OpenTelemetry plugin](#opencode-plugin-spans) adds per-step and per-tool spans from inside the run. |
 | `cursor` | (cloud)                   | n/a — Cursor Cloud HTTP polling               | **Run-level only** — no local streaming; the driver intentionally does not change its read path. |
+<!-- END:driver-pins -->
 
 Graceful degradation is the contract: a driver that cannot stream (or
 whose CLI's event shapes are not granular enough) emits run-level
@@ -3443,7 +3468,7 @@ PyPI carries the pre-release `mergecraft-action` (the CLI binary stays
 `mergecraft`):
 
 ```bash
-uv tool install mergecraft-action==0.1.0a8
+uv tool install mergecraft-action==0.1.0a9
 mergecraft --install-completion   # bash/zsh/fish — see --show-completion
 mergecraft init   # writes .mergecraft/config.yaml + .github/workflows/mergecraft.yml
 ```
@@ -3453,7 +3478,7 @@ interpreter paths where the console script is not on `PATH`.
 
 Docs on `main` may describe unreleased behavior, including CLI selection rules
 and review fixes that this alpha does not contain. Use the
-[matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a8/docs)
+[matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a9/docs)
 for the installed version.
 
 For intentional development testing, replace `<full-commit-sha>` below with
@@ -3463,6 +3488,19 @@ separate from the published alpha above:
 ```bash
 uv tool install "mergecraft-action @ git+https://github.com/alexhawat/mergeCraft@<full-commit-sha>"
 ```
+
+Builds stamp the commit and tree state into the installed package: a tree with
+a modified tracked file or an untracked, not-ignored file produces a dirty
+stamp. `mergecraft --version` prints `(<short-sha>, dirty)` for such a build,
+and `mergecraft version --format json` reports `"dirty": true`; a clean release
+wheel carries the full commit and `"dirty": false`. The release workflow refuses
+a dirty or unstamped wheel before publishing.
+
+Runtime dependencies are declared as bounded ranges (`>=L,<U`) in
+`pyproject.toml`; the exact tested set lives in `uv.lock` and `make lockcheck`
+keeps the lock current. The `Lowest dependencies (py3.11)` CI job resolves each
+runtime dependency at its declared lower bound on Python 3.11, audits that
+resolved set, and runs the unit suite.
 
 Then store a provider credential, make sure the workflow passes it, and open a
 pull request:
@@ -3731,7 +3769,7 @@ For the common single-provider case, two top-level `with:` inputs map
 onto the singleton env vars — no need to name them in `env:`:
 
 ```yaml
-- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
+- uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
   with:
     model: default/your-model-id
     provider_base_url: https://api.example.com/v1
@@ -3798,7 +3836,7 @@ Two distinct OpenAI-compatible providers in one workflow (e.g. MiniMax
 and Nous alongside OpenAI):
 
 ```yaml
-- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
+- uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
   with:
     model: provider_1/deepseek-v4-flash           # active provider_1
   env:
@@ -3878,7 +3916,7 @@ modelFallbacks:
 ```yaml
 # .github/workflows/mergecraft.yml — a single ``uses:`` step walks the
 # chain. ``model:`` is the head; the configured tail follows.
-- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
+- uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
   with:
     model: anthropic/claude-sonnet        # ← chain head (your pick)
     # model_pin: enabled                 # ← uncomment to collapse to one model
@@ -3909,7 +3947,7 @@ semantics, set `model_pin: enabled` on the `with:` block, or
 `modelPin: true` in `.mergecraft/config.yaml` (the action input wins):
 
 ```yaml
-- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
+- uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
   with:
     model: anthropic/claude-sonnet
     model_pin: enabled                 # ← chain collapses to [claude-sonnet]
@@ -3954,9 +3992,11 @@ but this is not a security boundary: GitHub pull-request write permission also
 allows APPROVE, and a compromised review action can forge its own checks.
 
 This repository has no separate approval App. Do not treat a review from the
-reviewer App as privileged approval in repository policy: the `mergecraft review`
-status check is the merge gate, and an App review is not an eligible CODEOWNER
-approval. App registration, installation and secret entry are operator steps;
+reviewer App as privileged approval in repository policy: the product's merge
+gate is the `mergecraft-approval` check run (with the companion `mergecraft`
+check run), and an App review is not an eligible CODEOWNER approval. The
+`mergecraft review` name is this repository's workflow job name, not a commit
+status. App registration, installation and secret entry are operator steps;
 merging workflow code does not configure the App. Validate checks and review
 authorship on a benign same-repository PR after the workflow reaches the default
 branch. Do not retire the old PAT secret until all users of it have been

@@ -110,8 +110,9 @@ class Discussion:
     def respond(self, request: httpx.Request) -> httpx.Response:
         url = request.url
         path = url.path
-        if url.host in {"inference.example", "opencode.ai", "api.openai.com"}:
-            assert request.method == "POST"
+        is_model_host = url.host in {"inference.example", "opencode.ai", "api.openai.com"}
+        assert not is_model_host or request.method == "POST"
+        if is_model_host:
             self.model_http.append(request)
             self.model_requests.append(json.loads(request.content))
             if self.after_generation:

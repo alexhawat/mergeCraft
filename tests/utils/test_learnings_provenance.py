@@ -45,7 +45,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -272,10 +272,10 @@ async def test_entry_without_maintainer_provenance_is_quarantined(
     # the audit can grep for. The test intentionally pins the
     # section-name contract so the operator's audit tooling does not
     # drift from the implementation.
-    if staging_section:
-        assert quarantined_entry in staging_section, (
-            f"quarantined entry not found in staging section.\nWritten file:\n{written}"
-        )
+    assert staging_section, f"missing staging section.\nWritten file:\n{written}"
+    assert quarantined_entry in staging_section, (
+        f"quarantined entry not found in staging section.\nWritten file:\n{written}"
+    )
     assert quarantined_entry not in active_section, (
         f"quarantined entry appeared in the active section — "
         f"provenance gate failed.\nWritten file:\n{written}"
@@ -611,28 +611,24 @@ def test_influence_listing_names_seeded_entries(
     # The listing must name the heading. JSON output is the
     # audit-friendly path; the test accepts either JSON or a
     # human-readable listing.
-    if out.lstrip().startswith("["):
+    is_json = out.lstrip().startswith("[")
+    payload: Any = None
+    if is_json:
         try:
             payload = json.loads(out)
         except json.JSONDecodeError:
             payload = None
-        assert payload is not None, f"influence listing emitted JSON but it did not parse: {out!r}"
-        joined = json.dumps(payload)
-        assert active_entry_heading in joined, (
-            f"influence listing missing the active entry heading {active_entry_heading!r} "
-            f"in JSON output: {out!r}"
-        )
-        assert "1234567890" in joined, (
-            f"influence listing missing the originating run id in JSON output: {out!r}"
-        )
-    else:
-        assert active_entry_heading in out, (
-            f"influence listing missing the active entry heading {active_entry_heading!r}.\n"
-            f"Listing:\n{out}"
-        )
-        assert "1234567890" in out, (
-            f"influence listing missing the originating run id.\nListing:\n{out}"
-        )
+    assert not is_json or payload is not None, (
+        f"influence listing emitted JSON but it did not parse: {out!r}"
+    )
+    listing_text = json.dumps(payload) if is_json else out
+    assert active_entry_heading in listing_text, (
+        f"influence listing missing the active entry heading {active_entry_heading!r}.\n"
+        f"Listing:\n{out}"
+    )
+    assert "1234567890" in listing_text, (
+        f"influence listing missing the originating run id.\nListing:\n{out}"
+    )
 
 
 # ── W5.8 — provenance module is collectable. ──────────────────────────────

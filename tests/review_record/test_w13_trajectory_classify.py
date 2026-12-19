@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from mergecraft.agents import gates
 from mergecraft.evidence.trajectory_audit import audit_trajectory
 from tests.evidence.test_trajectory import _audit, _call, _record
 from tests.review_record.conftest import require_symbol, trajectory_record_from_fixture
 
 
-def _blocking_findings(findings: list[object]) -> list[object]:
-    return list(require_symbol(gates, "blocking_findings")(findings))  # type: ignore[arg-type]
+def _blocking_findings(findings: list[Any]) -> list[Any]:
+    return list(require_symbol(gates, "blocking_findings")(findings))
 
 
 def test_schema_rejection_self_corrected_within_three_calls_produces_no_finding() -> None:
@@ -71,9 +73,10 @@ def test_guard_refusal_produces_at_most_trivial_run_scoped_observation() -> None
         f for f in findings if "git" in f.message.lower() or f.rule_id == "ignored-tool-error"
     ]
     assert len(matched) <= 1
-    for finding in matched:
-        assert finding.severity == "Trivial"
-        assert getattr(finding, "scope", "change") == "run"
+    assert all(
+        finding.severity == "Trivial" and getattr(finding, "scope", "change") == "run"
+        for finding in matched
+    )
 
 
 def test_bubblewrap_namespace_failure_produces_one_rolled_up_environment_finding() -> None:

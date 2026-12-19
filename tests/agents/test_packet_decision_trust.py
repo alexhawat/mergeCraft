@@ -167,9 +167,7 @@ def test_hypothesis_auto_merge_implies_positive_decision(
         decision = packet_approval(packet, run_succeeded=run_ok, tier=tier)
     attached = packet.model_copy(update={"decision": decision})
     action = decide_action(attached, policy=DEFAULT_GATE_POLICIES)
-    if should_merge:
-        assert action == GateAction.AUTO_MERGE
-        assert attached.decision is not None
-        assert attached.decision.verdict == "success"
-    else:
-        assert action != GateAction.AUTO_MERGE
+    assert action == GateAction.AUTO_MERGE if should_merge else action != GateAction.AUTO_MERGE
+    assert not should_merge or (
+        attached.decision is not None and attached.decision.verdict == "success"
+    )

@@ -36,7 +36,7 @@ import json
 import os
 import shutil
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from loguru import logger
@@ -53,6 +53,7 @@ from mergecraft.config.settings import (
     RepoSettings,
     RunContextData,
 )
+from mergecraft.errors import ConfigurationError
 from mergecraft.main import MainResult, RunContext, RunOutcome
 from mergecraft.mcp.tool_state import ProgressComment as CtxProgressComment
 from mergecraft.mcp.tool_state import init_tool_state
@@ -91,7 +92,7 @@ async def test_run_context_carries_every_phase_input(
     a phase boundary, or fails to carry it forward at all, turns this red.
     """
     settings = RepoSettings(
-        analyzers=AnalyzersSettings(sarif_upload=True),
+        analyzers=AnalyzersSettings(sarifUpload=True),
     )
     explicit_model = "anthropic/claude-sonnet"
     rec = await run_main_for_test(
@@ -161,7 +162,7 @@ async def test_credential_phase_passes_trusted_capabilities_to_token_resolution(
     rec = await run_main_for_test(
         monkeypatch=monkeypatch,
         tmp_path=tmp_path,
-        settings=RepoSettings(analyzers=AnalyzersSettings(sarif_upload=True)),
+        settings=RepoSettings(analyzers=AnalyzersSettings(sarifUpload=True)),
         event_name="workflow_dispatch",
         event_payload={"action": "workflow_dispatch"},
         env={"INPUT_STATUS_CHECKS": "enabled"},
@@ -473,7 +474,7 @@ async def test_execute_agent_preserves_deadline_semantics(
     within_budget = await run_main_for_test(
         monkeypatch=monkeypatch,
         tmp_path=within_budget_dir,
-        settings=RepoSettings(setup_script="echo setup", setup_timeout_s=1),
+        settings=RepoSettings(setup_script="echo setup", setupTimeout=1),
         event_name="workflow_dispatch",
         event_payload={"action": "workflow_dispatch"},
         env={"INPUT_TIMEOUT": "2s"},
@@ -495,7 +496,7 @@ async def test_execute_agent_preserves_deadline_semantics(
     over_budget = await run_main_for_test(
         monkeypatch=monkeypatch,
         tmp_path=over_budget_dir,
-        settings=RepoSettings(setup_script="echo setup", setup_timeout_s=3),
+        settings=RepoSettings(setup_script="echo setup", setupTimeout=3),
         event_name="workflow_dispatch",
         event_payload={"action": "workflow_dispatch"},
         env={"INPUT_TIMEOUT": "4s"},
@@ -578,7 +579,9 @@ async def test_main_result_is_unchanged_for_each_run_outcome(
         "timed_out": {"agent": FakeAgent(delay_s=5.0), "env": {"INPUT_TIMEOUT": "1s"}},
         "configuration_error": {"env": {"INPUT_TIMEOUT": "not-a-duration"}},
         "inconclusive": {"prep_failure": "pip install -r requirements.txt failed (exit 1)"},
-        "infra_error": {"agent": FakeAgent(result=RuntimeError("provider API unreachable"))},
+        "infra_error": {
+            "agent": FakeAgent(result=cast("AgentResult", RuntimeError("provider API unreachable")))
+        },
     }
     # `timed_out` / `configuration_error` (bad timeout) / `infra_error` (an
     # agent exception) all reach `main()`'s *outer* `except Exception:`
@@ -769,7 +772,9 @@ class TestFinalizeCarriesTheVerdictDiagnostic:
             "inconclusive": {"prep_failure": "install failed"},
         }
         observed: dict[str, str | None] = {}
-        for name, kwargs in scenarios.items():
+        scenario_items = list(scenarios.items())
+        assert scenario_items
+        for name, kwargs in scenario_items:
             scenario_tmp = tmp_path / name
             scenario_tmp.mkdir()
             rec = await run_main_for_test(monkeypatch=monkeypatch, tmp_path=scenario_tmp, **kwargs)
@@ -785,7 +790,14 @@ class TestFinalizeCarriesTheVerdictDiagnostic:
         [
             ("timed_out", {"agent": FakeAgent(delay_s=5.0), "env": {"INPUT_TIMEOUT": "1s"}}),
             ("configuration_error", {"env": {"INPUT_TIMEOUT": "not-a-duration"}}),
-            ("infra_error", {"agent": FakeAgent(result=RuntimeError("provider unreachable"))}),
+            (
+                "infra_error",
+                {
+                    "agent": FakeAgent(
+                        result=cast("AgentResult", RuntimeError("provider unreachable"))
+                    )
+                },
+            ),
         ],
     )
     async def test_runs_that_never_classified_carry_no_code(
@@ -956,7 +968,7 @@ async def test_resolve_credentials_binds_the_target_pr_before_the_invariant(
     """
     scm = _StubScm(pull=_pull_metadata(number=7, fork=True))
 
-    with pytest.raises(Exception, match=r"fork") as excinfo:
+    with pytest.raises(ConfigurationError, match=r"fork") as excinfo:
         await _drive_credentials(
             monkeypatch=monkeypatch,
             tmp_path=tmp_path,
@@ -975,7 +987,7 @@ async def test_resolve_credentials_refuses_when_the_pr_fetch_fails(
     """TB-D2 — a fetch failure leaves the event unbound and floors a credentialed run."""
     scm = _StubScm(fail=True)
 
-    with pytest.raises(Exception, match=r"unbound|could not be bound") as excinfo:
+    with pytest.raises(ConfigurationError, match=r"unbound|could not be bound") as excinfo:
         await _drive_credentials(
             monkeypatch=monkeypatch,
             tmp_path=tmp_path,
@@ -1074,7 +1086,7 @@ async def test_resolve_credentials_refuses_a_dispatch_fork_from_the_composed_pro
     """F1 — a fork dispatch named only in the payload prompt is floored and refused."""
     scm = _StubScm(pull=_pull_metadata(number=7, fork=True))
 
-    with pytest.raises(Exception, match=r"fork") as excinfo:
+    with pytest.raises(ConfigurationError, match=r"fork") as excinfo:
         await _drive_credentials(
             monkeypatch=monkeypatch,
             tmp_path=tmp_path,
@@ -1095,7 +1107,7 @@ async def test_resolve_credentials_refuses_a_dispatch_when_the_fetch_fails(
     """F1 — a fetch failure leaves the dispatch unbound and names the PR."""
     scm = _StubScm(fail=True)
 
-    with pytest.raises(Exception, match=r"unbound|could not be bound") as excinfo:
+    with pytest.raises(ConfigurationError, match=r"unbound|could not be bound") as excinfo:
         await _drive_credentials(
             monkeypatch=monkeypatch,
             tmp_path=tmp_path,

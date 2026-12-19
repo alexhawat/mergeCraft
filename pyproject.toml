@@ -7,7 +7,7 @@ path = "scripts/hatch_build.py"
 
 [project]
 name = "mergecraft-action"
-version = "0.1.0a9.dev0"
+version = "0.1.0a10.dev0"
 description = "Standalone BYOK GitHub Action for AI-powered PR review (mergeCraft)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -25,35 +25,35 @@ classifiers = [
     "Topic :: Software Development :: Quality Assurance",
 ]
 dependencies = [
-    "loguru==0.8.0",
-    "httpx==0.29.0",
+    "loguru>=0.8.0,<0.9",
+    "httpx>=0.29.0,<0.30",
     # security/egress.py subclasses the private httpcore._backends.base.NetworkBackend,
     # so httpcore is declared directly rather than left to httpx's transitive tree.
-    "httpcore==1.0.9",
-    "rich==15.0.0",
-    "typer==0.29.3",
-    "pyyaml==6.0.4",
-    "pydantic==2.14.4",
+    "httpcore>=1.0.9,<1.1",
+    "rich>=15.0.0,<16.0",
+    "typer>=0.29.0,<0.30",
+    "pyyaml>=6.0,<7.0",
+    "pydantic>=2.14.0,<3.0",
     # Imported by src/mergecraft/config/env/ (the typed settings layer).
-    "pydantic-settings==2.16.4",
-    "fastapi==0.168.0",
-    "uvicorn[standard]==0.56.0",
-    "starlette==1.10.0",
-    "jsonschema==4.26.0",
-    "semver==3.2.1",
-    "python-dotenv==1.2.4",
-    # Transitive runtime requirement of httpx and starlette; the exact pin is policy.
-    "anyio==4.16.0",
-    "defusedxml==0.7.1",
-    "tenacity==9.2.1",
-    "pyjwt[crypto]==2.15.1",
-    "tree-sitter==0.27.0",
-    "tree-sitter-python==0.25.0",
-    "typing-extensions==4.16.0",
-    "typesafe-sdk==0.7.6",
+    "pydantic-settings>=2.16.0,<3.0",
+    "fastapi>=0.168.0,<0.169",
+    "uvicorn[standard]>=0.56.0,<0.57",
+    "starlette>=1.10.0,<2.0",
+    "jsonschema>=4.26.0,<5.0",
+    "semver>=3.2.0,<3.3",
+    "python-dotenv>=1.2.2,<2.0",
+    # Transitive runtime requirement of httpx and starlette; the bounded range is policy.
+    "anyio>=4.16.0,<5.0",
+    "defusedxml>=0.7.0,<0.8",
+    "tenacity>=9.2.1,<10.0",
+    "pyjwt[crypto]>=2.15.0,<3.0",
+    "tree-sitter>=0.27.0,<0.28",
+    "tree-sitter-python>=0.25.0,<0.26",
+    "typing-extensions>=4.16.0,<5.0",
+    "typesafe-sdk>=0.7.0,<0.8",
     # CDP transport for the host-Chrome verify driver (`mergecraft.browser.cdp`).
-    # Pinned to the version already locked transitively via uvicorn[standard].
-    "websockets==17.4",
+    # Range aligned with the version locked transitively via uvicorn[standard].
+    "websockets>=17.4,<18.0",
 ]
 
 [project.urls]
@@ -130,20 +130,73 @@ override-dependencies = ["filelock>=4.3"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mergecraft"]
-# Maintainer commands and support modules run from the checkout, not the wheel.
-# Corpus readers and quality metrics remain available for benchmark/live consumers.
+# The wheel ships exactly the static import closure of the installed entry points
+# (scripts/check_wheel_contents.py; `make wheel-contents-check`). Maintainer
+# commands and eval-only modules run from the checkout, not the wheel.
 exclude = [
-    "src/mergecraft/cli/eval_cmd.py",
+    "src/mergecraft/agents/catalog_docs.py",
+    "src/mergecraft/agents_sdk/harvest_budget.py",
+    "src/mergecraft/agents_sdk/mcp_stdio.py",
     "src/mergecraft/analyzers/catalog_docs.py",
+    "src/mergecraft/cli/eval_cli_output.py",
+    "src/mergecraft/cli/eval_cmd.py",
+    "src/mergecraft/cli/eval_detection_cmd.py",
+    "src/mergecraft/cli/eval_gate_cmd.py",
+    "src/mergecraft/data/example_workflows/__init__.py",
+    "src/mergecraft/evals/adjudication.py",
+    "src/mergecraft/evals/adversarial.py",
+    "src/mergecraft/evals/adversarial_corpora.py",
+    "src/mergecraft/evals/artifacts.py",
+    "src/mergecraft/evals/benchmark.py",
+    "src/mergecraft/evals/campaign.py",
+    "src/mergecraft/evals/campaign_metrics.py",
+    "src/mergecraft/evals/convergence.py",
+    "src/mergecraft/evals/convergence_benchmark.py",
+    "src/mergecraft/evals/convergence_store.py",
+    "src/mergecraft/evals/corpora.py",
+    "src/mergecraft/evals/finding_rows.py",
+    "src/mergecraft/evals/flywheel.py",
+    "src/mergecraft/evals/gate.py",
+    "src/mergecraft/evals/human_batch.py",
+    "src/mergecraft/evals/incident.py",
+    "src/mergecraft/evals/judge_calibration.py",
+    "src/mergecraft/evals/labelling.py",
+    "src/mergecraft/evals/lens_capability.py",
+    "src/mergecraft/evals/lens_capability_benchmark.py",
+    "src/mergecraft/evals/live_detection/__init__.py",
+    "src/mergecraft/evals/live_detection/compare.py",
+    "src/mergecraft/evals/live_detection/confidence.py",
+    "src/mergecraft/evals/live_detection/cost.py",
+    "src/mergecraft/evals/live_detection/mining.py",
+    "src/mergecraft/evals/live_detection/replay.py",
+    "src/mergecraft/evals/live_detection/results.py",
+    "src/mergecraft/evals/live_detection/runner.py",
+    "src/mergecraft/evals/live_detection/schema.py",
+    "src/mergecraft/evals/live_detection/scoring.py",
+    "src/mergecraft/evals/live_detection/split.py",
+    "src/mergecraft/evals/live_detection/storage.py",
+    "src/mergecraft/evals/live_detection/stub_reviewer.py",
+    "src/mergecraft/evals/live_detection/tracing.py",
+    "src/mergecraft/evals/live_run.py",
     "src/mergecraft/evals/mcp_public.py",
+    "src/mergecraft/evals/publication.py",
+    "src/mergecraft/evals/quality_metrics.py",
+    "src/mergecraft/evals/release.py",
+    "src/mergecraft/evals/rescore_delta.py",
+    "src/mergecraft/evals/scoring.py",
+    "src/mergecraft/evals/skill.py",
     "src/mergecraft/evals/skill_taxonomy_gate.py",
-    "src/mergecraft/utils/git_ref.py",
+    "src/mergecraft/evals/trajectory_scoring.py",
+    "src/mergecraft/evidence/shadow_compare.py",
+    "src/mergecraft/evidence/trajectory_constraints.py",
+    "src/mergecraft/findings/precision_corpus.py",
     "src/mergecraft/integrations/live_providers.py",
     "src/mergecraft/mcp/codegen.py",
-    "src/mergecraft/evidence/shadow_compare.py",
-    "src/mergecraft/evals/human_batch.py",
-    "src/mergecraft/evals/skill.py",
-    "src/mergecraft/agents/catalog_docs.py",
+    "src/mergecraft/utils/agent_resolve.py",
+    "src/mergecraft/utils/git_ref.py",
+    "src/mergecraft/utils/path_globs.py",
+    "src/mergecraft/utils/risk_bands.py",
+    "src/mergecraft/verify/extra.py",
 ]
 artifacts = [
     "src/mergecraft/skills/**/*.md",
@@ -155,8 +208,6 @@ artifacts = [
 ]
 
 [tool.hatch.build.targets.wheel.force-include]
-"evals/cases/adversarial" = "mergecraft/evals/cases/adversarial"
-"evals/corpora/recall_pass_corpus.json" = "mergecraft/evals/fixtures/recall_pass_corpus.json"
 "integrations/opencode" = "mergecraft/data/opencode"
 
 [tool.hatch.build.targets.sdist]

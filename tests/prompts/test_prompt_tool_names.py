@@ -93,12 +93,10 @@ def _registered_tool_names() -> set[str]:
 
 
 def _rendered_prompt(mode_name: str) -> str:
-    for mode in compute_modes("claude"):
-        if mode.name == mode_name:
-            assert mode.prompt is not None, f"mode {mode_name!r} rendered no prompt"
-            return mode.prompt
-    msg = f"mode {mode_name!r} missing from compute_modes"
-    raise AssertionError(msg)
+    mode = next((item for item in compute_modes("claude") if item.name == mode_name), None)
+    assert mode is not None, f"mode {mode_name!r} missing from compute_modes"
+    assert mode.prompt is not None, f"mode {mode_name!r} rendered no prompt"
+    return mode.prompt
 
 
 def test_every_production_mode_has_a_template() -> None:
@@ -169,16 +167,17 @@ def test_pr_summary_format_has_no_bare_registered_tool_names() -> None:
 @pytest.mark.parametrize("signed", [False, True], ids=["unsigned", "signed"])
 def test_full_system_prompt_names_only_live_git_tools(agent_id: str, signed: bool) -> None:
     from mergecraft.config.settings import RepoInfo, RepoSettings
-    from mergecraft.types import format_mcp_tool_ref
+    from mergecraft.types import AgentId, format_mcp_tool_ref
     from mergecraft.utils.instructions import resolve_instructions
 
-    settings = RepoSettings(signedCommits=signed)
+    agent = cast("AgentId", agent_id)
+    settings = RepoSettings.model_validate({"signedCommits": signed})
     assert "signedCommits" not in settings.model_dump(by_alias=True)
     rendered = resolve_instructions(
         payload={"event": {"trigger": "pull_request"}, "shell": "restricted"},
         repo=RepoInfo(owner="acme", name="demo"),
-        modes=compute_modes(agent_id),
-        agent_id=agent_id,
+        modes=compute_modes(agent),
+        agent_id=agent,
     ).full
     registered = _registered_tool_names()
     referenced = set(
@@ -186,7 +185,7 @@ def test_full_system_prompt_names_only_live_git_tools(agent_id: str, signed: boo
     )
     assert not referenced - registered, referenced - registered
     for name in ("git", "git_fetch", "checkout_pr"):
-        assert format_mcp_tool_ref(agent_id, name) in rendered
+        assert format_mcp_tool_ref(agent, name) in rendered
     for name in (
         "push_branch",
         "push_tags",

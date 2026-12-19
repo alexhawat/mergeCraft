@@ -181,10 +181,15 @@ by `review.roundBudgets`**, and spent on `Critical` before `Major`. **Cost:** on
 more than the round budget of blocking findings, the overflow publishes unverified — the
 alternative (unbounded judge dispatches on the worst diffs) is worse.
 
-**A `drop` is durable.** It writes the verifier's reason under `WITHDRAWN_FINDINGS_HEADING` with
-the finding's own fingerprint, so the same claim is skipped before verification on every later
-run — the same section, parser and identity analyzer suppression already uses. Verifying a
-finding the author refuted last month is the failure this prevents.
+**A `drop` is durable only when its learnings file is committed to the base branch.** It writes
+the verifier's reason under `## Withdrawn review findings (known non-issues)` with the finding's
+own fingerprint, so the same claim is skipped before verification on every later run that reads
+that learnings file — the same section, parser and identity analyzer suppression already uses.
+On a pull-request event the learnings file comes from the base commit (the pull request's own
+copy never steers the review), and the run's write is workspace-local and ephemeral: it is
+returned as a learnings delta in the review body. The drop therefore survives on later runs
+only once the updated learnings file is committed to the base branch; verifying a finding the
+author refuted last month is the failure this prevents.
 
 ## Recall pass — the verifier's mirror
 
@@ -400,6 +405,12 @@ Major finding still yields `failure`. `review.coverage.onIncomplete`
 snapshot. The packet's `coverage` section (see
 [`evidence-packet.md`](evidence-packet.md)) records the totals and every
 uncovered range with its cause.
+
+A promotion sums pull requests that were each reviewed already. With
+`review.promotionCredit` on, a hunk nothing read is credited instead of uncovered
+when every merge that touched its file is proven clean and carries a trusted pass.
+Credited hunks are counted apart from read ones, need at least one observed read in
+the run, and never stand in for the verdict.
 
 ### Deterministic triage
 

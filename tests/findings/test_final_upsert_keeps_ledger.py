@@ -8,7 +8,7 @@ that evidence from the review history.
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
@@ -25,6 +25,8 @@ from mergecraft.review_taxonomy import finding_fingerprint
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from mergecraft.scm.protocol import ScmProvider
 
 _PR_NUMBER = 7
 _RAW_BODY = "Reviewing the diff before the terminal verdict."
@@ -141,7 +143,7 @@ def _ctx(tmp_path: Path, scm: _FakeScm) -> ToolContext:
         payload=ResolvedPayload(
             event=PayloadEvent(trigger="pull_request", issue_number=_PR_NUMBER, is_pr=True),
         ),
-        scm=scm,
+        scm=cast("ScmProvider", scm),
         github_installation_token="",
         git_token="",
         api_token="",
@@ -210,6 +212,7 @@ async def _hydrate_second_run(scm: _FakeScm, tmp_path: Path) -> list[str]:
 
 def _assert_ledger_and_delta_survive(body: str, fingerprints: list[str]) -> None:
     assert ledger.DETERMINISTIC_RECORD_MARKER in body, body
+    assert fingerprints
     for fingerprint in fingerprints:
         assert f"<!-- mergecraft-ledger:v2:{fingerprint}:" in body, body
     assert _LEARNINGS_DELTA in body, body

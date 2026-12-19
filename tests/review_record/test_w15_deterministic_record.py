@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
@@ -18,6 +18,8 @@ from tests.review_record.conftest import make_scoped_finding, require_symbol
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from mergecraft.scm.protocol import ScmProvider
 
 _PREAMBLE_MARKER = "<!-- mergecraft-deterministic-record:v1 -->"
 
@@ -167,7 +169,7 @@ def _context(tmp_path: Path, scm: _Scm) -> Any:
         payload=ResolvedPayload(
             event=PayloadEvent(trigger="pull_request", issue_number=546, is_pr=True)
         ),
-        scm=scm,
+        scm=cast("ScmProvider", scm),
         modes=compute_modes("claude"),
         tool_state=state,
         tmpdir=str(tmp_path),
@@ -202,8 +204,7 @@ async def test_deterministic_record_posts_on_every_resolved_pr(
     assert len(scm.reviews) == 1
     assert _PREAMBLE_MARKER in scm.reviews[1]
     assert not scm.comments
-    if verdict is None:
-        assert "No agent verdict recorded" in scm.reviews[1]
+    assert verdict is not None or "No agent verdict recorded" in scm.reviews[1]
 
 
 @pytest.mark.asyncio

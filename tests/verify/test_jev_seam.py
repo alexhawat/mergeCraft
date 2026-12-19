@@ -162,7 +162,9 @@ def test_judgment_models_carry_no_numeric_rate_or_count() -> None:
     seam = _seam()
     for model_name in ("CriterionJudgment", "ReproJudgment"):
         model = require_symbol(seam, model_name)
-        for field_name, field in model.model_fields.items():
+        fields = list(model.model_fields.items())
+        assert fields
+        for field_name, field in fields:
             annotation = field.annotation
             assert annotation not in (int, float), field_name
             assert get_origin(annotation) not in (int, float), field_name

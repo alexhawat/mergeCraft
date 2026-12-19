@@ -84,9 +84,12 @@ def _as_list(value: object) -> list[object]:
 def test_every_matrix_job_is_bounded_and_does_not_persist_credentials(job_id: str) -> None:
     body = job(load_workflow(_MATRIX), job_id)
     assert 0 < int(body["timeout-minutes"]) <= 45
-    for step in body["steps"]:
-        if str(step.get("uses", "")).startswith("actions/checkout@"):
-            assert step["with"]["persist-credentials"] is False
+    checkouts = [
+        step for step in body["steps"] if str(step.get("uses", "")).startswith("actions/checkout@")
+    ]
+    assert checkouts
+    for step in checkouts:
+        assert step["with"]["persist-credentials"] is False
 
 
 def test_heavy_legs_run_nightly_and_on_prs_that_change_platform_support() -> None:
@@ -241,7 +244,9 @@ def _known_failures() -> list[str]:
 
 
 def test_the_macos_debt_list_names_only_tests_that_still_exist() -> None:
-    for node in _known_failures():
+    failures = _known_failures()
+    assert failures
+    for node in failures:
         path, _, test = node.partition("::")
         source = REPO_ROOT / path
         assert source.is_file(), f"{node}: file is gone, delete the line"

@@ -88,10 +88,9 @@ def test_agents_md_exists_and_teaches_review_not_diff_review_as_primary() -> Non
     assert "mergecraft init" in text, (
         "AGENTS-mergecraft.md must document mergecraft init for consumer setup"
     )
-    if "diff-review" in text:
-        assert "alias" in text.lower(), (
-            "AGENTS-mergecraft.md must describe diff-review as a deprecated alias when mentioned (D10)"
-        )
+    assert "diff-review" not in text or "alias" in text.lower(), (
+        "AGENTS-mergecraft.md must describe diff-review as a deprecated alias when mentioned (D10)"
+    )
 
 
 def test_agents_md_stops_on_interactive_auth() -> None:

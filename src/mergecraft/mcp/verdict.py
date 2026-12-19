@@ -12,7 +12,7 @@ import hashlib
 import json
 import os
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -294,6 +294,13 @@ def diff_coverage_nudge_for_state(tool_state: ToolState) -> str | None:
     if scope is None:
         return None
     breakdown, _calls, path = scope
+    credit = tool_state.coverage.promotion_credit
+    if credit is not None and breakdown.observed:
+        # The gate does not ask for these files, so neither does the nudge. A run that
+        # opened nothing earns no credit and keeps the full list.
+        breakdown = replace(
+            breakdown, files=tuple(f for f in breakdown.files if not credit.covers(f.path))
+        )
     # The pre-flight repeats only while a large share of the change is unread and
     # the cap is not reached; the refusal that will not repeat says so.
     final = (

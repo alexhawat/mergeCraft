@@ -23,8 +23,8 @@ def test_support_bundle_redacts_secrets(tmp_path: Path) -> None:
     assert destination.is_file()
     with tarfile.open(destination, "r:gz") as archive:
         members = [member for member in archive.getmembers() if member.isfile()]
-        assert members, "support bundle must contain at least one file"
         blobs: list[str] = []
+        assert members, "support bundle must contain at least one file"
         for member in members:
             extracted = archive.extractfile(member)
             assert extracted is not None

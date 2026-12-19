@@ -28,7 +28,7 @@ inputs:
     required: false
   model_pin:
     description: >-
-      #37 — choose the chain semantics for the `model:` input. Leave unset to
+      Choose the chain semantics for the `model:` input. Leave unset to
       follow the repository's `.mergecraft/config.yaml` `modelPin` setting.
       Set to `enabled` to collapse the chain to `[model]` (suppress the
       configured `models:` / `modelFallbacks:` fallbacks); set to `disabled`
@@ -78,10 +78,23 @@ inputs:
       that this run's trust tier, shell policy and `analyzers:` mode actually
       admitted are uploaded, after secret redaction. CI-sourced and
       agent-sourced findings are never uploaded. An unrecognised value resolves
-      to disabled, with a warning. See issue #39.
+      to disabled, with a warning.
+    required: false
+  review_artifacts:
+    description: >-
+      Publish each completed review as a self-contained HTML artifact in the pull
+      request's Artifacts tab, pinned to the reviewed commit: enabled or disabled.
+      When unset, `.mergecraft/config.yaml`'s `review.artifacts` decides (default
+      false). GitHub Pull Request Artifacts are in public preview: the account
+      must enable the "Pull Request Artifacts" feature preview, and the token needs
+      pull-requests: write. Best effort only — a 403/404/422/5xx or any other
+      failure logs a warning and skips the artifact; the review, checks and merge
+      verdict are unchanged. Replaced on each publish under the stable name
+      `mergecraft-review`. An unrecognised value resolves to disabled, with a
+      warning.
     required: false
   allow_pr_target_comments:
-    description: "Opt-in to comment-driven invocation under `pull_request_target`. Default: false (refused). When set to `true`, comments from authors in {OWNER, MEMBER, COLLABORATOR} dispatch the agent even under `pull_request_target`. Set this only on workflows whose `if:` already gates comment triggers to trusted authors; leave it off everywhere else. See issue #72."
+    description: "Opt-in to comment-driven invocation under `pull_request_target`. Default: false (refused). When set to `true`, comments from authors in {OWNER, MEMBER, COLLABORATOR} dispatch the agent even under `pull_request_target`. Set this only on workflows whose `if:` already gates comment triggers to trusted authors; leave it off everywhere else."
     required: false
     default: "false"
   discuss:
@@ -99,18 +112,17 @@ inputs:
       This input is a request only: trust.agentSandbox in the consuming repo's
       .mergecraft/config.yaml decides whether it is granted. Fork heads always
       refuse regardless of tier. mergeCraft's own shell/push controls are unaffected.
-      See issue #70 and docs/trust-policy.md.
+      See docs/trust-policy.md.
     required: false
   provider_base_url:
     description: >-
       Custom OpenAI-compatible base URL for the singleton provider
-      (`MERGECRAFT_CUSTOM_PROVIDER_BASE_URL`, PR #79). Use this to point
+      (`MERGECRAFT_CUSTOM_PROVIDER_BASE_URL`). Use this to point
       Codex or OpenCode at a third-party OpenAI-compatible gateway without
       committing env-var names in workflow YAML. The indexed multi-provider
       form (`MERGECRAFT_CUSTOM_PROVIDER_{API_KEY,BASE_URL}_<N>` for `N >= 1`)
       is env-only and not exposed here — that path is for advanced
       multi-provider setups where `with:` cannot enumerate multiple entries.
-      See issue #71.
     required: false
   provider_api_key_env:
     description: >-
@@ -123,7 +135,7 @@ inputs:
       in your workflow YAML, not written literally here — a literal
       `secrets.*` expression inside this file's own description text fails
       action.yml validation, since `secrets` isn't a valid context for a
-      composite action's metadata). See issue #71.
+      composite action's metadata).
     required: false
   output_schema:
     description: "JSON Schema (draft-07) for structured output validation."
@@ -134,7 +146,7 @@ inputs:
     default: ${{ github.token }}
   suggest_eval_add:
     description: |
-      Opt-in (#44): when enabled, log a logger.info suggestion to add
+      Opt-in: when enabled, log a logger.info suggestion to add
       the run to the eval bank when the run produced no positive
       findings, the trust tier is trusted, and the trigger is a re-review
       (not a fresh PR). Accepts disabled|enabled (also true/false aliases).
@@ -151,9 +163,10 @@ inputs:
   tracing-to:
     description: |
       Tracing shorthand: ``local_files`` / ``logfire`` /
-      ``otel``. Wins over the config block. ``logfire`` requires the
-      optional ``[tracing]`` extra plus a `LOGFIRE_TOKEN` secret wired via
-      `logfire-token` below; ``otel`` requires an ``otel-endpoint``.
+      ``otel``. Wins over the config block. The optional ``[tracing]`` extra
+      is installed in the Action image; ``logfire`` needs a `LOGFIRE_TOKEN`
+      secret wired via `logfire-token` below; ``otel`` requires an
+      ``otel-endpoint``.
     required: false
     default: ""
   logfire-token:
@@ -292,6 +305,7 @@ runs:
     INPUT_SARIF_UPLOAD: ${{ inputs.sarif_upload }}
     INPUT_OUTPUT_SCHEMA: ${{ inputs.output_schema }}
     INPUT_ALLOW_PR_TARGET_COMMENTS: ${{ inputs.allow_pr_target_comments }}
+    INPUT_REVIEW_ARTIFACTS: ${{ inputs.review_artifacts }}
     INPUT_DISCUSS: ${{ inputs.discuss }}
     MERGECRAFT_CODEX_SANDBOX: ${{ inputs.codex_sandbox }}
     INPUT_PROVIDER_BASE_URL: ${{ inputs.provider_base_url }}

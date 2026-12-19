@@ -764,7 +764,9 @@ def test_git_env_for_token_no_token_skips_config_pairs(monkeypatch: MonkeyPatch)
     env = git_env_for_token("", remote_url="https://github.com/acme/demo.git")
     assert env.get("GIT_CONFIG_COUNT") is None
     assert "GIT_CONFIG_PARAMETERS" not in env
-    for name in list(env):
+    names = list(env)
+    assert names
+    for name in names:
         assert not name.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")), name
     assert env["GIT_TERMINAL_PROMPT"] == "0"
 
@@ -786,10 +788,14 @@ def test_git_env_for_token_with_token_keeps_only_its_own_pairs(
     env = git_env_for_token("ghs_secret", remote_url=remote_url)
     assert "GIT_CONFIG_PARAMETERS" not in env
     assert env["GIT_CONFIG_COUNT"] == str(expected_count)
-    for index in range(expected_count):
+    indexes = list(range(expected_count))
+    assert indexes
+    for index in indexes:
         assert env[f"GIT_CONFIG_KEY_{index}"].startswith("http.")
         assert env[f"GIT_CONFIG_VALUE_{index}"].startswith("Authorization: Basic ")
-    for index in range(expected_count, 3):
+    remaining_indexes = list(range(expected_count, 3))
+    assert remaining_indexes
+    for index in remaining_indexes:
         assert f"GIT_CONFIG_KEY_{index}" not in env
         assert f"GIT_CONFIG_VALUE_{index}" not in env
     assert env["GIT_TERMINAL_PROMPT"] == "0"

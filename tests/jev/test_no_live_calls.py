@@ -16,20 +16,28 @@ def _iter_test_modules() -> list[Path]:
 
 
 def test_no_jev_test_is_marked_live_or_integration() -> None:
-    for path in _iter_test_modules():
+    modules = _iter_test_modules()
+    assert modules
+    offenders: list[str] = []
+    for path in modules:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             for decorator in node.decorator_list:
                 name = _decorator_name(decorator)
-                assert name not in _FORBIDDEN_MARKERS, f"{path.name}::{node.name}"
+                if name in _FORBIDDEN_MARKERS:
+                    offenders.append(f"{path.name}::{node.name} ({name})")
+    assert not offenders, f"Jev tests must not carry live/integration markers: {offenders}"
 
 
 def test_transport_fixtures_contain_no_credentials() -> None:
-    for path in sorted(TRANSPORT_DIR.glob("*.json")):
+    fixtures = sorted(TRANSPORT_DIR.glob("*.json"))
+    assert fixtures
+    for path in fixtures:
         raw = path.read_text(encoding="utf-8")
         lowered = raw.lower()
+        assert _SECRET_NEEDLES
         for needle in _SECRET_NEEDLES:
             assert needle.lower() not in lowered, f"{path.name} contains {needle}"
         payload = load_transport_payload(path.name)

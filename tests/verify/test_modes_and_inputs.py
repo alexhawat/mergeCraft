@@ -39,7 +39,9 @@ async def test_verify_mode_produces_per_criterion_status() -> None:
     )
     assert report.mode == "verify"
     assert len(report.acceptance_criteria) == 2
-    for criterion in report.acceptance_criteria:
+    criteria = list(report.acceptance_criteria)
+    assert criteria
+    for criterion in criteria:
         assert criterion.status in CRITERION_STATUSES
         assert isinstance(criterion.evidence, list)
         assert all(isinstance(path, str) for path in criterion.evidence)

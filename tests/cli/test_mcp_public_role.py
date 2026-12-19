@@ -32,6 +32,7 @@ def test_list_role_reviewer_still_includes_runtime_primitives(tmp_path: Path) ->
     init_git_repo(tmp_path)
     write_minimal_config(tmp_path)
     names = mcp_list_names(role="reviewer", cwd=tmp_path)
+    assert RUNTIME_PRIMITIVE_SAMPLES
     for sample in RUNTIME_PRIMITIVE_SAMPLES:
         assert sample in names
 
