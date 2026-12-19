@@ -13,25 +13,39 @@ import os
 import subprocess
 import sys
 from itertools import pairwise
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import Any
 
+import httpx
 import pytest
 
+import mergecraft.main as main_mod
+from mergecraft.action import review_finalize
+from mergecraft.action.review_dispatch import _payload_to_ctx
 from mergecraft.agents.shared import AgentResult
+from mergecraft.cli.gha_cmd import _structured_failure_result
+from mergecraft.config.settings import RepoSettings
 from mergecraft.evidence.coverage import account_coverage, coverage_universe
 from mergecraft.evidence.diff_coverage import compute_diff_coverage, parse_diff_toc
 from mergecraft.evidence.trajectory import ToolCallRecord
-from mergecraft.review.outcome_resolution import OutcomeInputs, resolve_run_outcome
+from mergecraft.utils.payload import JsonPayload, resolve_payload, resolve_prompt_input
 from scripts import split_review
 from tests.ci.workflow_support import REPO_ROOT, job, load_workflow, workflow_on
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from tests.support.publication import (
+    RecordingReviewGitHub,
+    publication_ctx,
+    run_ctx_for,
+    submit_verdict,
+)
 
 _HEAD = "a" * 40
 _OTHER = "b" * 40
 _CHANGE = "o/r#1"
 _DIFF_PATH = "/work/pr.diff"
+_REFUSED = (
+    "Client error '403 Forbidden' for url 'https://api.github.com/repos/o/r/pulls/1/reviews'\n"
+    "For more information check: https://developer.mozilla.org/"
+)
 _SCRIPT = REPO_ROOT / "scripts" / "split_review.py"
 _WORKFLOW = "mergecraft.yml"
 
@@ -68,6 +82,10 @@ def _plan(diff: str = _DIFF, parts: int = 4) -> dict[str, Any]:
     }
 
 
+def _publish_step(error: str | None, *, ok: bool = False) -> dict[str, Any]:
+    return {"tool": "orchestrator.publish_review", "ok": ok, "error": error}
+
+
 def _record(part: dict[str, Any], *, first: int | None = None, last: int | None = None) -> Any:
     """Return what a run records after reading diff lines ``first``..``last``."""
     span = (first or int(part["first_line"]), last or int(part["last_line"]))
@@ -91,21 +109,10 @@ def _record(part: dict[str, Any], *, first: int | None = None, last: int | None 
         reads_observed=seen.observed,
         added_lines=(seen.covered_lines, seen.total_lines),
     )
-    # What the Action reports when GitHub refuses the review of a read-only token.
-    outcome, reason = resolve_run_outcome(
-        OutcomeInputs(
-            result=AgentResult(success=True, terminal_submission_received=True),
-            mode="Review",
-            verdict_protocol="enforce",
-            terminal_publication_failed=True,
-            terminal_publication_receipt=False,
-            coverage_incomplete_reason="Coverage: 1/2 hunks",
-        )
-    )
     return {
         "part": part["part"],
         "outcome": "failure",
-        "result": json.dumps({"outcome": outcome.value, "error": {"message": reason}}),
+        "result": json.dumps({"outcome": "infra_error", "error": {"message": _REFUSED}}),
         "packet": {
             "change_id": _CHANGE,
             "reviewed_head_sha": _HEAD,
@@ -114,6 +121,7 @@ def _record(part: dict[str, Any], *, first: int | None = None, last: int | None 
             "triage": {"tier": "full"},
             "findings": [],
             "draft_notes": [],
+            "trajectory": {"tool_calls": [_publish_step(f"HTTPStatusError: {_REFUSED}")]},
             "coverage": coverage.model_dump(mode="json"),
         },
     }
@@ -256,6 +264,20 @@ def _set(record: dict[str, Any], path: str, value: object) -> None:
         ("packet.draft_notes", [{"severity": "Minor"}], "neutral", "draft notes"),
         ("packet.reviewed_head_sha", _OTHER, "neutral", f"reviewed {_OTHER}"),
         ("packet.triage", {"tier": "lite"}, "neutral", "lite review"),
+        ("packet.trajectory", {"tool_calls": []}, "neutral", "never tried to post"),
+        (
+            "packet.trajectory",
+            {"tool_calls": [_publish_step("the recorded submission was rejected")]},
+            "neutral",
+            "submission was rejected",
+        ),
+        (
+            "packet.trajectory",
+            {"tool_calls": [_publish_step(None, ok=True)]},
+            "neutral",
+            "not refused by GitHub",
+        ),
+        ("packet.trajectory", None, "neutral", "malformed"),
         ("packet.coverage.hunks_total", 3, "neutral", "hunks_total=3"),
         ("packet.coverage.added_lines_total", None, "neutral", "added_lines_total=None"),
         ("packet.coverage", None, "neutral", "malformed"),
@@ -269,6 +291,12 @@ def _set(record: dict[str, Any], path: str, value: object) -> None:
             json.dumps({"outcome": "inconclusive", "error": {"message": "token budget reached"}}),
             "neutral",
             "token budget reached",
+        ),
+        (
+            "result",
+            json.dumps({"outcome": "infra_error", "error": {"message": "provider 403 Forbidden"}}),
+            "neutral",
+            "ended infra_error",
         ),
     ],
 )
@@ -305,6 +333,61 @@ def test_a_missing_part_fails_the_verdict() -> None:
     records = _records(plan)
     del records[3]
     assert _verdict(plan, records) == ("neutral", "part 3: no record of this part")
+
+
+def _load(path: str) -> dict[str, Any]:
+    packet: dict[str, Any] = json.loads(Path(path).read_text(encoding="utf-8"))
+    return packet
+
+
+class _ReadOnlyGitHub(RecordingReviewGitHub):
+    """GitHub as a part's token sees it: every review write is refused."""
+
+    async def create_review(
+        self, owner: str, repo: str, pull_number: int, **payload: Any
+    ) -> dict[str, Any]:
+        del payload
+        url = f"https://api.github.com/repos/{owner}/{repo}/pulls/{pull_number}/reviews"
+        response = httpx.Response(403, request=httpx.Request("POST", url))
+        response.raise_for_status()
+        return {}
+
+
+async def _refused_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[dict[str, Any], str]:
+    """Return the packet and the ``result`` output of a part's run."""
+    event = tmp_path / "event.json"
+    event.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "workflow_dispatch")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    prompt = {
+        "~mergecraft": True,
+        "version": "0.1.0",
+        "prompt": "Review part 1 of 2 of pull request #7.",
+        "event": {"trigger": "workflow_dispatch", "issue_number": 7, "is_pr": True},
+    }
+    payload = resolve_payload(resolve_prompt_input(prompt=json.dumps(prompt), prompt_file=""))
+    ctx = publication_ctx(
+        tmp_path, github=_ReadOnlyGitHub(), trust_tier="trusted", pr_approve_enabled=True
+    )
+    ctx.payload.event = _payload_to_ctx(payload).event
+    await submit_verdict(ctx, "approve")
+    run = main_mod.RunContext(
+        settings=RepoSettings(),
+        tool_context=ctx,
+        tool_state=ctx.tool_state,
+        run_ctx=run_ctx_for(ctx),
+        tmpdir=ctx.tmpdir,
+    )
+    with pytest.raises(httpx.HTTPStatusError) as refused:
+        await main_mod._finalize(run, AgentResult(success=True, output="ok"))
+    ended = await main_mod._action_failure_result(run, refused.value)
+    assert ended.outcome is not None
+    return _load(str(ended.evidence_packet_path)), _structured_failure_result(
+        ended.outcome, str(ended.error)
+    )
 
 
 # ── the one review ───────────────────────────────────────────────────────────
@@ -506,6 +589,52 @@ def test_the_plan_uses_the_pull_requests_own_diff_and_ignore_paths(
             split_review.build_plan(base="base", head="HEAD", parts=parts)
 
 
+def test_one_part_can_be_run_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setattr(split_review, "build_plan", lambda **_: _plan())
+    out = str(tmp_path / "plan.json")
+    common = ["plan", "--base", "b", "--head", "h", "--parts", "4", "--out", out, "--only"]
+    assert split_review.main([*common, "3"]) == 0
+    matrix, total = output.read_text(encoding="utf-8").splitlines()
+    assert [part["part"] for part in json.loads(matrix.removeprefix("matrix="))] == [3]
+    assert total == "total=4"
+    assert len(json.loads(Path(out).read_text(encoding="utf-8"))["parts"]) == 4
+    output.unlink()
+    assert split_review.main([*common, "9"]) == 1
+    assert not output.exists()
+
+
+# ── what the Action leaves behind ────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_refused_part_run_leaves_the_record_this_script_accepts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Run the Action's own publish stage with a GitHub that refuses every write."""
+    packet, result = await _refused_run(tmp_path, monkeypatch)
+    assert packet["change_id"] == "acme/demo#7"
+    assert packet["agent_terminal_verdict"] == "approve"
+    assert split_review._result_problem({"outcome": "failure", "result": result}) is None
+    assert split_review._publish_problem(packet) is None
+
+
+@pytest.mark.asyncio
+async def test_a_verdict_the_action_rejected_is_not_accepted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fail(*_args: object, **_kwargs: object) -> None:
+        msg = "rejected"
+        raise ValueError(msg)
+
+    monkeypatch.setattr(review_finalize, "finalize_agent_result", fail)
+    packet, result = await _refused_run(tmp_path, monkeypatch)
+    assert packet["agent_terminal_verdict"] == "approve"
+    assert split_review._result_problem({"outcome": "failure", "result": result}) is None
+    assert "post-run validation" in str(split_review._publish_problem(packet))
+
+
 # ── the workflow ─────────────────────────────────────────────────────────────
 
 
@@ -585,7 +714,17 @@ def test_the_part_prompt_names_its_lines_and_no_verdict(tmp_path: Path) -> None:
         },
     )
     assert done.returncode == 0, done.stderr
-    text = output.read_text(encoding="utf-8")
+    payload = resolve_prompt_input(
+        prompt=output.read_text(encoding="utf-8").removeprefix("payload=").strip(), prompt_file=""
+    )
+    assert isinstance(payload, JsonPayload)
+    assert payload.event == {
+        "trigger": "workflow_dispatch",
+        "issue_number": 7,
+        "is_pr": True,
+        "authorPermission": "write",
+    }
+    text = payload.prompt
     assert "part 2 of 5 of pull request #7" in text
     assert "lines 101 to 202 of the file at diffPath" in text
     assert "approved:true" not in text

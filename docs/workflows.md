@@ -709,6 +709,10 @@ A part that did not finish reading its lines fails the run, and nothing is publi
 `gh run rerun <run-id> --failed` repeats only those parts and then publishes the review.
 A push to the branch makes the result worthless, so start a new run.
 
+Add `-f split_only=3` to run part 3 alone as a trial before paying for all of them. Its
+job shows whether a part can finish; `mergecraft review` stays red, because the other
+parts are missing.
+
 Each reviewer sees one part of the diff. It can open any file, but no reviewer reads
 the whole change, so a problem that only shows when two distant parts are compared can
 be missed. Use it for promotions of changes that were each reviewed on the way in, not
