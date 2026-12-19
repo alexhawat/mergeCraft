@@ -60,9 +60,8 @@ def test_permanent_issue_75_untrusted_never_approves() -> None:
     # the ``blocked`` status, which is itself a valid replay outcome.
     assert diff.status in {"passed", "regression", "blocked"}
     # When the operator wired a current verdict, surface a real drift.
-    if diff.current_decision is not None:
-        assert diff.current_decision == diff.expected_decision, (
-            f"permanent test {case.id!r}: replay verdict "
-            f"{diff.current_decision!r} drifted from expected "
-            f"{diff.expected_decision!r}"
-        )
+    assert diff.current_decision is None or diff.current_decision == diff.expected_decision, (
+        f"permanent test {case.id!r}: replay verdict "
+        f"{diff.current_decision!r} drifted from expected "
+        f"{diff.expected_decision!r}"
+    )

@@ -679,7 +679,9 @@ def test_trusted_author_associations_is_the_single_definition(
 ) -> None:
     """W2.2: exactly one definition of "trusted comment author" exists in the module."""
     assert sorted(TRUSTED_AUTHOR_ASSOCIATIONS) == ["COLLABORATOR", "MEMBER", "OWNER"]
-    for association in sorted(TRUSTED_AUTHOR_ASSOCIATIONS):
+    associations = sorted(TRUSTED_AUTHOR_ASSOCIATIONS)
+    assert associations
+    for association in associations:
         _write_event(
             tmp_path,
             monkeypatch,
@@ -715,10 +717,7 @@ def test_normalize_suggest_eval_add_maps_boolish(
 ) -> None:
     """W12.4 — ``_normalize_suggest_eval_add`` maps action.yml bool-ish → Literal."""
     assert ActionInputs._normalize_suggest_eval_add(raw) == expected
-    if expected is None:
-        assert ActionInputs.model_validate({"suggest_eval_add": raw}).suggest_eval_add is None
-    else:
-        assert ActionInputs.model_validate({"suggest_eval_add": raw}).suggest_eval_add == expected
+    assert ActionInputs.model_validate({"suggest_eval_add": raw}).suggest_eval_add == expected
 
 
 def test_normalize_suggest_eval_add_passes_unknown_strings_through() -> None:
@@ -748,7 +747,7 @@ def _resolve_model_pin(
         monkeypatch.delenv("INPUT_MODEL_PIN", raising=False)
     else:
         monkeypatch.setenv("INPUT_MODEL_PIN", input_value)
-    settings = RepoSettings(model_pin=repo_model_pin)
+    settings = RepoSettings.model_validate({"model_pin": repo_model_pin})
     prompt: str | JsonPayload = "do work" if json_payload is None else json_payload
     return resolve_payload(resolved_prompt_input=prompt, repo_settings=settings)
 

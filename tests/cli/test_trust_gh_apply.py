@@ -89,6 +89,7 @@ def test_apply_self_review_on_default_branch_uses_gh_api() -> None:
     current = "trust:\n  selfReview: 'off'\n"
     encoded = base64.b64encode(current.encode("utf-8")).decode("ascii")
     calls: list[list[str]] = []
+    put_payloads: list[str | None] = []
 
     def _gh(args: list[str], *, input_text: str | None = None) -> str:
         calls.append(args)
@@ -111,11 +112,7 @@ def test_apply_self_review_on_default_branch_uses_gh_api() -> None:
         if args[:3] == ["api", "-X", "POST"]:
             return json.dumps({"ref": "refs/heads/mergecraft/trust-self-review-full"})
         if args[:3] == ["api", "-X", "PUT"]:
-            assert input_text is not None
-            body = json.loads(input_text)
-            assert body["branch"] == "mergecraft/trust-self-review-full"
-            decoded = base64.b64decode(body["content"]).decode("utf-8")
-            assert 'selfReview: "full"' in decoded
+            put_payloads.append(input_text)
             return json.dumps({"content": {"sha": "new"}})
         if args[:2] == ["pr", "list"]:
             return "[]"
@@ -125,6 +122,12 @@ def test_apply_self_review_on_default_branch_uses_gh_api() -> None:
 
     url = apply_self_review_on_default_branch("full", runner=_gh)
     assert url == "https://github.com/acme/demo/pull/616"
+    assert len(put_payloads) == 1
+    assert put_payloads[0] is not None
+    body = json.loads(put_payloads[0])
+    assert body["branch"] == "mergecraft/trust-self-review-full"
+    decoded = base64.b64decode(body["content"]).decode("utf-8")
+    assert 'selfReview: "full"' in decoded
     assert any(call[:2] == ["pr", "create"] for call in calls)
     assert "--base" in calls[-1]
     assert "main" in calls[-1]

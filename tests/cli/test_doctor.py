@@ -67,7 +67,9 @@ def test_reports_git_provider_analyzer_auth_config_rows(
 
     output = _plain(result.stdout + result.stderr).lower()
     assert result.exit_code == 0, output
-    for label in _REQUIRED_PROBE_LABELS:
+    labels = list(_REQUIRED_PROBE_LABELS)
+    assert labels
+    for label in labels:
         assert label in output, f"missing doctor probe row for {label!r}: {output}"
 
 

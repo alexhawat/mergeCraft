@@ -84,7 +84,9 @@ def test_correlation_attributes_present(
     roots = [event for event in captured_sink.events if event.parent_span_id is None]
     assert len(roots) == 1
     root_attrs = roots[0].attrs
-    for field_name, expected in correlation_fields.items():
+    items = list(correlation_fields.items())
+    assert items
+    for field_name, expected in items:
         expected_value = as_sink_value(expected) if isinstance(expected, str) else expected
         assert root_attrs.get(field_name) == expected_value, (
             f"correlation attribute {field_name!r} missing or wrong on root span "
@@ -387,7 +389,7 @@ async def test_offline_lifecycle_has_one_root_through_publish(
     for key in ("MERGECRAFT_TRACE_ID", "MERGECRAFT_TRACE_SESSION_ID", "GITHUB_RUN_ID"):
         monkeypatch.delenv(key, raising=False)
     trace_ids = []
-    for _ in range(2):
+    for _ in (0, 1):
         captured_sink.memory.events.clear()
         result = await offline_mod._run_offline_diff_review(
             cwd=repo,

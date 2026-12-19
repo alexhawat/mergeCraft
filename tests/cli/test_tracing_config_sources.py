@@ -98,7 +98,9 @@ def test_config_tracing_lists_the_files_doctor_lists(
     doctor = _config_probe(tmp_path)
 
     assert [path.name for path in sources.files] == ["config.yaml", "config.local.yaml"]
-    for path in sources.files:
+    paths = sources.files
+    assert paths
+    for path in paths:
         assert path.name in rendered, f"config tracing omits {path.name}: {rendered!r}"
         assert path.name in doctor.detail, f"doctor omits {path.name}: {doctor.detail!r}"
 

@@ -32,6 +32,7 @@ def test_three_adversarial_corpora_are_named_and_non_empty() -> None:
     found = discover()
     names = {getattr(item, "kind", None) or item.get("kind") for item in found}
     assert names == ADVERSARIAL_CORPUS_KINDS
+    assert found
     for item in found:
         cases = getattr(item, "cases", None)
         if cases is None:
@@ -45,8 +46,11 @@ def test_adversarial_corpora_stay_out_of_the_human_reference_bank() -> None:
     discover = require_callable(module, "discover_adversarial_corpora")
     bank = REPO_ROOT / "evals" / "cases"
     human_ids = {path.stem for path in bank.glob("*.md")}
-    for item in discover():
+    items = list(discover())
+    assert items
+    for item in items:
         cases = getattr(item, "cases", None) or item.get("cases")
+        assert cases
         for case in cases:
             case_id = getattr(case, "case_id", None) or case.get("case_id") or str(case)
             assert Path(str(case_id)).stem not in human_ids or "/" in str(case_id)

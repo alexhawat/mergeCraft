@@ -64,7 +64,9 @@ async def test_legacy_ledger_imports_preserve_trusted_review_history(
         record_render.strip_deterministic_record_markers
     )
     assert sorted(ledger.__all__) == sorted(expected_exports)
-    for name, expected in expected_exports.items():
+    items = list(expected_exports.items())
+    assert items
+    for name, expected in items:
         assert getattr(ledger, name) is expected, name
     assert ledger.REVIEW_BODY_MARKER is record_render.REVIEW_BODY_MARKER
     assert ledger.sticky_progress_comment is ledger_io.sticky_progress_comment

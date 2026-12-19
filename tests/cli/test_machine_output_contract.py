@@ -27,14 +27,16 @@ def _leaves() -> list[tuple[tuple[str, ...], _click.Command]]:
     def walk(
         command: _click.Command, path: tuple[str, ...]
     ) -> list[tuple[tuple[str, ...], _click.Command]]:
-        if isinstance(command, TyperGroup):
-            found: list[tuple[tuple[str, ...], _click.Command]] = []
-            for name in command.list_commands(_click.Context(command)):
-                sub = command.get_command(_click.Context(command), name)
-                assert sub is not None
-                found.extend(walk(sub, (*path, name)))
-            return found
-        return [(path, command)]
+        if not isinstance(command, TyperGroup):
+            return [(path, command)]
+        found: list[tuple[tuple[str, ...], _click.Command]] = []
+        names = command.list_commands(_click.Context(command))
+        assert names
+        for name in names:
+            sub = command.get_command(_click.Context(command), name)
+            assert sub is not None
+            found.extend(walk(sub, (*path, name)))
+        return found
 
     return walk(typer.main.get_command(app), ())
 

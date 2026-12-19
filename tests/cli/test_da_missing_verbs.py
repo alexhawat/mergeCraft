@@ -123,7 +123,9 @@ def test_run_typer_exposes_inspect_and_diff() -> None:
     result = _invoke("run", "--help")
     help_text = _plain(result.stdout + result.stderr).casefold()
     assert result.exit_code == CLI_SUCCESS_EXIT_CODE, help_text
-    for sub in _RUN_SUBCOMMANDS:
+    subcommands = list(_RUN_SUBCOMMANDS)
+    assert subcommands
+    for sub in subcommands:
         assert sub in help_text
         sub_help = _invoke("run", sub, "--help")
         combined = _plain(sub_help.stdout + sub_help.stderr)

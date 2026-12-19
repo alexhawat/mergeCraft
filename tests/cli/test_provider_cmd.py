@@ -743,14 +743,13 @@ def test_deleted_builtin_provider_is_not_reseeded_on_next_load(
     _require_provider_command()
 
     seed = _invoke("provider", "seed")
+    assert seed.exit_code in {CLI_USAGE_EXIT_CODE, CLI_SUCCESS_EXIT_CODE}, seed.stdout + seed.stderr
     if seed.exit_code == CLI_USAGE_EXIT_CODE:
         registry_mod = import_provider_cmd()
         seed_fn = getattr(registry_mod, "seed_builtin_providers", None)
         if seed_fn is None:
             pytest.fail("provider seeding is not implemented")
         seed_fn(tmp_path / ".mergecraft" / "config.yaml")
-    else:
-        assert seed.exit_code == CLI_SUCCESS_EXIT_CODE, seed.stdout + seed.stderr
 
     delete = _invoke("provider", "delete", "tokenhub")
     assert delete.exit_code == CLI_SUCCESS_EXIT_CODE

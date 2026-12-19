@@ -67,7 +67,9 @@ def test_auth_stems_infer_security_category() -> None:
     """Every ``auth`` stem infers Security — not just the literal token."""
     from mergecraft.findings.severity_rubric import infer_category_from_message
 
-    for stem in _AUTH_STEMS:
+    auth_stems = list(_AUTH_STEMS)
+    assert auth_stems
+    for stem in auth_stems:
         message = f"The {stem} path is wrong"
         assert infer_category_from_message(message) == "Security & Privacy", (
             f"{stem!r} did not infer Security & Privacy"
@@ -78,7 +80,9 @@ def test_named_security_classes_infer_security_category() -> None:
     """Named vulnerability classes the eight-pattern vocabulary misses."""
     from mergecraft.findings.severity_rubric import infer_category_from_message
 
-    for message in _NAMED_SECURITY_CLASSES:
+    named_security_classes = list(_NAMED_SECURITY_CLASSES)
+    assert named_security_classes
+    for message in named_security_classes:
         assert infer_category_from_message(message) == "Security & Privacy", (
             f"{message!r} did not infer Security & Privacy"
         )

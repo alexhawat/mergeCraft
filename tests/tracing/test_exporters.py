@@ -334,11 +334,10 @@ def test_otlp_sink_exports_an_error_status(
 
     span = fake_tracer.spans[0]
     assert span.ended
-    if expected is None:
-        assert span.status is None
-    else:
-        assert span.status.status_code.name == expected
-        assert span.status.description == "unsafe fingerprint value"
+    span_status = span.status
+    assert (span_status is None) == (expected is None)
+    assert span_status is None or span_status.status_code.name == expected
+    assert span_status is None or span_status.description == "unsafe fingerprint value"
 
 
 def _llmobs_write(

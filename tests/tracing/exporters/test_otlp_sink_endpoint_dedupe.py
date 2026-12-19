@@ -72,7 +72,9 @@ def test_otlp_sink_list_does_not_grow_across_writes(
     )
 
     per_write_span_counts: list[int] = []
-    for index in range(write_count):
+    indexes = list(range(write_count))
+    assert indexes
+    for index in indexes:
         event = TraceEvent.model_validate(trace_event_payload | {"span_id": f"372-write-{index}"})
         per_write_span_counts.append(export_span_count(event, initial_otlp_sinks))
         assert len(otlp_sink_children(sink)) == len(initial_otlp_sinks), (

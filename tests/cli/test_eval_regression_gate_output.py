@@ -54,7 +54,9 @@ def test_regression_gate_failure_names_metric_and_ledger(tmp_path: Path) -> None
     assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE
     output = result.output + result.stdout
     assert "unsafe_approval_rate" in output
-    for metric in report.regressed_metrics:
+    metrics = report.regressed_metrics
+    assert metrics
+    for metric in metrics:
         assert metric in output
     delta = next(item for item in report.deltas if item.metric == "unsafe_approval_rate")
     assert f"{delta.baseline:.2%}" in output or f"{delta.baseline}" in output
