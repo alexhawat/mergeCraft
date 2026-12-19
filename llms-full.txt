@@ -602,6 +602,10 @@ to keep the verdict and only report the gap. Claude's, Gemini's and Cursor's
 native reads are not observed, so a reviewer that reads only that way ends
 `not_observed` and `inconclusive`.
 
+On a promotion, `review.promotionCredit` (off by default) lets the gate skip files
+that only already-reviewed pull requests touched; see
+[Promotion credit](workflows.md#promotion-credit).
+
 **Deterministic triage before dispatch (`review.fastPath`).** Off by default.
 When enabled in the operator's base-side config (a `pull_request_target`
 run — head-side config is never honoured), mergeCraft decides from the diff
@@ -2132,6 +2136,12 @@ Major finding still yields `failure`. `review.coverage.onIncomplete`
 snapshot. The packet's `coverage` section (see
 [`evidence-packet.md`](evidence-packet.md)) records the totals and every
 uncovered range with its cause.
+
+A promotion sums pull requests that were each reviewed already. With
+`review.promotionCredit` on, a hunk nothing read is credited instead of uncovered
+when every merge that touched its file is proven clean and carries a trusted pass.
+Credited hunks are counted apart from read ones, need at least one observed read in
+the run, and never stand in for the verdict.
 
 ### Deterministic triage
 
