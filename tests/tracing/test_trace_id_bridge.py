@@ -2,7 +2,7 @@
 
 Contract
 --------
-Every span emitted by a single ``mergecraft diff-review`` run shares one
+Every span emitted by a single ``mergecraft review`` run shares one
 ``trace_id``; the OTel context bridge (a new ``mergecraft.tracing.otel_bridge``
 module) propagates that ``trace_id`` so nested OTel auto-instrumented
 operations (e.g. an httpx call inside a tool) inherit it without the caller

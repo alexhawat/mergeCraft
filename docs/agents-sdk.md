@@ -94,13 +94,13 @@ The default ``review_agent`` exposes **in-process function tools** that call the
 same handlers as the public MCP server. Call ``get_workspace_change`` first to load
 diff text and file contents for grounding; ``review_change``, ``get_capabilities``,
 and ``get_policy`` wrap the public MCP tools. This avoids spawning
-``mergecraft mcp serve`` on stdio, works when the CLI is not on ``PATH``, and keeps
+the experimental ``mergecraft mcp serve`` on stdio, works when the CLI is not on ``PATH``, and keeps
 mergeCraft tracing spans in-process.
 
 For hosts that prefer subprocess MCP, use
 ``mergecraft.agents_sdk.mcp_stdio.mergecraft_public_mcp_stdio_server()`` with
 ``Agent(mcp_servers=[...])`` — equivalent to
-``mergecraft mcp serve --role public --transport stdio`` (see ``docs/mcp.md``).
+the experimental ``mergecraft mcp serve --role public --transport stdio`` (see ``docs/mcp.md``).
 
 ## Guardrails and tracing
 

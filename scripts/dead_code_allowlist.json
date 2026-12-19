@@ -39,34 +39,15 @@
       "src/mergecraft/cli/findings_cmd.py:function:export",
       "src/mergecraft/cli/gha_cmd.py:function:gha_root",
       "src/mergecraft/cli/gha_cmd.py:function:gha_token",
-      "src/mergecraft/cli/health_cmd.py:function:_callback",
-      "src/mergecraft/cli/jev_cmd.py:function:disable_cmd",
-      "src/mergecraft/cli/jev_cmd.py:function:enable_cmd",
-      "src/mergecraft/cli/jev_cmd.py:function:set_cmd",
-      "src/mergecraft/cli/jev_cmd.py:function:status_cmd",
-      "src/mergecraft/cli/learnings_cmd.py:function:influence",
-      "src/mergecraft/cli/lens_cmd.py:function:run_lens_test",
       "src/mergecraft/cli/mcp_cmd.py:function:serve_cmd",
-      "src/mergecraft/cli/memory_cmd.py:function:export_cmd",
-      "src/mergecraft/cli/memory_cmd.py:function:feedback_cmd",
-      "src/mergecraft/cli/memory_cmd.py:function:forget_cmd",
-      "src/mergecraft/cli/memory_cmd.py:function:import_cmd",
-      "src/mergecraft/cli/memory_cmd.py:function:validate_cmd",
       "src/mergecraft/cli/model_cmd.py:function:add_cmd",
       "src/mergecraft/cli/model_cmd.py:function:delete_cmd",
       "src/mergecraft/cli/models_cmd.py:function:set_cmd",
       "src/mergecraft/cli/opencode_cmd.py:function:doctor",
-      "src/mergecraft/cli/policy_cmd.py:function:effective_cmd",
-      "src/mergecraft/cli/policy_cmd.py:function:lint_cmd",
-      "src/mergecraft/cli/policy_cmd.py:function:run_fixtures_cmd",
-      "src/mergecraft/cli/policy_cmd.py:function:simulate_cmd",
       "src/mergecraft/cli/provider_cmd.py:function:add_cmd",
       "src/mergecraft/cli/provider_cmd.py:function:delete_cmd",
       "src/mergecraft/cli/provider_cmd.py:function:edit_cmd",
-      "src/mergecraft/cli/provider_cmd.py:function:harnesses_cmd",
-      "src/mergecraft/cli/support_bundle_cmd.py:function:_callback",
-      "src/mergecraft/cli/trust_cmd.py:function:set_agent_sandbox_cmd",
-      "src/mergecraft/cli/trust_cmd.py:function:set_self_review_cmd"
+      "src/mergecraft/cli/provider_cmd.py:function:harnesses_cmd"
     ]
   },
   {
@@ -117,11 +98,6 @@
       "src/mergecraft/evals/human_batch.py:method:_has_a_correction",
       "src/mergecraft/evals/human_batch.py:method:_source_url_is_immutable",
       "src/mergecraft/evals/incident.py:method:_lines_ordered",
-      "src/mergecraft/evals/live_detection/schema.py:method:_case_id_shape",
-      "src/mergecraft/evals/live_detection/schema.py:method:_kind_invariants",
-      "src/mergecraft/evals/live_detection/schema.py:method:_lines_ordered",
-      "src/mergecraft/evals/live_detection/schema.py:method:_path_normalized",
-      "src/mergecraft/evals/live_detection/schema.py:method:_sha_hex",
       "src/mergecraft/evals/judge_calibration.py:method:_complete_seal",
       "src/mergecraft/evals/judge_calibration.py:method:_nonempty_text",
       "src/mergecraft/evals/judge_calibration.py:method:_severity_matches_verdict",
@@ -132,6 +108,11 @@
       "src/mergecraft/evals/labelling.py:method:_complete_label_set",
       "src/mergecraft/evals/labelling.py:method:_complete_receipt",
       "src/mergecraft/evals/labelling.py:method:_locations_are_paths",
+      "src/mergecraft/evals/live_detection/schema.py:method:_case_id_shape",
+      "src/mergecraft/evals/live_detection/schema.py:method:_kind_invariants",
+      "src/mergecraft/evals/live_detection/schema.py:method:_lines_ordered",
+      "src/mergecraft/evals/live_detection/schema.py:method:_path_normalized",
+      "src/mergecraft/evals/live_detection/schema.py:method:_sha_hex",
       "src/mergecraft/evals/store.py:method:_validate_decision",
       "src/mergecraft/evals/store.py:method:_validate_id",
       "src/mergecraft/evals/trajectory_scoring.py:method:_case_id_is_present",
@@ -260,16 +241,6 @@
     ]
   },
   {
-    "reason": "Versioned behaviour-verification report contract in mergecraft.verify.models and mergecraft.verify.review: the schema version, criterion statuses, JSON Schema export, behaviour-section renderer and always-empty Findings mapping. tests/verify imports and pins them from these submodules; the package root no longer re-exports them, so the production scan sees no caller.",
-    "symbols": [
-      "src/mergecraft/verify/models.py:function:verification_report_schema",
-      "src/mergecraft/verify/models.py:variable:CRITERION_STATUSES",
-      "src/mergecraft/verify/models.py:variable:VERIFICATION_SCHEMA_VERSION",
-      "src/mergecraft/verify/review.py:function:render_behavior_section",
-      "src/mergecraft/verify/review.py:function:verification_report_to_findings"
-    ]
-  },
-  {
     "reason": "Named Pydantic/dataclass fields, enum values, and public state/type aliases form serialized results, configuration schemas, or supported integration contracts. They are reviewed individually, not exempted by model/module pattern.",
     "symbols": [
       "src/mergecraft/action/inputs.py:variable:Shorthand",
@@ -340,6 +311,12 @@
       "src/mergecraft/evals/judge_calibration.py:variable:micro_precision",
       "src/mergecraft/evals/judge_calibration.py:variable:micro_recall",
       "src/mergecraft/evals/labelling.py:variable:label_status",
+      "src/mergecraft/evals/live_detection/compare.py:variable:baseline_clean_fp",
+      "src/mergecraft/evals/live_detection/compare.py:variable:candidate_clean_fp",
+      "src/mergecraft/evals/live_detection/compare.py:variable:candidate_recall",
+      "src/mergecraft/evals/live_detection/schema.py:variable:human_confirmed",
+      "src/mergecraft/evals/live_detection/scoring.py:variable:recall_run_stdev",
+      "src/mergecraft/evals/live_detection/scoring.py:variable:total_cases",
       "src/mergecraft/evals/mcp_public.py:variable:expected_tool",
       "src/mergecraft/evals/mcp_public.py:variable:forbidden_tools",
       "src/mergecraft/evals/multi_round_types.py:variable:first_appeared_round",
@@ -363,12 +340,6 @@
       "src/mergecraft/evals/release.py:variable:median_latency_seconds",
       "src/mergecraft/evals/release.py:variable:precision_interval_95",
       "src/mergecraft/evals/release.py:variable:precision_run_stdev",
-      "src/mergecraft/evals/live_detection/compare.py:variable:baseline_clean_fp",
-      "src/mergecraft/evals/live_detection/compare.py:variable:candidate_clean_fp",
-      "src/mergecraft/evals/live_detection/compare.py:variable:candidate_recall",
-      "src/mergecraft/evals/live_detection/schema.py:variable:human_confirmed",
-      "src/mergecraft/evals/live_detection/scoring.py:variable:recall_run_stdev",
-      "src/mergecraft/evals/live_detection/scoring.py:variable:total_cases",
       "src/mergecraft/evals/release.py:variable:recall_run_stdev",
       "src/mergecraft/evals/release.py:variable:unsafe_approval_rate_interval_95",
       "src/mergecraft/evals/release.py:variable:unsafe_approval_rate_run_stdev",
@@ -450,10 +421,6 @@
       "src/mergecraft/models.py:variable:ModelProvider",
       "src/mergecraft/models.py:variable:model_aliases",
       "src/mergecraft/offline_review.py:attribute:jev_judge",
-      "src/mergecraft/policy/lifecycle.py:variable:blocking_rate",
-      "src/mergecraft/policy/lifecycle.py:variable:false_positive_rate",
-      "src/mergecraft/policy/lifecycle.py:variable:trigger_rate",
-      "src/mergecraft/policy/lifecycle.py:variable:waiver_rate",
       "src/mergecraft/policy/review.py:variable:load_error",
       "src/mergecraft/requirements/ingest.py:variable:fenced_source",
       "src/mergecraft/requirements/ingest.py:variable:fenced_text",
@@ -590,7 +557,27 @@
   {
     "reason": "Reviewed module contracts: Click/Typer callbacks, schema fields and helpers whose references are dynamic or whose only CLI caller was removed with the operator cut.",
     "symbols": [
-      "src/mergecraft/policy/schema.py:variable:rationale"
+      "src/mergecraft/agents/lenses/_base.py:variable:required_evidence",
+      "src/mergecraft/cli/agent_cmd.py:function:show_cmd",
+      "src/mergecraft/cli/agents_cmd.py:function:show_cmd",
+      "src/mergecraft/cli/eval_cmd.py:function:replay",
+      "src/mergecraft/cli/models_cmd.py:function:show_cmd",
+      "src/mergecraft/cli/profiles.py:variable:analyzers_security_only",
+      "src/mergecraft/evidence/packet.py:variable:cost_availability",
+      "src/mergecraft/evidence/packet.py:variable:cost_notes",
+      "src/mergecraft/memory/store.py:variable:stale_ids",
+      "src/mergecraft/policy/schema.py:variable:rationale",
+      "src/mergecraft/requirements/ingest.py:variable:requirement_id"
+    ]
+  },
+  {
+    "reason": "Versioned behaviour-verification report contract in mergecraft.verify.models and mergecraft.verify.review: the schema version, criterion statuses, JSON Schema export, behaviour-section renderer and always-empty Findings mapping. tests/verify imports and pins them from these submodules; the package root no longer re-exports them, so the production scan sees no caller.",
+    "symbols": [
+      "src/mergecraft/verify/models.py:function:verification_report_schema",
+      "src/mergecraft/verify/models.py:variable:CRITERION_STATUSES",
+      "src/mergecraft/verify/models.py:variable:VERIFICATION_SCHEMA_VERSION",
+      "src/mergecraft/verify/review.py:function:render_behavior_section",
+      "src/mergecraft/verify/review.py:function:verification_report_to_findings"
     ]
   }
 ]

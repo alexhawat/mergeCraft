@@ -29,33 +29,16 @@ EXPERIMENTAL = (
     "agent-local",
     "agents",
     "config",
-    "evidence",
-    "explain",
     "findings",
     "friend",
-    "health",
-    "jev",
-    "learnings",
-    "lens",
     "mcp",
-    "memory",
     "model",
     "models",
     "opencode",
-    "plan",
-    "policy",
-    "profile",
-    "replay",
-    "report",
-    "requirements",
-    "run",
-    "support-bundle",
     "tracing",
-    "trust",
     "update",
     "verify-behavior",
     "watch",
-    "xrepo",
 )
 
 ENV = {"NO_COLOR": "1", "TERM": "dumb", "COLUMNS": "200"}
@@ -193,11 +176,3 @@ def test_review_dry_run_unchanged(tmp_path: Path) -> None:
     )
     result = _invoke(["review", "--diff", str(patch), "--cwd", str(tmp_path), "--dry-run"])
     assert result.exit_code == 0, result.output
-
-
-@pytest.mark.parametrize("name", ["support-bundle"], ids=["support-bundle"])
-def test_audit_and_support_bundle_help_say_cli_only(name: str) -> None:
-    """The audit log and support bundle are documented as CLI-only experiments."""
-    result = _invoke([name, "--help"])
-    assert result.exit_code == 0, result.output
-    assert "Experimental, CLI-only" in compact_cli_text(result.output)

@@ -2,8 +2,8 @@
 
 Wave plan: ``.ignorelocal/03-agent-pipeline-wave-plan.md`` (PR AP5).
 Covers bundled lens modules under ``mergecraft.agents.lenses``, registry merge,
-``mergecraft lens list|show|test``, Review.py de-duplication, and routing recall
-against the eval-shaped baseline. Implementation lands in AP5.2.
+Review.py de-duplication, and routing recall against the eval-shaped baseline.
+Implementation lands in AP5.2.
 """
 
 from __future__ import annotations
@@ -11,8 +11,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
-
-from typer.testing import CliRunner
 
 from mergecraft.mcp.shared import ToolClass
 from mergecraft.modes.Review import TEMPLATE
@@ -66,10 +64,6 @@ _BACKLOG_LENS_IDS: tuple[str, ...] = (
 _STARTER_MENU_BULLETS: tuple[str, ...] = tuple(
     f"**{title}**" for title in _PROMPT_LENS_TITLES.values()
 )
-
-
-def _cli_runner() -> CliRunner:
-    return CliRunner()
 
 
 def _write_config(tmp_path: Path, body: str = _DEFAULT_MODELS_YAML) -> None:
@@ -201,32 +195,6 @@ def test_prompt_no_longer_duplicates_the_menu() -> None:
     assert _STARTER_MENU_BULLETS
     for bullet in _STARTER_MENU_BULLETS:
         assert bullet not in TEMPLATE, f"duplicate starter-menu bullet still in Review.py: {bullet}"
-
-
-def test_lens_test_verb_runs_one_lens_in_isolation(
-    tmp_path: Path,
-    monkeypatch: MonkeyPatch,
-) -> None:
-    """``mergecraft lens test`` runs one bundled lens against a diff fixture."""
-    from mergecraft.cli.app import app
-
-    diff_path = tmp_path / "security.patch"
-    diff_path.write_text(
-        "diff --git a/src/auth/session.py b/src/auth/session.py\n"
-        "@@ -1,3 +1,4 @@\n"
-        "+def validate(token):\n"
-        '+    return db.query(f"SELECT 1 FROM sessions WHERE token = {token}")\n',
-        encoding="utf-8",
-    )
-    _write_config(tmp_path)
-    monkeypatch.chdir(tmp_path)
-
-    result = _cli_runner().invoke(app, ["lens", "test", "security", "--diff", str(diff_path)])
-
-    assert result.exit_code == 0, result.stdout + result.stderr
-    output = result.stdout.lower()
-    assert "security" in output
-    assert "rubric" in output or "hypothesis" in output
 
 
 def test_review_coverage_does_not_regress(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
