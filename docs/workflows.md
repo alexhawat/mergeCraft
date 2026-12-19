@@ -412,6 +412,9 @@ review:
     trustedCheckApps: [your-mergecraft-app]
 ```
 
+Add this only after the Action image the workflow pins contains the feature. An older
+image does not know the key, rejects the configuration, and fails every review.
+
 It applies only when the pull request's head is a listed branch of the same
 repository. mergeCraft then walks the first-parent history from the target branch to
 the promotion head. A merge vouches for the files it changed when both hold:

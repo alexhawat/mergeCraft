@@ -164,6 +164,7 @@ async def test_clean_merges_of_approved_heads_are_credited(promotion: Promotion)
 
     credit = await promotion.credit()
 
+    assert credit is not None
     assert credit == _credit((1, 2), {"one.py", "two.py"})
     assert credit.covers("one.py")
 

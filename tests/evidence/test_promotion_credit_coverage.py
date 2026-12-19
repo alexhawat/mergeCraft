@@ -128,6 +128,7 @@ async def _checkout_promotion(
     )
     is_error, payload = await _checkout(ctx)
     assert is_error is False
+    assert isinstance(payload, dict)
     record_tool_call(ctx.tool_state, tool="shell", arguments={"command": "cat README.md"}, ok=True)
     return ctx, payload, asked
 
