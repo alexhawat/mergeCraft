@@ -255,6 +255,7 @@ def test_three_matched_files_produce_one_row_with_a_deterministic_message(
     assert len(rows) == 1
     row = rows[0]
     text = row_text(row)
+    assert paths
     for path in paths:
         assert path in text, f"the matched path {path} must be named somewhere in the row"
     assert "3" in row.message, "the message names how many files matched"
@@ -324,6 +325,7 @@ def test_a_required_rule_names_every_missing_evidence_key(tmp_path: Path) -> Non
     row = rows[0]
     assert row.severity == "Major"
     text = row_text(row)
+    assert keys
     for key in keys:
         assert key in text, f"the row must name the missing evidence key {key!r}"
     assert "evidence" in text.casefold()
@@ -811,6 +813,7 @@ def test_a_summary_block_is_empty_without_rows_and_names_each_row(tmp_path: Path
     block = policy_summary_block(rows)
 
     assert "Policy rules" in block
+    assert rows
     for row in rows:
         assert row.rule_id in block
     assert "blocking" in block

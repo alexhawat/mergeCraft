@@ -78,8 +78,8 @@ def test_negative_memory_is_bounded_and_auditable(tmp_path: Path) -> None:
         end_line=10,
     )
     result = apply_negative_memory(findings=[finding], store=store, repo_root=repo)
-    if finding in result.suppressed:
-        assert result.suppression_reasons[finding.fingerprint] in {entry.reason for entry in audit}
+    assert finding in result.suppressed
+    assert result.suppression_reasons[finding.fingerprint] in {entry.reason for entry in audit}
 
 
 def test_over_suppression_is_detectable(tmp_path: Path) -> None:
