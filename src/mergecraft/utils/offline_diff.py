@@ -1,4 +1,4 @@
-"""Resolve a local unified diff for offline ``mergecraft diff-review``."""
+"""Resolve a local unified diff for offline ``mergecraft review``."""
 
 from __future__ import annotations
 

@@ -30,7 +30,7 @@ SHELL := /bin/bash
 	lint-test-honesty test-honesty-prune \
 	mutation-test-decisions \
 	mutation-test-gates \
-	examples example-workflows-check agent-packages agent-packages-check cli-examples cli-examples-check docs docs-check llms llms-check mcp-server-json mcp-server-json-check reference-docs reference-docs-check bench-review eval-skill-corpus eval-cases-sync eval-cases-sync-check eval-gate eval-replay eval-convergence eval-harvest-failures eval-trajectory eval-trajectory-gate shadow-compare \
+	examples example-workflows-check agent-packages agent-packages-check cli-examples cli-examples-check docs docs-check llms llms-check mcp-server-json mcp-server-json-check reference-docs reference-docs-check eval-skill-corpus eval-cases-sync eval-cases-sync-check eval-gate eval-replay eval-convergence eval-harvest-failures eval-trajectory eval-trajectory-gate shadow-compare \
 	review-skill-taxonomy-check review-skill-spec-check \
 	bench-detect evals-check diagrams diagrams-check \
 	test-integration test-integration-live test-otlp-collector test-durations test-durations-check coverage-measure coverage-combine-gate coverage-gate npm-audit workflow-lint \
@@ -453,18 +453,6 @@ ci-reset: ## Clear the ci-resume checkpoint (start the gate over)
 
 ci: ci-static pyright-new-tests security coverage-gate ## Full gate
 	@echo "ci OK"
-
-REVIEWBENCH_DIR ?= evals/reviewbench
-
-bench-review: ## Run ReviewBench via Harbor (set REVIEWBENCH_DIR to an external corpus)
-	@if [ ! -d "$(REVIEWBENCH_DIR)" ]; then \
-	  echo "ReviewBench corpus not present at '$(REVIEWBENCH_DIR)'."; \
-	  echo "The frozen corpus lives in sevn-bot/tripll (bench/review/) — point at it with:"; \
-	  echo "  make bench-review REVIEWBENCH_DIR=../tripll/bench/review"; \
-	  echo "See evals/README.md"; \
-	  exit 2; \
-	fi
-	$(UV) run --extra harbor harbor run -d "$(REVIEWBENCH_DIR)" --agent mergecraft.harbor.agent:MergecraftReviewAgent
 
 eval-skill-corpus: ## Review-skill eval corpus gate — fixture-only, no live provider (D11/F9)
 	$(UV) run python -m mergecraft.evals.skill

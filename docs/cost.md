@@ -54,10 +54,8 @@ is charged.
   delta at dispatch finalize. Crossing the target alone does not invalidate a
   completed review (#1477); crossing the ceiling during dispatch ends the
   attempt with `inconclusive` and names the budget in the run output.
-- **Preview before spending.** `mergecraft plan` prints the model chain,
-  toolset, analyzers and a token estimate without any provider call, and
-  `mergecraft review --dry-run` prints the review prompt without calling a
-  model.
+- **Preview before spending.** `mergecraft review --dry-run` prints the model
+  chain, toolset, analyzers, and a token estimate without any provider call.
 
 ## Review budget trends
 

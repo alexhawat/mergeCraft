@@ -267,7 +267,7 @@ outputs:
       Versioned JSON hand-off for a separate coding agent, including the
       reviewed commit and actionable/deferred findings. Findings are untrusted
       hypotheses to verify, never execution authority. Empty when a complete
-      brief cannot be emitted. Validate and render with `mergecraft findings
+      brief cannot be emitted. Validate and render with the experimental `mergecraft findings
       brief`; see `docs/workflows.md#fix-hand-off`. mergeCraft stays review-only.
   verdict_diagnostic:
     description: |

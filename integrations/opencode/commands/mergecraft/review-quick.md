@@ -6,11 +6,10 @@ agent: build
 Run only the deterministic analyzers over the current change. $ARGUMENTS
 
 ```bash
-mergecraft analyzers detect       # which analyzers apply to the changed paths
-mergecraft analyzers run <id>     # run one against the working tree
-mergecraft analyzers list         # catalog and enablement
+mergecraft review --dry-run       # print the analyzer plan without a model call
 ```
 
 This engine makes no model call, so it is safe to run often and in tight loops.
-It is a narrowing step, not a substitute for `/mergecraft/review` — report it as
-"analyzers only" so nobody mistakes it for a full verdict.
+The analyzer catalog now runs inside `mergecraft review`; there is no separate
+analyzer command. It is a narrowing step, not a substitute for `/mergecraft/review`
+— report it as "analyzers only" so nobody mistakes it for a full verdict.

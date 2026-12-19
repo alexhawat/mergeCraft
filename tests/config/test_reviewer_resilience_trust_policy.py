@@ -71,7 +71,7 @@ def test_derive_trust_tier_argument_beats_ambient_event_name(
 ) -> None:
     """An explicit event name must win over ``GITHUB_EVENT_NAME``.
 
-    ``mergecraft trust show`` asks about ``pull_request_target`` from inside a
+    the resolved trust policy asks about ``pull_request_target`` from inside a
     job whose own event is something else; if the ambient value won, the command
     would report a permissive posture that does not apply to the run it names.
     """
@@ -178,33 +178,6 @@ async def test_analyzers_level_blocks_create_pull_request_review_approve(
     assert result.is_error is True
 
 
-def test_full_trust_level_emits_warnings(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    from typer.testing import CliRunner
-
-    from mergecraft.cli.app import app
-
-    config = tmp_path / ".mergecraft" / "config.yaml"
-    config.parent.mkdir(parents=True)
-    config.write_text(_trust_config_yaml("off"), encoding="utf-8")
-
-    runner = CliRunner()
-    result = runner.invoke(
-        app,
-        [
-            "trust",
-            "set-self-review",
-            "full",
-            "--i-understand-this-grants-approval-authority",
-            "--cwd",
-            str(tmp_path),
-        ],
-    )
-    assert result.exit_code == 0, result.output
-    assert "approval" in result.output.lower()
-
-
 def test_pr_head_trust_edit_does_not_change_effective_policy(tmp_path: Path) -> None:
     from mergecraft.config.settings_snapshot import capture_repo_settings_snapshot, config_yaml_hash
 
@@ -251,19 +224,3 @@ def test_config_hash_mismatch_fails_closed(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="changed after settings were snapshotted"):
         assert_config_unchanged(snapshot)
-
-
-def test_trust_show_reports_effective_policy_and_source(tmp_path: Path) -> None:
-    from typer.testing import CliRunner
-
-    from mergecraft.cli.app import app
-
-    config = tmp_path / ".mergecraft" / "config.yaml"
-    config.parent.mkdir(parents=True)
-    config.write_text(_trust_config_yaml("off"), encoding="utf-8")
-
-    runner = CliRunner()
-    result = runner.invoke(app, ["trust", "show", "--cwd", str(tmp_path)])
-    assert result.exit_code == 0, result.output
-    assert "off" in result.output.lower()
-    assert "base" in result.output.lower() or "snapshot" in result.output.lower()

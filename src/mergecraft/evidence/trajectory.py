@@ -9,7 +9,7 @@ trajectory_audit` (#49) is what judges it.
 **Where the data comes from (D8).** mergeCraft mediates every MCP tool call the
 reviewing/engineering agent makes — ``mcp/server.py``'s ``tools/call`` handler
 is the single choke point, started on every run by ``main.py`` and by the
-offline ``diff-review`` path. :func:`record_tool_call` is called from there, so
+offline ``review`` path. :func:`record_tool_call` is called from there, so
 the record is populated with no configuration, no sinks, and no dependency on
 the tracing programme (#56). A richer external trace is declared here as
 *optional enrichment* (:class:`ExternalTraceRef`) and is never required.

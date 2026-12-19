@@ -12,7 +12,6 @@ tests/security/test_credentials.py::test_secure_overwrite_warns_when_the_file_ca
 tests/security/test_credentials.py::test_wipe_warns_when_a_registered_path_cannot_be_removed
 tests/security/test_credentials.py::test_cleanup_warns_when_the_askpass_file_survives
 tests/security/test_credentials.py::test_cleanup_warns_when_rmtree_reports_a_failure
-tests/enterprise/test_support_bundle.py::test_support_bundle_resolves_audit_path_from_root
 # macOS: the probe script uses `exec {fd}>&-`, which the system bash 3.2 lacks.
 tests/analyzers/test_sandbox_execution.py::test_payload_environment_restore_is_literal_and_private
 # macOS: timing on the runner (a slow streaming driver); watch for flakiness.

@@ -1,4 +1,4 @@
-"""``mergecraft diff-review`` — offline local git/patch review (no GitHub PR posting)."""
+"""``mergecraft review`` — offline local git/patch review (no GitHub PR posting)."""
 
 from __future__ import annotations
 
@@ -270,11 +270,6 @@ def _finish_agent_protocol(
     stream.run_finished(exit_code)
 
 
-_DIFF_REVIEW_DEPRECATION = (
-    "warning: `mergecraft diff-review` is deprecated; use `mergecraft review` instead."
-)
-
-
 def run(
     ctx: typer.Context,
     base: str | None = typer.Option(
@@ -442,20 +437,6 @@ def run(
         ),
         rich_help_panel=_PANEL_AGENT,
     ),
-    verification_report: Path | None = typer.Option(
-        None,
-        "--verification-report",
-        exists=True,
-        dir_okay=False,
-        readable=True,
-        help=(
-            "Path to a behaviour-verification report JSON. Fenced before it "
-            "reaches the review prompt. Rendered in its own section, not as a "
-            "code finding. A blocked report is shown; omitting this flag leaves "
-            "the review unchanged."
-        ),
-        rich_help_panel=_PANEL_AGENT,
-    ),
     dry_run: bool = typer.Option(
         False,
         "--dry-run",
@@ -563,7 +544,7 @@ def run(
         "--use-cache/--no-use-cache",
         help=(
             "Read and write the local review result cache for this diff "
-            "(same policy as --resume; distinct from `mergecraft cache`)."
+            "(same policy as --resume; uses the separate review-result cache)."
         ),
         rich_help_panel=_PANEL_OUTPUT,
     ),
@@ -588,8 +569,6 @@ def run(
         rich_help_panel=_PANEL_TRUST,
     ),
 ) -> None:
-    if ctx.info_name == "diff-review":
-        console.print(_DIFF_REVIEW_DEPRECATION)
     from mergecraft.cli.interactive import (
         command_was_invoked_bare,
         is_interactive_session,
@@ -861,7 +840,6 @@ def run(
                     on_finding=_on_finding if agent_mode else None,
                     use_cache=read_cache,
                     engine=engine,
-                    verification_report_path=verification_report,
                     with_coverage=with_coverage,
                     with_mutation=with_mutation,
                 )
