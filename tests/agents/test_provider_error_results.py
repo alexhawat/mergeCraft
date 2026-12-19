@@ -54,17 +54,22 @@ def _ctx(tmp_path: Path, model: str) -> Any:
     return make_agent_run_context(tmp_path, resolved_model=model)
 
 
-def _write_json_cli(root: Path, name: str, events: list[dict[str, Any]], code: int) -> str:
+def _write_json_cli(
+    root: Path, name: str, events: list[dict[str, Any]], code: int, stderr: str = ""
+) -> str:
     """Write a fake CLI that prints *events* as NDJSON and exits *code*."""
-    return _write_lines_cli(root, name, [json.dumps(event) for event in events], code)
+    return _write_lines_cli(root, name, [json.dumps(event) for event in events], code, stderr)
 
 
-def _write_lines_cli(root: Path, name: str, lines: list[str] | tuple[str, ...], code: int) -> str:
+def _write_lines_cli(
+    root: Path, name: str, lines: list[str] | tuple[str, ...], code: int, stderr: str = ""
+) -> str:
     """Write a fake CLI that prints *lines* (one NDJSON event each) and exits *code*."""
     path = root / name
     payload = "".join(line + "\n" for line in lines)
     path.write_text(
-        f"#!{sys.executable}\nimport sys\nsys.stdout.write({payload!r})\nsys.exit({code})\n",
+        f"#!{sys.executable}\nimport sys\nsys.stdout.write({payload!r})\n"
+        f"sys.stderr.write({stderr!r})\nsys.exit({code})\n",
         encoding="utf-8",
     )
     path.chmod(0o700)
@@ -122,9 +127,9 @@ def _run_recorded_gemini(tmp_path: Path, scenario: str, code: int | None = None)
     )
 
 
-def _run_claude(tmp_path: Path, body: str, code: int) -> AgentResult:
+def _run_claude(tmp_path: Path, body: str, code: int, stderr: str = "") -> AgentResult:
     events = _claude_events(body)
-    cli = _write_json_cli(tmp_path, "fake-claude", events, code)
+    cli = _write_json_cli(tmp_path, "fake-claude", events, code, stderr)
     ctx = _ctx(tmp_path, "anthropic/claude-opus-4-8")
     return claude._run_claude_once(
         cli=cli,
@@ -135,22 +140,28 @@ def _run_claude(tmp_path: Path, body: str, code: int) -> AgentResult:
     )
 
 
-def _run_gemini(tmp_path: Path, events: list[dict[str, Any]], code: int) -> AgentResult:
-    cli = _write_json_cli(tmp_path, "fake-gemini", events, code)
+def _run_gemini(
+    tmp_path: Path, events: list[dict[str, Any]], code: int, stderr: str = ""
+) -> AgentResult:
+    cli = _write_json_cli(tmp_path, "fake-gemini", events, code, stderr)
     ctx = _ctx(tmp_path, "google/gemini-2.5-pro")
     return gemini._run_gemini_streaming(
         cmd=[cli], ctx=ctx, model="gemini-2.5-pro", prompt="p", stdin_text="p"
     )
 
 
-def _run_codex(tmp_path: Path, events: list[dict[str, Any]], code: int) -> AgentResult:
-    cli = _write_json_cli(tmp_path, "fake-codex", events, code)
+def _run_codex(
+    tmp_path: Path, events: list[dict[str, Any]], code: int, stderr: str = ""
+) -> AgentResult:
+    cli = _write_json_cli(tmp_path, "fake-codex", events, code, stderr)
     ctx = _ctx(tmp_path, "openai/gpt-5.6-sol")
     return codex._run_codex_streaming(cmd=[cli], ctx=ctx, model="gpt-5.6-sol", prompt="p")
 
 
-def _run_opencode(tmp_path: Path, events: list[dict[str, Any]], code: int) -> AgentResult:
-    cli = _write_json_cli(tmp_path, "fake-opencode", events, code)
+def _run_opencode(
+    tmp_path: Path, events: list[dict[str, Any]], code: int, stderr: str = ""
+) -> AgentResult:
+    cli = _write_json_cli(tmp_path, "fake-opencode", events, code, stderr)
     ctx = _ctx(tmp_path, "opencode/big-pickle")
     return opencode._run_opencode_cli_streaming(
         cmd=[cli],
@@ -658,14 +669,17 @@ _STRUCTURED_UNKNOWN_MODEL_404 = json.dumps(
 )
 
 
-def _message_error_result(harness: str, tmp_path: Path, message: str, code: int) -> AgentResult:
+def _message_error_result(
+    harness: str, tmp_path: Path, message: str, code: int, stderr: str = ""
+) -> AgentResult:
     if harness == "claude":
-        return _run_claude(tmp_path, message, code)
+        return _run_claude(tmp_path, message, code, stderr)
     if harness == "gemini":
         return _run_gemini(
             tmp_path,
             [{"type": "init", "session_id": "g1"}, {"type": "error", "message": message}],
             code,
+            stderr,
         )
     if harness == "opencode":
         return _run_opencode(
@@ -679,6 +693,7 @@ def _message_error_result(harness: str, tmp_path: Path, message: str, code: int)
                 },
             ],
             code,
+            stderr,
         )
     return _run_codex(
         tmp_path,
@@ -687,6 +702,7 @@ def _message_error_result(harness: str, tmp_path: Path, message: str, code: int)
             {"type": "turn.failed", "error": {"message": message}},
         ],
         code,
+        stderr,
     )
 
 
@@ -704,6 +720,28 @@ def test_structured_provider_404_on_nonzero_exit_stays_retryable(
     assert result.success is False
     assert is_retryable_failure(result) is True
     assert may_advance_chain(result) is True
+
+
+@pytest.mark.parametrize("harness", _ALL_MESSAGE_HARNESSES)
+@pytest.mark.parametrize(
+    ("body", "advances"),
+    [
+        ({"statusCode": 429, "message": "try later"}, True),
+        ({"statusCode": 503, "message": "try later"}, True),
+        ({"name": "APIError", "data": {"statusCode": 500, "message": "try later"}}, True),
+        ({"statusCode": 400, "message": "bad request"}, False),
+    ],
+    ids=["429", "503", "nested-500", "400"],
+)
+def test_the_status_of_a_json_error_on_stderr_decides_failover(
+    harness: str, body: dict[str, Any], advances: bool, tmp_path: Path
+) -> None:
+    """The reported message is vague, so only the JSON ``statusCode`` on stderr decides."""
+    result = _message_error_result(harness, tmp_path, "request failed", 1, json.dumps(body))
+
+    assert result.success is False
+    assert is_retryable_failure(result) is advances
+    assert may_advance_chain(result) is advances
 
 
 @pytest.mark.parametrize("harness", _ALL_MESSAGE_HARNESSES)

@@ -75,12 +75,9 @@ def fake_npm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
         npm.chmod(npm.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
     yield _install
-    for name in ("leader.pid", "child.pid"):
-        pid_file = tmp_path / name
-        if pid_file.is_file():
-            raw = pid_file.read_text().strip()
-            if raw.isdigit() and _pid_alive(int(raw)):
-                os.kill(int(raw), signal.SIGKILL)
+    pids = [_read_pid(tmp_path / name) for name in ("leader.pid", "child.pid")]
+    killed = [pid for pid in pids if pid is not None and _kill(pid)]
+    assert wait_until(lambda: not any(_pid_alive(pid) for pid in killed), timeout_s=5.0)
 
 
 def _tool_ctx(tmp_path: Path) -> ToolContext:
@@ -107,6 +104,17 @@ def _pid_alive(pid: int) -> bool:
         return False
     except PermissionError:
         return True
+    return True
+
+
+def _kill(pid: int) -> bool:
+    """Kill ``pid`` and say whether it was still there and ours to kill."""
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return False
     return True
 
 
