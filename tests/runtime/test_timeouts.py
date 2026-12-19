@@ -17,7 +17,9 @@ def test_every_external_operation_has_a_timeout() -> None:
     """Every registered external operation has a positive finite timeout."""
     unbounded = enumerate_unbounded_external_operations()
     assert not unbounded, f"unbounded external operations: {unbounded}"
-    for name, seconds in EXTERNAL_OPERATION_TIMEOUTS.items():
+    timeouts = list(EXTERNAL_OPERATION_TIMEOUTS.items())
+    assert timeouts
+    for name, seconds in timeouts:
         assert isinstance(name, str)
         assert name
         assert isinstance(seconds, (int, float))

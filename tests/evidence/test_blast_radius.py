@@ -43,6 +43,7 @@ def test_classifier_low_risk_examples(classifier_api: Any) -> None:
         _change("tests/unit/test_widget.py", files_changed=1, lines_added=12, lines_deleted=4),
         _change("src/mergecraft/utils/time.py", files_changed=1, lines_added=3, lines_deleted=2),
     )
+    assert cases
     for change in cases:
         result = classify(change)
         assert result.lane == "low"
@@ -57,6 +58,7 @@ def test_classifier_medium_risk_examples(classifier_api: Any) -> None:
         _change("src/mergecraft/analyzers/pipeline.py", files_changed=1, lines_added=75),
         _change("src/mergecraft/config/settings.py", "docs/config.md", files_changed=2),
     )
+    assert cases
     for change in cases:
         result = classify(change)
         assert result.lane == "medium"
@@ -127,12 +129,16 @@ def test_rule_set_is_overridable_per_repo(classifier_api: Any) -> None:
 def test_decision_output_names_lane_reason_and_next_action(classifier_api: Any) -> None:
     """#42 requires a user-facing lane, reason, and next action."""
     result = classifier_api.classify_blast_radius(_change("docs/guide.md"))
-    from mergecraft.evidence.packet import PACKET_SCHEMA_VERSION, MergeEvidencePacket
+    from mergecraft.evidence.packet import (
+        PACKET_SCHEMA_VERSION,
+        AgentMetadata,
+        MergeEvidencePacket,
+    )
 
     packet = MergeEvidencePacket(
         schema_version=PACKET_SCHEMA_VERSION,
         change_id="alexhawat/mergeCraft#42",
-        agent={"id": "test", "version": "1", "model": "test"},
+        agent=AgentMetadata(id="test", version="1", model="test"),
         files_changed=["docs/guide.md"],
         findings=[],
         deterministic_checks=[],

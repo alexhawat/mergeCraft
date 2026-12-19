@@ -80,13 +80,16 @@ def test_every_path_instruction_discovery_reads_is_refused() -> None:
         "docs/guide.md",
         "README.md",
     ]
-    for path in candidates:
-        if is_instruction_path(path, extra_filenames=("TEAM.md",)):
-            assert not recognize_prose_only(
-                _prose_diff(path),
-                head_files={path: _HEAD},
-                instruction_extra_filenames=("TEAM.md",),
-            ), path
+    instruction_paths = [
+        path for path in candidates if is_instruction_path(path, extra_filenames=("TEAM.md",))
+    ]
+    assert instruction_paths
+    for path in instruction_paths:
+        assert not recognize_prose_only(
+            _prose_diff(path),
+            head_files={path: _HEAD},
+            instruction_extra_filenames=("TEAM.md",),
+        ), path
 
 
 @pytest.mark.parametrize(
