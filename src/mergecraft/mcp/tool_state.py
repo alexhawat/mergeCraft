@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from mergecraft.prep.types import PrepResult
     from mergecraft.requirements.ingest import ScopeDeclaration
     from mergecraft.review.lens_routing import LensRoutingDecision
+    from mergecraft.review.promotion_credit import PromotionCredit
     from mergecraft.scm.types import LinkedIssue
     from mergecraft.xrepo.review import BaseManifestLookup, XrepoReview
 
@@ -114,11 +115,14 @@ class CoverageRecord:
     deliver. Coverage is accounted at packet time from the delivered diff and the
     observed reads; nothing here tracks a follow-up, because the pre-submit nudge
     hands the unread ranges back before the verdict is accepted.
+    ``promotion_credit`` is the :class:`~mergecraft.review.promotion_credit.PromotionCredit`
+    a promotion earned from its own pull requests' reviews, else ``None``.
     """
 
     authoritative_diff: str | None = None
     unreviewable_paths: list[str] = field(default_factory=list)
     diff_truncated: bool = False
+    promotion_credit: PromotionCredit | None = None
 
 
 @dataclass(slots=True)

@@ -633,12 +633,20 @@ def _render_coverage(packet: MergeEvidencePacket) -> str:
         if coverage.added_lines_total is not None and coverage.added_lines_read is not None
         else "not observed"
     )
+    pulls = ", ".join(f"#{number}" for number in coverage.credited_pulls)
+    credited = (
+        f"<tr><th>Credited from reviewed pull requests</th>"
+        f"<td>{coverage.hunks_credited} ({_esc(pulls)})</td></tr>"
+        if coverage.hunks_credited
+        else ""
+    )
     complete_label, complete_class = (
         ("Complete", "ok") if coverage.complete else ("Incomplete", "bad")
     )
     parts.append(
         '<div class="table-wrap"><table><tbody>'
         f"<tr><th>Hunk coverage</th><td>{coverage.hunks_covered} / {coverage.hunks_total}</td></tr>"
+        f"{credited}"
         f"<tr><th>Line coverage</th><td>{coverage.lines_covered} / {coverage.lines_total}</td></tr>"
         f"<tr><th>Added lines read</th><td>{_esc(added)}</td></tr>"
         f'<tr><th>Delivery complete</th><td><span class="badge badge--{complete_class}">'
