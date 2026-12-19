@@ -100,9 +100,18 @@ def test_the_gate_reads_this_runs_outputs_and_commit() -> None:
     env = _step("approval-gate", _MANUAL_GATE).get("env")
     assert env == {
         "RUN_SHA": "${{ github.sha }}",
-        "REVIEWED_SHA": "${{ needs.review-backstop.outputs.approval_head_sha }}",
-        "APPROVAL_VERDICT": "${{ needs.review-backstop.outputs.approval_verdict }}",
-        "APPROVAL_RUNG": "${{ needs.review-backstop.outputs.approval_rung }}",
+        "REVIEWED_SHA": (
+            "${{ inputs.split_parts && needs.split-verdict.outputs.approval_head_sha"
+            " || needs.review-backstop.outputs.approval_head_sha }}"
+        ),
+        "APPROVAL_VERDICT": (
+            "${{ inputs.split_parts && needs.split-verdict.outputs.approval_verdict"
+            " || needs.review-backstop.outputs.approval_verdict }}"
+        ),
+        "APPROVAL_RUNG": (
+            "${{ inputs.split_parts && 'split review'"
+            " || needs.review-backstop.outputs.approval_rung }}"
+        ),
     }
     outputs = job(load_workflow(_WORKFLOW), "review-backstop").get("outputs")
     assert isinstance(outputs, dict)
