@@ -139,6 +139,7 @@ def test_cloud_chain_migration_bedrock_suffixes_under_one_index(
     assert bedrock.get("authKind") == AUTH_KIND_CLOUD_CHAIN
     env_index = int(bedrock["envIndex"])
     targets = {step["target"] for step in plan.env_writes if step.get("provider") == "bedrock"}
+    assert BEDROCK_LEGACY_SECRET_KEYS
     for suffix in BEDROCK_LEGACY_SECRET_KEYS:
         assert indexed_env_key(env_index, suffix) in targets
 
@@ -163,6 +164,7 @@ def test_cloud_chain_migration_vertex_suffixes_under_one_index(
     vertex = next(item for item in plan.providers if item["label"] == "vertex")
     env_index = int(vertex["envIndex"])
     targets = {step["target"] for step in plan.env_writes if step.get("provider") == "vertex"}
+    assert VERTEX_LEGACY_SECRET_KEYS
     for suffix in VERTEX_LEGACY_SECRET_KEYS:
         assert indexed_env_key(env_index, suffix) in targets
 

@@ -53,14 +53,16 @@ def test_dedupe_result_is_permutation_invariant() -> None:
     """Both orderings of the same pair produce the same survivor severity."""
     from mergecraft.findings.dedup import dedupe_findings_with_indices
 
-    reference: tuple[str, ...] | None = None
-    for ordering in itertools.permutations([_minor(), _major()]):
+    orderings = list(itertools.permutations([_minor(), _major()]))
+    assert orderings
+    severities_by_ordering = []
+    for ordering in orderings:
         result = dedupe_findings_with_indices(list(ordering))
-        severities = tuple(sorted(finding.severity for finding in result.findings))
-        if reference is None:
-            reference = severities
-        else:
-            assert severities == reference, f"ordering produced {severities!r} != {reference!r}"
+        severities_by_ordering.append(tuple(sorted(f.severity for f in result.findings)))
+    assert severities_by_ordering
+    assert len(set(severities_by_ordering)) == 1, (
+        f"ordering produced different severities: {severities_by_ordering!r}"
+    )
 
 
 def test_evidence_from_discarded_members_is_retained() -> None:

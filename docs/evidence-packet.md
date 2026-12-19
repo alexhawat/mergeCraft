@@ -94,7 +94,7 @@ to ship a schema change. The rules are:
    a typo) do **not** require a bump. The version is the contract, not
    the prose around it.
 
-The current version is `1.24.0`.
+The current version is `1.25.0`.
 
 Wiring a consumer is **not** a shape change: #96 gave these models their first
 runtime caller without touching a single field, so `PACKET_SCHEMA_VERSION` did
@@ -186,6 +186,10 @@ not move.
 - `1.24.0` — adds `draft_notes` (#1623): the reviewer's own claims from a review
   that reached no result, moved out of `findings` at assembly. Additive; defaults
   to `[]`. Never an input to `decide_approval`.
+- `1.25.0` — adds `coverage.hunks_credited` and `coverage.credited_pulls`: on a
+  promotion with `review.promotionCredit` on, the hunks this run did not read but a
+  trusted review of the pull request that brought them did. Additive; default to
+  `0` and `[]`.
 
 ## Top-level fields
 
@@ -309,6 +313,8 @@ proves delivery and observation, not comprehension.
 | `complete` | `bool` | `true` when nothing is uncovered apart from `excluded_generated` rows. This is delivery: it can be `true` while `added_lines_read` is below `added_lines_total`. |
 | `added_lines_total` | `int \| null` | Added lines in scope, from the read-tracking layer. `null` when no read was observed. (Added in 1.22.0.) |
 | `added_lines_read` | `int \| null` | Added lines an observed read covered. `null` when no read was observed. (Added in 1.22.0.) |
+| `hunks_credited` | `int` | Hunks of a promotion that this run did not read but a trusted review of a merged pull request did. Never part of `hunks_covered`. (Added in 1.25.0.) |
+| `credited_pulls` | `list[int]` | The pull requests whose reviews back `hunks_credited`; empty when nothing is credited. (Added in 1.25.0.) |
 
 `cause` is one of `diff_truncated` (the files listing hit its page cap, so
 later files were never seen), `no_inline_patch` (GitHub sent line counts but no

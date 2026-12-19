@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `review.promotionCredit` (off by default): on a pull request that promotes an
+  integration branch, the coverage gate no longer asks the reviewer to re-read files that
+  only clean merges of already approved pull requests touched. Directly pushed,
+  hand-resolved and unapproved changes must still be read. The evidence packet
+  (`1.25.0`) records `coverage.hunks_credited` and `coverage.credited_pulls`.
+
 ### Changed
 
 - The supported command surface is the 21-command operator cut list; every kept experimental command now says "experimental" wherever a consumer doc or shipped skill names it, and the removed commands' docs, generated rows, and tests are gone.

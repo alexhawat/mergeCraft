@@ -406,6 +406,12 @@ snapshot. The packet's `coverage` section (see
 [`evidence-packet.md`](evidence-packet.md)) records the totals and every
 uncovered range with its cause.
 
+A promotion sums pull requests that were each reviewed already. With
+`review.promotionCredit` on, a hunk nothing read is credited instead of uncovered
+when every merge that touched its file is proven clean and carries a trusted pass.
+Credited hunks are counted apart from read ones, need at least one observed read in
+the run, and never stand in for the verdict.
+
 ### Deterministic triage
 
 The "genuinely trivial" rule in the review modes is a decision the agent makes,

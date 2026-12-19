@@ -196,6 +196,10 @@ to keep the verdict and only report the gap. Claude's, Gemini's and Cursor's
 native reads are not observed, so a reviewer that reads only that way ends
 `not_observed` and `inconclusive`.
 
+On a promotion, `review.promotionCredit` (off by default) lets the gate skip files
+that only already-reviewed pull requests touched; see
+[Promotion credit](workflows.md#promotion-credit).
+
 **Deterministic triage before dispatch (`review.fastPath`).** Off by default.
 When enabled in the operator's base-side config (a `pull_request_target`
 run — head-side config is never honoured), mergeCraft decides from the diff

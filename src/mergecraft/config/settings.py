@@ -670,6 +670,30 @@ class MergeQueueSettings(BaseModel):
     trusted_check_apps: list[str] = Field(default_factory=list, alias="trustedCheckApps")
 
 
+class PromotionCreditSettings(BaseModel):
+    """``review.promotionCredit``: do not re-read what a promotion's pull requests had reviewed.
+
+    Off by default, and only honoured from the operator's base-side config. On a pull
+    request whose head is one of ``headBranches`` in this repository, a changed file
+    counts toward the coverage gate without being read again when every merge that
+    touched it is a clean two-parent merge of a head that carries a passing
+    ``mergecraft-approval`` check from a ``trustedCheckApps`` GitHub App, stamped for
+    that branch. Any other file must still be read. The review itself always runs.
+
+    Args:
+        enabled: Turn promotion credit on. Default ``False``.
+        head_branches: Integration branches whose promotion may earn credit.
+        trusted_check_apps: GitHub App slugs whose approval checks vouch. Empty means
+            no credit; ``github-actions`` is refused.
+    """
+
+    model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
+
+    enabled: bool = False
+    head_branches: list[str] = Field(default_factory=list, alias="headBranches")
+    trusted_check_apps: list[str] = Field(default_factory=list, alias="trustedCheckApps")
+
+
 class RiskSettings(BaseModel):
     """PR risk grade mode (#1489). Resolved from the PR base, not the head."""
 
@@ -760,6 +784,10 @@ class ReviewSettings(BaseModel):
     # Deterministic triage before dispatch (default off; base-side config only).
     fast_path: FastPathSettings = Field(default_factory=FastPathSettings, alias="fastPath")
     merge_queue: MergeQueueSettings = Field(default_factory=MergeQueueSettings, alias="mergeQueue")
+    # Files a promotion's own pull requests already had reviewed (default off; base-side only).
+    promotion_credit: PromotionCreditSettings = Field(
+        default_factory=PromotionCreditSettings, alias="promotionCredit"
+    )
     # Bounded read-only file-group fan-out on large diffs (default off).
     file_group_fanout: FileGroupFanoutSettings = Field(
         default_factory=FileGroupFanoutSettings, alias="fileGroupFanout"

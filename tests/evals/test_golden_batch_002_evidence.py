@@ -43,7 +43,9 @@ def test_packet_inventory_matches_every_artifact(case_id: str) -> None:
     assert inventory, f"{case_id}: missing artifact inventory"
     fixture_dir = evidence_path.parent
     artifacts: set[Path] = set()
-    for relative, expected in inventory.items():
+    items = list(inventory.items())
+    assert items
+    for relative, expected in items:
         path = Path(relative)
         artifact = (
             _REPO_ROOT / path

@@ -52,7 +52,9 @@ def test_w23_does_not_fold_profile_into_root_callback() -> None:
 def test_eight_named_profiles_are_registered() -> None:
     """Happy: the eight plan profiles resolve."""
     require_module(_PROFILES_MODULE)
-    for name in sorted(CE_PROFILE_NAMES):
+    names = sorted(CE_PROFILE_NAMES)
+    assert names
+    for name in names:
         profile = resolve_profile(name)
         assert profile is not None
         assert profile.name == name

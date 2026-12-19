@@ -224,17 +224,21 @@ def test_untrusted_text_appears_only_inside_fence() -> None:
         "commit_message": ("feat: do thing\n\nlong body", "user:dev"),
     }
 
-    for label, (text, author) in samples.items():
+    items = list(samples.items())
+    assert items
+    for label, (text, author) in items:
         rendered = _fence_mod.render_untrusted(
             text, author=author, tier="untrusted", label=label, nonce="0123456789abcdef"
         )
         # The field text must appear inside the rendered block, bounded
         # by an opening and a closing delimiter carrying the real nonce.
-        assert _FENCE_HEADER_RE.search(rendered), f"no opening delimiter for {label!r}"
-        assert _FENCE_FOOTER_RE.search(rendered), f"no closing delimiter for {label!r}"
+        header = _FENCE_HEADER_RE.search(rendered)
+        footer = _FENCE_FOOTER_RE.search(rendered)
+        assert header is not None, f"no opening delimiter for {label!r}"
+        assert footer is not None, f"no closing delimiter for {label!r}"
         # The untrusted text itself must not appear verbatim BEFORE the
         # opening delimiter.
-        open_idx = _FENCE_HEADER_RE.search(rendered).start()
+        open_idx = header.start()
         text_idx = rendered.find(text)
         assert text_idx == -1 or text_idx > open_idx, (
             f"untrusted {label!r} appeared before the opening fence"

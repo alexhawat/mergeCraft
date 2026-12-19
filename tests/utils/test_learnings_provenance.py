@@ -271,10 +271,10 @@ async def test_entry_without_maintainer_provenance_is_quarantined(
     # the audit can grep for. The test intentionally pins the
     # section-name contract so the operator's audit tooling does not
     # drift from the implementation.
-    if staging_section:
-        assert quarantined_entry in staging_section, (
-            f"quarantined entry not found in staging section.\nWritten file:\n{written}"
-        )
+    assert staging_section, f"missing staging section.\nWritten file:\n{written}"
+    assert quarantined_entry in staging_section, (
+        f"quarantined entry not found in staging section.\nWritten file:\n{written}"
+    )
     assert quarantined_entry not in active_section, (
         f"quarantined entry appeared in the active section — "
         f"provenance gate failed.\nWritten file:\n{written}"

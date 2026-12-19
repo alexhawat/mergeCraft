@@ -395,6 +395,52 @@ Dependabot security updates still open against `main`. Retarget those pull
 requests to `test` so they can pass the merge-source guard on promotion.
 Open dependency staging pull requests from `dep_test` into `test`.
 
+### Promotion credit
+
+The coverage gate asks the reviewer to read every changed hunk. A promotion is the sum
+of pull requests that were each reviewed on their way into `test`, and one run cannot
+read that sum again, so a large promotion ends `inconclusive`. `review.promotionCredit`
+lets the gate count the reviews that already happened. It is **off by default**, and
+only the target branch's configuration can turn it on:
+
+```yaml
+review:
+  promotionCredit:
+    enabled: true
+    headBranches: [test]
+    trustedCheckApps: [your-mergecraft-app]
+```
+
+Add this only after the Action image the workflow pins contains the feature. An older
+image does not know the key, rejects the configuration, and fails every review.
+
+It applies only when the pull request's head is a listed branch of the same
+repository. mergeCraft then walks the first-parent history from the target branch to
+the promotion head. A merge vouches for the files it changed when both hold:
+
+- git rebuilds exactly the merge commit's tree from its two parents, so nothing was
+  edited or resolved by hand in the merge;
+- the newest `mergecraft-approval` check on the merged head, from a listed GitHub App,
+  passed and is stamped for that branch. A merge of commits the target branch already
+  has needs no check.
+
+A file that any other commit touched (a direct push, a squash or rebase merge, a
+resolved conflict, a merge with no passing approval) must still be read. `checkout_pr`
+lists those files for the reviewer and asks it to spend the rest of the review on how
+the separate changes interact. The status line shows both counts, for example
+`Coverage: 12/984 hunks read, 972 credited from 14 reviewed pull request(s)`.
+
+**What it does not do:** the review still runs and must submit a verdict, and a Critical
+or Major finding still fails it. A run that read nothing gets no credit. When the history
+or the checks cannot be read, the clone is shallow, the promotion has more than 200
+merges, or content no review passed was later moved or deleted, nothing is credited and
+the normal gate applies.
+
+**What you accept by turning it on:** a file is trusted because an earlier review passed
+it. A problem that exists only in the combination of two pull requests is found only if
+the reviewer looks for it, not because the gate made it read both files. The
+`github-actions` App is never accepted, because any workflow can publish checks as it.
+
 ## The `dep_test` staging branch
 
 This repository stages dependency updates and mechanical refactors on a

@@ -106,12 +106,10 @@ def test_cli_env_config_precedence(
     assert result.exit_code == 0, result.stdout + result.stderr
 
     resolved = _resolve_tracing_for_args(args, env=_env_from(monkeypatch, config), cwd=tmp_path)
-    if layer in {"cli_only", "env_only", "config_only"}:
-        assert resolved["enabled"] is True, f"{layer}: expected enabled=True, got {resolved}"
-    else:
-        assert resolved["enabled"] is False, (
-            f"{layer}: expected enabled=False (default), got {resolved}"
-        )
+    expected_enabled = layer in {"cli_only", "env_only", "config_only"}
+    assert resolved["enabled"] is expected_enabled, (
+        f"{layer}: expected enabled={expected_enabled}, got {resolved}"
+    )
 
 
 def test_cli_flag_overrides_env_var(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

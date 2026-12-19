@@ -1241,6 +1241,36 @@ def _record_delivered_diff(
     record.authoritative_diff = str(diff_text)
     record.unreviewable_paths = list(unreviewable)
     record.diff_truncated = truncated
+    record.promotion_credit = None
+
+
+async def _record_promotion_credit(
+    ctx: ToolContext, *, cwd: str, base_ref: str, head_ref: str, head_sha: str, is_fork: bool
+) -> dict[str, Any] | None:
+    """Record what a promotion's own reviewed pull requests vouch for, if it is one.
+
+    Reads only the settings pinned before the checkout, with their base-side
+    provenance. Returns the reviewer's note, or ``None`` when nothing is credited.
+    """
+    snapshot = ctx.repo_settings_snapshot
+    if snapshot is None or not snapshot.settings.review.promotion_credit.enabled:
+        return None
+    from mergecraft.review.promotion_credit import credit_note, evaluate_promotion_credit
+
+    credit = await evaluate_promotion_credit(
+        ctx.scm,
+        ctx.repo.owner,
+        ctx.repo.name,
+        cwd=cwd,
+        base=f"origin/{base_ref}",
+        head=head_sha,
+        head_ref=head_ref,
+        same_repo=not is_fork,
+        operator_owned=snapshot.operator_owned,
+        config=snapshot.settings.review.promotion_credit,
+    )
+    ctx.tool_state.coverage.promotion_credit = credit
+    return credit_note(credit) if credit is not None else None
 
 
 def _record_full_change_set(
@@ -1732,6 +1762,18 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         diff, unreviewable = _apply_diff_budget(ctx, diff, unreviewable=unreviewable)
         Path(diff_path).write_text(diff, encoding="utf-8")
         _record_delivered_diff(ctx, diff, unreviewable=unreviewable, truncated=diff_truncated)
+        promotion_credit: dict[str, Any] | None = None
+        if diff_failure is None and base_fetch_failure is None:
+            # Credit is a claim about this exact range, so a stale base or a
+            # files-API fallback earns none.
+            promotion_credit = await _record_promotion_credit(
+                ctx,
+                cwd=cwd,
+                base_ref=base_ref,
+                head_ref=head_ref,
+                head_sha=checkout_sha,
+                is_fork=is_fork,
+            )
         from mergecraft.mcp.verdict import register_review_scope
 
         degraded_reason: str | None = None
@@ -1776,6 +1818,8 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         if diff_truncated:
             result["diffTruncated"] = True
         _annotate_ignored(result, ignored_paths)
+        if promotion_credit is not None:
+            result["promotionCredit"] = promotion_credit
 
         prior_reviews = await list_mergecraft_reviews(ctx, pull_number=pull_number)
         from mergecraft.review.authorship import resolve_publisher_logins

@@ -231,10 +231,9 @@ def test_scaffolded_workflow_pin_matches_defaults_yaml(
     assert init_pin == defaults_pin, (
         f"init pin {init_pin!r} must match defaults.yaml {defaults_pin!r}"
     )
-    if readme_pin is not None:
-        assert init_pin == readme_pin, (
-            f"init pin {init_pin!r} must match README Example 1 {readme_pin!r}"
-        )
+    assert readme_pin is None or init_pin == readme_pin, (
+        f"init pin {init_pin!r} must match README Example 1 {readme_pin!r}"
+    )
 
 
 def test_init_seeds_builtin_provider_registry(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -333,19 +332,22 @@ def test_scaffolded_workflow_requests_read_only_contents(
     )
     jobs = doc.get("jobs") or {}
     assert isinstance(jobs, dict)
-    for job in jobs.values():
-        if not isinstance(job, dict):
-            continue
-        for step in job.get("steps") or []:
-            if not isinstance(step, dict):
-                continue
-            uses = step.get("uses")
-            if isinstance(uses, str) and uses.startswith("actions/checkout@"):
-                with_block = step.get("with") or {}
-                assert isinstance(with_block, dict)
-                assert with_block.get("persist-credentials") is False, (
-                    "the scaffold's checkout must not persist its token into .git/config"
-                )
+    checkout_steps = [
+        step
+        for job in jobs.values()
+        if isinstance(job, dict)
+        for step in (job.get("steps") or [])
+        if isinstance(step, dict)
+        and isinstance(step.get("uses"), str)
+        and step["uses"].startswith("actions/checkout@")
+    ]
+    assert checkout_steps, "scaffold has no checkout step"
+    for step in checkout_steps:
+        with_block = step.get("with") or {}
+        assert isinstance(with_block, dict)
+        assert with_block.get("persist-credentials") is False, (
+            "the scaffold's checkout must not persist its token into .git/config"
+        )
 
 
 def test_scaffolded_workflow_serializes_runs_per_pull_request(
