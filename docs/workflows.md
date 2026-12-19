@@ -690,8 +690,8 @@ before it has been read once. Set `split_parts` (2 to 20) to review it in parts:
 gh workflow run mergecraft.yml --ref test -f split_parts=12
 ```
 
-The run cuts the reviewer's diff into that many consecutive line ranges and starts one
-review per range, four at a time, with the OpenCode Go reviewer. It replaces the usual
+The run cuts the reviewer's diff into at most that many consecutive line ranges and
+starts one review per range, four at a time, with the OpenCode Go reviewer. It replaces the usual
 reviewers for that run. `mergecraft review` passes only when all of these hold:
 
 - every part approved, with no Critical or Major finding;

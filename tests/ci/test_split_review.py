@@ -163,6 +163,26 @@ def test_parts_are_balanced_and_prefer_file_boundaries() -> None:
     assert max(sizes) == min(sizes)
 
 
+def test_a_hunk_that_removes_lines_is_never_cut() -> None:
+    """A part given only removed lines would have nothing that proves it read them."""
+    mixed = (
+        "diff --git a/big.py b/big.py\n--- a/big.py\n+++ b/big.py\n@@ -1,300 +1,100 @@\n"
+        + "".join(f"-old {number}\n" for number in range(300))
+        + "".join(f"+new {number}\n" for number in range(100))
+    )
+    removed = (
+        "diff --git a/cut.py b/cut.py\n--- a/cut.py\n+++ b/cut.py\n@@ -1,300 +0,0 @@\n"
+        + "".join(f"-old {number}\n" for number in range(300))
+    )
+    diff = _added("a.py", 20) + mixed + removed + _added("b.py", 300)
+    sections = {entry.path: entry for entry in parse_diff_toc(diff)}
+    firsts = [part["first_line"] for part in split_review.plan_parts(diff, 12)]
+    whole = [(sections[path].diff_start, sections[path].diff_end) for path in ("big.py", "cut.py")]
+    assert [line for line in firsts for start, end in whole if start < line <= end] == []
+    # A hunk that only adds lines can still be cut.
+    assert [line for line in firsts if line > sections["b.py"].diff_start] != []
+
+
 def test_every_part_reading_its_own_lines_is_an_approval() -> None:
     plan = _plan()
     records = _records(plan)
@@ -470,7 +490,7 @@ def test_the_plan_uses_the_pull_requests_own_diff_and_ignore_paths(
     git("add", "-A")
     git("commit", "-qm", "base")
     git("switch", "-qc", "head")
-    (tmp_path / "a.py").write_text("".join(f"{n}\n" for n in range(80)), encoding="utf-8")
+    (tmp_path / "a.py").write_text("one\n" + "".join(f"{n}\n" for n in range(80)), encoding="utf-8")
     (tmp_path / "uv.lock").write_text("locked\n" * 50, encoding="utf-8")
     git("add", "-A")
     git("commit", "-qm", "head")

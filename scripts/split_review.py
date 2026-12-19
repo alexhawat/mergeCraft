@@ -65,24 +65,29 @@ def _git(*args: str) -> str:
     return done.stdout.decode("utf-8", errors="replace")
 
 
-def cut_lines(sizes: list[int], files: set[int], hunks: set[int], parts: int) -> list[int]:
+def cut_lines(
+    sizes: list[int], *, files: set[int], hunks: set[int], inside: set[int], parts: int
+) -> list[int]:
     """Return the first line (1-based) of each part, at most ``parts`` of them.
 
-    Parts are balanced by size. A part ends before a file when that leaves it at least
-    half full, else before a hunk, else at the line where it is full.
+    Parts are balanced by size and start at a file, at a hunk, or at a line in ``inside``.
+    A file start is preferred, then a hunk start, when the part before it is at least half
+    full. A part grows past the balanced size when there is no allowed line to cut at.
     """
 
     def starts_for(capacity: int) -> list[int]:
         # ``done`` is the size before the current line, ``cut_at`` the size before the part.
         starts, cut_at, done = [1], 0, 0
-        last_file, last_hunk = (1, 0), (1, 0)
+        last_file, last_hunk, last_any = (1, 0), (1, 0), (1, 0)
         for line, size in enumerate(sizes, start=1):
             if line in files:
                 last_file = (line, done)
             if line in hunks:
                 last_hunk = (line, done)
-            if done + size - cut_at > capacity and line > starts[-1]:
-                cut = (line, done)
+            if line in files or line in hunks or line in inside:
+                last_any = (line, done)
+            if done + size - cut_at > capacity and last_any[0] > starts[-1]:
+                cut = last_any
                 for candidate in (last_hunk, last_file):
                     if candidate[0] > starts[-1] and (candidate[1] - cut_at) * 2 >= capacity:
                         cut = candidate
@@ -91,8 +96,7 @@ def cut_lines(sizes: list[int], files: set[int], hunks: set[int], parts: int) ->
             done += size
         return starts
 
-    total = sum(sizes)
-    capacity = max(total // parts, 1)
+    capacity = max(sum(sizes) // parts, 1)
     while len(starts := starts_for(capacity)) > parts:
         capacity += max(capacity // 50, 1)
     return starts
@@ -103,6 +107,9 @@ def plan_parts(diff_text: str, parts: int) -> list[dict[str, Any]]:
 
     The changed lines come from the same index the coverage gate uses, so a part's
     ``rows`` compare directly with a packet's unread ranges.
+
+    A read is only proven for added lines, so a hunk that removes lines is never cut: the
+    part given its removed lines alone would have nothing to prove it read them.
     """
     from mergecraft.diff import diff_lines
     from mergecraft.evidence.coverage import coverage_universe
@@ -119,27 +126,37 @@ def plan_parts(diff_text: str, parts: int) -> list[dict[str, Any]]:
         by_path.setdefault(hunk.path, []).append((hunk.start_line, hunk.end_line))
 
     added: list[tuple[int, str, int]] = []
-    deletions: list[tuple[int, int, str, int, int]] = []
+    deletions: list[tuple[int, str, int, int]] = []
     hunk_starts: set[int] = set()
+    inside: set[int] = set()
     for entry in entries:
         headers = _hunk_headers(lines, entry.diff_start, entry.diff_end)
         ranges = by_path.pop(entry.path, [])
         if len(headers) != len(ranges):
             msg = f"the hunks of {entry.path} could not be matched to the diff"
             raise SplitReviewError(msg)
-        hunk_starts.update(headers)
+        # The first hunk stays with its file's header.
+        hunk_starts.update(headers[1:])
         added.extend((line, entry.path, new_line) for line, new_line in entry.line_map)
         changed = {new_line for _line, new_line in entry.line_map}
         for position, (header, (start, end)) in enumerate(zip(headers, ranges, strict=True)):
+            after = headers[position + 1] if position + 1 < len(headers) else entry.diff_end + 1
             if changed.isdisjoint(range(start, end + 1)):
-                after = headers[position + 1] if position + 1 < len(headers) else entry.diff_end + 1
-                deletions.append((header, after - 1, entry.path, start, end))
+                deletions.append((header, entry.path, start, end))
+            elif not any(line.startswith("-") for line in lines[header : after - 1]):
+                inside.update(range(header + 2, after))
     if by_path:
         msg = f"the diff index has no section for {len(by_path)} changed file(s)"
         raise SplitReviewError(msg)
 
     sizes = [len(line.encode("utf-8")) + 1 for line in lines]
-    starts = cut_lines(sizes, {entry.diff_start for entry in entries}, hunk_starts, parts)
+    starts = cut_lines(
+        sizes,
+        files={entry.diff_start for entry in entries},
+        hunks=hunk_starts,
+        inside=inside,
+        parts=parts,
+    )
     planned: list[dict[str, Any]] = []
     for number, first in enumerate(starts, start=1):
         last = starts[number] - 1 if number < len(starts) else len(lines)
@@ -150,12 +167,10 @@ def plan_parts(diff_text: str, parts: int) -> list[dict[str, Any]]:
                     rows[-1][2] = new_line
                 else:
                     rows.append([path, new_line, new_line])
-        # A hunk that only deletes has no new line to read. Each part that shows
-        # some of it must have opened the file's section of the diff.
+        # A hunk that only deletes has no new line to read. Its part must have opened
+        # the file's section of the diff.
         rows.extend(
-            [path, start, end]
-            for top, bottom, path, start, end in deletions
-            if top <= last and first <= bottom
+            [path, start, end] for header, path, start, end in deletions if first <= header <= last
         )
         planned.append({"part": number, "first_line": first, "last_line": last, "rows": rows})
     return planned
