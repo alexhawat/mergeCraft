@@ -216,28 +216,11 @@ needs a new review.
 | `mergecraft agents set <role>` | Experimental. Write a single agent binding override into `.mergecraft/config.yaml`. |
 | `mergecraft agents setmodel` | Experimental. Replace the primary model for an agent role; backups are preserved. |
 | `mergecraft agents show <role>` | Experimental. Show resolved prompt text and MCP tool names for one role. |
-| `mergecraft analyzers detect` | Experimental. Show analyzers that would run for changed paths in this repo. |
-| `mergecraft analyzers explain <analyzer-id>` | Experimental. Print manifest fields and notes for one analyzer. |
-| `mergecraft analyzers export <analyzer-id>` | Experimental. Run one analyzer and export findings as SARIF. |
-| `mergecraft analyzers list` | Experimental. List catalog analyzers and whether they would enable here. |
-| `mergecraft analyzers lock` | Experimental. Write or refresh `.mergecraft/analyzers.lock` for managed tools. |
-| `mergecraft analyzers run <analyzer-id>` | Experimental. Execute one analyzer against the working tree. |
-| `mergecraft ask` | Experimental. Show a file-line excerpt or canned text; does not call a model. |
-| `mergecraft audit export` | Experimental. Export the audit log as a versioned JSON object with an events array. |
-| `mergecraft audit verify` | Experimental. Verify the audit hash chain and print any broken line numbers. |
-| `mergecraft cache clear` | Experimental. Remove every entry from the run cache. |
-| `mergecraft cache info` | Experimental. Show cache location, byte ceiling, and current usage. |
-| `mergecraft cache prune` | Experimental. Evict oldest entries until usage is within the byte ceiling. |
-| `mergecraft capabilities` | Experimental. Print the review-only capability manifest. |
 | `mergecraft config explain <key>` | Experimental. Explain which precedence layer wins for a config key. |
 | `mergecraft config set <key> <value>` | Experimental. Write a supported config key into `.mergecraft/config.yaml`. |
 | `mergecraft config show <key>` | Experimental. Show a resolved config value and the precedence layer that supplied it. |
 | `mergecraft config tracing` | Experimental. Render the resolved tracing config — sinks, retention, redaction, token redacted. |
 | `mergecraft config validate` | Experimental. Strictly parse contributing files and validate their merged configuration. |
-| `mergecraft context explain` | Experimental. Explain why retrieved context was selected for a review. |
-| `mergecraft context inspect` | Experimental. Report sources, scope, provenance citations, and token totals. |
-| `mergecraft context search <query>` | Experimental. Search retrieved review context for a query. |
-| `mergecraft describe` | Experimental. Print a PR title, summary, walkthrough, risk areas, and testing notes. |
 | `mergecraft evidence show <finding-id>` | Experimental. Show the evidence packet for a finding. |
 | `mergecraft evidence verify <finding-id>` | Experimental. Replay verification for a finding's evidence packet (not an approval). |
 | `mergecraft explain` | Experimental. Explain a stored finding or the current working-tree change. |
@@ -290,7 +273,6 @@ needs a new review.
 | `mergecraft run diff` | Experimental. Compare two stored review runs by event kind. |
 | `mergecraft run inspect` | Experimental. Inspect a stored review run (or list known run ids). |
 | `mergecraft support-bundle write` | Experimental. Write a support bundle archive to OUTPUT. |
-| `mergecraft traces show <run-id>` | Experimental. Read back the local JSONL traces for the given run id (re-redacts on render). |
 | `mergecraft tracing logfire disable` | Experimental. Disable Logfire tracing by removing the token + project locally and on GitHub. |
 | `mergecraft tracing logfire enable` | Experimental. Enable Logfire tracing by writing the token + project locally and on GitHub. |
 | `mergecraft tracing logfire unwire-workflow` | Experimental. Remove Logfire tracing wiring from the consumer workflow. |

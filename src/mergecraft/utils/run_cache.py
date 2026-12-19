@@ -148,14 +148,6 @@ class RunCache:
             self._save_index([])
             return len(entries)
 
-    def prune(self) -> int:
-        with self._locked():
-            entries = self._load_index()
-            before = len(entries)
-            self._evict_if_needed(entries)
-            self._save_index(entries)
-            return before - len(entries)
-
 
 def default_cache_root() -> Path:
     """Return the on-disk run-cache root (``MERGECRAFT_CACHE_DIR`` or XDG default)."""

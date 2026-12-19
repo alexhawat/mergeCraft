@@ -136,26 +136,6 @@ def test_provider_interactive_can_run_list(
     assert "no providers" in output or "label" in output or output == ""
 
 
-def test_analyzers_run_prompts_for_missing_id(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr("mergecraft.cli.interactive.is_interactive_session", lambda: True)
-    prompted: list[str] = []
-
-    def _prompt(message: str, **kwargs: Any) -> str:
-        prompted.append(str(message))
-        return "ruff"
-
-    monkeypatch.setattr("mergecraft.cli.interactive.typer.prompt", _prompt)
-    result = runner.invoke(app, ["analyzers", "run"], env=_FORCE)
-    output = _plain(result.stdout + result.stderr).lower()
-    assert prompted, output
-    assert "missing argument" not in output
-    assert "unknown analyzer" in output or "no changed files" in output or result.exit_code != 0
-
-
 def test_review_help_mentions_interactive_tty() -> None:
     result = runner.invoke(app, ["review", "--help"], env={"NO_COLOR": "1", "TERM": "dumb"})
     output = " ".join(_plain(result.stdout).split())

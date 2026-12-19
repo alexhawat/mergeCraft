@@ -302,7 +302,7 @@ def test_status_box_cli_only_commands_exist() -> None:
     """Every `mergecraft <command>` the box calls CLI-only is a registered command."""
     box = _status_box()
     named = set(_STATUS_COMMAND.findall(box))
-    assert {"context", "verify-behavior", "friend"} <= named, (
+    assert {"friend"} <= named, (
         f"the status box must name the CLI-only commands it describes; found {sorted(named)}"
     )
     runner = CliRunner()
