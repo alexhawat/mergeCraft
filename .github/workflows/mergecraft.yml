@@ -161,6 +161,13 @@ on:
         required: false
         type: string
         default: ""
+      split_only:
+        description: >-
+          With split_parts, review only the part with this number, as a trial. The
+          review check then always fails, because the other parts are missing.
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -1741,11 +1748,12 @@ jobs:
         env:
           BASE_REF: ${{ steps.pr.outputs.base_ref }}
           SPLIT_PARTS: ${{ inputs.split_parts }}
+          SPLIT_ONLY: ${{ inputs.split_only }}
         run: |
           set -euo pipefail
           uv run --frozen --no-dev python scripts/split_review.py plan \
             --base "refs/remotes/origin/${BASE_REF}" --head "${GITHUB_SHA}" \
-            --parts "${SPLIT_PARTS}" --out "${RUNNER_TEMP}/split-plan.json"
+            --parts "${SPLIT_PARTS}" --only "${SPLIT_ONLY}" --out "${RUNNER_TEMP}/split-plan.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: mergecraft-split-review-plan
@@ -1821,11 +1829,14 @@ jobs:
           text="${text} Read the diffPath file itself from line ${FIRST} to line ${LAST} in consecutive ranges of at most 200 lines with your file read tool, several ranges per turn, and keep track of the last line you read. If the first line is inside a file's section, read back to that file's header for context. A search, a file list or a summary does not count as reading. Include tests, docs and generated files. Read any source file you need to judge your part."
           text="${text} When you submit your verdict, a pre-flight may list unread ranges from the whole pull request. Read the listed ranges that are in your part, ignore the others because another run reads them, and submit again."
           text="${text} Your verdict is about your part. Focus on correctness, security, regressions, missing tests, and maintainability, and report a problem wherever in the repository your part causes it. Request changes for anything that must be fixed before merge. Approve only if you read every line from ${FIRST} to ${LAST}; if you could not, say which ranges are unread and do not approve. CI results are NOT available to this run, so do not assert that the change passes or fails those gates."
-          {
-            echo "text<<MERGECRAFT_PROMPT_EOF"
-            echo "${text}"
-            echo "MERGECRAFT_PROMPT_EOF"
-          } >> "${GITHUB_OUTPUT}"
+          # The Action's structured prompt. A manual run carries no pull request, and
+          # without one the Action writes no evidence packet. `version` is the payload
+          # version, compatible with every 0.1.x Action.
+          payload="$(jq -cn --arg prompt "${text}" --argjson number "${PR_NUMBER}" \
+            '{"~mergecraft": true, version: "0.1.0", prompt: $prompt, event: {
+              trigger: "workflow_dispatch", issue_number: $number, is_pr: true,
+              authorPermission: "write"}}')"
+          echo "payload=${payload}" >> "${GITHUB_OUTPUT}"
       - name: mergeCraft PR review (one part, OpenCode Go DeepSeek V4.1 Flash)
         id: review_part
         # The part always ends red by itself, because GitHub refuses its review.
@@ -1834,7 +1845,7 @@ jobs:
         # Same mandatory full-SHA pin as the cascade rungs — keep in lockstep.
         uses: alexhawat/mergeCraft@0bb94bda1443e9db7f72d0b8c4a1932b17586444 # env.MERGECRAFT_ACTION_SHA / digest commit / pin 10
         with:
-          prompt: ${{ steps.prompt.outputs.text }}
+          prompt: ${{ steps.prompt.outputs.payload }}
           timeout: ${{ env.MERGECRAFT_REVIEW_ATTEMPT_TIMEOUT_MINUTES }}m
           model: opencode-go/deepseek-v4.1-flash
           # Run exactly this model; the step carries only its credential.

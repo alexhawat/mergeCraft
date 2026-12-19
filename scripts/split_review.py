@@ -38,10 +38,15 @@ from typing import Any, Final
 MIN_PARTS: Final = 2
 MAX_PARTS: Final = 20
 _BLOCKING: Final = frozenset({"Critical", "Major"})
-# The one way a part may end: its verdict was recorded and GitHub refused the post,
-# because the part's token is read-only. The Action reports this only after setup, budget
-# and verdict validation passed. It hides the coverage result, which the packet carries.
-_WITHHELD: Final = "terminal review verdict was recorded but never published to GitHub"
+# The one way a part may end: GitHub refused its posts, because the token is read-only.
+# The Action reports the last refusal, of its run record, as ``infra_error``. That replaces
+# whatever the run had concluded, so a part is judged from its packet, which also has to
+# show that the Action accepted the verdict and tried to post it.
+_REFUSED: Final = re.compile(
+    r"Client error '403 Forbidden' for url "
+    r"'https://api\.github\.com/repos/[^/\s']+/[^/\s']+/pulls/\d+/reviews'"
+)
+_PUBLISH_STEP: Final = "orchestrator.publish_review"
 _MARKER: Final = "<!-- mergecraft-split-review -->"
 _MAX_MESSAGE: Final = 4_000
 _MAX_BODY: Final = 60_000
@@ -265,9 +270,24 @@ def _result_problem(record: dict[str, Any]) -> str | None:
         outcome, message = result["outcome"], str(result["error"]["message"])
     except (ValueError, KeyError, TypeError):
         return "the review run failed without a usable result"
-    if outcome == "inconclusive" and message == _WITHHELD:
+    if outcome == "infra_error" and _REFUSED.match(message):
         return None
     return f"the review run ended {outcome}: {message[:300]}"
+
+
+def _publish_problem(packet: dict[str, Any]) -> str | None:
+    """Say why the recorded verdict was not one the Action tried to post, or ``None``.
+
+    A verdict the Action rejected afterwards stays in the packet as the reviewer gave it;
+    only this step shows the rejection.
+    """
+    steps = [call for call in packet["trajectory"]["tool_calls"] if call["tool"] == _PUBLISH_STEP]
+    if not steps:
+        return "the Action never tried to post the verdict"
+    error = str(steps[-1]["error"])
+    if steps[-1]["ok"] is False and _REFUSED.match(error.removeprefix("HTTPStatusError: ")):
+        return None
+    return f"the verdict was not refused by GitHub: {error[:300]}"
 
 
 def review_part(plan: dict[str, Any], number: int, record: object) -> tuple[list[str], list[str]]:
@@ -296,6 +316,8 @@ def review_part(plan: dict[str, Any], number: int, record: object) -> tuple[list
         for key in ("hunks_total", "added_lines_total"):
             if coverage[key] != plan[key]:
                 unfinished.append(f"its diff has {key}={coverage[key]}, the plan has {plan[key]}")
+        if problem := _publish_problem(packet):
+            unfinished.append(problem)
         if packet["draft_notes"]:
             unfinished.append("it left draft notes that no verdict carried")
         assigned: list[Row] = [(path, start, end) for path, start, end in planned["rows"]]
@@ -518,7 +540,11 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     matrix = [
         {key: part[key] for key in ("part", "first_line", "last_line")} for part in plan["parts"]
     ]
-    _append("GITHUB_OUTPUT", f"matrix={json.dumps(matrix)}\ntotal={len(matrix)}\n")
+    run = [part for part in matrix if not args.only or part["part"] == int(args.only)]
+    if not run:
+        msg = f"there is no part {args.only}; the plan has {len(matrix)} parts"
+        raise SplitReviewError(msg)
+    _append("GITHUB_OUTPUT", f"matrix={json.dumps(run)}\ntotal={len(matrix)}\n")
     print(f"{plan['hunks_total']} hunks on {plan['head_sha']} in {len(matrix)} parts")
     for part in matrix:
         print(f"  part {part['part']}: diff lines {part['first_line']}-{part['last_line']}")
@@ -587,6 +613,7 @@ def _parser() -> argparse.ArgumentParser:
     plan.add_argument("--base", required=True)
     plan.add_argument("--head", required=True)
     plan.add_argument("--parts", required=True, type=int)
+    plan.add_argument("--only", default="", help="run this part alone, as a trial")
     plan.add_argument("--out", required=True)
     plan.set_defaults(run=_cmd_plan)
     record = commands.add_parser("record")
