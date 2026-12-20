@@ -243,16 +243,17 @@ def _known_failures() -> list[str]:
     return [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.startswith("#")]
 
 
+def _still_exists(node: str) -> bool:
+    path, _, test = node.partition("::")
+    source = REPO_ROOT / path
+    pattern = rf"def {re.escape(test.split('[')[0])}\b"
+    return source.is_file() and re.search(pattern, source.read_text("utf-8")) is not None
+
+
 def test_the_macos_debt_list_names_only_tests_that_still_exist() -> None:
-    failures = _known_failures()
-    assert failures
-    for node in failures:
-        path, _, test = node.partition("::")
-        source = REPO_ROOT / path
-        assert source.is_file(), f"{node}: file is gone, delete the line"
-        assert re.search(rf"def {re.escape(test.split('[')[0])}\b", source.read_text("utf-8")), (
-            f"{node}: test no longer exists, delete the line"
-        )
+    # The list may be empty: its lines are deleted as the tests are fixed.
+    gone = [node for node in _known_failures() if not _still_exists(node)]
+    assert gone == [], f"tests no longer exist, delete their lines: {gone}"
 
 
 @pytest.mark.parametrize("job_id", ["compat-unit", "macos-unit"])

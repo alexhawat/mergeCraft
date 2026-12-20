@@ -170,6 +170,8 @@ def test_runtime_specifiers_are_bounded_ranges() -> None:
         if _requirement_name(requirement) == "httpcore"
     ]
     assert len(httpcore) == 1, f"httpcore must be declared once: {httpcore!r}"
-    assert ">=1.0.9,<1.1" in httpcore[0], (
+    declared = _REQUIREMENT.match(httpcore[0])
+    assert declared is not None
+    assert declared.group("spec") == ">=1.0.9,<1.1", (
         f"httpcore must stay >=1.0.9,<1.1 (private backend subclass): {httpcore[0]!r}"
     )

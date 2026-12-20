@@ -13,6 +13,7 @@ from mergecraft.config.env import ActionInputEnv
 from mergecraft.evidence.artifact import publish_review_artifact
 from mergecraft.evidence.run_packet import emit_run_packet, resolve_prepared_run_packet
 from mergecraft.findings.fix_brief import fix_brief_path
+from mergecraft.findings.record_render import TERMINAL_PUBLICATION_FAILED
 from mergecraft.run_outcome import (
     RUN_OUTCOME_CONCLUSION,
     CompletionConclusion,
@@ -311,9 +312,9 @@ async def _publish_learnings_and_status(
         rejection_reason = tool_context.tool_state.finalize_failure
     review_run = tool_context.tool_state.selected_mode in {"Review", "IncrementalReview"}
     if rejection_reason is None and tool_context.tool_state.terminal_publication_failed:
-        rejection_reason = (
-            tool_context.tool_state.terminal_publication_failure or "terminal_publication_failed"
-        )
+        # The record tells a verdict that GitHub refused from one never given by this prefix.
+        detail = tool_context.tool_state.terminal_publication_failure
+        rejection_reason = TERMINAL_PUBLICATION_FAILED + (f": {detail}" if detail else "")
     lite_run = tool_context.tool_state.lite_review is not None
     if (
         rejection_reason is None

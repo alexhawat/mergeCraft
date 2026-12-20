@@ -197,6 +197,8 @@ def real_tree_closure(repo_root: Path = REPO_ROOT) -> set[str]:
         "mergecraft.__main__",
         "mergecraft.data",
         "mergecraft.analyzers.egress_bridge",
+        # Documented for import by consumers (docs/agents-sdk.md); no command uses it.
+        "mergecraft.agents_sdk.mcp_stdio",
     }
     for entry in COMMANDS.values():
         module = f"mergecraft.cli.{entry.module}"

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
+import tomllib
 from types import ModuleType
 
 from tests.ci.workflow_support import (
@@ -98,5 +100,10 @@ def test_lower_bounds_parse_from_declared_ranges() -> None:
     assert "typer" in bounds
     assert "httpcore" in bounds
     assert bounds["httpcore"] == "1.0.9"
-    empty = [name for name, version in bounds.items() if not version]
-    assert empty == [], f"dependencies without a lower bound: {empty}"
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    declared = {
+        re.split(r"[^A-Za-z0-9._-]", requirement, maxsplit=1)[0]
+        for requirement in project["dependencies"]
+    }
+    missing = {helper._normalize(name) for name in declared} - set(bounds)
+    assert missing == set(), f"dependencies without a lower bound: {missing}"

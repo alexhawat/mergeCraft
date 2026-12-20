@@ -254,9 +254,10 @@ def credit_note(credit: PromotionCredit) -> dict[str, Any]:
         "reviewedPulls": list(credit.pulls),
         "mustReadPaths": sorted(credit.withheld_paths),
         "note": (
-            "This is a promotion. Every changed file outside mustReadPaths came only from "
-            "pull requests that already passed a mergeCraft review, so the coverage gate does "
-            "not ask you to read it again. Read every mustReadPaths file. Then spend the "
+            "This is a promotion. The changed files that came only from pull requests with a "
+            "passed mergeCraft review do not have to be read again. Read every mustReadPaths "
+            "file, and any other file the coverage gate still names: the gate decides, and it "
+            "can ask for a file this list leaves out. Then spend the "
             "review on what those separate reviews could not see: changes from different pull "
             "requests that touch the same behaviour or contradict each other. Open the files "
             "you need for that, and submit a verdict on the whole promotion."

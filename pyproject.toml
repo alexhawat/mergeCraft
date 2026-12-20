@@ -120,7 +120,6 @@ packages = ["src/mergecraft"]
 exclude = [
     "src/mergecraft/agents/catalog_docs.py",
     "src/mergecraft/agents_sdk/harvest_budget.py",
-    "src/mergecraft/agents_sdk/mcp_stdio.py",
     "src/mergecraft/analyzers/catalog_docs.py",
     "src/mergecraft/cli/eval_cli_output.py",
     "src/mergecraft/cli/eval_cmd.py",
