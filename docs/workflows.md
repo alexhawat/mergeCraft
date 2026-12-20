@@ -665,6 +665,108 @@ that App's token only from a workflow whose definition and credentials you
 control independently of queued changes. Protect changes to workflow files
 with independent review when relying on the shared GitHub Actions issuer.
 
+## Manual review of a promotion in this repository
+
+This repository's own `mergecraft.yml` can be started by hand on a branch with an
+open pull request. Set `read_full_diff` to ask the reviewer to read the whole diff:
+
+```bash
+gh workflow run mergecraft.yml --ref test -f read_full_diff=true
+```
+
+The run uses the workflow and `.mergecraft/config.yaml` of the branch it is started
+on, not those of `main`. Start it only on a branch whose changes are protected by
+review, such as `test`: whoever can change the branch can change the gate. The
+`mergecraft review` job passes only when the run's own evidence packet approves the
+exact commit the run was started on. A custom `prompt` replaces the standard
+instructions and is held to the same rule.
+
+### Splitting a pull request no single review can finish
+
+A promotion with more than about a thousand changed hunks can exhaust every reviewer
+before it has been read once. Set `split_parts` (2 to 20) to review it in parts:
+
+```bash
+gh workflow run mergecraft.yml --ref test -f split_parts=12
+```
+
+The run cuts the reviewer's diff into at most that many consecutive line ranges and
+starts one review per range, four at a time, with the OpenCode Go reviewer. It replaces the usual
+reviewers for that run. `mergecraft review` passes only when all of these hold:
+
+- every part approved, with no Critical or Major finding;
+- every part reviewed the commit the run was started on, and the same diff;
+- every part read all the changed lines it was given;
+- no changed line is listed as unread by every part.
+
+The pull request gets one review. The parts post nothing: their token cannot write to
+pull requests. When every part is done, the run merges their findings, drops duplicates
+and publishes a single comment review, with an inline comment for each reviewer finding
+on a changed line and the rest in its body. If the parts raised blocking findings, that
+review says so and the check fails.
+
+A part that did not finish reading its lines fails the run, and nothing is published yet.
+`gh run rerun <run-id> --failed` repeats only those parts and then publishes the review.
+A push to the branch makes the result worthless, so start a new run.
+
+The parts are planned with the `review.ignorePaths` of the pull request's base, the same
+rule the Action uses, so a pull request cannot hide its own files from the review.
+
+Everything in such a run comes from the branch it was started on, including the workflow
+file. That gives nobody new power: starting it needs write access to the repository, and
+pull request events never start one.
+
+A diff longer than `runBounds.maxDiffLines` (50,000 lines by default) stops the run before
+any review starts: the Action leaves whole files out of such a diff, so no part could read
+them. Raise the limit or promote less at once.
+
+Add `-f split_only=3` to run part 3 alone as a trial before paying for all of them. Its
+job shows whether a part can finish; `mergecraft review` stays red, because the other
+parts are missing.
+
+Each reviewer sees one part of the diff. It can open any file, but no reviewer reads
+the whole change, so a problem that only shows when two distant parts are compared can
+be missed. Use it for promotions of changes that were each reviewed on the way in, not
+as a replacement for a normal review of a large new change.
+
+#### Counting a split review for the required check
+
+GitHub does not count the checks of a run started by hand for a pull request. The
+automatic review of the promotion also stays red, because it cannot finish the diff. Once
+the split review has passed, re-run the failed `mergecraft review` job of the automatic
+run. It passes when all of these hold:
+
+- the pull request merges this repository's `test` into `main`;
+- the automatic review ended without a verdict or with a neutral one. If it requested
+  changes, the split review does not overrule it;
+- the newest split review of exactly this head approved.
+
+Only `test` is believed: a manual run uses the workflow file of its own branch, and
+`test` takes changes only through reviewed pull requests. The rule is read from `main`.
+
+#### Keeping earlier approvals
+
+By default every run reads the whole diff again, also after a small fix. To review only
+what is new, name an earlier split run of the same pull request:
+
+```bash
+gh workflow run mergecraft.yml --ref test -f split_parts=20 -f split_carry=<run-id>
+```
+
+The earlier run may have failed, but it must have ended. A file keeps its approval only
+when all of these hold:
+
+- its whole section of the diff is the same as in the earlier run;
+- every line of that section was in a part that finished and approved;
+- no part of the earlier run reported a Critical or Major finding against it.
+
+Every other file is reviewed again, in fewer parts of about the same size. The published
+review says how many files kept an approval, from which run and commit, and repeats the
+minor findings made there. A later run can name this run in turn.
+
+This is a trade: an approved file gets no second look, even when a change in another file
+affects it. Leave `split_carry` empty for a full review. Run records are kept for 14 days.
+
 ## Drafts and automatic review frequency
 
 The workflow generated by `mergecraft init` sends `opened`, `synchronize`, and

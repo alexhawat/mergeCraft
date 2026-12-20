@@ -646,6 +646,34 @@ def test_failed_publication_is_not_described_as_missing_submission() -> None:
     assert "No agent verdict recorded" not in block
 
 
+@pytest.mark.asyncio
+async def test_the_run_record_says_a_refused_verdict_was_not_published(tmp_path: Path) -> None:
+    import mergecraft.main as main_mod
+    from mergecraft.agents.shared import AgentResult
+    from mergecraft.config.settings import RepoSettings
+    from tests.support.publication import (
+        RecordingReviewGitHub,
+        publication_ctx,
+        run_ctx_for,
+        submit_verdict,
+    )
+
+    github = RecordingReviewGitHub(create_failures=1)
+    ctx = publication_ctx(tmp_path, github=github, trust_tier="trusted", pr_approve_enabled=True)
+    await submit_verdict(ctx, "approve")
+    run = main_mod.RunContext(
+        settings=RepoSettings(),
+        tool_context=ctx,
+        tool_state=ctx.tool_state,
+        run_ctx=run_ctx_for(ctx),
+        tmpdir=ctx.tmpdir,
+    )
+    await main_mod._finalize(run, AgentResult(success=True, output="ok"))
+    record = github.review_payloads[-1]["body"]
+    assert "**No agent verdict published — reason:** `terminal_publication_failed: " in record
+    assert "HTTPStatusError: 500" in record
+
+
 def test_agent_cannot_suppress_preamble_by_duplicating_markers() -> None:
     renderer = _renderer()
     merge = _merge_preamble()

@@ -183,6 +183,23 @@ async def test_retry_after_five_seconds_still_waits_five_and_resends(
 
 
 @pytest.mark.asyncio
+async def test_the_resend_limit_reports_the_time_already_waited(
+    tmp_path: Path, sleeps: list[float]
+) -> None:
+    from mergecraft.utils.github import GitHubRateLimitExceeded
+
+    github = _ScriptedFailureGitHub(["secondary_rate_limit_403"] * 3, headers={"retry-after": "5"})
+    ctx = _ctx(tmp_path, github)
+    await submit_verdict(ctx, "request_changes", [finding("Unchecked index.")])
+
+    with pytest.raises(GitHubRateLimitExceeded, match=r"after waiting 10\.0s") as caught:
+        await publish_pull_request_review(ctx)
+
+    assert sleeps == [5.0, 5.0]
+    assert caught.value.wait_s == 10.0
+
+
+@pytest.mark.asyncio
 async def test_502_with_an_actions_url_keeps_todays_recovery(
     tmp_path: Path, sleeps: list[float]
 ) -> None:

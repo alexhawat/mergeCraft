@@ -2,7 +2,8 @@
 """Ratchet checks for test honesty, text-only tests and pyright test errors.
 
 Default mode (run by ``make lint``): for each committed baseline (test honesty,
-text-only tests, pyright tests) and for the ``# honesty: allow`` count, the head
+text-only tests, pyright tests) and for the ``# honesty: allow`` count (without the
+``allow text-only`` comments, which exempt one test from one count), the head
 must not exceed the base (``MERGECRAFT_TEST_TYPE_BASE``, default ``origin/main``):
 the count cannot grow, no fingerprint (or pyright file entry) may be absent from
 the base's file, and pyright file entries cannot rise. With no reachable base it
@@ -54,7 +55,8 @@ _COUNT = _load_count_module()
 REPO = Path(__file__).resolve().parents[1]
 BASE_ENV = "MERGECRAFT_TEST_TYPE_BASE"
 DEFAULT_BASE = "origin/main"
-_ALLOW_COMMENT = re.compile(r"#\s*honesty:\s*allow\s+\S", re.IGNORECASE)
+# ``allow text-only`` is not counted: it is the documented way to keep a new text-only test.
+_ALLOW_COMMENT = re.compile(r"#\s*honesty:\s*allow\s+(?!text-only\b)\S", re.IGNORECASE)
 _HONESTY_FILE = "scripts/test_honesty_baseline.json"
 _TEXT_ONLY_FILE = "scripts/text_only_tests_baseline.json"
 _PYRIGHT_FILE = "scripts/pyright_tests_baseline.json"
@@ -205,7 +207,15 @@ def _check_pyright_baseline(rel: str, *, base_text: str | None) -> list[str]:
 
 def _allow_count_base(base: str) -> int:
     result = _git(
-        "grep", "-n", "-I", "-E", r"#[[:space:]]*honesty:[[:space:]]*allow", base, "--", "tests"
+        "grep",
+        "-n",
+        "-i",
+        "-I",
+        "-E",
+        r"#[[:space:]]*honesty:[[:space:]]*allow",
+        base,
+        "--",
+        "tests",
     )
     if result.returncode not in {0, 1}:
         return 0
@@ -317,7 +327,10 @@ def _run_base_check(base_name: str) -> int:
         base_allows = _allow_count_base(base)
         current_allows = _allow_count_current()
         if current_allows > base_allows:
-            errors.append(f"honesty: allow count grew from {base_allows} to {current_allows}")
+            errors.append(
+                f"honesty: allow count grew from {base_allows} to {current_allows}; "
+                "fix the test, or remove another allow comment"
+            )
     errors.extend(_check_text_only_in_tree())
     if errors:
         return _fail(errors)
