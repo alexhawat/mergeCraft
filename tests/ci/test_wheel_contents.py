@@ -79,6 +79,7 @@ def test_wheel_excludes_maintainer_and_eval_only_modules() -> None:
     ):
         assert relative in excluded, f"{relative} is not excluded from the wheel"
     for relative in (
+        "src/mergecraft/agents_sdk/mcp_stdio.py",
         "src/mergecraft/evals/eval_metadata.py",
         "src/mergecraft/evals/faithfulness.py",
     ):

@@ -86,22 +86,32 @@ def _publish_step(error: str | None, *, ok: bool = False) -> dict[str, Any]:
     return {"tool": "orchestrator.publish_review", "ok": ok, "error": error}
 
 
-def _record(part: dict[str, Any], *, first: int | None = None, last: int | None = None) -> Any:
-    """Return what a run records after reading diff lines ``first``..``last``."""
-    span = (first or int(part["first_line"]), last or int(part["last_line"]))
-    read = ToolCallRecord(
-        sequence=1,
-        tool="read",
-        signature="read:1",
-        intent="read",
-        ok=True,
-        paths=[],
-        diff_read_path=_DIFF_PATH,
-        diff_read=span,
-    )
-    seen = compute_diff_coverage(_DIFF, [read], diff_path=_DIFF_PATH)
+def _record(
+    part: dict[str, Any],
+    *,
+    first: int | None = None,
+    last: int | None = None,
+    ranges: list[list[int]] | None = None,
+    diff: str = _DIFF,
+) -> Any:
+    """Return what a run records after reading ``ranges``, or diff lines ``first``..``last``."""
+    spans = ranges or [[first or int(part["first_line"]), last or int(part["last_line"])]]
+    reads = [
+        ToolCallRecord(
+            sequence=number,
+            tool="read",
+            signature=f"read:{number}",
+            intent="read",
+            ok=True,
+            paths=[],
+            diff_read_path=_DIFF_PATH,
+            diff_read=(start, end),
+        )
+        for number, (start, end) in enumerate(spans, start=1)
+    ]
+    seen = compute_diff_coverage(diff, reads, diff_path=_DIFF_PATH)
     coverage = account_coverage(
-        authoritative_diff=_DIFF,
+        authoritative_diff=diff,
         covered_lines={
             file.path: [(item.start, item.end) for item in file.covered] for file in seen.files
         },
@@ -604,6 +614,22 @@ def test_a_part_is_recorded_and_checked_by_the_commands(tmp_path: Path) -> None:
     assert codes == [(0, 0, 1), (0, 0, 1), (0, 1, 1)]
 
 
+def test_text_from_the_pull_request_is_escaped_in_an_annotation(tmp_path: Path) -> None:
+    plan = _plan()
+    (tmp_path / "split-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    record = _record(plan["parts"][0])
+    record["packet"]["reviewed_head_sha"] = "a%0Ab\n::warning::c"
+    (tmp_path / "part-1.json").write_text(json.dumps(record), encoding="utf-8")
+    done = _cli(
+        *("check-part", "--plan", "split-plan.json", "--part", "1"),
+        *("--record", "part-1.json", "--head", _HEAD),
+        cwd=tmp_path,
+    )
+    assert done.returncode == 1
+    assert "it reviewed a%250Ab ::warning::c, not" in done.stdout
+    assert [line for line in done.stdout.splitlines() if line.startswith("::warning")] == []
+
+
 def test_the_plan_uses_the_pull_requests_own_diff_and_ignore_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -660,6 +686,285 @@ def test_the_plan_takes_the_ignore_paths_from_the_base(
     plan = split_review.build_plan(base="base", head="HEAD", parts=2)
     assert plan["ignored_paths"] == ["old.py"]
     assert {row[0] for row in plan["hunks"]} == {".mergecraft/config.yaml", "new.py"}
+
+
+# ── approvals kept from an earlier run ───────────────────────────────────────
+
+_FILES = {name: 60 for name in ("a.py", "b.py", "c.py", "d.py")}
+
+
+def _diff_of(files: dict[str, int]) -> str:
+    return "".join(_added(path, count) for path, count in files.items())
+
+
+def _earlier(diff: str, *, parts: int = 4) -> dict[str, Any]:
+    plan = {**_plan(diff, parts), "merge_base": _OTHER, "change_id": _CHANGE}
+    records = {part["part"]: _record(part, diff=diff) for part in plan["parts"]}
+    return {"run": "77", "change_id": _CHANGE, "plan": plan, "records": records}
+
+
+def _kept(earlier: dict[str, Any], before: str, now: str) -> list[str]:
+    carried, _notes = split_review.keep_approvals(earlier, before=before, ignored=[], now=now)
+    return [row["path"] for row in carried]
+
+
+def test_unchanged_files_of_approving_parts_keep_their_approval() -> None:
+    before, now = _diff_of(_FILES), _diff_of({**_FILES, "b.py": 61, "new.py": 5})
+    earlier = _earlier(before)
+    assert [{row[0] for row in part["rows"]} for part in earlier["plan"]["parts"]] == [
+        {"a.py"},
+        {"b.py"},
+        {"c.py"},
+        {"d.py"},
+    ]
+    carried, notes = split_review.keep_approvals(earlier, before=before, ignored=[], now=now)
+    assert carried == [
+        {"path": path, "run": "77", "head_sha": _HEAD} for path in ("a.py", "c.py", "d.py")
+    ]
+    assert notes == []
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        ("packet.agent_terminal_verdict", "request_changes"),
+        ("packet.agent_terminal_verdict", None),
+        ("packet.change_id", "o/r#2"),
+        ("packet.reviewed_head_sha", _OTHER),
+        ("packet.findings", [{}]),
+        ("packet", None),
+    ],
+)
+def test_a_part_without_a_clean_approval_is_reviewed_again(path: str, value: object) -> None:
+    diff = _diff_of(_FILES)
+    earlier = _earlier(diff)
+    _set(earlier["records"][3], path, value)
+    assert _kept(earlier, diff, diff) == ["a.py", "b.py", "d.py"]
+
+
+def test_a_missing_or_unread_part_is_reviewed_again() -> None:
+    diff = _diff_of(_FILES)
+    earlier = _earlier(diff)
+    part = earlier["plan"]["parts"][1]
+    earlier["records"][1] = None
+    earlier["records"][2] = _record(part, last=part["last_line"] - 1, diff=diff)
+    assert _kept(earlier, diff, diff) == ["c.py", "d.py"]
+
+
+def test_a_file_shared_with_an_objecting_part_is_reviewed_again() -> None:
+    diff = _diff_of({"a.py": 20, "big.py": 300, "c.py": 20})
+    earlier = _earlier(diff, parts=3)
+    spread = [part["part"] for part in earlier["plan"]["parts"] if "big.py" in str(part["rows"])]
+    assert len(spread) >= 2
+    earlier["records"][spread[-1]]["packet"]["agent_terminal_verdict"] = "request_changes"
+    assert "big.py" not in _kept(earlier, diff, diff)
+
+
+def test_a_blocking_finding_on_a_file_of_another_part_takes_its_approval() -> None:
+    diff = _diff_of(_FILES)
+    earlier = _earlier(diff)
+    earlier["records"][1]["packet"]["findings"] = [_finding(severity="Major", path="d.py")]
+    assert _kept(earlier, diff, diff) == ["b.py", "c.py"]
+
+
+def test_the_index_line_decides_when_the_shown_lines_are_the_same() -> None:
+    """Git prints the blob hashes there, so a change outside the shown context still counts."""
+    before = _added("a.py", 60).replace("--- a/", "index 111..222 100644\n--- a/") + _added(
+        "b.py", 60
+    )
+    earlier = _earlier(before, parts=2)
+    assert _kept(earlier, before, before.replace("111..222", "333..222")) == ["b.py"]
+
+
+def test_a_kept_approval_can_be_kept_again_and_names_the_run_that_gave_it() -> None:
+    diff = _diff_of(_FILES)
+    earlier = _earlier(diff)
+    origin = {"path": "a.py", "run": "66", "head_sha": _OTHER}
+    earlier["plan"]["carried"] = [origin]
+    earlier["plan"]["carried_findings"] = [_finding(path="a.py"), _finding(path="b.py")]
+    earlier["records"][1] = earlier["records"][2] = None
+    carried, notes = split_review.keep_approvals(earlier, before=diff, ignored=[], now=diff)
+    assert carried[0] == origin
+    assert [row["path"] for row in carried] == ["a.py", "c.py", "d.py"]
+    assert [row["path"] for row in notes] == ["a.py"]
+    earlier["plan"]["change_id"] = "o/r#2"
+    assert _kept(earlier, diff, diff) == ["c.py", "d.py"]
+
+
+def test_an_earlier_diff_that_cannot_be_rebuilt_is_refused() -> None:
+    diff = _diff_of(_FILES)
+    with pytest.raises(split_review.SplitReviewError, match="run 77 reviewed cannot be rebuilt"):
+        _kept(_earlier(diff), _diff_of({"a.py": 60}), diff)
+
+
+def test_a_file_the_earlier_run_was_not_shown_cannot_keep_an_approval() -> None:
+    """A binary file has no hunk, so only the ignore paths show that it was left out."""
+    shown = _diff_of({"a.py": 60, "b.py": 60})
+    binary = (
+        "diff --git a/logo.png b/logo.png\nindex 111..222 100644\n"
+        "Binary files a/logo.png and b/logo.png differ\n"
+    )
+    earlier = _earlier(shown, parts=2)
+    earlier["plan"]["ignored_paths"] = ["logo.png"]
+    assert [h.path for h in coverage_universe(binary + shown)] == ["a.py", "b.py"]
+    with pytest.raises(split_review.SplitReviewError, match="run 77 reviewed cannot be rebuilt"):
+        _kept(earlier, binary + shown, binary + shown)
+
+
+def test_the_kept_files_belong_to_no_part_and_the_rest_does() -> None:
+    carried = frozenset({"a.py", "mix.py"})
+    sections = {entry.path: entry for entry in parse_diff_toc(_DIFF)}
+    parts = split_review.plan_parts(_DIFF, 4, carried=carried)
+    planned = [
+        line for part in parts for first, last in part["ranges"] for line in range(first, last + 1)
+    ]
+    skipped = {
+        line
+        for path in carried
+        for line in range(sections[path].diff_start, sections[path].diff_end + 1)
+    }
+    assert planned == [n for n in range(1, len(_DIFF.splitlines()) + 1) if n not in skipped]
+    assert {row[0] for part in parts for row in part["rows"]} == {"gone.py", "b.py", "c.py"}
+    assert [part["part"] for part in parts] == list(range(1, len(parts) + 1))
+    # The parts keep their size, so there are fewer of them.
+    assert len(split_review.plan_parts(_DIFF, 4, carried=carried | {"b.py"})) == 1
+    with pytest.raises(split_review.SplitReviewError, match="nothing to review"):
+        split_review.plan_parts(_DIFF, 4, carried=frozenset(sections))
+
+
+def _carried_plan() -> dict[str, Any]:
+    carried = [{"path": "b.py", "run": "77", "head_sha": _OTHER}]
+    return {
+        **_plan(),
+        "parts": split_review.plan_parts(_DIFF, 4, carried=frozenset({"b.py"})),
+        "carried": carried,
+        "carried_findings": [_finding(message="old remark")],
+    }
+
+
+def test_the_verdict_counts_kept_files_and_still_needs_every_other_line() -> None:
+    plan = _carried_plan()
+    records = {part["part"]: _record(part, ranges=part["ranges"]) for part in plan["parts"]}
+    assert _verdict(plan, records) == ("success", "")
+    # Without the kept approval the same reads leave b.py unread.
+    assert _verdict({**plan, "carried": []}, records)[0] == "neutral"
+    last = plan["parts"][-1]
+    records[last["part"]] = _record(last, ranges=last["ranges"][:-1] or [[1, 1]])
+    assert _verdict(plan, records)[0] == "neutral"
+
+
+def test_the_review_says_what_was_not_reviewed_again() -> None:
+    plan = _carried_plan()
+    body = split_review.render_review(plan, [], "success", [])["body"]
+    assert "**1 of 5 files were not reviewed again.**" in body
+    assert f"1 in run 77 on `{_OTHER[:12]}`" in body
+    assert "- `b.py:5` **Minor** old remark" in body
+    assert "reviewed again" not in split_review.render_review(_plan(), [], "success", [])["body"]
+
+
+def test_a_plan_keeps_approvals_only_when_a_run_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def git(*args: str) -> str:
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+        return subprocess.run(
+            ["git", *identity, *args], cwd=tmp_path, check=True, capture_output=True, text=True
+        ).stdout
+
+    def commit(files: dict[str, int]) -> str:
+        for name, count in files.items():
+            (tmp_path / name).write_text("".join(f"{n}\n" for n in range(count)), encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", "x")
+        return git("rev-parse", "HEAD").strip()
+
+    out = str(tmp_path / ".git" / "plan.json")
+
+    def plan_again(*extra: str) -> dict[str, Any]:
+        command = ["plan", "--base", "base", "--head", "HEAD", "--parts", "4"]
+        assert split_review.main([*command, "--change-id", _CHANGE, "--out", out, *extra]) == 0
+        return json.loads(Path(out).read_text(encoding="utf-8"))
+
+    git("init", "-q", "-b", "base")
+    commit({"README": 1})
+    git("switch", "-qc", "head")
+    old_head = commit(_FILES)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    old = plan_again()
+    diff = git("diff", old["merge_base"], old_head)
+    folder = tmp_path / ".git" / "earlier"
+    folder.mkdir()
+    (folder / "split-plan.json").write_text(json.dumps(old), encoding="utf-8")
+    for part in old["parts"]:
+        record = _record(part, diff=diff)
+        record["packet"]["reviewed_head_sha"] = old_head
+        (folder / f"part-{part['part']}.json").write_text(json.dumps(record), encoding="utf-8")
+    commit({"b.py": 70})
+
+    assert plan_again()["carried"] == []
+    carry = ("--carry-from", str(folder), "--carry-run", "77", "--carry-head")
+    capsys.readouterr()
+    new = plan_again(*carry, old_head)
+    assert [row["path"] for row in new["carried"]] == ["a.py", "c.py", "d.py"]
+    assert {row[0] for part in new["parts"] for row in part["rows"]} == {"b.py"}
+    assert "3 file(s) keep the approval of an earlier run:" in capsys.readouterr().out
+    command = ["plan", "--base", "base", "--head", "HEAD", "--parts", "4", "--out", out]
+    assert split_review.main([*command, *carry, _OTHER]) == 1
+    assert f"the plan is for {old_head}, not {_OTHER}" in capsys.readouterr().err
+
+
+def _check_earlier(tmp_path: Path, run: str, **changed: object) -> tuple[int, str]:
+    facts: dict[str, object] = {
+        "path": ".github/workflows/mergecraft.yml",
+        "event": "workflow_dispatch",
+        "status": "completed",
+        "head_branch": "test",
+        "head_sha": _HEAD,
+        "head_repository": {"full_name": "o/r"},
+    }
+    fake = tmp_path / "bin" / "gh"
+    fake.parent.mkdir(exist_ok=True)
+    fake.write_text(f"#!/bin/sh\ncat <<'X'\n{json.dumps({**facts, **changed})}\nX\n")
+    fake.chmod(0o755)
+    output = tmp_path / "output"
+    output.write_text("", encoding="utf-8")
+    done = subprocess.run(
+        ["bash", "-c", _step("split-plan", name="Check the earlier run")["run"]],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={
+            "PATH": f"{fake.parent}:{os.environ.get('PATH', '/usr/bin:/bin')}",
+            "GITHUB_OUTPUT": str(output),
+            "DISPATCH_REPO": "o/r",
+            "DISPATCH_REF": "test",
+            "EARLIER_RUN": run,
+        },
+    )
+    return done.returncode, output.read_text(encoding="utf-8")
+
+
+def test_only_a_finished_manual_run_on_this_branch_can_be_named(tmp_path: Path) -> None:
+    assert _check_earlier(tmp_path, "77") == (0, f"head={_HEAD}\n")
+    assert _check_earlier(tmp_path, "77/../78") == (1, "")
+    others: list[dict[str, object]] = [
+        {"path": ".github/workflows/other.yml"},
+        {"event": "pull_request_target"},
+        {"status": "in_progress"},
+        {"head_branch": "main"},
+        {"head_repository": {"full_name": "fork/r"}},
+    ]
+    assert [_check_earlier(tmp_path, "77", **other) for other in others] == [(1, "")] * 5
+
+
+def test_keeping_approvals_is_off_by_default() -> None:
+    doc = load_workflow(_WORKFLOW)
+    assert workflow_on(doc)["workflow_dispatch"]["inputs"]["split_carry"]["default"] == ""
+    assert _step("split-plan", name="Check the earlier run")["if"] == "inputs.split_carry != ''"
+    download = _step("split-plan", uses="actions/download-artifact@")
+    assert download["if"] == "inputs.split_carry != ''"
+    assert download["with"]["run-id"] == "${{ inputs.split_carry }}"
 
 
 def test_one_part_can_be_run_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -782,8 +1087,7 @@ def test_the_part_prompt_names_its_lines_and_no_verdict(tmp_path: Path) -> None:
             "BASE_REF": "main",
             "PART": "2",
             "TOTAL": "5",
-            "FIRST": "101",
-            "LAST": "202",
+            "RANGES": "101-202, 300-340",
         },
     )
     assert done.returncode == 0, done.stderr
@@ -800,5 +1104,5 @@ def test_the_part_prompt_names_its_lines_and_no_verdict(tmp_path: Path) -> None:
     text = payload.prompt
     assert "part 2 of 5 of pull request #7" in text
     assert "Once a submission is accepted, stop" in text
-    assert "lines 101 to 202 of the file at diffPath" in text
+    assert "these lines of the file at diffPath: 101-202, 300-340." in text
     assert "approved:true" not in text

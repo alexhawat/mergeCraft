@@ -11,6 +11,10 @@ blocking finding, every part reviewed the same commit and the same diff, every p
 read the lines it was given, and no changed line is listed as unread by all of them.
 Anything else, including a missing or malformed record, is not an approval.
 
+``plan --carry-from`` can keep the approvals of an earlier split run of the same pull
+request: a file whose section of the diff is unchanged, read in full by parts that
+approved and named by no blocking finding, is not reviewed again. Off by default.
+
 The parts run with a token that cannot write to pull requests, so GitHub refuses
 whatever they try to post. ``verdict`` publishes the findings of all parts as one review.
 
@@ -28,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import subprocess
@@ -108,8 +113,13 @@ def cut_lines(
     return starts
 
 
-def plan_parts(diff_text: str, parts: int) -> list[dict[str, Any]]:
+def plan_parts(
+    diff_text: str, parts: int, *, carried: frozenset[str] = frozenset()
+) -> list[dict[str, Any]]:
     """Split ``diff_text`` into line ranges and name the changed lines in each.
+
+    The files in ``carried`` belong to no part. The other lines are then split into fewer
+    parts of about the size ``parts`` would give the whole diff.
 
     The changed lines come from the same index the coverage gate uses, so a part's
     ``rows`` compare directly with a packet's unread ranges.
@@ -135,7 +145,12 @@ def plan_parts(diff_text: str, parts: int) -> list[dict[str, Any]]:
     deletions: list[tuple[int, str, int, int]] = []
     hunk_starts: set[int] = set()
     inside: set[int] = set()
+    skipped: set[int] = set()
     for entry in entries:
+        if entry.path in carried:
+            skipped.update(range(entry.diff_start, entry.diff_end + 1))
+            by_path.pop(entry.path, None)
+            continue
         headers = _hunk_headers(lines, entry.diff_start, entry.diff_end)
         ranges = by_path.pop(entry.path, [])
         if len(headers) != len(ranges):
@@ -156,19 +171,29 @@ def plan_parts(diff_text: str, parts: int) -> list[dict[str, Any]]:
         raise SplitReviewError(msg)
 
     sizes = [len(line.encode("utf-8")) + 1 for line in lines]
+    kept = [line for line in range(1, len(lines) + 1) if line not in skipped]
+    if not kept:
+        msg = "every file keeps its approval, so there is nothing to review"
+        raise SplitReviewError(msg)
+    kept_sizes = [sizes[line - 1] for line in kept]
+    if skipped:
+        parts = max(1, math.ceil(parts * sum(kept_sizes) / sum(sizes)))
+    # Cut the kept lines as if they were one text, then go back to the diff's line numbers.
+    place = {line: position for position, line in enumerate(kept, start=1)}
     starts = cut_lines(
-        sizes,
-        files={entry.diff_start for entry in entries},
-        hunks=hunk_starts,
-        inside=inside,
+        kept_sizes,
+        files={place[entry.diff_start] for entry in entries if entry.diff_start in place},
+        hunks={place[line] for line in hunk_starts},
+        inside={place[line] for line in inside},
         parts=parts,
     )
     planned: list[dict[str, Any]] = []
     for number, first in enumerate(starts, start=1):
-        last = starts[number] - 1 if number < len(starts) else len(lines)
+        mine = kept[first - 1 : starts[number] - 1 if number < len(starts) else None]
+        inside_part = set(mine)
         rows: list[list[Any]] = []
         for line, path, new_line in added:
-            if first <= line <= last:
+            if line in inside_part:
                 if rows and rows[-1][0] == path and rows[-1][2] == new_line - 1:
                     rows[-1][2] = new_line
                 else:
@@ -176,10 +201,29 @@ def plan_parts(diff_text: str, parts: int) -> list[dict[str, Any]]:
         # A hunk that only deletes has no new line to read. Its part must have opened
         # the file's section of the diff.
         rows.extend(
-            [path, start, end] for header, path, start, end in deletions if first <= header <= last
+            [path, start, end] for header, path, start, end in deletions if header in inside_part
         )
-        planned.append({"part": number, "first_line": first, "last_line": last, "rows": rows})
+        planned.append(
+            {
+                "part": number,
+                "first_line": mine[0],
+                "last_line": mine[-1],
+                "ranges": _ranges(mine),
+                "rows": rows,
+            }
+        )
     return planned
+
+
+def _ranges(lines: list[int]) -> list[list[int]]:
+    """Return ascending line numbers as ``[first, last]`` ranges."""
+    found: list[list[int]] = []
+    for line in lines:
+        if found and found[-1][1] == line - 1:
+            found[-1][1] = line
+        else:
+            found.append([line, line])
+    return found
 
 
 def _hunk_headers(lines: list[str], first: int, last: int) -> list[int]:
@@ -223,12 +267,29 @@ def _base_review(base: str) -> Any:
         raise SplitReviewError(msg) from error
 
 
-def build_plan(*, base: str, head: str, parts: int) -> dict[str, Any]:
-    """Plan the review of ``head`` against ``base`` from the checked-out repository."""
+def _reviewed_diff(*, base: str, merge_base: str, head: str) -> Any:
+    """Return the diff checkout_pr shows: the merge-base diff without the ignored paths."""
+    from mergecraft.review_policy.ignore_paths import build_review_ignore, filter_diff
+
+    ignore = build_review_ignore(input_value=None, review=_base_review(base), source="base_sha")
+    return filter_diff(_git("diff", merge_base, head), ignore)
+
+
+def build_plan(
+    *,
+    base: str,
+    head: str,
+    parts: int,
+    change_id: str = "",
+    earlier: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Plan the review of ``head`` against ``base`` from the checked-out repository.
+
+    ``earlier`` is a run from ``load_earlier`` whose approvals are kept where they still hold.
+    """
     from mergecraft.config.settings import load_repo_settings
     from mergecraft.evidence.coverage import coverage_universe
     from mergecraft.evidence.diff_coverage import parse_diff_toc
-    from mergecraft.review_policy.ignore_paths import build_review_ignore, filter_diff
     from mergecraft.utils.run_bounds import apply_diff_line_budget, resolve_run_bounds
 
     if not MIN_PARTS <= parts <= MAX_PARTS:
@@ -238,11 +299,9 @@ def build_plan(*, base: str, head: str, parts: int) -> dict[str, Any]:
     if len(merge_bases) != 1:
         msg = f"expected one merge base for {base} and {head}, found {len(merge_bases)}"
         raise SplitReviewError(msg)
-    # The same two steps checkout_pr takes: the merge-base diff, then the ignore paths.
     root = Path(_git("rev-parse", "--show-toplevel").strip())
     settings = load_repo_settings(root=root, load_learnings_files=False)
-    ignore = build_review_ignore(input_value=None, review=_base_review(base), source="base_sha")
-    filtered = filter_diff(_git("diff", merge_bases[0], head), ignore)
+    filtered = _reviewed_diff(base=base, merge_base=merge_bases[0], head=head)
     # checkout_pr then drops whole files from a diff over the line limit. No part could
     # read those, so such a run can never approve: say so before paying for it.
     limit = resolve_run_bounds(settings=settings).max_diff_lines
@@ -254,9 +313,18 @@ def build_plan(*, base: str, head: str, parts: int) -> dict[str, Any]:
             "raise the limit or promote less at once"
         )
         raise SplitReviewError(msg)
+    carried: list[dict[str, Any]] = []
+    notes: list[dict[str, Any]] = []
+    if earlier is not None:
+        old = earlier["plan"]
+        before = _reviewed_diff(base=base, merge_base=old["merge_base"], head=old["head_sha"])
+        carried, notes = keep_approvals(
+            earlier, before=before.text, ignored=before.ignored_paths, now=filtered.text
+        )
     return {
         "head_sha": _git("rev-parse", f"{head}^{{commit}}").strip(),
         "merge_base": merge_bases[0],
+        "change_id": change_id,
         "hunks_total": len(coverage_universe(filtered.text)),
         "added_lines_total": sum(entry.line_count for entry in parse_diff_toc(filtered.text)),
         "ignored_paths": filtered.ignored_paths,
@@ -264,8 +332,101 @@ def build_plan(*, base: str, head: str, parts: int) -> dict[str, Any]:
         "hunks": [
             [hunk.path, hunk.start_line, hunk.end_line] for hunk in coverage_universe(filtered.text)
         ],
-        "parts": plan_parts(filtered.text, parts),
+        "carried": carried,
+        "carried_findings": notes,
+        "parts": plan_parts(
+            filtered.text, parts, carried=frozenset(row["path"] for row in carried)
+        ),
     }
+
+
+# ── approvals kept from an earlier run ───────────────────────────────────────
+
+
+def load_earlier(folder: Path, *, run: str, head: str, change_id: str) -> dict[str, Any]:
+    """Return the plan and the records an earlier split run left in ``folder``.
+
+    ``head`` is the commit GitHub says that run was started on.
+    """
+    plan = _load_plan(folder / "split-plan.json", head=head)
+    if not _SHA.match(str(plan.get("merge_base"))):
+        msg = f"the plan of run {run} names no merge base"
+        raise SplitReviewError(msg)
+    return {
+        "run": run,
+        "change_id": change_id,
+        "plan": plan,
+        "records": _load_records(folder, plan),
+    }
+
+
+def _sections(diff_text: str) -> dict[str, tuple[int, int, list[str]]]:
+    """Return each file's first line, last line and text in the diff."""
+    from mergecraft.diff import diff_lines
+    from mergecraft.evidence.diff_coverage import parse_diff_toc
+
+    lines = diff_lines(diff_text, strip_cr=True)
+    found: dict[str, tuple[int, int, list[str]]] = {}
+    twice: set[str] = set()
+    for entry in parse_diff_toc(diff_text):
+        if entry.path in found:
+            twice.add(entry.path)
+        section = lines[entry.diff_start - 1 : entry.diff_end]
+        found[entry.path] = (entry.diff_start, entry.diff_end, section)
+    return {path: section for path, section in found.items() if path not in twice}
+
+
+def keep_approvals(
+    earlier: dict[str, Any], *, before: str, ignored: list[str], now: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return the files that keep their approval, and the findings to list with them.
+
+    ``before`` is the diff the earlier run reviewed, rebuilt without the ``ignored`` paths,
+    and ``now`` the current one. Both the hunks and the ignored paths must be those of the
+    earlier plan: a binary or renamed file has no hunk, so the hunks alone would not show
+    that the ignore paths changed and the earlier run never saw it. A file is
+    kept when its whole section is the same in both (Git's ``index`` line holds the blob
+    hashes, so neither side of the file changed), every line of the section was in a part
+    that finished and approved, and no part reported a blocking finding against it. The
+    earlier run's own kept files count as approved, with the run that did review them.
+    """
+    from mergecraft.evidence.coverage import coverage_universe
+
+    plan, records = earlier["plan"], earlier["records"]
+    hunks = [[hunk.path, hunk.start_line, hunk.end_line] for hunk in coverage_universe(before)]
+    if hunks != plan.get("hunks") or ignored != plan.get("ignored_paths"):
+        msg = f"the diff run {earlier['run']} reviewed cannot be rebuilt; start without split_carry"
+        raise SplitReviewError(msg)
+    approved: set[int] = set()
+    blocked: set[object] = set()
+    findings: list[dict[str, Any]] = list(plan.get("carried_findings", []))
+    for part in plan["parts"]:
+        record = records.get(part["part"])
+        packet = record.get("packet") if isinstance(record, dict) else None
+        if not isinstance(packet, dict):
+            continue
+        rows = _finding_rows(packet)
+        blocked.update(row.get("path") for row in rows if row["severity"] in _BLOCKING)
+        if packet.get("change_id") != earlier["change_id"]:
+            continue
+        if review_part(plan, part["part"], record) == ([], []):
+            for first, last in part.get("ranges") or [[part["first_line"], part["last_line"]]]:
+                approved.update(range(first, last + 1))
+            # Every run repeats the analyzers, so only the reviewer's own words would be lost.
+            findings.extend(row for row in rows if row.get("source") == "agent")
+    same = plan.get("change_id") == earlier["change_id"]
+    origin = {row["path"]: row for row in plan.get("carried", [])} if same else {}
+    current = _sections(now)
+    kept: list[dict[str, Any]] = []
+    for path, (first, last, text) in _sections(before).items():
+        if path in blocked or path not in current or current[path][2] != text:
+            continue
+        if path in origin:
+            kept.append(origin[path])
+        elif approved.issuperset(range(first, last + 1)):
+            kept.append({"path": path, "run": earlier["run"], "head_sha": plan["head_sha"]})
+    again = set(current) - {row["path"] for row in kept}
+    return kept, [row for row in findings if row.get("path") not in again]
 
 
 # ── the recorded parts ───────────────────────────────────────────────────────
@@ -396,7 +557,9 @@ def combine(
     if any(packet.get("change_id") != change_id for packet in packets):
         return "neutral", [f"a part reviewed another pull request than {change_id}"]
     # Independent of the plan: a line no part read is in every packet's unread list.
-    left = _unread(packets[0])
+    # A file that kept its approval was read by the run named in the plan.
+    carried = {row["path"] for row in plan.get("carried", [])}
+    left = [row for row in _unread(packets[0]) if row[0] not in carried]
     for packet in packets[1:]:
         left = _overlap(left, _unread(packet))
     if left:
@@ -505,6 +668,7 @@ def render_review(
         "",
         "No single reviewer saw the whole change at once.",
     ]
+    body.extend(_carried_lines(plan))
     if plan.get("ignored_paths"):
         ignored = ", ".join(_code(path) for path in plan["ignored_paths"][:20])
         body.append(f"Left out by the review ignore paths: {ignored}.")
@@ -520,6 +684,36 @@ def render_review(
         "body": _cut(text, _MAX_BODY),
         "comments": comments,
     }
+
+
+def _carried_lines(plan: dict[str, Any]) -> list[str]:
+    """Say which files this run did not review, and what was said about them before."""
+    carried = plan.get("carried", [])
+    if not carried:
+        return []
+    files = len({row[0] for row in plan["hunks"]} | {row["path"] for row in carried})
+    by_run: dict[tuple[str, str], int] = {}
+    for row in carried:
+        key = (str(row["run"]), str(row["head_sha"])[:12])
+        by_run[key] = by_run.get(key, 0) + 1
+    runs = ", ".join(f"{count} in run {run} on `{sha}`" for (run, sha), count in by_run.items())
+    lines = [
+        "",
+        f"**{len(carried)} of {files} files were not reviewed again.** An earlier split run "
+        f"approved them and they have not changed since: {runs}. What changed elsewhere may "
+        "still affect them.",
+    ]
+    notes = merged_findings([{"findings": plan.get("carried_findings", [])}])
+    if notes:
+        lines.extend(["", "Non-blocking findings of those runs:", ""])
+    for row in notes:
+        where = str(row.get("path") or "the pull request")
+        if row.get("start_line"):
+            where += f":{row['start_line']}"
+        lines.append(
+            f"- {_code(where)} **{_plain(row['severity'])}** {_one_line(_plain(row['message']))}"
+        )
+    return [*lines, ""]
 
 
 def _cut(text: str, limit: int) -> str:
@@ -593,6 +787,10 @@ def _load_plan(path: Path, *, head: str) -> dict[str, Any]:
     return plan
 
 
+def _load_records(folder: Path, plan: dict[str, Any]) -> dict[int, object]:
+    return {part["part"]: _load(folder / f"part-{part['part']}.json") for part in plan["parts"]}
+
+
 def _append(variable: str, text: str) -> None:
     if target := os.environ.get(variable):
         with Path(target).open("a", encoding="utf-8") as handle:
@@ -600,10 +798,28 @@ def _append(variable: str, text: str) -> None:
 
 
 def _cmd_plan(args: argparse.Namespace) -> int:
-    plan = build_plan(base=args.base, head=args.head, parts=args.parts)
+    earlier = None
+    if args.carry_from:
+        earlier = load_earlier(
+            Path(args.carry_from),
+            run=args.carry_run,
+            head=args.carry_head,
+            change_id=args.change_id,
+        )
+    plan = build_plan(
+        base=args.base,
+        head=args.head,
+        parts=args.parts,
+        change_id=args.change_id,
+        earlier=earlier,
+    )
     Path(args.out).write_text(json.dumps(plan), encoding="utf-8")
     matrix = [
-        {key: part[key] for key in ("part", "first_line", "last_line")} for part in plan["parts"]
+        {
+            "part": part["part"],
+            "lines": ", ".join(f"{first}-{last}" for first, last in part["ranges"]),
+        }
+        for part in plan["parts"]
     ]
     run = [part for part in matrix if not args.only or part["part"] == int(args.only)]
     if not run:
@@ -612,7 +828,11 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     _append("GITHUB_OUTPUT", f"matrix={json.dumps(run)}\ntotal={len(matrix)}\n")
     print(f"{plan['hunks_total']} hunks on {plan['head_sha']} in {len(matrix)} parts")
     for part in matrix:
-        print(f"  part {part['part']}: diff lines {part['first_line']}-{part['last_line']}")
+        print(f"  part {part['part']}: diff lines {part['lines']}")
+    if earlier is not None:
+        print(f"{len(plan['carried'])} file(s) keep the approval of an earlier run:")
+        for row in plan["carried"]:
+            print(f"  {_one_line(row['path'])} (run {row['run']}, {row['head_sha'][:12]})")
     return 0
 
 
@@ -632,9 +852,9 @@ def _cmd_check_part(args: argparse.Namespace) -> int:
     plan = _load_plan(Path(args.plan), head=args.head)
     unfinished, objections = review_part(plan, args.part, _load(Path(args.record)))
     for problem in unfinished:
-        print(f"::error title=mergecraft split review part {args.part}::{_one_line(problem)}")
+        print(f"::error title=mergecraft split review part {args.part}::{_annotation(problem)}")
     for problem in objections:
-        print(f"::warning title=mergecraft split review part {args.part}::{_one_line(problem)}")
+        print(f"::warning title=mergecraft split review part {args.part}::{_annotation(problem)}")
     if not unfinished:
         print(f"part {args.part} read all its lines and reached a verdict")
     return 1 if unfinished else 0
@@ -648,10 +868,7 @@ def _cmd_verdict(args: argparse.Namespace) -> int:
     published leaves the gate without a verdict.
     """
     plan = _load_plan(Path(args.plan), head=args.head)
-    records: dict[int, object] = {
-        part["part"]: _load(Path(args.records) / f"part-{part['part']}.json")
-        for part in plan["parts"]
-    }
+    records = _load_records(Path(args.records), plan)
     verdict, reasons = combine(plan, records, change_id=f"{args.repo}#{args.pr}")
     if args.parts_result != "success":
         verdict = "neutral"
@@ -659,7 +876,7 @@ def _cmd_verdict(args: argparse.Namespace) -> int:
     review = render_review(plan, _packets(plan, records), verdict, reasons)
     _append("GITHUB_STEP_SUMMARY", _inline_as_text(review)["body"] + "\n")
     for reason in reasons:
-        print(f"::error title=mergecraft split review::{_one_line(reason)}")
+        print(f"::error title=mergecraft split review::{_annotation(reason)}")
     print(f"combined verdict: {verdict}")
     if verdict != "neutral":
         publish_review(review, repo=args.repo, pull_number=args.pr)
@@ -671,6 +888,11 @@ def _one_line(text: str) -> str:
     return " ".join(text.split())
 
 
+def _annotation(text: str) -> str:
+    """Return ``text`` as the message of a workflow command, with no escape of its own."""
+    return _one_line(text).replace("%", "%25")
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Review one pull request in parts.")
     commands = parser.add_subparsers(required=True)
@@ -679,6 +901,10 @@ def _parser() -> argparse.ArgumentParser:
     plan.add_argument("--head", required=True)
     plan.add_argument("--parts", required=True, type=int)
     plan.add_argument("--only", default="", help="run this part alone, as a trial")
+    plan.add_argument("--carry-from", default="", help="folder with an earlier run's records")
+    plan.add_argument("--carry-run", default="", help="that run's ID")
+    plan.add_argument("--carry-head", default="", help="the commit that run was started on")
+    plan.add_argument("--change-id", default="", help="owner/repo#number")
     plan.add_argument("--out", required=True)
     plan.set_defaults(run=_cmd_plan)
     record = commands.add_parser("record")
@@ -708,7 +934,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         code: int = args.run(args)
     except SplitReviewError as err:
-        print(f"::error title=mergecraft split review::{_one_line(str(err))}", file=sys.stderr)
+        print(f"::error title=mergecraft split review::{_annotation(str(err))}", file=sys.stderr)
         return 1
     return code
 
