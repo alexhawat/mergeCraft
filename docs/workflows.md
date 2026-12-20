@@ -709,6 +709,13 @@ A part that did not finish reading its lines fails the run, and nothing is publi
 `gh run rerun <run-id> --failed` repeats only those parts and then publishes the review.
 A push to the branch makes the result worthless, so start a new run.
 
+The parts are planned with the `review.ignorePaths` of the pull request's base, the same
+rule the Action uses, so a pull request cannot hide its own files from the review.
+
+Everything in such a run comes from the branch it was started on, including the workflow
+file. That gives nobody new power: starting it needs write access to the repository, and
+pull request events never start one.
+
 A diff longer than `runBounds.maxDiffLines` (50,000 lines by default) stops the run before
 any review starts: the Action leaves whole files out of such a diff, so no part could read
 them. Raise the limit or promote less at once.

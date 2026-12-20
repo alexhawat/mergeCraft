@@ -102,6 +102,9 @@ def test_honesty_allow_regex_requires_reason(visitors) -> None:
     assert not visitors._line_has_allow(lines, 1)
     lines = ["time.sleep(1)  # honesty: allow polling window"]
     assert visitors._line_has_allow(lines, 1)
+    # It exempts a test from the text-only count, so it must not hide anything else.
+    lines = ["time.sleep(1)  # honesty: allow text-only polling window"]
+    assert not visitors._line_has_allow(lines, 1)
 
 
 def test_scan_flags_flake_and_rerun(visitors) -> None:

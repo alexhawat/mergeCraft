@@ -194,7 +194,7 @@ def test_action_yml_descriptions_match_image_and_drop_issue_markers() -> None:
     assert missing_associations == [], missing_associations
 
 
-def test_tracing_driver_pins_match_agent_cli_manifest() -> None:
+def test_tracing_driver_pins_match_agent_cli_manifest(tmp_path: Path) -> None:
     tracing = _text(_TRACING)
     start_marker = "<!-- BEGIN:driver-pins -->"
     end_marker = "<!-- END:driver-pins -->"
@@ -228,6 +228,10 @@ def test_tracing_driver_pins_match_agent_cli_manifest() -> None:
     sys.modules["gen_driver_pins_test"] = module
     spec.loader.exec_module(module)
     assert module.main(["--check"]) == 0
+    stale = tmp_path / "TRACING.md"
+    stale.write_text(tracing.replace(expected["codex"], "0.0.0"), encoding="utf-8")
+    assert module.main(["--tracing", str(stale)]) == 0
+    assert stale.read_text(encoding="utf-8") == tracing
 
     gen_docs = _text(REPO_ROOT / "scripts" / "gen_docs.py")
     assert "gen_driver_pins" in gen_docs

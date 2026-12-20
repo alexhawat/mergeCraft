@@ -23,7 +23,8 @@ FindingLevel = Literal["error", "warning"]
 _DEFAULT_TIMEOUT_SECONDS = 180
 _TIMEOUT_INFLATION_THRESHOLD = 180
 
-_HONESTY_ALLOW = re.compile(r"#\s*honesty:\s*allow\s+(\S.+)$", re.IGNORECASE)
+# ``allow text-only`` exempts a test from the text-only count, never from these rules.
+_HONESTY_ALLOW = re.compile(r"#\s*honesty:\s*allow\s+(?!text-only\b)(\S.+)$", re.IGNORECASE)
 
 _RULE_MESSAGES: dict[str, str] = {
     RULE_SLEEP_CONSTANT: (

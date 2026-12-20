@@ -1687,6 +1687,12 @@ jobs:
   # judges the combined verdict exactly as it judges a normal manual run. The rules
   # are in scripts/split_review.py. The parts hold a token that cannot write to pull
   # requests, so they post nothing; `split-verdict` publishes one review for all.
+  #
+  # Trust: every script here comes from the commit the run was started on, and so does
+  # this workflow file. Starting a run needs write access, and whoever can push a change
+  # to the script can push the same change to the workflow, so a copy from the base
+  # branch would protect nothing. Pull request events never reach these jobs. What the
+  # staging in `split-part` guards against is the reviewer's container, not the author.
   split-plan:
     name: mergecraft split review (plan)
     needs: changes
@@ -1826,8 +1832,8 @@ jobs:
           set -euo pipefail
           text="Review part ${PART} of ${TOTAL} of pull request #${PR_NUMBER}. First call the mergecraft MCP tool mergecraft_checkout_pr (the checkout_pr tool on the mergecraft MCP server — already configured). Do NOT install, request, or wait for any GitHub plugin. For base-side file reads use origin/${BASE_REF}:path, not bare branch names."
           text="${text} This pull request is too large for one review, so ${TOTAL} separate runs each review one part of the same diff. Your part is lines ${FIRST} to ${LAST} of the file at diffPath. Use the Review mode, not IncrementalReview, and ignore incrementalDiffPath: this scope replaces any instruction to read the whole diff or only the newest commits."
-          text="${text} Read the diffPath file itself from line ${FIRST} to line ${LAST} in consecutive ranges of at most 200 lines with your file read tool, several ranges per turn, and keep track of the last line you read. If the first line is inside a file's section, read back to that file's header for context. A search, a file list or a summary does not count as reading. Include tests, docs and generated files. Read any source file you need to judge your part."
-          text="${text} When you submit your verdict, a pre-flight may list unread ranges from the whole pull request. Read the listed ranges that are in your part, ignore the others because another run reads them, and submit again."
+          text="${text} Read the diffPath file itself from line ${FIRST} to line ${LAST} in consecutive ranges of at most 200 lines with your file read tool, several ranges per turn, and keep track of the last line you read. If the first line is inside a file's section, read back to that file's header for context. A search, a file list or a summary does not count as reading. Include tests, docs and generated files. Open another file only to settle a specific question about your part, and submit your verdict as soon as your part is read and those questions are settled: the run has a token budget, and a run that reads on ends without a verdict."
+          text="${text} When you submit your verdict, a pre-flight may list unread ranges from the whole pull request. Read the listed ranges that are in your part, ignore the others because another run reads them, and submit again. Once a submission is accepted, stop: a second, different one voids the whole run."
           text="${text} Your verdict is about your part. Focus on correctness, security, regressions, missing tests, and maintainability, and report a problem wherever in the repository your part causes it. Request changes for anything that must be fixed before merge. Approve only if you read every line from ${FIRST} to ${LAST}; if you could not, say which ranges are unread and do not approve. CI results are NOT available to this run, so do not assert that the change passes or fails those gates."
           # The Action's structured prompt. A manual run carries no pull request, and
           # without one the Action writes no evidence packet. `version` is the payload

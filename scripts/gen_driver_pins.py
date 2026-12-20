@@ -87,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if updated != current:
         args.tracing.write_text(updated, encoding="utf-8")
-        print(f"wrote {args.tracing.relative_to(REPO_ROOT)}")
+        print(f"wrote {args.tracing}")
     return 0
 
 
