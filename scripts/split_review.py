@@ -619,13 +619,19 @@ def merged_findings(packets: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Return every finding once, most severe first.
 
     Each part runs the analyzers on the whole pull request, so the same finding arrives
-    up to once per part.
+    up to once per part. Parts can grade it differently: the most severe row is kept, and
+    of two equal ones the reviewer's own, because only that one is commented inline.
     """
+
+    def weight(row: dict[str, Any]) -> tuple[int, bool]:
+        return _SEVERITIES.index(row["severity"]), row.get("source") != "agent"
+
     unique: dict[tuple[str, object, str], dict[str, Any]] = {}
     for packet in packets:
         for row in _finding_rows(packet):
             key = (str(row.get("path")), row.get("start_line"), str(row.get("message")).strip())
-            unique.setdefault(key, row)
+            if key not in unique or weight(row) < weight(unique[key]):
+                unique[key] = row
 
     def rank(row: dict[str, Any]) -> tuple[int, str, int]:
         return _SEVERITIES.index(row["severity"]), str(row.get("path")), row.get("start_line") or 0

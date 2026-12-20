@@ -418,6 +418,15 @@ def _review(findings: dict[int, list[dict[str, Any]]]) -> dict[str, Any]:
     return split_review.render_review(plan, packets, verdict, reasons)
 
 
+def test_the_most_severe_copy_of_a_finding_is_kept() -> None:
+    minor = _finding()
+    major = _finding(severity="Major", source="analyzer")
+    own = _finding(severity="Major")
+    packets = [{"findings": [row]} for row in (minor, major, own, minor)]
+    assert split_review.merged_findings(packets) == [own]
+    assert split_review.merged_findings(packets[::-1]) == [own]
+
+
 def test_the_findings_of_all_parts_become_one_comment_review() -> None:
     review = _review(
         {
@@ -1144,6 +1153,35 @@ def test_the_one_time_promotion_job_cannot_be_skipped_or_write() -> None:
         key for step in only["steps"] for key in step if key in {"if", "continue-on-error"}
     ] == []
     assert "accepted --require" in only["steps"][-1]["run"]
+
+
+@pytest.mark.parametrize(
+    ("head_repo", "branch", "code"),
+    [("o/r", "test", 1), ("o/r", "feature", 0), ("fork/r", "test", 0), ("", "test", 0)],
+    ids=["promotion", "other-branch", "fork", "deleted-fork"],
+)
+def test_the_one_time_job_only_judges_the_promotion(
+    tmp_path: Path, head_repo: str, branch: str, code: int
+) -> None:
+    fake = tmp_path / "gh"
+    fake.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    fake.chmod(0o755)
+    script = job(load_workflow("promotion-verdict.yml"), "split-verdict")["steps"][-1]["run"]
+    done = subprocess.run(
+        ["bash", "-c", script],
+        cwd=REPO_ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+        env={
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "GITHUB_REPOSITORY": "o/r",
+            "HEAD_REPO": head_repo,
+            "HEAD_REF": branch,
+            "HEAD_SHA": _HEAD,
+        },
+    )
+    assert done.returncode == code, done.stdout + done.stderr
 
 
 # ── what the Action leaves behind ────────────────────────────────────────────
