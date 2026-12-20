@@ -9,9 +9,11 @@
 # copy on `main`, which does not have that rule yet. This job reports the check for the
 # one promotion that brings it there.
 #
-# It passes only when the newest split review of exactly this head approved, and fails in
-# every other case, also when GitHub cannot be asked. GitHub requires every check of this
-# name to pass, so this job never replaces a red automatic review.
+# For this repository's `test` it passes only when the newest split review of exactly this
+# head approved, and fails in every other case, also when GitHub cannot be asked. GitHub
+# requires every check of this name to pass, so this job never replaces a red automatic
+# review. Any other head passes here for that reason: the automatic review's own check
+# still decides, and merge-source.yml refuses the pull request anyway.
 name: Promotion verdict
 
 on:
@@ -44,5 +46,9 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
+          if [ "${HEAD_REPO}" != "${GITHUB_REPOSITORY}" ] || [ "${HEAD_REF}" != "test" ]; then
+            echo "Not a promotion of test. The automatic review's own check decides."
+            exit 0
+          fi
           python3 -I scripts/split_review.py accepted --require --repo "${GITHUB_REPOSITORY}" \
             --head-repo "${HEAD_REPO}" --branch "${HEAD_REF}" --head "${HEAD_SHA}"
