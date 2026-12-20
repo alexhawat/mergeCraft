@@ -23,6 +23,7 @@ Commands:
     record: Store one review run's packet and result.
     check-part: Exit 1 unless one recorded part read its lines and reached a verdict.
     verdict: Combine the recorded parts, publish one review and write the outputs.
+    accepted: Say whether the newest split run of a promotion's head approved it.
 
 Only ``plan`` imports mergeCraft; the others are standard library only, so they run from
 a staged copy on a bare runner.
@@ -57,6 +58,13 @@ _MARKER: Final = "<!-- mergecraft-split-review -->"
 _MAX_MESSAGE: Final = 4_000
 _MAX_BODY: Final = 60_000
 _SHA: Final = re.compile(r"^[0-9a-f]{40}$")
+_WORKFLOW: Final = ".github/workflows/mergecraft.yml"
+# The one branch whose manual runs are believed. A manual run uses the workflow file of its
+# own branch, so on any other branch its author could have written the result. Nothing
+# reaches this one without a reviewed pull request.
+_PROMOTED: Final = "test"
+_PLAN_JOB: Final = "mergecraft split review (plan)"
+_APPROVING_JOBS: Final = ("mergecraft split review (verdict)", "mergecraft review")
 
 Row = tuple[str, int, int]
 
@@ -425,8 +433,9 @@ def keep_approvals(
             kept.append(origin[path])
         elif approved.issuperset(range(first, last + 1)):
             kept.append({"path": path, "run": earlier["run"], "head_sha": plan["head_sha"]})
-    again = set(current) - {row["path"] for row in kept}
-    return kept, [row for row in findings if row.get("path") not in again]
+    # A remark about a file that is reviewed again, or is gone, is out of date.
+    listed = {None, *(row["path"] for row in kept)}
+    return kept, [row for row in findings if row.get("path") in listed]
 
 
 # ── the recorded parts ───────────────────────────────────────────────────────
@@ -766,6 +775,64 @@ def publish_review(review: dict[str, Any], *, repo: str, pull_number: int) -> No
     raise SplitReviewError(msg)
 
 
+# ── accepting a finished run ─────────────────────────────────────────────────
+
+
+def _api(path: str) -> Any:
+    done = subprocess.run(
+        ["gh", "api", path], check=False, capture_output=True, text=True, timeout=60
+    )
+    if done.returncode != 0:
+        msg = f"GitHub could not be asked: {done.stderr.strip()[:300]}"
+        raise SplitReviewError(msg)
+    try:
+        return json.loads(done.stdout)
+    except ValueError as err:
+        msg = "GitHub's answer is not JSON"
+        raise SplitReviewError(msg) from err
+
+
+def accepted_run(*, repo: str, head_repo: str, branch: str, head: str) -> tuple[int | None, str]:
+    """Return the split run that approved ``head``, or ``None`` and why there is none.
+
+    Only the newest split run of the commit counts, so an older approval never outlives a
+    later objection. Both its combined verdict and its review gate must have passed.
+    """
+    if head_repo != repo or branch != _PROMOTED:
+        return None, f"only a promotion of {repo}:{_PROMOTED} can use a split review"
+    if not _SHA.match(head):
+        return None, "the head is not a full commit SHA"
+    query = f"event=workflow_dispatch&branch={_PROMOTED}&head_sha={head}&per_page=100"
+    name = _WORKFLOW.rsplit("/", 1)[-1]
+    try:
+        runs = _api(f"repos/{repo}/actions/workflows/{name}/runs?{query}")["workflow_runs"]
+        mine = [
+            run
+            for run in runs
+            if run["head_sha"] == head
+            and run["event"] == "workflow_dispatch"
+            and run["head_branch"] == _PROMOTED
+            and run["head_repository"]["full_name"] == repo
+            and run["path"].split("@")[0] == _WORKFLOW
+        ]
+        for run in sorted(mine, key=lambda row: int(row["id"]), reverse=True):
+            jobs = _api(f"repos/{repo}/actions/runs/{int(run['id'])}/jobs?per_page=100")["jobs"]
+            if not any(row["name"] == _PLAN_JOB and row["conclusion"] != "skipped" for row in jobs):
+                continue
+            ended = {
+                name: [row["conclusion"] for row in jobs if row["name"] == name]
+                for name in _APPROVING_JOBS
+            }
+            good = all(found == ["success"] for found in ended.values())
+            if run["status"] == "completed" and run["conclusion"] == "success" and good:
+                return int(run["id"]), ""
+            return None, f"the newest split review, run {int(run['id'])}, has not approved it"
+    except (KeyError, TypeError, ValueError, AttributeError) as err:
+        msg = f"GitHub's answer has an unexpected shape ({type(err).__name__})"
+        raise SplitReviewError(msg) from err
+    return None, "no split review of this commit was started"
+
+
 # ── command line ─────────────────────────────────────────────────────────────
 
 
@@ -884,6 +951,23 @@ def _cmd_verdict(args: argparse.Namespace) -> int:
     return 0 if verdict == "success" else 1
 
 
+def _cmd_accepted(args: argparse.Namespace) -> int:
+    """Write ``accepted=true`` for an approved head. ``--require`` fails without one."""
+    try:
+        run, reason = accepted_run(
+            repo=args.repo, head_repo=args.head_repo, branch=args.branch, head=args.head
+        )
+    except SplitReviewError as err:
+        run, reason = None, str(err)
+    _append("GITHUB_OUTPUT", f"accepted={'false' if run is None else 'true'}\n")
+    if run is not None:
+        print(f"split review run {run} approved {args.head}")
+        return 0
+    level = "error" if args.require else "notice"
+    print(f"::{level} title=mergecraft split review::{_annotation(reason)}")
+    return 1 if args.require else 0
+
+
 def _one_line(text: str) -> str:
     return " ".join(text.split())
 
@@ -926,6 +1010,13 @@ def _parser() -> argparse.ArgumentParser:
     verdict.add_argument("--repo", required=True)
     verdict.add_argument("--pr", required=True, type=int)
     verdict.set_defaults(run=_cmd_verdict)
+    accepted = commands.add_parser("accepted")
+    accepted.add_argument("--repo", required=True)
+    accepted.add_argument("--head-repo", required=True)
+    accepted.add_argument("--branch", required=True)
+    accepted.add_argument("--head", required=True)
+    accepted.add_argument("--require", action="store_true", help="exit 1 without an approval")
+    accepted.set_defaults(run=_cmd_accepted)
     return parser
 
 
