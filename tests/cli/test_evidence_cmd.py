@@ -34,14 +34,21 @@ def test_evidence_show_unknown_finding_id_is_an_error() -> None:
     assert result.exit_code != CLI_SUCCESS_EXIT_CODE, combined
 
 
+def _json_object(text: str) -> dict[str, Any]:
+    payload: Any = json.loads(text)
+    assert isinstance(payload, dict)
+    return payload
+
+
 def test_evidence_show_json_is_exportable() -> None:
     """#354 — evidence packets export as JSON via global ``--format json``."""
     require_registered("evidence", "show", "--help", label="mergecraft evidence show")
     result = invoke("--format", "json", "evidence", "show", "FINDING-DOES-NOT-EXIST")
     combined = plain(result.stdout + result.stderr)
+    assert (
+        result.exit_code == CLI_SUCCESS_EXIT_CODE
+        or "finding" in combined.casefold()
+        or "not" in combined.casefold()
+    ), combined
     if result.exit_code == CLI_SUCCESS_EXIT_CODE:
-        payload: Any = json.loads(result.stdout)
-        assert isinstance(payload, dict)
-    else:
-        assert result.exit_code != CLI_SUCCESS_EXIT_CODE
-        assert "finding" in combined.casefold() or "not" in combined.casefold()
+        _json_object(result.stdout)

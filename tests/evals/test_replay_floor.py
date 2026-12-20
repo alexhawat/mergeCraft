@@ -80,7 +80,8 @@ def test_the_committed_baseline_was_regenerated_from_this_bank() -> None:
     assert {row["case_id"]: row["status"] for row in committed["case_results"]} == {
         row["case_id"]: row["status"] for row in fresh["case_results"]
     }
-    for row in committed["case_results"]:
-        if row["case_id"] in _CASES:
-            assert row["replayable"] is True
-            assert row["status"] == "passed"
+    rows = committed["case_results"]
+    assert rows
+    for row in rows:
+        assert row["case_id"] not in _CASES or row["replayable"] is True
+        assert row["case_id"] not in _CASES or row["status"] == "passed"

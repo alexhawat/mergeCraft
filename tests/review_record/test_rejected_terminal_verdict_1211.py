@@ -102,7 +102,7 @@ async def test_rejected_terminal_call_is_refused_and_never_a_completion_claim(
     ctx = _blocked_modeless_context(tmp_path, _Scm())
     spec = submit_review_verdict_tool(ctx)
 
-    for _attempt in range(2):
+    for _attempt in (0, 1):
         response = await _call(ctx, spec, dict(_APPROVE))
         # The agent still sees an ordinary tool error naming the rejection.
         assert response["result"]["isError"] is True

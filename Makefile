@@ -27,14 +27,14 @@ SHELL := /bin/bash
 
 .PHONY: help setup install lockcheck npm-lockcheck lint format typecheck pyright test security security-bandit security-deps ci-cost-report \
 	precommit build ci ci-static ci-steps ci-resume ci-reset catalog-check catalog-pins catalog-pins-check docker-build clean \
-	lint-test-honesty \
+	lint-test-honesty test-honesty-prune \
 	mutation-test-decisions \
 	mutation-test-gates \
 	examples example-workflows-check agent-packages agent-packages-check cli-examples cli-examples-check docs docs-check llms llms-check mcp-server-json mcp-server-json-check reference-docs reference-docs-check bench-review eval-skill-corpus eval-cases-sync eval-cases-sync-check eval-gate eval-replay eval-convergence eval-harvest-failures eval-trajectory eval-trajectory-gate shadow-compare \
 	review-skill-taxonomy-check review-skill-spec-check \
 	bench-detect evals-check diagrams diagrams-check \
 	test-integration test-integration-live test-otlp-collector test-durations test-durations-check coverage-measure coverage-combine-gate coverage-gate npm-audit workflow-lint \
-	lint-ruff-advisory hook-pins-check pins-check action-pin-check action-pin-staleness-check action-image-digest-check action-image-structure-check action-candidate-check action-images-resolve action-images-verify action-images-publish-canonical action-manifest-prepare action-pin-prepare \
+	lint-ruff-advisory wheel-contents-check test-lowest hook-pins-check pins-check action-pin-check action-pin-staleness-check action-image-digest-check action-image-structure-check action-candidate-check action-images-resolve action-images-verify action-images-publish-canonical action-manifest-prepare action-pin-prepare \
 	tracked-markdown-check dead-code-check import-layer-check hosted-contract
 
 PIPELINE_D2 := docs/diagrams/pipeline.d2
@@ -109,6 +109,7 @@ lint: dead-code-check import-layer-check ## Ruff check + formatting + loguru-onl
 	$(UV) run python scripts/check_called_workflow_permissions.py
 	$(MAKE) lint-test-hygiene
 	$(MAKE) lint-test-honesty
+	$(UV) run python scripts/check_test_ratchets.py
 	@$(MAKE) npm-lockcheck
 
 dead-code-check: ## Vulture confidence-60 scan with reviewed contract exceptions
@@ -122,6 +123,10 @@ lint-test-hygiene: ## Block on tautological test patterns (D16)
 
 lint-test-honesty: ## Block dishonest test patterns (sleeps, flake masking, conditional asserts)
 	$(UV) run python scripts/lint_test_honesty.py
+
+test-honesty-prune: ## Drop stale test-honesty and text-only baseline entries (never adds)
+	$(UV) run python scripts/lint_test_honesty.py --prune-baseline --skip-ruff
+	$(UV) run python scripts/count_text_only_tests.py --prune
 
 action-yml-hygiene-check: ## Fail when an action.yml description embeds a literal ${{ }} expression
 	$(UV) run python scripts/check_action_yml_hygiene.py
@@ -181,11 +186,14 @@ typecheck: ## mypy strict
 pyright: ## Supplemental Pyright pass
 	$(UV) run pyright src/mergecraft
 
-.PHONY: pyright-tests pyright-new-tests
+.PHONY: pyright-tests pyright-tests-ratchet pyright-new-tests
 pyright-tests: ## Report Pyright diagnostics across the complete test tree
 	$(UV) run pyright tests
 
-pyright-new-tests: ## Gate Python test modules added since MERGECRAFT_TEST_TYPE_BASE (default origin/main)
+pyright-tests-ratchet: ## Enforce the pyright tests baseline (PYRIGHT_TESTS_RATCHET_ARGS=--prune lowers entries only)
+	$(UV) run python scripts/check_test_ratchets.py --pyright $(PYRIGHT_TESTS_RATCHET_ARGS)
+
+pyright-new-tests: ## Gate Python test modules added/touched since MERGECRAFT_TEST_TYPE_BASE (default origin/main; MERGECRAFT_TEST_TYPE_SCOPE=added|touched)
 	$(UV) run python scripts/check_new_test_types.py
 
 catalog-check: ## Manifest fixture/doc/severity gate (C5/C6)
@@ -318,6 +326,37 @@ precommit: ## Run pre-commit on all files
 
 build: ## Build wheel/sdist
 	$(UV) build
+	$(MAKE) wheel-contents-check
+
+wheel-contents-check: ## Fail when the built wheel holds modules outside the import closure
+	$(UV) run python scripts/check_wheel_contents.py
+
+LOWEST_VENV := $(CURDIR)/.cache/venv-lowest
+LOWEST_REQS := $(CURDIR)/.cache/requirements-lowest.txt
+test-lowest: ## Resolve runtime deps at their declared floors on Python 3.11, audit and test
+	@set -eu -o pipefail; \
+	mkdir -p .cache; \
+	$(UV) venv --python 3.11 --clear "$(LOWEST_VENV)"; \
+	$(UV) pip compile pyproject.toml --resolution lowest-direct \
+		--python "$(LOWEST_VENV)/bin/python" --quiet --output-file "$(LOWEST_REQS)"; \
+	$(UV) export --frozen --extra dev --extra tracing --no-hashes --no-emit-project \
+		--output-file .cache/requirements-locked.txt; \
+	$(UV) pip install --python "$(LOWEST_VENV)/bin/python" --quiet \
+		-r .cache/requirements-locked.txt; \
+	$(UV) pip install --python "$(LOWEST_VENV)/bin/python" --quiet --reinstall \
+		-r "$(LOWEST_REQS)"; \
+	grep -E '^(logfire|opentelemetry-)' .cache/requirements-locked.txt \
+		> .cache/requirements-tracing-locked.txt; \
+	$(UV) pip install --python "$(LOWEST_VENV)/bin/python" --quiet --no-deps \
+		-r .cache/requirements-tracing-locked.txt; \
+	$(UV) pip install --python "$(LOWEST_VENV)/bin/python" --quiet --no-deps -e .; \
+	"$(LOWEST_VENV)/bin/python" scripts/check_lowest_deps.py; \
+	"$(LOWEST_VENV)/bin/python" -m pip_audit --vulnerability-service=osv \
+		--timeout 60 --cache-dir .cache/pip-audit; \
+	PATH="$(LOWEST_VENV)/bin:$$PATH" "$(LOWEST_VENV)/bin/python" -m pytest tests \
+		-q --tb=short --strict-markers \
+		-m "not integration and not coverage" -n auto \
+		--randomly-seed=$${MERGECRAFT_PYTEST_RANDOM_SEED:-424242}
 
 examples: ## Render example workflow YAML from templates
 	$(UV) run python scripts/render_example_workflows.py

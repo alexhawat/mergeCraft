@@ -134,7 +134,7 @@ def test_new_review_roots_reset_span_cap_and_keep_workflow_correlation(monkeypat
     monkeypatch.setattr(trace_mod, "claim_sink", lambda _settings: sink)
     try:
         ids = []
-        for _ in range(2):
+        for _ in (0, 1):
             tracer = trace_mod.get_tracer_from_settings(settings, new_run=True)
             with trace_mod.run_root_span(tracer):
                 assert trace_mod.get_tracer_from_settings(settings, new_run=True) is tracer

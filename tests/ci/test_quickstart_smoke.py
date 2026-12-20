@@ -563,22 +563,30 @@ def test_workflow_hardening_and_secret_gate() -> None:
     assert gate["id"] == "gate"
     assert "::notice" in gate["run"]
     assert "exit 1" not in gate["run"]
-    for step in steps[1:]:
+    gated_steps = steps[1:]
+    assert gated_steps
+    for step in gated_steps:
         assert "steps.gate.outputs.enabled == 'true'" in step["if"]
     assert steps[-1]["if"].startswith("always()")
     assert "cleanup" in steps[-1]["run"]
     # cleanup also runs before the smoke steps, so a cancelled run cannot leave residue
     first_smoke = next(i for i, st in enumerate(steps) if "run --repo" in st.get("run", ""))
     assert "cleanup" in steps[first_smoke - 1]["run"]
-    for step in steps:
-        run = step.get("run", "")
-        if "quickstart_smoke.py" in run:
-            assert '--expect-repo "$SCRATCH_REPO"' in run
+    smoke_runs = [
+        str(step.get("run", ""))
+        for step in steps
+        if "quickstart_smoke.py" in str(step.get("run", ""))
+    ]
+    assert smoke_runs
+    for run in smoke_runs:
+        assert '--expect-repo "$SCRATCH_REPO"' in run
 
 
 def test_workflow_secrets_only_flow_through_env() -> None:
     doc = load_workflow(WORKFLOW)
-    for step in doc["jobs"]["smoke"]["steps"]:
+    smoke_steps = list(doc["jobs"]["smoke"]["steps"])
+    assert smoke_steps
+    for step in smoke_steps:
         assert "secrets." not in str(step.get("run", ""))
     text = (REPO_ROOT / ".github" / "workflows" / WORKFLOW).read_text(encoding="utf-8")
     assert "pull_request" not in "\n".join(

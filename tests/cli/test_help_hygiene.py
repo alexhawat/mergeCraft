@@ -31,12 +31,15 @@ _PLANNING_ID = re.compile(
 
 def _paths() -> list[tuple[str, ...]]:
     def walk(command: _click.Command, path: tuple[str, ...]) -> list[tuple[str, ...]]:
+        if not isinstance(command, TyperGroup):
+            return [path]
         found = [path]
-        if isinstance(command, TyperGroup):
-            for name in command.list_commands(_click.Context(command)):
-                sub = command.get_command(_click.Context(command), name)
-                assert sub is not None
-                found.extend(walk(sub, (*path, name)))
+        names = command.list_commands(_click.Context(command))
+        assert names
+        for name in names:
+            sub = command.get_command(_click.Context(command), name)
+            assert sub is not None
+            found.extend(walk(sub, (*path, name)))
         return found
 
     return walk(typer.main.get_command(app), ())

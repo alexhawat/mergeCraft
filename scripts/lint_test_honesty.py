@@ -2,9 +2,12 @@
 """Fail on dishonest test patterns in the ``tests/`` tree.
 
 Complements Ruff test-scoped rule S110 with AST checks for fixed
-sleeps, flake masking, swallowed exceptions, conditional assertions, and
-self-mocking. Existing violations are listed in ``test_honesty_baseline.json``;
-new ones fail the gate unless suppressed with ``# honesty: allow <reason>``.
+sleeps, flake masking, swallowed exceptions, conditional assertions,
+self-mocking and broad ``pytest.raises`` calls. Existing grandfathered
+violations are listed in ``test_honesty_baseline.json``; ``broad_raises`` can
+never be baselined. New violations fail the gate unless suppressed with
+``# honesty: allow <reason>``. Stale baseline entries fail until pruned with
+``--prune-baseline`` (the only writer, which can only remove entries).
 
 Module: scripts.lint_test_honesty
 Depends: argparse, json, pathlib, subprocess, sys, test_honesty_visitors
@@ -30,6 +33,7 @@ if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
 from test_honesty_visitors import (  # noqa: E402  # import after sys.path bootstrap
     HONESTY_RUFF_EXCLUDE,
+    RULE_BROAD_RAISES,
     HonestyFinding,
     HonestyScanResult,
     scan_paths,
@@ -69,7 +73,9 @@ def filter_findings(
     new: list[HonestyFinding] = []
     grandfathered: list[HonestyFinding] = []
     for finding in result.findings:
-        if finding.fingerprint in baseline.fingerprints:
+        if finding.rule == RULE_BROAD_RAISES:
+            new.append(finding)
+        elif finding.fingerprint in baseline.fingerprints:
             grandfathered.append(finding)
         else:
             new.append(finding)
@@ -146,20 +152,15 @@ def main(argv: list[str] | None = None) -> int:
         help="Only run the AST checker (used by unit tests).",
     )
     parser.add_argument(
-        "--write-baseline",
-        action="store_true",
-        help="Rewrite the full baseline from the current tree (maintainer; never on drive-by PRs).",
-    )
-    parser.add_argument(
         "--prune-baseline",
         action="store_true",
-        help="Drop stale baseline fingerprints that no longer match any finding.",
+        help="Drop stale baseline fingerprints that no longer match any finding (only writer).",
     )
     args = parser.parse_args(argv)
 
-    if (args.write_baseline or args.prune_baseline) and args.paths:
+    if args.prune_baseline and args.paths:
         print(
-            "test-honesty: --write-baseline/--prune-baseline require a full tests/ scan",
+            "test-honesty: --prune-baseline requires a full tests/ scan",
             file=sys.stderr,
         )
         return 2
@@ -172,7 +173,7 @@ def main(argv: list[str] | None = None) -> int:
     baseline = load_baseline()
     result = scan_paths(scan_targets, repo=REPO)
 
-    current_fps = {f.fingerprint for f in result.findings}
+    current_fps = {f.fingerprint for f in result.findings if f.rule != RULE_BROAD_RAISES}
 
     if args.prune_baseline:
         kept = sorted(fp for fp in baseline.fingerprints if fp in current_fps)
@@ -185,22 +186,22 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    if args.write_baseline:
-        fingerprints = sorted(current_fps)
-        payload = {
-            "violation_count": len(fingerprints),
-            "fingerprints": fingerprints,
-        }
-        BASELINE_PATH.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-        print(f"wrote {len(fingerprints)} baseline entries to {BASELINE_PATH}")
-        return 0
-
     exit_code, _, new_findings, grandfathered = check_test_honesty(
         scan_targets,
         repo=REPO,
         baseline=baseline,
         skip_ruff=args.skip_ruff,
     )
+    if not args.paths:
+        current_fps = {f.fingerprint for f in result.findings if f.rule != RULE_BROAD_RAISES}
+        stale = sorted(fp for fp in baseline.fingerprints if fp not in current_fps)
+        if stale:
+            print(
+                f"test-honesty stale baseline: {len(stale)} fingerprint(s) match no current "
+                "finding; run `make test-honesty-prune`.",
+                file=sys.stderr,
+            )
+            exit_code = 1
     blocking_new = [f for f in new_findings if f.level == "error"]
     warnings_new = [f for f in new_findings if f.level == "warning"]
     print(

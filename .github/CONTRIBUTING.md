@@ -28,8 +28,12 @@ make ci
 ```
 
 `make lint` includes **test honesty** checks (`make lint-test-honesty`) that block
-fixed sleeps, flake masking, conditional-only assertions, and related patterns in
-`tests/`. See [`docs/dev/test-honesty.md`](../docs/dev/test-honesty.md).
+fixed sleeps, flake masking, conditional-only assertions, broad
+`pytest.raises(Exception)` / `BaseException` calls, and related patterns in
+`tests/`. The test-honesty, text-only-test and pyright-test-error baselines only
+shrink; `make lint` checks them against the base, and `make test-honesty-prune`
+drops stale entries (it never adds). See
+[`docs/dev/test-honesty.md`](../docs/dev/test-honesty.md).
 
 `make test` runs the unit and mocked-integration suite — **no API keys or secrets required**.
 Live-provider tests are excluded by default (`-m "not integration"`).

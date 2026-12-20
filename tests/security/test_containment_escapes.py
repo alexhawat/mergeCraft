@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from mergecraft.mcp.shell import shell_tool
-from mergecraft.utils.git_setup import setup_git
+from mergecraft.utils.git_setup import ShellPerm, setup_git
 from tests.security.conftest import PUSH_MODES, SHELL_MODES, PlantedRepo
 from tests.support.tool_context import inner_mutation_guard_probe
 
@@ -24,7 +24,9 @@ CELL_IDS = [f"shell-{s}__push-{p}" for s in SHELL_MODES for p in PUSH_MODES]
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def _hooks_executed(planted_repo: PlantedRepo, shell: str, monkeypatch, tmp_path: Path) -> bool:
+def _hooks_executed(
+    planted_repo: PlantedRepo, shell: ShellPerm, monkeypatch, tmp_path: Path
+) -> bool:
     """Run real ``setup_git`` for the cell, then trigger the planted hook."""
     from mergecraft.mcp.tool_state import init_tool_state
 
@@ -61,7 +63,7 @@ def test_hooks_never_execute_unless_shell_enabled(
     planted_repo: PlantedRepo,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    shell: str,
+    shell: ShellPerm,
     push: str,
 ) -> None:
     """W4.4 — PR-authored git hooks must not fire in ``restricted``.
@@ -83,7 +85,7 @@ def test_hooks_never_execute_when_shell_disabled(
     planted_repo: PlantedRepo,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    shell: str,
+    shell: ShellPerm,
     push: str,
 ) -> None:
     """W4.4 — existing invariant pinned plain: hooks are off under ``disabled``.
@@ -109,6 +111,7 @@ async def test_working_directory_escapes_rejected(
         "/etc",
         str(workspace / ".." / ".." / ".."),
     ]
+    assert escapes
     for escape in escapes:
         with inner_mutation_guard_probe():
             result = await tool.execute(

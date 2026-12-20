@@ -49,17 +49,21 @@ def test_init_seeds_every_documented_provider_label(tmp_path: Path) -> None:
     RepoSettings.model_validate(raw)
     seeded = {str(row["label"]) for row in raw["providers"]}
     assert set(PROVIDERS) <= seeded, set(PROVIDERS) - seeded
-    for relative in _DOCS:
-        for label in _AUTH.findall(_text(relative)):
-            assert label in seeded, (
-                f"{relative} documents `provider auth {label}`, but `init` seeds {sorted(seeded)}"
-            )
+    docs = list(_DOCS)
+    assert docs
+    for relative in docs:
+        unknown = [label for label in _AUTH.findall(_text(relative)) if label not in seeded]
+        assert not unknown, (
+            f"{relative} documents `provider auth {unknown[0]}`, but `init` seeds {sorted(seeded)}"
+        )
 
 
 def test_every_documented_scope_is_accepted_by_the_cli() -> None:
-    for relative in _DOCS:
-        for scope in _SCOPE.findall(_text(relative)):
-            assert scope in _SCOPES, f"{relative} documents --scope {scope}"
+    docs = list(_DOCS)
+    assert docs
+    for relative in docs:
+        unknown = [scope for scope in _SCOPE.findall(_text(relative)) if scope not in _SCOPES]
+        assert not unknown, f"{relative} documents --scope {unknown[0]}"
 
 
 def test_the_readme_authenticates_opencode_first() -> None:

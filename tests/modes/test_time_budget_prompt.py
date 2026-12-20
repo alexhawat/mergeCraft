@@ -25,12 +25,17 @@ _TEMPLATE_IDS = (Review.NAME, IncrementalReview.NAME)
 
 
 def _prompt(name: str, *, time_budget_minutes: int | None = None) -> str:
-    for mode in compute_modes("opencode", time_budget_minutes=time_budget_minutes):
-        if mode.name == name:
-            assert mode.prompt is not None
-            return mode.prompt
-    msg = f"mode {name!r} missing"
-    raise AssertionError(msg)
+    mode = next(
+        (
+            item
+            for item in compute_modes("opencode", time_budget_minutes=time_budget_minutes)
+            if item.name == name
+        ),
+        None,
+    )
+    assert mode is not None, f"mode {name!r} missing"
+    assert mode.prompt is not None
+    return mode.prompt
 
 
 @pytest.mark.parametrize("name", _REVIEW_MODES)
@@ -60,9 +65,11 @@ def test_time_budget_never_leaves_a_raw_marker(
     agent_id: AgentId, time_budget_minutes: int | None
 ) -> None:
     for signed in (False, True):
-        for mode in compute_modes(
+        modes = compute_modes(
             agent_id, signed, inline_budget=8, time_budget_minutes=time_budget_minutes
-        ):
+        )
+        assert modes
+        for mode in modes:
             prompt = mode.prompt or ""
             assert "${TIME_BUDGET}" not in prompt, mode.name
             assert "${" not in prompt, mode.name

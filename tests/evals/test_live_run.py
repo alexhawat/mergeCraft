@@ -928,7 +928,7 @@ def test_default_review_enforces_the_timeout_and_scopes_the_bounds(
     async def hung_review(**_kwargs: Any) -> Any:
         seen["token"] = os.environ.get("MERGECRAFT_TOKEN_BUDGET")
         seen["cost"] = os.environ.get("MERGECRAFT_COST_BUDGET_USD")
-        await asyncio.sleep(30)
+        await asyncio.Event().wait()
 
     monkeypatch.delenv("MERGECRAFT_TOKEN_BUDGET", raising=False)
     monkeypatch.delenv("MERGECRAFT_COST_BUDGET_USD", raising=False)

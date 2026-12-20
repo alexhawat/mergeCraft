@@ -68,11 +68,12 @@ def _assert_usage_reported_bundle(
         f"llm.call must stamp gen_ai.system explicitly; expected {system!r}, "
         f"got {attrs.get('gen_ai.system')!r}; keys={sorted(attrs)}"
     )
-    if response_model is not None:
-        assert attrs.get("gen_ai.response.model") == as_identifier_sink_value(response_model), (
-            f"llm.call must stamp gen_ai.response.model when known; "
-            f"expected {response_model!r}, got {attrs.get('gen_ai.response.model')!r}"
-        )
+    assert response_model is None or attrs.get("gen_ai.response.model") == (
+        as_identifier_sink_value(response_model)
+    ), (
+        f"llm.call must stamp gen_ai.response.model when known; "
+        f"expected {response_model!r}, got {attrs.get('gen_ai.response.model')!r}"
+    )
     assert USAGE_UNAVAILABLE_ATTR not in attrs, (
         f"{USAGE_UNAVAILABLE_ATTR} must not be set when usage is reported"
     )

@@ -104,12 +104,13 @@ def test_run_dir_is_stable_across_providers(tmp_path: Path) -> None:
     case = discover_detection_cases(corpus)[0]
     results_dir = tmp_path / "results"
 
-    provider_models = (
+    provider_models = [
         ("claude", "claude-sonnet-5"),
         ("openai", "gpt-5"),
         ("openrouter", "openrouter/openai/gpt-5"),
-    )
+    ]
     run_dir_names: list[str] = []
+    assert provider_models
     for provider, model in provider_models:
         metrics = run_live_detection(
             [case],

@@ -11,7 +11,6 @@ cannot show.
 
 from __future__ import annotations
 
-import contextlib
 import importlib
 import subprocess
 import sys
@@ -55,10 +54,13 @@ class _Clock:
 def test_deadline_trips_even_while_events_keep_arriving() -> None:
     clock = _Clock()
     watchdog = IdleWatchdog(label="codex", interval_s=30.0, clock=clock, deadline_s=10.0)
+    checks: list[bool] = []
     for _ in range(9):
         clock.now += 1.0
         watchdog.touch()
-        assert watchdog.check() is False
+        checks.append(watchdog.check())
+    assert len(checks) == 9
+    assert not any(checks)
     clock.now += 1.5
     watchdog.touch()
 
@@ -139,10 +141,8 @@ def children() -> Iterator[list[subprocess.Popen[str]]]:
     yield spawned
     for proc in spawned:
         if proc.poll() is None:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                proc.kill()
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                proc.wait(timeout=5)
+            proc.kill()
+        proc.wait(timeout=5)
         for stream in (proc.stdout, proc.stderr):
             if stream is not None:
                 stream.close()

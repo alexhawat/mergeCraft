@@ -186,7 +186,9 @@ def test_no_third_attribution_flags(tmp_path: Path) -> None:
         (84.0, 84.0),
         (83.0, 81.5),
     )
-    for base_pct, head_pct in cases:
+    case_items = list(cases)
+    assert case_items
+    for base_pct, head_pct in case_items:
         base = _coverage_json(tmp_path / f"base-{base_pct}-{head_pct}.json", base_pct)
         head = _coverage_json(tmp_path / f"head-{base_pct}-{head_pct}.json", head_pct)
         result = compare(head, base, floor=_FLOOR)

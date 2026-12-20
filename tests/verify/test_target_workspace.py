@@ -6,7 +6,6 @@ import asyncio
 import json
 import shlex
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -15,6 +14,7 @@ from typer.testing import CliRunner
 
 from mergecraft.cli.app import app
 from mergecraft.verify.runner import run_verify_behavior
+from tests.support.waiting import wait_until
 from tests.verify.fake_driver import FakeBrowserDriver
 from tests.verify.support import make_input
 
@@ -32,11 +32,12 @@ async def test_relative_start_command_runs_in_named_repo(
     class WaitingDriver(FakeBrowserDriver):
         async def navigate(self, url: str) -> None:
             def wait_for_start() -> None:
-                deadline = time.monotonic() + 3
-                while not any((root / "started").exists() for root in (caller, target)):
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError("fixture application did not start")
-                    time.sleep(0.01)
+                if not wait_until(
+                    lambda: any((root / "started").exists() for root in (caller, target)),
+                    timeout_s=3,
+                    interval_s=0.01,
+                ):
+                    raise TimeoutError("fixture application did not start")
 
             await asyncio.to_thread(wait_for_start)
             await super().navigate(url)

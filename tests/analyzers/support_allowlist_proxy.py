@@ -11,7 +11,7 @@ without needing ``CAP_NET_ADMIN`` / ``CAP_SYS_ADMIN``.
 
 from __future__ import annotations
 
-import contextlib
+import errno
 import socket
 import threading
 from typing import TYPE_CHECKING
@@ -142,8 +142,11 @@ def _copy_socket(src: socket.socket, dst: socket.socket) -> None:
     except OSError:
         return
     finally:
-        with contextlib.suppress(OSError):
+        try:
             dst.shutdown(socket.SHUT_WR)
+        except OSError as exc:
+            if exc.errno != errno.ENOTCONN:
+                raise
 
 
 def _splice(left: socket.socket, right: socket.socket) -> None:

@@ -27,7 +27,9 @@ Exports:
 from __future__ import annotations
 
 import asyncio
+import math
 import re
+import time
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -979,20 +981,32 @@ async def _sleep_publication_retry(seconds: float) -> None:
 
 # A review write is idempotent per (pull, commit, verdict) now that publication
 # requires a bound commit, so a refused write is safe to re-send. Bounded:
-# at most two re-sends, and no more than the rate-limit cap of waiting in total.
+# at most two re-sends, and no more than the run's wait budget in total.
 REVIEW_WRITE_RETRY_MAX_RESENDS = 2
 REVIEW_WRITE_RETRY_WAIT_BUDGET_S = 60.0
+REVIEW_WRITE_RETRY_WAIT_BUDGET_CAP_S = 900.0
+REVIEW_WRITE_RETRY_BUDGET_MARGIN_S = 120.0
+REVIEW_WRITE_RETRY_RESET_MARGIN_S = 1.0
 
 
-def _retry_after_hint(exc: httpx.HTTPStatusError) -> float | None:
-    """Return the raw ``Retry-After`` seconds GitHub asked for, before the cap."""
-    value = exc.response.headers.get("retry-after")
-    if value is None:
-        return None
-    try:
-        return float(value)
-    except ValueError:
-        return None
+def _publication_wait_budget_s(ctx: ToolContext) -> float:
+    """The wait a review write may spend: deadline minus margin, capped at 900 s.
+
+    With no run deadline known the historical 60 s budget applies.
+    """
+    state = ctx.tool_state
+    started = state.agent_started_monotonic
+    budget = state.agent_deadline_s
+    if started is None or budget is None:
+        return REVIEW_WRITE_RETRY_WAIT_BUDGET_S
+    remaining = budget - (time.monotonic() - started)
+    return max(
+        0.0,
+        min(
+            REVIEW_WRITE_RETRY_WAIT_BUDGET_CAP_S,
+            remaining - REVIEW_WRITE_RETRY_BUDGET_MARGIN_S,
+        ),
+    )
 
 
 async def _post_review_with_write_retry(
@@ -1006,17 +1020,19 @@ async def _post_review_with_write_retry(
     """POST one review, re-sending only refusals that provably did not land (D11).
 
     A rate-limit 403/429 is refused before GitHub reads the body, so the write
-    did not happen: wait what GitHub asked (up to the cap) and re-send. A 5xx
+    did not happen: wait what GitHub asked when it fits the run's budget and
+    re-send, else raise ``GitHubRateLimitExceeded`` at once (D9/D10). A 5xx
     may have landed, so re-send only when the run has an Actions URL and no
     review this run already posted carries it; a found review is returned so
     the caller binds the receipt to it. Every other status (including a 422,
     which belongs to the anchor-recovery loop) propagates immediately.
     """
-    from mergecraft.utils.github import rate_limit_wait_s
+    from mergecraft.utils.github import GitHubRateLimitExceeded, rate_limit_wait_details
     from mergecraft.utils.status_checks import github_run_url
 
     resends = 0
     waited = 0.0
+    wait_budget = _publication_wait_budget_s(ctx)
     while True:
         try:
             result = await ctx.scm.create_review(
@@ -1030,17 +1046,24 @@ async def _post_review_with_write_retry(
             return result
         except httpx.HTTPStatusError as exc:
             if is_rate_limited_response(exc):
-                wait = rate_limit_wait_s(exc)
-                raw = _retry_after_hint(exc)
-                if (
-                    wait is None
-                    or resends >= REVIEW_WRITE_RETRY_MAX_RESENDS
-                    or waited + wait > REVIEW_WRITE_RETRY_WAIT_BUDGET_S
-                    or (raw is not None and raw > REVIEW_WRITE_RETRY_WAIT_BUDGET_S - waited)
-                ):
+                details = rate_limit_wait_details(exc)
+                if details is None:
                     raise
-                await _sleep_publication_retry(wait)
-                waited += wait
+                sleep_for = float(math.ceil(details.wait_s)) + (
+                    REVIEW_WRITE_RETRY_RESET_MARGIN_S if details.primary else 0.0
+                )
+                reason = "resends" if resends >= REVIEW_WRITE_RETRY_MAX_RESENDS else "budget"
+                if reason == "resends" or waited + sleep_for > wait_budget:
+                    raise GitHubRateLimitExceeded(
+                        request=exc.request,
+                        response=exc.response,
+                        reset_at=details.reset_at,
+                        wait_s=waited if reason == "resends" else sleep_for,
+                        budget_s=max(0.0, wait_budget - waited),
+                        reason=reason,
+                    ) from exc
+                await _sleep_publication_retry(sleep_for)
+                waited += sleep_for
                 resends += 1
                 continue
             if exc.response.status_code >= 500:
@@ -1062,7 +1085,7 @@ async def _post_review_with_write_retry(
                 if (
                     github_run_url(ctx) is None
                     or resends >= REVIEW_WRITE_RETRY_MAX_RESENDS
-                    or waited + wait > REVIEW_WRITE_RETRY_WAIT_BUDGET_S
+                    or waited + wait > wait_budget
                 ):
                     raise
                 await _sleep_publication_retry(wait)
@@ -1757,6 +1780,7 @@ async def publish_github_review(
     recovered_from_retry: list[dict[str, Any]] = []
     event_downgraded: dict[str, str] | None = None
     request_changes_refused = False
+    ctx.tool_state.terminal_publication_failure = None
     try:
         recovered = (
             await recover_review_after_lost_receipt(
@@ -1778,7 +1802,7 @@ async def publish_github_review(
             )
         if recovered is None and recovered_from_retry:
             recovered = recovered_from_retry[0]
-    except Exception:
+    except Exception as exc:
         # #619 Task 3a — the terminal submission is already recorded on
         # ``ToolState`` (that happened before this function ran), but the
         # review itself never reached GitHub: every 422 recovery attempt,
@@ -1791,6 +1815,7 @@ async def publish_github_review(
             apply_terminal_publication_flags,
         )
 
+        ctx.tool_state.terminal_publication_failure = f"{type(exc).__name__}: {exc}"
         apply_terminal_publication_flags(ctx.tool_state, TerminalPublicationState.publish_failed)
         raise
     review_id = int(result["id"])

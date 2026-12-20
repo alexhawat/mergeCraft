@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import re
-
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -93,6 +91,4 @@ def test_hypothesis_no_secret_ever_follows_a_flag(flag: str, secret: str) -> Non
 
     redacted = redact_cli_argv(["mergecraft", "run", flag, secret])
     assert secret not in redacted
-    if secret in redacted:
-        # Guard against partial overlaps: the full secret token must be absent.
-        assert not re.search(re.escape(secret), redacted)
+    assert redacted == f"mergecraft run {flag} <redacted>"

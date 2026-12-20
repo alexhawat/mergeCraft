@@ -12,12 +12,10 @@ _FIXTURE = Path(__file__).resolve().parent / "fixtures" / "diff_first_trajectory
 
 
 def _rendered(name: str) -> str:
-    for mode in compute_modes("claude"):
-        if mode.name == name:
-            assert mode.prompt is not None
-            return mode.prompt
-    msg = f"mode {name!r} missing"
-    raise AssertionError(msg)
+    mode = next((item for item in compute_modes("claude") if item.name == name), None)
+    assert mode is not None, f"mode {name!r} missing"
+    assert mode.prompt is not None
+    return mode.prompt
 
 
 def test_review_prompt_pins_diff_first_scope() -> None:

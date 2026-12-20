@@ -387,16 +387,23 @@ async def test_model_chain_resets_terminal_submission_on_fallback(
 
     async def run_once(slug: str) -> AgentResult:
         seen_indexes.append(ctx.tool_state.fallback_index)
-        if slug.startswith("openai/"):
+        primary = slug.startswith("openai/")
+        submitted_error: bool | None = None
+        if primary:
             recorded = await _submit(ctx, _valid_payload())
-            assert recorded.is_error is False
-            assert ctx.tool_state.fallback_index == 0
-            return AgentResult(
+            submitted_error = recorded.is_error
+            outcome = AgentResult(
                 success=False,
                 error="provider rate limited",
                 metadata={"retryable": True},
             )
-        assert ctx.tool_state.fallback_index == 1
+        else:
+            outcome = AgentResult(success=True, output="review complete")
+        assert not primary or submitted_error is False
+        assert not primary or ctx.tool_state.fallback_index == 0
+        assert primary or ctx.tool_state.fallback_index == 1
+        if primary:
+            return outcome
         assert ctx.tool_state.terminal_submission is None
         assert ctx.tool_state.terminal_submission_conflict is False
         recorded = await _submit(
@@ -404,7 +411,7 @@ async def test_model_chain_resets_terminal_submission_on_fallback(
             {**_valid_payload(), "summary": "Fallback model recorded the verdict."},
         )
         assert recorded.is_error is False
-        return AgentResult(success=True, output="review complete")
+        return outcome
 
     settings = RepoSettings.model_validate(
         {"models": ["openai/gpt-5.3-codex", "google/gemini-3.1-pro-preview"]}

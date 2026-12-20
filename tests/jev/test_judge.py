@@ -115,7 +115,9 @@ def _attestation_ids(result: Any) -> list[str]:
 def _assert_run_scoped_attestations(result: Any) -> None:
     assert result.scope == "run"
     assert result.blocking is False
-    for item in result.findings:
+    findings = list(result.findings)
+    assert findings
+    for item in findings:
         assert item.scope == "run"
         assert item.severity in {"Trivial", "Minor", "Major", "Critical"}
 
