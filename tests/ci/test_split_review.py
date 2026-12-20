@@ -791,6 +791,15 @@ def test_a_kept_approval_can_be_kept_again_and_names_the_run_that_gave_it() -> N
     assert _kept(earlier, diff, diff) == ["c.py", "d.py"]
 
 
+def test_a_remark_about_a_file_that_is_gone_is_dropped() -> None:
+    before, now = _diff_of(_FILES), _diff_of({"a.py": 60, "c.py": 60})
+    earlier = _earlier(before)
+    remarks = [_finding(path=path) for path in ("a.py", "d.py", None)]
+    earlier["records"][1]["packet"]["findings"] = remarks
+    _carried, notes = split_review.keep_approvals(earlier, before=before, ignored=[], now=now)
+    assert [row["path"] for row in notes] == ["a.py", None]
+
+
 def test_an_earlier_diff_that_cannot_be_rebuilt_is_refused() -> None:
     diff = _diff_of(_FILES)
     with pytest.raises(split_review.SplitReviewError, match="run 77 reviewed cannot be rebuilt"):
@@ -981,6 +990,160 @@ def test_one_part_can_be_run_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     output.unlink()
     assert split_review.main([*common, "9"]) == 1
     assert not output.exists()
+
+
+# ── accepting a finished run ─────────────────────────────────────────────────
+
+_PLAN_NAME = "mergecraft split review (plan)"
+_VERDICT_NAME = "mergecraft split review (verdict)"
+_GATE_NAME = "mergecraft review"
+
+
+def _run_row(number: int, **changed: object) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "id": number,
+        "path": ".github/workflows/mergecraft.yml",
+        "event": "workflow_dispatch",
+        "status": "completed",
+        "conclusion": "success",
+        "head_branch": "test",
+        "head_sha": _HEAD,
+        "head_repository": {"full_name": "o/r"},
+    }
+    return {**row, **changed}
+
+
+def _jobs(plan: str = "success", verdict: str = "success", gate: str = "success") -> dict[str, Any]:
+    names = {_PLAN_NAME: plan, _VERDICT_NAME: verdict, _GATE_NAME: gate}
+    return {"jobs": [{"name": name, "conclusion": ended} for name, ended in names.items()]}
+
+
+def _accept(
+    monkeypatch: pytest.MonkeyPatch,
+    runs: list[dict[str, Any]],
+    jobs: dict[int, dict[str, Any]],
+    **changed: str,
+) -> int | None:
+    def api(path: str) -> Any:
+        if "/workflows/mergecraft.yml/runs?" in path and f"head_sha={_HEAD}" in path:
+            return {"workflow_runs": runs}
+        return jobs[int(path.split("/runs/")[1].split("/")[0])]
+
+    monkeypatch.setattr(split_review, "_api", api)
+    asked = {"repo": "o/r", "head_repo": "o/r", "branch": "test", "head": _HEAD, **changed}
+    return split_review.accepted_run(**asked)[0]
+
+
+def test_an_approving_split_run_of_the_head_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _accept(monkeypatch, [_run_row(5)], {5: _jobs()}) == 5
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [{"branch": "feature"}, {"head_repo": "fork/r"}, {"head": "a" * 7}],
+    ids=["other-branch", "fork", "short-sha"],
+)
+def test_only_the_promotion_branch_can_use_a_split_run(
+    monkeypatch: pytest.MonkeyPatch, changed: dict[str, str]
+) -> None:
+    assert _accept(monkeypatch, [_run_row(5)], {5: _jobs()}, **changed) is None
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"head_sha": _OTHER},
+        {"event": "pull_request"},
+        {"head_branch": "feature"},
+        {"head_repository": {"full_name": "fork/r"}},
+        {"path": ".github/workflows/other.yml"},
+        {"status": "in_progress", "conclusion": None},
+        {"conclusion": "failure"},
+    ],
+)
+def test_any_other_run_is_not_accepted(
+    monkeypatch: pytest.MonkeyPatch, changed: dict[str, object]
+) -> None:
+    assert _accept(monkeypatch, [_run_row(5, **changed)], {5: _jobs()}) is None
+
+
+@pytest.mark.parametrize(
+    "jobs",
+    [
+        _jobs(verdict="failure"),
+        _jobs(verdict="skipped"),
+        _jobs(gate="failure"),
+        _jobs(gate="skipped"),
+        _jobs(plan="skipped"),
+        {"jobs": [{"name": _PLAN_NAME, "conclusion": "success"}]},
+        {"jobs": []},
+    ],
+)
+def test_both_the_verdict_and_the_gate_must_have_passed(
+    monkeypatch: pytest.MonkeyPatch, jobs: dict[str, Any]
+) -> None:
+    assert _accept(monkeypatch, [_run_row(5)], {5: jobs}) is None
+
+
+def test_the_newest_split_run_decides(monkeypatch: pytest.MonkeyPatch) -> None:
+    runs = [_run_row(5), _run_row(7, conclusion="failure")]
+    assert _accept(monkeypatch, runs, {5: _jobs(), 7: _jobs(verdict="failure")}) is None
+    # A later manual run that was no split review says nothing about this one.
+    other = _jobs(plan="skipped", verdict="skipped")
+    assert _accept(monkeypatch, runs, {5: _jobs(), 7: other}) == 5
+
+
+@pytest.mark.parametrize("gh", ["exit 1", "echo no", "echo '{}'"])
+def test_without_an_answer_from_github_nothing_is_accepted(tmp_path: Path, gh: str) -> None:
+    fake = tmp_path / "bin" / "gh"
+    fake.parent.mkdir()
+    fake.write_text(f"#!/bin/sh\n{gh}\n", encoding="utf-8")
+    fake.chmod(0o755)
+    output = tmp_path / "output"
+    asked = ("accepted", "--repo", "o/r", "--head-repo", "o/r", "--branch", "test", "--head", _HEAD)
+    codes = [
+        _cli(*asked, *extra, cwd=tmp_path, env={"GITHUB_OUTPUT": str(output)}).returncode
+        for extra in ((), ("--require",))
+    ]
+    assert codes == [0, 1]
+    assert output.read_text(encoding="utf-8") == "accepted=false\n" * 2
+
+
+def test_the_automatic_gate_uses_the_base_script_and_never_overrules_an_objection() -> None:
+    gate = job(load_workflow(_WORKFLOW), "approval-gate")
+    checkout = _step("approval-gate", uses="actions/checkout@")
+    assert checkout["with"]["ref"] == "${{ github.event.pull_request.base.sha }}"
+    condition = " ".join(checkout["if"].split())
+    verdict = "needs.review-backstop.outputs.approval_verdict"
+    wanted = [
+        "github.event_name == 'pull_request_target' &&",
+        "github.event.pull_request.base.ref == 'main' &&",
+        "github.event.pull_request.head.ref == 'test' &&",
+        "github.event.pull_request.head.repo.full_name == github.repository &&",
+        f"({verdict} == 'neutral' || {verdict} == '')",
+    ]
+    assert [part for part in wanted if part not in condition] == []
+    look = _step("approval-gate", name="Look for an approving split review of this commit")
+    assert look["if"] == "steps.base.outcome == 'success'"
+    assert "--require" not in look["run"]
+    assert "write" not in gate["permissions"].values()
+
+
+def test_the_one_time_promotion_job_cannot_be_skipped_or_write() -> None:
+    doc = load_workflow("promotion-verdict.yml")
+    assert workflow_on(doc) == {
+        "pull_request": {"branches": ["main"], "types": ["opened", "synchronize", "reopened"]}
+    }
+    only = job(doc, "split-verdict")
+    assert list(doc["jobs"]) == ["split-verdict"]
+    # A skipped job would satisfy the required check.
+    assert "if" not in only
+    assert only["name"] == _GATE_NAME
+    assert only["permissions"] == {"contents": "read", "actions": "read"}
+    assert [
+        key for step in only["steps"] for key in step if key in {"if", "continue-on-error"}
+    ] == []
+    assert "accepted --require" in only["steps"][-1]["run"]
 
 
 # ── what the Action leaves behind ────────────────────────────────────────────

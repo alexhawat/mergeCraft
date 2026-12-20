@@ -2022,6 +2022,8 @@ jobs:
     permissions:
       contents: read
       checks: read
+      # Read a finished split review of the same commit.
+      actions: read
     env:
       # Must stay character-for-character identical to the `review` job's
       # HAS_AUTH. GitHub has no way to share one `env` expression across jobs,
@@ -2067,8 +2069,9 @@ jobs:
           exit 1
       - name: Fail when a manual review would not approve
         # A manual run reports this job on the tip of the branch it was started
-        # on, which is the head of that branch's pull request, so a green result
-        # satisfies the required check there. It must therefore mean an approval.
+        # on, which is the head of that branch's pull request. GitHub does not count
+        # a manual run for the required check, but a green result is still read as an
+        # approval, by people and by the split review rule below, so it must be one.
         # The verdict and the reviewed commit come from this run's own evidence
         # packet, through job outputs no other workflow can write. The
         # `mergecraft-approval` check is not consulted: the Action does not
@@ -2101,6 +2104,35 @@ jobs:
             exit 1
           fi
           echo "mergecraft approval: manual review verdict=success on ${RUN_SHA} (rung=${rung})."
+      # A promotion too large for one review ends without a verdict here. A split review
+      # of the same commit may then stand in for it: start one, and re-run this job when
+      # it has passed. Believed only for `test` into `main`: a manual run uses its own
+      # branch's workflow file, and only `test` takes nothing but reviewed pull requests.
+      # An automatic review that did request changes is never overruled.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: base
+        # The base branch's copy of the script, never the pull request's.
+        if: >-
+          github.event_name == 'pull_request_target' &&
+          github.event.pull_request.base.ref == 'main' &&
+          github.event.pull_request.head.ref == 'test' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          needs.changes.outputs.image_only != 'true' && env.HAS_AUTH == 'true' &&
+          (needs.review-backstop.outputs.approval_verdict == 'neutral' ||
+           needs.review-backstop.outputs.approval_verdict == '')
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Look for an approving split review of this commit
+        id: split
+        if: steps.base.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/split_review.py accepted --repo "${GITHUB_REPOSITORY}" \
+            --head-repo "${GITHUB_REPOSITORY}" --branch test --head "${HEAD_SHA}"
       - name: Fail when mergeCraft would not approve
         # The verdict comes from this run's own review job output, which no other
         # workflow can write. A `mergecraft-approval` check-run only corroborates
@@ -2116,7 +2148,8 @@ jobs:
         # finished.
         if: >-
           github.event_name == 'pull_request_target' &&
-          needs.changes.outputs.image_only != 'true' && env.HAS_AUTH == 'true'
+          needs.changes.outputs.image_only != 'true' && env.HAS_AUTH == 'true' &&
+          steps.split.outputs.accepted != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

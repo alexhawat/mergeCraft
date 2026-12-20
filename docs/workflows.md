@@ -729,6 +729,26 @@ the whole change, so a problem that only shows when two distant parts are compar
 be missed. Use it for promotions of changes that were each reviewed on the way in, not
 as a replacement for a normal review of a large new change.
 
+#### Counting a split review for the required check
+
+GitHub does not count the checks of a run started by hand for a pull request. The
+automatic review of the promotion also stays red, because it cannot finish the diff. Once
+the split review has passed, re-run the failed `mergecraft review` job of the automatic
+run. It passes when all of these hold:
+
+- the pull request merges this repository's `test` into `main`;
+- the automatic review ended without a verdict or with a neutral one. If it requested
+  changes, the split review does not overrule it;
+- the newest split review of exactly this head approved.
+
+Only `test` is believed: a manual run uses the workflow file of its own branch, and
+`test` takes changes only through reviewed pull requests. The rule is read from `main`.
+
+`promotion-verdict.yml` reports the same check for the one promotion that brings this
+rule to `main`. Delete that file on `test` right after that promotion: as long as it
+exists, every promotion needs a split review. GitHub requires all checks of one name to
+pass, so a red automatic review on the same commit still blocks the merge.
+
 #### Keeping earlier approvals
 
 By default every run reads the whole diff again, also after a small fix. To review only
