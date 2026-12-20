@@ -541,7 +541,11 @@ def _is_broad_exception(node: ast.expr) -> bool:
 
 
 def _nonempty_guard_before(previous: ast.stmt | None, node: ast.For) -> bool:
-    """Return whether an immediately preceding guard makes a ``for`` body run once."""
+    """Return whether an immediately preceding guard makes a ``for`` body run once.
+
+    ``assert name`` is taken to mean a sized container. An iterator is always true, and
+    the syntax tree does not tell the two apart, so a loop over an empty one is missed.
+    """
     if previous is None or not isinstance(previous, ast.Assert):
         return False
     if not isinstance(node.iter, ast.Name):

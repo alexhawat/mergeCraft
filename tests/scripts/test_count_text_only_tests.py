@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+import pytest
 
 if TYPE_CHECKING:
     from _pytest.capture import CaptureFixture
@@ -46,6 +49,23 @@ def test_categories_and_exclusions_match_the_definition() -> None:
     found = module.scan_text_only(_FIXTURE_REPO)
     actual = {item.fingerprint: item.category for item in found}
     assert actual == _EXPECTED
+
+
+@pytest.mark.parametrize(
+    ("call", "reads"),
+    [
+        ('open("results", "w")', False),
+        ('io.open("results", "w")', False),
+        ('io.open("out", "rt")', True),
+        ('gzip.open("out", mode="rb")', True),
+        ('Path("results").open("w")', False),
+        ('Path("out").open("r")', True),
+        ("path.open()", True),
+    ],
+)
+def test_the_open_mode_is_read_from_the_right_argument(call: str, reads: bool) -> None:
+    node = ast.parse(call, mode="eval").body
+    assert _load_counter()._is_read_call(node) is reads
 
 
 def test_summary_prints_all_four_categories_and_the_total(

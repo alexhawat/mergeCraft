@@ -207,7 +207,15 @@ def _check_pyright_baseline(rel: str, *, base_text: str | None) -> list[str]:
 
 def _allow_count_base(base: str) -> int:
     result = _git(
-        "grep", "-n", "-I", "-E", r"#[[:space:]]*honesty:[[:space:]]*allow", base, "--", "tests"
+        "grep",
+        "-n",
+        "-i",
+        "-I",
+        "-E",
+        r"#[[:space:]]*honesty:[[:space:]]*allow",
+        base,
+        "--",
+        "tests",
     )
     if result.returncode not in {0, 1}:
         return 0

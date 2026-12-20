@@ -426,6 +426,16 @@ def _code(text: object) -> str:
     return f"`{_one_line(_plain(text)).replace('`', chr(39))}`"
 
 
+def _finding_rows(packet: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the findings that can be shown; ``review_part`` reports a malformed packet."""
+    rows = packet.get("findings")
+    return [
+        row
+        for row in (rows if isinstance(rows, list) else [])
+        if isinstance(row, dict) and isinstance(row.get("start_line"), int | None)
+    ]
+
+
 def merged_findings(packets: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Return every finding once, most severe first.
 
@@ -435,7 +445,7 @@ def merged_findings(packets: list[dict[str, Any]]) -> list[dict[str, Any]]:
     order = ("Critical", "Major", "Minor", "Trivial")
     unique: dict[tuple[str, object, str], dict[str, Any]] = {}
     for packet in packets:
-        for row in packet.get("findings") or []:
+        for row in _finding_rows(packet):
             key = (str(row.get("path")), row.get("start_line"), str(row.get("message")).strip())
             unique.setdefault(key, row)
 
@@ -500,24 +510,32 @@ def render_review(
     if listed:
         body.extend(["", "**Findings without an inline comment**", "", *listed])
     text = "\n".join(body)
-    if len(text) > _MAX_BODY:
-        text = f"{text[:_MAX_BODY]}\n\n… (cut; the run's artifacts hold every finding)"
     return {
         "commit_id": plan["head_sha"],
         "event": "COMMENT",
-        "body": text,
+        "body": _cut(text, _MAX_BODY),
         "comments": comments,
     }
 
 
+def _cut(text: str, limit: int) -> str:
+    """Return ``text``, shortened with a note when it is longer than ``limit``."""
+    note = "\n\n… (cut; the run's artifacts hold every finding)"
+    return text if len(text) <= limit else text[: max(0, limit - len(note))] + note
+
+
 def _inline_as_text(review: dict[str, Any]) -> dict[str, Any]:
-    """Return ``review`` with its inline comments moved into the body."""
+    """Return ``review`` with its inline comments moved into the body.
+
+    A long body is shortened first, so the inline findings are not what gets lost.
+    """
     rows = []
     for comment in review["comments"]:
         where = _code(f"{comment['path']}:{comment['line']}")
         rows.append(f"- {where} {_one_line(comment['body'])}")
-    text = "\n".join([review["body"], "", "**Inline findings**", "", *rows])
-    return {**review, "body": text[:_MAX_BODY], "comments": []}
+    inline = "\n".join(["", "", "**Inline findings**", "", *rows])
+    body = _cut(review["body"], max(_MAX_BODY - len(inline), _MAX_BODY // 4))
+    return {**review, "body": _cut(body + inline, _MAX_BODY), "comments": []}
 
 
 def publish_review(review: dict[str, Any], *, repo: str, pull_number: int) -> None:

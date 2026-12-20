@@ -550,6 +550,26 @@ def test_a_refused_inline_comment_moves_into_the_body(tmp_path: Path) -> None:
     assert "keep me" in posted[1]["body"]
 
 
+@pytest.mark.parametrize("findings", [["x"], 123, {"a": 1}, [{"start_line": "7"}]])
+def test_malformed_findings_end_without_a_verdict_not_with_a_crash(
+    tmp_path: Path, findings: object
+) -> None:
+    records = _records(_plan())
+    records[2]["packet"]["findings"] = [_finding(message="sound"), _finding(start_line=1)]
+    records[1]["packet"]["findings"] = findings
+    code, output, posted = _run_verdict(tmp_path, records)
+    assert (code, posted) == (1, [])
+    assert "approval_verdict=neutral" in output
+
+
+def test_a_long_review_keeps_its_inline_findings_as_text() -> None:
+    review = {"body": "b" * 59_990, "comments": [{"path": "a.py", "line": 3, "body": "keep me"}]}
+    body = split_review._inline_as_text(review)["body"]
+    assert "`a.py:3` keep me" in body
+    assert "(cut;" in body
+    assert len(body) <= 60_000
+
+
 def test_a_part_is_recorded_and_checked_by_the_commands(tmp_path: Path) -> None:
     plan = _plan()
     (tmp_path / "split-plan.json").write_text(json.dumps(plan), encoding="utf-8")

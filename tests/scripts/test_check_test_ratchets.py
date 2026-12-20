@@ -158,6 +158,16 @@ def test_allow_count_above_base_fails(
     assert "honesty: allow" in err
 
 
+def test_an_unchanged_allow_comment_in_capitals_passes(
+    repo: Path, monkeypatch: MonkeyPatch
+) -> None:
+    module = _load_ratchets()
+    monkeypatch.setattr(module, "REPO", repo)
+    base = _base_repo(repo, tests_text=f"VALUE = 1  {_ALLOW_TEXT.upper()} reason\n")
+    monkeypatch.setenv(_BASE_ENV, base)
+    assert module.main([]) == 0
+
+
 def test_a_text_only_allow_does_not_raise_the_allow_count(
     repo: Path, monkeypatch: MonkeyPatch
 ) -> None:
