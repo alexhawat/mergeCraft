@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - This repository's own review workflow takes a `split_parts` input on manual runs. It reviews
   a pull request that no single review can finish in 2 to 20 parts and passes only when every
   part approved and all changed lines were read between them. The parts' findings are
-  published as one review.
+  published as one review. The optional `split_carry` input names an earlier split run whose
+  approvals are kept for files that have not changed since.
 
 ### Changed
 

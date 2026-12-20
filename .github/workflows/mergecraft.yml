@@ -168,6 +168,14 @@ on:
         required: false
         type: string
         default: ""
+      split_carry:
+        description: >-
+          With split_parts, the ID of an earlier split run of the same pull request.
+          Files that run approved are not reviewed again while their diff is unchanged.
+          Leave empty to review everything.
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -1682,7 +1690,7 @@ jobs:
 
   # === SPLIT REVIEW (manual runs with `split_parts` only) ===
   # For a diff no single review finishes. `split-plan` cuts the reviewer's own diff
-  # into consecutive line ranges, `split-part` runs one full review per range, and
+  # into line ranges, `split-part` runs one full review per range, and
   # `split-verdict` combines their evidence packets. The approval gate below then
   # judges the combined verdict exactly as it judges a normal manual run. The rules
   # are in scripts/split_review.py. The parts hold a token that cannot write to pull
@@ -1703,6 +1711,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      # Read an earlier run's records (`split_carry`).
+      actions: read
       pull-requests: read
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
@@ -1748,6 +1758,41 @@ jobs:
             echo "number=$(printf '%s' "${pr_json}" | jq -r '.[0].number')"
             echo "base_ref=$(printf '%s' "${pr_json}" | jq -r '.[0].baseRefName')"
           } >> "${GITHUB_OUTPUT}"
+      # Off unless a run is named. Only a finished manual run of this workflow on this
+      # branch counts: no pull request event can produce such a run or its artifacts.
+      - name: Check the earlier run
+        id: earlier
+        if: inputs.split_carry != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISPATCH_REPO: ${{ github.repository }}
+          DISPATCH_REF: ${{ github.ref_name }}
+          EARLIER_RUN: ${{ inputs.split_carry }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${EARLIER_RUN}" =~ ^[0-9]+$ ]]; then
+            echo "::error title=mergecraft split review::split_carry must be a run ID, the number in the run's address."
+            exit 1
+          fi
+          run_json="$(gh api "repos/${DISPATCH_REPO}/actions/runs/${EARLIER_RUN}")"
+          head="$(printf '%s' "${run_json}" | jq -r --arg repo "${DISPATCH_REPO}" --arg ref "${DISPATCH_REF}" '
+            select((.path | split("@")[0]) == ".github/workflows/mergecraft.yml"
+              and .event == "workflow_dispatch" and .status == "completed"
+              and .head_branch == $ref and .head_repository.full_name == $repo)
+            | .head_sha')"
+          if [ -z "${head}" ]; then
+            echo "::error title=mergecraft split review::Run ${EARLIER_RUN} is not a finished manual run of this workflow on this branch."
+            exit 1
+          fi
+          echo "head=${head}" >> "${GITHUB_OUTPUT}"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.split_carry != ''
+        with:
+          pattern: mergecraft-split-review-*
+          path: ${{ runner.temp }}/split-earlier
+          merge-multiple: true
+          run-id: ${{ inputs.split_carry }}
+          github-token: ${{ github.token }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Plan the parts
         id: plan
@@ -1755,11 +1800,20 @@ jobs:
           BASE_REF: ${{ steps.pr.outputs.base_ref }}
           SPLIT_PARTS: ${{ inputs.split_parts }}
           SPLIT_ONLY: ${{ inputs.split_only }}
+          CHANGE_ID: ${{ github.repository }}#${{ steps.pr.outputs.number }}
+          EARLIER_RUN: ${{ inputs.split_carry }}
+          EARLIER_HEAD: ${{ steps.earlier.outputs.head }}
         run: |
           set -euo pipefail
+          carry=()
+          if [ -n "${EARLIER_RUN}" ]; then
+            carry=(--carry-from "${RUNNER_TEMP}/split-earlier" --carry-run "${EARLIER_RUN}"
+              --carry-head "${EARLIER_HEAD}")
+          fi
           uv run --frozen --no-dev python scripts/split_review.py plan \
             --base "refs/remotes/origin/${BASE_REF}" --head "${GITHUB_SHA}" \
-            --parts "${SPLIT_PARTS}" --only "${SPLIT_ONLY}" --out "${RUNNER_TEMP}/split-plan.json"
+            --parts "${SPLIT_PARTS}" --only "${SPLIT_ONLY}" --out "${RUNNER_TEMP}/split-plan.json" \
+            --change-id "${CHANGE_ID}" "${carry[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: mergecraft-split-review-plan
@@ -1826,15 +1880,14 @@ jobs:
           BASE_REF: ${{ needs.split-plan.outputs.base_ref }}
           PART: ${{ matrix.part }}
           TOTAL: ${{ needs.split-plan.outputs.total }}
-          FIRST: ${{ matrix.first_line }}
-          LAST: ${{ matrix.last_line }}
+          RANGES: ${{ matrix.lines }}
         run: |
           set -euo pipefail
           text="Review part ${PART} of ${TOTAL} of pull request #${PR_NUMBER}. First call the mergecraft MCP tool mergecraft_checkout_pr (the checkout_pr tool on the mergecraft MCP server — already configured). Do NOT install, request, or wait for any GitHub plugin. For base-side file reads use origin/${BASE_REF}:path, not bare branch names."
-          text="${text} This pull request is too large for one review, so ${TOTAL} separate runs each review one part of the same diff. Your part is lines ${FIRST} to ${LAST} of the file at diffPath. Use the Review mode, not IncrementalReview, and ignore incrementalDiffPath: this scope replaces any instruction to read the whole diff or only the newest commits."
-          text="${text} Read the diffPath file itself from line ${FIRST} to line ${LAST} in consecutive ranges of at most 200 lines with your file read tool, several ranges per turn, and keep track of the last line you read. If the first line is inside a file's section, read back to that file's header for context. A search, a file list or a summary does not count as reading. Include tests, docs and generated files. Open another file only to settle a specific question about your part, and submit your verdict as soon as your part is read and those questions are settled: the run has a token budget, and a run that reads on ends without a verdict."
+          text="${text} This pull request is too large for one review, so ${TOTAL} separate runs each review one part of the same diff. Your part is these lines of the file at diffPath: ${RANGES}. Use the Review mode, not IncrementalReview, and ignore incrementalDiffPath: this scope replaces any instruction to read the whole diff or only the newest commits."
+          text="${text} Read those lines of the diffPath file itself, first to last, in consecutive ranges of at most 200 lines with your file read tool, several ranges per turn, and keep track of the last line you read. If your first line is inside a file's section, read back to that file's header for context. A search, a file list or a summary does not count as reading. Include tests, docs and generated files. Open another file only to settle a specific question about your part, and submit your verdict as soon as your part is read and those questions are settled: the run has a token budget, and a run that reads on ends without a verdict."
           text="${text} When you submit your verdict, a pre-flight may list unread ranges from the whole pull request. Read the listed ranges that are in your part, ignore the others because another run reads them, and submit again. Once a submission is accepted, stop: a second, different one voids the whole run."
-          text="${text} Your verdict is about your part. Focus on correctness, security, regressions, missing tests, and maintainability, and report a problem wherever in the repository your part causes it. Request changes for anything that must be fixed before merge. Approve only if you read every line from ${FIRST} to ${LAST}; if you could not, say which ranges are unread and do not approve. CI results are NOT available to this run, so do not assert that the change passes or fails those gates."
+          text="${text} Your verdict is about your part. Focus on correctness, security, regressions, missing tests, and maintainability, and report a problem wherever in the repository your part causes it. Request changes for anything that must be fixed before merge. Approve only if you read every line of your part; if you could not, say which ranges are unread and do not approve. CI results are NOT available to this run, so do not assert that the change passes or fails those gates."
           # The Action's structured prompt. A manual run carries no pull request, and
           # without one the Action writes no evidence packet. `version` is the payload
           # version, compatible with every 0.1.x Action.
