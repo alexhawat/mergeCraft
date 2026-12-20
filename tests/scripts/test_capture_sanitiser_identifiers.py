@@ -410,3 +410,15 @@ def test_the_post_check_refuses_every_form_of_a_large_id(value: dict[str, Any]) 
 
     with pytest.raises(module.SanitisationError, match="account_id"):
         module.verify_clean(json.dumps(value))
+
+
+# --- one value, one placeholder ------------------------------------------------------
+
+
+def test_an_id_that_is_also_a_call_id_gets_one_placeholder() -> None:
+    call = {"id": "call-x", "tool_call_id": "call-x"}
+    body = _body({"item": call, "embedded": json.dumps(call)})
+
+    assert body["item"]["id"] != "call-x"
+    assert body["item"]["id"] == body["item"]["tool_call_id"]
+    assert json.loads(body["embedded"]) == body["item"]
