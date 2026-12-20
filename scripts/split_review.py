@@ -318,7 +318,9 @@ def build_plan(
     if earlier is not None:
         old = earlier["plan"]
         before = _reviewed_diff(base=base, merge_base=old["merge_base"], head=old["head_sha"])
-        carried, notes = keep_approvals(earlier, before=before.text, now=filtered.text)
+        carried, notes = keep_approvals(
+            earlier, before=before.text, ignored=before.ignored_paths, now=filtered.text
+        )
     return {
         "head_sha": _git("rev-parse", f"{head}^{{commit}}").strip(),
         "merge_base": merge_bases[0],
@@ -375,11 +377,14 @@ def _sections(diff_text: str) -> dict[str, tuple[int, int, list[str]]]:
 
 
 def keep_approvals(
-    earlier: dict[str, Any], *, before: str, now: str
+    earlier: dict[str, Any], *, before: str, ignored: list[str], now: str
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Return the files that keep their approval, and the findings to list with them.
 
-    ``before`` is the diff the earlier run reviewed, ``now`` the current one. A file is
+    ``before`` is the diff the earlier run reviewed, rebuilt without the ``ignored`` paths,
+    and ``now`` the current one. Both the hunks and the ignored paths must be those of the
+    earlier plan: a binary or renamed file has no hunk, so the hunks alone would not show
+    that the ignore paths changed and the earlier run never saw it. A file is
     kept when its whole section is the same in both (Git's ``index`` line holds the blob
     hashes, so neither side of the file changed), every line of the section was in a part
     that finished and approved, and no part reported a blocking finding against it. The
@@ -389,7 +394,7 @@ def keep_approvals(
 
     plan, records = earlier["plan"], earlier["records"]
     hunks = [[hunk.path, hunk.start_line, hunk.end_line] for hunk in coverage_universe(before)]
-    if hunks != plan.get("hunks"):
+    if hunks != plan.get("hunks") or ignored != plan.get("ignored_paths"):
         msg = f"the diff run {earlier['run']} reviewed cannot be rebuilt; start without split_carry"
         raise SplitReviewError(msg)
     approved: set[int] = set()

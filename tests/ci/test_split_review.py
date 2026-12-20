@@ -704,7 +704,7 @@ def _earlier(diff: str, *, parts: int = 4) -> dict[str, Any]:
 
 
 def _kept(earlier: dict[str, Any], before: str, now: str) -> list[str]:
-    carried, _notes = split_review.keep_approvals(earlier, before=before, now=now)
+    carried, _notes = split_review.keep_approvals(earlier, before=before, ignored=[], now=now)
     return [row["path"] for row in carried]
 
 
@@ -717,7 +717,7 @@ def test_unchanged_files_of_approving_parts_keep_their_approval() -> None:
         {"c.py"},
         {"d.py"},
     ]
-    carried, notes = split_review.keep_approvals(earlier, before=before, now=now)
+    carried, notes = split_review.keep_approvals(earlier, before=before, ignored=[], now=now)
     assert carried == [
         {"path": path, "run": "77", "head_sha": _HEAD} for path in ("a.py", "c.py", "d.py")
     ]
@@ -783,7 +783,7 @@ def test_a_kept_approval_can_be_kept_again_and_names_the_run_that_gave_it() -> N
     earlier["plan"]["carried"] = [origin]
     earlier["plan"]["carried_findings"] = [_finding(path="a.py"), _finding(path="b.py")]
     earlier["records"][1] = earlier["records"][2] = None
-    carried, notes = split_review.keep_approvals(earlier, before=diff, now=diff)
+    carried, notes = split_review.keep_approvals(earlier, before=diff, ignored=[], now=diff)
     assert carried[0] == origin
     assert [row["path"] for row in carried] == ["a.py", "c.py", "d.py"]
     assert [row["path"] for row in notes] == ["a.py"]
@@ -794,7 +794,21 @@ def test_a_kept_approval_can_be_kept_again_and_names_the_run_that_gave_it() -> N
 def test_an_earlier_diff_that_cannot_be_rebuilt_is_refused() -> None:
     diff = _diff_of(_FILES)
     with pytest.raises(split_review.SplitReviewError, match="run 77 reviewed cannot be rebuilt"):
-        split_review.keep_approvals(_earlier(diff), before=_diff_of({"a.py": 60}), now=diff)
+        _kept(_earlier(diff), _diff_of({"a.py": 60}), diff)
+
+
+def test_a_file_the_earlier_run_was_not_shown_cannot_keep_an_approval() -> None:
+    """A binary file has no hunk, so only the ignore paths show that it was left out."""
+    shown = _diff_of({"a.py": 60, "b.py": 60})
+    binary = (
+        "diff --git a/logo.png b/logo.png\nindex 111..222 100644\n"
+        "Binary files a/logo.png and b/logo.png differ\n"
+    )
+    earlier = _earlier(shown, parts=2)
+    earlier["plan"]["ignored_paths"] = ["logo.png"]
+    assert [h.path for h in coverage_universe(binary + shown)] == ["a.py", "b.py"]
+    with pytest.raises(split_review.SplitReviewError, match="run 77 reviewed cannot be rebuilt"):
+        _kept(earlier, binary + shown, binary + shown)
 
 
 def test_the_kept_files_belong_to_no_part_and_the_rest_does() -> None:
