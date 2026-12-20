@@ -11,6 +11,7 @@ import sys
 import tomllib
 from types import ModuleType
 
+from mergecraft.cli.command_catalog import COMMANDS
 from tests.ci.workflow_support import REPO_ROOT
 
 _PYPROJECT = REPO_ROOT / "pyproject.toml"
@@ -82,6 +83,13 @@ def test_wheel_excludes_maintainer_and_eval_only_modules() -> None:
         "src/mergecraft/evals/faithfulness.py",
     ):
         assert relative not in excluded, f"{relative} is reachable and must ship"
+
+
+def test_only_the_maintainer_commands_are_left_out_of_the_wheel() -> None:
+    # The closure starts from the commands that are not excluded, so it cannot notice an
+    # installed command that was excluded by mistake.
+    commands = {f"src/mergecraft/cli/{entry.module}.py" for entry in COMMANDS.values()}
+    assert commands & _exclude_patterns() == {"src/mergecraft/cli/eval_cmd.py"}
 
 
 def test_every_exclude_pattern_matches_a_path_on_disk() -> None:

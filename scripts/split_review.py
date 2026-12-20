@@ -203,6 +203,25 @@ def _hunk_headers(lines: list[str], first: int, last: int) -> list[int]:
     return found
 
 
+def _base_review(base: str) -> Any:
+    """Return the ``review`` settings of the pull request's base.
+
+    The Action never takes a pull request's ignore paths from the pull request itself, so
+    neither may the plan: it would cover other lines than the parts are shown.
+    """
+    from mergecraft.analyzers.settings_pin import repo_settings_from_text
+    from mergecraft.config.settings import default_settings
+
+    config = ".mergecraft/config.yaml"
+    if not _git("ls-tree", "--name-only", base, "--", f":/{config}").strip():
+        return default_settings().review
+    try:
+        return repo_settings_from_text(_git("show", f"{base}:{config}")).review
+    except ValueError as error:
+        msg = f"{config} at {base} is invalid: {error}"
+        raise SplitReviewError(msg) from error
+
+
 def build_plan(*, base: str, head: str, parts: int) -> dict[str, Any]:
     """Plan the review of ``head`` against ``base`` from the checked-out repository."""
     from mergecraft.config.settings import load_repo_settings
@@ -221,9 +240,7 @@ def build_plan(*, base: str, head: str, parts: int) -> dict[str, Any]:
     # The same two steps checkout_pr takes: the merge-base diff, then the ignore paths.
     root = Path(_git("rev-parse", "--show-toplevel").strip())
     settings = load_repo_settings(root=root, load_learnings_files=False)
-    ignore = build_review_ignore(
-        input_value=None, review=settings.review, source="run_start_snapshot"
-    )
+    ignore = build_review_ignore(input_value=None, review=_base_review(base), source="base_sha")
     filtered = filter_diff(_git("diff", merge_bases[0], head), ignore)
     # checkout_pr then drops whole files from a diff over the line limit. No part could
     # read those, so such a run can never approve: say so before paying for it.

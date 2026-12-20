@@ -606,6 +606,30 @@ def test_the_plan_uses_the_pull_requests_own_diff_and_ignore_paths(
         split_review.build_plan(base="base", head="HEAD", parts=2)
 
 
+def test_the_plan_takes_the_ignore_paths_from_the_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def commit(message: str, files: dict[str, str]) -> None:
+        for name, text in files.items():
+            (tmp_path / name).parent.mkdir(exist_ok=True)
+            (tmp_path / name).write_text(text, encoding="utf-8")
+        for args in (("add", "-A"), ("commit", "-qm", message)):
+            identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+            subprocess.run(["git", *identity, *args], cwd=tmp_path, check=True)
+
+    def config(pattern: str) -> dict[str, str]:
+        return {".mergecraft/config.yaml": f"review:\n  ignorePaths:\n    - {pattern}\n"}
+
+    subprocess.run(["git", "init", "-q", "-b", "base"], cwd=tmp_path, check=True)
+    commit("base", config("old.py"))
+    subprocess.run(["git", "switch", "-qc", "head"], cwd=tmp_path, check=True)
+    commit("head", {**config("new.py"), "old.py": "1\n" * 9, "new.py": "1\n" * 9})
+    monkeypatch.chdir(tmp_path)
+    plan = split_review.build_plan(base="base", head="HEAD", parts=2)
+    assert plan["ignored_paths"] == ["old.py"]
+    assert {row[0] for row in plan["hunks"]} == {".mergecraft/config.yaml", "new.py"}
+
+
 def test_one_part_can_be_run_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     output = tmp_path / "output"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
@@ -743,5 +767,6 @@ def test_the_part_prompt_names_its_lines_and_no_verdict(tmp_path: Path) -> None:
     }
     text = payload.prompt
     assert "part 2 of 5 of pull request #7" in text
+    assert "Once a submission is accepted, stop" in text
     assert "lines 101 to 202 of the file at diffPath" in text
     assert "approved:true" not in text

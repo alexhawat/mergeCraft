@@ -158,6 +158,20 @@ def test_allow_count_above_base_fails(
     assert "honesty: allow" in err
 
 
+def test_a_text_only_allow_does_not_raise_the_allow_count(
+    repo: Path, monkeypatch: MonkeyPatch
+) -> None:
+    module = _load_ratchets()
+    monkeypatch.setattr(module, "REPO", repo)
+    monkeypatch.setenv(_BASE_ENV, _base_repo(repo))
+    reads = '    _ = Path("src/x.py").read_text()\n'
+    head = "from pathlib import Path\n\n\ndef test_reads() -> None:"
+    _write(repo, "tests/test_reads.py", f"{head}\n{reads}")
+    assert module.main([]) == 1
+    _write(repo, "tests/test_reads.py", f"{head}  {_ALLOW_TEXT} text-only fixture\n{reads}")
+    assert module.main([]) == 0
+
+
 def test_pyright_file_entry_raised_fails(
     repo: Path, monkeypatch: MonkeyPatch, capsys: CaptureFixture[str]
 ) -> None:
