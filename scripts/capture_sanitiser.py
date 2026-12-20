@@ -958,10 +958,14 @@ def _account_placeholder(value: str, state: CaptureState) -> str:
 
     A prefixed provider id (``msg_…``, ``toolu_…``) gets the provider-id
     placeholder, the same one it gets under any other key or in text, so a
-    call still leads to its result. A placeholder is kept as it is.
+    call still leads to its result. An id that also stands under an identifier
+    key (``tool_call_id``) keeps that placeholder. A placeholder is kept as it is.
     """
     if "-placeholder-" in value:
         return value
+    known = state.known_identifier(value)
+    if known is not None:
+        return known
     if _PROVIDER_ID_PATTERN.fullmatch(value):
         return _replace_provider_ids(value, state)
     return state.placeholder("account_id", value, "acct-placeholder-{n}")

@@ -577,8 +577,9 @@ class GitHubClient:
 
         Safe methods (GET/HEAD/OPTIONS) retry on transient 429/5xx/transport
         errors and on rate-limit 403s, with bounded exponential backoff + jitter
-        or the wait ``Retry-After`` / ``x-ratelimit-reset`` asks for (capped at
-        ``RATE_LIMIT_MAX_WAIT_S``). Mutations (POST/PATCH/PUT/DELETE) are never
+        or the wait ``Retry-After`` / ``x-ratelimit-reset`` asks for. A wait over
+        ``RATE_LIMIT_MAX_WAIT_S`` is not waited out: the request stops with
+        ``GitHubRateLimitExceeded``. Mutations (POST/PATCH/PUT/DELETE) are never
         retried blindly (W9.3 / ``#34``); the one POST that retries is a
         read-only GraphQL query to :attr:`graphql_url`.
         """

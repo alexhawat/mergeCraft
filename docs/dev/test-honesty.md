@@ -99,7 +99,9 @@ When a pattern is genuinely required, add on the same line or the line above:
 time.sleep(0.05)  # honesty: allow subprocess teardown race
 ```
 
-The reason after `allow` is mandatory. Prefer fixing the test over suppressing.
+The reason after `allow` is mandatory. Prefer fixing the test over suppressing: the
+number of allow comments cannot grow either, so a new one needs an old one removed.
+`allow text-only` is separate. It is not counted, and it suppresses none of these rules.
 S110 sites need a real fix or `# noqa: S110` with justification; the honesty
 allow comment does not apply to Ruff. Broad `pytest.raises(Exception)` /
 `BaseException` cannot be suppressed or baselined.
