@@ -38,6 +38,7 @@ from typing import Any, Final
 MIN_PARTS: Final = 2
 MAX_PARTS: Final = 20
 _BLOCKING: Final = frozenset({"Critical", "Major"})
+_SEVERITIES: Final = ("Critical", "Major", "Minor", "Trivial")  # most severe first
 # The one way a part may end: GitHub refused its posts, because the token is read-only.
 # The Action reports the last refusal, of its run record, as ``infra_error``. That replaces
 # whatever the run had concluded, so a part is judged from its packet, which also has to
@@ -357,7 +358,9 @@ def review_part(plan: dict[str, Any], number: int, record: object) -> tuple[list
             objections.append("the reviewer requested changes")
         elif packet["agent_terminal_verdict"] != "approve":
             unfinished.append(f"the reviewer's verdict is {packet['agent_terminal_verdict']}")
-        blocking = [row for row in packet["findings"] if row["severity"] in _BLOCKING]
+        if _finding_rows(packet) != packet["findings"]:
+            unfinished.append("its findings are malformed")
+        blocking = [row for row in _finding_rows(packet) if row["severity"] in _BLOCKING]
         if blocking:
             objections.append(f"{len(blocking)} blocking finding(s)")
         if packet["decision"]["verdict"] not in {"success", "neutral"}:
@@ -426,23 +429,34 @@ def _code(text: object) -> str:
     return f"`{_one_line(_plain(text)).replace('`', chr(39))}`"
 
 
+def _is_finding(row: object) -> bool:
+    return (
+        isinstance(row, dict)
+        and row.get("severity") in _SEVERITIES
+        and all(isinstance(row.get(key), int | None) for key in ("start_line", "end_line"))
+    )
+
+
+def _finding_rows(packet: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the well-formed findings. A part that has any other is not finished."""
+    rows = packet.get("findings")
+    return [row for row in rows if _is_finding(row)] if isinstance(rows, list) else []
+
+
 def merged_findings(packets: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Return every finding once, most severe first.
 
     Each part runs the analyzers on the whole pull request, so the same finding arrives
     up to once per part.
     """
-    order = ("Critical", "Major", "Minor", "Trivial")
     unique: dict[tuple[str, object, str], dict[str, Any]] = {}
     for packet in packets:
-        for row in packet.get("findings") or []:
+        for row in _finding_rows(packet):
             key = (str(row.get("path")), row.get("start_line"), str(row.get("message")).strip())
             unique.setdefault(key, row)
 
     def rank(row: dict[str, Any]) -> tuple[int, str, int]:
-        severity = str(row.get("severity"))
-        place = order.index(severity) if severity in order else len(order)
-        return place, str(row.get("path")), row.get("start_line") or 0
+        return _SEVERITIES.index(row["severity"]), str(row.get("path")), row.get("start_line") or 0
 
     return sorted(unique.values(), key=rank)
 
@@ -500,24 +514,36 @@ def render_review(
     if listed:
         body.extend(["", "**Findings without an inline comment**", "", *listed])
     text = "\n".join(body)
-    if len(text) > _MAX_BODY:
-        text = f"{text[:_MAX_BODY]}\n\n… (cut; the run's artifacts hold every finding)"
     return {
         "commit_id": plan["head_sha"],
         "event": "COMMENT",
-        "body": text,
+        "body": _cut(text, _MAX_BODY),
         "comments": comments,
     }
 
 
+def _cut(text: str, limit: int) -> str:
+    """Return ``text``, shortened with a note when it is longer than ``limit``."""
+    note = "\n\n… (cut; the run's artifacts hold every finding)"
+    return text if len(text) <= limit else text[: max(0, limit - len(note))] + note
+
+
 def _inline_as_text(review: dict[str, Any]) -> dict[str, Any]:
-    """Return ``review`` with its inline comments moved into the body."""
+    """Return ``review`` with its inline comments moved into the body.
+
+    When both do not fit, the body is shortened to a quarter of the room and every
+    finding to an equal share of the rest, so no finding is lost to the others.
+    """
+    share = (_MAX_BODY * 3 // 4 - 100) // max(1, len(review["comments"])) - 1
     rows = []
     for comment in review["comments"]:
         where = _code(f"{comment['path']}:{comment['line']}")
         rows.append(f"- {where} {_one_line(comment['body'])}")
-    text = "\n".join([review["body"], "", "**Inline findings**", "", *rows])
-    return {**review, "body": text[:_MAX_BODY], "comments": []}
+    if sum(len(row) + 1 for row in rows) > _MAX_BODY * 3 // 4 - 100:
+        rows = [row if len(row) <= share else f"{row[: share - 1]}…" for row in rows]
+    inline = "\n".join(["", "", "**Inline findings**", "", *rows])
+    body = _cut(review["body"], _MAX_BODY - len(inline))
+    return {**review, "body": _cut(body + inline, _MAX_BODY), "comments": []}
 
 
 def publish_review(review: dict[str, Any], *, repo: str, pull_number: int) -> None:

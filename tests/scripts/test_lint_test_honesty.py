@@ -361,6 +361,7 @@ def test_scan_flags_broad_raises_through_import_aliases(visitors, tmp_path: Path
     path = tmp_path / "tests" / "test_alias.py"
     path.parent.mkdir(parents=True)
     path.write_text(
+        "import builtins\n"
         "import pytest as pt\n"
         "from pytest import raises as r\n\n"
         "def test_alias_calls() -> None:\n"
@@ -369,12 +370,16 @@ def test_scan_flags_broad_raises_through_import_aliases(visitors, tmp_path: Path
         "    with r(BaseException):\n"
         '        raise RuntimeError("boom")\n'
         "    with r((ValueError, Exception)):\n"
-        '        raise ValueError("boom")\n',
+        '        raise ValueError("boom")\n'
+        "    with pt.raises(expected_exception=Exception):\n"
+        '        raise RuntimeError("boom")\n'
+        "    with r(builtins.BaseException):\n"
+        '        raise RuntimeError("boom")\n',
         encoding="utf-8",
     )
     result = visitors.scan_file(path, repo=tmp_path)
     hits = [finding for finding in result.findings if finding.rule == "broad_raises"]
-    assert len(hits) == 3
+    assert len(hits) == 5
 
 
 def test_partial_scan_does_not_call_unrelated_baseline_entries_stale(
