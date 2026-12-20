@@ -1,5 +1,5 @@
 {
-  "total": 912,
+  "total": 911,
   "files": {
     "tests/action/test_risk_and_same_head_gates.py": 2,
     "tests/agents/test_agent_roster_registry.py": 7,
@@ -78,7 +78,6 @@
     "tests/cli/test_logging_entrypoints.py": 1,
     "tests/cli/test_model_cmd.py": 54,
     "tests/cli/test_output_formats.py": 2,
-    "tests/cli/test_plan.py": 1,
     "tests/cli/test_provider_auth_cmd.py": 40,
     "tests/cli/test_workflow_cmd.py": 93,
     "tests/config/test_agent_roster_trust.py": 1,
