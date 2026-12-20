@@ -550,7 +550,10 @@ def test_a_refused_inline_comment_moves_into_the_body(tmp_path: Path) -> None:
     assert "keep me" in posted[1]["body"]
 
 
-@pytest.mark.parametrize("findings", [["x"], 123, {"a": 1}, [{"start_line": "7"}]])
+@pytest.mark.parametrize(
+    "findings",
+    [["x"], 123, {"a": 1}, {}, "", None, [_finding(start_line="7")], [_finding(severity="Bad")]],
+)
 def test_malformed_findings_end_without_a_verdict_not_with_a_crash(
     tmp_path: Path, findings: object
 ) -> None:
@@ -567,6 +570,15 @@ def test_a_long_review_keeps_its_inline_findings_as_text() -> None:
     body = split_review._inline_as_text(review)["body"]
     assert "`a.py:3` keep me" in body
     assert "(cut;" in body
+    assert len(body) <= 60_000
+
+
+def test_many_long_inline_findings_all_stay_in_the_text() -> None:
+    comments = [{"path": "a.py", "line": n, "body": f"f{n} " + "x" * 4_000} for n in range(1, 31)]
+    review = {"body": "top " + "b" * 59_000, "comments": comments}
+    body = split_review._inline_as_text(review)["body"]
+    assert [n for n in range(1, 31) if f"`a.py:{n}` f{n} " not in body] == []
+    assert body.startswith("top ")
     assert len(body) <= 60_000
 
 
