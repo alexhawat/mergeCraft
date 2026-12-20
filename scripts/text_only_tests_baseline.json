@@ -1,5 +1,5 @@
 {
-  "total": 391,
+  "total": 388,
   "fingerprints": [
     "tests/action/test_action_yml_contract.py::TestActionYmlHygiene::test_docker_action_declares_no_output_values",
     "tests/action/test_action_yml_contract.py::TestActionYmlHygiene::test_no_expression_survives_in_any_output_block",
@@ -162,7 +162,6 @@
     "tests/config/test_env_reads_inventory.py::test_scan_reports_helper_and_iteration_reads_in_a_scratch_tree",
     "tests/config/test_self_review_trust_config_w2.py::test_committed_config_has_self_review_full_quoted",
     "tests/config/test_setup_script_timeout.py::test_wait_until_exists_does_not_assume_half_second_grace",
-    "tests/context/test_call_graph.py::test_call_graph_cache_key_matches_tree_content",
     "tests/docs/test_agent_packages.py::test_packages_match_generator",
     "tests/docs/test_agent_surfaces.py::test_plugin_manifests",
     "tests/docs/test_architecture_reachability.py::test_action_rows_are_reachable",
@@ -222,7 +221,6 @@
     "tests/evals/test_quality_summary.py::test_judge_scoring_without_a_calibration_receipt_is_refused",
     "tests/evals/test_quality_summary.py::test_location_scoring_summarizes_without_a_judge_receipt",
     "tests/evals/test_release_gate_integrity.py::test_the_runner_refuses_an_attempt_ceiling_above_the_cap",
-    "tests/evidence/test_cc_verifier_states.py::test_decide_approval_remains_the_only_approval_path",
     "tests/evidence/test_packet_schema.py::test_packet_schema_version_is_pinned",
     "tests/friend/hosted/test_contract_answers.py::test_no_recorded_file_holds_a_credential_shaped_value",
     "tests/friend/hosted/test_hosted_app.py::test_contract_json_equals_the_constant",
@@ -306,7 +304,6 @@
     "tests/release/test_post_release_version_bump.py::test_post_release_reuses_the_prepare_script",
     "tests/release/test_prepare_version_bump.py::test_bump_script_stays_bootstrap_free",
     "tests/release/test_prepare_version_bump.py::test_craft_yml_names_the_prepare_and_post_release_commands",
-    "tests/reliability/test_cd_degradation.py::test_diagnostic_bundle_redacts_secrets",
     "tests/requirements/test_requirements_wiring.py::test_decide_approval_is_the_only_approval_gate",
     "tests/requirements/test_requirements_wiring.py::test_requirements_cli_is_a_new_cmd_module",
     "tests/review/test_durable_review_completed.py::test_completed_review_model_round_trips_required_fields",
