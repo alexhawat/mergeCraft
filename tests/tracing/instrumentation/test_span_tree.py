@@ -285,9 +285,8 @@ async def test_action_setup_still_uses_the_materialize_timeout(
     import mergecraft.main as main_mod
     from mergecraft.review.engine import ReviewEngine
 
-    async def _stalled_setup(ctx: Any) -> Any:
+    async def _stalled_setup(_ctx: Any) -> Any:
         await asyncio.Event().wait()
-        return await main_mod._setup_run(ctx)
 
     monkeypatch.setattr(main_mod, "_setup_run", _stalled_setup)
     monkeypatch.setattr(ReviewEngine, "timeout_s", lambda _self, _name: 0.001)

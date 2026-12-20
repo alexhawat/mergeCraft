@@ -45,6 +45,7 @@ WHITELIST_FIXTURES = frozenset(
     {"tmp_path", "monkeypatch", "capsys", "request", "repo_root", "repository_root"}
 )
 READ_ATTRS = frozenset({"read_text", "read_bytes", "open"})
+_OPEN_MODULES = frozenset({"builtins", "bz2", "codecs", "gzip", "io", "lzma", "tarfile"})
 PATH_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("source-text", (".py", "src/", "scripts/")),
     ("docs", (".md", "llms", "docs/")),
@@ -206,7 +207,9 @@ def _is_read_call(node: ast.Call) -> bool:
     if isinstance(func, ast.Name) and func.id == "open":
         return _open_mode_is_read_only(node, mode_index=1)
     if isinstance(func, ast.Attribute) and func.attr == "open":
-        return _open_mode_is_read_only(node, mode_index=0)
+        # ``io.open(file, mode)`` takes the file first; ``Path.open(mode)`` does not.
+        module = isinstance(func.value, ast.Name) and func.value.id in _OPEN_MODULES
+        return _open_mode_is_read_only(node, mode_index=1 if module else 0)
     return isinstance(func, ast.Attribute) and func.attr in READ_ATTRS
 
 
