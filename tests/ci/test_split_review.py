@@ -1110,12 +1110,10 @@ def test_without_an_answer_from_github_nothing_is_accepted(tmp_path: Path, gh: s
     fake.chmod(0o755)
     output = tmp_path / "output"
     asked = ("accepted", "--repo", "o/r", "--head-repo", "o/r", "--branch", "test", "--head", _HEAD)
-    codes = [
-        _cli(*asked, *extra, cwd=tmp_path, env={"GITHUB_OUTPUT": str(output)}).returncode
-        for extra in ((), ("--require",))
-    ]
-    assert codes == [0, 1]
-    assert output.read_text(encoding="utf-8") == "accepted=false\n" * 2
+    done = _cli(*asked, cwd=tmp_path, env={"GITHUB_OUTPUT": str(output)})
+    assert done.returncode == 0, done.stderr
+    assert "::notice title=mergecraft split review::" in done.stdout
+    assert output.read_text(encoding="utf-8") == "accepted=false\n"
 
 
 def test_the_automatic_gate_uses_the_base_script_and_never_overrules_an_objection() -> None:
@@ -1134,54 +1132,7 @@ def test_the_automatic_gate_uses_the_base_script_and_never_overrules_an_objectio
     assert [part for part in wanted if part not in condition] == []
     look = _step("approval-gate", name="Look for an approving split review of this commit")
     assert look["if"] == "steps.base.outcome == 'success'"
-    assert "--require" not in look["run"]
     assert "write" not in gate["permissions"].values()
-
-
-def test_the_one_time_promotion_job_cannot_be_skipped_or_write() -> None:
-    doc = load_workflow("promotion-verdict.yml")
-    assert workflow_on(doc) == {
-        "pull_request": {"branches": ["main"], "types": ["opened", "synchronize", "reopened"]}
-    }
-    only = job(doc, "split-verdict")
-    assert list(doc["jobs"]) == ["split-verdict"]
-    # A skipped job would satisfy the required check.
-    assert "if" not in only
-    assert only["name"] == _GATE_NAME
-    assert only["permissions"] == {"contents": "read", "actions": "read"}
-    assert [
-        key for step in only["steps"] for key in step if key in {"if", "continue-on-error"}
-    ] == []
-    assert "accepted --require" in only["steps"][-1]["run"]
-
-
-@pytest.mark.parametrize(
-    ("head_repo", "branch", "code"),
-    [("o/r", "test", 1), ("o/r", "feature", 0), ("fork/r", "test", 0), ("", "test", 0)],
-    ids=["promotion", "other-branch", "fork", "deleted-fork"],
-)
-def test_the_one_time_job_only_judges_the_promotion(
-    tmp_path: Path, head_repo: str, branch: str, code: int
-) -> None:
-    fake = tmp_path / "gh"
-    fake.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
-    fake.chmod(0o755)
-    script = job(load_workflow("promotion-verdict.yml"), "split-verdict")["steps"][-1]["run"]
-    done = subprocess.run(
-        ["bash", "-c", script],
-        cwd=REPO_ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-        env={
-            "PATH": f"{tmp_path}:{os.environ['PATH']}",
-            "GITHUB_REPOSITORY": "o/r",
-            "HEAD_REPO": head_repo,
-            "HEAD_REF": branch,
-            "HEAD_SHA": _HEAD,
-        },
-    )
-    assert done.returncode == code, done.stdout + done.stderr
 
 
 # ── what the Action leaves behind ────────────────────────────────────────────

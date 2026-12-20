@@ -958,7 +958,7 @@ def _cmd_verdict(args: argparse.Namespace) -> int:
 
 
 def _cmd_accepted(args: argparse.Namespace) -> int:
-    """Write ``accepted=true`` for an approved head. ``--require`` fails without one."""
+    """Write ``accepted=true`` for an approved head, and say why for any other."""
     try:
         run, reason = accepted_run(
             repo=args.repo, head_repo=args.head_repo, branch=args.branch, head=args.head
@@ -969,9 +969,8 @@ def _cmd_accepted(args: argparse.Namespace) -> int:
     if run is not None:
         print(f"split review run {run} approved {args.head}")
         return 0
-    level = "error" if args.require else "notice"
-    print(f"::{level} title=mergecraft split review::{_annotation(reason)}")
-    return 1 if args.require else 0
+    print(f"::notice title=mergecraft split review::{_annotation(reason)}")
+    return 0
 
 
 def _one_line(text: str) -> str:
@@ -1021,7 +1020,6 @@ def _parser() -> argparse.ArgumentParser:
     accepted.add_argument("--head-repo", required=True)
     accepted.add_argument("--branch", required=True)
     accepted.add_argument("--head", required=True)
-    accepted.add_argument("--require", action="store_true", help="exit 1 without an approval")
     accepted.set_defaults(run=_cmd_accepted)
     return parser
 

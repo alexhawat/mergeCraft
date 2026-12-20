@@ -744,11 +744,6 @@ run. It passes when all of these hold:
 Only `test` is believed: a manual run uses the workflow file of its own branch, and
 `test` takes changes only through reviewed pull requests. The rule is read from `main`.
 
-`promotion-verdict.yml` reports the same check for the one promotion that brings this
-rule to `main`. Delete that file on `test` right after that promotion: as long as it
-exists, every promotion needs a split review. GitHub requires all checks of one name to
-pass, so a red automatic review on the same commit still blocks the merge.
-
 #### Keeping earlier approvals
 
 By default every run reads the whole diff again, also after a small fix. To review only
