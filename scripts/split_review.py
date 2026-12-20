@@ -632,9 +632,9 @@ def _cmd_check_part(args: argparse.Namespace) -> int:
     plan = _load_plan(Path(args.plan), head=args.head)
     unfinished, objections = review_part(plan, args.part, _load(Path(args.record)))
     for problem in unfinished:
-        print(f"::error title=mergecraft split review part {args.part}::{_one_line(problem)}")
+        print(f"::error title=mergecraft split review part {args.part}::{_annotation(problem)}")
     for problem in objections:
-        print(f"::warning title=mergecraft split review part {args.part}::{_one_line(problem)}")
+        print(f"::warning title=mergecraft split review part {args.part}::{_annotation(problem)}")
     if not unfinished:
         print(f"part {args.part} read all its lines and reached a verdict")
     return 1 if unfinished else 0
@@ -659,7 +659,7 @@ def _cmd_verdict(args: argparse.Namespace) -> int:
     review = render_review(plan, _packets(plan, records), verdict, reasons)
     _append("GITHUB_STEP_SUMMARY", _inline_as_text(review)["body"] + "\n")
     for reason in reasons:
-        print(f"::error title=mergecraft split review::{_one_line(reason)}")
+        print(f"::error title=mergecraft split review::{_annotation(reason)}")
     print(f"combined verdict: {verdict}")
     if verdict != "neutral":
         publish_review(review, repo=args.repo, pull_number=args.pr)
@@ -669,6 +669,11 @@ def _cmd_verdict(args: argparse.Namespace) -> int:
 
 def _one_line(text: str) -> str:
     return " ".join(text.split())
+
+
+def _annotation(text: str) -> str:
+    """Return ``text`` as the message of a workflow command, with no escape of its own."""
+    return _one_line(text).replace("%", "%25")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -708,7 +713,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         code: int = args.run(args)
     except SplitReviewError as err:
-        print(f"::error title=mergecraft split review::{_one_line(str(err))}", file=sys.stderr)
+        print(f"::error title=mergecraft split review::{_annotation(str(err))}", file=sys.stderr)
         return 1
     return code
 

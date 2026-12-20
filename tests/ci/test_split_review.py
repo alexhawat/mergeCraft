@@ -604,6 +604,22 @@ def test_a_part_is_recorded_and_checked_by_the_commands(tmp_path: Path) -> None:
     assert codes == [(0, 0, 1), (0, 0, 1), (0, 1, 1)]
 
 
+def test_text_from_the_pull_request_is_escaped_in_an_annotation(tmp_path: Path) -> None:
+    plan = _plan()
+    (tmp_path / "split-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    record = _record(plan["parts"][0])
+    record["packet"]["reviewed_head_sha"] = "a%0Ab\n::warning::c"
+    (tmp_path / "part-1.json").write_text(json.dumps(record), encoding="utf-8")
+    done = _cli(
+        *("check-part", "--plan", "split-plan.json", "--part", "1"),
+        *("--record", "part-1.json", "--head", _HEAD),
+        cwd=tmp_path,
+    )
+    assert done.returncode == 1
+    assert "it reviewed a%250Ab ::warning::c, not" in done.stdout
+    assert [line for line in done.stdout.splitlines() if line.startswith("::warning")] == []
+
+
 def test_the_plan_uses_the_pull_requests_own_diff_and_ignore_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
