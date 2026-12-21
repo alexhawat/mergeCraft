@@ -40,7 +40,6 @@ a revision; a diff alone is not a replacement for its surrounding source tree.
 | `--unstaged` | Reads tracked unstaged changes and eligible untracked additions, preserving omission metadata. | Does not stage or commit files. |
 | `MERGECRAFT_ENV` / ambient environment | An explicit env-file override wins; existing process variables keep precedence over loaded file values. GitHub Actions skips implicit local `.env` loading; local startup also skips Git-tracked implicit files and links to them. | Relative explicit env-file paths follow the invocation directory. See [authentication](authentication.md). |
 | `--output` / `--json` | Explicit destinations are interpreted relative to the invocation directory. | JSONL/SARIF require `--output` before review starts; missing destinations produce a configuration error. |
-| `verify-behavior` YAML `repo_path` | Selects the policy/settings root and `startup_command` working directory. Relative paths follow the invocation directory; `~` expands. | Relative verification artifact paths remain relative to the invocation directory. See [verification](verify-behavior.md). |
 
 **Compatibility change:** local `review --range main..HEAD` and `review --head REF`
 now require the selected endpoint to match the checkout and refuse staged changes,
@@ -290,48 +289,6 @@ The bare `gha` group invocation (no subcommand) is the Docker action's runtime
 entry point — it is a Typer group callback, not a `registered_commands` leaf
 itself, so it is described here in prose rather than as its own table row;
 `mergecraft gha token` above is the one real leaf command under that group.
-
-## Reports from stored review packets
-
-`mergecraft report` reads packet files or directories of downloaded artifacts and
-writes a new JSON file. It runs locally without provider calls:
-
-```sh
-mergecraft report ./review-artifacts --output ./review-report.json
-```
-
-The output path must not already exist. Directory discovery includes
-`*-merge-evidence-packet.json`, `merge-evidence-packet.json`, `run-packet.json`,
-and `packet-*.json`; explicit file arguments can use other names. Symlinked
-packet files and non-regular files are not read. Invalid packets and non-PR
-packets are counted separately.
-
-The three metrics have deliberately narrow definitions:
-
-- `acceptance_rate` is the **review pass rate** among full reviews with a decisive
-  success or failure verdict. It does not measure whether a human accepted a
-  finding. Neutral outcomes, unknown verdicts, lite reviews, and skips are
-  reported separately and excluded from this denominator.
-- `cost_per_pr_usd` is the mean sum of recorded reviewer model costs per PR,
-  including distinct runs, for PRs whose included non-skip runs all have known
-  cost. Partial or unavailable costs remain explicit; they are not treated as
-  zero. Estimate and subscription-equivalent qualifications are retained. This
-  is recorded reviewer usage, not a provider invoice or a complete accounting of
-  every auxiliary model call.
-- `time_to_review_seconds` is mean recorded reviewer execution duration for
-  measured non-skip runs. It is not the wait between opening a PR and receiving
-  its first review, and overlapping analyzer or judge timings are not added.
-
-Sample counts accompany each metric. A metric without observations is `null`.
-Copied packets from the same run are deduplicated; conflicting snapshots of one
-run are excluded and counted. Older packets without run identity are deduplicated
-by content, so identical historical runs cannot be distinguished from copies.
-Older packets also lack cost measurements and contribute no invented cost.
-
-Keep separate downloaded artifact directories for the runs you want to compare.
-The report describes the files supplied to it; it does not fetch missing history.
-Repeated runs written to the same evidence directory can overwrite the previous
-packet for that PR.
 
 ## Local coverage toolchain
 

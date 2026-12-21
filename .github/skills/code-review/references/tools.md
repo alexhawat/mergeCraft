@@ -30,7 +30,7 @@ use `git show <base>:path` for context — do not claim head file reads you lack
 | Repo mechanical gates | `mcp__mergecraft__run_static_checks` |
 | Catalog analyzers | `mcp__mergecraft__run_analyzers` |
 | CI failure clustering | `mcp__mergecraft__analyze_ci_failures` |
-| Lens registry | `mergecraft lens list` (CLI; not MCP) |
+| Lens registry | bundled lens registry in the repository (not MCP) |
 
 Pass changed paths from the diff. Treat only `failed` gates and verified analyzer
 rows as automatic findings.

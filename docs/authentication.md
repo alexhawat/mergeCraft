@@ -15,7 +15,7 @@ mergecraft doctor                                # the workflow auth row must be
 `mergecraft init` scaffolds `.mergecraft/config.yaml` and the workflow. The first
 successful `provider auth` seeds `agents.reviewer` p0 with that provider's
 preferred catalog model and inserts the slug into `models:` when needed. Inspect
-the result with `mergecraft agent list`.
+the result with the experimental `mergecraft agent list`.
 
 `--scope` picks where the credential goes: `github` (the default) stores a
 GitHub Actions secret only, `local` writes the local `.env` only, and `both` does
@@ -29,7 +29,7 @@ When the scope includes `github`, `provider auth` stores the indexed
 (it lists the repository's secrets with `gh`; without `gh` it warns instead).
 
 To override models for local runs only — without changing what CI sees — use
-`mergecraft agent-local` (see [`docs/agent-roster.md`](agent-roster.md)).
+the experimental `mergecraft agent-local` (see [`docs/agent-roster.md`](agent-roster.md)).
 
 Commit `.mergecraft/config.yaml` and `.github/workflows/mergecraft.yml` after
 auth. If you later assign roster models whose providers the workflow does not
@@ -103,7 +103,7 @@ mergecraft provider enable tokenhub --scope both      # re-authenticate
 ```
 
 It takes the same `--scope local|github|both` as `auth` and
-`mergecraft tracing logfire disable`, and the `auth` subcommand names work as
+the experimental `mergecraft tracing logfire disable`, and the `auth` subcommand names work as
 labels (`provider disable codex` is `provider disable openai`). Both credential
 shapes are cleared — the flat secret the workflow names (`TOKENHUB_API_KEY`) and the
 indexed registry key (`LLM_PROVIDER_<N>_API_KEY`), and every alias a provider
@@ -410,7 +410,7 @@ preserved as the first entry):
 When a model is named explicitly — the Action `with: model:` input or the
 CLI `--model` flag — that one heads the chain and `MERGECRAFT_MODEL`
 follows it, matching the CLI > env > YAML > default precedence that
-`mergecraft config explain model` reports.
+the experimental `mergecraft config explain model` reports.
 
 #### Escape hatch — `model_pin: enabled`
 

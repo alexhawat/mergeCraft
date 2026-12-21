@@ -40,9 +40,9 @@ That is why the order below matters.
    mergecraft --version
    ```
 
-   `mergecraft update` reinstalls from GitHub and, with no flag, installs the
+   The experimental `mergecraft update` reinstalls from GitHub and, with no flag, installs the
    `main` branch, which is unreleased code. To use it for a release, pass the
-   ref: `mergecraft update --branch <tag-or-sha>`.
+   ref: the experimental `mergecraft update --branch <tag-or-sha>`.
 
 4. **Re-sync the workflow.** A release can change the scaffolded workflow
    template and the credential wiring it expects:
@@ -58,6 +58,7 @@ That is why the order below matters.
 5. **Validate, then open a pull request.**
 
    ```bash
+   # experimental command: config validate
    mergecraft config validate
    mergecraft doctor
    ```

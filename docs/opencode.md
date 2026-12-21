@@ -7,7 +7,7 @@ mergeCraft from inside OpenCode, with commands, a read-only reviewer subagent,
 and the public MCP server.
 
 Sources live in [`integrations/opencode/`](../integrations/opencode). Install
-by copying from there; `mergecraft opencode install` automates it.
+by copying from there; the experimental `mergecraft opencode install` automates it.
 
 ## What you can do
 
@@ -76,6 +76,7 @@ Docs on `main` may describe unreleased behavior. Use the
 for the pinned install; newer integration features may require an unreleased source commit.
 
 ```bash
+# experimental commands: opencode install, opencode doctor
 uv tool install mergecraft-action==0.1.0a9
 mergecraft init                      # if the repo is not set up yet
 mergecraft opencode install          # commands, agents, plugin, MCP block, harness
@@ -130,7 +131,7 @@ OpenCode V2 nests servers under `mcp.servers` and uses `disabled` (not `enabled`
 ```
 
 ```bash
-opencode mcp add mergecraft -- mergecraft mcp serve --role public --transport stdio
+opencode mcp add mergecraft -- mergecraft mcp serve --role public --transport stdio  # experimental
 opencode mcp list
 ```
 
@@ -145,12 +146,7 @@ JEV (TypeSafe System One) is the pre-LLM screening gate in
 `src/mergecraft/jev/`. It ranks and annotates units before the generative
 reviewer.
 
-```bash
-mergecraft jev enable     # writes jev.enabled: true, prompts for TYPESAFE_API_KEY
-mergecraft jev status
-mergecraft jev set <key> <value>
-mergecraft jev disable
-```
+Set `jev.enabled: true` and the pack/threshold fields in `.mergecraft/config.yaml` (see [`jev-gate-patterns.md`](jev-gate-patterns.md)); `TYPESAFE_API_KEY` lives in the environment or `.env`.
 
 **Honest scope:** the gate is a shadow ranker today. `predict_jev_action` in
 `jev/policy.py` returns `enforced=False` unconditionally, so `enforce` does not
@@ -161,13 +157,14 @@ on the assumption that JEV blocks a merge. See
 JEV runs inside mergeCraft's own engine, not as an OpenCode provider: the
 TypeSafe SDK is not an OpenAI-compatible endpoint, so JEV is reached through the
 `deep` engine (and the MCP surface), not as a model you select in OpenCode.
-`mergecraft opencode doctor` reports whether the credential is present.
+The experimental `mergecraft opencode doctor` reports whether the credential is present.
 
 ## Logfire
 
 mergeCraft's tracing covers the `cli`, `deep`, and `mcp` engines.
 
 ```bash
+# experimental commands: tracing, config tracing
 mergecraft auth logfire                                      # local .env
 mergecraft tracing logfire enable --scope local              # reads the token from .env
 mergecraft tracing logfire wire-workflow --region us --apply # CI, patch the workflow

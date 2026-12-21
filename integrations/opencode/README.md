@@ -30,7 +30,7 @@ default in the plugin options.
 |--------|---------|-----------|-------|
 | `native` *(default)* | `/mergecraft/review` | The `mergecraft/reviewer` subagent reads the diff and grades it | Nothing beyond OpenCode |
 | `cli` | `/mergecraft/review-cli` | `mergecraft review --agent` (JSONL findings) | mergecraft CLI |
-| `deep` | `/mergecraft/review-deep` | mergecraft analyzers + LLM reviewer + verifier + evidence | mergecraft CLI + a provider |
+| `deep` | `/mergecraft/review-deep` | deterministic analyzers + LLM reviewer + verifier + evidence | mergecraft CLI + a provider |
 | `mcp` | `/mergecraft/review-mcp` | Public MCP `review_change` → `inspect_finding` | mergecraft CLI + MCP server |
 | `quick` | `/mergecraft/review-quick` | Deterministic analyzers only, no LLM call | mergecraft CLI |
 | `thirdparty` | `/mergecraft/review-thirdparty <provider/model>` | Pins a third-party gateway on the `opencode` harness, then `deep` | mergecraft CLI + endpoint |
@@ -103,10 +103,12 @@ The six tools are `review_change`, `get_review`, `inspect_finding`,
 
 Both are OpenCode commands as well as CLI features:
 
-```bash
-mergecraft jev enable          # writes jev.enabled: true, prompts for TYPESAFE_API_KEY
-mergecraft jev status          # config, credential presence, effective values
+Enable JEV by setting `jev.enabled: true` (plus any pack or threshold fields)
+in `.mergecraft/config.yaml` and `TYPESAFE_API_KEY` in the environment or local
+`.env`; the experimental `mergecraft config validate` checks the result.
 
+```bash
+# experimental commands: tracing, config tracing
 mergecraft auth logfire                                # local: writes MERGECRAFT_LOGFIRE_TOKEN + project to .env
 mergecraft tracing logfire enable --scope local        # reads the token from .env
 mergecraft tracing logfire wire-workflow --region eu --apply   # CI: patch the mergecraft workflow
