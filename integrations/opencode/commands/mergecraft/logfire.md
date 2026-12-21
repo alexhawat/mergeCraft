@@ -10,6 +10,7 @@ does not export them into the current shell. `tracing logfire enable` then reads
 them from `.env`:
 
 ```bash
+# `mergecraft tracing` and `mergecraft config` are experimental
 mergecraft auth logfire
 mergecraft tracing logfire enable --scope local --region us   # or --region eu
 mergecraft config tracing                                     # token redacted
@@ -22,7 +23,7 @@ command line — they are not exported, so the flags would receive empty values.
 to write it:
 
 ```bash
-mergecraft tracing logfire wire-workflow --region us          # dry-run: show the diff
+mergecraft tracing logfire wire-workflow --region us          # experimental; dry-run: show the diff
 mergecraft tracing logfire wire-workflow --region us --apply  # write it
 ```
 

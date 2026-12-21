@@ -4,16 +4,12 @@ from __future__ import annotations
 
 import contextlib
 import subprocess
-import time
 from pathlib import Path  # noqa: TC003 — used at runtime for repo traversal
-from typing import IO, TYPE_CHECKING
+from typing import IO
 
 from loguru import logger
 
 from mergecraft.utils.git_hardening import git_argv
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
 
 _EXCLUDED_DIR_NAMES = frozenset(
     {
@@ -188,31 +184,9 @@ def git_blob_sha(repo_root: Path, tree_sha: str, rel_path: str) -> str:
     return f"blob:{shown.encode('utf-8').hex()[:40]}"
 
 
-def iter_repo_files(
-    repo_root: Path,
-    *,
-    predicate: Callable[[Path], bool] | None = None,
-    deadline: float | None = None,
-) -> Iterator[str]:
-    """Walk ``repo_root`` with exclusions and an optional monotonic deadline."""
-    for path in sorted(repo_root.rglob("*")):
-        if deadline is not None and time.monotonic() > deadline:
-            logger.warning("context retrieval scan timed out under {}", repo_root)
-            return
-        if not path.is_file():
-            continue
-        rel = path.relative_to(repo_root).as_posix()
-        if is_excluded_repo_path(rel):
-            continue
-        if predicate is not None and not predicate(path):
-            continue
-        yield rel
-
-
 __all__ = [
     "git_blob_sha",
     "git_ls_tree_paths",
     "git_show_text",
     "is_excluded_repo_path",
-    "iter_repo_files",
 ]

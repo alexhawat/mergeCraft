@@ -315,7 +315,7 @@ not part of the operator contract.
 | `MERGECRAFT_TEMP_PARENT` | Preferred parent directory for created temp dirs (avoids world-writable `/tmp`) | unset — `$RUNNER_TEMP`, else `~/.cache/mergecraft/tmp` | temp-dir creation |
 | `MERGECRAFT_TOKEN_BUDGET` | Advisory per-run token target | `2000000` | usage reporting; overages do not fail the review or stop later reviewers (scaled by `review.roundBudgets`) |
 | `MERGECRAFT_TOOL_CALL_BUDGET` | Per-run tool-call ceiling | `500` | budget enforcement (scaled by `review.roundBudgets`) |
-| `MERGECRAFT_TRACE_DIR` | Directory for local JSONL traces | `.mergecraft/traces` | tracing and the `replay`/`run inspect` commands |
+| `MERGECRAFT_TRACE_DIR` | Directory for local JSONL traces | `.mergecraft/traces` | tracing |
 | `MERGECRAFT_TRACING` | Boolean toggle for tracing | unset — disabled unless config enables it | tracing resolution |
 | `MERGECRAFT_TRACING_CONTENT` | Payload capture level: `off`, `metadata`, `redacted`, or `full` | `redacted` | agent and tool span capture |
 | `MERGECRAFT_TRACING_PROJECT` | Logfire project label written alongside the Logfire write token | unset | Logfire tracing |

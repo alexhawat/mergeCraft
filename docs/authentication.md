@@ -143,7 +143,7 @@ anchors, and `MERGECRAFT_ENV` overrides both:
 
 | Command shape | Anchor |
 |---------------|--------|
-| Takes `--cwd` (`provider`, `model`, `agents`, `trust`) | `<cwd>/.env`, taken literally — the same directory `<cwd>/.mergecraft/config.yaml` is read from, so the registry and the credentials always name one repository |
+| Takes `--cwd` (`provider`, `model`, `agents`) | `<cwd>/.env`, taken literally — the same directory `<cwd>/.mergecraft/config.yaml` is read from, so the registry and the credentials always name one repository |
 | Local `review --repo PATH` | `<PATH>/.env`, taking precedence over `--cwd` |
 | Takes no explicit local target (`auth`, `tracing logfire`, or a command without `--cwd`) | `<git-repo-root>/.env`, walking up from the process working directory |
 
