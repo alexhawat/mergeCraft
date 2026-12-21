@@ -15,7 +15,7 @@ These are often confused. They measure different things and belong in different 
 | Question | *Did we break something we already fixed?* | *How good is the review?* |
 | Source | real failures, via `mergecraft eval add` | frozen human-curated baselines |
 | Cost | free, deterministic | one Docker environment per task |
-| Gate | `make eval-gate`, plus promoted pytests in `make test` | `make bench-review`, periodic |
+| Gate | `make eval-gate`, plus promoted pytests in `make test` | none here; this repository no longer ships a runner |
 
 Use the **eval bank** for per-PR CI. Use **ReviewBench** to compare versions or
 providers — never as a per-PR gate, regardless of corpus size.
@@ -25,14 +25,11 @@ providers — never as a per-PR gate, regardless of corpus size.
 The frozen task corpus is **not** vendored here — it lives in
 [sevn-bot/tripll](https://github.com/sevn-bot/tripll) under `bench/review/`
 (delivered by [tripll#64](https://github.com/sevn-bot/tripll/issues/64), closed).
-Point at it directly rather than copying:
-
-```bash
-make bench-review REVIEWBENCH_DIR=../tripll/bench/review
-```
+The Harbor agent that ran it from here has been removed, so there is no
+`make` target for it in this repository.
 
 It is currently **one benchmark task with two baseline issues**. That is enough to
-prove the loop end to end and nowhere near enough to detect a quality regression
+prove a loop end to end and nowhere near enough to detect a quality regression
 — scaling it means running tripll's `findings gate` / `findings promote` pipeline
 over more merged PRs, which needs no new code here.
 
