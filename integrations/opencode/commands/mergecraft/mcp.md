@@ -7,6 +7,7 @@ Connect the mergecraft public MCP server to this project, or inspect an existing
 connection.
 
 ```bash
+# `mergecraft mcp` is experimental
 opencode mcp add mergecraft -- mergecraft mcp serve --role public --transport stdio
 opencode mcp list
 ```

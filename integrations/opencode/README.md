@@ -17,7 +17,7 @@ can drive mergeCraft, and mergeCraft can run on OpenCode.
 | Fixer subagent | `.opencode/agents/mergecraft/fixer.md` | Applies findings; mergecraft re-reviews (review-only preserved) |
 | MCP server | `opencode.jsonc` → `mcp.servers.mergecraft` | Six review-only tools over stdio |
 | Plugin | `.opencode/plugins/mergecraft/index.ts` | Auto-registers MCP, commands, agent, skill; hooks |
-| CLI installer | `mergecraft opencode install` / `doctor` | One-step copy, config patch, and diagnosis |
+| CLI installer | `mergecraft opencode install` / `doctor` (experimental) | One-step copy, config patch, and diagnosis |
 
 If you only want the MCP tools, skip to [MCP only](#mcp-only).
 
@@ -46,11 +46,11 @@ deterministic analyzers, the JEV screen, the verifier, and the evidence packet.
 ```bash
 uv tool install mergecraft-action    # latest published release
 mergecraft init                      # if the repo is not set up yet
-mergecraft opencode install          # commands, agents, plugin, MCP block, harness
+mergecraft opencode install          # experimental: commands, agents, plugin, MCP block, harness
 mergecraft opencode doctor --strict  # verify
 ```
 
-`mergecraft opencode install` copies the assets into `.opencode/`, writes the
+The experimental `mergecraft opencode install` copies the assets into `.opencode/`, writes the
 `mcp.servers.mergecraft` block, and sets `harness: opencode`. Add `--global` to
 install into `~/.config/opencode/` instead of the project.
 
@@ -93,6 +93,7 @@ OpenCode V2 nests servers under `mcp.servers` and uses `disabled` (not
 Or from the CLI:
 
 ```bash
+# `mergecraft mcp` is experimental
 opencode mcp add mergecraft -- mergecraft mcp serve --role public --transport stdio
 opencode mcp list
 ```

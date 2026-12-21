@@ -914,7 +914,7 @@ def run(
                     seen=seen,
                     streamed_short_ids=streamed_short_ids,
                 )
-            _exit_with_message(result.error or "diff-review failed", exit_code)
+            _exit_with_message(result.error or "review failed", exit_code)
 
         if agent_mode and stream is not None:
             _finish_agent_protocol(

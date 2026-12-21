@@ -60,9 +60,8 @@ from mergecraft.utils.learnings import LearningProvenance
 
 _WHEN = datetime(2026, 8, 15, 12, 0, 0, tzinfo=UTC)
 
-# Copied from `_PATCH_CANDIDATES` in `src/mergecraft/harbor/agent.py`. Not imported: that module
-# needs the optional `harbor` extra.
-_HARBOR_PATCH_CANDIDATES = ("task.patch", "changes.patch", "diff.patch", "review.patch")
+# The patch filenames a detection case may use, in the order the loader prefers them.
+_PATCH_FILENAMES = ("task.patch", "changes.patch", "diff.patch", "review.patch")
 
 
 # ── bank-case fixtures (structural replay side, unchanged B1/B2 machinery) ──
@@ -398,11 +397,21 @@ def test_discover_detection_cases_on_a_missing_dir_returns_empty(tmp_path: Path)
     assert discover_detection_cases(missing) == []
 
 
-# ── B3.0 finding 1: patch-filename reuse, verbatim, not extended ──
+# ── B3.0 finding 1: patch-filename contract, not extended ──
 
 
-def test_patch_candidates_matches_harbor_agent_verbatim() -> None:
-    assert PATCH_CANDIDATES == _HARBOR_PATCH_CANDIDATES
+@pytest.mark.parametrize("position", range(len(_PATCH_FILENAMES)), ids=_PATCH_FILENAMES)
+def test_detection_case_uses_the_first_known_patch_filename(tmp_path: Path, position: int) -> None:
+    assert PATCH_CANDIDATES == _PATCH_FILENAMES
+    case_dir = tmp_path / "case"
+    case_dir.mkdir()
+    (case_dir / "baseline.json").write_text("{}", encoding="utf-8")
+    for name in _PATCH_FILENAMES[position:]:
+        (case_dir / name).write_text("diff", encoding="utf-8")
+
+    cases = discover_detection_cases(tmp_path)
+
+    assert [case.patch_path.name for case in cases] == [_PATCH_FILENAMES[position]]
 
 
 # ── B3.1 bullet 4: BenchmarkResultSet forward-compat (D3) ──

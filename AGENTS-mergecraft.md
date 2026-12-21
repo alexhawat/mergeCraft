@@ -117,7 +117,7 @@ make ci         # full pre-merge gate
 - **Friend UI:** `src/mergecraft/friend/static/app.css` is normative; its palette, type and
   states are summarised in [`taste/friend/`](taste/friend/README.md). Change the canvas with
   the stylesheet — `make design-tokens-check` fails when the two disagree
-- **MCP:** `mergecraft mcp serve` (HTTP, Bearer-required per-run token on an ephemeral port;
+- **MCP (experimental):** `mergecraft mcp serve` (HTTP, Bearer-required per-run token on an ephemeral port;
   reviewer role at `/mcp/reviewer`) and `mergecraft mcp list` — see [`docs/cli.md`](docs/cli.md)
 
 **Optional local overrides**

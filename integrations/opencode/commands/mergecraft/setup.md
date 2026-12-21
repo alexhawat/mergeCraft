@@ -36,6 +36,7 @@ Set up mergeCraft in this repository per
 6. Install this integration (experimental commands):
 
    ```bash
+   # `mergecraft opencode` is experimental
    mergecraft opencode install
    mergecraft opencode doctor --strict
    ```
