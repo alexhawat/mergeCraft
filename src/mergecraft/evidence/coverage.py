@@ -33,8 +33,8 @@ Reads reach this module through :mod:`mergecraft.evidence.diff_coverage`'s line 
 MCP shell reads, a driver's recorded shell commands and its native read spans. A
 whole-file read covers its file; an explicit span covers the lines it returned; a
 command whose printed lines cannot be told from it (``tail``, ``grep``, a pipeline)
-covers nothing. Claude numbered reads and Gemini range receipts use the same path as
-OpenCode reads. Cursor Cloud exposes no native read receipts. Only observed reads
+covers nothing. Claude numbered reads and Gemini read results (a whole file, or the range
+the CLI reports) use the same path as OpenCode reads. Cursor Cloud exposes no native read receipts. Only observed reads
 (such as MCP commands) count, even when the provider reports success.
 
 Exports:

@@ -192,12 +192,16 @@ even though a verdict was submitted; a Critical or Major finding still makes
 `mergecraft-approval` conclude `failure`. The checks and the run record state
 it (`Coverage: 41/44 hunks, 3 uncovered → inconclusive`) and the packet's
 `coverage` section carries the detail. Set `review.coverage.onIncomplete: warn`
-to report the gap without changing the execution outcome.
+to keep the verdict and only report the gap.
 
-Claude Code numbered read results and Gemini CLI returned line ranges count
+Claude Code's numbered read results and Gemini CLI's read results count
 alongside OpenCode reads and observable shell commands. A request alone earns
-no credit. Cursor Cloud needs a reachable MCP server and observable reads.
-If the cloud run supplies no read evidence, coverage remains `not_observed`.
+no credit: Claude Code is credited with the numbered lines a result returned,
+Gemini CLI with a file it returned in full or with the line range it reports.
+A read whose result shortened a long line, a search, a failed read and a read
+made by a Claude Code subagent earn nothing. Cursor Cloud needs a reachable MCP
+server and observable reads. If the cloud run supplies no read evidence,
+coverage remains `not_observed`.
 
 On a promotion, `review.promotionCredit` (off by default) lets the gate skip files
 that only already-reviewed pull requests touched; see

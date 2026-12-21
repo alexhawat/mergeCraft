@@ -389,8 +389,10 @@ because this check gates the verdict. Receiving a diff only means being handed a
 path, so a run with no observed read at all has nothing vouching for it, and this
 rule is what keeps it off green: a run-health row is enough to attest a run. Reads
 are observed through MCP, recorded shell commands, OpenCode reads, Claude
-numbered results and Gemini line ranges. Cursor Cloud must provide observable
-MCP reads for coverage. The pre-submit
+numbered results and Gemini read results (a file returned in full, or the line
+range the CLI reports). A read by a Claude Code subagent is not the reviewer's
+own and is not counted. Cursor Cloud must provide observable MCP reads for
+coverage. The pre-submit
 nudge hands every unread range back before the verdict is accepted (once, or up to
 three times while a large share of the added lines is still unread), including
 every range of an unobserved run when the driver reports its reads (OpenCode, Codex,

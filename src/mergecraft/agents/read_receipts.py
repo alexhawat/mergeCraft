@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final, Literal
 
 if TYPE_CHECKING:
     from mergecraft.mcp.tool_state import ToolState
@@ -30,14 +30,33 @@ def _numbered_span(content: object) -> tuple[int, int] | None:
     return (first, last) if first else None
 
 
-def _gemini_span(content: object, path: str) -> tuple[int, int] | None:
-    """Only trust the CLI's explicit returned range, never a request or a preview."""
+_WHOLE_FILE: Final = "whole"
+
+
+def _gemini_receipt(content: object, path: str) -> tuple[int, int] | Literal["whole"] | None:
+    """Return what one successful Gemini ``read_file`` result proves was returned.
+
+    The stream's ``output`` is the tool's display text, not the file. Read against
+    the source of Gemini CLI 0.70.0, the only version the driver runs
+    (``GEMINI_CLI_VERIFIED_VERSION``): a text file returned in full, with no line
+    shortened, has the empty string as its display; a part of one has
+    ``Read lines A-B of N from <path relative to the workspace>``. Every other
+    display (a shortened line, an image, a skipped binary, a missing ``output``)
+    names no lines the reviewer certainly saw, so it earns nothing.
+    """
     if not isinstance(content, str):
         return None
+    if not content:
+        return _WHOLE_FILE
     match = re.fullmatch(
         r"Read lines ([0-9]{1,10})-([0-9]{1,10}) of ([0-9]{1,10}) from (.+)", content
     )
-    if not match or match[4] != path:
+    if not match:
+        return None
+    # The request may name the file absolutely; the display is always relative.
+    requested = path.replace("\\", "/")
+    shown = match[4]
+    if requested != shown and not requested.endswith(f"/{shown}"):
         return None
     start, end, total = map(int, match.groups()[:3])
     return (start, end) if 1 <= start <= end <= total else None
@@ -67,7 +86,10 @@ class NativeReads:
         if not path or self.state is None:
             return
         self.closed.add(key)
-        if success:
-            span = _gemini_span(content, path) if gemini else _numbered_span(content)
-            if span:
-                record_driver_read(self.state, path=path, span=span)
+        if not success:
+            return
+        receipt = _gemini_receipt(content, path) if gemini else _numbered_span(content)
+        if receipt == _WHOLE_FILE:
+            record_driver_read(self.state, path=path)
+        elif receipt is not None:
+            record_driver_read(self.state, path=path, span=receipt)

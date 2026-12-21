@@ -87,10 +87,68 @@ def test_only_completed_ranges_count(tmp_path: Path, driver: str, status: str) -
     section = coverage_section_for_state(ctx.tool_state)
     assert section is not None
     assert section.complete is (status == "ok")
-    if status == "truncated":
-        assert section.added_lines_read == 35
-    elif status != "ok":
-        assert not ctx.tool_state.tool_calls
+    assert section.added_lines_read == {"ok": 36, "truncated": 35}.get(status)
+    assert bool(ctx.tool_state.tool_calls) is (status in {"ok", "truncated"})
+
+
+_GEMINI_PATH = "scripts/capture_external_shapes.py"
+_GEMINI_RANGE = f"Read lines 135-170 of 1422 from {_GEMINI_PATH}"
+
+
+@pytest.mark.parametrize(
+    ("absolute", "result", "covered"),
+    [
+        # Gemini CLI 0.70.0 displays nothing for a text file it returned in full.
+        (False, {"output": ""}, True),
+        (True, {"output": ""}, True),
+        # A part of a file is displayed with its path relative to the workspace,
+        # whatever spelling the request used.
+        (True, {"output": _GEMINI_RANGE}, True),
+        # No display at all is not the empty display.
+        (False, {}, False),
+        (False, {"output": None}, False),
+        # A shortened line was not shown in full.
+        (False, {"output": f"{_GEMINI_RANGE} (some lines were shortened)"}, False),
+        (
+            False,
+            {"output": f"Read all 1422 lines from {_GEMINI_PATH} (some lines were shortened)"},
+            False,
+        ),
+        # A range of another file, and a path that only ends in the same letters.
+        (False, {"output": "Read lines 135-170 of 1422 from scripts/other.py"}, False),
+        (False, {"output": "Read lines 135-170 of 1422 from external_shapes.py"}, False),
+        (False, {"output": f"Skipped binary file: {_GEMINI_PATH}"}, False),
+    ],
+)
+def test_gemini_display_text_is_read_as_the_cli_writes_it(
+    tmp_path: Path, absolute: bool, result: dict[str, object], covered: bool
+) -> None:
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    ctx = _opencode_ctx(tmp_path)
+    _set_delivered_diff(ctx, unified_diff(_GEMINI_PATH, start=135, count=36))
+    root = primary_repo_state(ctx.tool_state).dir
+    requested = f"{root}/{_GEMINI_PATH}" if absolute else _GEMINI_PATH
+    handle, close = _gemini_stream_event_handler(
+        tracer=None, model_id="gemini", tool_state=ctx.tool_state
+    )
+    acc = StreamSpanAccumulator(agent_name="gemini")
+    handle(
+        acc,
+        {
+            "type": "tool_use",
+            "tool_id": "r",
+            "tool_name": "read_file",
+            "parameters": {"file_path": requested},
+        },
+    )
+    handle(acc, {"type": "tool_result", "tool_id": "r", "status": "success", **result})
+    close()
+
+    section = coverage_section_for_state(ctx.tool_state)
+    assert section is not None
+    assert section.complete is covered
+    assert bool(ctx.tool_state.tool_calls) is covered
 
 
 @pytest.mark.parametrize("transport", ["codex-exec", "opencode", "mcp"])
