@@ -118,8 +118,7 @@ async def _prep_failure_reason(
 def _coverage_gate_reason(tool_context: ToolContext, settings: RepoSettings) -> str | None:
     """Return the outcome reason when changed-line coverage is incomplete and gated.
 
-    Total: a failure to account for coverage must not fail the run it describes, so it
-    logs and reports no gate (the packet then simply carries no coverage section).
+    An accounting error leaves the review inconclusive.
     """
     from mergecraft.evidence.coverage import (
         coverage_gate_reason,
@@ -137,7 +136,7 @@ def _coverage_gate_reason(tool_context: ToolContext, settings: RepoSettings) -> 
         )
     except Exception as exc:  # accounting is evidence, never a new way to crash a run
         logger.warning("changed-line coverage could not be accounted for: {}", exc)
-        return None
+        return "Changed-line coverage accounting failed"
 
 
 async def _finalize(
@@ -394,7 +393,11 @@ async def _resolve_action_outcome(
     agent_result = inputs.result
     review_before_publication = tool_state.review
     if not isinstance(result, (SkipAgentReview, LiteAgentReview)):
-        withheld = approval_withheld_reason(inputs)
+        from mergecraft.evidence.coverage import state_fresh_approval_gap
+
+        # ``onIncomplete: warn`` keeps the outcome ``passed``, so the outcome alone
+        # would still let an ``approve`` post as an APPROVE for an unread change.
+        withheld = approval_withheld_reason(inputs) or state_fresh_approval_gap(tool_state)
         if (
             withheld is not None
             and tool_state.terminal_submission is not None

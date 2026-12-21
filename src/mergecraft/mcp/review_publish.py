@@ -1529,6 +1529,14 @@ async def publish_github_review(
 
     event = "COMMENT"
     triage_skipped = getattr(ctx.tool_state.triage, "tier", None) == "skip"
+    if approved and run_not_passing_reason is None:
+        # Every path that can post an APPROVE passes here, the reviewer's own
+        # ``create_pull_request_review`` call included, so the read evidence is
+        # checked here and not only by the caller: a formal approval needs every
+        # changed hunk read, whatever ``review.coverage.onIncomplete`` says.
+        from mergecraft.evidence.coverage import state_fresh_approval_gap
+
+        run_not_passing_reason = state_fresh_approval_gap(ctx.tool_state)
     if ctx.comment_only_review:
         # ``review_event: comment`` — an advisory reviewer. The verdict is still
         # recorded (and bound to the receipt below); only the GitHub event, the
