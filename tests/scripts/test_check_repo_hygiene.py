@@ -1,4 +1,4 @@
-"""``scripts/check_repo_hygiene.py`` enforces the repository-hygiene rules (D21).
+"""``scripts/check_repo_hygiene.py`` enforces the repository-hygiene rules.
 
 The check is the repository-wide guard for orphan documents, duplicate tracked
 ``SKILL.md`` files, process artefacts that must stay untracked, and unexpectedly

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Repository-hygiene gate: orphans, duplicate skills, process artefacts and size.
 
-Rules (D15, D21):
+Rules:
 
 * No tracked ``.md`` is an orphan: its repository path or file name appears in
   another tracked file, unless it is a reasoned exemption below.
@@ -90,22 +90,23 @@ LARGE_FILE_ALLOWLIST: dict[str, str] = {
     "docs/changelog-archive.md": "Historical changelog archive kept for the tracked-markdown allowlist.",
 }
 
-FORBIDDEN_TRACKED: tuple[str, ...] = (
+FORBIDDEN_TRACKED_FILES: tuple[str, ...] = (
     ".test_durations",
     "llms-full.txt",
+)
+FORBIDDEN_TRACKED_PREFIXES: tuple[str, ...] = (
     "docs/dev/",
     "docs/plans/",
 )
 
 
 def _matches(pattern: str, relpath: str) -> bool:
-    if "/" in pattern:
-        if fnmatch.fnmatch(relpath, pattern):
-            return True
-        if "/**/" in pattern:
-            return fnmatch.fnmatch(relpath, pattern.replace("/**/", "/"))
-        return False
-    return fnmatch.fnmatch(Path(relpath).name, pattern)
+    if "/" not in pattern:
+        return fnmatch.fnmatch(Path(relpath).name, pattern)
+    candidates = [pattern]
+    if "/**/" in pattern:
+        candidates.append(pattern.replace("/**/", "/"))
+    return any(fnmatch.fnmatch(relpath, candidate) for candidate in candidates)
 
 
 def _is_exempt(relpath: str, exemptions: tuple[Exemption, ...]) -> bool:
@@ -189,9 +190,7 @@ def _duplicate_skills(root: Path, tracked: list[str]) -> list[str]:
 def _forbidden_tracked(tracked: list[str]) -> list[str]:
     violations: list[str] = []
     for relpath in tracked:
-        if relpath in FORBIDDEN_TRACKED or any(
-            relpath.startswith(prefix) for prefix in FORBIDDEN_TRACKED if prefix.endswith("/")
-        ):
+        if relpath in FORBIDDEN_TRACKED_FILES or relpath.startswith(FORBIDDEN_TRACKED_PREFIXES):
             violations.append(f"forbidden tracked path: {relpath}")
     return violations
 
@@ -228,7 +227,7 @@ def main(argv: list[str] | None = None) -> int:
     violations = validate_exemptions(EXEMPTIONS, root)
     violations.extend(_forbidden_tracked(tracked))
     contents = {relpath: _read_text(root / relpath) for relpath in tracked}
-    for orphan in find_orphans(tracked, contents):
+    for orphan in find_orphans(tracked, contents, EXEMPTIONS):
         violations.append(
             f"orphan markdown file (neither its path nor its file name appears in "
             f"another tracked file): {orphan}"

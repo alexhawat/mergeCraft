@@ -1,4 +1,4 @@
-"""``.test_durations`` is an untracked CI cache, not a committed process artefact (D18).
+"""``.test_durations`` is an untracked CI cache, not a committed process artefact.
 
 The weekly workflow regenerates it, validates the 95% coverage rule, and saves
 it with ``actions/cache/save`` on the default branch; it never opens a pull
@@ -23,16 +23,20 @@ def _steps(doc: dict[str, Any], job_name: str) -> list[dict[str, Any]]:
     return [step for step in steps if isinstance(step, dict)]
 
 
-def test_durations_workflow_saves_cache() -> None:  # honesty: allow text-only workflow
-    doc = load_workflow("test-durations.yml")
-    text = (REPO_ROOT / ".github" / "workflows" / "test-durations.yml").read_text(encoding="utf-8")
-    steps = [
+def _all_steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
         step
         for spec in (doc.get("jobs") or {}).values()
         if isinstance(spec, dict)
         for step in spec.get("steps") or []
         if isinstance(step, dict)
     ]
+
+
+def test_durations_workflow_saves_cache() -> None:  # honesty: allow text-only workflow
+    doc = load_workflow("test-durations.yml")
+    text = (REPO_ROOT / ".github" / "workflows" / "test-durations.yml").read_text(encoding="utf-8")
+    steps = _all_steps(doc)
 
     saves = [
         step

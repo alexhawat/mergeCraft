@@ -39,7 +39,7 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [config-failure-policy](config-failure-policy.md) | contributor | setup_failure_policy and setup_timeout runtime behaviour. |
 | [cost](cost.md) | consumer | What a review spends, which settings change it, and where provider prices are recorded. |
 | [coverage-baseline](coverage-baseline.md) | contributor | Attributable coverage floor baseline and its provenance. |
-| [coverage-issue](coverage-issue.md) | contributor | Filed coverage-metric defect record for issue |
+| [coverage-issue](coverage-issue.md) | contributor | Filed coverage-metric defect record for issue #824. |
 | [coverage-shards](coverage-shards.md) | contributor | Plan record for isolated coverage shards and the complete-data gate. |
 | [distribution](distribution.md) | consumer | How mergeCraft is packaged — PyPI, Docker, and git install paths. |
 | [eval-bank](eval-bank.md) | contributor | Eval bank layout, promotion, and CI gate semantics. |
@@ -97,4 +97,4 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 - [.github/CONTRIBUTING.md](../.github/CONTRIBUTING.md)
 - [docs/REVIEW-CHECKS.md](REVIEW-CHECKS.md)
 - [Landing README](../README.md)
-- [llms-full.txt (latest release)](https://github.com/alexhawat/mergeCraft/releases/latest/download/llms-full.txt) — concatenated LLM bundle of core consumer and contributor docs.
+- [llms-full.txt (release v0.1.0a9)](https://github.com/alexhawat/mergeCraft/releases/download/v0.1.0a9/llms-full.txt) — concatenated LLM bundle of core consumer and contributor docs.

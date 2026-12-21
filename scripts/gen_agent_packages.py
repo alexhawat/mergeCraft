@@ -40,7 +40,6 @@ from mergecraft.utils.git_ref import git_ref_exists
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_SKILL = REPO_ROOT / "skills" / "mergecraft" / "SKILL.md"
 HARNESS_MANIFEST = REPO_ROOT / "skills" / "harnesses.yaml"
-SKILLS_LOCK = REPO_ROOT / "skills-lock.json"
 GITHUB_REPO = "alexhawat/mergeCraft"
 _RELATIVE_LINK = re.compile(r"\(\.\./\.\./([^)]+)\)")
 _FRONTMATTER = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
@@ -333,12 +332,11 @@ def main(argv: list[str] | None = None) -> int:
     rendered = render_all(ref=ref)
     package_paths = _package_paths(manifest)
     rows_by_id = _harness_by_id(manifest)
-    tracked_ids = _tracked_harness_ids(manifest)
-
     if args.release_assets is not None:
         _write_release_assets(manifest, rendered, Path(args.release_assets))
         return 0
 
+    tracked_ids = _tracked_harness_ids(manifest)
     tracked_paths = {harness_id: package_paths[harness_id] for harness_id in tracked_ids}
 
     if args.check:

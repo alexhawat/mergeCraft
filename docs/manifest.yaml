@@ -437,7 +437,7 @@ pages:
     audience: contributor
     template: contributor
     generator: null
-    purpose: Filed coverage-metric defect record for issue #824.
+    purpose: "Filed coverage-metric defect record for issue #824."
 
   - path: docs/test-plans/04-observability-eval.md
     audience: contributor

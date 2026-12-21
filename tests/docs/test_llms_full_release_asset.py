@@ -1,4 +1,4 @@
-"""``llms-full.txt`` is built at release and attached, not tracked (D19).
+"""``llms-full.txt`` is built at release and attached, not tracked.
 
 The generator can write into a given directory, ``--check`` validates that the
 generator runs and its output parses, the release workflow attaches the bundle
@@ -8,6 +8,7 @@ the latest release asset.
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -15,8 +16,11 @@ from pathlib import Path
 from tests.ci.workflow_support import REPO_ROOT, read_text
 
 _SCRIPT = REPO_ROOT / "scripts" / "gen_llms_full.py"
+_RELEASE_VERSION = json.loads(
+    (REPO_ROOT / "docs" / "consumer-release.json").read_text(encoding="utf-8")
+)["version"]
 _RELEASE_ASSET_URL = (
-    "https://github.com/alexhawat/mergeCraft/releases/latest/download/llms-full.txt"
+    f"https://github.com/alexhawat/mergeCraft/releases/download/v{_RELEASE_VERSION}/llms-full.txt"
 )
 
 
@@ -76,5 +80,7 @@ def test_docs_links_point_at_the_release_asset() -> None:
     agents = read_text("docs/agents.md")
     assert _RELEASE_ASSET_URL in docs_index
     assert _RELEASE_ASSET_URL in agents
+    assert "releases/latest/download" not in docs_index
+    assert "releases/latest/download" not in agents
     assert "../llms-full.txt" not in docs_index
     assert "../llms-full.txt" not in agents

@@ -55,11 +55,15 @@ def _render_llms_full() -> str:
         if not path.is_file():
             msg = f"missing {rel_path} required for llms-full.txt"
             raise FileNotFoundError(msg)
+        body = path.read_text(encoding="utf-8").rstrip()
+        if not body.strip():
+            msg = f"{rel_path} is empty; cannot build llms-full.txt"
+            raise ValueError(msg)
         parts.extend(
             [
                 f"===== FILE: {rel_path} =====",
                 "",
-                path.read_text(encoding="utf-8").rstrip(),
+                body,
                 "",
             ]
         )
@@ -71,16 +75,15 @@ def _validate_bundle(text: str) -> None:
     if not text.startswith(_GENERATED_HEADER):
         msg = "llms-full bundle is missing the generated header"
         raise ValueError(msg)
-    headers = tuple(_HEADER_LINE.findall(text))
+    matches = list(_HEADER_LINE.finditer(text))
+    headers = tuple(match.group(1) for match in matches)
     if headers != LLMS_FULL_PATHS:
         msg = f"llms-full bundle headers {headers!r} do not match {LLMS_FULL_PATHS!r}"
         raise ValueError(msg)
-    for rel_path in LLMS_FULL_PATHS:
-        marker = f"===== FILE: {rel_path} ====="
-        after = text.split(marker, 1)[1]
-        body = after.split("===== FILE:", 1)[0].strip()
-        if not body:
-            msg = f"llms-full bundle section {rel_path!r} is empty"
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        if not text[match.end() : end].strip():
+            msg = f"llms-full bundle section {match.group(1)!r} is empty"
             raise ValueError(msg)
 
 

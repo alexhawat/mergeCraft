@@ -268,7 +268,7 @@ Everything else — install, scaffold, config, commit, PR — is unattended.
 |---|---|
 | [`AGENTS-mergecraft.md`](../AGENTS-mergecraft.md) | Cross-vendor setup + contribution guidance for Codex, Cursor, Grok Bot, OpenCode, Gemini CLI and Copilot |
 | [`skills/mergecraft/SKILL.md`](../skills/mergecraft/SKILL.md) | Agent-Skills package: setup checklist, CLI map, config keys, troubleshooting |
-| [`llms.txt`](../llms.txt) · [`llms-full.txt` (latest release)](https://github.com/alexhawat/mergeCraft/releases/latest/download/llms-full.txt) | Curated doc map, and the full corpus as a release asset |
+| [`llms.txt`](../llms.txt) · [`llms-full.txt` (latest release)](https://github.com/alexhawat/mergeCraft/releases/download/v0.1.0a9/llms-full.txt) | Curated doc map, and the full corpus as a release asset |
 | [`.claude-plugin/`](../.claude-plugin/plugin.json) · [`commands/`](../commands/) | Claude plugin manifest and `/mergecraft-setup` · `/mergecraft-review` |
 | `mergecraft review --agent` | Versioned JSONL event stream (`run_started` · `phase` · `finding` · `verdict` · `run_finished`) for orchestrators |
 | `mergecraft review --json out.json` | Structured findings on disk |
