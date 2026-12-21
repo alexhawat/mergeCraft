@@ -24,7 +24,7 @@ fields`` and the docstring-scoped parts of ``test_gate_matrix_matches_the_
 worked_example`` that only touch pre-existing ``BenchmarkMetrics`` fields --
 those are D3 regression guards and are expected to already pass.
 
-See ``docs/dev/test-plans/eval-benchmark-b2-gate.md`` for the B2.0 design-gate
+See ``docs/test-plans/eval-benchmark-b2-gate.md`` for the B2.0 design-gate
 resolution this file pins (buggy/clean classification, the inconclusive rule,
 and the exact rate formulas), and ``evals/cases/issue-75-crashed-run-not-
 permissive.md`` for the crashed-run scenario ``test_crashed_run_on_a_buggy_
