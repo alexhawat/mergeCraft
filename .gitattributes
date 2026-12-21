@@ -3,3 +3,12 @@
 llms-full.txt -diff
 docs/dev/** -diff
 docs/plans/** -diff
+skills/claude-code/mergecraft/SKILL.md -diff
+skills/codex/mergecraft/SKILL.md -diff
+skills/copilot/mergecraft/SKILL.md -diff
+skills/cursor/mergecraft/SKILL.md -diff
+skills/gemini-cli/mergecraft/SKILL.md -diff
+skills/grok-bot/mergecraft/SKILL.md -diff
+skills/openclaw/mergecraft/SKILL.md -diff
+skills/opencode/mergecraft/SKILL.md -diff
+skills/hermes/mergecraft/SKILL.md -diff

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.ci.workflow_support import REPO_ROOT
+from tests.ci.workflow_support import REPO_ROOT, job, load_workflow
 from tests.docs.support import load_script_module
 
 _SCRIPT = REPO_ROOT / "scripts" / "check_repo_hygiene.py"
@@ -65,6 +65,18 @@ def _run(module: Any, repo: Path, capsys: pytest.CaptureFixture[str]) -> tuple[i
     code = module.main(["--root", str(repo)])
     captured = capsys.readouterr()
     return code, captured.out + captured.err
+
+
+def test_hygiene_check_runs_for_docs_only_prs() -> None:
+    steps = job(load_workflow("ci.yml"), "static-checks")["steps"]
+    docs_only = [
+        step
+        for step in steps
+        if step.get("run") == "make hygiene-check"
+        and "needs.changes.outputs.code != 'true'" in str(step.get("if", ""))
+        and "needs.changes.outputs.image_only != 'true'" in str(step.get("if", ""))
+    ]
+    assert docs_only, "the docs-only static path must run make hygiene-check"
 
 
 def test_repository_passes_hygiene_check() -> None:

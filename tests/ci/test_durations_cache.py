@@ -85,7 +85,8 @@ def test_ci_shard_restores_the_durations_cache_and_notes_a_miss() -> None:
         step
         for step in steps
         if restore_id in str(step.get("if", ""))
-        and "cache-hit" in str(step.get("if", ""))
+        and "cache-matched-key" in str(step.get("if", ""))
+        and "cache-hit" not in str(step.get("if", ""))
         and ("::notice" in str(step.get("run", "")) or "::warning" in str(step.get("run", "")))
     ]
     assert miss_steps, "a cache miss must print a notice or warning annotation"

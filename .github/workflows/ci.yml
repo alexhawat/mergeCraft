@@ -179,7 +179,7 @@ jobs:
             test-durations-${{ runner.os }}-${{ hashFiles('pyproject.toml', 'uv.lock') }}-
             test-durations-${{ runner.os }}-
       - name: No test durations cache (equal split)
-        if: steps.test_durations.outputs.cache-hit != 'true' && matrix.python != '3.14' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
+        if: steps.test_durations.outputs.cache-matched-key == '' && matrix.python != '3.14' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         run: echo "::warning title=Test durations cache miss::No restored .test_durations; pytest-split uses equal shards until the weekly Test durations workflow saves the cache on main."
       - name: Unit tests (shard ${{ matrix.group }} of 2)
         if: matrix.python != '3.14' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
@@ -290,7 +290,7 @@ jobs:
             test-durations-${{ runner.os }}-${{ hashFiles('pyproject.toml', 'uv.lock') }}-
             test-durations-${{ runner.os }}-
       - name: No test durations cache (equal split)
-        if: steps.test_durations.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
+        if: steps.test_durations.outputs.cache-matched-key == '' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         run: echo "::warning title=Test durations cache miss::No restored .test_durations; pytest-split uses equal shards until the weekly Test durations workflow saves the cache on main."
       - name: Coverage floors and ratchet
         if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
@@ -562,6 +562,9 @@ jobs:
       - name: Docs-check (docs-only PRs)
         if: github.event_name == 'pull_request' && needs.changes.outputs.code != 'true' && needs.changes.outputs.image_only != 'true'
         run: make docs-check
+      - name: Hygiene check (docs-only PRs)
+        if: github.event_name == 'pull_request' && needs.changes.outputs.code != 'true' && needs.changes.outputs.image_only != 'true'
+        run: make hygiene-check
       - name: Docs/skills/eval guards (docs-only PRs)
         if: github.event_name == 'pull_request' && needs.changes.outputs.code != 'true' && needs.changes.outputs.image_only != 'true' && matrix.python == '3.14'
         env:
