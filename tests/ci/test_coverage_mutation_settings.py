@@ -35,7 +35,6 @@ def test_finding_source_is_unchanged_by_this_plan() -> None:
     )
 
 
-@pytest.mark.xfail(reason="green after W7", strict=True)
 def test_docs_state_what_green_does_not_prove() -> None:
     """C-D10: a surviving mutant is evidence; zero survivors is not proof."""
     text = (REPO_ROOT / "docs" / "test-plans" / "crap-mutation-evidence.md").read_text(

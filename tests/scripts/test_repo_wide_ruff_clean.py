@@ -26,7 +26,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 from tests.ci.workflow_support import REPO_ROOT
 
 # The Markdown files the repository-wide format check rejected when the drift
@@ -57,7 +56,6 @@ def _ruff(args: list[str]) -> subprocess.CompletedProcess[str]:
     )
 
 
-@pytest.mark.xfail(reason="green after W7", strict=True)
 def test_markdown_code_blocks_are_formatted() -> None:
     """``ruff format --check`` accepts every Markdown code block the issue lists."""
     root = Path(REPO_ROOT)

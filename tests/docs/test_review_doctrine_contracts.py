@@ -21,8 +21,6 @@ from __future__ import annotations
 
 import re
 
-import pytest
-
 from tests.ci.workflow_support import REPO_ROOT
 
 _DOCTRINE = REPO_ROOT / "docs" / "REVIEW-DOCTRINE.md"
@@ -97,7 +95,6 @@ def test_verification_section_does_not_claim_the_inline_budget_caps_it() -> None
     )
 
 
-@pytest.mark.xfail(reason="green after W7", strict=True)
 def test_python_floor_agrees_with_pyproject() -> None:
     text = _doctrine_text()
     floor = _requires_python_floor()

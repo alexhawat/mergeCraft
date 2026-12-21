@@ -191,7 +191,7 @@ _PD4_FIX_LINKS: tuple[tuple[str, str], ...] = (
     ("docs/trust-policy.md", "../src/mergecraft/config/trust_policy.py"),
     ("docs/trust-policy.md", "../src/mergecraft/analyzers/trust.py"),
     ("docs/trust-policy.md", "../.mergecraft/config.yaml"),
-    ("docs/changelog-archive.md", "../findings-carryover.md"),
+    ("docs/changelog-archive.md", "findings-carryover.md"),
     ("README.md", "docs/glossary.md#trust-tier"),
     ("docs/trust-policy.md", "glossary.md#trust-tier"),
     (
@@ -263,7 +263,6 @@ def test_named_green_links_resolve(source: str, target: str) -> None:
     assert link_resolves(source, target), f"{source} -> {target} must resolve"
 
 
-@pytest.mark.xfail(reason="green after W7", strict=True)
 @pytest.mark.parametrize(("source", "target"), _PD4_FIX_LINKS)
 def test_pd4_fix_targets_resolve(source: str, target: str) -> None:
     assert link_resolves(source, target), f"{source} -> {target} must resolve after PD4 (see PD-D9)"

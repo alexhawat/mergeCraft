@@ -217,7 +217,6 @@ def test_resolve_repo_tool_succeeds_after_make_setup(tool_id: str) -> None:
     assert Path(resolution.path).is_file()
 
 
-@pytest.mark.xfail(reason="green after W7", strict=True)
 def test_knip_and_tsc_skip_documented() -> None:
     """D8 written skip: vendor JS under ``docker/agent-clis``, no first-party ``tsconfig``."""
     assert _LOCAL_ANALYZERS_DOC.is_file(), (

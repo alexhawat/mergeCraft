@@ -105,7 +105,6 @@ def test_main_fails_on_tracked_wave_dot_token(tmp_path: Path) -> None:
     assert module.main() != 0
 
 
-@pytest.mark.xfail(reason="green after W7", strict=True)
 def test_allowlisted_changelog_archive_is_not_an_offense() -> None:
     module = _load_checker()
     text = "Historical note (D14) and Wave plan: archived.\n"
