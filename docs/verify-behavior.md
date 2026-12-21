@@ -258,7 +258,6 @@ mergecraft review --diff changes.patch \
   --verification-report .mergecraft/artifacts/prs/42/verify/report.json
 ```
 
-`mergecraft diff-review` accepts the same `--verification-report` flag.
 The report is nonce-fenced before it reaches any prompt. Behavioural
 results appear in their own `## Behavior verification` section and are
 not code findings. A `blocked` report is rendered and names what is

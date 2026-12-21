@@ -1,4 +1,4 @@
-"""Join corpus case -> diff-review findings -> score_findings() (#140, B3, N5).
+"""Join corpus case -> review findings -> score_findings() (#140, B3, N5).
 
 ``evals/benchmark.py`` (structural decision replay) and ``evals/scoring.py``
 (finding-location precision/recall/F1) are two disconnected halves —
@@ -554,7 +554,7 @@ def _bounded_environment(budget: ReviewBudget | None) -> Iterator[None]:
 
 
 def _default_review_fn(model: str, budget: ReviewBudget | None = None) -> ReviewFn:
-    """Production ``ReviewFn``: run ``diff-review`` in-process for real.
+    """Production ``ReviewFn``: run ``review`` in-process for real.
 
     Not exercised by the RED suite (needs a live provider) — the seam this
     plugs into is what the tests inject a stub at instead (B3.0 finding 4).
@@ -592,10 +592,10 @@ def _default_review_fn(model: str, budget: ReviewBudget | None = None) -> Review
                     )
                 )
             if not result.success:
-                msg = f"{case.case_id}: {result.error or 'diff-review did not succeed'}"
+                msg = f"{case.case_id}: {result.error or 'review did not succeed'}"
                 raise ReviewRunFailed(msg, cost_usd=result.cost_usd)
             if not json_path.is_file():
-                msg = f"{case.case_id}: diff-review succeeded but wrote no findings JSON"
+                msg = f"{case.case_id}: review succeeded but wrote no findings JSON"
                 raise ReviewRunFailed(msg, cost_usd=result.cost_usd)
             try:
                 payload = json.loads(json_path.read_text(encoding="utf-8"))
@@ -669,7 +669,7 @@ def run_full_benchmark(
 
     ``detection_provider``/``detection_model`` are required, not defaulted
     to a specific vendor — the operator's actual configured model (resolved
-    the same way ``diff-review`` resolves ``.mergecraft/config.yaml`` /
+    the same way ``review`` resolves ``.mergecraft/config.yaml`` /
     ``MERGECRAFT_MODEL``) belongs at the CLI layer (``mergecraft eval
     bench``), not hardcoded here. A previous hardcoded default
     (``"claude-sonnet-5"``, a bare id with no provider prefix) also silently

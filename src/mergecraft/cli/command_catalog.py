@@ -25,16 +25,8 @@ COMMAND_TIERS: dict[str, Tier] = {
     "agent": "experimental",
     "agent-local": "experimental",
     "agents": "experimental",
-    "analyzers": "experimental",
-    "ask": "experimental",
-    "audit": "experimental",
     "auth": "core",
-    "cache": "experimental",
-    "capabilities": "experimental",
     "config": "experimental",
-    "context": "experimental",
-    "describe": "experimental",
-    "diff-review": "internal",
     "doctor": "core",
     "eval": "internal",
     "evidence": "experimental",
@@ -63,7 +55,6 @@ COMMAND_TIERS: dict[str, Tier] = {
     "run": "experimental",
     "support-bundle": "experimental",
     "tracing": "experimental",
-    "traces": "experimental",
     "trust": "experimental",
     "update": "experimental",
     "verify-behavior": "experimental",
@@ -120,12 +111,6 @@ _ENTRIES: dict[str, CommandEntry] = {
     ),
     "lens": CommandEntry("lens_cmd", "app", True, "Inspect and test bundled review lenses."),
     "mcp": CommandEntry("mcp_cmd", "app", True, "Serve mergeCraft MCP tools to external clients."),
-    "cache": CommandEntry(
-        "cache_cmd", "app", True, "Inspect and maintain the mergeCraft run cache."
-    ),
-    "context": CommandEntry(
-        "context_cmd", "app", True, "Inspect repository context retrieval for a scope."
-    ),
     "auth": CommandEntry(
         "auth_cmd", "app", True, "Manage provider credentials for the current repository."
     ),
@@ -161,9 +146,6 @@ _ENTRIES: dict[str, CommandEntry] = {
         "app",
         True,
         "Install and diagnose the mergeCraft OpenCode integration.",
-    ),
-    "analyzers": CommandEntry(
-        "analyzers_cmd", "app", True, "Inspect and run the mergeCraft analyzer catalog."
     ),
     "init": CommandEntry(
         "init_cmd",
@@ -204,26 +186,11 @@ _ENTRIES: dict[str, CommandEntry] = {
         False,
         "Reproduce a bug or verify acceptance criteria in a running app.",
     ),
-    "capabilities": CommandEntry(
-        "capabilities_cmd", "run", False, "Print the review-only capability manifest."
-    ),
-    "describe": CommandEntry(
-        "describe_cmd",
-        "run",
-        False,
-        "Print a PR title, summary, walkthrough, risk areas, and testing notes.",
-    ),
     "explain": CommandEntry(
         "explain_cmd",
         "run",
         False,
         "Explain a stored finding or the current working-tree change.",
-    ),
-    "ask": CommandEntry(
-        "ask_cmd",
-        "run",
-        False,
-        "Show a file-line excerpt or canned text; does not call a model.",
     ),
     "replay": CommandEntry(
         "replay_cmd",
@@ -238,12 +205,6 @@ _ENTRIES: dict[str, CommandEntry] = {
         "Preview model chain, toolset, analyzers, and token estimate without provider calls.",
     ),
     "review": CommandEntry(
-        "diff_review_cmd",
-        "run",
-        False,
-        "Review a local git diff offline (no GitHub Action / PR posting).",
-    ),
-    "diff-review": CommandEntry(
         "diff_review_cmd",
         "run",
         False,
@@ -307,19 +268,12 @@ _ENTRIES: dict[str, CommandEntry] = {
     "config": CommandEntry(
         "tracing_cmd", "config_app", True, "Inspect resolved mergeCraft settings."
     ),
-    "traces": CommandEntry(
-        "tracing_cmd",
-        "app",
-        True,
-        "Read back local JSONL traces: mergecraft traces show RUN_ID (mergecraft traces RUN_ID is a synonym).",
-    ),
     "health": CommandEntry(
         "health_cmd",
         "app",
         True,
         "Liveness + telemetry mode — not a readiness probe (emits JSON).",
     ),
-    "audit": CommandEntry("audit_cmd", "app", True, "Audit-log and usage/cost export."),
     "support-bundle": CommandEntry(
         "support_bundle_cmd",
         "app",

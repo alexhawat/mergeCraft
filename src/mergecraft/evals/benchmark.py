@@ -335,7 +335,7 @@ class DetectionMetrics(BaseModel):
     """Live finding-location metrics for one provider/model (B3, N5).
 
     The join `run_structural_replay()`'s own docstring named as a future
-    path: corpus case → `diff-review` findings → `score_findings()` →
+    path: corpus case → `review` findings → `score_findings()` →
     folded here. Optional on `BenchmarkResultSet` — see `skipped_reason`
     for why a run may carry neither `detection` nor a fabricated one.
     """

@@ -4,7 +4,7 @@ Pins D10: append-only JSONL with timestamp, event type, decision/outcome,
 run/artifact ids, and redacted context. MCB-21 (BR7): default persistence is
 outside the workspace via ``resolve_audit_log_path``; legacy
 ``.mergecraft/audit.jsonl`` is read-only fallback. ``load_audit_events`` /
-``mergecraft audit export`` stay the read path; ``policy-audit.json`` remains
+audit export stays the read path; ``policy-audit.json`` remains
 separate.
 """
 
@@ -213,31 +213,6 @@ def test_load_audit_events_reads_producer_output(tmp_path: Path) -> None:
     assert len(events) == 1
     assert events[0]["event_type"] == "policy_block"
     assert events[0]["run_id"] == "run-policy"
-
-
-def test_audit_export_cli_returns_producer_events(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """HK417h: ``mergecraft audit export`` surfaces JSONL written by the producer."""
-    append = _require_append_audit_event()
-    monkeypatch.chdir(tmp_path)
-    append(
-        {
-            "event_type": "blocking_decision",
-            "outcome": "block",
-            "artifact_id": "artifact-cli",
-            "context": {"reason": "test"},
-        },
-        root=tmp_path,
-    )
-    from mergecraft.cli import audit_cmd
-
-    result = runner.invoke(audit_cmd.app, ["export"], env=_DUMB_ENV)
-    assert result.exit_code == 0, result.stdout + result.stderr
-    payload = json.loads(result.stdout)["events"]
-    assert isinstance(payload, list)
-    assert len(payload) == 1
-    assert payload[0]["artifact_id"] == "artifact-cli"
 
 
 def test_record_blocking_decision_appends_audit_event(tmp_path: Path) -> None:

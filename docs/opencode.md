@@ -19,7 +19,7 @@ by copying from there; the experimental `mergecraft opencode install` automates 
 | Review only staged changes | `/mergecraft/review-staged` |
 | Review a pull request | `/mergecraft/review-pr <n>` |
 | Security-only pass | `/mergecraft/review-security` |
-| Cheap deterministic pass | `/mergecraft/review-quick` |
+| Prompt preview, no model call | `/mergecraft/review-quick` |
 | A third-party gateway model | `/mergecraft/review-thirdparty <provider/model>` |
 | Inspect the prompt without a model call | `/mergecraft/review-dry` |
 | Fix findings and re-review | `/mergecraft/apply-findings` |
@@ -60,7 +60,7 @@ The engine decides who reviews and how much evidence is gathered.
 | `cli` | `mergecraft review --agent`, JSONL findings | CLI | mergecraft provider |
 | `deep` | analyzers → JEV screen → reviewer → verifier → evidence | CLI + provider | mergecraft provider |
 | `mcp` | public MCP `review_change` → `inspect_finding` | CLI + MCP | mergecraft provider |
-| `quick` | deterministic analyzers only | CLI | none |
+| `quick` | prompt preview (no analyzers) | CLI | none |
 | `thirdparty` | pins a gateway on the `opencode` harness, then `deep` | CLI + endpoint | gateway |
 
 `native` is the default because it is free of mergecraft provider cost and works

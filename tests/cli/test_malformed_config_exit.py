@@ -28,8 +28,6 @@ _COMMANDS = [
     ["model", "list"],
     ["models", "show"],
     ["jev", "status"],
-    ["describe"],
-    ["analyzers", "list"],
     ["config", "tracing"],
 ]
 

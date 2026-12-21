@@ -47,7 +47,6 @@ _UNSUPPORTED = [path for path, command in _LEAVES if json_capability(command, pa
 # one schema-versioned JSON document on stdout under the root flag.
 _JSON_READERS = [
     ("version",),
-    ("capabilities",),
     ("explain",),
     ("provider", "status"),
     ("memory", "list"),
