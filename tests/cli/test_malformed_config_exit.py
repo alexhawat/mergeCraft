@@ -19,12 +19,15 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 _COMMANDS = [
+    ["trust", "show"],
+    ["plan"],
     ["agent", "list"],
     ["agents", "list"],
     ["provider", "list"],
     ["provider", "status"],
     ["model", "list"],
     ["models", "show"],
+    ["jev", "status"],
     ["config", "tracing"],
 ]
 
@@ -57,9 +60,7 @@ def test_malformed_config_exits_with_configuration_code(
     assert "config.yaml" in output
 
 
-@pytest.mark.parametrize(
-    "argv", [["agents", "list"], ["models", "show"]], ids=["agents-list", "models-show"]
-)
+@pytest.mark.parametrize("argv", [["agents", "list"], ["plan"]], ids=["agents-list", "plan"])
 def test_missing_mergecraft_config_file_is_a_configuration_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, argv: list[str]
 ) -> None:
