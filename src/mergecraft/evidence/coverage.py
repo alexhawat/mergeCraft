@@ -45,6 +45,7 @@ Exports:
     coverage_summary_line: The one line the checks and the record show.
     coverage_gate_reason: The outcome reason for an incomplete run, per policy.
     fresh_approval_gap: Why this coverage cannot back a fresh approval, whatever the policy.
+    state_fresh_approval_gap: The same question for a run's state.
     coverage_policy: ``review.coverage.onIncomplete`` from the pinned settings.
 """
 
@@ -500,6 +501,20 @@ def fresh_approval_gap(section: CoverageSection | None) -> str | None:
     return None
 
 
+def state_fresh_approval_gap(state: ToolState) -> str | None:
+    """Return why this run's read evidence cannot back a formal APPROVE, or ``None``.
+
+    The run-state form of :func:`fresh_approval_gap`, asked by every path that can
+    post an APPROVE review. **Total**: an accounting error is a reason to withhold.
+    """
+    try:
+        gap = fresh_approval_gap(coverage_section_for_state(state))
+    except Exception as exc:  # accounting is evidence, never a new way to crash a run
+        logger.warning("changed-line coverage could not be accounted for: {}", exc)
+        return "Changed-line coverage accounting failed"
+    return None if gap is None else f"changed-line coverage is incomplete: {gap}"
+
+
 def coverage_policy(ctx: ToolContext, *, fallback: RepoSettings | None = None) -> OnIncomplete:
     """Return ``review.coverage.onIncomplete`` from the pinned settings snapshot.
 
@@ -523,4 +538,5 @@ __all__ = [
     "coverage_summary_line",
     "coverage_universe",
     "fresh_approval_gap",
+    "state_fresh_approval_gap",
 ]

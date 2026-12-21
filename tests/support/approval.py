@@ -62,3 +62,24 @@ def packet_approval(
         tier=tier,
         accepted_verdict=None if verdict is None else accepted_verdict(bound, verdict),
     )
+
+
+def record_read_evidence(ctx: Any) -> None:
+    """Give a synthetic run the read evidence a formal approval needs.
+
+    A fixture that has no diff gets a one-hunk diff, and the diff is recorded as
+    read in full, so a test about another approval condition is not held back by
+    the changed-line coverage rule.
+    """
+    from pathlib import Path
+
+    from mergecraft.evidence.trajectory import record_driver_read
+    from mergecraft.mcp.tool_state import primary_repo_state
+    from tests.support.publication import unified_diff
+
+    repo = primary_repo_state(ctx.tool_state)
+    if not repo.diff_path:
+        path = Path(ctx.tmpdir) / "read-evidence.diff"
+        path.write_text(unified_diff("src/read_evidence.py", start=1, count=1), encoding="utf-8")
+        repo.diff_path = str(path)
+    record_driver_read(ctx.tool_state, path=repo.diff_path)

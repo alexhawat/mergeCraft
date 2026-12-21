@@ -139,23 +139,6 @@ def _coverage_gate_reason(tool_context: ToolContext, settings: RepoSettings) -> 
         return "Changed-line coverage accounting failed"
 
 
-def _fresh_approval_gap(tool_context: ToolContext) -> str | None:
-    """Return why a formal APPROVE must be withheld for want of read evidence.
-
-    ``review.coverage.onIncomplete: warn`` keeps the run's outcome, so the outcome
-    alone would still let an ``approve`` verdict post as an APPROVE review while the
-    approval check goes neutral. Both ask the same question here.
-    """
-    from mergecraft.evidence.coverage import coverage_section_for_state, fresh_approval_gap
-
-    try:
-        gap = fresh_approval_gap(coverage_section_for_state(tool_context.tool_state))
-    except Exception as exc:  # accounting is evidence, never a new way to crash a run
-        logger.warning("changed-line coverage could not be accounted for: {}", exc)
-        return "Changed-line coverage accounting failed"
-    return None if gap is None else f"changed-line coverage is incomplete: {gap}"
-
-
 async def _finalize(
     ctx: RunContext,
     result: AgentResult | SkipAgentReview | LiteAgentReview,
@@ -410,7 +393,11 @@ async def _resolve_action_outcome(
     agent_result = inputs.result
     review_before_publication = tool_state.review
     if not isinstance(result, (SkipAgentReview, LiteAgentReview)):
-        withheld = approval_withheld_reason(inputs) or _fresh_approval_gap(tool_context)
+        from mergecraft.evidence.coverage import state_fresh_approval_gap
+
+        # ``onIncomplete: warn`` keeps the outcome ``passed``, so the outcome alone
+        # would still let an ``approve`` post as an APPROVE for an unread change.
+        withheld = approval_withheld_reason(inputs) or state_fresh_approval_gap(tool_state)
         if (
             withheld is not None
             and tool_state.terminal_submission is not None
