@@ -35,7 +35,7 @@ mergecraft workflow sync --check      # exits non-zero when a roster model has n
 | `refresh token was already used` (ChatGPT subscription login) | `CODEX_AUTH_JSON` rotates its refresh token on use, and the Action does not write the refreshed login back. | Re-run `mergecraft provider auth openai`, or switch to `OPENAI_API_KEY`, which does not expire ([authentication](authentication.md)). |
 | `mergecraft review` finds no credential after `provider auth` | The default scope is `github`, which stores an Actions secret and writes no local credential. | Add `--scope local` (or `--scope both`), or use `--dry-run` to print the prompt without calling a model. |
 | `gh` errors during `provider auth` | `--scope github` and `--scope both` call `gh secret set`. | `gh auth login`, or use `--scope local`. |
-| A model is skipped | There is no credential for that model's provider. | experimental `mergecraft models list`, then authenticate that provider. | |
+| A model is skipped | There is no credential for that model's provider. | experimental `mergecraft models list`, then authenticate that provider. |
 
 ## Results and exit codes
 
@@ -45,7 +45,7 @@ Exit codes are contractual; the full table is [EXIT-CODES](EXIT-CODES.md).
 |------|---------|------------|
 | `10` / `11` | Non-blocking / blocking findings | Read the findings. `11` fails the merge gate by design. |
 | `20` | Inconclusive: no verdict was reached | Re-run. Typical causes are a model that returned no structured output, or hunks that never reached the reviewer (the check is `neutral`). To report a coverage gap without making the run inconclusive, set `review.coverage.onIncomplete: warn` ([REVIEW-CHECKS](REVIEW-CHECKS.md)). |
-| `30` | Configuration error | experimental `mergecraft config validate`. | A YAML syntax error, an unknown key on a security or runtime block, or a duplicate key aborts the run on purpose ([config failure policy](config-failure-policy.md)). |
+| `30` | Configuration error | experimental `mergecraft config validate`. A YAML syntax error, an unknown key on a security or runtime block, or a duplicate key aborts the run on purpose ([config failure policy](config-failure-policy.md)). |
 | `40` | Provider or infrastructure failure | Check the provider credential and quota, then re-run. |
 | `50` | Timed out | Raise the Action `timeout` input or shrink the change ([action reference](action-reference.md)). |
 

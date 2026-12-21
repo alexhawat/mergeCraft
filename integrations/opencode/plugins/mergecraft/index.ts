@@ -102,7 +102,7 @@ function engineInstruction(engine: Engine): string {
     case "mcp":
       return "Call the mergecraft MCP tools: `review_change`, then `inspect_finding` / `explain_finding`."
     case "quick":
-      return "Run `mergecraft review --dry-run` to print the analyzer plan without a model call; report this as analyzers-only. The analyzer catalog runs inside `mergecraft review`."
+      return "Run only `mergecraft analyzers detect` and `mergecraft analyzers run <id>`; report this as analyzers-only."
     default:
       return "Review the current change directly and grade it; do not shell out to mergecraft."
   }
