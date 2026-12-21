@@ -26,9 +26,10 @@ async def _execute_tool(tool: ToolSpec, arguments: dict[str, Any]) -> Any:
 
 
 def _wait_for_file(path: Path) -> None:
-    assert wait_until(path.exists, timeout_s=5, interval_s=0.005), (
-        f"child did not create {path.name}"
-    )
+    # The file exists before its content does, and a cancelled child never writes it.
+    assert wait_until(
+        lambda: path.is_file() and path.stat().st_size > 0, timeout_s=5, interval_s=0.005
+    ), f"child did not write {path.name}"
 
 
 async def _dispatch(spec: ToolSpec, *, ctx: Any = None) -> dict[str, Any]:
