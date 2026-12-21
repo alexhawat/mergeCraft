@@ -543,8 +543,7 @@ def run(
         False,
         "--use-cache/--no-use-cache",
         help=(
-            "Read and write the local review result cache for this diff "
-            "(same policy as --resume; uses the separate review-result cache)."
+            "Read and write the local review result cache for this diff (same policy as --resume)."
         ),
         rich_help_panel=_PANEL_OUTPUT,
     ),

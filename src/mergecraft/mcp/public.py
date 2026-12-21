@@ -383,7 +383,7 @@ def explain_finding_tool(ctx: ToolContext) -> ToolSpec:
         tool_class=ToolClass.REVIEW_READ,
         description=(
             "Explain one finding with its evidence packet and verifier state. "
-            "Do not use for whole-change summaries — call without a finding id on the CLI."
+            "Do not use for whole-change summaries."
         ),
         input_schema={
             **_OBJECT_SCHEMA,

@@ -42,7 +42,7 @@ event  ->  setup  ->  trust tier  ->  analyzers  ->  triage / skip gates
 | `policy/`, `review_policy/` | Policy-as-code rules, scoping and enforcement ([policy evidence](policy-evidence.md)). |
 | `memory/`, `evals/` | [Learnings](glossary.md#learnings), review memory, and the file-backed eval bank ([eval bank](eval-bank.md)). |
 | `tracing/` | Optional span export to JSONL, Logfire or OTLP ([tracing](TRACING.md)). |
-| `security/`, `reliability/`, `enterprise/` | Network-boundary and publication surfaces, redacted diagnostic bundles, self-hosted controls. The Action writes audit events inside its run container but does not keep them; the audit log stays under the local user's data directory on the machine that ran the CLI. |
+| `security/`, `reliability/`, `enterprise/` | Network-boundary and publication surfaces, recovery cleanup, self-hosted controls. The Action writes audit events inside its run container but does not keep them; the audit log stays under the local user's data directory on the machine that ran the CLI. |
 | `mcp/`, `capabilities/` | The review-only tool surface shared by the public stdio MCP server and the reviewer's in-run MCP tools ([MCP](mcp.md)). The legacy publication tool is defined in `mcp/review.py`. |
 | `cli/` | The Typer command tree; the generated reference is [cli](cli.md), and exit codes are in [EXIT-CODES](EXIT-CODES.md). |
 | `friend/` | The experimental local pipeline editor server (`mergecraft friend`): a loopback FastAPI app behind one request guard, one JSON router per feature, and the browser files it serves ([friend](friend.md)). |

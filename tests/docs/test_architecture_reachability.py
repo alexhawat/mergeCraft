@@ -200,6 +200,7 @@ def test_cli_only_rows_are_unreachable_from_the_action() -> None:
         for cited in _cited_paths(row)
         if _in_closure(cited, action) or not _in_closure(cited, cli)
     ]
+    assert _data_rows(), "the stage table has no rows"
     assert not problems, problems
 
 
@@ -234,6 +235,7 @@ def test_deferred_rows_name_their_switch() -> None:
         problems.extend(
             f"{module.__name__} has no {name}" for name in functions if not hasattr(module, name)
         )
+    assert _data_rows(), "the stage table has no rows"
     assert not problems, problems
 
 

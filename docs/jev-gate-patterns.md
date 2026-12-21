@@ -41,7 +41,7 @@ Each call carries the pack's question set plus a `state` object.
 `filter_state_for_pack` drops every field the pack does not list in
 `pack_registry.PACK_REGISTRY`. On the untrusted tier, string fields are wrapped
 in a nonce fence before they are sent. The content is still sent, and nothing
-is redacted, so a secret in the diff or the page reaches TypeSafe.
+is redacted, so a secret in the diff reaches TypeSafe.
 
 | Pack | Fields sent | Sent by | How often |
 | --- | --- | --- | --- |

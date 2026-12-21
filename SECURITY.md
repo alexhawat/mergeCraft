@@ -78,9 +78,7 @@ TypeSafe's hosted System One API (`https://api.typesafe.ai`) with your
   untrusted run the text is fenced as untrusted, but it is still sent. The
   answer is shown as an advisory section of the run record and never changes
   the approval. With `risk.mode: jev` the Action also sends an excerpt of the
-  PR diff before the review starts;
-- The removed `verify-behavior` feature is not shipped; offline review sends no behaviour-verification report.
-  reproduction claim together with the page text it observed.
+  PR diff before the review starts.
 
 mergeCraft keeps only the fields each question pack needs, but it does not
 redact that content, so secrets in the diff go too. Leave `jev.enabled` off

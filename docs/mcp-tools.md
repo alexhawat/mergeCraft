@@ -91,7 +91,7 @@ Return structured metadata for one finding by MC- short id or fingerprint. Do no
 
 ## `explain_finding`
 
-Explain one finding with its evidence packet and verifier state. Do not use for whole-change summaries — call without a finding id on the CLI.
+Explain one finding with its evidence packet and verifier state. Do not use for whole-change summaries.
 
 ### Input schema
 

@@ -42,6 +42,7 @@ from mergecraft.evals.benchmark import (
 )
 from mergecraft.evals.live_run import (
     BASELINE_FILENAME,
+    PATCH_CANDIDATES,
     SKIP_REASON_NO_CASES,
     SKIP_REASON_NO_CREDENTIAL,
     DetectionCase,
@@ -58,6 +59,11 @@ from mergecraft.evals.store import Case, add_case
 from mergecraft.utils.learnings import LearningProvenance
 
 _WHEN = datetime(2026, 8, 15, 12, 0, 0, tzinfo=UTC)
+
+# Copied from `_PATCH_CANDIDATES` in `src/mergecraft/harbor/agent.py`. Not imported: that module
+# needs the optional `harbor` extra.
+_HARBOR_PATCH_CANDIDATES = ("task.patch", "changes.patch", "diff.patch", "review.patch")
+
 
 # ── bank-case fixtures (structural replay side, unchanged B1/B2 machinery) ──
 
@@ -393,6 +399,10 @@ def test_discover_detection_cases_on_a_missing_dir_returns_empty(tmp_path: Path)
 
 
 # ── B3.0 finding 1: patch-filename reuse, verbatim, not extended ──
+
+
+def test_patch_candidates_matches_harbor_agent_verbatim() -> None:
+    assert PATCH_CANDIDATES == _HARBOR_PATCH_CANDIDATES
 
 
 # ── B3.1 bullet 4: BenchmarkResultSet forward-compat (D3) ──

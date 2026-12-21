@@ -26,16 +26,17 @@ Exports:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Mapping, Sequence
 
     from mergecraft.utils.github import GitHubClient
 
-    Refuse = Callable[[str], Exception]
-    """Build the caller's refusal from a detail line; the helpers raise what it returns."""
+Refuse = Callable[[str], Exception]
+"""Build the caller's refusal from a detail line; the helpers raise what it returns."""
 
 
 def workflow_path(value: object) -> str:
