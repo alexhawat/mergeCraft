@@ -3,12 +3,11 @@
 The generator can write into a given directory, ``--check`` validates that the
 generator runs and its output parses, the release workflow attaches the bundle
 and no longer stages it for a merge-back commit, and the two docs links point at
-the latest release asset.
+the latest release page.
 """
 
 from __future__ import annotations
 
-import json
 import subprocess
 import sys
 from pathlib import Path
@@ -16,12 +15,7 @@ from pathlib import Path
 from tests.ci.workflow_support import REPO_ROOT, read_text
 
 _SCRIPT = REPO_ROOT / "scripts" / "gen_llms_full.py"
-_RELEASE_VERSION = json.loads(
-    (REPO_ROOT / "docs" / "consumer-release.json").read_text(encoding="utf-8")
-)["version"]
-_RELEASE_ASSET_URL = (
-    f"https://github.com/alexhawat/mergeCraft/releases/download/v{_RELEASE_VERSION}/llms-full.txt"
-)
+_RELEASE_PAGE_URL = "https://github.com/alexhawat/mergeCraft/releases/latest"
 
 
 def _run(*args: str) -> subprocess.CompletedProcess[str]:
@@ -78,9 +72,11 @@ def test_release_attaches_the_bundle_and_does_not_git_add_it() -> None:
 def test_docs_links_point_at_the_release_asset() -> None:
     docs_index = read_text("docs/README.md")
     agents = read_text("docs/agents.md")
-    assert _RELEASE_ASSET_URL in docs_index
-    assert _RELEASE_ASSET_URL in agents
+    assert _RELEASE_PAGE_URL in docs_index
+    assert _RELEASE_PAGE_URL in agents
     assert "releases/latest/download" not in docs_index
     assert "releases/latest/download" not in agents
+    assert "releases/download/v0.1.0a9" not in docs_index
+    assert "releases/download/v0.1.0a9" not in agents
     assert "../llms-full.txt" not in docs_index
     assert "../llms-full.txt" not in agents

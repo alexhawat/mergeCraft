@@ -97,4 +97,4 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 - [.github/CONTRIBUTING.md](../.github/CONTRIBUTING.md)
 - [docs/REVIEW-CHECKS.md](REVIEW-CHECKS.md)
 - [Landing README](../README.md)
-- [llms-full.txt (release v0.1.0a9)](https://github.com/alexhawat/mergeCraft/releases/download/v0.1.0a9/llms-full.txt) — concatenated LLM bundle of core consumer and contributor docs.
+- [llms-full.txt (latest release)](https://github.com/alexhawat/mergeCraft/releases/latest) — concatenated LLM bundle of core consumer and contributor docs.

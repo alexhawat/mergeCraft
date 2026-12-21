@@ -70,10 +70,10 @@ harnesses:
       cp -R /tmp/mergecraft-src/integrations/opencode/agents   .opencode/
       cp -R /tmp/mergecraft-src/integrations/opencode/plugins  .opencode/
       mkdir -p .opencode/skills
-      curl -fsSL -o /tmp/mergecraft-skill-opencode.tar.gz \
-        https://github.com/alexhawat/mergeCraft/releases/download/<ref>/mergecraft-skill-opencode.tar.gz
-      tar -xzf /tmp/mergecraft-skill-opencode.tar.gz -C .opencode/skills
-      rm -rf /tmp/mergecraft-src /tmp/mergecraft-skill-opencode.tar.gz
+      # Download mergecraft-skill-opencode.tar.gz from the latest release:
+      # https://github.com/alexhawat/mergeCraft/releases/latest
+      tar -xzf /path/to/mergecraft-skill-opencode.tar.gz -C .opencode/skills
+      rm -rf /tmp/mergecraft-src
       ```
 
       Then add the ``mcp.servers.mergecraft`` block from
@@ -118,7 +118,9 @@ harnesses:
       ``skills/`` tree. Install this package with:
 
       ```bash
-      hermes skills install https://github.com/alexhawat/mergeCraft/releases/download/<ref>/mergecraft-skill-hermes.tar.gz
+      # Download mergecraft-skill-hermes.tar.gz from the latest release:
+      # https://github.com/alexhawat/mergeCraft/releases/latest
+      hermes skills install /path/to/mergecraft-skill-hermes.tar.gz
       ```
 
       mergeCraft has no built-in Nous provider, but Nous Portal is OpenAI-compatible:

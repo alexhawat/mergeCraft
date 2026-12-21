@@ -92,6 +92,18 @@ def test_ci_shard_restores_the_durations_cache_and_notes_a_miss() -> None:
     assert "duration" in str(miss_steps[0].get("run", "")).lower()
 
 
+def test_coverage_gate_restores_the_durations_cache() -> None:
+    steps = _steps(load_workflow("ci.yml"), "coverage-gate")
+    restores = [
+        step
+        for step in steps
+        if str(step.get("uses", "")).startswith("actions/cache/restore@")
+        and _DURATIONS in str((step.get("with") or {}).get("path", ""))
+    ]
+    assert len(restores) == 1, "the coverage gate must restore .test_durations once"
+    assert (restores[0].get("with") or {}).get("restore-keys")
+
+
 def test_ci_static_no_longer_names_the_durations_check() -> None:
     makefile = read_text("Makefile")
     assert "test-durations-check" not in makefile_prerequisite_tokens(makefile, "ci-static")

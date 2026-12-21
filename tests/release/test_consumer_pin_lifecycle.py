@@ -12,7 +12,6 @@ import pytest
 import yaml
 from scripts.consumer_install_pins import (
     INSTALL_PIN,
-    RELEASE_ASSET,
     RELEASE_DOCS,
     SECURITY_DOC,
     SUPPORTED_RELEASE,
@@ -34,17 +33,6 @@ def _assert_consumers(root: Path, expected: str, monkeypatch: pytest.MonkeyPatch
         text = path.read_text()
         assert set(INSTALL_PIN.findall(text)) == {expected}, path
         assert set(RELEASE_DOCS.findall(text)) == {expected}, path
-    asset_mismatches = [
-        (path, set(RELEASE_ASSET.findall(text)))
-        for path in paths
-        if (text := path.read_text())
-        and (found := set(RELEASE_ASSET.findall(text)))
-        and found != {expected}
-    ]
-    assert not asset_mismatches, f"release-asset links drifted: {asset_mismatches}"
-    assert any(RELEASE_ASSET.findall(path.read_text()) for path in paths), (
-        "the release surfaces must carry a release-asset link"
-    )
     assert SUPPORTED_RELEASE.findall((root / SECURITY_DOC).read_text()) == [expected]
     lock = json.loads((root / "skills-lock.json").read_text())
     entries = [
