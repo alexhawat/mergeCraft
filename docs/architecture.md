@@ -32,6 +32,8 @@ event  ->  setup  ->  trust tier  ->  analyzers  ->  triage / skip gates
 | [Typed findings](glossary.md#typed-finding) | One schema for analyzer and model findings: severity, location, evidence, scope. | `findings/`, `evidence/`, `review_taxonomy.py` | Action |
 | Verdict | `mergecraft-approval` is a pure function of typed findings, run state and trust tier, never of prose. | `agents/gates.py` (`decide_approval`), `review_checks.py`, `review/pipeline/finalize.py`, `run_outcome.py`; [REVIEW-CHECKS](REVIEW-CHECKS.md) | Action |
 | Publish | Inline comments, the `mergecraft` and `mergecraft-approval` checks, optional SARIF upload, the run record, and the [evidence packet](glossary.md#evidence-packet). | `action/review_finalize.py` (post-run validation), `action/review_publish.py` (checks and packet), `action/review_verdict.py` (formal verdict), `mcp/review_publish.py` (GitHub review and receipt), `mcp/review_body.py` (review rendering), `mcp/review_threads.py` (fixed finding threads), `action/review_record.py` (run record), `evidence/run_packet.py`, `utils/code_scanning.py` (SARIF) | Action |
+| Behaviour verification (CLI-only, `mergecraft verify-behavior`) | Reproduces a bug or verifies acceptance criteria in a running app; the Action never runs it. | `verify/runner.py`, `browser/` | CLI-only |
+| Screenshots (deferred) | Persisting a screenshot from a verification run is switched off until pixel redaction exists. | `verify/runner.py` (`_screenshots_allowed`) | deferred |
 
 ## Supporting packages
 
@@ -42,10 +44,11 @@ event  ->  setup  ->  trust tier  ->  analyzers  ->  triage / skip gates
 | `policy/`, `review_policy/` | Policy-as-code rules, scoping and enforcement ([policy evidence](policy-evidence.md)). |
 | `memory/`, `evals/` | [Learnings](glossary.md#learnings), review memory, and the file-backed eval bank ([eval bank](eval-bank.md)). |
 | `tracing/` | Optional span export to JSONL, Logfire or OTLP ([tracing](TRACING.md)). |
-| `security/`, `reliability/`, `enterprise/` | Network-boundary and publication surfaces, redacted diagnostic bundles, self-hosted controls. The Action writes audit events inside its run container but does not keep them; the audit log stays under the local user's data directory on the machine that ran the CLI. |
+| `security/`, `reliability/`, `enterprise/` | Network-boundary and publication surfaces, redacted diagnostic bundles, self-hosted controls. The Action writes audit events inside its run container but does not keep them; the audit log stays under the local user's data directory on the machine that ran the CLI, and the support bundle and health inspection are CLI-only and experimental. |
 | `mcp/`, `capabilities/` | The review-only tool surface shared by the public stdio MCP server and the reviewer's in-run MCP tools ([MCP](mcp.md)). The legacy publication tool is defined in `mcp/review.py`. |
+| `verify/`, `browser/` | Behaviour verification ([verify-behavior](verify-behavior.md)); CLI only, and screenshots are disabled. |
 | `cli/` | The Typer command tree; the generated reference is [cli](cli.md), and exit codes are in [EXIT-CODES](EXIT-CODES.md). |
-| `friend/` | The experimental local pipeline editor server (`mergecraft friend`): a loopback FastAPI app behind one request guard, one JSON router per feature, and the browser files it serves ([friend](friend.md)). |
+| `friend/` | The local pipeline editor server (`mergecraft friend`): a loopback FastAPI app behind one request guard, one JSON router per feature, and the browser files it serves ([friend](friend.md)). |
 
 ## Repeated API reads within a run
 

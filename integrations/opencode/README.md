@@ -32,7 +32,7 @@ default in the plugin options.
 | `cli` | `/mergecraft/review-cli` | `mergecraft review --agent` (JSONL findings) | mergecraft CLI |
 | `deep` | `/mergecraft/review-deep` | deterministic analyzers + LLM reviewer + verifier + evidence | mergecraft CLI + a provider |
 | `mcp` | `/mergecraft/review-mcp` | Public MCP `review_change` → `inspect_finding` | mergecraft CLI + MCP server |
-| `quick` | `/mergecraft/review-quick` | Deterministic analyzers only, no LLM call | mergecraft CLI |
+| `quick` | `/mergecraft/review-quick` | Prompt preview only: no analyzers, no LLM call | mergecraft CLI |
 | `thirdparty` | `/mergecraft/review-thirdparty <provider/model>` | Pins a third-party gateway on the `opencode` harness, then `deep` | mergecraft CLI + endpoint |
 
 The default engine is `native` because it costs no mergecraft provider tokens.
