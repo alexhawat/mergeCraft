@@ -53,13 +53,13 @@ pages:
     audience: consumer
     template: consumer
     generator: null
-    purpose: "mergecraft friend: the local pipeline editor server, its page, and its security model."
+    purpose: "Experimental mergecraft friend: the local pipeline editor server, its page, and its security model."
 
   - path: docs/verify-behavior.md
     audience: consumer
     template: consumer
     generator: null
-    purpose: "mergecraft verify-behavior and review --verification-report: flags, trust rule, artifact layout."
+    purpose: "Experimental mergecraft verify-behavior and review --verification-report: flags, trust rule, artifact layout."
 
   - path: docs/action-reference.md
     audience: consumer

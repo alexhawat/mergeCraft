@@ -15,11 +15,7 @@ _ENV = {"NO_COLOR": "1", "TERM": "dumb"}
 _UNKNOWN_IDS = [
     ("agent", "show", "nobody"),
     ("agent-local", "show", "nobody"),
-    ("lens", "show", "nolens"),
-    ("memory", "show", "nope"),
     ("eval", "replay", "nocase"),
-    ("evidence", "show", "nope"),
-    ("requirements", "explain", "nope"),
 ]
 
 
@@ -39,8 +35,6 @@ def test_unknown_id_exits_with_the_usage_code(
 @pytest.mark.parametrize(
     ("args", "diagnostic"),
     [
-        (["trust", "set-self-review", "bogus"], "invalid level"),
-        (["trust", "set-agent-sandbox", "bogus"], "invalid tier"),
         (["agents", "show", "bogus"], "unknown role"),
         (
             ["eval", "adjudicate", "sample.json", "--id", "issue", "--by", "bogus"],

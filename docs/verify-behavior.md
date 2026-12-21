@@ -8,7 +8,7 @@ not a typed finding: a behavioural mismatch has no diff line to anchor to.
 
 ## Command
 
-`mergecraft verify-behavior` reproduces a bug or verifies acceptance criteria
+The experimental `mergecraft verify-behavior` command reproduces a bug or verifies acceptance criteria
 against a running app. Invoking the CLI is the opt-in.
 `verify_behavior.enabled: false` in `.mergecraft/config.yaml` is a kill
 switch and refuses the run (report status `skipped`). The command is
@@ -58,7 +58,7 @@ relative artifact paths are still relative to that invocation directory.
 ### Verify a feature
 
 ```bash
-# Start Chrome with remote debugging, then:
+# Experimental command: start Chrome with remote debugging, then
 export MERGECRAFT_CDP_URL=http://127.0.0.1:9222
 mergecraft verify-behavior \
   --mode verify \
@@ -100,6 +100,7 @@ actions:
 ### Reproduce a bug
 
 ```bash
+# Experimental command
 mergecraft verify-behavior \
   --mode reproduce \
   --url http://127.0.0.1:8765/ \

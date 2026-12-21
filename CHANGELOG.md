@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The supported command surface is the 21-command operator cut list; every kept experimental command now says "experimental" wherever a consumer doc or shipped skill names it, and the removed commands' docs, generated rows, and tests are gone.
 - Test honesty ratchets now only fall: `scripts/lint_test_honesty.py` rejects
   `pytest.raises(Exception)` / `BaseException` (including tuple and alias spellings), treats a
   guarded `for` loop as unconditional, refuses stale baseline entries, and no longer accepts
@@ -50,6 +51,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   request identifiers plus organisation and project ids with placeholders and counts. The
   operator runbook documents the capture commands and the corpus's remaining limits; Codex and
   OpenCode recordings still require the operator's live keys.
+
+### Removed
+
+- Removed the `traces` command; read local JSONL trace files directly under `MERGECRAFT_TRACE_DIR`.
+- Removed the `cache` command; the run cache still obeys `MERGECRAFT_CACHE_DIR` and its byte ceiling.
+- Removed the `plan` command; use `mergecraft review --dry-run` to preview the prompt, analyzers, and token estimate.
+- Removed the `describe` command; use `mergecraft review` for the review output.
+- Removed the `explain` command; read the finding's evidence packet or use the public MCP `explain_finding` tool.
+- Removed the `analyzers` command; analyzers run inside `mergecraft review` and the catalog is in `docs/ANALYZERS.md`.
+- Removed the `support-bundle` command; the Action keeps audit events in its run container and the audit log is under the local data directory.
+- Removed the `trust` command; edit `trust.agentSandbox` and `trust.selfReview` in `.mergecraft/config.yaml`.
+- Removed the `policy` command; review enforces `.mergecraft/policy/rules.yaml` and its rules are edited directly.
+- Removed the `lens` command; the bundled lens registry serves `mergecraft review` and is documented with the review lenses.
+- Removed the `jev` command; configure `jev.enabled`, `jev.packs`, and `jev.thresholds` in `.mergecraft/config.yaml`.
+- Removed the `profile` command; named profile bundles remain available on the `mcp` command.
+- Removed the `learnings` command; edit `.mergecraft/learnings.md` directly.
+- Removed the `memory` command; edit `.mergecraft/learnings.md` directly (or through the `friend` editor).
+- Removed the `run` command; inspect stored review artifacts and JSONL traces directly.
+- Removed the `replay` command; use `mergecraft eval replay` for eval cases and read stored review artifacts directly.
+- Removed the `evidence` command; inspect the evidence packet written to the review artifacts.
+- Removed the `report` command; read the evidence packet JSON files directly.
+- Removed the `context` command; review still retrieves repository context and records it in the evidence packet.
+- Removed the `requirements` command; requirements are ingested during `mergecraft review`.
+- Removed the `xrepo` command; linked-repo review runs inside `mergecraft review` from `.mergecraft/linked-repos.yaml`.
+- Removed the `audit` command; the enterprise audit JSONL stays on disk for direct inspection.
+- Removed the `ask` command; use the read tools during `mergecraft review`.
+- Removed the `capabilities` command; read `docs/mcp-tools.md` or call the public MCP `get_capabilities` tool.
+- Removed the `health` command; use `mergecraft doctor` for diagnostics.
+- Removed the `watch` command; no replacement is provided.
+- Removed the `verify-behavior` command and its `--verification-report` offline review option; no replacement is provided.
+- Removed the `diff-review` alias; use `mergecraft review`.
+- Removed the `mergecraft.yes` package with the `watch` command.
+- Removed the `mergecraft.browser` package with the `verify-behavior` command.
+- Removed the `mergecraft.verify` package with the `verify-behavior` command and the offline review verification-report integration.
+- Removed the `mergecraft.harbor` package with the `harbor` extra and the `make bench-review` target.
+- The pre-cut command and package code is archived privately in `alexhawat/mergeCraft-archive` (tag `pre-cli-cut-2026-12-18`, commit `400c3338`) for later import.
 
 ### Fixed
 

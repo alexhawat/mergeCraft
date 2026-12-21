@@ -1,11 +1,11 @@
-"""Join corpus case -> diff-review findings -> score_findings -> DetectionMetrics.
+"""Join corpus case -> review findings -> score_findings -> DetectionMetrics.
 
 (#140, B3, RED wave — "the centre of the plan", N5)
 
 ``evals/benchmark.py`` (structural decision replay) and ``evals/scoring.py`` (finding-location
 precision/recall/F1) are two disconnected halves today; ``run_structural_replay()``'s own
 docstring says live provider finding-location metrics are "not populated." B3 is the join:
-corpus case -> ``diff-review --json`` -> findings -> ``score_findings()`` -> ``AggregateScoreReport``
+corpus case -> ``review --json`` -> findings -> ``score_findings()`` -> ``AggregateScoreReport``
 -> a new optional ``detection`` section on ``BenchmarkResultSet``.
 
 None of ``mergecraft.evals.live_run``'s symbols exist yet -- this whole file fails at **collection
@@ -60,11 +60,8 @@ from mergecraft.utils.learnings import LearningProvenance
 
 _WHEN = datetime(2026, 8, 15, 12, 0, 0, tzinfo=UTC)
 
-# Verified verbatim against `src/mergecraft/harbor/agent.py:23` (2026-08-15). Not imported from
-# `mergecraft.harbor.agent` -- that module requires the optional `harbor` extra
-# (`pyproject.toml:39`), which is not installed in this checkout (confirmed:
-# `uv run python -c "import harbor"` -> ModuleNotFoundError). See B3.0 design-gate finding 1 in
-# the test-plan doc for why `evals/live_run.py` must not hard-import it either.
+# Copied from `_PATCH_CANDIDATES` in `src/mergecraft/harbor/agent.py`. Not imported: that module
+# needs the optional `harbor` extra.
 _HARBOR_PATCH_CANDIDATES = ("task.patch", "changes.patch", "diff.patch", "review.patch")
 
 
@@ -132,7 +129,7 @@ def _stub_review_fn(
 ) -> tuple[Any, list[str]]:
     """Return a ``review_fn`` and the list of case ids it was actually invoked for.
 
-    Standing in for a real ``mergecraft diff-review --json`` subprocess call (design-gate
+    Standing in for a real ``mergecraft review --json`` subprocess call (design-gate
     finding 4) -- this is the dependency-injection seam that keeps the RED suite keyless and
     deterministic. A production ``review_fn`` shells out and reads back the ``{"findings": [...]}``
     file ``write_findings_json`` produces; this stub returns canned rows of the same shape.

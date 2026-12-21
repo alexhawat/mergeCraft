@@ -50,8 +50,8 @@ is redacted, so a secret in the diff or the page reaches TypeSafe.
 | `claim/v1` | `claim` (one prose claim from the rendered review), `findings_table`, `terminal_verdict` | local review, Action PR review | once per extracted claim |
 | `lens/v1` | `diff` (the whole review diff) | local review, Action PR review | once per review |
 | `risk/v1` | `diff` (excerpt of the PR diff) | PR review when `risk.mode: jev` | once per review before agent dispatch; may only **raise** the deterministic blast-radius lane |
-| `criterion/v1` | `criterion`, `page` (observed page text) | `mergecraft verify-behavior` | once per acceptance criterion |
-| `repro/v1` | `claim` (reproduction claim), `page` | `mergecraft verify-behavior` | once per run with a reproduction claim |
+| `criterion/v1` | `criterion`, `page` (observed page text) | experimental `mergecraft verify-behavior` | once per acceptance criterion |
+| `repro/v1` | `claim` (reproduction claim), `page` | experimental `mergecraft verify-behavior` | once per run with a reproduction claim |
 
 "Local review" means the offline review engine behind `mergecraft review` and
 the experimental `mergecraft mcp serve` review tool. A dry run makes no Jev call. "Action PR

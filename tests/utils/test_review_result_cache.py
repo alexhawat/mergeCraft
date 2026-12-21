@@ -133,19 +133,19 @@ def test_review_result_cache_key_identical_with_same_version_and_digest() -> Non
 
 def test_verification_report_cache_digest_differs_for_distinct_reports() -> None:
     """Unit: different report JSON must produce different cache digests."""
-    from tests.verify.support import make_report
+    from tests.support.verification_report import make_verification_report
 
-    digest_a = verification_report_cache_digest(make_report(observed="alpha"))
-    digest_b = verification_report_cache_digest(make_report(observed="beta"))
+    digest_a = verification_report_cache_digest(make_verification_report(observed="alpha"))
+    digest_b = verification_report_cache_digest(make_verification_report(observed="beta"))
     assert digest_a != digest_b
     assert verification_report_cache_digest(None) == ""
 
 
 def test_review_result_cache_key_differs_when_verification_report_changes() -> None:
     """Unit: same diff without vs with a report digest must not share a cache entry."""
-    from tests.verify.support import make_report
+    from tests.support.verification_report import make_verification_report
 
-    digest = verification_report_cache_digest(make_report(observed="button works"))
+    digest = verification_report_cache_digest(make_verification_report(observed="button works"))
     key_none = review_result_cache_key(_DIFF, model="m", verification_report_digest="")
     key_with = review_result_cache_key(_DIFF, model="m", verification_report_digest=digest)
     assert key_none != key_with

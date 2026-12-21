@@ -346,7 +346,7 @@ async def test_offline_cache_misses_when_verification_report_added(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Integration: a cached no-report run must not satisfy ``--verification-report``."""
-    from tests.verify.support import make_report
+    from tests.support.verification_report import make_verification_report
 
     _isolate_cache(tmp_path, monkeypatch)
     _patch_offline_harness(monkeypatch)
@@ -393,7 +393,9 @@ async def test_offline_cache_misses_when_verification_report_added(
     assert agent_runs == 1
 
     report_path = tmp_path / "report.json"
-    report_path.write_text(make_report(observed="Clear button removes the image").model_dump_json())
+    report_path.write_text(
+        make_verification_report(observed="Clear button removes the image").model_dump_json()
+    )
     second = await offline_mod._run_offline_diff_review(
         cwd=repo,
         workspace=workspace,
