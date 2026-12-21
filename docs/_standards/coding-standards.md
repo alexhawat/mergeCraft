@@ -621,7 +621,7 @@ src/mergecraft/
   ci/                 # pipeline intelligence: providers, normalize, cluster, blame, flaky
   mcp/                # tools the reviewing agent calls
   action/             # GitHub Action entry / post steps
-  cli/                # Typer app (auth, init, analyzers, diff-review, gha, watch)
+  cli/                # Typer app (auth, init, review, gha, watch)
   prep/               # language toolchain preparation (python, node)
   config/             # repo settings, learnings, run context
   utils/              # github, secrets, learnings, diff, logging helpers

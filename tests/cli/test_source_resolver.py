@@ -16,11 +16,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from typer.testing import CliRunner
 
 from mergecraft.utils.offline_diff import DiffMaterialization, materialize_diff
 
-runner = CliRunner()
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
