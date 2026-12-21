@@ -1,4 +1,4 @@
-"""Local review-result cache, distinct from the ``mergecraft cache`` CLI typer (#378)."""
+"""Local review-result cache for offline review runs (#378)."""
 
 from __future__ import annotations
 

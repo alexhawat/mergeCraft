@@ -16,7 +16,6 @@ _UNKNOWN_IDS = [
     ("agent", "show", "nobody"),
     ("agent-local", "show", "nobody"),
     ("lens", "show", "nolens"),
-    ("analyzers", "explain", "nope"),
     ("memory", "show", "nope"),
     ("eval", "replay", "nocase"),
     ("evidence", "show", "nope"),
