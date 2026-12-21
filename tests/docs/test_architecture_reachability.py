@@ -239,6 +239,15 @@ def test_deferred_rows_name_their_switch() -> None:
     assert not problems, problems
 
 
+def test_deferred_screenshots_switch_stays_off() -> None:
+    """The documented screenshot switch returns False for a default spec."""
+    from mergecraft.verify.models import VerificationInput
+    from mergecraft.verify.runner import _screenshots_allowed
+
+    spec = VerificationInput.model_construct()
+    assert _screenshots_allowed(spec) is False
+
+
 def _write_fixture_package(root: Path) -> None:
     package = root / "pkg"
     package.mkdir()

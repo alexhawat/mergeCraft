@@ -571,7 +571,7 @@
     ]
   },
   {
-    "reason": "Versioned behaviour-verification report contract in mergecraft.verify.models and mergecraft.verify.review: the schema version, criterion statuses, JSON Schema export, behaviour-section renderer and always-empty Findings mapping. tests/verify imports and pins them from these submodules; the package root no longer re-exports them, so the production scan sees no caller.",
+    "reason": "Versioned behaviour-verification report contract in mergecraft.verify.models and mergecraft.verify.review: the schema version, criterion statuses, JSON Schema export, behaviour-section renderer and always-empty Findings mapping. They have no caller left and are removed together with the mergecraft.verify package.",
     "symbols": [
       "src/mergecraft/verify/models.py:function:verification_report_schema",
       "src/mergecraft/verify/models.py:variable:CRITERION_STATUSES",
