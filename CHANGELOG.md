@@ -95,6 +95,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A review of a pull request that mostly removes files no longer ends inconclusive without being
+  told what it missed. The check before the verdict now counts unread removed lines, asks a re-review
+  for the whole pull request, and also runs when the review is posted directly. What the coverage
+  gate requires is unchanged.
 - A successful run with missing or partial changed-line evidence can no longer approve a fresh
   review, even when the reviewer skipped mode selection. A change with no hunk to read (a rename, a
   binary file) needs one observed read of the diff.
