@@ -544,7 +544,7 @@ mergeCraft posts a COMMENT review plus the `mergecraft-approval` check when
 `prApproveEnabled: true`. See [trust policy](trust-policy.md#approval-and-the-merge-gate)
 and [App setup](authentication.md#reviewer-app-identity). How this
 repository runs its own self-review is in
-[`docs/dev/self-review.md`](dev/self-review.md).
+[`docs/self-review.md`](self-review.md).
 
 GitHub refuses `APPROVE` and `REQUEST_CHANGES` from the account that opened the
 pull request, which happens when the review is published with that person's

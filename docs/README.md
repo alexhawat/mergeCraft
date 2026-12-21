@@ -27,18 +27,20 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [assets README](assets/README.md) | satellite | Demo capture path and rules — omit broken GIF/MP4 until a real asset exists. |
 | [brand README](assets/brand/README.md) | satellite | Brand SVG inventory and regeneration commands for logo assets. |
 | [diagrams README](assets/diagrams/README.md) | satellite | Architecture diagram SVG inventory and Terrastruct diagram regeneration commands. |
+| [audit-2026-11-05-testing](audit-2026-11-05-testing.md) | contributor | Testing, CI and release audit from 2026-11-05. |
+| [audit-remediation-index](audit-remediation-index.md) | contributor | Historical audit and remediation index. |
 | [authentication](authentication.md) | consumer | Provider auth, custom OpenAI-compatible gateways, and model fallback chains. |
 | [blast-radius](blast-radius.md) | contributor | Blast-radius lane semantics in the merge evidence packet. |
+| [changelog-archive](changelog-archive.md) | contributor | Historical changelog archive kept readable for the tracked-markdown allowlist. |
 | [ci-tiers](ci-tiers.md) | contributor | CI tier inventory — PR, merge-queue, and release gates for this repository. |
 | [cli-examples](cli-examples.md) | consumer | Runnable mergecraft review CLI example trees under examples/cli/. |
 | [cli](cli.md) | consumer | Core mergecraft CLI commands; experimental commands listed separately. |
 | [compatibility-matrix](compatibility-matrix.md) | contributor | Harness and provider compatibility notes for maintainers. |
 | [config-failure-policy](config-failure-policy.md) | contributor | setup_failure_policy and setup_timeout runtime behaviour. |
 | [cost](cost.md) | consumer | What a review spends, which settings change it, and where provider prices are recorded. |
-| [live-captures-and-campaign](dev/live-captures-and-campaign.md) | contributor | Operator runbook for live fixture captures and the published detection campaign. |
-| [provider-harness](dev/provider-harness.md) | contributor | Provider harness notes for OpenCode, Codex, and OpenAI-compatible gateways. |
-| [python-version-floor](dev/python-version-floor.md) | contributor | ADR for the Python 3.11 install floor and PEP 758 parenthesize-now strategy. |
-| [self-review](dev/self-review.md) | contributor | How this repository reviews its own PRs - Action pin guards, App tokens, approval lifecycle, and Codex login write-back. |
+| [coverage-baseline](coverage-baseline.md) | contributor | Attributable coverage floor baseline and its provenance. |
+| [coverage-issue](coverage-issue.md) | contributor | Filed coverage-metric defect record for issue |
+| [coverage-shards](coverage-shards.md) | contributor | Plan record for isolated coverage shards and the complete-data gate. |
 | [distribution](distribution.md) | consumer | How mergeCraft is packaged — PyPI, Docker, and git install paths. |
 | [eval-bank](eval-bank.md) | contributor | Eval bank layout, promotion, and CI gate semantics. |
 | [eval-methodology](eval-methodology.md) | contributor | Eval quality metrics and corpus methodology (#384). Never README; issue 140 owns precision/recall/F1 publication. |
@@ -51,18 +53,35 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [jev-architecture-checklist](jev-architecture-checklist.md) | contributor | TypeSafe System One checklist — fan-out routing, state filtering, stakes floors, and jaggedness constraints for Jev call sites. |
 | [jev-gate-patterns](jev-gate-patterns.md) | contributor | Pre-LLM Jev gate: dimension question packs, funnel thresholds, layering, and calibration status. |
 | [language-coverage](language-coverage.md) | contributor | Language coverage matrix, sourced public pull requests per language, and the prioritized fixture work list (research, not a corpus). |
+| [live-captures-and-campaign](live-captures-and-campaign.md) | maintainer | Operator runbook for live fixture captures and the published detection campaign. |
+| [local-analyzers](local-analyzers.md) | contributor | Repo-native analyzer tooling — installed binaries, skip reasons, and generated pin copies. |
 | [mcp-tools](mcp-tools.md) | consumer | Generated public MCP tool reference from ToolSpec schemas. |
 | [mcp](mcp.md) | consumer | Public MCP install — what agents can do, per-runtime stdio config, and review-only boundaries. |
 | [merge-attention](merge-attention.md) | consumer | Merge-attention grade rubric, proof locations, and config keys — human heuristic only, never a merge gate. |
 | [opencode](opencode.md) | consumer | OpenCode integration — commands, reviewer subagent, plugin, MCP wiring, and JEV/Logfire setup. |
 | [policy-evidence](policy-evidence.md) | consumer | Where each policy evidence key comes from, why a pull request cannot forge it, and the policy.evidence config. |
 | [pr-artifacts](pr-artifacts.md) | consumer | Pull request review artifacts (prototype): opt-in HTML artifact in the PR Artifacts tab, contents and failure behaviour. |
+| [python-version-floor](python-version-floor.md) | contributor | ADR for the Python 3.11 install floor and PEP 758 parenthesize-now strategy. |
 | [railway-sandbox-evaluation](railway-sandbox-evaluation.md) | contributor | Evaluation kit for Railway sandboxes as ephemeral review and test runners — spike script, measurement template, go/no-go criteria. |
 | [red-green-receipts](red-green-receipts.md) | consumer | Fail-then-pass receipts that prove a fix pull request — format, bounds, trust, and a CI sketch. |
 | [release-process](release-process.md) | contributor | Release candidates, soak periods, changelog, and per-release migration notes. |
 | [revert-proof-receipts](revert-proof-receipts.md) | consumer | Revert-proof receipts that flag changed tests still passing when production is reverted — format, bounds, and a CI sketch. |
+| [self-review](self-review.md) | contributor | How this repository reviews its own PRs - Action pin guards, App tokens, approval lifecycle, and Codex login write-back. |
 | [supply-chain](supply-chain.md) | contributor | Supply-chain and SBOM posture for releases and the Action image. |
 | [support-matrix](support-matrix.md) | consumer | Generated six-axis support matrix — OS, SCM, languages, analyzers, providers, models. |
+| [test-honesty](test-honesty.md) | contributor | Test-suite honesty rules, baseline entries, and the pruning workflow. |
+| [04-observability-eval](test-plans/04-observability-eval.md) | contributor | Historical test plan: 04-observability-eval. |
+| [30-verification-evals-receipts](test-plans/30-verification-evals-receipts.md) | contributor | Historical test plan: 30-verification-evals-receipts. |
+| [crap-mutation-evidence](test-plans/crap-mutation-evidence.md) | contributor | Historical test plan: crap-mutation-evidence. |
+| [cross-file-deps](test-plans/cross-file-deps.md) | contributor | Historical test plan: cross-file-deps. |
+| [eval-benchmark-b1-metrics](test-plans/eval-benchmark-b1-metrics.md) | contributor | Historical test plan: eval-benchmark-b1-metrics. |
+| [eval-benchmark-b2-gate](test-plans/eval-benchmark-b2-gate.md) | contributor | Historical test plan: eval-benchmark-b2-gate. |
+| [eval-benchmark-b3-live](test-plans/eval-benchmark-b3-live.md) | contributor | Historical test plan: eval-benchmark-b3-live. |
+| [open-issues-sweep-2026-08-19](test-plans/open-issues-sweep-2026-08-19.md) | contributor | Historical test plan: open-issues-sweep-2026-08-19. |
+| [production-readiness](test-plans/production-readiness.md) | contributor | Historical test plan: production-readiness. |
+| [red-green-receipts](test-plans/red-green-receipts.md) | contributor | Historical test plan: red-green-receipts. |
+| [tracing](test-plans/tracing.md) | contributor | Historical test plan: tracing. |
+| [trust-boundaries](test-plans/trust-boundaries.md) | contributor | Historical test plan: trust-boundaries. |
 | [troubleshooting](troubleshooting.md) | consumer | Symptom-first fixes for a missing check, empty secrets, skipped fork runs, and non-zero exit codes. |
 | [trust-policy](trust-policy.md) | consumer | Two-axis trust policy — execution vs authority, selfReview levels, approval and the merge gate, base snapshot rule. |
 | [ultramarine-second-reviewer](ultramarine-second-reviewer.md) | consumer | Configure Paper Instruments Ultramarine 1 Flash as a second reviewer with cost and env wiring. |

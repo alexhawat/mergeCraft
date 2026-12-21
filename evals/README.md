@@ -298,7 +298,7 @@ different questions and are never conflated:
 
 A bank case cannot answer a detection question (no patch to review) and a
 detection case cannot answer a gate question (no `expected_decision`) — see
-`docs/dev/test-plans/eval-benchmark-b3-live.md` for why `discover_detection_cases`
+`docs/test-plans/eval-benchmark-b3-live.md` for why `discover_detection_cases`
 silently ignores anything shaped like the other corpus rather than erroring.
 
 ### Live detection join (B3, #140)
@@ -536,5 +536,5 @@ output is never a result.
 
 See the [1.0 exit criteria](release-criteria.md) for the publication bar and
 the rules the gate checks, and the
-[operator runbook](../docs/dev/live-captures-and-campaign.md) for the exact
+[operator runbook](../docs/live-captures-and-campaign.md) for the exact
 commands.
