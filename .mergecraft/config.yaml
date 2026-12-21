@@ -44,6 +44,17 @@ review:
       enabled: true
       trustedCheckApps:
         - mergecraft-reviewer
+  # Promotion credit (#1802): a promotion of `test` to `main` is the sum of pull
+  # requests this reviewer already passed, and one run cannot read that sum again.
+  # The coverage gate counts those passes; the review still runs and can fail it.
+  # Only clean merge commits count, so merge into `test` with a merge commit: a
+  # squash, a direct push or a hand-resolved conflict must be read again.
+  promotionCredit:
+    enabled: true
+    headBranches:
+      - test
+    trustedCheckApps:
+      - mergecraft-reviewer
 
 # Streamed input is charged on every step, so the budget grows with the steps a
 # review takes, not with the size of the diff. At 8M, reviews of 60 to 120 diff
