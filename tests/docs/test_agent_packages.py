@@ -63,7 +63,6 @@ def test_every_declared_harness_has_a_package_or_fallback() -> None:
     assert not missing, f"harnesses without package or agents-md fallback: {missing}"
 
 
-@pytest.mark.xfail(reason="green after W8", strict=True)
 def test_identical_harness_rows_point_at_one_shared_package() -> None:
     manifest = load_harness_manifest()
     rows = {
@@ -86,7 +85,6 @@ def test_identical_harness_rows_point_at_one_shared_package() -> None:
     assert (REPO_ROOT / shared).is_file()
 
 
-@pytest.mark.xfail(reason="green after W8", strict=True)
 def test_release_only_assets_built(tmp_path: Path) -> None:  # honesty: allow text-only workflow
     import tarfile
 

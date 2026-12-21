@@ -86,7 +86,6 @@ def _assert_consumers(root: Path, expected: str, monkeypatch: pytest.MonkeyPatch
     assert not mismatched, f"tracked packages drifted from the generator: {mismatched}"
 
 
-@pytest.mark.xfail(reason="green after W8", strict=True)
 def test_prepare_publish_dev_and_next_release_keep_consumer_versions_coherent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

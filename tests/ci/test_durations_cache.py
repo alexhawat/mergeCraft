@@ -11,14 +11,10 @@ from __future__ import annotations
 import subprocess
 from typing import Any
 
-import pytest
-
 from tests.ci.workflow_support import REPO_ROOT, job, load_workflow, read_text
 from tests.docs.support import ci_steps, makefile_prerequisite_tokens
 
 _DURATIONS = ".test_durations"
-
-pytestmark = pytest.mark.xfail(reason="green after W8", strict=True)
 
 
 def _steps(doc: dict[str, Any], job_name: str) -> list[dict[str, Any]]:

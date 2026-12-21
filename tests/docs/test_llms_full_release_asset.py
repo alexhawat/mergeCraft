@@ -12,16 +12,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
 from tests.ci.workflow_support import REPO_ROOT, read_text
 
 _SCRIPT = REPO_ROOT / "scripts" / "gen_llms_full.py"
 _RELEASE_ASSET_URL = (
     "https://github.com/alexhawat/mergeCraft/releases/latest/download/llms-full.txt"
 )
-
-pytestmark = pytest.mark.xfail(reason="green after W8", strict=True)
 
 
 def _run(*args: str) -> subprocess.CompletedProcess[str]:

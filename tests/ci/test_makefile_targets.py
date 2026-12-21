@@ -14,8 +14,6 @@ import subprocess
 from pathlib import Path
 from typing import Final
 
-import pytest
-
 from tests.ci.workflow_support import REPO_ROOT, makefile_target_body, read_text
 
 # Docker repository components are lowercase; a tag after ``:`` may be mixed case.
@@ -40,7 +38,6 @@ def test_docker_build_tag_is_a_valid_docker_reference() -> None:
         )
 
 
-@pytest.mark.xfail(reason="green after W8", strict=True)
 def test_sharding_claims_durations_it_has() -> None:
     """The durations file is an ignored CI cache, not a tracked artefact (D18)."""
     makefile = read_text("Makefile")

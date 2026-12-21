@@ -207,7 +207,6 @@ def test_consumer_release_metadata_and_all_surfaces_stay_synchronized() -> None:
     )
 
 
-@pytest.mark.xfail(reason="green after W8", strict=True)
 def test_llms_full_matches_generator(tmp_path: Path) -> None:
     """``scripts/gen_llms_full.py`` writes to a directory and ``--check`` validates output."""
     out_dir = tmp_path / "out"
