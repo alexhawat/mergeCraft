@@ -44,6 +44,7 @@ Exports:
     coverage_section_for_state: The run's coverage section, read from its state.
     coverage_summary_line: The one line the checks and the record show.
     coverage_gate_reason: The outcome reason for an incomplete run, per policy.
+    fresh_approval_gap: Why this coverage cannot back a fresh approval, whatever the policy.
     coverage_policy: ``review.coverage.onIncomplete`` from the pinned settings.
 """
 
@@ -468,6 +469,37 @@ def coverage_gate_reason(
     return coverage_summary_line(section, on_incomplete="inconclusive")
 
 
+def fresh_approval_gap(section: CoverageSection | None) -> str | None:
+    """Return why this coverage cannot back a fresh approval, or ``None`` when it can.
+
+    Stricter than :func:`coverage_gate_reason` and independent of
+    ``review.coverage.onIncomplete``: ``warn`` lets a run finish, it never lets one
+    approve. The approval check and the formal ``APPROVE`` review both ask here, so
+    they cannot disagree. The stored ``complete`` flag is not taken on trust: the
+    rows and the totals are checked again.
+
+    A change with no hunk to read (a rename, a mode change, a binary file) is not
+    exempt: nothing was read, so at least one observed read of the diff must exist.
+    ``added_lines_read`` is recorded only when a read was observed.
+    """
+    if section is None:
+        return "no changed-line coverage was recorded"
+    counted = [row for row in section.uncovered if row.cause != "excluded_generated"]
+    if counted or not section.complete:
+        return coverage_summary_line(section, on_incomplete=None)
+    if (
+        not section.uncovered
+        and section.hunks_covered + section.hunks_credited != section.hunks_total
+    ):
+        return (
+            f"changed-line coverage totals do not add up ({section.hunks_covered} read, "
+            f"{section.hunks_credited} credited, {section.hunks_total} hunks)"
+        )
+    if section.hunks_covered == 0 and section.added_lines_read is None:
+        return "no observed read of the diff"
+    return None
+
+
 def coverage_policy(ctx: ToolContext, *, fallback: RepoSettings | None = None) -> OnIncomplete:
     """Return ``review.coverage.onIncomplete`` from the pinned settings snapshot.
 
@@ -490,4 +522,5 @@ __all__ = [
     "coverage_section_for_state",
     "coverage_summary_line",
     "coverage_universe",
+    "fresh_approval_gap",
 ]

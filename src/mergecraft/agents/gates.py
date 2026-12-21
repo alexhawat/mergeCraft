@@ -17,6 +17,7 @@ from loguru import logger
 
 from mergecraft.analyzers.run import REQUIRED_CHECK_SATISFIED_STATUSES
 from mergecraft.classify.blast_radius import GATE_ORDER, SIGNAL_MISSING_CATEGORY
+from mergecraft.evidence.coverage import fresh_approval_gap
 from mergecraft.evidence.gate_policy import (
     DEFAULT_GATE_POLICIES,
     NAMED_GATE_POLICY_ROWS,
@@ -517,18 +518,9 @@ def _decide_approval_from_packet(
     # A successful process or a bound verdict cannot stand in for read evidence.
     # This applies even to a warning-only run. A trusted skip below carries its
     # own prior proof and does not purport to be a fresh review.
-    coverage = packet.coverage
-    if conclusion == "success" and (
-        coverage is None
-        or not coverage.complete
-        or any(row.cause != "excluded_generated" for row in coverage.uncovered)
-        or (
-            not coverage.uncovered
-            and coverage.hunks_covered + coverage.hunks_credited != coverage.hunks_total
-        )
-    ):
+    if conclusion == "success" and (gap := fresh_approval_gap(packet.coverage)) is not None:
         conclusion = "neutral"
-        reason = "neutral: missing or incomplete changed-line coverage"
+        reason = f"neutral: missing or incomplete changed-line coverage ({gap})"
     if (
         triage_tier == "skip"
         and carry_over is not None

@@ -525,6 +525,11 @@ async def test_partial_codex_runs_cannot_pass_even_with_bound_approval(
     assert (packet.coverage.hunks_covered, packet.coverage.hunks_total) == (covered, total)
     await report_status_checks(ctx, run_succeeded=True, packet=packet, conclusion="success")
     assert recorder.approval()["conclusion"] == "neutral"
+    # The cached re-finalization reaches the same decision.
+    again = resolve_prepared_run_packet(ctx, run_succeeded=True, extra_findings=[_finding("Minor")])
+    assert again is not None
+    assert again.decision is not None
+    assert again.decision.verdict == "neutral"
 
 
 def test_missing_coverage_cannot_approve_a_fresh_review(tmp_path: Path) -> None:

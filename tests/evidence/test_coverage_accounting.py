@@ -510,3 +510,51 @@ def test_modeless_terminal_submission_cannot_skip_coverage() -> None:
 
     outcome, _ = _classify(mode=None, coverage_incomplete_reason="Coverage: 0/318 hunks")
     assert outcome is RunOutcome.inconclusive
+
+
+_RENAME_ONLY = (
+    "diff --git a/old_name.py b/new_name.py\n"
+    "similarity index 100%\n"
+    "rename from old_name.py\n"
+    "rename to new_name.py\n"
+)
+
+
+def test_a_fully_read_change_has_no_fresh_approval_gap() -> None:
+    from mergecraft.evidence.coverage import account_coverage, fresh_approval_gap
+
+    section = account_coverage(
+        authoritative_diff=_TWO_FILES, covered_lines=_COVERED, added_lines=(6, 6)
+    )
+
+    assert fresh_approval_gap(section) is None
+
+
+def test_missing_or_unread_coverage_is_a_fresh_approval_gap() -> None:
+    from mergecraft.evidence.coverage import account_coverage, fresh_approval_gap
+
+    unread = account_coverage(authoritative_diff=_TWO_FILES, reads_observed=False)
+
+    assert fresh_approval_gap(None) == "no changed-line coverage was recorded"
+    assert (fresh_approval_gap(unread) or "").startswith("Coverage: 0/3 hunks, ")
+
+
+def test_a_change_with_no_hunk_still_needs_an_observed_read() -> None:
+    """A rename has nothing to read, which is not evidence that the diff was opened."""
+    from mergecraft.evidence.coverage import account_coverage, fresh_approval_gap
+
+    unopened = account_coverage(authoritative_diff=_RENAME_ONLY, reads_observed=False)
+    opened = account_coverage(authoritative_diff=_RENAME_ONLY, added_lines=(0, 0))
+
+    assert unopened.complete is True
+    assert fresh_approval_gap(unopened) == "no observed read of the diff"
+    assert fresh_approval_gap(opened) is None
+
+
+def test_fresh_approval_gap_does_not_trust_a_stored_complete_flag() -> None:
+    from mergecraft.evidence.coverage import account_coverage, fresh_approval_gap
+
+    unread = account_coverage(authoritative_diff=_TWO_FILES, reads_observed=False)
+    forged = unread.model_copy(update={"complete": True})
+
+    assert fresh_approval_gap(forged) is not None

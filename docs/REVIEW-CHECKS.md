@@ -200,6 +200,10 @@ On a promotion, `review.promotionCredit` (off by default) lets the gate skip fil
 that only already-reviewed pull requests touched; see
 [Promotion credit](workflows.md#promotion-credit).
 
+`review.coverage.onIncomplete: warn` keeps the run's outcome, and never approves:
+while any changed hunk is unread, `mergecraft-approval` concludes `neutral` and
+an `approve` verdict is published as a comment rather than an APPROVE review.
+
 **Deterministic triage before dispatch (`review.fastPath`).** Off by default.
 When enabled in the operator's base-side config (a `pull_request_target`
 run — head-side config is never honoured), mergeCraft decides from the diff

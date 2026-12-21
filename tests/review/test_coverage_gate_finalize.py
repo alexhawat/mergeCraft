@@ -86,6 +86,45 @@ async def test_the_warn_policy_keeps_the_verdict_and_still_reports_the_gap(
     assert record.outcome is RunOutcome.passed
 
 
+async def test_the_warn_policy_never_posts_a_formal_approve_for_an_unread_hunk(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``warn`` keeps the run's outcome; the APPROVE review and the check both hold back."""
+    github = RecordingReviewGitHub()
+    ctx = publication_ctx(tmp_path, github=github, trust_tier="trusted")
+    ctx.pr_approve_enabled = True
+    ctx.authority_trust = "trusted"
+    ctx.tool_state.coverage.authoritative_diff = APP_DIFF + _MISSING
+    _mark_read(ctx, "src/app.py")
+    await submit_verdict(ctx, "approve", [])
+    settings = RepoSettings.model_validate({"review": {"coverage": {"onIncomplete": "warn"}}})
+
+    record = await run_finalize(ctx, monkeypatch=monkeypatch, settings=settings, real_publish=True)
+
+    assert record.outcome is RunOutcome.passed
+    assert github.review_payloads
+    assert [payload["event"] for payload in github.review_payloads].count("APPROVE") == 0
+    assert record.publish_calls[-1]["packet"].decision.verdict == "neutral"
+
+
+async def test_the_warn_policy_still_approves_a_fully_read_change(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    github = RecordingReviewGitHub()
+    ctx = publication_ctx(tmp_path, github=github, trust_tier="trusted")
+    ctx.pr_approve_enabled = True
+    ctx.authority_trust = "trusted"
+    ctx.tool_state.coverage.authoritative_diff = APP_DIFF
+    _mark_read(ctx, "src/app.py")
+    await submit_verdict(ctx, "approve", [])
+    settings = RepoSettings.model_validate({"review": {"coverage": {"onIncomplete": "warn"}}})
+
+    record = await run_finalize(ctx, monkeypatch=monkeypatch, settings=settings, real_publish=True)
+
+    assert record.outcome is RunOutcome.passed
+    assert [payload["event"] for payload in github.review_payloads].count("APPROVE") == 1
+
+
 async def test_a_fully_delivered_diff_leaves_the_outcome_unchanged(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

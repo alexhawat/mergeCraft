@@ -48,11 +48,13 @@ def packet_approval(
     from mergecraft.agents import gates
 
     # These synthetic packet tests isolate the other approval conditions.
-    # Supply an empty, fully accounted scope only when the fixture omitted it.
+    # Supply an empty scope with an observed read only when the fixture omitted it.
     from mergecraft.evidence.coverage import account_coverage
 
     if packet.coverage is None:
-        packet = packet.model_copy(update={"coverage": account_coverage(authoritative_diff="")})
+        packet = packet.model_copy(
+            update={"coverage": account_coverage(authoritative_diff="", added_lines=(0, 0))}
+        )
     bound = packet.reviewed_head_sha if commit_sha is None else commit_sha
     return gates.decide_approval(
         packet,
