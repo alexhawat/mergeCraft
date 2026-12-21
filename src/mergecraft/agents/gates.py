@@ -514,6 +514,21 @@ def _decide_approval_from_packet(
         reason = _packet_decision_reason(
             conclusion, packet, tier=tier, verdict_missing=verdict_missing
         )
+    # A successful process or a bound verdict cannot stand in for read evidence.
+    # This applies even to a warning-only run. A trusted skip below carries its
+    # own prior proof and does not purport to be a fresh review.
+    coverage = packet.coverage
+    if conclusion == "success" and (
+        coverage is None
+        or not coverage.complete
+        or any(row.cause != "excluded_generated" for row in coverage.uncovered)
+        or (
+            not coverage.uncovered
+            and coverage.hunks_covered + coverage.hunks_credited != coverage.hunks_total
+        )
+    ):
+        conclusion = "neutral"
+        reason = "neutral: missing or incomplete changed-line coverage"
     if (
         triage_tier == "skip"
         and carry_over is not None

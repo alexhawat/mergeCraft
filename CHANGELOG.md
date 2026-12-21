@@ -90,6 +90,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A successful run with missing or partial changed-line evidence can no longer approve a fresh review, even when the reviewer skipped mode selection.
 - A manual run of this repository's review workflow no longer reports `mergecraft review` as
   passed whatever the review said. It passes only when the review approved the exact commit the
   run was started on.

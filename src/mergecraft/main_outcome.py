@@ -318,7 +318,9 @@ def _classify_outcome(
             reason = _publication_incomplete_reason(publication_incomplete)
             logger.warning("» {}", reason)
             return RunOutcome.inconclusive, reason
-    if coverage_incomplete_reason and _is_review_mode(mode):
+    if coverage_incomplete_reason and (
+        _is_review_mode(mode) or result.terminal_submission_received
+    ):
         logger.warning("» {}", coverage_incomplete_reason)
         return RunOutcome.inconclusive, coverage_incomplete_reason
     # ``setup_policy`` is the closed ``SetupFailurePolicy`` vocabulary; any

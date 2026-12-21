@@ -502,3 +502,11 @@ def test_a_fully_read_change_keeps_the_plain_summary_line() -> None:
     )
 
     assert coverage_summary_line(section, on_incomplete=None) == "Coverage: 3/3 hunks"
+
+
+def test_modeless_terminal_submission_cannot_skip_coverage() -> None:
+    """Run 48425756189 reported no review mode and passed with 0/318."""
+    from mergecraft.run_outcome import RunOutcome
+
+    outcome, _ = _classify(mode=None, coverage_incomplete_reason="Coverage: 0/318 hunks")
+    assert outcome is RunOutcome.inconclusive

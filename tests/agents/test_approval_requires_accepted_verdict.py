@@ -493,3 +493,57 @@ def test_reapproval_carry_over_still_succeeds(
     assert rec.raised is None, rec.raised
     by_name = {run["name"]: run for run in rec.status_check_runs}
     assert by_name["mergecraft-approval"]["conclusion"] == "success"
+
+
+@pytest.mark.parametrize(
+    ("run", "covered", "total"),
+    [(48425756189, 0, 318), (49133215241, 1, 743), (48285282388, 58, 146)],
+)
+async def test_partial_codex_runs_cannot_pass_even_with_bound_approval(
+    tmp_path: Path, run: int, covered: int, total: int
+) -> None:
+    """Replay the coverage shapes of #1700, #1622 and #1680 through the check publisher."""
+    from tests.support.publication import unified_diff
+
+    from mergecraft.evidence.trajectory import record_driver_read
+
+    recorder = Recording()
+    diff = "".join(unified_diff(f"src/f{i}.py", start=1, count=1) for i in range(total))
+    ctx = publication_ctx(tmp_path, github=recorder, trust_tier="trusted", diff_text=diff)
+    ctx.payload.status_checks = True
+    record_accepted(ctx)
+    ctx.tool_state.selected_mode = "IncrementalReview" if run == 48285282388 else "Review"
+    ctx.tool_state.tool_calls.clear()
+    ctx.tool_state.coverage.authoritative_diff = diff
+    for i in range(covered):
+        record_driver_read(ctx.tool_state, path=f"src/f{i}.py", span=(1, 1))
+    packet = resolve_prepared_run_packet(
+        ctx, run_succeeded=True, extra_findings=[_finding("Minor")]
+    )
+    assert packet is not None
+    assert packet.coverage is not None
+    assert (packet.coverage.hunks_covered, packet.coverage.hunks_total) == (covered, total)
+    await report_status_checks(ctx, run_succeeded=True, packet=packet, conclusion="success")
+    assert recorder.approval()["conclusion"] == "neutral"
+
+
+def test_missing_coverage_cannot_approve_a_fresh_review(tmp_path: Path) -> None:
+    from mergecraft.agents.gates import AcceptedVerdict, decide_approval
+
+    ctx = publication_ctx(tmp_path, github=Recording(), trust_tier="trusted")
+    record_accepted(ctx)
+    packet = resolve_prepared_run_packet(
+        ctx, run_succeeded=True, extra_findings=[_finding("Minor")]
+    )
+    assert packet is not None
+    assert packet.decision is not None
+    assert packet.decision.verdict == "success"
+    missing = packet.model_copy(update={"coverage": None})
+    decision = decide_approval(
+        missing,
+        run_succeeded=True,
+        tier="trusted",
+        accepted_verdict=AcceptedVerdict(verdict="approve", commit_sha=HEAD_SHA),
+    )
+    assert decision.verdict == "neutral"
+    assert "coverage" in decision.reason
