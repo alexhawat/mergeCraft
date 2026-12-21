@@ -87,7 +87,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Internal
 
-- Reviews of this repository may use 16M tokens per run instead of 8M (`runBounds.tokenBudget` in
+- Reviews of this repository may use 24M tokens per run instead of 8M (`runBounds.tokenBudget` in
   `.mergecraft/config.yaml`). Larger pull requests ran out just before full coverage and ended
   without a verdict. The default for other repositories is unchanged.
 
