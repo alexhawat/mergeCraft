@@ -23,7 +23,6 @@ PIN_PATHS = (
     "docs/install.md",
     "docs/mcp.md",
     "docs/opencode.md",
-    "llms-full.txt",
 )
 RELEASE_VERSION = re.compile(r"\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?")
 INSTALL_PIN = re.compile(r"mergecraft-action==([0-9][A-Za-z0-9.]*)")
@@ -78,9 +77,10 @@ def plan_pin_updates(root: Path, new_version: str) -> dict[Path, str]:
             continue
         relative = path.relative_to(root).as_posix()
         matches = [entry for entry in lock["skills"].values() if entry.get("skillPath") == relative]
-        if len(matches) != 1:
-            raise ValueError(f"skills-lock.json: expected one entry for {relative}")
-        matches[0]["computedHash"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if not matches:
+            raise ValueError(f"skills-lock.json: expected an entry for {relative}")
+        for entry in matches:
+            entry["computedHash"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
     updates[lock_path] = json.dumps(lock, indent=2, ensure_ascii=False) + "\n"
     updates[root / METADATA] = json.dumps({"version": release}, indent=2) + "\n"
     return {

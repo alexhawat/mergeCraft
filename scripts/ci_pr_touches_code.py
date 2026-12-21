@@ -15,7 +15,6 @@ _DOCS_ONLY_PATTERNS: tuple[str, ...] = (
     ".github/CONTRIBUTING.md",
     ".github/CODE_OF_CONDUCT.md",
     "evals/results/**",
-    "llms-full.txt",
     "llms.txt",
     "LICENSE",
     "LICENSE.*",

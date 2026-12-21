@@ -20,7 +20,8 @@ ships in the wheel.
   `.claude-plugin/` and `commands/` at the repository root; Copilot reads
   `.github/skills/`. Those files do not move. The host's `integrations/<host>/README.md`
   points at them instead, so there is still one place to look.
-- **Agent Skills packages** are generated into `skills/<harness>/mergecraft/`; do not
-  edit them by hand (`make agent-packages`, checked by `make agent-packages-check`).
+- **Agent Skills packages** share one generated package at `skills/shared/mergecraft/`;
+  harness-specific release assets are built from `skills/harnesses.yaml`. Do not
+  edit generated files by hand (`make agent-packages`, checked by `make agent-packages-check`).
 - **Shipped Python** (adapters the product imports at runtime) lives in
   `src/mergecraft/integrations/`, not here. The wheel and sdist ship it from there.

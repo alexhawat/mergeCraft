@@ -78,7 +78,7 @@ Use this when a Grok Bot (including the in-account **mergeCraft** bot) is
 asked to add mergeCraft to another repository.
 
 Grok Bot does **not** read `.agents/skills/` in a consumer repo. Install the
-generated skill from [`skills/grok-bot/mergecraft/SKILL.md`](skills/grok-bot/mergecraft/SKILL.md)
+generated skill from [`skills/shared/mergecraft/SKILL.md`](skills/shared/mergecraft/SKILL.md)
 as a Grok Bot user skill (Settings → Plugins → Yours; enable it for the Bot).
 
 Follow the same consumer flow as other agents:

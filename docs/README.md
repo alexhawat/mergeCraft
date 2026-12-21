@@ -89,7 +89,6 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [upgrade](upgrade.md) | consumer | Move the CLI and the GitHub Action pin to a new release together, and roll back. |
 | [workflows](workflows.md) | consumer | Workflow examples 2–6, trust tiers, [security model](workflows.md#security-model), and pull_request_target placement gotchas. |
 | [evals README](../evals/README.md) | satellite | Eval bank vs ReviewBench — what each mechanism measures and how to run gates. |
-| [llms-full.txt](../llms-full.txt) | consumer | Concatenated LLM bundle of core consumer and contributor docs (generated). |
 | [llms.txt](../llms.txt) | consumer | Curated documentation map for LLM agents (llms.txt convention). |
 | [SKILL](../skills/mergecraft/SKILL.md) | consumer | Agent-Skills consumer skill — install checklist, CLI reference, troubleshooting. |
 
@@ -98,3 +97,4 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 - [.github/CONTRIBUTING.md](../.github/CONTRIBUTING.md)
 - [docs/REVIEW-CHECKS.md](REVIEW-CHECKS.md)
 - [Landing README](../README.md)
+- [llms-full.txt (latest release)](https://github.com/alexhawat/mergeCraft/releases/latest/download/llms-full.txt) — concatenated LLM bundle of core consumer and contributor docs.
