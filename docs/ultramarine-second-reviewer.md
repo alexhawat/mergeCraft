@@ -33,7 +33,10 @@ providers:
 
 Register the API key with indexed workflow secrets (example index `2`):
 
+The experimental `mergecraft model add` registers the model after the provider:
+
 ```bash
+# experimental command
 mergecraft provider add --label paperinstruments \
   --url https://api.paperinstruments.com/v1 \
   --harness opencode

@@ -52,7 +52,7 @@ Examples:
 |---------|-----------|
 | Learnings seed / bundled-skills install failure | Warn and continue without that feature |
 
-`mergecraft config validate` parses every contributing configuration file and
+The experimental `mergecraft config validate` parses every contributing configuration file and
 validates the migrated, merged result. A valid local overlay does not hide
 malformed committed YAML. Files replaced by an explicit `--config` or existing
 `MERGECRAFT_CONFIG` are not contributors; local overlays do not contribute in

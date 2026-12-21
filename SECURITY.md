@@ -62,7 +62,7 @@ there is no mergeCraft-operated service in the path.
 One optional feature sends review content to a second vendor. **Jev** calls
 TypeSafe's hosted System One API (`https://api.typesafe.ai`) with your
 `TYPESAFE_API_KEY`. It is off unless `jev.enabled: true` is set in
-`.mergecraft/config.yaml` (`mergecraft jev enable` writes it) **and**
+`.mergecraft/config.yaml` **and**
 `TYPESAFE_API_KEY` is available. When both hold:
 
 - a local review that is not a dry run (`mergecraft review`, or the

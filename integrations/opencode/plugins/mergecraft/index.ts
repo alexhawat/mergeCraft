@@ -98,7 +98,7 @@ function engineInstruction(engine: Engine): string {
     case "cli":
       return "Run `mergecraft review --agent` and parse the JSONL `finding` events before the `verdict` line."
     case "deep":
-      return "Run `mergecraft review`, then `mergecraft findings export` and (when useful) `mergecraft evidence show <id>`."
+      return "Run `mergecraft review`, then `mergecraft findings export` (experimental) for unresolved findings and read the run evidence packet."
     case "mcp":
       return "Call the mergecraft MCP tools: `review_change`, then `inspect_finding` / `explain_finding`."
     case "quick":
