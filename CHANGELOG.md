@@ -80,7 +80,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the `capabilities` command; read `docs/mcp-tools.md` or call the public MCP `get_capabilities` tool.
 - Removed the `health` command; use `mergecraft doctor` for diagnostics.
 - Removed the `watch` command; no replacement is provided.
-- Removed the `verify-behavior` command and its `--verification-report` offline review option; no replacement is provided.
+- Removed the `verify-behavior` command and its `--verification-report` offline review option; no replacement is provided. A `verifyBehavior` setting left in `.mergecraft/config.yaml` is ignored with a warning.
 - Removed the `diff-review` alias; use `mergecraft review`.
 - Removed the `mergecraft.yes` package with the `watch` command.
 - Removed the `mergecraft.browser` package with the `verify-behavior` command.

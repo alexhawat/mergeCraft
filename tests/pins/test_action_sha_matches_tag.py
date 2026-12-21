@@ -1,6 +1,6 @@
 """The `action_sha_minimal` key must name the commit its release tag points to.
 
-Harbor installs mergeCraft by the release tag (`action_pin_minimal`), while
+The minimal example installs mergeCraft by the release tag (`action_pin_minimal`), while
 workflows `uses:` the immutable commit (`action_sha_minimal`). The two are
 updated by hand, so they rot independently; `make pins-check` runs the live
 `git ls-remote` comparison. This test replays the same comparison against a

@@ -55,12 +55,6 @@ pages:
     generator: null
     purpose: "Experimental mergecraft friend: the local pipeline editor server, its page, and its security model."
 
-  - path: docs/verify-behavior.md
-    audience: consumer
-    template: consumer
-    generator: null
-    purpose: "Experimental mergecraft verify-behavior and review --verification-report: flags, trust rule, artifact layout."
-
   - path: docs/action-reference.md
     audience: consumer
     template: generated-ref
@@ -240,12 +234,6 @@ pages:
     template: contributor
     generator: null
     purpose: How this repository reviews its own PRs - Action pin guards, App tokens, approval lifecycle, and Codex login write-back.
-
-  - path: docs/dev/verify-behavior-provenance.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: Which GitHub issue asked for each verify-behavior input and report field.
 
   - path: docs/assets/README.md
     audience: satellite

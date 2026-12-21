@@ -15,7 +15,7 @@ These are often confused. They measure different things and belong in different 
 | Question | *Did we break something we already fixed?* | *How good is the review?* |
 | Source | real failures, via `mergecraft eval add` | frozen human-curated baselines |
 | Cost | free, deterministic | one Docker environment per task |
-| Gate | `make eval-gate`, plus promoted pytests in `make test` | `make bench-review`, periodic |
+| Gate | `make eval-gate`, plus promoted pytests in `make test` | none here; this repository no longer ships a runner |
 
 Use the **eval bank** for per-PR CI. Use **ReviewBench** to compare versions or
 providers — never as a per-PR gate, regardless of corpus size.
@@ -25,14 +25,11 @@ providers — never as a per-PR gate, regardless of corpus size.
 The frozen task corpus is **not** vendored here — it lives in
 [sevn-bot/tripll](https://github.com/sevn-bot/tripll) under `bench/review/`
 (delivered by [tripll#64](https://github.com/sevn-bot/tripll/issues/64), closed).
-Point at it directly rather than copying:
+The Harbor agent that ran it from here has been removed, so there is no
+`make` target for it in this repository.
 
-```bash
-make bench-review REVIEWBENCH_DIR=../tripll/bench/review
-```
-
-It is currently **one Harbor task with two baseline issues**. That is enough to
-prove the loop end to end and nowhere near enough to detect a quality regression
+It is currently **one benchmark task with two baseline issues**. That is enough to
+prove a loop end to end and nowhere near enough to detect a quality regression
 — scaling it means running tripll's `findings gate` / `findings promote` pipeline
 over more merged PRs, which needs no new code here.
 
@@ -369,21 +366,6 @@ No approved campaign manifest or real comparative result is committed. The
 agent-seeded smoke manifest remains an integrity/readiness artifact only. Model
 pins are operator declarations that must exactly equal the requested slug; the
 runner does not turn a floating provider alias into verified immutable identity.
-
-## Harbor agent
-
-Batch B ships a Harbor agent at `mergecraft.harbor.agent:MergecraftReviewAgent`.
-Install the optional extra and invoke via Harbor:
-
-```bash
-uv sync --extra harbor
-harbor run -d "<dataset>" --agent mergecraft.harbor.agent:MergecraftReviewAgent
-```
-
-The agent installs mergecraft with `uv tool install git+https://github.com/alexhawat/mergeCraft@<ref>`
-(default ref `v0.1.0a9`, the value `action_pin_minimal()` returns; override
-with `MERGECRAFT_INSTALL_REF`) and runs `mergecraft review --json` inside each
-task environment.
 
 ## See also
 

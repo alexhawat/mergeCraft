@@ -1,8 +1,7 @@
 """The root command surface is the operator's cut list.
 
 The supported surface is the 21 commands the operator chose on 2026-12-18:
-six core, three internal and twelve experimental commands. ``verify-behavior``
-and ``watch`` are also still registered until their packages go. Every removed
+six core, three internal and twelve experimental commands. Every removed
 command is unknown to the CLI and exits 2, and ``--help-all`` advertises only
 commands that remain.
 """
@@ -39,8 +38,6 @@ KEPT_TIERS: dict[str, str] = {
     "config": "experimental",
     "update": "experimental",
     "opencode": "experimental",
-    "verify-behavior": "experimental",
-    "watch": "experimental",
 }
 
 REMOVED = (
@@ -69,6 +66,8 @@ REMOVED = (
     "support-bundle",
     "traces",
     "trust",
+    "verify-behavior",
+    "watch",
     "xrepo",
 )
 

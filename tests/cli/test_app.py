@@ -27,7 +27,7 @@ def test_cli_help_all_lists_experimental_commands() -> None:
     assert result.exit_code == 0
     assert "findings" in result.stdout
     assert "friend" in result.stdout
-    assert "xrepo" not in result.stdout
+    assert "watch" not in result.stdout
     assert "diff-review" not in result.stdout
     assert "gha" not in result.stdout
 

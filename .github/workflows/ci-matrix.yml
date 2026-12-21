@@ -2,15 +2,15 @@
 # Supported-platform matrix that is deliberately NOT part of the required graph.
 #
 # ci.yml gates merges on Linux with Python 3.11 and 3.14. The package also
-# advertises Python 3.12 and 3.13 and runs on macOS, and the optional `agents` and
-# `harbor` extras ship code that the required unit shards skip (their tests
+# advertises Python 3.12 and 3.13 and runs on macOS, and the optional `agents`
+# extra ships code that the required unit shards skip (its tests
 # `importorskip` the extras). Nothing here is a required check, so none of it
 # lengthens the merge path (#1363); a failure is a signal to read, not a block.
 #
 # Check names (add to the ruleset only if the owner wants them to block):
 #   Compat smoke (py3.12) / Compat smoke (py3.13)
 #   Compat unit (py3.12 1/2) ... Compat unit (py3.13 2/2)
-#   Extras (agents + harbor + langfuse, py3.13)
+#   Extras (agents + langfuse, py3.13)
 #   macOS unit (py3.14)
 name: CI matrix
 
@@ -160,11 +160,10 @@ jobs:
           PYTEST_ADDOPTS="$(scripts/ci_known_failures_addopts.sh .github/matrix-known-failures.txt)" make test
 
   # agents_sdk sits at 0% in the required run because its tests skip when the
-  # optional extra is missing. Install the extras and prove the imports first, so
-  # a silent importorskip can never again stand in for a pass. The harbor tests are
-  # gone; the import check stays until the harbor extra is removed.
+  # optional extra is missing. Install it and prove the import first, so a silent
+  # importorskip can never again stand in for a pass.
   extras:
-    name: Extras (agents + harbor + langfuse, py3.13)
+    name: Extras (agents + langfuse, py3.13)
     needs: changes
     if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
     runs-on: ubuntu-latest
@@ -177,10 +176,10 @@ jobs:
         with:
           python-version: "3.13"
         env:
-          MERGECRAFT_UV_EXTRAS: tracing --extra agents --extra harbor --extra langfuse
+          MERGECRAFT_UV_EXTRAS: tracing --extra agents --extra langfuse
       - name: The extras are importable
         run: |
-          .venv-dev/bin/python -c "import agents, harbor, langfuse"
+          .venv-dev/bin/python -c "import agents, langfuse"
       - name: Unit tests for the optional backends
         run: |
           .venv-dev/bin/python -m pytest tests/agents_sdk tests/evals/test_langfuse_sdk.py -q --tb=short \
