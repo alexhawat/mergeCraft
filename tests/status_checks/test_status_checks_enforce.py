@@ -395,6 +395,9 @@ async def test_in_repo_pr_with_pr_approve_enabled_can_self_approve(
 
     give_review_scope(ctx)
     primary_repo_state(ctx.tool_state).checkout_sha = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
+    from tests.support.approval import record_read_evidence
+
+    record_read_evidence(ctx)
     spec = create_pull_request_review_tool(ctx)
     await spec.execute(
         {"pull_number": 7, "body": "Looks good.", "approved": True},

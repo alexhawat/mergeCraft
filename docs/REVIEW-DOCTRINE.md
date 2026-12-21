@@ -404,7 +404,11 @@ generated files are listed but do not count), the run outcome is
 masked: the monotone rule in `decide_approval` is unchanged, so a Critical or
 Major finding still yields `failure`. `review.coverage.onIncomplete`
 (`inconclusive`, the default, or `warn`) is read from the pinned settings
-snapshot. The packet's `coverage` section (see
+snapshot. With `warn` the run keeps its outcome, but a fresh approval still
+requires complete coverage: `mergecraft-approval` concludes `neutral` and an
+`approve` verdict is published as a comment, not as an APPROVE review. A change
+with no hunk to read (a rename, a binary file) still needs one observed read of
+the diff. The packet's `coverage` section (see
 [`evidence-packet.md`](evidence-packet.md)) records the totals and every
 uncovered range with its cause.
 

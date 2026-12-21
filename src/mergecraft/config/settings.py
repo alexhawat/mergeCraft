@@ -477,8 +477,10 @@ class ReviewCoverageSettings(BaseModel):
 
     ``onIncomplete`` decides what a run does when any changed hunk never reached the
     reviewer: ``inconclusive`` (the default) ends the run ``inconclusive`` (a ``neutral``
-    check) even if the agent submitted a verdict; ``warn`` keeps the verdict and only
-    reports the gap. Blockers win either way.
+    check) even if the agent submitted a verdict; ``warn`` keeps the run's outcome and
+    reports the gap. Under either value a fresh approval needs every changed hunk read:
+    with a gap the ``mergecraft-approval`` check is ``neutral`` and an ``approve``
+    verdict is published as a comment, not as an APPROVE review. Blockers win either way.
     """
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)

@@ -200,6 +200,8 @@ async def test_all_ignored_pr_on_a_comment_driven_review_cannot_be_approved(
     from tests.evidence.test_run_packet import _make_ctx
 
     from mergecraft.evidence.run_packet import build_run_packet
+    from mergecraft.evidence.trajectory import record_driver_read
+    from mergecraft.mcp.tool_state import primary_repo_state
 
     (tmp_path / "pr").mkdir()
     repo = _mixed_pr_repo(tmp_path / "pr", with_source=False)
@@ -225,6 +227,9 @@ async def test_all_ignored_pr_on_a_comment_driven_review_cannot_be_approved(
     packet_dir.mkdir()
     packet_ctx = _make_ctx(packet_dir, diff_text=unfiltered, findings=[])
     packet_ctx.authority_trust = "trusted"
+    record_driver_read(
+        packet_ctx.tool_state, path=primary_repo_state(packet_ctx.tool_state).diff_path
+    )
     record_accepted(packet_ctx)
     premise = build_run_packet(packet_ctx, run_succeeded=True)
     assert premise.decision is not None
