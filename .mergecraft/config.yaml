@@ -51,6 +51,9 @@ review:
 # 16M, a review of 167 hunks read all of them and was stopped before its verdict.
 runBounds:
   tokenBudget: 24000000
+  # Process-document deletions make this PR larger than the 50,000-line default;
+  # keep the repository's own review able to read the whole diff.
+  maxDiffLines: 100000
 
 # Artifact names must match .github/workflows/ci.yml uploads (not mergecraft.yml).
 ciEvidence:
