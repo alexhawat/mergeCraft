@@ -1,5 +1,5 @@
 {
-  "total": 388,
+  "total": 382,
   "fingerprints": [
     "tests/action/test_action_yml_contract.py::TestActionYmlHygiene::test_docker_action_declares_no_output_values",
     "tests/action/test_action_yml_contract.py::TestActionYmlHygiene::test_no_expression_survives_in_any_output_block",
@@ -281,7 +281,6 @@
     "tests/friend/test_static_page.py::test_the_my_ci_laptop_modules_hold_no_storage_console_or_literal_url",
     "tests/friend/test_static_page.py::test_the_my_ci_laptop_modules_name_no_network_api",
     "tests/friend/test_static_page.py::test_toolbar_links_to_the_save_page",
-    "tests/harbor/test_harbor_agent_review_command.py::test_harbor_agent_uses_the_supported_review_command",
     "tests/harness/test_fixture_matcher.py::test_lenient_mode_is_not_the_ci_default",
     "tests/harness/test_production_import_fence.py::test_src_mergecraft_does_not_import_provider_harness",
     "tests/harness/test_recording.py::test_recording_preserves_match_fields_and_response_metadata",
@@ -382,11 +381,6 @@
     "tests/tracing/test_otlp_collector_e2e.py::test_spans_arrive_at_real_collector_with_gen_ai_attributes",
     "tests/utils/test_instructions.py::test_disable_security_instructions_switch_is_absent_from_the_tree",
     "tests/utils/test_meat_harness.py::test_no_network_call_in_unit_tests",
-    "tests/verify/test_artifacts_and_lifecycle.py::test_artifacts_are_redacted_before_write",
-    "tests/verify/test_artifacts_and_lifecycle.py::test_no_raw_browser_log_is_written_wholesale",
-    "tests/verify/test_driver_protocol.py::test_screenshot_writes_a_file",
-    "tests/verify/test_modes_and_inputs.py::test_action_failure_writes_report_with_failed_step",
-    "tests/verify/test_modes_and_inputs.py::test_type_action_does_not_record_typed_secret_in_report",
     "tests/workflow/test_bump_action_pin_cycle.py::test_header_says_merging_stays_human",
     "tests/xrepo/test_xrepo_wiring.py::test_xrepo_cli_is_a_new_cmd_module"
   ]
