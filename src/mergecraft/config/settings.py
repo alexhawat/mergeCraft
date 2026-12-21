@@ -1501,6 +1501,8 @@ class RepoSettings(BaseModel):
             "operator_pipeline",
             "orchestrator",
             "pipeline",
+            "verifyBehavior",
+            "verify_behavior",
         ):
             if key not in result:
                 continue
