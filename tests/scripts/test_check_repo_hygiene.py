@@ -18,8 +18,6 @@ from tests.docs.support import load_script_module
 
 _SCRIPT = REPO_ROOT / "scripts" / "check_repo_hygiene.py"
 
-pytestmark = pytest.mark.xfail(reason="green after W9", strict=True)
-
 
 def _module() -> Any:
     return load_script_module(_SCRIPT)
