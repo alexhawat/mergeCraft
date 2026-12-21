@@ -1,6 +1,6 @@
 # Plan 008: Measure isolated raw coverage shards and gate only a complete set
 
-- Status: Implemented; focused real parity and prior complete CI/combined gates passed. Final whole-suite parity repeat skipped at user request; see [IMPLEMENTATION.md](IMPLEMENTATION.md).
+- Status: Implemented; focused real parity and prior complete CI/combined gates passed. Final whole-suite parity repeat skipped at user request; see IMPLEMENTATION.md.
 - Issue: [#785](https://github.com/alexhawat/mergeCraft/issues/785)
 - Priority: P2; effort: M; change risk: MED; confidence: HIGH.
 - Planned against main `be9993367386b03f982c795ceb1d80e4a0bfcf1d`, 2026-09-22.
@@ -101,7 +101,7 @@ Verification: run the focused gate above. A new regression should fail for the s
 - [ ] `CI_STEPS` and `ci-resume` remain serial; optional internal sharding is one atomic gate result.
 - [ ] Focused and final gates pass; results and any environment limitation recorded.
 - [ ] `git diff --check` exits 0 and `git diff --name-only` stays in scope.
-- [ ] Update this status and docs/dev/plans/README.md; use a Conventional Commit subject ≤72 characters. Do not use --no-verify.
+- [ ] Update this status and docs/audit-remediation-index.md; use a Conventional Commit subject ≤72 characters. Do not use --no-verify.
 
 ## Stop conditions and maintenance
 
