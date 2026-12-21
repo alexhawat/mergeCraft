@@ -57,6 +57,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from mergecraft.agents._stream_consumer import StreamSpanAccumulator
+    from mergecraft.mcp.tool_state import ToolState
     from mergecraft.tracing.content import ContentCapture
     from mergecraft.tracing.tracer import Tracer
 
@@ -578,11 +579,13 @@ def _run_gemini_streaming(
     capture_policy = (
         resolve_capture_policy(ctx.tool_state.trust_tier) if tracer is not None else None
     )
+    ctx.tool_state.driver_reports_reads = True
     stream_handler, close_all_open_spans = _gemini_stream_event_handler(
         tracer=tracer,
         model_id=model or "default",
         capture_policy=capture_policy,
         input_prompt=prompt,
+        tool_state=ctx.tool_state,
     )
 
     def handler(acc: StreamSpanAccumulator, event: dict[str, Any]) -> None:
@@ -657,6 +660,7 @@ def _gemini_stream_event_handler(
     model_id: str,
     capture_policy: ContentCapture | None = None,
     input_prompt: str | None = None,
+    tool_state: ToolState | None = None,
 ) -> tuple[
     Callable[[StreamSpanAccumulator, dict[str, Any]], None],
     Callable[[], None],
@@ -684,6 +688,9 @@ def _gemini_stream_event_handler(
     # ``result`` and an ``error`` of any severity. No recorded stream shows a
     # warning inside a streamed message, so a warning ends it too: two
     # messages are never joined.
+    from mergecraft.agents.read_receipts import NativeReads
+
+    native_reads = NativeReads(tool_state)
     assistant_chunks: list[str] = []
 
     def handler(
@@ -781,6 +788,8 @@ def _gemini_stream_event_handler(
             tool_name = str(event.get("tool_name") or event.get("name") or "unknown")
             if not tool_id:
                 return
+            if tool_name == "read_file":
+                native_reads.request(tool_id, event.get("parameters", event.get("input")))
             if tool_id in open_tool_spans:
                 return
             if tracer is not None:
@@ -805,6 +814,12 @@ def _gemini_stream_event_handler(
 
         if event_type == "tool_result":
             tool_id = str(event.get("tool_id") or event.get("tool_use_id") or "")
+            native_reads.finish(
+                tool_id,
+                event.get("output"),
+                success=event.get("status") == "success" and not event.get("error"),
+                gemini=True,
+            )
             entry = open_tool_spans.pop(tool_id, None)
             if entry is None:
                 return

@@ -900,6 +900,9 @@ async def test_publication_cannot_bypass_structural_policy(tmp_path: Path) -> No
     ctx = _ctx(tmp_path)
     bind_github_client(ctx, github)
     primary_repo_state(ctx.tool_state).checkout_sha = "abc123"
+    from tests.support.approval import record_read_evidence
+
+    record_read_evidence(ctx)
 
     spec = create_pull_request_review_tool(ctx)
     result = await spec.execute(

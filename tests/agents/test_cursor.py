@@ -58,7 +58,11 @@ async def test_cursor_harness_launches_cloud_agent_and_parses_agent_result(
 
     ctx = make_agent_run_context(tmp_path, resolved_model="cursor/cloud-agent")
 
+    ctx.mcp_server_url = "https://mcp.example.test/mcp"
     result = await cursor_module._run_cursor_once(ctx=ctx)
+    launch = next(data for method, data in calls if method == "create_cloud_agent")
+    assert "explicit line ranges" in launch["prompt"]
+    assert not ctx.tool_state.tool_calls, "a completed cloud job alone proves no reads"
 
     assert any(call[0] == "create_cloud_agent" for call in calls)
     assert result.success is True

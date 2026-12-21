@@ -735,6 +735,9 @@ def _claude_stream_event_handler(
     open_tool_spans: dict[str, Any] = {}
     tool_spans_with_input: set[str] = set()
     seen_tools: set[str] = set()
+    from mergecraft.agents.read_receipts import NativeReads
+
+    native_reads = NativeReads(tool_state)
     read_record_by_tool: dict[str, ToolCallRecord] = {}
     # #858 — Bash calls awaiting their result, by tool_use id.
     pending_execs: dict[str, str] = {}
@@ -833,6 +836,7 @@ def _claude_stream_event_handler(
 
     def _note_tool_result(tool_use_id: str, content: object, is_error: object) -> None:
         """Handle one ``tool_result``, from a ``user`` message or the older top-level event."""
+        native_reads.finish(tool_use_id, content, success=is_error is None or is_error is False)
         _record_claude_exec_result(tool_state, pending_execs, tool_use_id, content, is_error)
         unanswered_tools.discard(tool_use_id)
         span = open_tool_spans.pop(tool_use_id, None)
@@ -1033,6 +1037,8 @@ def _claude_stream_event_handler(
         # HS4 first: the read audit must not depend on the span bookkeeping below.
         for block in blocks:
             if isinstance(block, dict) and block.get("type") == "tool_use":
+                if block.get("name") == "Read" and not event.get("parent_tool_use_id"):
+                    native_reads.request(str(block.get("id") or ""), block.get("input"))
                 _note_read(
                     str(block.get("id") or ""), str(block.get("name") or ""), block.get("input")
                 )
@@ -1142,6 +1148,10 @@ def _claude_stream_event_handler(
         if event_type == "content_block_start":
             content_block = event.get("content_block") or {}
             if isinstance(content_block, dict) and content_block.get("type") == "tool_use":
+                if content_block.get("name") == "Read" and not parent_tool_use_id:
+                    native_reads.request(
+                        str(content_block.get("id") or ""), content_block.get("input")
+                    )
                 _note_tool_use(content_block, _streamed_message_id(event, hint))
             return
 
@@ -1392,6 +1402,7 @@ def _run_claude_once(
     capture_policy = (
         resolve_capture_policy(ctx.tool_state.trust_tier) if tracer is not None else None
     )
+    ctx.tool_state.driver_reports_reads = True
     read_records: list[ToolCallRecord] = []
     handler, close_all_open_spans = _claude_stream_event_handler(
         tracer=tracer,

@@ -193,6 +193,15 @@ async def _run_cursor_once(
 
     client = CursorCloudClient(api_key=api_key)
     prompt = _build_review_prompt(ctx, subagent_block=subagent_block)
+    servers = _build_mcp_servers(ctx)
+    if servers:
+        # Cloud-native reads never reach our local trajectory. A connected
+        # reviewer can still supply evidence through the normal MCP tools.
+        prompt += (
+            "\nFor review coverage, use the mergeCraft MCP shell tool when available "
+            "to read the checkout diff in explicit line ranges. Cloud-native file "
+            "reads have no coverage receipts. Report any unread ranges."
+        )
     repo_url = _repo_url_from_ctx(ctx)
     starting_ref = _starting_ref_from_ctx(ctx)
     model_id = _resolve_cloud_model_id(ctx)
@@ -211,7 +220,7 @@ async def _run_cursor_once(
             starting_ref=starting_ref,
             model=model_id,
             auto_create_pr=False,
-            mcp_servers=_build_mcp_servers(ctx),
+            mcp_servers=servers,
         )
     except (RuntimeError, ValueError) as exc:
         return AgentResult(success=False, error=str(exc))
