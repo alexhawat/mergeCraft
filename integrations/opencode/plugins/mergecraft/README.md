@@ -30,7 +30,7 @@ directory to `.opencode/plugins/mergecraft/`, or list it explicitly in
 
 **Transforms**
 
-- `ctx.mcp.transform` — registers `mergecraft mcp serve --role public --transport stdio`. No hand-edited `opencode.jsonc` needed.
+- `ctx.mcp.transform` — registers the experimental `mergecraft mcp serve --role public --transport stdio`. No hand-edited `opencode.jsonc` needed.
 - `ctx.command.transform` — when `engine` is not `native`, installs a programmatic `mergecraft/review` that routes to the chosen engine (markdown command stays native otherwise).
 
 **Hooks**

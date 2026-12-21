@@ -4,7 +4,7 @@ Wave plan: ``.ignorelocal/waves/open-issues-sweep-2026-08-20d-a-engine-wave-plan
 Authoring wave: **W2**. Implementation: **W6** (xfail markers removed after W6).
 
 CLI (``review``) and Action (``mergecraft.main`` / ``gha``) enter one engine
-over one snapshot. Hidden ``diff-review`` must remain.
+over one snapshot. The former ``diff-review`` alias is removed.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ def _plain(text: str) -> str:
 
 
 def test_review_is_the_documented_command() -> None:
-    """Happy: ``review`` is listed; ``diff-review`` stays hidden (W6 must keep the alias)."""
+    """Happy: ``review`` is listed; the removed ``diff-review`` alias is not."""
     result = runner.invoke(app, ["--help"], env=_DUMB_ENV)
     help_text = _plain(result.stdout + result.stderr)
     assert result.exit_code == CLI_SUCCESS_EXIT_CODE, help_text

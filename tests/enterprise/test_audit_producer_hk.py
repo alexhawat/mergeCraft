@@ -1,10 +1,10 @@
-"""Batch HK RED — audit.jsonl producer for audit export (#417).
+"""Batch HK RED — audit.jsonl producer (#417).
 
 Pins D10: append-only JSONL with timestamp, event type, decision/outcome,
 run/artifact ids, and redacted context. MCB-21 (BR7): default persistence is
 outside the workspace via ``resolve_audit_log_path``; legacy
-``.mergecraft/audit.jsonl`` is read-only fallback. ``load_audit_events`` /
-audit export stays the read path; ``policy-audit.json`` remains
+``.mergecraft/audit.jsonl`` is read-only fallback. ``load_audit_events``
+stays the read path; ``policy-audit.json`` remains
 separate.
 """
 
@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from typer.testing import CliRunner
 
 from mergecraft.enterprise.audit import (
     AUDIT_IDENTIFIER_FIELDS,
@@ -27,9 +26,6 @@ from mergecraft.enterprise.audit import (
     load_audit_events,
     resolve_audit_log_path,
 )
-
-runner = CliRunner()
-_DUMB_ENV = {"TERM": "dumb", "NO_COLOR": "1"}
 
 _REQUIRED_EVENT_FIELDS = AUDIT_STORED_EVENT_FIELDS
 _IDENTIFIER_FIELDS = AUDIT_IDENTIFIER_FIELDS

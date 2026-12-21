@@ -46,8 +46,8 @@ mergeCraft is **review-only**. Reviewers may identify, investigate, verify,
 explain, prioritize, and suggest. They must not edit source in the reviewed
 tree, apply fixes, commit, push, or open a code-changing pull request.
 
-Production modes are Review, IncrementalReview, and Plan. `mergecraft
-capabilities` prints this manifest.
+Production modes are Review, IncrementalReview, and Plan. The public MCP
+`get_capabilities` tool returns this manifest.
 
 The separate opt-in `Discuss` Action handles native review-thread mentions in
 a tool-free model call. Its only write is a reply to the existing, bound inline

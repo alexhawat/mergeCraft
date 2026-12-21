@@ -192,7 +192,6 @@ _ACTION_REF = re.compile(
     r"(?m)^([ \t]*(?:-[ \t]+)?uses: alexhawat/mergeCraft@)([\w./-]+)(?:[ \t]+#[^\n]*)?[ \t]*$"
 )
 _ACTION_SHA_ENV = re.compile(r"(?m)^([ \t]*MERGECRAFT_ACTION_SHA: )([0-9a-fA-F]{40})[ \t]*$")
-_EVALS_DEFAULT_REF = re.compile(r"(\(default ref `)v[^`\s]+(`)")
 _PIN_DOCS = {"README.md", "docs/workflows.md", "docs/authentication.md", "docs/evidence-packet.md"}
 
 
