@@ -1,4 +1,4 @@
-"""W1.4 — Logfire token action seam (wave plan 15, green after W5)."""
+"""W1.4 — Logfire token action seam (wave plan 15, green after wave W5)."""
 
 from __future__ import annotations
 

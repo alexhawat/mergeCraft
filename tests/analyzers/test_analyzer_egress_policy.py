@@ -1,4 +1,4 @@
-"""W1.2 — analyzer egress fail-closed (wave plan 15, green after W3)."""
+"""W1.2 — analyzer egress fail-closed (wave plan 15, green after wave W3)."""
 
 from __future__ import annotations
 
