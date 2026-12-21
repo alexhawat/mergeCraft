@@ -367,7 +367,7 @@ make ci         # full pre-merge gate
 - **Friend UI:** `src/mergecraft/friend/static/app.css` is normative; its palette, type and
   states are summarised in [`taste/friend/`](taste/friend/README.md). Change the canvas with
   the stylesheet — `make design-tokens-check` fails when the two disagree
-- **MCP:** `mergecraft mcp serve` (HTTP, Bearer-required per-run token on an ephemeral port;
+- **MCP (experimental):** `mergecraft mcp serve` (HTTP, Bearer-required per-run token on an ephemeral port;
   reviewer role at `/mcp/reviewer`) and `mergecraft mcp list` — see [`docs/cli.md`](docs/cli.md)
 
 **Optional local overrides**
@@ -3656,7 +3656,7 @@ anchors, and `MERGECRAFT_ENV` overrides both:
 
 | Command shape | Anchor |
 |---------------|--------|
-| Takes `--cwd` (`provider`, `model`, `agents`, `trust`) | `<cwd>/.env`, taken literally — the same directory `<cwd>/.mergecraft/config.yaml` is read from, so the registry and the credentials always name one repository |
+| Takes `--cwd` (`provider`, `model`, `agents`) | `<cwd>/.env`, taken literally — the same directory `<cwd>/.mergecraft/config.yaml` is read from, so the registry and the credentials always name one repository |
 | Local `review --repo PATH` | `<PATH>/.env`, taking precedence over `--cwd` |
 | Takes no explicit local target (`auth`, `tracing logfire`, or a command without `--cwd`) | `<git-repo-root>/.env`, walking up from the process working directory |
 
