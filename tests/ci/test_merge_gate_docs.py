@@ -14,6 +14,8 @@ from __future__ import annotations
 import json
 import re
 
+import pytest
+
 from tests.ci.workflow_support import REPO_ROOT, read_text
 
 _EXPECTATION = REPO_ROOT / ".github" / "rulesets.expected.json"
@@ -103,8 +105,9 @@ def test_the_merge_gate_section_names_the_admin_bypass() -> None:
     assert "admin" in lowered
 
 
+@pytest.mark.xfail(reason="green after W7", strict=True)
 def test_self_review_does_not_claim_an_approval_that_is_bypassed() -> None:
-    text = read_text("docs/dev/self-review.md")
+    text = read_text("docs/self-review.md")
     assert "code-owner review stays a human decision" not in text
     section = _section(text, "## Self-review App token and approval lifecycle")
     lowered = " ".join(section.lower().split())

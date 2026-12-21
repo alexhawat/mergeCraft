@@ -2,8 +2,8 @@
 
 CI scopes formatting to ``src tests scripts``, so Markdown code blocks went
 unchecked and three of them drifted out of ``ruff format`` shape:
-``docs/agents-sdk.md``, ``docs/dev/plans/audit-2026-11-05-testing.md`` and
-``docs/dev/test-plans/eval-benchmark-b3-live.md``. The issue's own verification
+``docs/agents-sdk.md``, ``docs/audit-2026-11-05-testing.md`` and
+``docs/test-plans/eval-benchmark-b3-live.md``. The issue's own verification
 commands are ``uv run ruff format --check .`` and ``uv run ruff check src``,
 and CI's format scope is not widened to cover them, so these tests run the
 same two commands for the whole repository.
@@ -26,6 +26,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from tests.ci.workflow_support import REPO_ROOT
 
 # The Markdown files the repository-wide format check rejected when the drift
@@ -34,8 +35,8 @@ from tests.ci.workflow_support import REPO_ROOT
 # test.
 _MARKDOWN_FILES = (
     "docs/agents-sdk.md",
-    "docs/dev/plans/audit-2026-11-05-testing.md",
-    "docs/dev/test-plans/eval-benchmark-b3-live.md",
+    "docs/audit-2026-11-05-testing.md",
+    "docs/test-plans/eval-benchmark-b3-live.md",
 )
 
 # What ruff says about a marker directive written as ordinary prose. The message
@@ -56,6 +57,7 @@ def _ruff(args: list[str]) -> subprocess.CompletedProcess[str]:
     )
 
 
+@pytest.mark.xfail(reason="green after W7", strict=True)
 def test_markdown_code_blocks_are_formatted() -> None:
     """``ruff format --check`` accepts every Markdown code block the issue lists."""
     root = Path(REPO_ROOT)

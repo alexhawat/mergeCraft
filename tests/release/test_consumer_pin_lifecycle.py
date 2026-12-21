@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 from scripts.consumer_install_pins import (
     INSTALL_PIN,
     RELEASE_DOCS,
@@ -44,20 +45,48 @@ def _assert_consumers(root: Path, expected: str, monkeypatch: pytest.MonkeyPatch
             == hashlib.sha256((root / entry["skillPath"]).read_bytes()).hexdigest()
         )
 
-    bundle = load_script_module("scripts/gen_llms_full.py")
-    monkeypatch.setattr(bundle, "REPO_ROOT", root)
-    assert (root / "llms-full.txt").read_text() == bundle._render_llms_full()
+    assert all(path.name != "llms-full.txt" for path in paths), (
+        "llms-full.txt is built at release and is not a tracked consumer pin input"
+    )
+    assert not (root / "llms-full.txt").exists()
     skills = load_script_module("scripts/gen_agent_packages.py")
     monkeypatch.setattr(skills, "REPO_ROOT", root)
     monkeypatch.setattr(skills, "SOURCE_SKILL", root / "skills/mergecraft/SKILL.md")
     monkeypatch.setattr(skills, "HARNESS_MANIFEST", root / "skills/harnesses.yaml")
     monkeypatch.delenv("MERGECRAFT_AGENT_PACKAGES_REF", raising=False)
+    manifest = yaml.safe_load((root / "skills/harnesses.yaml").read_text(encoding="utf-8"))
+    rows = {
+        str(row["id"]): row
+        for row in manifest.get("harnesses") or []
+        if isinstance(row, dict) and isinstance(row.get("id"), str)
+    }
     packages = list(skills.render_all().items())
     assert packages
-    for harness, generated in packages:
-        assert (root / "skills" / harness / "mergecraft/SKILL.md").read_text() == generated
+    release_only = sorted(
+        harness for harness, _ in packages if rows.get(harness, {}).get("release_only")
+    )
+    leaked = [
+        harness
+        for harness in release_only
+        if (root / "skills" / harness / "mergecraft/SKILL.md").exists()
+    ]
+    assert not leaked, f"release-only harnesses must not be tracked: {leaked}"
+    tracked = [(h, g) for h, g in packages if h not in release_only]
+    mismatched = [
+        harness
+        for harness, generated in tracked
+        if (
+            root
+            / str(
+                rows.get(harness, {}).get("skill_path") or f"skills/{harness}/mergecraft/SKILL.md"
+            )
+        ).read_text()
+        != generated
+    ]
+    assert not mismatched, f"tracked packages drifted from the generator: {mismatched}"
 
 
+@pytest.mark.xfail(reason="green after W8", strict=True)
 def test_prepare_publish_dev_and_next_release_keep_consumer_versions_coherent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

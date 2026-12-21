@@ -1,8 +1,7 @@
 """Batch GE — Hermes skill env vars (#415).
 
 Pins D11: Hermes ``required_environment_variables`` in ``skills/harnesses.yaml``
-and generated ``skills/hermes/mergecraft/SKILL.md`` must name secrets mergeCraft
-actually reads — ``GEMINI_API_KEY`` (not ``GOOGLE_API_KEY``) as documented in
+and the generated Hermes package must name secrets mergeCraft actually reads — ``GEMINI_API_KEY`` (not ``GOOGLE_API_KEY``) as documented in
 ``docs/authentication.md``. ``NOUS_API_KEY`` left the list with the built-in
 Nous provider.
 """
@@ -17,9 +16,9 @@ import pytest
 import yaml
 
 from tests.ci.workflow_support import REPO_ROOT
-from tests.docs.support import load_harness_manifest
+from tests.docs.support import load_harness_manifest, load_script_module
 
-HERMES_SKILL_MD = REPO_ROOT / "skills" / "hermes" / "mergecraft" / "SKILL.md"
+_GEN_PACKAGES = REPO_ROOT / "scripts" / "gen_agent_packages.py"
 AUTH_DOC = REPO_ROOT / "docs" / "authentication.md"
 
 _HERMES_ID = "hermes"
@@ -55,15 +54,17 @@ def _required_env_vars_from_manifest() -> list[str]:
 
 
 def _required_env_vars_from_skill_md() -> list[str]:
-    assert HERMES_SKILL_MD.is_file(), f"missing {HERMES_SKILL_MD.relative_to(REPO_ROOT)} (D11)"
-    text = HERMES_SKILL_MD.read_text(encoding="utf-8")
+    module = load_script_module(_GEN_PACKAGES)
+    rendered = module.render_all()
+    assert "hermes" in rendered, "gen_agent_packages.py must render the Hermes package"
+    text = rendered["hermes"]
     match = _FRONTMATTER_RE.match(text)
-    assert match, "skills/hermes/mergecraft/SKILL.md must declare YAML frontmatter (D11)"
+    assert match, "the generated Hermes package must declare YAML frontmatter (D11)"
     frontmatter = yaml.safe_load(match.group(1))
     assert isinstance(frontmatter, dict), "Hermes SKILL.md frontmatter must be a mapping"
     return _coerce_env_var_list(
         frontmatter.get("required_environment_variables"),
-        label="skills/hermes/mergecraft/SKILL.md",
+        label="generated Hermes package",
     )
 
 

@@ -209,8 +209,9 @@ def test_audit_log_documented_as_local() -> None:
 def _experimental_mention_files() -> list[Path]:
     """Return tracked product docs and skills that mention the CLI.
 
-    Process documents under ``docs/dev/`` and ``docs/plans/`` are historical
-    working records, not product documentation, and are excluded here.
+    Process documents under ``docs/test-plans/``, the historical changelog
+    archive and the former ``docs/dev/``/``docs/plans/`` working trees are
+    historical records, not product documentation, and are excluded here.
     """
     files = sorted(path for path in (REPO_ROOT / "skills").rglob("*.md") if path.is_file())
     files.extend(
@@ -218,7 +219,10 @@ def _experimental_mention_files() -> list[Path]:
             path
             for path in (REPO_ROOT / "docs").rglob("*.md")
             if path.is_file()
-            and not path.relative_to(REPO_ROOT).as_posix().startswith(("docs/dev/", "docs/plans/"))
+            and not path.relative_to(REPO_ROOT)
+            .as_posix()
+            .startswith(("docs/dev/", "docs/plans/", "docs/test-plans/"))
+            and path.relative_to(REPO_ROOT).as_posix() != "docs/changelog-archive.md"
         )
     )
     files.extend([README, LLMS])

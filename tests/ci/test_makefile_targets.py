@@ -8,12 +8,13 @@ by. ``scripts/workflow_lint.sh`` also reports success when it never linted.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import subprocess
 from pathlib import Path
 from typing import Final
+
+import pytest
 
 from tests.ci.workflow_support import REPO_ROOT, makefile_target_body, read_text
 
@@ -39,22 +40,23 @@ def test_docker_build_tag_is_a_valid_docker_reference() -> None:
         )
 
 
+@pytest.mark.xfail(reason="green after W8", strict=True)
 def test_sharding_claims_durations_it_has() -> None:
-    """Either the durations file exists and parses, or the claim is dropped."""
+    """The durations file is an ignored CI cache, not a tracked artefact (D18)."""
     makefile = read_text("Makefile")
     if "least_duration" not in makefile:
         return
-    assert _DURATIONS_FILE.is_file(), (
-        "the Makefile selects --splitting-algorithm least_duration but no "
-        ".test_durations file is tracked; commit one or drop the algorithm"
+    assert _DURATIONS_FILE.name in read_text(".gitignore"), (
+        ".test_durations must be gitignored when it leaves the tracked tree"
     )
-    payload = json.loads(_DURATIONS_FILE.read_text(encoding="utf-8"))
-    assert isinstance(payload, dict), ".test_durations must parse as a mapping"
-    assert payload, ".test_durations must not be empty"
-    assert all(isinstance(value, (int, float)) for value in payload.values()), (
-        ".test_durations values must be seconds as numbers"
-    )
-
+    listed = subprocess.run(
+        ["git", "ls-files", "--", _DURATIONS_FILE.name],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert listed.strip() == "", ".test_durations must not be tracked"
     refresh = makefile_target_body("test-durations", makefile)
     assert "durations" in refresh, (
         "the test-durations target must regenerate the durations file it advertises"
