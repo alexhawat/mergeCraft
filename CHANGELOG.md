@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The configuration loader accepts a bounded `review.splitReview` policy. Its mode defaults to `off`.
+
 - `review.promotionCredit` (off by default): on a pull request that promotes an
   integration branch, the coverage gate no longer asks the reviewer to re-read files that
   only clean merges of already approved pull requests touched. Directly pushed,
