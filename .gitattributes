@@ -1,0 +1,5 @@
+# Process artefacts and generated release bundles are not reviewed as text diffs.
+.test_durations -diff
+llms-full.txt -diff
+docs/dev/** -diff
+docs/plans/** -diff
