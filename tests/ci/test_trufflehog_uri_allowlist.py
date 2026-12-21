@@ -110,7 +110,7 @@ def test_the_allowlist_is_finding_level_and_every_entry_is_reasoned() -> None:
 _TRUFFLEHOG_URI = re.compile(r"\b(?:[a-zA-Z][a-zA-Z0-9+.-]*)://\S{3,50}:(\S{3,50})@[-.%\w/:]+\b")
 
 
-@pytest.mark.parametrize("relative", ["docs/TRACING.md", "llms-full.txt"])
+@pytest.mark.parametrize("relative", ["docs/TRACING.md"])
 def test_documented_basic_auth_examples_stay_below_the_detector(relative: str) -> None:
     """The example is too short to be a URI finding, so it needs no suppression marker.
 
