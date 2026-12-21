@@ -121,6 +121,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and re-sends once after the reset plus one second; otherwise the write stops at once with a
   `GitHubRateLimitExceeded` naming the reset time in UTC, recorded in the run record and step
   summary. Read retries stop above their 60 s cap instead of waiting the cap and re-sending.
+- Claude Code and Gemini CLI now report verified native read ranges to the same coverage accounting used by OpenCode.
 
 ### Internal
 
