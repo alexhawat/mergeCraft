@@ -10,7 +10,7 @@ an input to any download, checksum or resolution.
 
 The single source of that release is ``uv.lock``, which Dependabot moves. This
 script copies the locked version into each manifest's ``version:`` line and
-into the matching row of ``docs/dev/local-analyzers.md``. ``make catalog-pins``
+into the matching row of ``docs/local-analyzers.md``. ``make catalog-pins``
 writes the copies; ``make catalog-pins-check`` reports a stale one. The check is
 deliberately not a required pull-request gate (a lock-only Dependabot bump must
 pass CI unedited); ``.github/workflows/catalog-pins.yml`` runs it on ``main``
@@ -49,7 +49,7 @@ from typing import Final
 REPO_ROOT: Final = Path(__file__).resolve().parents[1]
 CATALOG_DIR: Final = Path("src") / "mergecraft" / "analyzers" / "catalog"
 UV_LOCK: Final = Path("uv.lock")
-LOCAL_ANALYZERS_DOC: Final = Path("docs") / "dev" / "local-analyzers.md"
+LOCAL_ANALYZERS_DOC: Final = Path("docs") / "local-analyzers.md"
 
 # Printed on the stale path of ``--check`` only. catalog-pins.yml accepts exit 1
 # as "stale" only together with this line: an import-time crash also exits 1.
@@ -62,7 +62,7 @@ _MANIFEST_VERSION_RE: Final = re.compile(r'^version:[ \t]*"?([^"\s]*)"?[ \t]*$',
 class CatalogPin:
     """One catalog manifest whose ``version:`` is a copy of a ``uv.lock`` package.
 
-    ``doc_row`` names whether ``docs/dev/local-analyzers.md`` lists the tool in
+    ``doc_row`` names whether ``docs/local-analyzers.md`` lists the tool in
     its ``| `<id>` | `<version>` |`` table; when it does, that cell is generated
     too, and a missing row is an error rather than a silent skip.
     """

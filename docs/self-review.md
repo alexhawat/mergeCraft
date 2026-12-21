@@ -3,8 +3,8 @@
 How mergeCraft reviews its own pull requests, and how the Action pin that
 workflow uses is kept current. This is maintainer material for this repository.
 Consumers wiring mergeCraft into their own repositories want
-[workflows](../workflows.md), [authentication](../authentication.md) and
-[trust policy](../trust-policy.md) instead.
+[workflows](workflows.md), [authentication](authentication.md) and
+[trust policy](trust-policy.md) instead.
 
 **Audience:** contributor
 
@@ -54,7 +54,7 @@ that names it, followed by a promotion of `test` into `main`.
 is cut from `test`, where the manifest commit was merged, so the pin never
 reaches `main` without the commit it names. The new pin takes effect when the
 promotion merges, because GitHub reads `mergecraft.yml` from `main`.
-[Reaching `main` through `test`](../release-process.md#reaching-main-through-test)
+[Reaching `main` through `test`](release-process.md#reaching-main-through-test)
 has the steps and the two checks that read the pin on the way.
 
 ## Self-review App token and approval lifecycle
@@ -115,7 +115,7 @@ the secret as it was.
 
 ## Dogfood posture
 
-The committed [`.mergecraft/config.yaml`](../../.mergecraft/config.yaml) runs
+The committed [`.mergecraft/config.yaml`](../.mergecraft/config.yaml) runs
 this repository's own self-review at:
 
 | Knob | Level | Effect on this repo |
@@ -127,4 +127,4 @@ this repository's own self-review at:
 Those knobs are read from the base-branch config snapshot at run start, so a
 self-review PR cannot enable them until the config lands on the default branch.
 `trust.sandboxTrustedAuthors` is not set in this repository's committed config.
-The levels themselves are documented in [trust policy](../trust-policy.md).
+The levels themselves are documented in [trust policy](trust-policy.md).
