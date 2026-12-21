@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `review.coverage.onIncomplete: warn` no longer lets an incompletely read change be approved. The
+  run still ends as it would have, but `mergecraft-approval` concludes `neutral` and an `approve`
+  verdict is published as a comment instead of an APPROVE review until every changed hunk is read.
 - Process documents and historical test plans no longer live in the tracked tree. Process documents are archived privately and the remaining contributor records moved under `docs/`.
 - `.test_durations` and `llms-full.txt` no longer live in the tracked tree: the weekly test-durations workflow validates and saves an untracked shard cache on `main`, release builds attach `llms-full.txt` and harness-specific skill packages, and seven identical harness skills share `skills/shared/mergecraft/SKILL.md`.
 - `make hygiene-check` in `ci-static` keeps orphan documents, duplicate skills, process artefacts and oversized files out of the repository, including on docs-only pull requests.
@@ -93,6 +96,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A successful run with missing or partial changed-line evidence can no longer approve a fresh
+  review, even when the reviewer skipped mode selection. A change with no hunk to read (a rename, a
+  binary file) needs one observed read of the diff.
 - A manual run of this repository's review workflow no longer reports `mergecraft review` as
   passed whatever the review said. It passes only when the review approved the exact commit the
   run was started on.
@@ -124,6 +130,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and re-sends once after the reset plus one second; otherwise the write stops at once with a
   `GitHubRateLimitExceeded` naming the reset time in UTC, recorded in the run record and step
   summary. Read retries stop above their 60 s cap instead of waiting the cap and re-sending.
+- Claude Code and Gemini CLI native reads now count toward changed-line coverage, like OpenCode's:
+  the numbered lines a Claude Code read returned, and for Gemini CLI a file returned in full or the
+  line range it reports. A request alone, a failed read, a search and a subagent's read earn nothing.
 
 ### Internal
 

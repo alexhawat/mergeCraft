@@ -553,6 +553,9 @@ async def test_approve_422_falls_back_to_comment_and_keeps_approval(tmp_path: Pa
         trust_tier="trusted",
     )
     bind_review_publication_scope(ctx)
+    from tests.support.approval import record_read_evidence
+
+    record_read_evidence(ctx)
     spec = create_pull_request_review_tool(ctx)
     result = await spec.execute(
         {"pull_number": 7, "body": "Looks good.", "approved": True},

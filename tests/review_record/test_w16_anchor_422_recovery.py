@@ -141,6 +141,9 @@ async def test_all_anchors_rejected_still_posts_body_and_verdict(tmp_path: Path)
 async def test_approve_comment_422_fallback_still_works(tmp_path: Path) -> None:
     github = _RecordingGitHub(approve_rejected=True)
     ctx = _ctx(tmp_path, github)
+    from tests.support.approval import record_read_evidence
+
+    record_read_evidence(ctx)
     spec = create_pull_request_review_tool(ctx)
     result = await spec.execute({"pull_number": 7, "body": "Looks good.", "approved": True})
     assert result.is_error is False

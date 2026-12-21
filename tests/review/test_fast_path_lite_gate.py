@@ -337,6 +337,10 @@ def test_a_lite_run_with_a_success_decision_is_refused(
     from mergecraft.evidence.run_packet import build_run_packet
 
     ctx = _packet_ctx(tmp_path, monkeypatch)
+    from mergecraft.evidence.trajectory import record_driver_read
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    record_driver_read(ctx.tool_state, path=primary_repo_state(ctx.tool_state).diff_path)
     record_accepted(ctx)
     reviewed = build_run_packet(ctx, run_succeeded=True)
     assert reviewed.decision is not None

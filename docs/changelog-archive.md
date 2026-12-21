@@ -7,7 +7,7 @@ accumulated under a single `## [Unreleased]` heading in the root
 from. That accumulated history (26 subsections) is preserved here verbatim,
 unedited, as the permanent historical record.
 
-The root [`CHANGELOG.md`](../CHANGELOG.md) carries a curated,
+The root [`CHANGELOG.md`](../../CHANGELOG.md) carries a curated,
 consumer-facing summary of this history under `## [0.1.0]`; this file is the
 full record behind that summary.
 
@@ -41,7 +41,7 @@ full record behind that summary.
 
 ### Changed
 
-- `docs/test-plans/` moved to `docs/test-plans/`, keeping engineering
+- `docs/test-plans/` moved to `docs/dev/test-plans/`, keeping engineering
   history out of the top-level docs a reader browses
 
 ### Changed
@@ -169,7 +169,7 @@ full record behind that summary.
   each sweep reads those back first, so a finding reintroduced by a later PR
   still files as the regression it is. `.github/workflows/findings-carryover.yml`
   runs it on every merged PR, dry unless the `CARRYOVER_AUTO_APPLY` repository
-  variable is set. See [`docs/findings-carryover.md`](findings-carryover.md).
+  variable is set. See [`docs/findings-carryover.md`](../findings-carryover.md).
 - `feat(tracing): enrich tool.call attrs to carry invoke + complete + verb sub-event info` —
   every `tool.call` span carries the request/response byte counts, `exit_code`,
   error class/message, and input-key list. Known-verb tools (`browser`,
@@ -1323,7 +1323,7 @@ full record behind that summary.
 ## [0.1.0a3] — long-form entries
 
 Every entry behind the curated `## [0.1.0a3]` section in the root
-[`CHANGELOG.md`](../CHANGELOG.md), as authored, with internal identifiers
+[`CHANGELOG.md`](../../CHANGELOG.md), as authored, with internal identifiers
 and private plan pointers removed.
 
 ### Added
@@ -2786,7 +2786,7 @@ and private plan pointers removed.
 - `mergecraft describe` prints an output-only PR title, summary, walkthrough, risk, labels, TODOs, effort band, split advice, and similar-change notes (#351)
 - `mergecraft capabilities` prints the review-only capability manifest (modes Review, IncrementalReview, Plan; identify / investigate / verify / explain / prioritize / suggest) (#350)
 - Python 3.11 install floor (#343, option A): `requires-python` lowered to `>=3.11`; mypy/Pyright target 3.11; CI matrix runs on 3.11 and 3.14. README and `docs/distribution.md` install copy use stock `uv` from git (PyPI not published); Docker remains for pinned runtimes. Parenthesized the last PEP 758 site in `analyzers/detect.py` for the 3.11 compile gate; `harbor` extra gated to Python >=3.12.
-- Python 3.11 floor ADR (#343, option A): `docs/python-version-floor.md` records parenthesize-now / binary-later. PEP 758 multi-type `except` handlers under `src/mergecraft/` are parenthesized (44 sites / 27 files).
+- Python 3.11 floor ADR (#343, option A): `docs/dev/python-version-floor.md` records parenthesize-now / binary-later. PEP 758 multi-type `except` handlers under `src/mergecraft/` are parenthesized (44 sites / 27 files).
 - JS/TS lint: `biome` and `eslint` declare `supports_fix: true`; the JS-lint exclusive group (`js-lint`) now resolves the winner by config-file presence alone — `biome.json`/`biome.jsonc` beats any eslint config; eslint config beats any oxlint config — package-script and dependency signals are only consulted when no config file is found (, #310)
 - `mypy` is now the default type checker for Python repos with no explicit type-checker config: auto-enabled when neither `pyrightconfig.json` nor `[tool.pyright]`/`[tool.basedpyright]` is present (, #309)
 - `osv-scanner` detect globs now include `uv.lock`, so repos using uv's lock file trigger vulnerability scanning without pip-audit (#309)
@@ -2899,7 +2899,7 @@ and private plan pointers removed.
 - `mergecraft review` uses `--output-format {text,json,jsonl,sarif}` (not `--format`) so it no longer collides with root `--format {table,json}`; root `--format json` selects JSON when `--output-format` is omitted; explicit `--output-format text` wins over inherited JSON. Human-readable review text stays on stderr — document `2>` for capture.
 - Thermo-nuclear CLI remediation: global `--format json` now drives every `--json`-capable subcommand (`eval`, `findings`, `learnings`, `memory`, …) with a pinned `schema_version`; invalid `--log-level` exits `2`; eval replay regressions exit `12` (`CLI_FAILED_EXIT_CODE`); duplicate `_bail` helpers collapsed to `mergecraft.cli.errors.cli_bail`; `CLI_SUCCESS_EXIT_CODE` / `CLI_USAGE_EXIT_CODE` moved to `mergecraft.cli.exits`; colour policy runs once via pre-help bootstrap. `findings export` uses `--output-format {json,markdown}` (not `--format`) so it no longer collides with the root `--format {table,json}` switch; explicit markdown wins over inherited JSON. `eval_cmd` split into `eval_cli_output.py` / `eval_gate_cmd.py`; `diff_review_cmd` and `gha_cmd` route exit helpers through `mergecraft.cli.exits`.
 - Global CLI surface (#342): root `--format {table,json}`, `--quiet` / `--verbose` / `--log-level`, and `--color {auto,always,never}` honour `NO_COLOR`, `FORCE_COLOR`, and non-TTY sinks; JSON payloads carry `schema_version`; `review` is the documented command and `diff-review` is a hidden deprecated alias (one stderr line per invocation).
-- CLI exit-code contract (#341): every exit under `src/mergecraft/cli/` routes through named constants (`mergecraft.cli.exits` / `RunOutcome` helpers); usage errors exit `2`. See [`docs/EXIT-CODES.md`](EXIT-CODES.md). **Breaking:** scripts that branched on exit code `1` for generic CLI failures must follow the new table (most former `1` paths now exit `30`).
+- CLI exit-code contract (#341): every exit under `src/mergecraft/cli/` routes through named constants (`mergecraft.cli.exits` / `RunOutcome` helpers); usage errors exit `2`. See [`docs/EXIT-CODES.md`](../../docs/EXIT-CODES.md). **Breaking:** scripts that branched on exit code `1` for generic CLI failures must follow the new table (most former `1` paths now exit `30`).
 - Shell completion for the `mergecraft` CLI: `mergecraft --install-completion` (bash/zsh/fish) and `mergecraft --show-completion` (#340). CLI status and Rich chrome now go through shared stderr consoles; machine-readable `--json` payloads stay on stdout only.
 - Dependabot now batches patch and minor bumps into one grouped PR per ecosystem (pip, github-actions, docker, and the `docker/agent-clis` npm lockfile), with security updates in their own group and majors still opened individually; `open-pull-requests-limit: 5` caps each ecosystem
 - `mergecraft review` skips PRs authored by `dependabot[bot]`: the gate failed closed on every version bump (the reviewer posted no `mergecraft-approval` check-run, so the enforce step's fail-closed branch blocked the PR). Both jobs are conditionally skipped rather than untriggered, so a rule requiring `mergecraft review` still reports. `changelog-preview` is deliberately left running — it already passes on bot PRs, and skipping a reusable-workflow caller would report under the bare caller job id rather than the two-part `changelog-preview / preview` check name. CI, CodeQL, the security-audit Verify job, and SHA pinning still gate these PRs

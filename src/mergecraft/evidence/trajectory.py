@@ -26,10 +26,9 @@ never raises, and changes no review decision.
 **What that substrate can and cannot see — read this before trusting a check.**
 MCP sees every tool mergeCraft exposes: ``shell``, ``git``, ``checkout_pr``,
 ``run_analyzers``, ``run_static_checks``, ``create_pull_request_review`` and the
-rest. It does **not** see a driver's *native* file tools — Claude's ``Read`` and
-``Edit``, Codex's equivalents — because those never cross mergeCraft's wire. So
-``files_read`` is complete only for reads that went through ``shell``/``git`` or
-through an attached external trace. :attr:`TrajectoryRecord.read_coverage`
+rest. Drivers supplement MCP with native read receipts, including numbered
+Claude reads and explicit Gemini ranges. An uninstrumented native tool never
+crosses the MCP wire. :attr:`TrajectoryRecord.read_coverage`
 records that distinction honestly, and the auditor's ``changed-unread-file``
 check is suppressed when it is ``False``: absence of read evidence is *unknown*,
 not *unread*. ``files_modified``, by contrast, is authoritative — it comes from
