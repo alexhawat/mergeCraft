@@ -47,9 +47,10 @@ review:
 
 # Streamed input is charged on every step, so the budget grows with the steps a
 # review takes, not with the size of the diff. At 8M, reviews of 60 to 120 diff
-# hunks were stopped just short of full coverage and ended without a verdict.
+# hunks were stopped just short of full coverage and ended without a verdict. At
+# 16M, a review of 167 hunks read all of them and was stopped before its verdict.
 runBounds:
-  tokenBudget: 16000000
+  tokenBudget: 24000000
 
 # Artifact names must match .github/workflows/ci.yml uploads (not mergecraft.yml).
 ciEvidence:
