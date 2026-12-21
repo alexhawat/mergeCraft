@@ -170,6 +170,8 @@ class DiffTocEntry:
     diff_end: int
     deletion_only: bool = False
     """True for a deletion-only / binary / mode-only section (no added lines)."""
+    removed_lines: int = 0
+    """Removed lines in hunks that add nothing: visible only in the diff itself."""
 
     @property
     def line_count(self) -> int:
@@ -194,6 +196,8 @@ class FileDiffCoverage:
     is the evidence that covers it. ``read`` also counts a source-file read, which
     shows the current content but never the removed lines.
     """
+    removed_lines: int = 0
+    """Removed lines in hunks that add nothing, which only the diff section shows."""
 
     @property
     def line_count(self) -> int:
@@ -209,6 +213,11 @@ class FileDiffCoverage:
     def unread_count(self) -> int:
         """Return how many added lines were not read."""
         return sum(item.line_count for item in self.unread)
+
+    @property
+    def unread_removed_count(self) -> int:
+        """Return how many removed lines no observed read of the diff showed."""
+        return 0 if self.section_read else self.removed_lines
 
 
 @dataclass(frozen=True, slots=True)
@@ -247,16 +256,18 @@ class DiffCoverageBreakdown:
         return round(self.covered_lines / total * 100, 2)
 
     def unread_files(self) -> tuple[FileDiffCoverage, ...]:
-        """Return files with unread added lines or a deletion the diff did not show.
+        """Return files with unread added lines or a removal the diff did not show.
 
-        The deletion branch reads ``section_read`` so this answer matches the
+        The removal branch reads ``section_read`` so this answer matches the
         coverage gate's: a source read shows the current file, never the removed
-        lines, so it cannot clear a deletion.
+        lines, so it cannot clear a deleted file or a hunk that only removes lines.
         """
         return tuple(
             item
             for item in self.files
-            if item.unread or (item.deletion_only and not item.section_read)
+            if item.unread
+            or item.unread_removed_count
+            or (item.deletion_only and not item.section_read)
         )
 
 
@@ -295,14 +306,22 @@ def _subtract(ranges: Sequence[LineRange], covered: Sequence[LineRange]) -> tupl
 
 def _parse_file_section(
     lines: Sequence[str], *, start_line: int, end_line: int
-) -> tuple[tuple[LineRange, ...], tuple[tuple[int, int], ...]]:
-    """Collect added ranges and their diff-file lines from one file section."""
+) -> tuple[tuple[LineRange, ...], tuple[tuple[int, int], ...], int]:
+    """Collect one file section's added ranges, their diff lines and its pure removals.
+
+    The last value counts the removed lines of hunks that add nothing.
+    """
     added_lines: list[tuple[int, int]] = []
+    removed_only = 0
+    hunk_removed = 0
+    hunk_adds = False
     new_line = 0
     in_hunk = False
     for offset, raw in enumerate(lines[start_line - 1 : end_line], start=start_line):
         hunk = _HUNK_RE.match(raw)
         if hunk is not None:
+            removed_only += 0 if hunk_adds else hunk_removed
+            hunk_removed, hunk_adds = 0, False
             in_hunk = True
             new_line = int(hunk.group("start"))
             continue
@@ -313,18 +332,20 @@ def _parse_file_section(
             continue
         if raw.startswith("+"):
             added_lines.append((offset, new_line))
+            hunk_adds = True
             new_line += 1
         elif raw.startswith("-"):
-            continue
+            hunk_removed += 1
         else:
             new_line += 1
+    removed_only += 0 if hunk_adds else hunk_removed
     ranges: list[LineRange] = []
     for _diff_line, source_line in added_lines:
         if ranges and source_line == ranges[-1].end + 1:
             ranges[-1] = LineRange(ranges[-1].start, source_line)
         else:
             ranges.append(LineRange(source_line, source_line))
-    return tuple(ranges), tuple(added_lines)
+    return tuple(ranges), tuple(added_lines), removed_only
 
 
 def parse_diff_toc(diff_text: str) -> tuple[DiffTocEntry, ...]:
@@ -392,7 +413,7 @@ def parse_diff_toc(diff_text: str) -> tuple[DiffTocEntry, ...]:
             if position + 1 < len(section_starts)
             else len(lines)
         )
-        ranges, line_map = _parse_file_section(lines, start_line=start, end_line=end)
+        ranges, line_map, removed = _parse_file_section(lines, start_line=start, end_line=end)
         entries.append(
             DiffTocEntry(
                 path=path,
@@ -401,6 +422,7 @@ def parse_diff_toc(diff_text: str) -> tuple[DiffTocEntry, ...]:
                 diff_start=start,
                 diff_end=end,
                 deletion_only=not ranges,
+                removed_lines=removed,
             )
         )
     return tuple(entries)
@@ -727,6 +749,7 @@ def compute_diff_coverage(
                 deletion_only=entry.deletion_only,
                 read=entry.path in read_files,
                 section_read=entry.path in section_read,
+                removed_lines=entry.removed_lines,
             )
         )
     return DiffCoverageBreakdown(files=tuple(files), observed=observed)
@@ -744,24 +767,27 @@ def _is_generated(path: str) -> bool:
 
 # The pre-flight refuses at most this many submissions in one review session.
 DIFF_COVERAGE_NUDGE_CAP: Final[int] = 3
-# "Largely unread": more than this share of the added lines, and at least this many.
+# "Largely unread": more than this share of the change, and at least this many lines.
+# Removed lines count when only the diff can show them, as they do for the coverage gate.
 _LARGELY_UNREAD_SHARE: Final[float] = 0.10
 _LARGELY_UNREAD_MIN_LINES: Final[int] = 200
 
 
 def largely_unread(breakdown: DiffCoverageBreakdown) -> bool:
-    """True when a large share of the non-generated added lines is still unread.
+    """True when a large share of the non-generated change is still unread.
 
-    This decides whether the pre-flight may refuse a second time. Generated
+    This decides whether the pre-flight may refuse a second time. Removed lines that
+    only the diff shows count like added ones: the coverage gate asks for both, so a
+    change that mostly deletes files must not pass here and fail there. Generated
     artifacts never count: the reviewer is told it may skip them.
     """
     unread = sum(
-        file.unread_count for file in breakdown.unread_files() if not _is_generated(file.path)
+        file.unread_count + file.unread_removed_count
+        for file in breakdown.unread_files()
+        if not _is_generated(file.path)
     )
-    return (
-        unread >= _LARGELY_UNREAD_MIN_LINES
-        and unread > breakdown.total_lines * _LARGELY_UNREAD_SHARE
-    )
+    total = breakdown.total_lines + sum(file.removed_lines for file in breakdown.files)
+    return unread >= _LARGELY_UNREAD_MIN_LINES and unread > total * _LARGELY_UNREAD_SHARE
 
 
 # The depth pre-flight: a change this large, or in the high lane, needs more than
@@ -815,11 +841,14 @@ def coverage_nudge(
     diff_path: str,
     driver_reports_reads: bool = False,
     final: bool = True,
+    re_review: bool = False,
 ) -> str | None:
     """Return a nudge naming every unread range, or ``None``.
 
     ``final`` says whether this is the last refusal of the session. A refusal that
     may repeat says how much is unread and that reading, not paging, clears it.
+    ``re_review`` says the run was also handed an incremental diff, so the reviewer
+    is told why files outside it are listed.
 
     A run with nothing unread gets ``None``. Unread ranges in generated
     artifacts are named but marked skippable, so the agent can choose to skip
@@ -844,15 +873,30 @@ def coverage_nudge(
         if file.deletion_only:
             rows.append(f"- `{file.path}` (deleted file — read the deletion){generated}")
             continue
-        ranges = ", ".join(str(item) for item in file.unread)
-        rows.append(f"- `{file.path}:{ranges}`{generated}")
+        if file.unread:
+            ranges = ", ".join(str(item) for item in file.unread)
+            rows.append(f"- `{file.path}:{ranges}`{generated}")
+        if file.unread_removed_count:
+            rows.append(f"- `{file.path}` (removed lines — read its diff section){generated}")
     if generated_only:
         return None
     body = "\n".join(rows)
+    if re_review:
+        body = (
+            "The coverage check counts the whole pull request, not only the commits since "
+            f"the last review.\n\n{body}"
+        )
     if not final:
+        removed_total = sum(file.removed_lines for file in breakdown.files)
+        removed = (
+            f", {sum(file.unread_removed_count for file in breakdown.files)} of "
+            f"{removed_total} removed lines not shown"
+            if removed_total
+            else ""
+        )
         return (
             "diff coverage pre-flight: most of this change was not read before the verdict "
-            f"({breakdown.unread_lines} of {breakdown.total_lines} added lines unread). "
+            f"({breakdown.unread_lines} of {breakdown.total_lines} added lines unread{removed}). "
             f"Read the ranges below from `{diff_path}` (or the source files), follow the "
             "changed functions into the code they call, and report what you find before "
             "submitting again. You are not obligated to read generated artifacts (lockfiles, "

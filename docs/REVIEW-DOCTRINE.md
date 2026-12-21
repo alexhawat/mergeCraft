@@ -394,7 +394,8 @@ range the CLI reports). A read by a Claude Code subagent is not the reviewer's
 own and is not counted. Cursor Cloud must provide observable MCP reads for
 coverage. The pre-submit
 nudge hands every unread range back before the verdict is accepted (once, or up to
-three times while a large share of the added lines is still unread), including
+three times while a large share of the change, removed lines included, is still
+unread; on a re-review it asks for the whole pull request, as the gate does), including
 every range of an unobserved run when the driver reports its reads (OpenCode, Codex,
 Claude Code and Gemini CLI), where a read now would be seen; there is no second turn.
 
