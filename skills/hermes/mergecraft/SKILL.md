@@ -3,8 +3,8 @@ name: mergecraft
 description: Set up, run, and troubleshoot mergeCraft — the BYOK AI PR review GitHub
   Action and CLI. Use when the user asks to install or configure mergeCraft, add AI
   PR review to a repo, run a local review, interpret mergecraft-approval status or
-  findings, configure models in .mergecraft/config.yaml, use mergecraft mcp serve,
-  or debug a failing mergeCraft workflow.
+  findings, configure models in .mergecraft/config.yaml, use the experimental mergecraft
+  mcp serve, or debug a failing mergeCraft workflow.
 compatibility: Requires uv; gh CLI optional
 required_environment_variables:
 - ANTHROPIC_API_KEY
@@ -101,15 +101,13 @@ substituting a branch.
 | `mergecraft review --dry-run` | Print prompt, no LLM call |
 | `mergecraft review --json out.json` | Machine-readable findings |
 | `mergecraft provider auth … --scope github` | Interactive provider login → `gh secret set` |
-| `mergecraft models list\|show\|set` | Inspect/configure model chains |
-| `mergecraft analyzers list\|detect\|run\|explain` | Deterministic analyzers |
-| `mergecraft learnings active\|staging` | Inspect learnings memory |
-| `mergecraft findings export` | Export unresolved findings |
-| `mergecraft mcp serve` | Start MCP HTTP server (Bearer token required) |
-| `mergecraft mcp list` | List MCP tool surface for a role |
+| `mergecraft models list\|show\|set` (experimental) | Inspect/configure model chains |
+| `mergecraft findings export` (experimental) | Export unresolved findings |
+| `mergecraft mcp serve` (experimental) | Start MCP HTTP server (Bearer token required) |
+| `mergecraft mcp list` (experimental) | List MCP tool surface for a role |
 
-`diff-review` is a **deprecated alias** for `mergecraft review` (one stderr
-warning per invocation) — teach `mergecraft review` instead.
+Experimental commands are listed by `mergecraft --help-all`; the analyzer
+catalog runs inside `mergecraft review` and has no separate root command.
 
 ## MCP
 
@@ -117,15 +115,15 @@ Two profiles — do not confuse them:
 
 | Profile | Command | Transport | Auth |
 |---------|---------|-----------|------|
-| **Public product** | `mergecraft mcp serve --role public --transport stdio` | stdio JSON-RPC | None (local OS user) |
-| **Runtime harness** | `mergecraft mcp serve` (default `--role reviewer`) | HTTP on ephemeral port | Per-serve Bearer required |
+| **Public product** | experimental `mergecraft mcp serve --role public --transport stdio` | stdio JSON-RPC | None (local OS user) |
+| **Runtime harness** | experimental `mergecraft mcp serve` (default `--role reviewer`) | HTTP on ephemeral port | Per-serve Bearer required |
 
 **Public install (Cursor, Claude Desktop, Codex, Gemini CLI, OpenCode):** see
 [`docs/mcp.md`](https://github.com/alexhawat/mergeCraft/blob/v0.1.0a9/docs/mcp.md) for copy-paste `mcpServers` JSON. Six tools only
 (`review_change`, `get_review`, `inspect_finding`, `explain_finding`,
 `get_capabilities`, `get_policy`). Registry: `mcp-name: io.github.alexhawat/mergecraft`.
 
-**Runtime harness HTTP:** default `mergecraft mcp serve` mints a Bearer token on an
+**Runtime harness HTTP:** the experimental `mergecraft mcp serve` mints a Bearer token on an
 ephemeral port; omitting `Authorization: Bearer …` returns HTTP 401 / JSON-RPC
 `-32600`. Reviewer tools live at `/mcp/reviewer`. Startup prints
 `MERGECRAFT_MCP_BEARER=<token>` to stderr — pass that token on every HTTP request.
@@ -145,11 +143,11 @@ Optional HTTP public (`--role public` without `--transport stdio`) also requires
 ## Troubleshooting
 
 - **`mergecraft-approval` failing/neutral** — pure function of typed findings;
-  run `mergecraft findings export` and read blocking items. Prose verdict cannot
+  run the experimental `mergecraft findings export` and read blocking items. Prose verdict cannot
   override a blocker.
 - **Workflow did not trigger on comment** — only OWNER/MEMBER/COLLABORATOR
   commenters are authorized; authorization reads `author_association` from the
   event payload, never the comment body.
-- **Model skipped** — no credential for that provider; run `mergecraft models list`.
+- **Model skipped** — no credential for that provider; run the experimental `mergecraft models list`.
 - **Full docs:** [`README.md`](https://github.com/alexhawat/mergeCraft/blob/v0.1.0a9/README.md), [`AGENTS-mergecraft.md`](https://github.com/alexhawat/mergeCraft/blob/v0.1.0a9/AGENTS-mergecraft.md),
   [`docs/REVIEW-CHECKS.md`](https://github.com/alexhawat/mergeCraft/blob/v0.1.0a9/docs/REVIEW-CHECKS.md), [`docs/`](https://github.com/alexhawat/mergeCraft/blob/v0.1.0a9/docs/README.md).

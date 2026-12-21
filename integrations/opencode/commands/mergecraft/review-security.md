@@ -13,4 +13,4 @@ and fail-open error handling.
 !`git diff --stat && git diff && git diff --cached`
 
 For a deeper, evidence-backed pass, run `/mergecraft/review-deep` and then
-`mergecraft lens show security` to see the repo's security lens rubric.
+the bundled security lens rubric in the repository's lens registry.

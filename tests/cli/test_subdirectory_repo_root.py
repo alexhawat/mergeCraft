@@ -97,14 +97,6 @@ def test_provider_list_reads_the_root_registry(in_subdir: Path) -> None:
     assert "no providers registered" not in out
 
 
-def test_plan_does_not_write_into_the_subdirectory(in_subdir: Path) -> None:
-    """``plan`` resolves the root and leaves no stray ``.mergecraft/`` behind."""
-    code, out = _invoke(["plan"])
-    assert code == 0, out
-    assert "anthropic/claude-sonnet" in out, out
-    assert not (in_subdir / "src" / "pkg" / ".mergecraft").exists()
-
-
 def test_init_scaffolds_the_root_workflow(in_subdir: Path) -> None:
     """``init`` writes the workflow GitHub runs, at the repository root."""
     code, out = _invoke(["init"])

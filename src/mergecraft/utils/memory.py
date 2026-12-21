@@ -595,7 +595,7 @@ def remove_memory_entry_from_learnings(text: str, memory_id: str) -> str:
 
 
 def export_memory_bundle(*, repo: Path) -> dict[str, Any]:
-    """Export repo memory artefacts for ``mergecraft memory export``."""
+    """Export repo memory artefacts as a JSON bundle."""
     learnings_path = repo / ".mergecraft" / "learnings.md"
     learnings_text = learnings_path.read_text(encoding="utf-8") if learnings_path.is_file() else ""
     feedback_path = repo / ".mergecraft" / FEEDBACK_FILE_NAME

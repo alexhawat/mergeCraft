@@ -196,8 +196,7 @@ import json
 **mypy is `strict` on `src/mergecraft`** with the `pydantic.mypy` plugin (`init_forbid_extra`, `init_typed`, `warn_required_dynamic_aliases`). A supplemental **Pyright** pass runs via `make pyright`.
 
 The MCP package uses the repository's strict mypy settings. The remaining
-overrides in `pyproject.toml` apply to `mergecraft.agents_sdk.*`,
-`mergecraft.yes.*`, and `mergecraft.harbor.*`.
+overrides in `pyproject.toml` apply to `mergecraft.agents_sdk.*`.
 
 ```python
 # Good — modern builtins and unions
@@ -621,7 +620,7 @@ src/mergecraft/
   ci/                 # pipeline intelligence: providers, normalize, cluster, blame, flaky
   mcp/                # tools the reviewing agent calls
   action/             # GitHub Action entry / post steps
-  cli/                # Typer app (auth, init, analyzers, diff-review, gha, watch)
+  cli/                # Typer app (auth, init, review, gha, watch)
   prep/               # language toolchain preparation (python, node)
   config/             # repo settings, learnings, run context
   utils/              # github, secrets, learnings, diff, logging helpers

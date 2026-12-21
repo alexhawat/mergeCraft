@@ -51,9 +51,6 @@ dependencies = [
     "tree-sitter-python>=0.25.0,<0.26",
     "typing-extensions>=4.16.0,<5.0",
     "typesafe-sdk>=0.7.0,<0.8",
-    # CDP transport for the host-Chrome verify driver (`mergecraft.browser.cdp`).
-    # Range aligned with the version locked transitively via uvicorn[standard].
-    "websockets>=17.4,<18.0",
 ]
 
 [project.urls]
@@ -66,9 +63,6 @@ Issues = "https://github.com/alexhawat/mergeCraft/issues"
 mergecraft = "mergecraft.cli.entrypoint:main"
 
 [project.optional-dependencies]
-harbor = [
-    "harbor==0.28.0; python_version >= '3.12'",
-]
 # Optional in-process OpenAI Agents SDK integration.
 agents = [
     "openai-agents==0.27.0",
@@ -117,16 +111,6 @@ langfuse = [
     # Python SDK v5 requires Langfuse Cloud or self-hosted Langfuse >=4.59.0.
     "langfuse==5.3.0",
 ]
-
-[tool.uv]
-# litellm (reached only through the `harbor` extra) caps filelock below 4.0,
-# which drags every Python 3.12+ environment, dev included, down to filelock
-# 3.32.7: thirteen OSV advisories (CVE-2026-112907..112940) that `make security`
-# rejects. 4.0 changed only `SoftReadWriteLock`; litellm uses `FileLock` and
-# harbor `AsyncFileLock`, both unchanged, so lift the cap and keep 4.x
-# everywhere. 4.3.0 clears CVE-2026-144333..144405 (30 advisories against 4.2.1).
-# Drop this once litellm permits filelock 4 (1.109.0 per PyPI).
-override-dependencies = ["filelock>=4.3"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mergecraft"]
@@ -195,11 +179,9 @@ exclude = [
     "src/mergecraft/utils/git_ref.py",
     "src/mergecraft/utils/path_globs.py",
     "src/mergecraft/utils/risk_bands.py",
-    "src/mergecraft/verify/extra.py",
 ]
 artifacts = [
     "src/mergecraft/skills/**/*.md",
-    "src/mergecraft/policy/packs/**/*.yaml",
     "src/mergecraft/evals/cases/**/*.json",
     "src/mergecraft/evals/fixtures/**/*.json",
     "src/mergecraft/data/**/*.yaml",
@@ -276,7 +258,6 @@ ignore = [
 "src/mergecraft/ci/**" = ["ASYNC240", "RUF001"]
 "src/mergecraft/agents/**" = ["ASYNC221", "ASYNC230", "ASYNC240", "SIM105", "SIM102", "FLY002", "RUF001"]
 "src/mergecraft/cli/**" = ["T20", "ASYNC221", "ASYNC230", "ASYNC240", "TC003"]
-"src/mergecraft/yes/**" = ["UP047"]
 "src/mergecraft/utils/learnings.py" = ["ASYNC240"]
 "src/mergecraft/utils/skills.py" = ["ASYNC240"]
 "src/mergecraft/utils/git_setup.py" = ["ASYNC221", "ASYNC240"]
@@ -307,16 +288,6 @@ warn_return_any = false
 module = ["mergecraft.agents_sdk.driver"]
 disallow_subclassing_any = false
 
-[[tool.mypy.overrides]]
-module = ["mergecraft.yes.*", "mergecraft.yes"]
-disallow_untyped_decorators = false
-warn_return_any = false
-
-[[tool.mypy.overrides]]
-module = ["mergecraft.harbor.*", "mergecraft.harbor"]
-disallow_subclassing_any = false
-disallow_untyped_decorators = false
-warn_return_any = false
 
 [tool.pydantic-mypy]
 init_forbid_extra = true

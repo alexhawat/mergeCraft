@@ -194,7 +194,7 @@ Read docs/authentication.md and tell me exactly which
 MERGECRAFT_CUSTOM_PROVIDER_BASE_URL / MERGECRAFT_CUSTOM_PROVIDER_API_KEY pair
 to set as GitHub secrets for my endpoint. Do not handle the key yourself.
 Copy skills/opencode/mergecraft/ into .opencode/skills/mergecraft/, then run
-`mergecraft opencode install` to add the /mergecraft/* commands, the
+the experimental `mergecraft opencode install` to add the /mergecraft/* commands, the
 mergecraft/reviewer subagent, the plugin, and the mcp.servers.mergecraft block.
 Open a PR.
 ```
@@ -245,7 +245,7 @@ Constraints:
     not screen-scraping, if you want to consume review results.
   - Exit codes are contractual: 0 pass, 10 findings, 11 blocking, 12 failed,
     20 inconclusive, 30 config error, 40 provider/infra, 50 timeout, 2 usage,
-    1 failed verification (`audit verify`, `verify-behavior`).
+    1 failed verification (`opencode doctor --strict`).
     See docs/EXIT-CODES.md.
 
 Produce a plan, execute it, then open a PR and report the escalation you need.
@@ -279,7 +279,7 @@ Everything else — install, scaffold, config, commit, PR — is unattended.
 | [`docs/mcp.md`](mcp.md) | **Public MCP install** — six review-only tools over stdio for Cursor, Claude Desktop, Codex, Gemini CLI, OpenCode |
 | [`docs/agents-sdk.md`](agents-sdk.md) | **OpenAI Agents SDK** optional extra — embed `review_agent` as a review step (`pip install mergecraft-action[agents]`) |
 | [`docs/opencode.md`](opencode.md) · [`integrations/opencode/`](../integrations/opencode/) | OpenCode integration — `/mergecraft/*` commands, read-only reviewer subagent, V2 MCP wiring, JEV + Logfire |
-| `mergecraft mcp serve` | The reviewer's **in-run** MCP tool surface at `/mcp/reviewer`, Bearer-authenticated (not the public stdio profile) |
+| experimental `mergecraft mcp serve` | The reviewer's **in-run** MCP tool surface at `/mcp/reviewer`, Bearer-authenticated (not the public stdio profile) |
 
 > **Reviewing *with* an agent, locally:** `mergecraft review` works offline on a
 > local diff, worktree, or cloned repo — no GitHub Action required.

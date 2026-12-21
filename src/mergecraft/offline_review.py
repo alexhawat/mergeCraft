@@ -69,7 +69,6 @@ if TYPE_CHECKING:
     from mergecraft.tracing.review_context import ReviewContext
     from mergecraft.types import ShellPermission
     from mergecraft.utils.source_resolve import ResolvedWorkspace
-    from mergecraft.verify.models import VerificationReport
 
 
 def parse_offline_review_findings(result: OfflineReviewResult) -> list[Finding]:
@@ -141,7 +140,6 @@ def build_offline_review_prompt(
     base_ref: str | None,
     extra: str | None = None,
     json_mode: bool = False,
-    verification_report: VerificationReport | None = None,
 ) -> str:
     """Build the user prompt for an offline Review-mode run."""
     summary = summarize_diff(diff_path.read_text(encoding="utf-8"))
@@ -151,16 +149,6 @@ def build_offline_review_prompt(
         if extra and extra.strip()
         else ""
     )
-    if verification_report is None:
-        behavior_block = ""
-    else:
-        from mergecraft.verify.review import prepare_verification_report_for_prompt
-
-        behavior_block = (
-            "\n## Behavior verification\n\n"
-            + prepare_verification_report_for_prompt(verification_report)
-            + "\n"
-        )
     if json_mode:
         step_four = (
             "4. Call `set_output` with structured findings — **required**. Each item must "
@@ -176,7 +164,7 @@ def build_offline_review_prompt(
             "`set_output` with key `review`.\n"
         )
     return (
-        "You are running an **offline** local diff review (mergecraft diff-review).\n"
+        "You are running an **offline** local diff review (mergecraft review).\n"
         "There is no GitHub pull request. Do **not** call `checkout_pr`, "
         "`create_pull_request_review`, `create_pull_request`, `push_branch`, "
         "`commit_changes`, or any other GitHub-mutating / push tool.\n\n"
@@ -194,7 +182,7 @@ def build_offline_review_prompt(
         f"Diff path: `{diff_path}`\n\n"
         f"## Diff summary\n\n{summary}\n"
         f"{extra_block}"
-        f"{behavior_block}"
+        ""
     )
 
 
@@ -371,7 +359,7 @@ def _finish_offline_result(
 def _apply_tracing_cli_overrides(
     tracing_cli: list[str] | None,
 ) -> dict[str, str | None]:
-    """Translate ``diff-review`` tracing flags into ``MERGECRAFT_*`` env overrides.
+    """Translate ``review`` tracing flags into ``MERGECRAFT_*`` env overrides.
 
     The agent stream tracers resolve their sink from ``os.environ`` via
     :func:`mergecraft.tracing.resolve.resolve_active_tracing`, so forwarding the
@@ -381,7 +369,7 @@ def _apply_tracing_cli_overrides(
     the caller can restore them after the run.
 
     Args:
-        tracing_cli (list[str] | None): CLI-style tokens from the ``diff-review``
+        tracing_cli (list[str] | None): CLI-style tokens from the ``review``
             command (``--tracing``, ``--no-tracing``, ``--tracing-to X``, …).
 
     Returns:
@@ -470,7 +458,6 @@ async def run_offline_diff_review(
     on_finding: Callable[[dict[str, Any]], None] | None = None,
     use_cache: bool = False,
     engine: ReviewEngine[OfflineReviewResult] | None = None,
-    verification_report_path: Path | None = None,
     with_coverage: bool = False,
     with_mutation: bool = False,
 ) -> OfflineReviewResult:
@@ -521,7 +508,6 @@ async def run_offline_diff_review(
             on_finding=on_finding,
             use_cache=use_cache,
             engine=engine,
-            verification_report_path=verification_report_path,
             with_coverage=with_coverage,
             with_mutation=with_mutation,
         )
@@ -720,7 +706,6 @@ class _OfflineDiffReviewRun:
     on_finding: Callable[[dict[str, Any]], None] | None
     read_cache: bool
     settings: RepoSettings | None = None
-    verification_report_path: Path | None = None
     # Operator opt-in (#1). Defaults to the historical hardcoded value so any
     # caller that omits it keeps the pre-flag behaviour: repo-native analyzers
     # stay withheld unless `mergecraft review --shell` explicitly raises this.
@@ -905,27 +890,11 @@ class _OfflineDiffReviewRun:
         # findings parse then rejected, so a library caller with no
         # ``json_path`` failed on any model that followed the prompt.
         output_schema = findings_output_schema()
-        from pydantic import ValidationError
-
-        from mergecraft.verify.review import consume_verification_report
-
-        try:
-            verification_report = consume_verification_report(
-                self.verification_report_path,
-                trust_tier=self.trust_tier,
-            )
-        except (OSError, ValidationError, ValueError) as exc:
-            return _offline_failure(
-                error=f"failed to load verification report: {exc}",
-                outcome=RunOutcome.configuration_error,
-                diff_path=str(self.materialization.path),
-            )
         prompt = build_offline_review_prompt(
             diff_path=self.materialization.path,
             base_ref=self.materialization.base_ref,
             extra=self.prompt_extra,
             json_mode=output_schema is not None,
-            verification_report=verification_report,
         )
 
         if self.dry_run:
@@ -943,7 +912,6 @@ class _OfflineDiffReviewRun:
             from mergecraft.utils.review_result_cache import (
                 cache_key_for_diff_path,
                 load_review_result,
-                verification_report_cache_digest,
             )
             from mergecraft.utils.review_source_context import review_source_context_digest
 
@@ -959,9 +927,6 @@ class _OfflineDiffReviewRun:
                     json_mode=output_schema is not None,
                     base_ref=self.materialization.base_ref,
                     cwd=self.cwd,
-                    verification_report_digest=verification_report_cache_digest(
-                        verification_report
-                    ),
                     source_context_digest=source_digest,
                 )
                 if source_digest is not None
@@ -1114,7 +1079,6 @@ async def _run_offline_diff_review(
     on_finding: Callable[[dict[str, Any]], None] | None = None,
     use_cache: bool = False,
     engine: ReviewEngine[OfflineReviewResult] | None = None,
-    verification_report_path: Path | None = None,
     with_coverage: bool = False,
     with_mutation: bool = False,
 ) -> OfflineReviewResult:
@@ -1126,7 +1090,7 @@ async def _run_offline_diff_review(
             outcome=RunOutcome.configuration_error,
         )
 
-    # Forward the ``diff-review`` tracing flags as ``MERGECRAFT_*`` env
+    # Forward the ``review`` tracing flags as ``MERGECRAFT_*`` env
     # overrides so the agent stream tracers (which resolve from
     # ``os.environ``) honor CLI > env precedence. Restored in the ``finally``
     # block so the override never leaks into the caller's environment.
@@ -1192,7 +1156,6 @@ async def _run_offline_diff_review(
             evidence_packet_path=evidence_packet_path,
             on_finding=on_finding,
             read_cache=use_cache,
-            verification_report_path=verification_report_path,
             with_coverage=with_coverage,
             with_mutation=with_mutation,
         )
@@ -1215,7 +1178,7 @@ async def _run_offline_diff_review(
                 root_span.set_status("error", result.error or "review failed")
             return result
     finally:
-        # Restore the operator's ``.env`` tracing vars so the ``diff-review``
+        # Restore the operator's ``.env`` tracing vars so the ``review``
         # overrides never leak into the caller's environment.
         for key, value in tracing_env_previous.items():
             if value is None:

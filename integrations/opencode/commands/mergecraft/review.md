@@ -19,5 +19,5 @@ each, then exactly one verdict: `approve` or `request_changes`.
 
 Other engines: `/mergecraft/review-cli` (JSONL), `/mergecraft/review-deep`
 (analyzers + verifier + evidence), `/mergecraft/review-mcp` (public MCP),
-`/mergecraft/review-quick` (analyzers only), `/mergecraft/review-thirdparty`
+`/mergecraft/review-quick` (prompt preview, no analyzers), `/mergecraft/review-thirdparty`
 (pin a third-party gateway).

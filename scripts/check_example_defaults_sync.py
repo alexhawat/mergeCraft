@@ -5,7 +5,7 @@ Two copies of the shared defaults exist — the checkout source of truth under
 ``scripts/example_workflows/`` and the packaged copy under
 ``src/mergecraft/data/example_workflows/`` — plus the embedded fallback in
 ``src/mergecraft/pins.py`` that an install without either file uses. A workflow
-renders the immutable ``action_sha_minimal`` commit while Harbor installs
+renders the immutable ``action_sha_minimal`` commit and
 mergeCraft by the release ``action_pin_minimal`` tag, so the two are updated by
 hand and can rot apart. This script fails when the copies or the fallback drift
 and when the SHA does not equal the commit the tag resolves to.
@@ -229,14 +229,8 @@ def _refresh_release(tag: str, remote: str, defaults: dict[str, Any]) -> None:
         EMBEDDED_FALLBACK.read_text(encoding="utf-8"), tag, sha
     )
     failures.extend(fallback_failures)
-    evals_readme = REPO / "evals/README.md"
-    evals_old = evals_readme.read_text(encoding="utf-8")
-    evals_new, count = _EVALS_DEFAULT_REF.subn(lambda m: f"{m[1]}{tag}{m[2]}", evals_old)
-    if count != 1:
-        failures.append(f"evals/README.md must name the default install ref once, found {count}")
     if failures:
         raise SystemExit("\n".join(failures))
-    evals_readme.write_text(evals_new, encoding="utf-8")
     for path in (CHECKOUT_DEFAULTS, PACKAGED_DEFAULTS):
         path.write_text(text, encoding="utf-8")
     EMBEDDED_FALLBACK.write_text(fallback_source, encoding="utf-8")

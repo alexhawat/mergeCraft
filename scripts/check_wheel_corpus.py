@@ -59,26 +59,28 @@ print('installed wheel import closure passed')
         for args in (
             ["--help"],
             ["review", "--help"],
-            ["analyzers", "list"],
+            ["findings", "--help"],
             ["config", "validate"],
             ["--version"],
         ):
             subprocess.run([str(cli), *args], cwd=root, env=env, check=True)
-        for args in (["eval", "--help"], ["pipeline", "--help"], ["analyzers", "docs", "--help"]):
+        for args in (["eval", "--help"], ["pipeline", "--help"], ["analyzers", "--help"]):
             unavailable = subprocess.run(
                 [str(cli), *args], cwd=root, env=env, text=True, capture_output=True, check=False
             )
             assert unavailable.returncode == 2, unavailable.stdout + unavailable.stderr
             assert "No such command" in unavailable.stdout + unavailable.stderr
         result = subprocess.run(
-            [str(cli), "--format", "json", "capabilities"],
+            [str(cli), "--format", "json", "version"],
             cwd=root,
             env=env,
             check=True,
             text=True,
             capture_output=True,
         )
-        assert json.loads(result.stdout)["review_only"] is True
+        payload = json.loads(result.stdout)
+        assert payload["schema_version"], payload
+        assert payload["version"], payload
         print("installed wheel CLI acceptance passed")
 
 

@@ -1,5 +1,5 @@
 {
-  "total": 392,
+  "total": 379,
   "fingerprints": [
     "tests/action/test_action_yml_contract.py::TestActionYmlHygiene::test_docker_action_declares_no_output_values",
     "tests/action/test_action_yml_contract.py::TestActionYmlHygiene::test_no_expression_survives_in_any_output_block",
@@ -139,8 +139,6 @@
     "tests/cli/test_auth_logfire_cmd.py::test_auth_logfire_writes_token_unquoted",
     "tests/cli/test_auth_logfire_cmd.py::test_no_real_logfire_call_in_unit_tests",
     "tests/cli/test_auth_scope_cmd.py::test_env_writer_derives_quoting_from_the_value",
-    "tests/cli/test_capabilities_cmd.py::test_capabilities_module_is_a_new_cli_file",
-    "tests/cli/test_ce_profiles.py::test_profile_cli_is_a_new_cmd_module",
     "tests/cli/test_cli_exit_codes_ad.py::test_find_cli_bare_exit_violations_parametrized",
     "tests/cli/test_cli_exit_codes_ad.py::test_no_bare_integer_typer_exit_in_cli_module",
     "tests/cli/test_cli_json_schema_version.py::test_cli_json_schema_version_is_assigned_in_global_surface",
@@ -163,7 +161,6 @@
     "tests/config/test_env_reads_inventory.py::test_scan_reports_helper_and_iteration_reads_in_a_scratch_tree",
     "tests/config/test_self_review_trust_config_w2.py::test_committed_config_has_self_review_full_quoted",
     "tests/config/test_setup_script_timeout.py::test_wait_until_exists_does_not_assume_half_second_grace",
-    "tests/context/test_call_graph.py::test_call_graph_cache_key_matches_tree_content",
     "tests/docs/test_agent_packages.py::test_packages_match_generator",
     "tests/docs/test_agent_surfaces.py::test_plugin_manifests",
     "tests/docs/test_architecture_reachability.py::test_action_rows_are_reachable",
@@ -223,7 +220,6 @@
     "tests/evals/test_quality_summary.py::test_judge_scoring_without_a_calibration_receipt_is_refused",
     "tests/evals/test_quality_summary.py::test_location_scoring_summarizes_without_a_judge_receipt",
     "tests/evals/test_release_gate_integrity.py::test_the_runner_refuses_an_attempt_ceiling_above_the_cap",
-    "tests/evidence/test_cc_verifier_states.py::test_decide_approval_remains_the_only_approval_path",
     "tests/evidence/test_packet_schema.py::test_packet_schema_version_is_pinned",
     "tests/friend/hosted/test_contract_answers.py::test_no_recorded_file_holds_a_credential_shaped_value",
     "tests/friend/hosted/test_hosted_app.py::test_contract_json_equals_the_constant",
@@ -284,7 +280,6 @@
     "tests/friend/test_static_page.py::test_the_my_ci_laptop_modules_hold_no_storage_console_or_literal_url",
     "tests/friend/test_static_page.py::test_the_my_ci_laptop_modules_name_no_network_api",
     "tests/friend/test_static_page.py::test_toolbar_links_to_the_save_page",
-    "tests/harbor/test_harbor_agent_review_command.py::test_harbor_agent_uses_the_supported_review_command",
     "tests/harness/test_fixture_matcher.py::test_lenient_mode_is_not_the_ci_default",
     "tests/harness/test_production_import_fence.py::test_src_mergecraft_does_not_import_provider_harness",
     "tests/harness/test_recording.py::test_recording_preserves_match_fields_and_response_metadata",
@@ -307,9 +302,7 @@
     "tests/release/test_post_release_version_bump.py::test_post_release_reuses_the_prepare_script",
     "tests/release/test_prepare_version_bump.py::test_bump_script_stays_bootstrap_free",
     "tests/release/test_prepare_version_bump.py::test_craft_yml_names_the_prepare_and_post_release_commands",
-    "tests/reliability/test_cd_degradation.py::test_diagnostic_bundle_redacts_secrets",
     "tests/requirements/test_requirements_wiring.py::test_decide_approval_is_the_only_approval_gate",
-    "tests/requirements/test_requirements_wiring.py::test_requirements_cli_is_a_new_cmd_module",
     "tests/review/test_durable_review_completed.py::test_completed_review_model_round_trips_required_fields",
     "tests/scripts/test_capture_live_run_2.py::test_a_cause_holding_a_registered_value_is_withheld_from_the_terminal",
     "tests/scripts/test_capture_live_run_2.py::test_a_long_cause_is_cut",
@@ -386,12 +379,6 @@
     "tests/tracing/test_otlp_collector_e2e.py::test_spans_arrive_at_real_collector_with_gen_ai_attributes",
     "tests/utils/test_instructions.py::test_disable_security_instructions_switch_is_absent_from_the_tree",
     "tests/utils/test_meat_harness.py::test_no_network_call_in_unit_tests",
-    "tests/verify/test_artifacts_and_lifecycle.py::test_artifacts_are_redacted_before_write",
-    "tests/verify/test_artifacts_and_lifecycle.py::test_no_raw_browser_log_is_written_wholesale",
-    "tests/verify/test_driver_protocol.py::test_screenshot_writes_a_file",
-    "tests/verify/test_modes_and_inputs.py::test_action_failure_writes_report_with_failed_step",
-    "tests/verify/test_modes_and_inputs.py::test_type_action_does_not_record_typed_secret_in_report",
-    "tests/workflow/test_bump_action_pin_cycle.py::test_header_says_merging_stays_human",
-    "tests/xrepo/test_xrepo_wiring.py::test_xrepo_cli_is_a_new_cmd_module"
+    "tests/workflow/test_bump_action_pin_cycle.py::test_header_says_merging_stays_human"
   ]
 }

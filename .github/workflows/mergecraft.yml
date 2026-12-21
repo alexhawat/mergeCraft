@@ -746,7 +746,7 @@ jobs:
             fi
           done
           if [ -z "${src}" ]; then
-            echo "::warning title=mergecraft evidence packet::the rung emitted a packet but no packet file is under $RUNNER_TEMP/mergecraft; nothing to persist"
+            echo "::warning title=mergecraft packet::the rung emitted a packet but no packet file is under $RUNNER_TEMP/mergecraft; nothing to persist"
             exit 0
           fi
           cp "${src}" "$RUNNER_TEMP/packet-opencode-go.json"
@@ -1018,7 +1018,7 @@ jobs:
             fi
           done
           if [ -z "${src}" ]; then
-            echo "::warning title=mergecraft evidence packet::the rung emitted a packet but no packet file is under $RUNNER_TEMP/mergecraft; nothing to persist"
+            echo "::warning title=mergecraft packet::the rung emitted a packet but no packet file is under $RUNNER_TEMP/mergecraft; nothing to persist"
             exit 0
           fi
           cp "${src}" "$RUNNER_TEMP/packet-codex.json"
@@ -1435,7 +1435,7 @@ jobs:
             fi
           done
           if [ -z "${src}" ]; then
-            echo "::warning title=mergecraft evidence packet::the rung emitted a packet but no packet file is under $RUNNER_TEMP/mergecraft; nothing to persist"
+            echo "::warning title=mergecraft packet::the rung emitted a packet but no packet file is under $RUNNER_TEMP/mergecraft; nothing to persist"
             exit 0
           fi
           cp "${src}" "$RUNNER_TEMP/packet-claude.json"

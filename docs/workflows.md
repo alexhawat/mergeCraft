@@ -119,7 +119,6 @@ Process exit codes: `0` clean pass; `10` non-blocking findings; `11` blocking se
 `12` review failed (no findings); `20` inconclusive; `30` configuration error; `40` infra error;
 `50` timed out; `2` usage / invalid CLI input. Full table: [`docs/EXIT-CODES.md`](EXIT-CODES.md).
 
-`diff-review` remains a hidden deprecated alias of `review` (one stderr warning per invocation).
 
 **Auth precedence for private clones:** `--token` → `GH_TOKEN` / `GITHUB_TOKEN` →
 `gh auth token` → anonymous (public repos only). Cloned third-party repositories
@@ -744,11 +743,6 @@ run. It passes when all of these hold:
 Only `test` is believed: a manual run uses the workflow file of its own branch, and
 `test` takes changes only through reviewed pull requests. The rule is read from `main`.
 
-`promotion-verdict.yml` reports the same check for the one promotion that brings this
-rule to `main`. Delete that file on `test` right after that promotion: as long as it
-exists, every promotion needs a split review. GitHub requires all checks of one name to
-pass, so a red automatic review on the same commit still blocks the merge.
-
 #### Keeping earlier approvals
 
 By default every run reads the whole diff again, also after a small fix. To review only
@@ -892,6 +886,7 @@ In the checkout where you intend to make the fix, validate the selected brief
 against the repository, PR, and current commit before giving it to an agent:
 
 ```bash
+# experimental command
 mergecraft findings brief fix-brief.json --format json \
   --expect-change-id owner/repo#42 --expect-head "$(git rev-parse HEAD)"
 mergecraft findings brief fix-brief.json --format markdown \
