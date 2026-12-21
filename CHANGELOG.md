@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Manual splits and promotion reuse require opt-in on the target base. Trial reviews cannot approve, even when only one part remains.
+
 - `review.coverage.onIncomplete: warn` no longer lets an incompletely read change be approved. The
   run still ends as it would have, but `mergecraft-approval` concludes `neutral` and an `approve`
   verdict is published as a comment instead of an APPROVE review until every changed hunk is read.
