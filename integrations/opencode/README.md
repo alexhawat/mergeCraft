@@ -58,10 +58,10 @@ Then install the skill so future sessions keep the knowledge (OpenCode reads
 `.opencode/skills/`, `.agents/skills/`, and `.claude/skills/`):
 
 ```bash
-git clone --depth 1 https://github.com/alexhawat/mergeCraft /tmp/mergecraft-src
 mkdir -p .opencode/skills
-cp -R /tmp/mergecraft-src/skills/opencode/mergecraft .opencode/skills/mergecraft
-rm -rf /tmp/mergecraft-src
+# Download mergecraft-skill-opencode.tar.gz from the latest release:
+# https://github.com/alexhawat/mergeCraft/releases/latest
+tar -xzf /path/to/mergecraft-skill-opencode.tar.gz -C .opencode/skills
 ```
 
 ### Manual install

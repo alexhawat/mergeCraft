@@ -888,7 +888,7 @@ Workflows live in `.github/workflows/`: `ci.yml` (the gate), `ci-cd.yml`, `docke
 - run: make ci
 ```
 
-Test sharding uses `MERGECRAFT_TEST_SPLITS` / `MERGECRAFT_TEST_GROUP` (pytest-split, least-duration algorithm, balanced by the committed `.test_durations`; `make test-durations` refreshes it).
+Test sharding uses `MERGECRAFT_TEST_SPLITS` / `MERGECRAFT_TEST_GROUP` (pytest-split, least-duration algorithm, balanced by the untracked `.test_durations` CI cache; `test-durations.yml` regenerates and saves it on `main`, and `make test-durations` refreshes it locally).
 
 ### Enforcement summary
 

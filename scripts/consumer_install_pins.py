@@ -23,11 +23,13 @@ PIN_PATHS = (
     "docs/install.md",
     "docs/mcp.md",
     "docs/opencode.md",
-    "llms-full.txt",
 )
 RELEASE_VERSION = re.compile(r"\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?")
 INSTALL_PIN = re.compile(r"mergecraft-action==([0-9][A-Za-z0-9.]*)")
 RELEASE_DOCS = re.compile(r"https://github\.com/alexhawat/mergeCraft/tree/v([^/\s)]+)/docs")
+RELEASE_ASSET = re.compile(
+    r"https://github\.com/alexhawat/mergeCraft/releases/download/v([^/\s)]+)/"
+)
 SUPPORTED_RELEASE = re.compile(r"pre-release \(currently `([^`\s]+)`\)")
 
 
@@ -58,13 +60,19 @@ def plan_pin_updates(root: Path, new_version: str) -> dict[Path, str]:
         text = path.read_text(encoding="utf-8")
         pins = INSTALL_PIN.findall(text)
         links = RELEASE_DOCS.findall(text)
-        if not pins and not links:
+        assets = RELEASE_ASSET.findall(text)
+        if not pins and not links and not assets:
             continue
         if not pins or set(pins) != {old_version} or not links or set(links) != {old_version}:
             raise ValueError(f"{path}: install pins and release-doc links must match {old_version}")
+        if assets and set(assets) != {old_version}:
+            raise ValueError(f"{path}: release-asset links must match {old_version}")
         updated = INSTALL_PIN.sub(f"mergecraft-action=={release}", text)
-        updates[path] = RELEASE_DOCS.sub(
+        updated = RELEASE_DOCS.sub(
             f"https://github.com/alexhawat/mergeCraft/tree/v{release}/docs", updated
+        )
+        updates[path] = RELEASE_ASSET.sub(
+            f"https://github.com/alexhawat/mergeCraft/releases/download/v{release}/", updated
         )
     security_path = root / SECURITY_DOC
     security = security_path.read_text(encoding="utf-8")
@@ -78,9 +86,10 @@ def plan_pin_updates(root: Path, new_version: str) -> dict[Path, str]:
             continue
         relative = path.relative_to(root).as_posix()
         matches = [entry for entry in lock["skills"].values() if entry.get("skillPath") == relative]
-        if len(matches) != 1:
-            raise ValueError(f"skills-lock.json: expected one entry for {relative}")
-        matches[0]["computedHash"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if not matches:
+            raise ValueError(f"skills-lock.json: expected an entry for {relative}")
+        for entry in matches:
+            entry["computedHash"] = hashlib.sha256(text.encode("utf-8")).hexdigest()
     updates[lock_path] = json.dumps(lock, indent=2, ensure_ascii=False) + "\n"
     updates[root / METADATA] = json.dumps({"version": release}, indent=2) + "\n"
     return {

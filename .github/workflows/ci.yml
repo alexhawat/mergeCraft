@@ -168,6 +168,19 @@ jobs:
           # Tracing extra only on the test job: exporter unit tests need logfire/otel
           # installed, but static/toolchain jobs must not pay the sync cost (D14 / TH8).
           MERGECRAFT_UV_EXTRAS: tracing
+      - name: Restore test durations cache
+        id: test_durations
+        if: matrix.python != '3.14' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .test_durations
+          key: test-durations-${{ runner.os }}-${{ hashFiles('pyproject.toml', 'uv.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            test-durations-${{ runner.os }}-${{ hashFiles('pyproject.toml', 'uv.lock') }}-
+            test-durations-${{ runner.os }}-
+      - name: No test durations cache (equal split)
+        if: steps.test_durations.outputs.cache-matched-key == '' && matrix.python != '3.14' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
+        run: echo "::warning title=Test durations cache miss::No restored .test_durations; pytest-split uses equal shards until the weekly Test durations workflow saves the cache on main."
       - name: Unit tests (shard ${{ matrix.group }} of 2)
         if: matrix.python != '3.14' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         env:
@@ -266,6 +279,19 @@ jobs:
         env:
           # Measure the SDK review driver and tracing exporters inside the full coverage run.
           MERGECRAFT_UV_EXTRAS: tracing --extra agents
+      - name: Restore test durations cache
+        id: test_durations
+        if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .test_durations
+          key: test-durations-${{ runner.os }}-${{ hashFiles('pyproject.toml', 'uv.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            test-durations-${{ runner.os }}-${{ hashFiles('pyproject.toml', 'uv.lock') }}-
+            test-durations-${{ runner.os }}-
+      - name: No test durations cache (equal split)
+        if: steps.test_durations.outputs.cache-matched-key == '' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
+        run: echo "::warning title=Test durations cache miss::No restored .test_durations; pytest-split uses equal shards until the weekly Test durations workflow saves the cache on main."
       - name: Coverage floors and ratchet
         if: (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true') && steps.tree_reuse.outputs.reuse != 'true'
         env:
