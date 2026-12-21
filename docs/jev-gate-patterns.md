@@ -31,7 +31,7 @@ Unit segmentation is implemented in `jev/segment.py`; question construction in
 ## Data sent to TypeSafe
 
 Jev is off by default. A call leaves the machine only when `jev.enabled: true`
-is set in `.mergecraft/config.yaml` (`mergecraft jev enable` writes it) **and**
+is set in `.mergecraft/config.yaml` **and**
 `TYPESAFE_API_KEY` is set in the environment or the local `.env`. Without the
 key, Jev records `credential_absent` and makes no call. The client
 (`jev/client.py`) sends each call to TypeSafe's System One endpoint
@@ -50,11 +50,9 @@ is redacted, so a secret in the diff or the page reaches TypeSafe.
 | `claim/v1` | `claim` (one prose claim from the rendered review), `findings_table`, `terminal_verdict` | local review, Action PR review | once per extracted claim |
 | `lens/v1` | `diff` (the whole review diff) | local review, Action PR review | once per review |
 | `risk/v1` | `diff` (excerpt of the PR diff) | PR review when `risk.mode: jev` | once per review before agent dispatch; may only **raise** the deterministic blast-radius lane |
-| `criterion/v1` | `criterion`, `page` (observed page text) | `mergecraft verify-behavior` | once per acceptance criterion |
-| `repro/v1` | `claim` (reproduction claim), `page` | `mergecraft verify-behavior` | once per run with a reproduction claim |
 
 "Local review" means the offline review engine behind `mergecraft review` and
-the `mergecraft mcp serve` review tool. A dry run makes no Jev call. "Action PR
+the experimental `mergecraft mcp serve` review tool. A dry run makes no Jev call. "Action PR
 review" means the GitHub Action's review (`mergecraft gha`) with
 `TYPESAFE_API_KEY` in the workflow environment. On a local review the four
 packs they share run after the generative review has finished. On the Action
@@ -71,10 +69,10 @@ enabled, and `TYPESAFE_API_KEY` in the workflow environment. On an untrusted run
 the client fences the diff excerpt as evidence. The pack can raise the
 deterministic lane, and unavailable Jev results leave that lane in effect.
 
-To limit what is sent, turn off single packs with `jev.packs` (for example
-`mergecraft jev set packs.lens/v1 false` keeps the full diff local), lower
-`jev.budgetTokens` (the run stops calling Jev once the budget is spent), or run
-`mergecraft jev disable`.
+To limit what is sent, turn off single packs under `jev.packs` in
+`.mergecraft/config.yaml` (for example `lens/v1: false` keeps the full diff
+local), lower `jev.budgetTokens` (the run stops calling Jev once the budget is
+spent), or set `jev.enabled: false`.
 
 ## 1. Dimension question pack
 
@@ -190,9 +188,9 @@ jev:
       unit/v1.certain: 0.95     # only when jev.model is jev-1.13.0
 ```
 
-`mergecraft jev set thresholdsByModel.jev-1.13.0.unit/v1.certain 0.95` writes the
-same entry, and `mergecraft jev status` lists every override and whether it is
-the one in use.
+The same entry lives under `jev.thresholdsByModel` in
+`.mergecraft/config.yaml`; the experimental `mergecraft config validate`
+reports an invalid override.
 
 - A floor is looked up for the running `jev.model` first, then in
   `jev.thresholds`, then in the built-in default. A model with no entry, or an

@@ -15,10 +15,9 @@ the highest-signal engine and the one to use when a change is high-stakes.
 
 After the run:
 
-1. `mergecraft findings export --pr <n>` for the findings a merge would bury
-   (omit `--pr` for a local run).
-2. `mergecraft explain` a finding that looks wrong.
-3. `mergecraft evidence show <finding-id>` to inspect the evidence packet.
+1. `mergecraft findings export --pr <n>` (experimental) for the findings a merge
+   would bury (omit `--pr` for a local run).
+2. Read the run's evidence packet for each finding's verifier state and evidence.
 
 JEV is a shadow ranker: it never withholds a unit from the reviewer. Logfire
 receives the run's spans when a Logfire token is configured.

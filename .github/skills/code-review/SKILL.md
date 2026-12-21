@@ -130,7 +130,7 @@ Two framings:
   primes double-charge and refund-race failure modes that a generic correctness
   pass misses.
 
-Run `mergecraft lens list` for the registry — each entry carries its id,
+The bundled lens registry carries each entry's id,
 triggers, rubric, and required evidence. Do not work from a remembered list.
 
 ## 5. Findings

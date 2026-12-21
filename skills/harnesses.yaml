@@ -50,12 +50,13 @@ harnesses:
       Install it in one step:
 
       ```bash
+      # experimental command
       mergecraft opencode install
       ```
 
       The installer copies commands, subagents, and the plugin into ``.opencode/``,
       writes the ``mcp.servers.mergecraft`` block, and sets ``harness: opencode``.
-      ``mergecraft opencode doctor --strict`` verifies the result. Manual
+      The experimental ``mergecraft opencode doctor --strict`` verifies the result. Manual
       alternative:
 
       ```bash
@@ -75,14 +76,14 @@ harnesses:
       top-level ``mcp`` map with ``enabled``). Or let the CLI write it:
 
       ```bash
-      opencode mcp add mergecraft -- mergecraft mcp serve --role public --transport stdio
+      opencode mcp add mergecraft -- mergecraft mcp serve --role public --transport stdio  # experimental command
       opencode mcp list
       ```
 
       ``/mergecraft/review`` defaults to the native reviewer subagent (no mergecraft
       provider tokens). ``/mergecraft/review-deep`` runs the full engine —
-      deterministic analyzers, JEV screen, verifier, and evidence packet. JEV and
-      Logfire are configured with ``mergecraft jev enable`` and
+      deterministic analyzers, JEV screen, verifier, and evidence packet. JEV is
+      configured in ``.mergecraft/config.yaml`` (``jev.enabled``) and Logfire with
       ``mergecraft auth logfire``; when a Logfire token is present the plugin also
       traces native reviews. See ``docs/opencode.md``.
   - id: gemini-cli
