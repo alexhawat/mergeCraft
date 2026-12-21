@@ -320,8 +320,7 @@ Use this when asked to add AI PR review to another repository.
    `workflow_dispatch`. The default `mergecraft init` workflow does **not**
    listen for `@mergecraft review` comments (comment triggers are opt-in; see
    [`docs/workflows.md`](docs/workflows.md)). Local/offline review uses
-   **`mergecraft review`** (not `diff-review`, which is a deprecated alias that
-   emits one stderr warning per invocation).
+   **`mergecraft review`**.
 
 ## Setup with Grok Bot
 
