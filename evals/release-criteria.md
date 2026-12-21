@@ -108,7 +108,7 @@ pinned execution identity, three complete runs per provider and the 30 clean and
    a different number.
 
 The operator runbook for the campaign is
-[`docs/dev/live-captures-and-campaign.md`](../docs/dev/live-captures-and-campaign.md).
+[`docs/live-captures-and-campaign.md`](../docs/live-captures-and-campaign.md).
 
 ## Release workflow check
 
