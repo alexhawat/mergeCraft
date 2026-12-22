@@ -298,9 +298,10 @@ state — never by an agent. `null` when the run had no diff to account for. A
 hunk is covered only through mediated evidence: it was in the delivered diff, or
 an observed read covered part of it. Absence of read evidence is uncovered, not
 unknown — a run whose reads were never observed cannot claim completeness. The
-pre-submit nudge in `submit_review_verdict` hands every unread range back
-before the verdict is accepted, once, or up to three times while a large share
-of the added lines is still unread; there is no separate follow-up turn. The section
+pre-submit nudge hands every unread range back before a verdict is accepted, from
+`submit_review_verdict` or a direct `create_pull_request_review`: once, or up to
+three times while a large share of the change, removed lines included, is still
+unread; there is no separate follow-up turn. The section
 proves delivery and observation, not comprehension.
 
 | Field | Type | Notes |

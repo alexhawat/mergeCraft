@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The configuration loader accepts a bounded `review.splitReview` policy. Its mode defaults to `off`.
+
 - `review.promotionCredit` (off by default): on a pull request that promotes an
   integration branch, the coverage gate no longer asks the reviewer to re-read files that
   only clean merges of already approved pull requests touched. Directly pushed,
@@ -26,6 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `review.coverage.onIncomplete: warn` no longer lets an incompletely read change be approved. The
+  run still ends as it would have, but `mergecraft-approval` concludes `neutral` and an `approve`
+  verdict is published as a comment instead of an APPROVE review until every changed hunk is read.
 - The supported command surface is the 21-command operator cut list; every kept experimental command now says "experimental" wherever a consumer doc or shipped skill names it, and the removed commands' docs, generated rows, and tests are gone.
 - Test honesty ratchets now only fall: `scripts/lint_test_honesty.py` rejects
   `pytest.raises(Exception)` / `BaseException` (including tuple and alias spellings), treats a
@@ -90,6 +95,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A change with nothing to read line by line (a rename, a mode change, a binary file) can no longer
+  be approved after the reviewer read only some unrelated file. It needs a read of the diff or of a
+  changed file.
+- A review of a pull request that mostly removes files no longer ends inconclusive without being
+  told what it missed. The check before the verdict now counts unread removed lines, asks a re-review
+  for the whole pull request, and also runs when the review is posted directly. What the coverage
+  gate requires is unchanged.
+- A successful run with missing or partial changed-line evidence can no longer approve a fresh
+  review, even when the reviewer skipped mode selection. A change with no hunk to read (a rename, a
+  binary file) needs one observed read of the diff.
 - A manual run of this repository's review workflow no longer reports `mergecraft review` as
   passed whatever the review said. It passes only when the review approved the exact commit the
   run was started on.
@@ -121,6 +136,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and re-sends once after the reset plus one second; otherwise the write stops at once with a
   `GitHubRateLimitExceeded` naming the reset time in UTC, recorded in the run record and step
   summary. Read retries stop above their 60 s cap instead of waiting the cap and re-sending.
+- Claude Code and Gemini CLI native reads now count toward changed-line coverage, like OpenCode's:
+  the numbered lines a Claude Code read returned, and for Gemini CLI a file returned in full or the
+  line range it reports. A request alone, a failed read, a search and a subagent's read earn nothing.
 
 ### Internal
 

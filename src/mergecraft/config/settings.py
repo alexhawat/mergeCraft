@@ -477,8 +477,10 @@ class ReviewCoverageSettings(BaseModel):
 
     ``onIncomplete`` decides what a run does when any changed hunk never reached the
     reviewer: ``inconclusive`` (the default) ends the run ``inconclusive`` (a ``neutral``
-    check) even if the agent submitted a verdict; ``warn`` keeps the verdict and only
-    reports the gap. Blockers win either way.
+    check) even if the agent submitted a verdict; ``warn`` keeps the run's outcome and
+    reports the gap. Under either value a fresh approval needs every changed hunk read:
+    with a gap the ``mergecraft-approval`` check is ``neutral`` and an ``approve``
+    verdict is published as a comment, not as an APPROVE review. Blockers win either way.
     """
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
@@ -623,6 +625,52 @@ class FileGroupFanoutSettings(BaseModel):
     concurrency: int = Field(default=1, ge=1, le=6)
     per_group_timeout_s: int = Field(default=600, alias="perGroupTimeoutS", ge=1, le=900)
     budget_share: float = Field(default=0.5, alias="budgetShare", gt=0, le=0.9)
+
+
+class SplitReviewThreshold(BaseModel):
+    """Only consider automatic planning above this many changed hunks."""
+
+    model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
+
+    hunks: int = Field(default=400, strict=True, ge=1, le=50_000)
+
+
+class SplitReviewSettings(BaseModel):
+    """Base-branch split policy, independent of advisory file-group fan-out.
+
+    Only an explicit non-off mode permits manual split requests. The run ceiling
+    need never exceed two attempts per part plus one integration review.
+    """
+
+    model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
+
+    mode: Literal["off", "manual", "shadow", "auto"] = "off"
+    threshold: SplitReviewThreshold = Field(default_factory=SplitReviewThreshold)
+    max_parts: int = Field(default=20, alias="maxParts", strict=True, ge=2, le=20)
+    concurrency: int = Field(default=2, strict=True, ge=1, le=20)
+    max_runs: int = Field(default=24, alias="maxRuns", strict=True, ge=1, le=41)
+    carry: Literal["off", "unchangedFiles"] = "off"
+    sizing: str = ".mergecraft/split-sizing.json"
+
+    @field_validator("mode", "carry", mode="before")
+    @classmethod
+    def _yaml_off(cls, value: object) -> object:
+        # PyYAML parses an unquoted off as False. Never coerce true or 0.
+        return "off" if value is False else value
+
+    @field_validator("sizing")
+    @classmethod
+    def _relative_sizing_path(cls, value: str) -> str:
+        if (
+            value != value.strip()
+            or value.startswith("~")
+            or not value.isprintable()
+            or "\\" in value
+            or ":" in value
+            or any(part in {"", ".", ".."} for part in value.split("/"))
+        ):
+            raise ValueError("sizing must be a repository-relative file path")
+        return value
 
 
 class ReviewTriggerSettings(BaseModel):
@@ -791,6 +839,9 @@ class ReviewSettings(BaseModel):
     # Bounded read-only file-group fan-out on large diffs (default off).
     file_group_fanout: FileGroupFanoutSettings = Field(
         default_factory=FileGroupFanoutSettings, alias="fileGroupFanout"
+    )
+    split_review: SplitReviewSettings = Field(
+        default_factory=SplitReviewSettings, alias="splitReview"
     )
     roster_required: Literal["all", "marked"] = Field(
         default="all",

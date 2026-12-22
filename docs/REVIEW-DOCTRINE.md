@@ -388,13 +388,16 @@ covered part of it. Unknown is not a state — absence of read evidence is
 because this check gates the verdict. Receiving a diff only means being handed a
 path, so a run with no observed read at all has nothing vouching for it, and this
 rule is what keeps it off green: a run-health row is enough to attest a run. Reads
-are observed through MCP, a driver's recorded shell commands, and OpenCode's `read`
-tool. Claude's, Gemini's and Cursor's native reads are not, so a reviewer that reads
-only that way ends `not_observed`, a false negative the gate accepts. The pre-submit
+are observed through MCP, recorded shell commands, OpenCode reads, Claude
+numbered results and Gemini read results (a file returned in full, or the line
+range the CLI reports). A read by a Claude Code subagent is not the reviewer's
+own and is not counted. Cursor Cloud must provide observable MCP reads for
+coverage. The pre-submit
 nudge hands every unread range back before the verdict is accepted (once, or up to
-three times while a large share of the added lines is still unread), including
-every range of an unobserved run when the driver reports its reads (OpenCode's and
-Codex's CLI streams), where a read now would be seen; there is no second turn.
+three times while a large share of the change, removed lines included, is still
+unread; on a re-review it asks for the whole pull request, as the gate does), including
+every range of an unobserved run when the driver reports its reads (OpenCode, Codex,
+Claude Code and Gemini CLI), where a read now would be seen; there is no second turn.
 
 When any hunk is still uncovered at finalize (policy exclusions such as
 generated files are listed but do not count), the run outcome is
@@ -402,7 +405,11 @@ generated files are listed but do not count), the run outcome is
 masked: the monotone rule in `decide_approval` is unchanged, so a Critical or
 Major finding still yields `failure`. `review.coverage.onIncomplete`
 (`inconclusive`, the default, or `warn`) is read from the pinned settings
-snapshot. The packet's `coverage` section (see
+snapshot. With `warn` the run keeps its outcome, but a fresh approval still
+requires complete coverage: `mergecraft-approval` concludes `neutral` and an
+`approve` verdict is published as a comment, not as an APPROVE review. A change
+with no hunk to read (a rename, a binary file) still needs one observed read of
+the diff or of a changed file; a read of an unrelated file does not count. The packet's `coverage` section (see
 [`evidence-packet.md`](evidence-packet.md)) records the totals and every
 uncovered range with its cause.
 

@@ -184,21 +184,35 @@ never be cleared, because there are no lines to hand back; generated, minified
 and vendored hunks removed by policy are listed as `excluded_generated` and do
 not count against completeness. Before the verdict is accepted, one nudge names
 exactly the unread ranges so the reviewer can read them and submit again; that
-nudge fires once per session, or up to three times while at least 200 added
-lines and more than a tenth of the change are still unread. If anything is still
+nudge fires once per session, or up to three times while at least 200 lines
+and more than a tenth of the change are still unread. Removed lines count too when
+only the diff can show them, such as a deleted file. A re-review is asked for the
+whole pull request, as the gate is, and a review posted directly gets the same nudge.
+If anything is still
 uncovered, the run is
 `inconclusive` (a `neutral` check)
 even though a verdict was submitted; a Critical or Major finding still makes
 `mergecraft-approval` conclude `failure`. The checks and the run record state
 it (`Coverage: 41/44 hunks, 3 uncovered → inconclusive`) and the packet's
 `coverage` section carries the detail. Set `review.coverage.onIncomplete: warn`
-to keep the verdict and only report the gap. Claude's, Gemini's and Cursor's
-native reads are not observed, so a reviewer that reads only that way ends
-`not_observed` and `inconclusive`.
+to keep the verdict and only report the gap.
+
+Claude Code's numbered read results and Gemini CLI's read results count
+alongside OpenCode reads and observable shell commands. A request alone earns
+no credit: Claude Code is credited with the numbered lines a result returned,
+Gemini CLI with a file it returned in full or with the line range it reports.
+A read whose result shortened a long line, a search, a failed read and a read
+made by a Claude Code subagent earn nothing. Cursor Cloud needs a reachable MCP
+server and observable reads. If the cloud run supplies no read evidence,
+coverage remains `not_observed`.
 
 On a promotion, `review.promotionCredit` (off by default) lets the gate skip files
 that only already-reviewed pull requests touched; see
 [Promotion credit](workflows.md#promotion-credit).
+
+`review.coverage.onIncomplete: warn` keeps the run's outcome, and never approves:
+while any changed hunk is unread, `mergecraft-approval` concludes `neutral` and
+an `approve` verdict is published as a comment rather than an APPROVE review.
 
 **Deterministic triage before dispatch (`review.fastPath`).** Off by default.
 When enabled in the operator's base-side config (a `pull_request_target`
@@ -530,7 +544,7 @@ Checks on the review process itself, so a review can't quietly skip half the PR:
 
 - The complete raw diff is read end-to-end, using the diff's table of contents as a coverage checklist.
 - On a re-review, an incremental patch covering only the commits since mergeCraft's last review scopes what is new — the full diff still establishes coverage.
-- A first submission that missed regions gets a nudge listing the unread ranges: once, or up to three times while most of a large change is still unread.
+- A first submission that missed regions gets a nudge listing the unread ranges: once, or up to three times while most of a large change, removed files included, is still unread.
 - A high-risk change, or one with 1,000 or more added lines, whose review opened fewer than five source files beyond the diff gets a one-time nudge to read the code the change depends on before the verdict is accepted. An offline review has no risk lane at that point and is judged on size alone.
 - Understanding is never delegated: subagents supply lens investigations, but the primary reviewer synthesizes and re-verifies every finding.
 - **Trivially skippable** — a single-word doc typo, whitespace-only changes, comment-only changes, lockfile or generated-code regeneration, a mechanical rename, a low-risk dependency patch bump.

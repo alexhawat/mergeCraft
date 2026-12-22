@@ -68,6 +68,9 @@ async def test_terminal_verdict_and_publication_follow_finalized_findings(
     """The stored verdict and GitHub event use the normalized finding severity."""
     github = RecordingGitHub()
     ctx = publication_ctx(tmp_path, github=github)
+    from tests.support.approval import record_read_evidence
+
+    record_read_evidence(ctx)
     summary = f"Review result: {body}"
 
     submitted = await submit_review_verdict_tool(ctx).execute(

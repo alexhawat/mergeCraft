@@ -680,6 +680,33 @@ review, such as `test`: whoever can change the branch can change the gate. The
 exact commit the run was started on. A custom `prompt` replaces the standard
 instructions and is held to the same rule.
 
+### Preparing split review settings
+
+The configuration loader accepts the following settings under `review`.
+Upgrade the pinned reviewer image before adding the block to a repository.
+Older images reject unknown review keys. The settings alone do not install
+split jobs or start reviews.
+
+```yaml
+review:
+  splitReview:
+    mode: "off"
+    threshold:
+      hunks: 400
+    maxParts: 20
+    concurrency: 2
+    maxRuns: 24
+    carry: "off"
+    sizing: .mergecraft/split-sizing.json
+```
+
+The example shows the defaults. The mode accepts `off`, `manual`, `shadow`
+and `auto`. The carry policy accepts `off` or `unchangedFiles`. Quote `off`
+for YAML readers that interpret it as a boolean. The sizing file must be
+relative to the repository root. The threshold is 1–50,000 hunks, the part
+limit is 2–20, concurrency is 1–20 and the per-head run budget is 1–41.
+Automatic planning and execution are reserved for later workflow changes.
+
 ### Splitting a pull request no single review can finish
 
 A promotion with more than about a thousand changed hunks can exhaust every reviewer

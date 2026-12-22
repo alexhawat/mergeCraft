@@ -658,8 +658,12 @@ def _packet(tmp_path: Path, **kwargs: Any) -> Any:
     from tests.support.publication import record_accepted
 
     from mergecraft.evidence.run_packet import build_run_packet
+    from mergecraft.evidence.trajectory import record_driver_read
+    from mergecraft.mcp.tool_state import primary_repo_state
 
     ctx = _packet_ctx(tmp_path, **kwargs)
+    # A fresh approval needs an observed read of every changed hunk.
+    record_driver_read(ctx.tool_state, path=primary_repo_state(ctx.tool_state).diff_path)
     record_accepted(ctx)
     return build_run_packet(ctx, run_succeeded=True)
 

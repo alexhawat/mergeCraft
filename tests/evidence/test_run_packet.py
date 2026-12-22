@@ -290,6 +290,10 @@ def test_deterministic_checks_carry_the_catalog_command(tmp_path: Path) -> None:
 def test_resolve_prepared_run_packet_refinalizes_on_outcome_change(tmp_path: Path) -> None:
     """Publish-time success must not stick when finalize reports run failure (cd6ff87c)."""
     ctx = _make_ctx(tmp_path, diff_text=_TRIVIAL_DIFF)
+    from mergecraft.evidence.trajectory import record_driver_read
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    record_driver_read(ctx.tool_state, path=primary_repo_state(ctx.tool_state).diff_path)
     record_accepted(ctx)
 
     first = resolve_prepared_run_packet(ctx, run_succeeded=True)
