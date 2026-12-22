@@ -409,7 +409,7 @@ snapshot. With `warn` the run keeps its outcome, but a fresh approval still
 requires complete coverage: `mergecraft-approval` concludes `neutral` and an
 `approve` verdict is published as a comment, not as an APPROVE review. A change
 with no hunk to read (a rename, a binary file) still needs one observed read of
-the diff. The packet's `coverage` section (see
+the diff or of a changed file; a read of an unrelated file does not count. The packet's `coverage` section (see
 [`evidence-packet.md`](evidence-packet.md)) records the totals and every
 uncovered range with its cause.
 
