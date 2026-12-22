@@ -126,14 +126,33 @@ def _git(*args: str) -> str:
 
 
 def cut_lines(
-    sizes: list[int], *, files: set[int], hunks: set[int], inside: set[int], parts: int
+    sizes: list[int],
+    *,
+    files: set[int],
+    hunks: set[int],
+    inside: set[int] = frozenset(),
+    parts: int,
 ) -> list[int]:
     """Return the first line (1-based) of each part, at most ``parts`` of them.
 
-    Parts are balanced by size and start at a file, at a hunk, or at a line in ``inside``.
-    A file start is preferred, then a hunk start, when the part before it is at least half
-    full. A part grows past the balanced size when there is no allowed line to cut at.
+    A file's section is kept in one part when it fits the part capacity. Larger files
+    are cut only at hunk starts, so a hunk (addition, deletion or mixed) always has one
+    owner. Parts are balanced by size; a file start is preferred, then an allowed hunk
+    start, when the part before it is at least half full. A part grows past the balanced
+    size when there is no allowed line to cut at. ``inside`` is kept for callers of the
+    previous interface and never provides a cut point.
     """
+    del inside
+
+    file_starts = sorted(files) or [1]
+    file_sizes: list[int] = []
+    for index, first in enumerate(file_starts):
+        last = file_starts[index + 1] - 1 if index + 1 < len(file_starts) else len(sizes)
+        file_sizes.append(sum(sizes[first - 1 : last]))
+
+    def file_size_at(line: int) -> int:
+        index = bisect_right(file_starts, line) - 1
+        return file_sizes[index] if index >= 0 else sum(sizes)
 
     def starts_for(capacity: int) -> list[int]:
         # ``done`` is the size before the current line, ``cut_at`` the size before the part.
@@ -142,9 +161,10 @@ def cut_lines(
         for line, size in enumerate(sizes, start=1):
             if line in files:
                 last_file = (line, done)
-            if line in hunks:
                 last_hunk = (line, done)
-            if line in files or line in hunks or line in inside:
+                last_any = (line, done)
+            if line in hunks and file_size_at(line) > capacity:
+                last_hunk = (line, done)
                 last_any = (line, done)
             if done + size - cut_at > capacity and last_any[0] > starts[-1]:
                 cut = last_any
@@ -193,7 +213,6 @@ def plan_parts(
     added: list[tuple[int, str, int]] = []
     deletions: list[tuple[int, str, int, int]] = []
     hunk_starts: set[int] = set()
-    inside: set[int] = set()
     skipped: set[int] = set()
     for entry in entries:
         if entry.path in carried:
@@ -209,12 +228,9 @@ def plan_parts(
         hunk_starts.update(headers[1:])
         added.extend((line, entry.path, new_line) for line, new_line in entry.line_map)
         changed = {new_line for _line, new_line in entry.line_map}
-        for position, (header, (start, end)) in enumerate(zip(headers, ranges, strict=True)):
-            after = headers[position + 1] if position + 1 < len(headers) else entry.diff_end + 1
+        for header, (start, end) in zip(headers, ranges, strict=True):
             if changed.isdisjoint(range(start, end + 1)):
                 deletions.append((header, entry.path, start, end))
-            elif not any(line.startswith("-") for line in lines[header : after - 1]):
-                inside.update(range(header + 2, after))
     if by_path:
         msg = f"the diff index has no section for {len(by_path)} changed file(s)"
         raise SplitReviewError(msg)
@@ -233,7 +249,6 @@ def plan_parts(
         kept_sizes,
         files={place[entry.diff_start] for entry in entries if entry.diff_start in place},
         hunks={place[line] for line in hunk_starts},
-        inside={place[line] for line in inside},
         parts=parts,
     )
     planned: list[dict[str, Any]] = []
@@ -261,7 +276,95 @@ def plan_parts(
                 "rows": rows,
             }
         )
+    problems = plan_coverage_problems(diff_text, planned, carried=carried)
+    if problems:
+        msg = "the split plan does not cover the filtered diff safely: " + "; ".join(problems[:5])
+        raise SplitReviewError(msg)
     return planned
+
+
+def plan_coverage_problems(
+    diff_text: str, parts: list[dict[str, Any]], *, carried: frozenset[str] = frozenset()
+) -> list[str]:
+    """Return coverage-union and pairwise-disjointness problems for one plan.
+
+    The coverage universe of ``diff_text`` is the independent oracle: every diff line
+    not skipped by ``carried`` belongs to exactly one part range, every added line is
+    listed once, and every changed hunk has one owning part. Renamed and ignored paths
+    are those of the filtered diff the caller supplies.
+    """
+    from mergecraft.diff import diff_lines
+    from mergecraft.evidence.coverage import coverage_universe
+    from mergecraft.evidence.diff_coverage import parse_diff_toc
+
+    problems: list[str] = []
+    lines = diff_lines(diff_text, strip_cr=True)
+    entries = parse_diff_toc(diff_text)
+    skipped: set[int] = set()
+    for entry in entries:
+        if entry.path in carried:
+            skipped.update(range(entry.diff_start, entry.diff_end + 1))
+    expected_lines = {line for line in range(1, len(lines) + 1) if line not in skipped}
+    covered_lines: dict[int, int] = {}
+    for part in parts:
+        ranges = part.get("ranges") or [[part["first_line"], part["last_line"]]]
+        for first, last in ranges:
+            if first > last or first < 1 or last > len(lines):
+                problems.append(f"part {part.get('part')} has an invalid range {first}-{last}")
+                continue
+            for line in range(first, last + 1):
+                covered_lines[line] = covered_lines.get(line, 0) + 1
+    missing = sorted(expected_lines - set(covered_lines))
+    extra = sorted(set(covered_lines) - expected_lines)
+    duplicate = sorted(line for line, count in covered_lines.items() if count > 1)
+    if missing:
+        problems.append(f"diff lines {missing[:5]} are owned by no part")
+    if extra:
+        problems.append(f"diff lines {extra[:5]} are outside the filtered diff")
+    if duplicate:
+        problems.append(f"diff lines {duplicate[:5]} are owned by more than one part")
+    row_cells: dict[tuple[str, int], int] = {}
+    for part in parts:
+        for row in part.get("rows") or []:
+            if not isinstance(row, list) or len(row) != 3:
+                problems.append(f"part {part.get('part')} has a malformed row {row!r}")
+                continue
+            path, start, end = row
+            for line in range(int(start), int(end) + 1):
+                key = (str(path), line)
+                row_cells[key] = row_cells.get(key, 0) + 1
+    duplicated_cells = sorted(key for key, count in row_cells.items() if count > 1)
+    if duplicated_cells:
+        problems.append(f"changed rows overlap at {duplicated_cells[:5]}")
+    for hunk in coverage_universe(diff_text):
+        if hunk.path in carried:
+            continue
+        owners = [
+            part.get("part")
+            for part in parts
+            if any(
+                str(row[0]) == hunk.path
+                and int(row[1]) <= hunk.end_line
+                and int(row[2]) >= hunk.start_line
+                for row in (part.get("rows") or [])
+                if isinstance(row, list) and len(row) == 3
+            )
+        ]
+        if len(owners) != 1:
+            problems.append(
+                f"hunk {hunk.path}:{hunk.start_line}-{hunk.end_line} has {len(owners)} owners"
+            )
+    for entry in entries:
+        if entry.path in carried:
+            continue
+        for _diff_line, new_line in entry.line_map:
+            cell = (entry.path, new_line)
+            if row_cells.get(cell, 0) != 1:
+                problems.append(
+                    f"added line {entry.path}:{new_line} is listed {row_cells.get(cell, 0)} times"
+                )
+                break
+    return problems
 
 
 def _ranges(lines: list[int]) -> list[list[int]]:
@@ -542,6 +645,58 @@ def _diff_hunk_lines(diff_text: str) -> list[int]:
     return sorted(found)
 
 
+def partition_limit_problems(
+    parts: list[dict[str, Any]],
+    diff_text: str,
+    *,
+    max_part_hunks: int,
+    max_part_diff_lines: int,
+    hunk_lines: list[int] | None = None,
+) -> list[str]:
+    """Return size-limit problems after packing ``parts``, checking both limits."""
+    if not parts:
+        return ["the plan has no parts"]
+    lines = _diff_hunk_lines(diff_text) if hunk_lines is None else hunk_lines
+    entry = _candidate_entry(parts, lines)
+    problems: list[str] = []
+    if entry["max_part_hunks"] > max_part_hunks:
+        problems.append(
+            f"a part has {entry['max_part_hunks']} hunks, more than max_part_hunks {max_part_hunks}"
+        )
+    if entry["max_part_diff_lines"] > max_part_diff_lines:
+        problems.append(
+            f"a part has {entry['max_part_diff_lines']} diff lines, more than "
+            f"max_part_diff_lines {max_part_diff_lines}"
+        )
+    return problems
+
+
+def _oversized_hunk_problem(diff_text: str, sizing: SizingResult | None) -> str | None:
+    """Return why one indivisible hunk exceeds a sizing limit, or ``None``."""
+    if sizing is None:
+        return None
+    if sizing.max_part_hunks < 1:
+        return f"a single hunk cannot fit max_part_hunks {sizing.max_part_hunks}"
+    from mergecraft.diff import diff_lines
+    from mergecraft.evidence.diff_coverage import parse_diff_toc
+
+    lines = diff_lines(diff_text, strip_cr=True)
+    for entry in parse_diff_toc(diff_text):
+        headers = _hunk_headers(lines, entry.diff_start, entry.diff_end)
+        if not headers:
+            continue
+        starts = [entry.diff_start, *headers[1:]]
+        for index, start in enumerate(starts):
+            after = headers[index + 1] if index + 1 < len(headers) else entry.diff_end + 1
+            needed = after - start
+            if needed > sizing.max_part_diff_lines:
+                return (
+                    f"a hunk in {entry.path} needs {needed} diff lines, more than "
+                    f"max_part_diff_lines {sizing.max_part_diff_lines}"
+                )
+    return None
+
+
 def _candidate_entry(parts: list[dict[str, Any]], hunk_lines: list[int]) -> dict[str, Any]:
     """Return the compact measurement view of one candidate partition."""
     rows: list[dict[str, Any]] = []
@@ -750,14 +905,24 @@ def build_shadow_plan(
     fits = [
         (entry, parts)
         for entry, parts in raw_candidates
-        if entry["max_part_hunks"] <= sizing.max_part_hunks
-        and entry["max_part_diff_lines"] <= sizing.max_part_diff_lines
+        if not partition_limit_problems(
+            parts,
+            filtered.text,
+            max_part_hunks=sizing.max_part_hunks,
+            max_part_diff_lines=sizing.max_part_diff_lines,
+            hunk_lines=hunk_lines,
+        )
     ]
     if not fits:
-        reason = (
-            f"no candidate partition fits the sizing row (max {sizing.max_part_hunks} "
-            f"hunks and {sizing.max_part_diff_lines} diff lines per part)"
-        )
+        oversized = _oversized_hunk_problem(filtered.text, sizing)
+        if oversized is not None:
+            reason = f"no safe plan: {oversized}"
+        else:
+            reason = (
+                "no safe plan: no candidate partition fits the sizing row without splitting "
+                f"a hunk (max {sizing.max_part_hunks} hunks and "
+                f"{sizing.max_part_diff_lines} diff lines per part)"
+            )
         result.update(
             status="no_valid_plan",
             reasons=[reason],
@@ -770,6 +935,25 @@ def build_shadow_plan(
         return result
 
     chosen_entry, chosen_parts = min(fits, key=lambda item: item[0]["part_count"])
+    problems = partition_limit_problems(
+        chosen_parts,
+        filtered.text,
+        max_part_hunks=sizing.max_part_hunks,
+        max_part_diff_lines=sizing.max_part_diff_lines,
+        hunk_lines=hunk_lines,
+    )
+    if problems:
+        reason = "no safe plan: " + "; ".join(problems)
+        result.update(
+            status="no_valid_plan",
+            reasons=[reason],
+            predicted={
+                "part_count": _unknown_prediction("parts", reason),
+                "completion": completion_prediction,
+                "cost": _unknown_prediction("USD", reason),
+            },
+        )
+        return result
     part_count = int(chosen_entry["part_count"])
     min_runs = part_count + 1
     if sizing.cost_per_part_usd is None:

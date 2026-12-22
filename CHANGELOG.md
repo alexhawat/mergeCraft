@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Split review planning keeps a file section whole when it fits the part size and cuts
+  larger files only between hunks. Deletion-only and mixed hunks stay whole, every hunk has
+  one owner, and the planner rejects a plan whose part ranges leave the filtered diff
+  uncovered or overlap. A hunk larger than a configured sizing limit reports no safe plan
+  rather than splitting the hunk.
+
 - In `review.splitReview.mode: shadow`, trusted same-repository pull requests with more
   than the configured changed-hunk threshold record a versioned, read-only split plan in
   a step summary and a head-bound `mergecraft-split-shadow-plan-<head-sha>` artifact

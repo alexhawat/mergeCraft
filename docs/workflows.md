@@ -772,7 +772,14 @@ gh workflow run mergecraft.yml --ref test -f split_parts=12
 
 The run cuts the reviewer's diff into at most that many consecutive line ranges and
 starts one review per range, four at a time, with the OpenCode Go reviewer. It replaces the usual
-reviewers for that run. `mergecraft review` passes only when all of these hold:
+reviewers for that run. A file's diff section stays in one part when it fits the part size;
+larger files are cut only between hunks, never inside a hunk. Deletion-only and mixed hunks
+stay whole with their coverage rows, so every hunk has exactly one owner. The planner checks
+the union and pairwise disjointness of the part ranges against the filtered diff, including
+renamed files and files removed by `review.ignorePaths`, and refuses a plan that leaves a
+changed hunk unowned or owned twice. When a single hunk exceeds a configured part size limit
+(`max_part_diff_lines`) it cannot be split, so the planner reports no safe plan instead of
+making a part over the limit. `mergecraft review` passes only when all of these hold:
 
 - every part approved, with no Critical or Major finding;
 - every part reviewed the commit the run was started on, and the same diff;
