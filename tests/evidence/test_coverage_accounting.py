@@ -12,9 +12,15 @@ against completeness.
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import TYPE_CHECKING
+
 import pytest
 
 from tests.support.approval import packet_approval
+
+if TYPE_CHECKING:
+    from mergecraft.evidence.packet import CoverageSection
 
 _TWO_FILES = (
     "diff --git a/src/a.py b/src/a.py\n"
@@ -549,6 +555,70 @@ def test_a_change_with_no_hunk_still_needs_an_observed_read() -> None:
     assert unopened.complete is True
     assert fresh_approval_gap(unopened) == "no observed read of the diff"
     assert fresh_approval_gap(opened) is None
+
+
+_NO_HUNK_CHANGES = pytest.mark.parametrize(
+    ("diff", "changed"),
+    [
+        (_RENAME_ONLY, "new_name.py"),
+        ("diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n", "run.sh"),
+        (
+            "diff --git a/logo.png b/logo.png\nindex 1111111..2222222 100644\n"
+            "Binary files a/logo.png and b/logo.png differ\n",
+            "logo.png",
+        ),
+    ],
+    ids=["rename", "mode", "binary"],
+)
+
+
+def _no_hunk_section_after(tmp_path: Path, diff: str, command: str) -> CoverageSection:
+    from mergecraft.evidence.coverage import coverage_section_for_state
+    from mergecraft.evidence.trajectory import record_tool_call
+    from mergecraft.mcp.tool_state import init_tool_state, primary_repo_state
+
+    diff_file = tmp_path / "pr.diff"
+    diff_file.write_text(diff)
+    state = init_tool_state(owner="a", name="b", dir=str(tmp_path))
+    primary_repo_state(state).diff_path = str(diff_file)
+    state.coverage.authoritative_diff = diff
+    record_tool_call(
+        state,
+        tool="shell",
+        arguments={"command": command.format(diff=diff_file)},
+        ok=True,
+        outcome_ok=True,
+    )
+    section = coverage_section_for_state(state)
+    assert section is not None
+    assert section.hunks_total == 0
+    return section
+
+
+@_NO_HUNK_CHANGES
+def test_a_read_of_an_unrelated_file_does_not_back_a_change_with_no_hunk(
+    tmp_path: Path, diff: str, changed: str
+) -> None:
+    """Reading some other file is observed, but it shows nothing of the change."""
+    from mergecraft.evidence.coverage import fresh_approval_gap
+
+    section = _no_hunk_section_after(tmp_path, diff, "cat README.md")
+
+    assert section.added_lines_read is None
+    assert fresh_approval_gap(section) == "no observed read of the diff"
+
+
+@_NO_HUNK_CHANGES
+@pytest.mark.parametrize("command", ["cat {diff}", "cat {changed}"], ids=["diff", "changed-file"])
+def test_a_read_of_the_diff_or_a_changed_file_backs_a_change_with_no_hunk(
+    tmp_path: Path, diff: str, changed: str, command: str
+) -> None:
+    from mergecraft.evidence.coverage import fresh_approval_gap
+
+    section = _no_hunk_section_after(tmp_path, diff, command.replace("{changed}", changed))
+
+    assert section.added_lines_read == 0
+    assert fresh_approval_gap(section) is None
 
 
 def test_fresh_approval_gap_does_not_trust_a_stored_complete_flag() -> None:

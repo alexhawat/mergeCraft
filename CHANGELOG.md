@@ -95,6 +95,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A change with nothing to read line by line (a rename, a mode change, a binary file) can no longer
+  be approved after the reviewer read only some unrelated file. It needs a read of the diff or of a
+  changed file.
 - A review of a pull request that mostly removes files no longer ends inconclusive without being
   told what it missed. The check before the verdict now counts unread removed lines, asks a re-review
   for the whole pull request, and also runs when the review is posted directly. What the coverage

@@ -436,8 +436,14 @@ def coverage_section_for_state(state: ToolState) -> CoverageSection | None:
     sections_read = (
         {file.path for file in breakdown.files if file.section_read} if breakdown else set()
     )
+    # Added-line totals stand as read evidence only when a read reached the change
+    # itself: its diff or a changed file. A read of an unrelated file is observed,
+    # but it shows nothing of a change with no hunk to read.
+    added_lines = None
+    if breakdown is not None and any(file.read or file.section_read for file in breakdown.files):
+        added_lines = (breakdown.covered_lines, breakdown.total_lines)
     return account_coverage(
-        added_lines=(breakdown.covered_lines, breakdown.total_lines) if breakdown else None,
+        added_lines=added_lines,
         authoritative_diff=authoritative,
         delivered_diff=delivered,
         unreviewable_paths=unreviewable,
@@ -520,8 +526,9 @@ def fresh_approval_gap(section: CoverageSection | None) -> str | None:
     rows and the totals are checked again.
 
     A change with no hunk to read (a rename, a mode change, a binary file) is not
-    exempt: nothing was read, so at least one observed read of the diff must exist.
-    ``added_lines_read`` is recorded only when a read was observed.
+    exempt: nothing was read, so at least one observed read of the diff or of a
+    changed file must exist. ``added_lines_read`` is recorded only for such a read;
+    a read of an unrelated file does not count.
     """
     if section is None:
         return "no changed-line coverage was recorded"
