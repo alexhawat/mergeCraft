@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -468,10 +469,15 @@ def _manifest_module() -> Any:
             from . import split_manifest
 
             return split_manifest
-        import split_manifest  # type: ignore[import-not-found]
-
-        return split_manifest
-    except ImportError as err:
+        path = Path(__file__).resolve().with_name("split_manifest.py")
+        spec = importlib.util.spec_from_file_location("_mergecraft_split_manifest", path)
+        if spec is None or spec.loader is None:
+            msg = f"the split manifest module could not be loaded from {path.name}"
+            raise ImportError(msg)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except (ImportError, OSError) as err:
         msg = "the split manifest module is unavailable"
         raise SplitReviewError(msg) from err
 
