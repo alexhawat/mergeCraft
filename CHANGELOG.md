@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The configuration loader accepts a bounded `review.splitReview` policy. Its mode defaults to `off`.
+
 - `review.promotionCredit` (off by default): on a pull request that promotes an
   integration branch, the coverage gate no longer asks the reviewer to re-read files that
   only clean merges of already approved pull requests touched. Directly pushed,
@@ -95,6 +97,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A change with nothing to read line by line (a rename, a mode change, a binary file) can no longer
+  be approved after the reviewer read only some unrelated file. It needs a read of the diff or of a
+  changed file.
+- A review of a pull request that mostly removes files no longer ends inconclusive without being
+  told what it missed. The check before the verdict now counts unread removed lines, asks a re-review
+  for the whole pull request, and also runs when the review is posted directly. What the coverage
+  gate requires is unchanged.
 - A successful run with missing or partial changed-line evidence can no longer approve a fresh
   review, even when the reviewer skipped mode selection. A change with no hunk to read (a rename, a
   binary file) needs one observed read of the diff.
@@ -149,6 +158,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The Action and analyzer images replace the http-cache-semantics 4.2.0 bundled with npm
+  11.19.1 by the fixed 4.3.0, pinned by checksum, which clears CVE-2026-93750 from the image
+  scans. npm's own range accepts it, and the replacement goes once the pinned npm bundles the
+  fix.
 - Local diff materialization and remote `--repo` acquisition run no repository-selected filter
   command, and the hosted editor's outbound my-ci client's refusals (address and loopback rule,
   no redirects, no proxy environment, 2 MiB answer cap, 10 second timeout, and `--my-ci` refused

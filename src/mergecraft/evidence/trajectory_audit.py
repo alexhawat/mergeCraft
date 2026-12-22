@@ -232,6 +232,9 @@ def _changed_unread_lines(
                 )
             )
             continue
+        if not file.unread:
+            # Only a hunk that removes lines is unread: the coverage gate reports it.
+            continue
         findings.append(
             _finding(
                 "changed-unread-file",

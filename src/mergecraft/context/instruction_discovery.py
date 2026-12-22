@@ -163,16 +163,6 @@ def reference_link_targets(body: str) -> list[str]:
     ]
 
 
-def _resolved_within_root(path: Path, root: Path) -> bool:
-    """True when *path*'s resolved location stays inside the resolved *root*.
-
-    The same rule the skill-reference resolver uses; it lives in
-    :func:`mergecraft.utils.path_confinement.resolved_within_root` so the
-    agent-security scanner applies it unchanged (U6 / TB-D8).
-    """
-    return resolved_within_root(path, root)
-
-
 def _scan_instruction_candidates(
     repo_root: Path,
     extra_filenames: Sequence[str],
@@ -1074,7 +1064,7 @@ def _instruction_body(path: Path, rel_path: str, *, repo_root: Path) -> str | No
     still refused rather than followed (TB-D8). It is a re-check, not a second
     policy.
     """
-    if not _resolved_within_root(path, repo_root.resolve()):
+    if not resolved_within_root(path, repo_root.resolve()):
         return None
     document = parse_skill_file(path, repo_relative=rel_path)
     if document is not None:
