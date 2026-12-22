@@ -60,3 +60,6 @@ provider, credential or network call is made.
 - Those tests drove the manifest question strings moving to pre-rendered text without
   `str.format`, bounded canonical input-spec serialization, and a single span owner
   resolver for changed public symbols.
+- Final gate amendments: malformed explicit YAML tags in changed workflow/action files
+  are parsed at an untrusted boundary and marked `edges: unknown` rather than raising;
+  the symbol span owner prefers changed body hunks over a context definition header.
