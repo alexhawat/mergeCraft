@@ -1,4 +1,4 @@
-"""W1.3 — ``mergecraft provider status`` roster view (wave 16, green after W4)."""
+"""W1.3 — ``mergecraft provider status`` roster view (wave 16, green after wave W4)."""
 
 from __future__ import annotations
 

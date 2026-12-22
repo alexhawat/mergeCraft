@@ -1,4 +1,4 @@
-"""TrustSettings agentSandbox schema (wave 15, green after W2; hardened in CF2).
+"""TrustSettings agentSandbox schema (wave 15, green after wave W2; hardened in CF2).
 
 Contracts pinned here:
 
