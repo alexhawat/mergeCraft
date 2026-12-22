@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- In `review.splitReview.mode: shadow`, trusted same-repository pull requests with more
+  than the configured changed-hunk threshold record a versioned, read-only split plan in
+  a step summary and a head-bound `mergecraft-split-shadow-plan-<head-sha>` artifact
+  (retained 14 days). The summary separates Observed counts from Predicted part count,
+  completion and cost with units and provenance, or explicit unknown values and reasons;
+  candidate partitions for measurement are distinct from runnable plans, which require a
+  valid sizing row and fit within `maxRuns`. Setup, planning and artifact-upload failures
+  are reported without changing the existing review, check or verdict, and shadow
+  planning makes no model call.
+
 - The configuration loader accepts a bounded `review.splitReview` policy. Its mode defaults to `off`.
 
 - `review.promotionCredit` (off by default): on a pull request that promotes an
@@ -27,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verdict.
 
 ### Changed
+
+- Manual splits and promotion reuse require opt-in on the target base. Trial reviews cannot approve, even when only one part remains.
 
 - `review.coverage.onIncomplete: warn` no longer lets an incompletely read change be approved. The
   run still ends as it would have, but `mergecraft-approval` concludes `neutral` and an `approve`
@@ -96,6 +108,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An OpenCode review no longer stops when the model asks to search the web. The review
+  configuration now denies web search up front, so the request is refused at once instead of
+  waiting for an answer a CI run cannot give, which failed the attempt or held it until the job
+  timed out.
 - A change with nothing to read line by line (a rename, a mode change, a binary file) can no longer
   be approved after the reviewer read only some unrelated file. It needs a read of the diff or of a
   changed file.

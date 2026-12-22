@@ -705,12 +705,66 @@ and `auto`. The carry policy accepts `off` or `unchangedFiles`. Quote `off`
 for YAML readers that interpret it as a boolean. The sizing file must be
 relative to the repository root. The threshold is 1–50,000 hunks, the part
 limit is 2–20, concurrency is 1–20 and the per-head run budget is 1–41.
-Automatic planning and execution are reserved for later workflow changes.
+The loader accepts the shadow planning policy; automatic model execution is
+not started by this repository's workflow yet.
 
 ### Splitting a pull request no single review can finish
 
+The workflow reads `review.splitReview` from the pull request’s pinned base
+commit. A missing policy or mode `"off"` rejects split dispatches and skips
+split verdict reuse on promotions. Ordinary review still applies. To keep
+manual splits available, install a compatible Action image and set
+`mode: manual` on each target branch (including `main` for promotions)
+before deploying this workflow. Set `carry: unchangedFiles` to allow
+`split_carry`. After changing policy, start a new run against the updated base.
+
+The modes `manual`, `shadow` and `auto` currently allow explicit requests
+only. Choose between 2 and `maxParts` parts. A `split_only` trial can never
+approve, even when carry leaves only one part.
+
+With `review.splitReview.mode: shadow` on a pull request's pinned base, a
+trusted same-repository pull request with more than `threshold.hunks` changed
+hunks (the default is 400; 400 itself does not qualify) also gets a read-only
+planning result and nothing else changes. The planner reads the base snapshot's
+policy, ignore rules and `runBounds.maxDiffLines`, computes the authoritative
+merge-base diff with the same ignore rules as the Action, and binds a versioned
+result to the pull request, base and head commits, merge base, diff digest and
+counts, resolved configuration, and reviewer binding. The binding records the
+model, the harness resolved from the base model routing, the harness CLI version
+and Action image digest resolved from the pinned `MERGECRAFT_ACTION_SHA` commit
+that split parts run (never from a newer or older base tree), and the coverage
+implementation. An unavailable or mismatched Action pin rejects the binding
+rather than recording a guessed one.
+
+The result lists candidate partitions for measurement at the allowed part
+counts. They are not runnable plans. A runnable plan is recorded only when a
+valid sizing row matches the exact reviewer binding and a fitting partition
+plus the reserved integration run fits within `review.splitReview.maxRuns`;
+without a valid row there is no runnable plan. Predicted part count, completion
+rate and cost in USD carry units and provenance; missing or invalid measurements
+are recorded as explicit unknown values with the reason, with no invented
+prediction.
+
+For a trusted same-repository pull request, the existing review job records the
+plan and the operator reads a step summary plus a head-bound artifact named
+`mergecraft-split-shadow-plan-<head-sha>` (retained for 14 days). The summary
+separates **Observed** fields (changed hunks against the threshold, added lines,
+diff digest and ignored paths) from **Predicted** fields (part count, completion
+rate and cost with units and provenance), lists candidate partitions as
+measurement only, and shows the runnable plan or why there is none. Both the
+summary and artifact hold planning metadata only: no secret, raw diff text or
+model output. Shadow planning makes no model call, posts no review and adds no
+check; forks, manual dispatches, manual split runs and image-only review routes
+behave as before.
+
+Setup, planning or artifact-upload failures are reported as warnings in the job
+log and step summary without changing the existing review, check or approval
+verdict. Rerun the workflow after correcting the base configuration, the review
+policy or the Actions artifact permission. A denied upload leaves the summary
+but no artifact; a new head is a new plan.
+
 A promotion with more than about a thousand changed hunks can exhaust every reviewer
-before it has been read once. Set `split_parts` (2 to 20) to review it in parts:
+before it has been read once. Set `split_parts` to review it in parts:
 
 ```bash
 gh workflow run mergecraft.yml --ref test -f split_parts=12

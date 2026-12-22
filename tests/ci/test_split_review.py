@@ -904,6 +904,10 @@ def test_a_plan_keeps_approvals_only_when_a_run_is_named(
         return json.loads(Path(out).read_text(encoding="utf-8"))
 
     git("init", "-q", "-b", "base")
+    (tmp_path / ".mergecraft").mkdir()
+    (tmp_path / ".mergecraft/config.yaml").write_text(
+        "review:\n  splitReview:\n    mode: manual\n    carry: unchangedFiles\n", encoding="utf-8"
+    )
     commit({"README": 1})
     git("switch", "-qc", "head")
     old_head = commit(_FILES)
@@ -988,6 +992,8 @@ def test_keeping_approvals_is_off_by_default() -> None:
 def test_one_part_can_be_run_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     output = tmp_path / "output"
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setattr(split_review, "_git", lambda *_args: _HEAD)
+    monkeypatch.setattr(split_review, "require_manual_split", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(split_review, "build_plan", lambda **_: _plan())
     out = str(tmp_path / "plan.json")
     common = ["plan", "--base", "b", "--head", "h", "--parts", "4", "--out", out, "--only"]
@@ -995,7 +1001,9 @@ def test_one_part_can_be_run_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     matrix, total = output.read_text(encoding="utf-8").splitlines()
     assert [part["part"] for part in json.loads(matrix.removeprefix("matrix="))] == [3]
     assert total == "total=4"
-    assert len(json.loads(Path(out).read_text(encoding="utf-8"))["parts"]) == 4
+    trial = json.loads(Path(out).read_text(encoding="utf-8"))
+    assert len(trial["parts"]) == 4
+    assert trial["trial"] is True
     output.unlink()
     assert split_review.main([*common, "9"]) == 1
     assert not output.exists()
@@ -1131,7 +1139,13 @@ def test_the_automatic_gate_uses_the_base_script_and_never_overrules_an_objectio
     ]
     assert [part for part in wanted if part not in condition] == []
     look = _step("approval-gate", name="Look for an approving split review of this commit")
-    assert look["if"] == "steps.base.outcome == 'success'"
+    assert look["if"] == "steps.split-policy.outputs.permitted == 'true'"
+    policy = _step("approval-gate", name="Check whether the promotion base permits split reviews")
+    assert policy["id"] == "split-policy"
+    assert policy["if"] == "steps.base.outcome == 'success'"
+    assert policy["env"]["BASE_SHA"] == "${{ github.event.pull_request.base.sha }}"
+    assert '--base "${BASE_SHA}" --promotion' in policy["run"]
+    assert gate["steps"].index(policy) < gate["steps"].index(look)
     assert "write" not in gate["permissions"].values()
 
 
@@ -1258,3 +1272,96 @@ def test_the_part_prompt_names_its_lines_and_no_verdict(tmp_path: Path) -> None:
     assert "Once a submission is accepted, stop" in text
     assert "these lines of the file at diffPath: 101-202, 300-340." in text
     assert "approved:true" not in text
+
+
+def test_manual_split_admission_reads_the_base_not_the_dispatch_head(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def git(*args: str) -> str:
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+        return subprocess.run(
+            ["git", *identity, *args], cwd=tmp_path, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    git("init", "-q")
+    git("commit", "--allow-empty", "-qm", "No settings")
+    omitted = git("rev-parse", "HEAD")
+    config = tmp_path / ".mergecraft/config.yaml"
+    config.parent.mkdir()
+    revisions = {}
+    for mode in ("off", "manual", "shadow", "auto"):
+        policy = {
+            "mode": mode,
+            "maxParts": 4,
+            "carry": "unchangedFiles" if mode == "auto" else "off",
+        }
+        config.write_text(json.dumps({"review": {"splitReview": policy}}), encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", mode)
+        revisions[mode] = git("rev-parse", "HEAD")
+
+    monkeypatch.chdir(tmp_path)
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    common = ["--base", revisions["off"], "--parts", "2"]
+    assert split_review.main(["admit", *common]) == 1
+    assert "review.splitReview.mode" in capsys.readouterr().err
+    out = tmp_path / "plan.json"
+    assert split_review.main(["plan", *common, "--head", "HEAD", "--out", str(out)]) == 1
+    assert "review.splitReview.mode" in capsys.readouterr().err
+    assert not output.exists()
+    assert not out.exists()
+    assert split_review.main(["admit", "--base", revisions["off"], "--promotion"]) == 0
+    assert output.read_text().splitlines() == ["permitted=false"]
+    assert split_review.main(["admit", "--base", revisions["manual"], "--promotion"]) == 0
+    assert output.read_text().splitlines() == ["permitted=false", "permitted=true"]
+    for base in (omitted, revisions["off"]):
+        with pytest.raises(split_review.SplitReviewError, match=r"review\.splitReview\.mode"):
+            split_review.require_manual_split(base, parts=2, carry=False)
+    for mode in ("manual", "shadow", "auto"):
+        split_review.require_manual_split(revisions[mode], parts=4, carry=False)
+    with pytest.raises(split_review.SplitReviewError, match="carry"):
+        split_review.require_manual_split(revisions["manual"], parts=2, carry=True)
+    split_review.require_manual_split(revisions["auto"], parts=2, carry=True)
+    with pytest.raises(split_review.SplitReviewError, match="maxParts"):
+        split_review.require_manual_split(revisions["auto"], parts=5, carry=False)
+
+
+def test_manual_split_admission_precedes_credentials_and_carry_download() -> None:
+    steps = job(load_workflow(_WORKFLOW), "split-plan")["steps"]
+    commands = [str(step.get("run", "")) for step in steps]
+    gates = [i for i, command in enumerate(commands) if "scripts/split_review.py admit" in command]
+    assert len(gates) == 1
+    gate = gates[0]
+    assert steps[gate]["env"]["BASE_SHA"] == "${{ steps.pr.outputs.base_sha }}"
+    assert steps[gate]["env"]["EARLIER_RUN"] == "${{ inputs.split_carry }}"
+    assert '--base "${BASE_SHA}"' in commands[gate]
+    assert '--carry-run "${EARLIER_RUN}"' in commands[gate]
+    assert not steps[gate].get("continue-on-error")
+    assert gate < next(
+        i for i, step in enumerate(steps) if "OPENCODE_GO_API_KEY" in json.dumps(step)
+    )
+    assert gate < next(i for i, step in enumerate(steps) if step.get("id") == "earlier")
+    assert gate < steps.index(_step("split-plan", uses="actions/download-artifact@"))
+
+
+def test_self_review_keeps_explicit_manual_carry() -> None:
+    from mergecraft.analyzers.settings_pin import repo_settings_from_text
+
+    path = REPO_ROOT / ".mergecraft/config.yaml"
+    policy = repo_settings_from_text(path.read_text(encoding="utf-8")).review.split_review
+    assert policy.mode == "manual"
+    assert policy.carry == "unchangedFiles"
+
+
+def test_trial_cannot_approve_even_if_carry_leaves_one_part() -> None:
+    carried = frozenset({"a.py", "mix.py", "b.py"})
+    plan = _plan()
+    plan["carried"] = [{"path": path, "run": "77", "head_sha": _OTHER} for path in sorted(carried)]
+    plan["parts"] = split_review.plan_parts(_DIFF, 4, carried=carried)
+    (part,) = plan["parts"]
+    records = {part["part"]: _record(part, ranges=part["ranges"])}
+    assert _verdict(plan, records) == ("success", "")
+    assert _verdict({**plan, "trial": True}, records)[0] == "neutral"

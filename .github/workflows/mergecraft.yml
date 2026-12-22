@@ -157,14 +157,14 @@ on:
         description: >-
           Review the pull request in this many parts (2 to 20) and decide on them
           together, for a diff one review cannot finish. Replaces the usual
-          reviewers for this run. Leave empty for a normal review.
+          reviewers for this run. Requires the target base to allow split reviews.
         required: false
         type: string
         default: ""
       split_only:
         description: >-
           With split_parts, review only the part with this number, as a trial. The
-          review check then always fails, because the other parts are missing.
+          trial cannot approve the pull request, even if only one part remains.
         required: false
         type: string
         default: ""
@@ -172,7 +172,7 @@ on:
         description: >-
           With split_parts, the ID of an earlier split run of the same pull request.
           Files that run approved are not reviewed again while their diff is unchanged.
-          Leave empty to review everything.
+          Requires unchangedFiles carry on the target base. Leave empty to review everything.
         required: false
         type: string
         default: ""
@@ -528,6 +528,76 @@ jobs:
           if [ "$(git rev-parse --abbrev-ref HEAD)" != "${base}" ]; then
             git branch -f "${base}" "origin/${base}"
           fi
+
+      # Shadow planning is read-only evidence inside the trusted review job: base
+      # checkout, base settings and the authoritative diff, before any mergeCraft
+      # step can check out the pull request head. It posts no review and no check.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        id: shadow_uv
+        continue-on-error: true
+        if: >-
+          github.event_name == 'pull_request_target' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+      - name: Plan the shadow split review
+        id: shadow_plan
+        continue-on-error: true
+        if: >-
+          github.event_name == 'pull_request_target' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          steps.shadow_uv.outcome == 'success'
+        env:
+          SHADOW_REPO: ${{ github.repository }}
+          SHADOW_PR: ${{ github.event.pull_request.number }}
+          SHADOW_BASE: ${{ github.event.pull_request.base.sha }}
+          SHADOW_HEAD: ${{ github.event.pull_request.head.sha }}
+          SHADOW_MODEL: opencode-go/deepseek-v4.1-flash
+          SHADOW_ACTION_SHA: ${{ env.MERGECRAFT_ACTION_SHA }}
+          SHADOW_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          uv run --frozen --no-dev python scripts/split_review.py shadow-plan \
+            --repo "${SHADOW_REPO}" --pr "${SHADOW_PR}" \
+            --base "${SHADOW_BASE}" --head "${SHADOW_HEAD}" \
+            --action-sha "${SHADOW_ACTION_SHA}" \
+            --model "${SHADOW_MODEL}" \
+            --out "${RUNNER_TEMP}/split-shadow-plan.json"
+      - name: Upload the shadow split plan
+        id: shadow_upload
+        if: ${{ always() && steps.shadow_plan.outputs.written == 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mergecraft-split-shadow-plan-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/split-shadow-plan.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+      - name: Report shadow split plan outcome
+        id: shadow_report
+        if: >-
+          always() &&
+          (steps.shadow_uv.outcome != 'skipped' || steps.shadow_plan.outcome != 'skipped')
+        continue-on-error: true
+        env:
+          UV_OUTCOME: ${{ steps.shadow_uv.outcome }}
+          PLAN_OUTCOME: ${{ steps.shadow_plan.outcome }}
+          PLAN_WRITTEN: ${{ steps.shadow_plan.outputs.written }}
+          UPLOAD_OUTCOME: ${{ steps.shadow_upload.outcome }}
+        run: |
+          set -uo pipefail
+          if [ "${UV_OUTCOME:-}" = "failure" ]; then
+            echo "::warning title=mergecraft split shadow plan::Setup failed (outcome=${UV_OUTCOME}); shadow planning was skipped and the existing review and verdict are unchanged."
+            echo "- Shadow setup failed (${UV_OUTCOME}); the existing review and verdict are unchanged." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          fi
+          if [ "${PLAN_OUTCOME:-}" != "success" ] && [ "${PLAN_OUTCOME:-}" != "skipped" ]; then
+            echo "::warning title=mergecraft split shadow plan::Planning failed (outcome=${PLAN_OUTCOME}); the existing review and verdict are unchanged. See the step log."
+            echo "- Shadow planning failed (${PLAN_OUTCOME}); the existing review and verdict are unchanged." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          fi
+          if [ "${PLAN_WRITTEN:-}" = "true" ] && [ "${UPLOAD_OUTCOME:-}" != "success" ]; then
+            echo "::warning title=mergecraft split shadow plan::Plan artifact upload failed (outcome=${UPLOAD_OUTCOME:-skipped}); the existing review and verdict are unchanged."
+            echo "- Shadow plan artifact upload failed (${UPLOAD_OUTCOME:-skipped}); the existing review and verdict are unchanged." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          fi
+          exit 0
 
       - name: Skip when provider auth is not configured
         if: env.HAS_AUTH != 'true'
@@ -1724,14 +1794,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Require the split reviewer's credential
-        env:
-          HAS_OPENCODE_GO: ${{ secrets.OPENCODE_GO_API_KEY != '' }}
-        run: |
-          if [ "${HAS_OPENCODE_GO}" != "true" ]; then
-            echo "::error title=mergecraft split review::Set the OPENCODE_GO_API_KEY Actions secret to run a split review."
-            exit 1
-          fi
       - name: Resolve the pull request
         id: pr
         env:
@@ -1741,10 +1803,10 @@ jobs:
           DISPATCH_REF: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          pr_json="$(gh pr list --repo "${DISPATCH_REPO}" \
-                --head "${DISPATCH_REF}" --state open \
-                --json number,baseRefName,headRefOid,isCrossRepository \
-                --jq '[.[] | select(.isCrossRepository | not)]')"
+          pr_json="$(gh api -X GET "repos/${DISPATCH_REPO}/pulls" \
+                -f head="${DISPATCH_REPO%%/*}:${DISPATCH_REF}" -f state=open \
+                --jq '[.[] | select(.head.repo.id == .base.repo.id) |
+                  {number, baseRefName: .base.ref, baseRefOid: .base.sha, headRefOid: .head.sha}]')"
           if [ "$(printf '%s' "${pr_json}" | jq 'length')" != "1" ]; then
             echo "::error title=mergecraft split review::Expected exactly one open pull request from this branch."
             exit 1
@@ -1756,8 +1818,26 @@ jobs:
           fi
           {
             echo "number=$(printf '%s' "${pr_json}" | jq -r '.[0].number')"
+            echo "base_sha=$(printf '%s' "${pr_json}" | jq -r '.[0].baseRefOid')"
             echo "base_ref=$(printf '%s' "${pr_json}" | jq -r '.[0].baseRefName')"
           } >> "${GITHUB_OUTPUT}"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Check split policy on the pull request base
+        env:
+          BASE_SHA: ${{ steps.pr.outputs.base_sha }}
+          SPLIT_PARTS: ${{ inputs.split_parts }}
+          EARLIER_RUN: ${{ inputs.split_carry }}
+        run: |
+          uv run --frozen --no-dev python scripts/split_review.py admit \
+            --base "${BASE_SHA}" --parts "${SPLIT_PARTS}" --carry-run "${EARLIER_RUN}"
+      - name: Require the split reviewer's credential
+        env:
+          HAS_OPENCODE_GO: ${{ secrets.OPENCODE_GO_API_KEY != '' }}
+        run: |
+          if [ "${HAS_OPENCODE_GO}" != "true" ]; then
+            echo "::error title=mergecraft split review::Set the OPENCODE_GO_API_KEY Actions secret to run a split review."
+            exit 1
+          fi
       # Off unless a run is named. Only a finished manual run of this workflow on this
       # branch counts: no pull request event can produce such a run or its artifacts.
       - name: Check the earlier run
@@ -1793,11 +1873,10 @@ jobs:
           merge-multiple: true
           run-id: ${{ inputs.split_carry }}
           github-token: ${{ github.token }}
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Plan the parts
         id: plan
         env:
-          BASE_REF: ${{ steps.pr.outputs.base_ref }}
+          BASE_SHA: ${{ steps.pr.outputs.base_sha }}
           SPLIT_PARTS: ${{ inputs.split_parts }}
           SPLIT_ONLY: ${{ inputs.split_only }}
           CHANGE_ID: ${{ github.repository }}#${{ steps.pr.outputs.number }}
@@ -1811,7 +1890,7 @@ jobs:
               --carry-head "${EARLIER_HEAD}")
           fi
           uv run --frozen --no-dev python scripts/split_review.py plan \
-            --base "refs/remotes/origin/${BASE_REF}" --head "${GITHUB_SHA}" \
+            --base "${BASE_SHA}" --head "${GITHUB_SHA}" \
             --parts "${SPLIT_PARTS}" --only "${SPLIT_ONLY}" --out "${RUNNER_TEMP}/split-plan.json" \
             --change-id "${CHANGE_ID}" "${carry[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -2123,9 +2202,18 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.base.outcome == 'success'
+      - name: Check whether the promotion base permits split reviews
+        id: split-policy
+        if: steps.base.outcome == 'success'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          uv run --frozen --no-dev python scripts/split_review.py admit --base "${BASE_SHA}" --promotion
       - name: Look for an approving split review of this commit
         id: split
-        if: steps.base.outcome == 'success'
+        if: steps.split-policy.outputs.permitted == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
