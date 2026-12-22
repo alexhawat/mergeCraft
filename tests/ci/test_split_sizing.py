@@ -745,7 +745,6 @@ def test_measure_shadow_estimates_alone_supply_no_observations() -> None:
 # ── W1.2 apply the table to actual cuts ─────────────────────────────────────
 
 
-@pytest.mark.xfail(reason="green after W3: sizing table selection", strict=False)
 def test_sizing_requires_exact_identity_for_every_binding_field(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -804,7 +803,6 @@ def test_sizing_requires_exact_identity_for_every_binding_field(
         "wrong-table-method",
     ],
 )
-@pytest.mark.xfail(reason="green after W3: sizing table selection", strict=False)
 def test_malformed_sizing_table_returns_no_row_with_explicit_reason(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, table_text: str
 ) -> None:
@@ -818,7 +816,6 @@ def test_malformed_sizing_table_returns_no_row_with_explicit_reason(
     assert "invalid" in lowered
 
 
-@pytest.mark.xfail(reason="green after W3: sizing table selection", strict=False)
 def test_unknown_binding_returns_explicit_no_plan_reason(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -831,7 +828,6 @@ def test_unknown_binding_returns_explicit_no_plan_reason(
     assert "sizing" in resolution.reason.lower()
 
 
-@pytest.mark.xfail(reason="green after W3: sizing table selection", strict=False)
 def test_exact_limit_is_accepted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     base_files, head_files = _files(6)
@@ -878,7 +874,6 @@ def test_exact_limit_is_accepted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert parse_diff_toc(diff_text)
 
 
-@pytest.mark.xfail(reason="green after W3: sizing table selection", strict=False)
 def test_line_only_overflow_needs_the_next_part_count(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -926,7 +921,6 @@ def test_line_only_overflow_needs_the_next_part_count(
     assert two["max_part_diff_lines"] > resolution.result.max_part_diff_lines
 
 
-@pytest.mark.xfail(reason="green after W3: sizing table selection", strict=False)
 def test_uneven_cuts_pick_the_first_feasible_count(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -970,7 +964,6 @@ def test_uneven_cuts_pick_the_first_feasible_count(
     assert calls == [2, 3]
 
 
-@pytest.mark.xfail(reason="green after W3: sizing table selection", strict=False)
 def test_oversized_indivisible_hunk_returns_no_plan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1007,7 +1000,6 @@ def test_oversized_indivisible_hunk_returns_no_plan(
     assert any("hunk" in reason.lower() or "fits" in reason.lower() for reason in result["reasons"])
 
 
-@pytest.mark.xfail(reason="green after W3: sizing table selection", strict=False)
 def test_maxparts_exhaustion_tries_two_through_maxparts_and_explains(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1048,7 +1040,6 @@ def test_maxparts_exhaustion_tries_two_through_maxparts_and_explains(
     assert built["diff"]
 
 
-@pytest.mark.xfail(reason="green after W3: sizing table selection", strict=False)
 def test_integration_slot_is_reserved_before_a_plan_is_runnable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1107,7 +1098,6 @@ def test_no_plan_keeps_one_ordinary_review_on_the_workflow() -> None:
     assert split_plan["needs"] == "changes"
 
 
-@pytest.mark.xfail(reason="green after W3: sizing table selection", strict=False)
 def test_shipped_sizing_table_is_valid_and_empty(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1132,7 +1122,6 @@ def test_shipped_sizing_table_is_valid_and_empty(
     assert "sizing" in resolution.reason.lower()
 
 
-@pytest.mark.xfail(reason="green after W3: sizing table selection", strict=False)
 def test_sizing_docs_regeneration_and_recovery() -> None:  # honesty: allow text-only docs contract
     path = Path(__file__).resolve().parents[2] / "docs" / "workflows.md"
     text = " ".join(path.read_text(encoding="utf-8").lower().split())
