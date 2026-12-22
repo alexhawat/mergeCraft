@@ -125,10 +125,15 @@ def _import_target_lines(tree: ast.Module, path: str) -> dict[str, int]:
 
 
 def _parse_yaml(text: str) -> Any:
-    """Parse YAML as data with a lightweight safe loader."""
+    """Parse YAML as data with a lightweight safe loader.
+
+    Untrusted YAML constructors can raise more than ``YAMLError`` for malformed
+    explicit tags, so every parser failure maps to ``None`` and the changed file
+    is marked ``edges: unknown`` instead of crashing planning.
+    """
     try:
         return yaml.safe_load(text)
-    except (yaml.YAMLError, RecursionError, MemoryError):
+    except Exception:
         return None
 
 
@@ -860,11 +865,6 @@ def _owners_for_span(
     line_owners: LineOwners | None,
 ) -> list[int]:
     """Resolve a symbol definition to its owning part, using its changed span."""
-    if line_owners is not None:
-        diff_key = "old" if side == "base" else "new"
-        found = line_owners.get((path, diff_key, line))
-        if found:
-            return sorted(found)
     if side == "new":
         row_owners = sorted(
             {
@@ -880,6 +880,11 @@ def _owners_for_span(
         )
         if row_owners:
             return row_owners
+    if line_owners is not None:
+        diff_key = "old" if side == "base" else "new"
+        found = line_owners.get((path, diff_key, line))
+        if found:
+            return sorted(found)
     return sorted(mapping.get(path, set()))
 
 
