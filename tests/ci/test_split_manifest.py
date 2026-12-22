@@ -948,7 +948,7 @@ def test_workflow_input_name_with_braces_does_not_break_question_formatting() ->
         changed_paths=[workflow, consumer],
         base_files={
             workflow: "on:\n  workflow_dispatch:\n    inputs:\n      old:\n        type: string\n",
-            consumer: "MODE = 'old'\n",
+            consumer: "MODE = 'other'\n",
         },
         head_files={
             workflow: (

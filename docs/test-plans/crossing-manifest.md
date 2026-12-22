@@ -50,3 +50,13 @@ provider, credential or network call is made.
   instead of crashing planning; blocked qualifying shadow plans still carry the
   manifest and crossing summary; the config-field question names the reader first.
   Regression tests in `tests/ci/test_split_manifest.py` cover each of these.
+
+
+## Follow-up gate amendments
+
+- Additional regression tests cover workflow input names containing format braces,
+  bounded YAML alias expansion marked `edges: unknown`, and unchanged-consumer span
+  ownership when a definition header lies outside the diff hunk context.
+- Those tests drove the manifest question strings moving to pre-rendered text without
+  `str.format`, bounded canonical input-spec serialization, and a single span owner
+  resolver for changed public symbols.
