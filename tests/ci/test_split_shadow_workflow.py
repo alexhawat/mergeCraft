@@ -225,7 +225,6 @@ def test_shadow_adds_no_job_no_extra_review_step_and_no_check_name_change() -> N
     }
 
 
-@pytest.mark.xfail(reason="green after W3: shadow workflow route", strict=False)
 def test_shadow_runs_before_the_single_review_call_and_leaves_its_inputs_unchanged() -> None:
     steps = _steps()
     shadow = _shadow_step("shadow_plan")
@@ -247,7 +246,6 @@ def test_shadow_runs_before_the_single_review_call_and_leaves_its_inputs_unchang
     assert _MERGECRAFT_ACTION not in json.dumps(shadow)
 
 
-@pytest.mark.xfail(reason="green after W3: shadow workflow route", strict=False)
 def test_shadow_is_same_repo_pull_request_only_and_needs_no_provider_secret() -> None:
     doc = load_workflow(_WORKFLOW)
     shadow = _shadow_step("shadow_plan")
@@ -265,7 +263,6 @@ def test_shadow_is_same_repo_pull_request_only_and_needs_no_provider_secret() ->
     assert "secrets." not in json.dumps(upload)
 
 
-@pytest.mark.xfail(reason="green after W3: shadow workflow route", strict=False)
 def test_shadow_upload_is_head_bound_and_records_the_plan_file() -> None:
     upload = _shadow_step("shadow_upload")
     assert isinstance(upload.get("uses"), str)
@@ -281,7 +278,6 @@ def test_shadow_upload_is_head_bound_and_records_the_plan_file() -> None:
     assert "steps.shadow_plan.outputs.written == 'true'" in condition
 
 
-@pytest.mark.xfail(reason="green after W3: shadow workflow route", strict=False)
 def test_shadow_execution_without_credentials_records_head_bound_artifact_and_summary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -323,7 +319,6 @@ def test_shadow_execution_without_credentials_records_head_bound_artifact_and_su
 
 
 @pytest.mark.parametrize("mode", ["off", "manual", "auto"])
-@pytest.mark.xfail(reason="green after W3: shadow workflow route", strict=False)
 def test_shadow_command_does_nothing_outside_shadow_mode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
@@ -339,7 +334,6 @@ def test_shadow_command_does_nothing_outside_shadow_mode(
     assert "written=true" not in output.read_text(encoding="utf-8")
 
 
-@pytest.mark.xfail(reason="green after W3: shadow workflow route", strict=False)
 def test_shadow_planning_failure_is_reported_without_changing_the_verdict(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -349,7 +343,6 @@ def test_shadow_planning_failure_is_reported_without_changing_the_verdict(
         "review:\n  splitReview:\n    mode: shadow\n    notASetting: true\n",
     )
     broken_base = repo.commit("invalid base config")
-    repo.git("switch", "-qc", "head2")
     repo.write("src/change.py", "change\n")
     head = repo.commit("head")
     summary = tmp_path / "summary.md"
@@ -383,7 +376,6 @@ def _run_report_script(
     )
 
 
-@pytest.mark.xfail(reason="green after W3: shadow workflow route", strict=False)
 def test_shadow_report_reports_planning_and_upload_failures_without_failing(
     tmp_path: Path,
 ) -> None:
@@ -423,7 +415,6 @@ def test_shadow_report_reports_planning_and_upload_failures_without_failing(
     assert "unchanged" in text.lower()
 
 
-@pytest.mark.xfail(reason="green after W3: shadow workflow route", strict=False)
 def test_shadow_summary_escapes_hostile_filename_and_keeps_secrets_and_diff_out(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -453,7 +444,6 @@ def test_shadow_summary_escapes_hostile_filename_and_keeps_secrets_and_diff_out(
     assert "Ignored" in text or "ignored" in text
 
 
-@pytest.mark.xfail(reason="green after W3: shadow workflow route", strict=False)
 def test_shadow_docs_describe_the_operator_view_and_recovery() -> None:
     path = Path(__file__).resolve().parents[2] / "docs" / "workflows.md"
     text = path.read_text(encoding="utf-8")
