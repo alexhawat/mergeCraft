@@ -566,6 +566,10 @@ def _build_review_mode_permissions(ctx: AgentRunContext) -> dict[str, object]:
         "edit": "deny",
         "read": read,
         "webfetch": "deny",
+        # Web search is not denied by default, and a CI run cannot answer the
+        # prompt to allow it: OpenCode cancels the request and the attempt
+        # fails, or waits until the job times out.
+        "websearch": "deny",
         "external_directory": external_directory,
         "skill": "allow",
     }

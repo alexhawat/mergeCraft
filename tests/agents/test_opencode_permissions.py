@@ -39,6 +39,11 @@ def test_review_mode_denies_webfetch(tmp_path: Path) -> None:
     assert _permissions(tmp_path).get("webfetch") == "deny"
 
 
+def test_review_mode_denies_websearch(tmp_path: Path) -> None:
+    """A review must never stop on a web search prompt nobody can answer."""
+    assert _permissions(tmp_path).get("websearch") == "deny"
+
+
 def test_review_mode_external_directory_allowlists_checkout_and_evidence(
     tmp_path: Path,
 ) -> None:
