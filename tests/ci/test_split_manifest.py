@@ -935,3 +935,81 @@ def test_blocked_qualifying_shadow_plan_still_carries_manifest(
     assert "crossing" in result
     summary = split_review.render_shadow_summary(result)
     assert "Crossing manifest" in summary
+
+
+def test_workflow_input_name_with_braces_does_not_break_question_formatting() -> None:
+    workflow = ".github/workflows/braces.yml"
+    consumer = "scripts/braces.py"
+    diff, parts = _parts((workflow, 120), (consumer, 120))
+    input_name = "mode{0}"
+    manifest = _build(
+        parts=parts,
+        diff_text=diff,
+        changed_paths=[workflow, consumer],
+        base_files={
+            workflow: "on:\n  workflow_dispatch:\n    inputs:\n      old:\n        type: string\n",
+            consumer: "MODE = 'old'\n",
+        },
+        head_files={
+            workflow: (
+                "on:\n  workflow_dispatch:\n    inputs:\n"
+                f'      "{input_name}":\n        type: string\n'
+            ),
+            consumer: f"MODE = '{input_name}'\n",
+        },
+    )
+    found = _edges(manifest, "workflow_input")
+    assert len(found) == 1
+    assert input_name in found[0]["question"]
+
+
+def test_yaml_alias_expansion_is_bounded_and_marked_unknown() -> None:
+    action = "action.yml"
+    other = "pkg/other.py"
+    diff, parts = _parts((other, 120), (action, 120))
+    lines = ["inputs:", "  a0: &a0 [1, 1]"]
+    for level in range(1, 13):
+        lines.append(f"  a{level}: &a{level} [*a{level - 1}, *a{level - 1}]")
+    manifest = _build(
+        parts=parts,
+        diff_text=diff,
+        changed_paths=[other, action],
+        base_files={other: "x = 1\n", action: "inputs: {}\n"},
+        head_files={other: "x = 2\n", action: "\n".join(lines) + "\n"},
+    )
+    files = {entry["path"]: entry for entry in manifest["files"]}
+    assert files[action]["edges"] == "unknown"
+
+
+def test_unchanged_consumer_span_owner_when_definition_header_is_outside_hunk() -> None:
+    core = "pkg/core.py"
+    consumer = "pkg/app.py"
+    diff = (
+        f"diff --git a/{core} b/{core}\n--- a/{core}\n+++ b/{core}\n"
+        "@@ -1,1 +1,1 @@\n-x = 0\n+x = 1\n"
+        "@@ -27,7 +27,7 @@\n"
+        + "".join(f"     # filler {number}\n" for number in range(27, 30))
+        + "-    return a\n+    return a + 1\n"
+        + "".join(f"     # filler {number}\n" for number in range(31, 34))
+    )
+    parts = split_review.plan_parts(diff, 2)
+    assert [part["part"] for part in parts] == [1, 2]
+    base_lines = ["# top\n"] * 9 + ["def calculate(a):\n"]
+    base_lines.extend(f"    # filler {number}\n" for number in range(11, 30))
+    base_lines.append("    return a\n")
+    head_lines = ["x = 1\n", *(["# top\n"] * 8), "def calculate(a):\n"]
+    head_lines.extend(f"    # filler {number}\n" for number in range(11, 30))
+    head_lines.append("    return a + 1\n")
+    manifest = _build(
+        parts=parts,
+        diff_text=diff,
+        changed_paths=[core],
+        base_files={core: "".join(base_lines)},
+        head_files={
+            core: "".join(head_lines),
+            consumer: "from pkg.core import calculate\n\nprint(calculate(1))\n",
+        },
+    )
+    rows = [row for row in manifest["unchanged_consumers"] if row["symbol"] == "calculate"]
+    assert len(rows) == 1
+    assert rows[0]["part"] == 2
