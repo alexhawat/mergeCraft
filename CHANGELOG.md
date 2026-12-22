@@ -15,9 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (retained 14 days). The summary separates Observed counts from Predicted part count,
   completion and cost with units and provenance, or explicit unknown values and reasons;
   candidate partitions for measurement are distinct from runnable plans, which require a
-  valid sizing row and fit within `maxRuns`. Planning and artifact-upload failures are
-  reported without changing the existing review, check or verdict, and shadow planning
-  makes no model call.
+  valid sizing row and fit within `maxRuns`. Setup, planning and artifact-upload failures
+  are reported without changing the existing review, check or verdict, and shadow
+  planning makes no model call.
 
 - The configuration loader accepts a bounded `review.splitReview` policy. Its mode defaults to `off`.
 

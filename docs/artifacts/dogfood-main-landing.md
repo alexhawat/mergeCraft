@@ -40,6 +40,17 @@ uv run python scripts/render_example_workflows.py --variant hardened
 # Copy stdout or examples/workflows/mergecraft-hardened.yml with overrides applied to docs/artifacts/dogfood-mergecraft.yml
 ```
 
+## Split review shadow planner mirror
+
+The read-only split-review shadow planner added to this repository's
+`.github/workflows/mergecraft.yml` is repository-specific. It resolves the
+reviewer harness from this repository's base model routing and writes to the
+split-review step summary and artifact. The hardened consumer template and its
+hand-kept mirror `docs/artifacts/dogfood-mergecraft.yml` intentionally does not
+include the planner or its split jobs; consumer configs only accept the
+`review.splitReview` policy and do not install automatic split planning.
+Regenerate the dogfood artifact only when the shared hardened template changes.
+
 ## Explicit non-actions (W10)
 
 - Do **not** commit `.github/workflows/mergecraft.yml` on `pre-0.0.1` from the batch worktree unless the operator decides this repo should also run mergeCraft from the staging branch (inert under current default-branch policy).

@@ -455,8 +455,19 @@ def _normalize_binding(binding: Mapping[str, object]) -> dict[str, str]:
     return normalized
 
 
-def binding_from_base(base: str, *, model: str, harness: str) -> dict[str, str]:
-    """Bind the reviewer to the base tree's Action digest and harness CLI version."""
+def binding_from_base(base: str, *, model: str) -> dict[str, str]:
+    """Bind the reviewer to the base model routing, Action digest and harness version."""
+    if not isinstance(model, str) or not model.strip():
+        msg = "shadow plan requires a reviewer model"
+        raise SplitReviewError(msg)
+    settings = _base_settings(base)
+    from mergecraft.agents.resolution.runtime import resolve_harness
+
+    try:
+        harness = resolve_harness(settings, model.strip())
+    except (ValueError, RuntimeError, TypeError) as err:
+        msg = "the base model routing cannot resolve a reviewer harness for this model"
+        raise SplitReviewError(msg) from err
     action = _base_file(base, "action.yml")
     if action is None:
         msg = "the base tree has no action.yml to bind the Action image digest"
@@ -483,7 +494,7 @@ def binding_from_base(base: str, *, model: str, harness: str) -> dict[str, str]:
         raise SplitReviewError(msg)
     return _normalize_binding(
         {
-            "model": model,
+            "model": model.strip(),
             "harness": harness,
             "harness_version": version,
             "action_image": digest.group(1),
@@ -1496,17 +1507,75 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     return 0
 
 
+def _has_commit(commit: str) -> bool:
+    done = subprocess.run(
+        ["git", "cat-file", "-e", f"{commit}^{{commit}}"],
+        check=False,
+        capture_output=True,
+    )
+    return done.returncode == 0
+
+
+def _ensure_commit(commit: str, *, pr: int, token: str = "") -> bool:
+    """Make the pinned commit object available locally, fetching it when absent."""
+    if _has_commit(commit):
+        return True
+    from mergecraft.utils.git_setup import git_env_for_token
+
+    env = git_env_for_token(token)
+    for refspec in (commit, f"refs/pull/{pr}/head"):
+        try:
+            subprocess.run(
+                ["git", "fetch", "--no-tags", "--quiet", "origin", refspec],
+                check=False,
+                capture_output=True,
+                env=env,
+                timeout=60,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if _has_commit(commit):
+            return True
+    return False
+
+
+def _shadow_failure_reason(error: SplitReviewError) -> str:
+    """Return a bounded, closed failure reason that exposes no git error or diff."""
+    text = _one_line(str(error))
+    if text.startswith("git "):
+        return "a required git read failed while planning the shadow split"
+    if "is invalid" in text or "repo settings" in text.lower():
+        return "the base configuration is invalid"
+    if "not available in the checkout" in text:
+        return "the pinned base or head commit is not available in the checkout"
+    if "maxDiffLines" in text:
+        return "the diff exceeds runBounds.maxDiffLines"
+    if "no reviewable diff" in text:
+        return "the pull request has no reviewable diff"
+    if "could not be matched" in text:
+        return "the pull request diff could not be matched to its changed hunks"
+    if "binding" in text:
+        return "the reviewer binding could not be resolved"
+    return "shadow planning could not produce a plan"
+
+
 def _cmd_shadow_plan(args: argparse.Namespace) -> int:
     """Record a shadow planning result, or nothing outside shadow mode."""
     out_path = Path(args.out)
     failed = False
     result: dict[str, Any]
     try:
+        token = os.environ.get("SHADOW_GITHUB_TOKEN", "")
+        if not _ensure_commit(args.base, pr=args.pr, token=token) or not _ensure_commit(
+            args.head, pr=args.pr, token=token
+        ):
+            msg = "the pinned base or head commit is not available in the checkout"
+            raise SplitReviewError(msg)
         policy = _base_settings(args.base).review.split_review
         if policy.mode != "shadow":
             _append("GITHUB_OUTPUT", "written=false\n")
             return 0
-        binding = binding_from_base(args.base, model=args.model, harness=args.harness)
+        binding = binding_from_base(args.base, model=args.model)
         sizing = resolve_sizing(base=args.base, binding=binding, policy=policy)
         result = build_shadow_plan(
             repo=args.repo,
@@ -1522,7 +1591,7 @@ def _cmd_shadow_plan(args: argparse.Namespace) -> int:
             pr=args.pr,
             base=args.base,
             head=args.head,
-            reason=str(err),
+            reason=_shadow_failure_reason(err),
         )
         failed = True
     if not failed and not result["policy"]["qualifies"]:
@@ -1646,7 +1715,6 @@ def _parser() -> argparse.ArgumentParser:
     shadow.add_argument("--base", required=True)
     shadow.add_argument("--head", required=True)
     shadow.add_argument("--model", required=True)
-    shadow.add_argument("--harness", required=True)
     shadow.add_argument("--out", required=True)
     shadow.set_defaults(run=_cmd_shadow_plan)
     record = commands.add_parser("record")

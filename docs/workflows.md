@@ -729,8 +729,9 @@ planning result and nothing else changes. The planner reads the base snapshot's
 policy, ignore rules and `runBounds.maxDiffLines`, computes the authoritative
 merge-base diff with the same ignore rules as the Action, and binds a versioned
 result to the pull request, base and head commits, merge base, diff digest and
-counts, reviewer binding (model, harness and version, Action image digest,
-coverage implementation), and resolved configuration.
+counts, reviewer binding (model, harness resolved from the base model routing
+and version, Action image digest, coverage implementation), and resolved
+configuration.
 
 The result lists candidate partitions for measurement at the allowed part
 counts. They are not runnable plans. A runnable plan is recorded only when a
@@ -753,11 +754,11 @@ model output. Shadow planning makes no model call, posts no review and adds no
 check; forks, manual dispatches, manual split runs and image-only review routes
 behave as before.
 
-Planning or artifact-upload failures are reported as warnings in the job log and
-step summary without changing the existing review, check or approval verdict.
-Rerun the workflow after correcting the base configuration, the review policy or
-the Actions artifact permission. A denied upload leaves the summary but no
-artifact; a new head is a new plan.
+Setup, planning or artifact-upload failures are reported as warnings in the job
+log and step summary without changing the existing review, check or approval
+verdict. Rerun the workflow after correcting the base configuration, the review
+policy or the Actions artifact permission. A denied upload leaves the summary
+but no artifact; a new head is a new plan.
 
 A promotion with more than about a thousand changed hunks can exhaust every reviewer
 before it has been read once. Set `split_parts` to review it in parts:
