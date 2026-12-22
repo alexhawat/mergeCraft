@@ -84,7 +84,7 @@ Requirements when opted in:
   `make setup-local-analyzers` and baked into mergeCraft Docker images).
 
 Enable on the **base** `.mergecraft/config.yaml` (not the PR head — see
-[REVIEW-CHECKS.md](../REVIEW-CHECKS.md)):
+[REVIEW-CHECKS.md](REVIEW-CHECKS.md)):
 
 ```yaml
 analyzers:
@@ -136,7 +136,7 @@ Docker Action jobs have fresh filesystems, so the default `auto` mode may
 provision again on each job. For latency-sensitive deployments, use the baked
 analyzer image built from `docker/Dockerfile.analyzers`; it sets
 `MERGECRAFT_ANALYZERS=full`. Selecting `full` alone does not install tools into
-the slim image. See [distribution](../distribution.md) for image tags.
+the slim image. See [distribution](distribution.md) for image tags.
 
 If an operator persists the managed cache across jobs, mount it outside the
 checkout and key the restore by platform and the trusted catalog's provenance

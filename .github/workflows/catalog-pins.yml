@@ -4,7 +4,7 @@
 #
 # `typos`, `vulture` and `bandit` take their version from `uv.lock`, which
 # Dependabot moves. Their catalog `version:` lines and the rows in
-# docs/dev/local-analyzers.md are generated copies (`make catalog-pins`). No
+# docs/local-analyzers.md are generated copies (`make catalog-pins`). No
 # review-time code path depends on those copies for these three repo-native
 # tools: a review runs the repository's own binary and reports that binary's
 # version, or skips the analyzer when there is none. A stale copy is therefore
@@ -107,7 +107,7 @@ jobs:
             echo "catalog's generated copy of its version has not followed yet."
             echo "Reviews are unaffected: these repo-native analyzers run the"
             echo "reviewed repository's own binary. Run manifests and"
-            echo "\`docs/dev/local-analyzers.md\` show the old version until it is fixed."
+            echo "\`docs/local-analyzers.md\` show the old version until it is fixed."
             echo
             echo "### How to clear it"
             echo

@@ -20,7 +20,7 @@ matrix.
 `adversarial_noop` → **clean**; `{correctness, security, cross_file}` → **buggy**. This is
 exactly the four-bucket vocabulary `corpus_class_for()` already returns — reused, not
 reinvented (per B1's precedent reconciliation in
-`docs/dev/test-plans/eval-benchmark-b1-metrics.md`, which is about the *finding-level*
+`docs/test-plans/eval-benchmark-b1-metrics.md`, which is about the *finding-level*
 `review_taxonomy` vocabulary and explicitly does not apply to this axis — this really is the
 `corpus_class_for()` axis, confirmed by reading the plan's own footnote).
 

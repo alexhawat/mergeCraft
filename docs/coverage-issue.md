@@ -25,4 +25,4 @@ Coverage.py's installed JSON reporter and Numbers.pc_covered implementation were
 - Remeasure actual module line and branch floors from one complete report; preserve baseline SHA, Python/version/seed and report provenance. Do not silently reuse a combined threshold as a line threshold.
 - Coordinate with #817/#771/#797; fix semantics before relying on the rebaseline as proof of line protection. #785 sharding remains separate.
 
-Priority P1; effort S/M; fix risk medium. Implementation plan: `docs/dev/plans/006-coverage-metric-contract.md`.
+Priority P1; effort S/M; fix risk medium. Implementation plan: archived with the process documents.

@@ -338,8 +338,8 @@ and provider keys for both reviewers. Never run it in `alexhawat/mergeCraft`.
   reviewer output before labelling.
 - Provider keys for the two pinned reviewers, and a spend ceiling approved
   after the pilot.
-- The operator checklist in [evals/README.md](../../evals/README.md) and the
-  bar in [evals/release-criteria.md](../../evals/release-criteria.md).
+- The operator checklist in [evals/README.md](../evals/README.md) and the
+  bar in [evals/release-criteria.md](../evals/release-criteria.md).
 
 ### Commands
 
@@ -348,7 +348,7 @@ Inputs live in `evals/campaigns/<id>/`; results in
 
 The release workflow checks one campaign: the directories
 `evals/campaigns/published/` and `evals/results/campaigns/published/`
-([evals/release-criteria.md](../../evals/release-criteria.md), "Release workflow
+([evals/release-criteria.md](../evals/release-criteria.md), "Release workflow
 check"). Run the campaign a release should rest on with `<id>` = `published`.
 While `evals/campaigns/published/` does not exist, a prerelease is published
 with a warning and any other release is refused. Once that sealed inputs
@@ -434,8 +434,8 @@ that do not match.
 
 ## See also
 
-- [evals/release-criteria.md](../../evals/release-criteria.md) — the
+- [evals/release-criteria.md](../evals/release-criteria.md) — the
   publication bar and the rules the gate checks
-- [evals/README.md](../../evals/README.md) — the campaign harness and the
+- [evals/README.md](../evals/README.md) — the campaign harness and the
   operator checklist
 - [Test honesty lint](test-honesty.md) — other mechanical checks on `tests/`

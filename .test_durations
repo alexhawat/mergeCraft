@@ -11909,7 +11909,6 @@
     "tests/docs/test_markdown_links.py::test_pd4_fix_targets_resolve[docs/_mcp_reviewer_tools.md-config-failure-policy.md#mcp-git-tool--reviewer-surface-enforcement-257]": 0.001973873993847519,
     "tests/docs/test_markdown_links.py::test_pd4_fix_targets_resolve[docs/_mcp_reviewer_tools.md-config-failure-policy.md#mcp-git-tool--reviewer-surface-enforcement]": 0.0010422095656394958,
     "tests/docs/test_markdown_links.py::test_pd4_fix_targets_resolve[docs/agent-roster.md-authentication.md#quick-start--init--auth--review]": 0.002464541234076023,
-    "tests/docs/test_markdown_links.py::test_pd4_fix_targets_resolve[docs/dev/changelog-archive.md-../findings-carryover.md]": 0.0015593748539686203,
     "tests/docs/test_markdown_links.py::test_pd4_fix_targets_resolve[docs/mcp-tools.md-config-failure-policy.md#mcp-git-tool--reviewer-surface-enforcement-257]": 0.0031657489598728716,
     "tests/docs/test_markdown_links.py::test_pd4_fix_targets_resolve[docs/mcp-tools.md-config-failure-policy.md#mcp-git-tool--reviewer-surface-enforcement]": 0.0019222106784582138,
     "tests/docs/test_markdown_links.py::test_pd4_fix_targets_resolve[docs/trust-policy.md-../.github/workflows/mergecraft-approve.yml]": 0.002271750068757683,
