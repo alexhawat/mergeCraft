@@ -176,7 +176,9 @@ def test_removed_settings_field_connects_changed_reader() -> None:
     edge = found[0]
     assert _endpoint_paths(edge) == {settings_path, reader_path}
     assert edge["owners"] == [1, 2]
-    assert "old_field" in edge["question"] or "oldField" in edge["question"]
+    assert "old_field" in edge["question"]
+    assert edge["question"].startswith(f"Does {reader_path} (Demo)")
+    assert edge["question"].endswith(f"field old_field of {settings_path}?")
 
 
 def test_changed_workflow_and_action_inputs_connect_consumers() -> None:
@@ -702,3 +704,234 @@ def test_staged_isolated_commands_need_no_manifest_module(tmp_path: Path) -> Non
         f"approval_head_sha={head}",
     ]
     assert "split_manifest" not in verdict.stdout + verdict.stderr
+
+
+def test_base_side_line_owner_uses_old_diff_hunk_not_new_row_range() -> None:
+    core = "src/core.py"
+    big = "src/big.py"
+    core_section = (
+        f"diff --git a/{core} b/{core}\n--- a/{core}\n+++ b/{core}\n"
+        "@@ -1,2 +1,2 @@\n-def value():\n-    return 1\n"
+        "+def value(extra):\n+    return extra\n"
+    )
+    added = "".join(f"+new {number}\n" for number in range(100))
+    big_section = (
+        f"diff --git a/{big} b/{big}\n--- a/{big}\n+++ b/{big}\n"
+        "@@ -1,2 +1,100 @@\n-old 1\n-old 2\n"
+        + added
+        + "@@ -49,5 +147,4 @@\n context\n-from core import value\n"
+        " context\n context\n context\n"
+    )
+    diff = core_section + big_section
+    parts = split_review.plan_parts(diff, 3)
+    assert _owners_by_path(parts) == {big: [2, 3], core: [1]}
+    base_big = "".join(f"# filler {number}\n" for number in range(49))
+    base_big += "from core import value\n" + "value = 1\n"
+    head_big = "".join(f"# filler {number}\n" for number in range(49)) + "value = 2\n"
+    manifest = _build(
+        parts=parts,
+        diff_text=diff,
+        changed_paths=[big, core],
+        base_files={
+            core: "def value():\n    return 1\n",
+            big: base_big,
+        },
+        head_files={
+            core: "def value(extra):\n    return extra\n",
+            big: head_big,
+        },
+    )
+    found = _edges(manifest, "python_import")
+    assert len(found) == 1
+    edge = found[0]
+    assert edge["from"] == {"part": 3, "path": big, "line": 50}
+    assert edge["to"] == {"part": 1, "path": core, "line": None}
+    assert edge["owners"] == [1, 3]
+    assert edge["evidence"] == "base"
+
+
+def _owners_by_path(parts: list[dict[str, Any]]) -> dict[str, list[int]]:
+    owners: dict[str, set[int]] = {}
+    for part in parts:
+        for row in part["rows"]:
+            owners.setdefault(row[0], set()).add(part["part"])
+    return {path: sorted(numbers) for path, numbers in sorted(owners.items())}
+
+
+def test_renamed_file_keeps_base_import_evidence_and_crossing_edge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def git(*args: str) -> str:
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+        return subprocess.run(
+            ["git", *identity, *args],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    git("init", "-q", "-b", "base")
+    (tmp_path / ".mergecraft").mkdir()
+    (tmp_path / ".mergecraft/config.yaml").write_text(
+        "review:\n  splitReview:\n    mode: manual\n", encoding="utf-8"
+    )
+    filler = "".join(f"# filler {number}\n" for number in range(60))
+    (tmp_path / "core.py").write_text(filler + "def value():\n    return 1\n", encoding="utf-8")
+    (tmp_path / "old_mod.py").write_text(
+        filler + "from core import value\n\nprint(value())\n", encoding="utf-8"
+    )
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    git("switch", "-qc", "head")
+    git("mv", "old_mod.py", "new_mod.py")
+    (tmp_path / "core.py").write_text(
+        filler + "def value(extra):\n    return extra\n", encoding="utf-8"
+    )
+    (tmp_path / "new_mod.py").write_text(filler + "print('done')\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-qm", "rename")
+    monkeypatch.chdir(tmp_path)
+    plan = split_review.build_plan(base="base", head="HEAD", parts=2)
+    manifest = plan["manifest"]
+    found = _edges(manifest, "python_import")
+    assert len(found) == 1
+    assert _endpoint_paths(found[0]) == {"core.py", "new_mod.py"}
+    assert found[0]["evidence"] == "base"
+    assert found[0]["owners"] == [1, 2]
+    files = {entry["path"]: entry for entry in manifest["files"]}
+    assert files["new_mod.py"]["edges"] == "known"
+
+
+def test_unchanged_consumer_matches_common_import_forms() -> None:
+    core = "pkg/core.py"
+    diff, parts = _parts((core, 120), ("pkg/other.py", 120))
+    consumers = {
+        "pkg/app_attr.py": "import pkg.core\n\nprint(pkg.core.calculate(1))\n",
+        "pkg/app_from.py": "from pkg import core\n\nprint(core.calculate(1))\n",
+        "pkg/app_wild.py": "from pkg.core import *\n\nprint(calculate(1))\n",
+    }
+    manifest = _build(
+        parts=parts,
+        diff_text=diff,
+        changed_paths=[core, "pkg/other.py"],
+        base_files={core: "def calculate(a):\n    return a\n"},
+        head_files={
+            core: "def calculate(a, b):\n    return a + b\n",
+            **consumers,
+        },
+    )
+    rows = [row for row in manifest["unchanged_consumers"] if row["symbol"] == "calculate"]
+    assert len(rows) == 1
+    assert sorted(consumer["path"] for consumer in rows[0]["consumers"]) == sorted(consumers)
+
+
+def test_hostile_deep_expression_and_recursive_yaml_are_marked_unknown() -> None:
+    deep = "pkg/deep.py"
+    workflow = ".github/workflows/loop.yml"
+    diff, parts = _parts((deep, 120), (workflow, 120))
+    deep_source = "def deep():\n    return " + "+".join("1" for _ in range(3000)) + "\n"
+    manifest = _build(
+        parts=parts,
+        diff_text=diff,
+        changed_paths=[deep, workflow],
+        base_files={deep: "def deep():\n    return 0\n", workflow: "on: {}\n"},
+        head_files={
+            deep: deep_source,
+            workflow: ("on:\n  workflow_dispatch:\n    inputs: &loop\n      mode: *loop\n"),
+        },
+    )
+    files = {entry["path"]: entry for entry in manifest["files"]}
+    assert files[deep]["edges"] == "unknown"
+    assert files[workflow]["edges"] == "unknown"
+
+
+def test_unchanged_consumer_part_uses_hunk_owner_for_context_definition_line() -> None:
+    core = "pkg/core.py"
+    consumer = "pkg/app.py"
+    diff = (
+        f"diff --git a/{core} b/{core}\n--- a/{core}\n+++ b/{core}\n"
+        "@@ -1,1 +1,1 @@\n-x = 0\n+x = 1\n"
+        "@@ -9,4 +9,4 @@\n def helper():\n     return 0\n def calculate(a):\n"
+        "-    return a\n+    return a + 1\n"
+    )
+    parts = split_review.plan_parts(diff, 2)
+    assert [part["part"] for part in parts] == [1, 2]
+    base_core = ["# filler\n"] * 8 + [
+        "def helper():\n",
+        "    return 0\n",
+        "def calculate(a):\n",
+        "    return a\n",
+    ]
+    head_core = [
+        "x = 1\n",
+        *(["# filler\n"] * 7),
+        "def helper():\n",
+        "    return 0\n",
+        "def calculate(a):\n",
+        "    return a + 1\n",
+    ]
+    manifest = _build(
+        parts=parts,
+        diff_text=diff,
+        changed_paths=[core],
+        base_files={core: "".join(base_core)},
+        head_files={
+            core: "".join(head_core),
+            consumer: "from pkg.core import calculate\n\nprint(calculate(1))\n",
+        },
+    )
+    rows = [row for row in manifest["unchanged_consumers"] if row["symbol"] == "calculate"]
+    assert len(rows) == 1
+    assert rows[0]["part"] == 2
+
+
+def test_blocked_qualifying_shadow_plan_still_carries_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args: str) -> str:
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+        return subprocess.run(
+            ["git", *identity, *args],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    git("init", "-q", "-b", "base")
+    (repo / ".mergecraft").mkdir()
+    (repo / ".mergecraft/config.yaml").write_text(
+        "review:\n  splitReview:\n    mode: shadow\n    threshold:\n      hunks: 1\n"
+        "runBounds:\n  maxDiffLines: 1\n",
+        encoding="utf-8",
+    )
+    (repo / "a.py").write_text("a = 1\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    git("switch", "-qc", "head")
+    (repo / "a.py").write_text("a = 2\n", encoding="utf-8")
+    (repo / "b.py").write_text("b = 1\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-qm", "head")
+    head = git("rev-parse", "HEAD")
+    monkeypatch.chdir(repo)
+    binding = {
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "harness": "opencode",
+        "harness_version": "2.5.1",
+        "action_image": "sha256:" + "1" * 64,
+        "coverage_implementation": "mergecraft-coverage-v1",
+    }
+    result = split_review.build_shadow_plan(
+        repo="acme/demo", pr=7, base=base, head=head, binding=binding
+    )
+    assert result["status"] == "blocked"
+    assert "manifest" in result
+    assert "crossing" in result
+    summary = split_review.render_shadow_summary(result)
+    assert "Crossing manifest" in summary
