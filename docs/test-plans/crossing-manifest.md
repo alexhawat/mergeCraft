@@ -41,3 +41,12 @@ provider, credential or network call is made.
 - An isolated `python -I split_review.py` staging directory containing only
   `split_review.py` and the plan runs `record`, `check-part` and `verdict` without
   importing the manifest module, keeping the staged job requirements unchanged.
+- Gate-review amendments: base-side tree evidence is mapped to its owning part
+  through the diff's old-side hunk lines rather than new-side row numbers; renamed
+  and copied paths read base content from the pre-image path under the post-image
+  key; unchanged-consumer matching covers attribute, `from pkg import core` and
+  wildcard import forms and uses the hunk owner for a context definition line;
+  hostile deep Python expressions and recursive YAML are marked `edges: unknown`
+  instead of crashing planning; blocked qualifying shadow plans still carry the
+  manifest and crossing summary; the config-field question names the reader first.
+  Regression tests in `tests/ci/test_split_manifest.py` cover each of these.
