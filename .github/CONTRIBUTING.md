@@ -10,7 +10,7 @@ Contributor setup, make targets, and PR expectations for mergeCraft itself.
 make setup
 ```
 
-Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/) ([`docs/dev/python-version-floor.md`](../docs/dev/python-version-floor.md)).
+Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/) ([`docs/python-version-floor.md`](../docs/python-version-floor.md)).
 
 `make setup` and all Makefile targets use a dedicated project virtualenv at
 `.venv-dev` (via `UV_PROJECT_ENVIRONMENT` in the Makefile). This keeps the dev
@@ -33,7 +33,7 @@ fixed sleeps, flake masking, conditional-only assertions, broad
 `tests/`. The test-honesty, text-only-test and pyright-test-error baselines only
 shrink; `make lint` checks them against the base, and `make test-honesty-prune`
 drops stale entries (it never adds). See
-[`docs/dev/test-honesty.md`](../docs/dev/test-honesty.md).
+[`docs/test-honesty.md`](../docs/test-honesty.md).
 
 `make test` runs the unit and mocked-integration suite — **no API keys or secrets required**.
 Live-provider tests are excluded by default (`-m "not integration"`).

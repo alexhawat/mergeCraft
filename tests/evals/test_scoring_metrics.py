@@ -24,7 +24,7 @@ B1 extends `score_findings()`/`ScoreReport` with:
   `evals.benchmark.corpus_class_for()`'s four case-level buckets
   (`correctness`/`security`/`cross_file`/`adversarial_noop`), which classify a
   bank *case* for decision replay, not a finding's subject matter. See
-  `docs/dev/test-plans/eval-benchmark-b1-metrics.md` for the reconciliation.
+  `docs/test-plans/eval-benchmark-b1-metrics.md` for the reconciliation.
 
 None of this exists yet — every test below is expected to fail (ImportError /
 AttributeError) until B1.2 lands, except `test_score_report_still_forbids_
