@@ -709,8 +709,20 @@ Automatic planning and execution are reserved for later workflow changes.
 
 ### Splitting a pull request no single review can finish
 
+The workflow reads `review.splitReview` from the pull request’s pinned base
+commit. A missing policy or mode `"off"` rejects split dispatches and skips
+split verdict reuse on promotions. Ordinary review still applies. To keep
+manual splits available, install a compatible Action image and set
+`mode: manual` on each target branch (including `main` for promotions)
+before deploying this workflow. Set `carry: unchangedFiles` to allow
+`split_carry`. After changing policy, start a new run against the updated base.
+
+The modes `manual`, `shadow` and `auto` currently allow explicit requests
+only. Choose between 2 and `maxParts` parts. A `split_only` trial can never
+approve, even when carry leaves only one part.
+
 A promotion with more than about a thousand changed hunks can exhaust every reviewer
-before it has been read once. Set `split_parts` (2 to 20) to review it in parts:
+before it has been read once. Set `split_parts` to review it in parts:
 
 ```bash
 gh workflow run mergecraft.yml --ref test -f split_parts=12

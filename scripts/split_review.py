@@ -19,14 +19,15 @@ The parts run with a token that cannot write to pull requests, so GitHub refuses
 whatever they try to post. ``verdict`` publishes the findings of all parts as one review.
 
 Commands:
+    admit: Check the target base policy before starting a split or reusing its verdict.
     plan: Write the parts of ``merge-base(base, head)..head`` (needs mergeCraft installed).
     record: Store one review run's packet and result.
     check-part: Exit 1 unless one recorded part read its lines and reached a verdict.
     verdict: Combine the recorded parts, publish one review and write the outputs.
     accepted: Say whether the newest split run of a promotion's head approved it.
 
-Only ``plan`` imports mergeCraft; the others are standard library only, so they run from
-a staged copy on a bare runner.
+Only ``admit`` and ``plan`` import mergeCraft. The other commands can run from a staged
+copy on a bare runner.
 """
 
 from __future__ import annotations
@@ -273,6 +274,31 @@ def _base_review(base: str) -> Any:
     except ValueError as error:
         msg = f"{config} at {base} is invalid: {error}"
         raise SplitReviewError(msg) from error
+
+
+def _split_policy(base: str) -> Any:
+    """Never use the dispatch checkout's settings to authorize a split."""
+    if not _SHA.fullmatch(base):
+        msg = "split review requires a pinned base commit SHA"
+        raise SplitReviewError(msg)
+    return _base_review(base).split_review
+
+
+def require_manual_split(base: str, *, parts: int, carry: bool) -> None:
+    """Validate an explicit split against the target base before using any earlier run."""
+    policy = _split_policy(base)
+    if policy.mode == "off":
+        msg = "review.splitReview.mode is off on the target base; split reviews are disabled"
+        raise SplitReviewError(msg)
+    if not MIN_PARTS <= parts <= policy.max_parts:
+        msg = (
+            f"split_parts must be between {MIN_PARTS} and review.splitReview.maxParts "
+            f"({policy.max_parts}), got {parts}"
+        )
+        raise SplitReviewError(msg)
+    if carry and policy.carry != "unchangedFiles":
+        msg = "split_carry requires review.splitReview.carry: unchangedFiles on the target base"
+        raise SplitReviewError(msg)
 
 
 def _reviewed_diff(*, base: str, merge_base: str, head: str) -> Any:
@@ -551,6 +577,9 @@ def combine(
     ``success``: every part finished and approved. ``failure``: every part finished and at
     least one objected. ``neutral``: the review is not complete, so there is no verdict.
     """
+    if plan.get("trial"):
+        # Carry or a small diff can leave just one part, even in a trial.
+        return "neutral", ["split_only is a trial and cannot approve a pull request"]
     numbers = [part["part"] for part in plan["parts"]]
     if not numbers or numbers != list(range(1, len(numbers) + 1)):
         return "neutral", ["the plan's parts are not numbered 1..n"]
@@ -870,7 +899,19 @@ def _append(variable: str, text: str) -> None:
             handle.write(text)
 
 
+def _cmd_admit(args: argparse.Namespace) -> int:
+    if args.promotion:
+        # Disabled splits leave the ordinary approval decision untouched.
+        permitted = _split_policy(args.base).mode != "off"
+        _append("GITHUB_OUTPUT", f"permitted={str(permitted).lower()}\n")
+    else:
+        require_manual_split(args.base, parts=args.parts, carry=bool(args.carry_run))
+    return 0
+
+
 def _cmd_plan(args: argparse.Namespace) -> int:
+    base = _git("rev-parse", "--verify", "--end-of-options", f"{args.base}^{{commit}}").strip()
+    require_manual_split(base, parts=args.parts, carry=bool(args.carry_from or args.carry_run))
     earlier = None
     if args.carry_from:
         earlier = load_earlier(
@@ -880,12 +921,14 @@ def _cmd_plan(args: argparse.Namespace) -> int:
             change_id=args.change_id,
         )
     plan = build_plan(
-        base=args.base,
+        base=base,
         head=args.head,
         parts=args.parts,
         change_id=args.change_id,
         earlier=earlier,
     )
+    if args.only:
+        plan["trial"] = True
     Path(args.out).write_text(json.dumps(plan), encoding="utf-8")
     matrix = [
         {
@@ -985,6 +1028,13 @@ def _annotation(text: str) -> str:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Review one pull request in parts.")
     commands = parser.add_subparsers(required=True)
+    admit = commands.add_parser("admit")
+    admit.add_argument("--base", required=True)
+    request = admit.add_mutually_exclusive_group(required=True)
+    request.add_argument("--parts", type=int)
+    request.add_argument("--promotion", action="store_true")
+    admit.add_argument("--carry-run", default="")
+    admit.set_defaults(run=_cmd_admit)
     plan = commands.add_parser("plan")
     plan.add_argument("--base", required=True)
     plan.add_argument("--head", required=True)
