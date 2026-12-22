@@ -25,7 +25,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -40,12 +39,12 @@ if str(_REPO_ROOT) not in sys.path:
 from scripts import split_review  # noqa: E402
 
 INPUT_KIND: Final = "mergecraft-split-sizing-input"
-TABLE_SCHEMA_VERSION: Final = 1
-TABLE_KIND: Final = "mergecraft-split-sizing-table"
-METHOD: Final = "wilson-one-sided-95"
-Z_95_ONE_SIDED: Final = 1.6448536269514722
-MIN_SAMPLES: Final = 200
-TARGET_COMPLETION: Final = 0.90
+TABLE_SCHEMA_VERSION: Final = split_review.SIZING_TABLE_SCHEMA_VERSION
+TABLE_KIND: Final = split_review.SIZING_TABLE_KIND
+METHOD: Final = split_review.SIZING_METHOD
+Z_95_ONE_SIDED: Final = split_review.SIZING_Z_95_ONE_SIDED
+MIN_SAMPLES: Final = split_review.SIZING_MIN_SAMPLES
+TARGET_COMPLETION: Final = split_review.SIZING_TARGET_COMPLETION
 _BINDING_FIELDS: Final = (
     "model",
     "harness",
@@ -81,23 +80,10 @@ class _Observation:
 
 def wilson_lower_bound(completed: int, measured: int) -> float:
     """Return the one-sided 95% Wilson score lower bound of ``completed / measured``."""
-    if isinstance(completed, bool) or isinstance(measured, bool):
-        msg = "completion counts must be integers"
-        raise MeasurementError(msg)
-    if not isinstance(completed, int) or not isinstance(measured, int):
-        msg = "completion counts must be integers"
-        raise MeasurementError(msg)
-    if measured < 0 or completed < 0 or completed > measured:
-        msg = "completion counts are inconsistent"
-        raise MeasurementError(msg)
-    if measured == 0:
-        return 0.0
-    z = Z_95_ONE_SIDED
-    p = completed / measured
-    denominator = 1 + z * z / measured
-    centre = (p + z * z / (2 * measured)) / denominator
-    margin = z * math.sqrt(p * (1 - p) / measured + z * z / (4 * measured * measured)) / denominator
-    return centre - margin
+    try:
+        return split_review.wilson_lower_bound(completed, measured)
+    except ValueError as err:
+        raise MeasurementError(str(err)) from err
 
 
 def _require_mapping(value: object, where: str) -> Mapping[str, Any]:
@@ -198,7 +184,15 @@ def _observations(dataset: Mapping[str, Any]) -> tuple[list[_Observation], dict[
         binding = _normalize_binding(run.get("binding"), f"runs[{run_index}].binding")
         plan_value = run.get("plan")
         plan = _require_mapping(plan_value, f"runs[{run_index}].plan")
-        superseded = bool(run.get("superseded", False))
+        plan_head = plan.get("head_sha")
+        if not isinstance(plan_head, str) or plan_head != head_sha:
+            msg = f"runs[{run_index}].head_sha must match plan.head_sha"
+            raise MeasurementError(msg)
+        raw_superseded = run.get("superseded", False)
+        if not isinstance(raw_superseded, bool):
+            msg = f"runs[{run_index}].superseded must be a boolean"
+            raise MeasurementError(msg)
+        superseded = raw_superseded
         current = current_heads_map.get(change_id)
         if current is not None and head_sha != current:
             superseded = True
@@ -239,10 +233,12 @@ def _observations(dataset: Mapping[str, Any]) -> tuple[list[_Observation], dict[
                     "change_id": item.change_id,
                     "head_sha": item.head_sha,
                     "run_kind": item.run_kind,
+                    "superseded": item.superseded,
                     "binding": item.binding,
                     "part": item.part,
                     "hunks": item.hunks,
                     "diff_lines": item.diff_lines,
+                    "plan": item.plan,
                     "record": item.record,
                 }
             )
@@ -260,7 +256,51 @@ def _observations(dataset: Mapping[str, Any]) -> tuple[list[_Observation], dict[
         ordered = sorted(group, key=lambda row: (row.run_id, row.part, row.attempt))
         deduplicated.append(ordered[0])
         counts["duplicates"] += len(group) - 1
-    return deduplicated, counts
+
+    attempts: dict[tuple[str, str, str, int, int], list[_Observation]] = {}
+    for observation in deduplicated:
+        attempt_key = (
+            observation.run_id,
+            observation.change_id,
+            observation.head_sha,
+            observation.part,
+            observation.attempt,
+        )
+        attempts.setdefault(attempt_key, []).append(observation)
+    unique: list[_Observation] = []
+    for attempt_key in sorted(attempts):
+        group = attempts[attempt_key]
+        fingerprints = {
+            _canonical(
+                {
+                    "change_id": item.change_id,
+                    "head_sha": item.head_sha,
+                    "run_kind": item.run_kind,
+                    "superseded": item.superseded,
+                    "binding": item.binding,
+                    "part": item.part,
+                    "hunks": item.hunks,
+                    "diff_lines": item.diff_lines,
+                    "plan": item.plan,
+                    "record": item.record,
+                }
+            )
+            for item in group
+        }
+        if len(fingerprints) > 1:
+            digest = hashlib.sha256("\n".join(sorted(fingerprints)).encode("utf-8")).hexdigest()[
+                :12
+            ]
+            run_id, change_id, head_sha, part, attempt = attempt_key
+            msg = (
+                f"conflicting duplicate attempt {change_id}@{head_sha[:12]} "
+                f"run {run_id} part {part} attempt {attempt} ({digest})"
+            )
+            raise MeasurementError(msg)
+        ordered = sorted(group, key=lambda row: row.evidence_id)
+        unique.append(ordered[0])
+        counts["duplicates"] += len(group) - 1
+    return unique, counts
 
 
 def _is_infrastructure(record: object, part: int) -> bool:

@@ -15,7 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reviewer binding, require at least 200 eligible parts with a one-sided 95%
   Wilson lower bound of at least 0.90, and count completed objections while
   excluding unfinished, superseded, infrastructure, fallback and advisory runs.
-  No synthetic production row is shipped when no cohort qualifies.
+  The shadow planner reads the pinned base table, requires exact reviewer
+  identity and both changed-hunk and diff-line bounds, chooses the first
+  feasible part count with an integration slot reserved, or records an explicit
+  no-plan reason. No synthetic production row is shipped when no cohort
+  qualifies; the committed table starts empty and operators regenerate measured
+  rows with the offline reducer.
 
 - In `review.splitReview.mode: shadow`, trusted same-repository pull requests with more
   than the configured changed-hunk threshold record a versioned, read-only split plan in

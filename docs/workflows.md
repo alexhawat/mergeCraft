@@ -788,6 +788,39 @@ completion rate is at least 0.90. The row records the largest qualifying pair
 of bounds, the sample size, completed count, lower bound, method and
 measurement date. No row is invented for a reviewer without enough evidence.
 
+The committed table is read from the pull request's pinned base commit, never
+from the pull request head. A row is used only when the model id, harness and
+version, Action image digest and coverage implementation all match the
+reviewer binding exactly. The planner tries part counts from 2 through
+`maxParts` against the actual largest changed-hunk and diff-line ranges of each
+candidate cut and reserves one additional integration run inside `maxRuns`; the
+first feasible count wins. If no row matches, the table or row is malformed, or
+no cut fits within `maxParts` and `maxRuns`, the shadow result records an
+explicit no-plan reason and there is no runnable plan. The ordinary single
+review path is unchanged.
+
+When no observed cohort qualifies, `.mergecraft/split-sizing.json` ships as a
+valid table with an empty `rows` list; synthetic fixture rows never enter the
+committed file. To regenerate a measured row after collecting recorded part
+evidence, run the offline reducer with the measurement date and write the
+table:
+
+```bash
+python scripts/measure_split_sizing.py \
+  --input <recorded-evidence-input.json> \
+  --out .mergecraft/split-sizing.json \
+  --date YYYY-MM-DD
+```
+
+Commit the regenerated table to the base branch. A changed binding — a
+different model id, harness or harness version, Action image digest or coverage
+implementation — requires recalibration for that exact binding: existing rows
+do not apply and the reducer must observe at least 200 eligible parts for the
+new binding before a row is written. To recover from a missing, stale or
+malformed table, read the explicit reason in the shadow plan summary, restore
+or regenerate the table at the pinned base and rerun the workflow; until then
+there is no runnable plan and ordinary review still runs.
+
 A promotion with more than about a thousand changed hunks can exhaust every reviewer
 before it has been read once. Set `split_parts` to review it in parts:
 

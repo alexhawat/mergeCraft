@@ -44,6 +44,7 @@ import sys
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any, Final
 
@@ -73,6 +74,33 @@ _PLAN_JOB: Final = "mergecraft split review (plan)"
 _APPROVING_JOBS: Final = ("mergecraft split review (verdict)", "mergecraft review")
 SHADOW_PLAN_SCHEMA_VERSION: Final = 1
 SHADOW_PLAN_KIND: Final = "mergecraft-split-shadow-plan"
+SIZING_TABLE_SCHEMA_VERSION: Final = 1
+SIZING_TABLE_KIND: Final = "mergecraft-split-sizing-table"
+SIZING_METHOD: Final = "wilson-one-sided-95"
+SIZING_Z_95_ONE_SIDED: Final = 1.6448536269514722
+SIZING_MIN_SAMPLES: Final = 200
+SIZING_TARGET_COMPLETION: Final = 0.90
+_SIZING_TABLE_KEYS: Final = frozenset(
+    {"schemaVersion", "kind", "method", "minSamples", "targetCompletion", "rows"}
+)
+_SIZING_ROW_KEYS: Final = frozenset(
+    {
+        "model",
+        "harness",
+        "harness_version",
+        "action_image",
+        "coverage_implementation",
+        "max_part_hunks",
+        "max_part_diff_lines",
+        "measured_parts",
+        "completed_parts",
+        "lower_bound",
+        "method",
+        "date",
+    }
+)
+_SIZING_ROW_OPTIONAL_KEYS: Final = frozenset({"cost_per_part_usd"})
+_IMAGE_DIGEST: Final = re.compile(r"^sha256:[0-9a-f]{64}$")
 COVERAGE_IMPLEMENTATION: Final = "mergecraft-coverage-v1"
 _BINDING_FIELDS: Final = (
     "model",
@@ -110,8 +138,37 @@ class SizingResult:
     provenance: str
 
 
+@dataclass(frozen=True)
+class SizingResolution:
+    """The sizing row for a binding, or an explicit reason there is none."""
+
+    result: SizingResult | None
+    reason: str | None = None
+
+
 class SplitReviewError(Exception):
     """The split review cannot be planned or a record cannot be used."""
+
+
+def wilson_lower_bound(completed: int, measured: int) -> float:
+    """Return the one-sided 95% Wilson score lower bound of ``completed / measured``."""
+    if isinstance(completed, bool) or isinstance(measured, bool):
+        msg = "completion counts must be integers"
+        raise ValueError(msg)
+    if not isinstance(completed, int) or not isinstance(measured, int):
+        msg = "completion counts must be integers"
+        raise ValueError(msg)
+    if measured < 0 or completed < 0 or completed > measured:
+        msg = "completion counts are inconsistent"
+        raise ValueError(msg)
+    if measured == 0:
+        return 0.0
+    z = SIZING_Z_95_ONE_SIDED
+    p = completed / measured
+    denominator = 1 + z * z / measured
+    centre = (p + z * z / (2 * measured)) / denominator
+    margin = z * math.sqrt(p * (1 - p) / measured + z * z / (4 * measured * measured)) / denominator
+    return centre - margin
 
 
 # ── plan ─────────────────────────────────────────────────────────────────────
@@ -519,15 +576,194 @@ def binding_from_base(base: str, *, model: str, action_sha: str) -> dict[str, st
     )
 
 
-def resolve_sizing(*, base: str, binding: Mapping[str, str], policy: Any) -> SizingResult | None:
-    """Return the valid sizing row for this binding, or ``None`` (P3 interface).
+def _table_string(row: Mapping[str, Any], field: str, where: str) -> str:
+    value = row.get(field)
+    if (
+        not isinstance(value, str)
+        or not value
+        or value != value.strip()
+        or "\n" in value
+        or "\r" in value
+    ):
+        msg = f"{where}.{field} must be a non-empty single-line string"
+        raise ValueError(msg)
+    return value
 
-    The sizing table reader owns the committed format, validation and measurement
-    script. This planning seam is intentionally empty until that table exists, so a
-    shadow plan records an explicit missing-measurement reason instead of guessing.
+
+def _table_int(row: Mapping[str, Any], field: str, where: str, *, minimum: int) -> int:
+    value = row.get(field)
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        msg = f"{where}.{field} must be an integer >= {minimum}"
+        raise ValueError(msg)
+    return value
+
+
+def validate_sizing_table(data: object) -> dict[str, Any]:
+    """Validate a committed sizing table and return it unchanged.
+
+    The table may only narrow a plan through a complete exact-binding row whose
+    stored completion evidence reproduces a qualifying one-sided 95% Wilson lower
+    bound. Anything missing, tampered with or outside the frozen format is refused.
     """
-    del base, binding, policy
-    return None
+    if not isinstance(data, Mapping):
+        msg = "sizing table must be a JSON object"
+        raise ValueError(msg)
+    keys = set(data)
+    if keys != _SIZING_TABLE_KEYS:
+        missing = ", ".join(sorted(_SIZING_TABLE_KEYS - keys)) or "none"
+        extra = ", ".join(sorted(keys - _SIZING_TABLE_KEYS)) or "none"
+        msg = f"sizing table fields differ (missing: {missing}; extra: {extra})"
+        raise ValueError(msg)
+    version = data.get("schemaVersion")
+    if isinstance(version, bool) or version != SIZING_TABLE_SCHEMA_VERSION:
+        msg = f"sizing table schemaVersion must be {SIZING_TABLE_SCHEMA_VERSION}"
+        raise ValueError(msg)
+    if data.get("kind") != SIZING_TABLE_KIND:
+        msg = f"sizing table kind must be {SIZING_TABLE_KIND!r}"
+        raise ValueError(msg)
+    if data.get("method") != SIZING_METHOD:
+        msg = f"sizing table method must be {SIZING_METHOD!r}"
+        raise ValueError(msg)
+    min_samples = data.get("minSamples")
+    if isinstance(min_samples, bool) or min_samples != SIZING_MIN_SAMPLES:
+        msg = f"sizing table minSamples must be {SIZING_MIN_SAMPLES}"
+        raise ValueError(msg)
+    target = data.get("targetCompletion")
+    if (
+        isinstance(target, bool)
+        or not isinstance(target, int | float)
+        or not math.isfinite(float(target))
+        or abs(float(target) - SIZING_TARGET_COMPLETION) > 1e-12
+    ):
+        msg = f"sizing table targetCompletion must be {SIZING_TARGET_COMPLETION}"
+        raise ValueError(msg)
+    rows = data.get("rows")
+    if not isinstance(rows, list):
+        msg = "sizing table rows must be a list"
+        raise ValueError(msg)
+    seen: set[tuple[str, ...]] = set()
+    for index, row_value in enumerate(rows):
+        where = f"sizing table rows[{index}]"
+        if not isinstance(row_value, Mapping):
+            msg = f"{where} must be an object"
+            raise ValueError(msg)
+        row_keys = set(row_value)
+        if not _SIZING_ROW_KEYS.issubset(row_keys) or not row_keys <= (
+            _SIZING_ROW_KEYS | _SIZING_ROW_OPTIONAL_KEYS
+        ):
+            missing = ", ".join(sorted(_SIZING_ROW_KEYS - row_keys)) or "none"
+            extra = (
+                ", ".join(sorted(row_keys - (_SIZING_ROW_KEYS | _SIZING_ROW_OPTIONAL_KEYS)))
+                or "none"
+            )
+            msg = f"{where} fields differ (missing: {missing}; extra: {extra})"
+            raise ValueError(msg)
+        identity = tuple(_table_string(row_value, field, where) for field in _BINDING_FIELDS)
+        if not _IMAGE_DIGEST.fullmatch(identity[3]):
+            msg = f"{where}.action_image must be a sha256 digest"
+            raise ValueError(msg)
+        if identity in seen:
+            msg = f"{where} duplicates another row for the same binding"
+            raise ValueError(msg)
+        seen.add(identity)
+        _table_int(row_value, "max_part_hunks", where, minimum=1)
+        _table_int(row_value, "max_part_diff_lines", where, minimum=1)
+        measured = _table_int(row_value, "measured_parts", where, minimum=SIZING_MIN_SAMPLES)
+        completed = _table_int(row_value, "completed_parts", where, minimum=0)
+        if completed > measured:
+            msg = f"{where}.completed_parts cannot exceed measured_parts"
+            raise ValueError(msg)
+        lower = row_value.get("lower_bound")
+        if (
+            isinstance(lower, bool)
+            or not isinstance(lower, int | float)
+            or not math.isfinite(float(lower))
+        ):
+            msg = f"{where}.lower_bound must be a finite number"
+            raise ValueError(msg)
+        expected = wilson_lower_bound(completed, measured)
+        if abs(float(lower) - expected) > 1e-9:
+            msg = f"{where}.lower_bound does not match the recorded completion counts"
+            raise ValueError(msg)
+        if expected < SIZING_TARGET_COMPLETION:
+            msg = f"{where}.lower_bound is below the target {SIZING_TARGET_COMPLETION}"
+            raise ValueError(msg)
+        if row_value.get("method") != SIZING_METHOD:
+            msg = f"{where}.method must be {SIZING_METHOD!r}"
+            raise ValueError(msg)
+        measured_on = row_value.get("date")
+        if not isinstance(measured_on, str) or len(measured_on) != 10:
+            msg = f"{where}.date must be YYYY-MM-DD"
+            raise ValueError(msg)
+        try:
+            parsed_date = date.fromisoformat(measured_on)
+        except ValueError as err:
+            msg = f"{where}.date must be YYYY-MM-DD"
+            raise ValueError(msg) from err
+        if parsed_date.isoformat() != measured_on:
+            msg = f"{where}.date must be YYYY-MM-DD"
+            raise ValueError(msg)
+        cost = row_value.get("cost_per_part_usd")
+        if cost is not None and (
+            isinstance(cost, bool)
+            or not isinstance(cost, int | float)
+            or not math.isfinite(float(cost))
+            or float(cost) < 0
+        ):
+            msg = f"{where}.cost_per_part_usd must be a finite non-negative number"
+            raise ValueError(msg)
+    return dict(data)
+
+
+def resolve_sizing_row(*, base: str, binding: Mapping[str, str], policy: Any) -> SizingResolution:
+    """Read the committed sizing table from ``base`` and resolve the exact binding."""
+    try:
+        normalized = _normalize_binding(binding)
+    except SplitReviewError as err:
+        return SizingResolution(None, f"sizing binding is invalid: {err}")
+    path = getattr(policy, "sizing", "")
+    if not isinstance(path, str) or not path:
+        return SizingResolution(None, "sizing table path is not configured")
+    text = _base_file(base, path)
+    if text is None:
+        return SizingResolution(None, f"no sizing table at {path} on the pinned base")
+    try:
+        loaded = json.loads(text)
+    except ValueError as err:
+        return SizingResolution(None, f"sizing table {path} is invalid: not valid JSON ({err})")
+    try:
+        table = validate_sizing_table(loaded)
+    except (ValueError, SplitReviewError) as err:
+        return SizingResolution(None, f"sizing table {path} is invalid: {err}")
+    rows = table["rows"]
+    if not rows:
+        return SizingResolution(None, f"no sizing row matches the exact reviewer binding in {path}")
+    for row in rows:
+        if all(row[field] == normalized[field] for field in _BINDING_FIELDS):
+            completed = int(row["completed_parts"])
+            measured = int(row["measured_parts"])
+            cost = row.get("cost_per_part_usd")
+            return SizingResolution(
+                SizingResult(
+                    max_part_hunks=int(row["max_part_hunks"]),
+                    max_part_diff_lines=int(row["max_part_diff_lines"]),
+                    completed_parts=completed,
+                    measured_parts=measured,
+                    cost_per_part_usd=None if cost is None else float(cost),
+                    provenance=(
+                        f"sizing table {path} row measured {row['date']}: "
+                        f"{completed}/{measured} parts completed, lower bound "
+                        f"{float(row['lower_bound']):.4f} ({row['method']})"
+                    ),
+                ),
+                None,
+            )
+    return SizingResolution(None, f"no sizing row matches the exact reviewer binding in {path}")
+
+
+def resolve_sizing(*, base: str, binding: Mapping[str, str], policy: Any) -> SizingResult | None:
+    """Return the valid sizing row for this binding, or ``None``."""
+    return resolve_sizing_row(base=base, binding=binding, policy=policy).result
 
 
 def _diff_hunk_lines(diff_text: str) -> list[int]:
@@ -623,6 +859,7 @@ def build_shadow_plan(
     head: str,
     binding: Mapping[str, object],
     sizing: SizingResult | None = None,
+    sizing_reason: str | None = None,
     cutter: CutFunction = cut_partitions,
 ) -> dict[str, Any]:
     """Return a versioned, read-only shadow planning result for one pull request.
@@ -730,7 +967,7 @@ def build_shadow_plan(
 
     problem = _sizing_problem(sizing)
     if problem is not None or sizing is None:
-        reason = problem or "no valid sizing row for the reviewer binding"
+        reason = sizing_reason or problem or "no valid sizing row for the reviewer binding"
         result.update(
             status="no_valid_sizing",
             reasons=[reason],
@@ -755,8 +992,9 @@ def build_shadow_plan(
     ]
     if not fits:
         reason = (
-            f"no candidate partition fits the sizing row (max {sizing.max_part_hunks} "
-            f"hunks and {sizing.max_part_diff_lines} diff lines per part)"
+            f"no candidate partition between {MIN_PARTS} and maxParts ({policy.max_parts}) "
+            f"fits the sizing row (max {sizing.max_part_hunks} hunks and "
+            f"{sizing.max_part_diff_lines} diff lines per part)"
         )
         result.update(
             status="no_valid_plan",
@@ -1601,14 +1839,15 @@ def _cmd_shadow_plan(args: argparse.Namespace) -> int:
             msg = "the pinned Action commit is not available in the checkout"
             raise SplitReviewError(msg)
         binding = binding_from_base(args.base, model=args.model, action_sha=args.action_sha)
-        sizing = resolve_sizing(base=args.base, binding=binding, policy=policy)
+        resolution = resolve_sizing_row(base=args.base, binding=binding, policy=policy)
         result = build_shadow_plan(
             repo=args.repo,
             pr=args.pr,
             base=args.base,
             head=args.head,
             binding=binding,
-            sizing=sizing,
+            sizing=resolution.result,
+            sizing_reason=resolution.reason,
         )
     except SplitReviewError as err:
         result = _shadow_failure_result(
