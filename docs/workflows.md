@@ -763,6 +763,31 @@ verdict. Rerun the workflow after correcting the base configuration, the review
 policy or the Actions artifact permission. A denied upload leaves the summary
 but no artifact; a new head is a new plan.
 
+#### Measured part sizing
+
+`scripts/measure_split_sizing.py` reduces recorded split-review part results
+into the committed sizing table named by `review.splitReview.sizing`
+(`.mergecraft/split-sizing.json` by default). It is deterministic and offline:
+it never calls a model or the network, and shadow estimates or candidate plans
+alone supply no observations. Only recorded part evidence counts.
+
+Each part is judged from its evidence packet. A complete read plus a terminal
+verdict counts as completed, including an objection such as `request_changes`
+or a blocking finding. An unfinished review counts against completion. Attempts
+are deduplicated by their evidence identity; a conflicting copy of the same
+identity is rejected rather than merged. Superseded runs, infrastructure
+outcomes such as a provider outage, and historical fallback or advisory runs are
+excluded and counted separately.
+
+Eligible parts are grouped by the exact reviewer identity: model id, harness
+and version, Action image digest and coverage implementation id. For each
+candidate changed-hunk and diff-line limit the reducer uses all eligible parts
+within both bounds. A row is written only when at least 200 parts match the
+bounds and the one-sided 95% Wilson score lower confidence bound of their
+completion rate is at least 0.90. The row records the largest qualifying pair
+of bounds, the sample size, completed count, lower bound, method and
+measurement date. No row is invented for a reviewer without enough evidence.
+
 A promotion with more than about a thousand changed hunks can exhaust every reviewer
 before it has been read once. Set `split_parts` to review it in parts:
 

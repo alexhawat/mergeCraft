@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Split-review part sizing is measured from recorded part evidence with the
+  deterministic offline `scripts/measure_split_sizing.py` reducer and the
+  committed `.mergecraft/split-sizing.json` table. Rows are keyed to the exact
+  reviewer binding, require at least 200 eligible parts with a one-sided 95%
+  Wilson lower bound of at least 0.90, and count completed objections while
+  excluding unfinished, superseded, infrastructure, fallback and advisory runs.
+  No synthetic production row is shipped when no cohort qualifies.
+
 - In `review.splitReview.mode: shadow`, trusted same-repository pull requests with more
   than the configured changed-hunk threshold record a versioned, read-only split plan in
   a step summary and a head-bound `mergecraft-split-shadow-plan-<head-sha>` artifact
