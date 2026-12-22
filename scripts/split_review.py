@@ -21,6 +21,7 @@ whatever they try to post. ``verdict`` publishes the findings of all parts as on
 Commands:
     admit: Check the target base policy before starting a split or reusing its verdict.
     plan: Write the parts of ``merge-base(base, head)..head`` (needs mergeCraft installed).
+    shadow-plan: Record a read-only shadow planning result without a model call.
     record: Store one review run's packet and result.
     check-part: Exit 1 unless one recorded part read its lines and reached a verdict.
     verdict: Combine the recorded parts, publish one review and write the outputs.
@@ -33,12 +34,16 @@ copy on a bare runner.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
 import re
 import subprocess
 import sys
+from bisect import bisect_left, bisect_right
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
@@ -66,8 +71,43 @@ _WORKFLOW: Final = ".github/workflows/mergecraft.yml"
 _PROMOTED: Final = "test"
 _PLAN_JOB: Final = "mergecraft split review (plan)"
 _APPROVING_JOBS: Final = ("mergecraft split review (verdict)", "mergecraft review")
+SHADOW_PLAN_SCHEMA_VERSION: Final = 1
+SHADOW_PLAN_KIND: Final = "mergecraft-split-shadow-plan"
+COVERAGE_IMPLEMENTATION: Final = "mergecraft-coverage-v1"
+_BINDING_FIELDS: Final = (
+    "model",
+    "harness",
+    "harness_version",
+    "action_image",
+    "coverage_implementation",
+)
+_HARNESS_PACKAGES: Final = {
+    "opencode": "@opencode/cli",
+    "codex": "@openai/codex",
+    "claude": "@anthropic-ai/claude-code",
+    "gemini": "@google/gemini-cli",
+}
 
 Row = tuple[str, int, int]
+CutFunction = Callable[..., list[dict[str, Any]]]
+
+
+@dataclass(frozen=True)
+class SizingResult:
+    """One measured sizing row for an exact reviewer binding (P3 interface).
+
+    The sizing table reader owns validation of the committed table and resolves a
+    row only when the model, harness, image digest and coverage implementation all
+    match. The planner accepts this interface and turns the measurements into
+    estimates with units and provenance; it never invents a missing row.
+    """
+
+    max_part_hunks: int
+    max_part_diff_lines: int
+    completed_parts: int
+    measured_parts: int
+    cost_per_part_usd: float | None
+    provenance: str
 
 
 class SplitReviewError(Exception):
@@ -257,23 +297,28 @@ def _hunk_headers(lines: list[str], first: int, last: int) -> list[int]:
     return found
 
 
+def _base_settings(base: str) -> Any:
+    """Return the repository settings snapshot at the pinned base commit."""
+    from mergecraft.analyzers.settings_pin import repo_settings_from_text
+    from mergecraft.config.settings import default_settings
+
+    config = ".mergecraft/config.yaml"
+    if not _git("ls-tree", "--name-only", base, "--", f":/{config}").strip():
+        return default_settings()
+    try:
+        return repo_settings_from_text(_git("show", f"{base}:{config}"))
+    except ValueError as error:
+        msg = f"{config} at {base} is invalid: {error}"
+        raise SplitReviewError(msg) from error
+
+
 def _base_review(base: str) -> Any:
     """Return the ``review`` settings of the pull request's base.
 
     The Action never takes a pull request's ignore paths from the pull request itself, so
     neither may the plan: it would cover other lines than the parts are shown.
     """
-    from mergecraft.analyzers.settings_pin import repo_settings_from_text
-    from mergecraft.config.settings import default_settings
-
-    config = ".mergecraft/config.yaml"
-    if not _git("ls-tree", "--name-only", base, "--", f":/{config}").strip():
-        return default_settings().review
-    try:
-        return repo_settings_from_text(_git("show", f"{base}:{config}")).review
-    except ValueError as error:
-        msg = f"{config} at {base} is invalid: {error}"
-        raise SplitReviewError(msg) from error
+    return _base_settings(base).review
 
 
 def _split_policy(base: str) -> Any:
@@ -301,12 +346,23 @@ def require_manual_split(base: str, *, parts: int, carry: bool) -> None:
         raise SplitReviewError(msg)
 
 
-def _reviewed_diff(*, base: str, merge_base: str, head: str) -> Any:
+def _reviewed_diff(*, base: str, merge_base: str, head: str, review: Any = None) -> Any:
     """Return the diff checkout_pr shows: the merge-base diff without the ignored paths."""
     from mergecraft.review_policy.ignore_paths import build_review_ignore, filter_diff
 
-    ignore = build_review_ignore(input_value=None, review=_base_review(base), source="base_sha")
+    ignore = build_review_ignore(
+        input_value=None,
+        review=_base_review(base) if review is None else review,
+        source="base_sha",
+    )
     return filter_diff(_git("diff", merge_base, head), ignore)
+
+
+def cut_partitions(
+    diff_text: str, parts: int, *, carried: frozenset[str] = frozenset()
+) -> list[dict[str, Any]]:
+    """Cut ``diff_text`` for the planner (P4's file-preserving cut plugs in here)."""
+    return plan_parts(diff_text, parts, carried=carried)
 
 
 def build_plan(
@@ -368,10 +424,525 @@ def build_plan(
         ],
         "carried": carried,
         "carried_findings": notes,
-        "parts": plan_parts(
+        "parts": cut_partitions(
             filtered.text, parts, carried=frozenset(row["path"] for row in carried)
         ),
     }
+
+
+# ── shadow planning (read-only, no model call) ──────────────────────────────
+
+
+def _base_file(base: str, relative: str) -> str | None:
+    """Return ``relative`` from the pinned base commit, or ``None`` when absent."""
+    if not _git("ls-tree", "--name-only", base, "--", f":/{relative}").strip():
+        return None
+    return _git("show", f"{base}:{relative}")
+
+
+def _normalize_binding(binding: Mapping[str, object]) -> dict[str, str]:
+    """Return the required reviewer-binding fields, refusing an incomplete one."""
+    if not isinstance(binding, Mapping):
+        msg = "split plan binding must be a mapping"
+        raise SplitReviewError(msg)
+    normalized: dict[str, str] = {}
+    for field in _BINDING_FIELDS:
+        value = binding.get(field)
+        if not isinstance(value, str) or not value.strip():
+            msg = f"split plan binding.{field} is required"
+            raise SplitReviewError(msg)
+        normalized[field] = _one_line(value)
+    return normalized
+
+
+def binding_from_base(base: str, *, model: str, action_sha: str) -> dict[str, str]:
+    """Bind the reviewer to base model routing and the pinned Action image commit.
+
+    The Action files come from the exact Action commit split parts run, never from the
+    base tree, which can lead or lag the workflow pin during a pin cycle.
+    """
+    if not isinstance(model, str) or not model.strip():
+        msg = "shadow plan requires a reviewer model"
+        raise SplitReviewError(msg)
+    if not isinstance(base, str) or not _SHA.fullmatch(base):
+        msg = "the split plan base must be a full 40-hex commit SHA"
+        raise SplitReviewError(msg)
+    if not _has_commit(base):
+        msg = "the pinned base commit is not available in the checkout"
+        raise SplitReviewError(msg)
+    if not isinstance(action_sha, str) or not _SHA.fullmatch(action_sha):
+        msg = "the Action pin must be a full 40-hex commit SHA"
+        raise SplitReviewError(msg)
+    if not _has_commit(action_sha):
+        msg = "the pinned Action commit is not available in the checkout"
+        raise SplitReviewError(msg)
+    settings = _base_settings(base)
+    from mergecraft.agents.resolution.runtime import resolve_harness
+
+    try:
+        harness = resolve_harness(settings, model.strip())
+    except (ValueError, RuntimeError, TypeError) as err:
+        msg = "the base model routing cannot resolve a reviewer harness for this model"
+        raise SplitReviewError(msg) from err
+    action = _base_file(action_sha, "action.yml")
+    if action is None:
+        msg = "the pinned Action commit has no action.yml to bind the image digest"
+        raise SplitReviewError(msg)
+    digest = re.search(r"docker://ghcr\.io/alexhawat/mergecraft@(sha256:[0-9a-f]{64})", action)
+    if digest is None:
+        msg = "the pinned Action commit does not name the mergecraft image by sha256 digest"
+        raise SplitReviewError(msg)
+    package = _HARNESS_PACKAGES.get(harness)
+    if package is None:
+        msg = f"unknown reviewer harness {harness!r}"
+        raise SplitReviewError(msg)
+    package_text = _base_file(action_sha, "docker/agent-clis/package.json")
+    if package_text is None:
+        msg = "the pinned Action commit has no docker/agent-clis/package.json"
+        raise SplitReviewError(msg)
+    try:
+        version = json.loads(package_text)["dependencies"][package]
+    except (ValueError, KeyError, TypeError) as err:
+        msg = f"the pinned Action commit has no version for {package}"
+        raise SplitReviewError(msg) from err
+    if not isinstance(version, str) or not version.strip():
+        msg = f"the pinned Action commit has an invalid version for {package}"
+        raise SplitReviewError(msg)
+    return _normalize_binding(
+        {
+            "model": model.strip(),
+            "harness": harness,
+            "harness_version": version,
+            "action_image": digest.group(1),
+            "coverage_implementation": COVERAGE_IMPLEMENTATION,
+        }
+    )
+
+
+def resolve_sizing(*, base: str, binding: Mapping[str, str], policy: Any) -> SizingResult | None:
+    """Return the valid sizing row for this binding, or ``None`` (P3 interface).
+
+    The sizing table reader owns the committed format, validation and measurement
+    script. This planning seam is intentionally empty until that table exists, so a
+    shadow plan records an explicit missing-measurement reason instead of guessing.
+    """
+    del base, binding, policy
+    return None
+
+
+def _diff_hunk_lines(diff_text: str) -> list[int]:
+    """Return the diff line numbers of every hunk header in ``diff_text``."""
+    from mergecraft.diff import diff_lines
+    from mergecraft.evidence.diff_coverage import parse_diff_toc
+
+    lines = diff_lines(diff_text, strip_cr=True)
+    found: list[int] = []
+    for entry in parse_diff_toc(diff_text):
+        found.extend(_hunk_headers(lines, entry.diff_start, entry.diff_end))
+    return sorted(found)
+
+
+def _candidate_entry(parts: list[dict[str, Any]], hunk_lines: list[int]) -> dict[str, Any]:
+    """Return the compact measurement view of one candidate partition."""
+    rows: list[dict[str, Any]] = []
+    for part in parts:
+        ranges = part.get("ranges") or [[part["first_line"], part["last_line"]]]
+        diff_lines = sum(last - first + 1 for first, last in ranges)
+        hunks = sum(
+            bisect_right(hunk_lines, last) - bisect_left(hunk_lines, first)
+            for first, last in ranges
+        )
+        rows.append(
+            {
+                "part": part["part"],
+                "first_line": part["first_line"],
+                "last_line": part["last_line"],
+                "ranges": ranges,
+                "hunks": hunks,
+                "diff_lines": diff_lines,
+            }
+        )
+    return {
+        "part_count": len(parts),
+        "parts": rows,
+        "max_part_hunks": max((row["hunks"] for row in rows), default=0),
+        "max_part_diff_lines": max((row["diff_lines"] for row in rows), default=0),
+    }
+
+
+def _sizing_problem(sizing: SizingResult | None) -> str | None:
+    """Return why ``sizing`` is not a valid measurement, or ``None``."""
+    if sizing is None:
+        return "no valid sizing row for the reviewer binding"
+    integers = ("max_part_hunks", "max_part_diff_lines", "completed_parts", "measured_parts")
+    values: dict[str, int] = {}
+    for field in integers:
+        value = getattr(sizing, field, None)
+        if not isinstance(value, int) or isinstance(value, bool):
+            return f"invalid sizing result: {field} must be an integer"
+        values[field] = value
+    if values["max_part_hunks"] < 1 or values["max_part_diff_lines"] < 1:
+        return "invalid sizing result: part limits must be positive"
+    if (
+        values["measured_parts"] < 1
+        or values["completed_parts"] < 0
+        or values["completed_parts"] > values["measured_parts"]
+    ):
+        return "invalid sizing result: completion counts are inconsistent"
+    cost = getattr(sizing, "cost_per_part_usd", None)
+    if cost is not None and (
+        isinstance(cost, bool)
+        or not isinstance(cost, int | float)
+        or not math.isfinite(float(cost))
+        or float(cost) < 0
+    ):
+        return "invalid sizing result: cost must be a finite non-negative number"
+    provenance = getattr(sizing, "provenance", None)
+    if not isinstance(provenance, str) or not provenance.strip():
+        return "invalid sizing result: provenance is required"
+    return None
+
+
+def _unknown_prediction(unit: str, reason: str) -> dict[str, Any]:
+    return {"value": None, "unit": unit, "provenance": f"unknown: {reason}"}
+
+
+def _unknown_predictions(reason: str) -> dict[str, Any]:
+    return {
+        "part_count": _unknown_prediction("parts", reason),
+        "completion": _unknown_prediction("rate (0..1)", reason),
+        "cost": _unknown_prediction("USD", reason),
+    }
+
+
+def build_shadow_plan(
+    *,
+    repo: str,
+    pr: int,
+    base: str,
+    head: str,
+    binding: Mapping[str, object],
+    sizing: SizingResult | None = None,
+    cutter: CutFunction = cut_partitions,
+) -> dict[str, Any]:
+    """Return a versioned, read-only shadow planning result for one pull request.
+
+    The planner reads its policy, ignore rules and run bounds from the pinned base
+    snapshot, computes the authoritative filtered diff between the merge base and the
+    head, records candidate partitions for measurement, and emits a runnable plan only
+    when a valid sizing row selects a fitting partition within the run ceiling. It
+    never invokes a model, writes a check or treats missing measurements as a guess.
+    """
+    from mergecraft.evidence.coverage import coverage_universe
+    from mergecraft.evidence.diff_coverage import parse_diff_toc
+    from mergecraft.utils.run_bounds import apply_diff_line_budget
+
+    if not isinstance(repo, str) or not repo.strip():
+        msg = "shadow plan requires a repository"
+        raise SplitReviewError(msg)
+    if not isinstance(pr, int) or isinstance(pr, bool) or pr < 1:
+        msg = "shadow plan requires a positive pull request number"
+        raise SplitReviewError(msg)
+    if not _SHA.fullmatch(base) or not _SHA.fullmatch(head):
+        msg = "shadow plan requires pinned base and head commit SHAs"
+        raise SplitReviewError(msg)
+    bound = _normalize_binding(binding)
+    settings = _base_settings(base)
+    policy = settings.review.split_review
+    merge_bases = _git("merge-base", "--all", base, head).split()
+    if len(merge_bases) != 1:
+        msg = f"expected one merge base for {base} and {head}, found {len(merge_bases)}"
+        raise SplitReviewError(msg)
+    filtered = _reviewed_diff(
+        base=base, merge_base=merge_bases[0], head=head, review=settings.review
+    )
+    hunks_total = len(coverage_universe(filtered.text))
+    added_total = sum(entry.line_count for entry in parse_diff_toc(filtered.text))
+    threshold = policy.threshold.hunks
+    qualifies = hunks_total > threshold
+    policy_reason = (
+        f"{hunks_total} changed hunks > {threshold} (review.splitReview.threshold.hunks)"
+        if qualifies
+        else f"{hunks_total} changed hunks <= {threshold} (review.splitReview.threshold.hunks)"
+    )
+    result: dict[str, Any] = {
+        "schema_version": SHADOW_PLAN_SCHEMA_VERSION,
+        "kind": SHADOW_PLAN_KIND,
+        "change_id": f"{repo}#{pr}",
+        "pull_request": {"repo": repo, "number": pr},
+        "base": {"sha": base},
+        "head": {"sha": head},
+        "merge_base": merge_bases[0],
+        "diff": {
+            "sha256": hashlib.sha256(filtered.text.encode("utf-8")).hexdigest(),
+            "hunks_total": hunks_total,
+            "added_lines_total": added_total,
+            "ignored_paths": list(filtered.ignored_paths),
+        },
+        "binding": bound,
+        "configuration": {
+            "splitReview": policy.model_dump(by_alias=True),
+            "maxDiffLines": settings.run_bounds.max_diff_lines,
+        },
+        "observed": {
+            "hunks_total": hunks_total,
+            "added_lines_total": added_total,
+            "threshold_hunks": threshold,
+        },
+        "policy": {
+            "mode": policy.mode,
+            "qualifies": qualifies,
+            "threshold_hunks": threshold,
+            "reason": policy_reason,
+        },
+        "status": "below_threshold" if not qualifies else "no_valid_sizing",
+        "reasons": [] if qualifies else [policy_reason],
+        "candidate_partitions": [],
+        "runnable_plan": None,
+        "predicted": _unknown_predictions(policy_reason),
+    }
+    if not qualifies:
+        return result
+
+    _reduced, omission = apply_diff_line_budget(
+        filtered.text, max_lines=settings.run_bounds.max_diff_lines
+    )
+    if omission is not None:
+        reason = (
+            f"the diff has {omission.original_lines} lines and runBounds.maxDiffLines is "
+            f"{settings.run_bounds.max_diff_lines}, so the reviewers would not be shown "
+            f"{len(omission.omitted_paths)} file(s); raise the limit or promote less at once"
+        )
+        result.update(status="blocked", reasons=[reason], predicted=_unknown_predictions(reason))
+        return result
+
+    hunk_lines = _diff_hunk_lines(filtered.text)
+    raw_candidates: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+    seen: set[tuple[Any, ...]] = set()
+    for requested in range(MIN_PARTS, policy.max_parts + 1):
+        parts = cutter(filtered.text, requested)
+        signature = tuple(tuple(tuple(span) for span in part.get("ranges") or []) for part in parts)
+        if signature in seen:
+            continue
+        seen.add(signature)
+        raw_candidates.append((_candidate_entry(parts, hunk_lines), parts))
+    result["candidate_partitions"] = [entry for entry, _parts in raw_candidates]
+
+    problem = _sizing_problem(sizing)
+    if problem is not None or sizing is None:
+        reason = problem or "no valid sizing row for the reviewer binding"
+        result.update(
+            status="no_valid_sizing",
+            reasons=[reason],
+            predicted=_unknown_predictions(reason),
+        )
+        return result
+
+    completion_rate = sizing.completed_parts / sizing.measured_parts
+    completion_prediction = {
+        "value": completion_rate,
+        "unit": "rate (0..1)",
+        "provenance": (
+            f"{sizing.provenance} "
+            f"({sizing.completed_parts}/{sizing.measured_parts} parts completed)"
+        ),
+    }
+    fits = [
+        (entry, parts)
+        for entry, parts in raw_candidates
+        if entry["max_part_hunks"] <= sizing.max_part_hunks
+        and entry["max_part_diff_lines"] <= sizing.max_part_diff_lines
+    ]
+    if not fits:
+        reason = (
+            f"no candidate partition fits the sizing row (max {sizing.max_part_hunks} "
+            f"hunks and {sizing.max_part_diff_lines} diff lines per part)"
+        )
+        result.update(
+            status="no_valid_plan",
+            reasons=[reason],
+            predicted={
+                "part_count": _unknown_prediction("parts", reason),
+                "completion": completion_prediction,
+                "cost": _unknown_prediction("USD", reason),
+            },
+        )
+        return result
+
+    chosen_entry, chosen_parts = min(fits, key=lambda item: item[0]["part_count"])
+    part_count = int(chosen_entry["part_count"])
+    min_runs = part_count + 1
+    if sizing.cost_per_part_usd is None:
+        cost_prediction = _unknown_prediction("USD", "the sizing result has no cost measurement")
+    else:
+        cost_prediction = {
+            "value": round(float(sizing.cost_per_part_usd) * part_count, 2),
+            "unit": "USD",
+            "provenance": (
+                f"{sizing.provenance} "
+                f"({sizing.cost_per_part_usd} USD per part x {part_count} parts)"
+            ),
+        }
+    predictions = {
+        "part_count": {
+            "value": part_count,
+            "unit": "parts",
+            "provenance": f"smallest fitting candidate for {sizing.provenance}",
+        },
+        "completion": completion_prediction,
+        "cost": cost_prediction,
+    }
+    if min_runs > policy.max_runs:
+        reason = (
+            f"a runnable plan needs at least {min_runs} runs (parts + reserved "
+            f"integration run) but review.splitReview.maxRuns is {policy.max_runs}"
+        )
+        result.update(
+            status="no_valid_plan",
+            reasons=[reason],
+            predicted={
+                "part_count": _unknown_prediction("parts", reason),
+                "completion": completion_prediction,
+                "cost": _unknown_prediction("USD", reason),
+            },
+        )
+        return result
+    result.update(
+        status="planned",
+        reasons=[],
+        predicted=predictions,
+        runnable_plan={
+            "part_count": part_count,
+            "estimated_runs": min_runs,
+            "parts": chosen_parts,
+        },
+    )
+    return result
+
+
+def _shadow_failure_result(
+    *, repo: str, pr: int, base: str, head: str, reason: str
+) -> dict[str, Any]:
+    return {
+        "schema_version": SHADOW_PLAN_SCHEMA_VERSION,
+        "kind": SHADOW_PLAN_KIND,
+        "change_id": f"{repo}#{pr}",
+        "pull_request": {"repo": repo, "number": pr},
+        "base": {"sha": base},
+        "head": {"sha": head},
+        "status": "error",
+        "policy": {"mode": "shadow", "qualifies": True, "reason": reason},
+        "reasons": [reason],
+        "candidate_partitions": [],
+        "runnable_plan": None,
+        "predicted": _unknown_predictions(reason),
+    }
+
+
+def _summary_text(text: object) -> str:
+    """Return untrusted text as one line that cannot form Markdown or HTML."""
+    value = _one_line(str(text))
+    value = (
+        value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\\", "\\\\")
+    )
+    for char in "`*_{}[]()#+-.!|~":
+        value = value.replace(char, f"\\{char}")
+    return value.replace("@", "@\u200b")
+
+
+def render_shadow_summary(result: Mapping[str, Any]) -> str:
+    """Render the operator step summary for one shadow planning result."""
+    change_id = _summary_text(result.get("change_id", "unknown"))
+    base = _summary_text((result.get("base") or {}).get("sha", "unknown"))
+    head = _summary_text((result.get("head") or {}).get("sha", "unknown"))
+    merge_base = _summary_text(result.get("merge_base", "unknown"))
+    status = _summary_text(result.get("status", "unknown"))
+    binding = result.get("binding") or {}
+    if result.get("status") == "error":
+        reason = _summary_text("; ".join(str(row) for row in result.get("reasons", [])))
+        return (
+            "### mergeCraft split shadow plan\n\n"
+            f"Shadow planning failed for {change_id} on `{head}`: {reason}\n\n"
+            "No review, check or verdict changed; the existing route is unchanged.\n"
+        )
+    lines = [
+        "### mergeCraft split shadow plan",
+        "",
+        "No review was started, no check changed, and no model call was made.",
+        "",
+        f"- Pull request: {change_id}",
+        f"- Head: `{head}` · Base: `{base}` · Merge base: `{merge_base}`",
+        f"- Status: {status}",
+    ]
+    if binding:
+        lines.append(
+            "- Binding: "
+            + ", ".join(
+                f"{field}={_summary_text(binding.get(field, 'unknown'))}"
+                for field in _BINDING_FIELDS
+            )
+        )
+    diff = result.get("diff") or {}
+    observed = result.get("observed") or {}
+    if diff:
+        ignored = [str(path) for path in diff.get("ignored_paths", [])]
+        lines.extend(
+            [
+                "",
+                "#### Observed",
+                "",
+                f"- Changed hunks: {observed.get('hunks_total', diff.get('hunks_total', 0))} "
+                f"(threshold {observed.get('threshold_hunks', 'unknown')})",
+                f"- Added lines: {observed.get('added_lines_total', diff.get('added_lines_total', 0))}",
+                f"- Diff sha256: `{_summary_text(diff.get('sha256', ''))}`",
+                f"- Ignored paths: {len(ignored)}"
+                + (
+                    " — " + "; ".join(_summary_text(path) for path in ignored[:20])
+                    if ignored
+                    else ""
+                ),
+            ]
+        )
+    predicted = result.get("predicted") or {}
+    lines.extend(["", "#### Predicted", ""])
+    for key, label in (
+        ("part_count", "Part count"),
+        ("completion", "Completion"),
+        ("cost", "Cost"),
+    ):
+        entry = predicted.get(key) or {}
+        reason = _summary_text(entry.get("provenance", "unknown"))
+        if entry.get("value") is None:
+            lines.append(f"- {label}: unknown — {reason}")
+        else:
+            lines.append(
+                f"- {label}: {_summary_text(entry['value'])} "
+                f"{_summary_text(entry.get('unit', ''))} — {reason}"
+            )
+    candidates = result.get("candidate_partitions") or []
+    lines.extend(["", "#### Candidate partitions (measurement only)", ""])
+    if candidates:
+        counts = sorted(int(entry["part_count"]) for entry in candidates)
+        lines.append(
+            f"- {len(candidates)} candidate partition(s), {counts[0]} to {counts[-1]} parts; "
+            "recorded for measurement, not runnable plans."
+        )
+    else:
+        lines.append("- none")
+    runnable = result.get("runnable_plan")
+    lines.extend(["", "#### Runnable plan", ""])
+    if isinstance(runnable, dict):
+        lines.append(
+            f"- {runnable['part_count']} parts, minimum {runnable['estimated_runs']} runs "
+            "(parts + reserved integration run)"
+        )
+        for part in runnable.get("parts", []):
+            ranges = ", ".join(f"{first}-{last}" for first, last in part.get("ranges") or [])
+            lines.append(f"- part {part['part']}: diff lines {ranges}")
+    else:
+        reasons = "; ".join(_summary_text(reason) for reason in result.get("reasons", []))
+        lines.append(f"- none — {reasons or 'not runnable'}")
+    return "\n".join(lines) + "\n"
 
 
 # ── approvals kept from an earlier run ───────────────────────────────────────
@@ -952,6 +1523,123 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     return 0
 
 
+def _has_commit(commit: str) -> bool:
+    done = subprocess.run(
+        ["git", "cat-file", "-e", f"{commit}^{{commit}}"],
+        check=False,
+        capture_output=True,
+    )
+    return done.returncode == 0
+
+
+def _ensure_commit(commit: str, *, pr: int | None, token: str = "") -> bool:
+    """Make the pinned commit object available locally, fetching it when absent."""
+    if _has_commit(commit):
+        return True
+    from mergecraft.utils.git_setup import git_env_for_token
+
+    env = git_env_for_token(token)
+    refspecs = [commit]
+    if pr is not None:
+        refspecs.append(f"refs/pull/{pr}/head")
+    for refspec in refspecs:
+        try:
+            subprocess.run(
+                ["git", "fetch", "--no-tags", "--quiet", "origin", refspec],
+                check=False,
+                capture_output=True,
+                env=env,
+                timeout=60,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if _has_commit(commit):
+            return True
+    return False
+
+
+def _shadow_failure_reason(error: SplitReviewError) -> str:
+    """Return a bounded, closed failure reason that exposes no git error or diff."""
+    text = _one_line(str(error))
+    if text.startswith("git "):
+        return "a required git read failed while planning the shadow split"
+    if "is invalid" in text or "repo settings" in text.lower():
+        return "the base configuration is invalid"
+    if "not available in the checkout" in text:
+        return "a pinned commit is not available in the checkout"
+    if "Action" in text:
+        return "the pinned Action binding is unavailable or invalid"
+    if "maxDiffLines" in text:
+        return "the diff exceeds runBounds.maxDiffLines"
+    if "no reviewable diff" in text:
+        return "the pull request has no reviewable diff"
+    if "could not be matched" in text:
+        return "the pull request diff could not be matched to its changed hunks"
+    if "binding" in text:
+        return "the reviewer binding could not be resolved"
+    return "shadow planning could not produce a plan"
+
+
+def _cmd_shadow_plan(args: argparse.Namespace) -> int:
+    """Record a shadow planning result, or nothing outside shadow mode."""
+    out_path = Path(args.out)
+    failed = False
+    result: dict[str, Any]
+    try:
+        token = os.environ.get("SHADOW_GITHUB_TOKEN", "")
+        if not _ensure_commit(args.base, pr=args.pr, token=token):
+            msg = "the pinned base commit is not available in the checkout"
+            raise SplitReviewError(msg)
+        policy = _base_settings(args.base).review.split_review
+        if policy.mode != "shadow":
+            _append("GITHUB_OUTPUT", "written=false\n")
+            return 0
+        if not _ensure_commit(args.head, pr=args.pr, token=token):
+            msg = "the pinned head commit is not available in the checkout"
+            raise SplitReviewError(msg)
+        if not _ensure_commit(args.action_sha, pr=None, token=token):
+            msg = "the pinned Action commit is not available in the checkout"
+            raise SplitReviewError(msg)
+        binding = binding_from_base(args.base, model=args.model, action_sha=args.action_sha)
+        sizing = resolve_sizing(base=args.base, binding=binding, policy=policy)
+        result = build_shadow_plan(
+            repo=args.repo,
+            pr=args.pr,
+            base=args.base,
+            head=args.head,
+            binding=binding,
+            sizing=sizing,
+        )
+    except SplitReviewError as err:
+        result = _shadow_failure_result(
+            repo=args.repo,
+            pr=args.pr,
+            base=args.base,
+            head=args.head,
+            reason=_shadow_failure_reason(err),
+        )
+        failed = True
+    if not failed and not result["policy"]["qualifies"]:
+        _append("GITHUB_OUTPUT", "written=false\n")
+        return 0
+    try:
+        out_path.write_text(json.dumps(result), encoding="utf-8")
+    except OSError as err:
+        print(
+            "::warning title=mergecraft split shadow plan::Could not write the shadow "
+            f"plan artifact ({err.__class__.__name__})."
+        )
+        _append("GITHUB_OUTPUT", "written=false\n")
+        return 1
+    _append("GITHUB_OUTPUT", "written=true\n")
+    _append("GITHUB_STEP_SUMMARY", render_shadow_summary(result))
+    if failed:
+        print(f"::warning title=mergecraft split shadow plan::{_annotation(result['reasons'][0])}")
+        return 1
+    print(f"shadow plan recorded: status={result['status']} head={result['head']['sha']}")
+    return 0
+
+
 def _cmd_record(args: argparse.Namespace) -> int:
     record = {
         "part": args.part,
@@ -1046,6 +1734,15 @@ def _parser() -> argparse.ArgumentParser:
     plan.add_argument("--change-id", default="", help="owner/repo#number")
     plan.add_argument("--out", required=True)
     plan.set_defaults(run=_cmd_plan)
+    shadow = commands.add_parser("shadow-plan")
+    shadow.add_argument("--repo", required=True)
+    shadow.add_argument("--pr", required=True, type=int)
+    shadow.add_argument("--base", required=True)
+    shadow.add_argument("--head", required=True)
+    shadow.add_argument("--action-sha", required=True)
+    shadow.add_argument("--model", required=True)
+    shadow.add_argument("--out", required=True)
+    shadow.set_defaults(run=_cmd_shadow_plan)
     record = commands.add_parser("record")
     record.add_argument("--part", required=True, type=int)
     record.add_argument("--packet", default="")
