@@ -28,7 +28,6 @@ import json
 import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date as date_type
 from pathlib import Path
 from typing import Any, Final
 
@@ -42,19 +41,11 @@ INPUT_KIND: Final = "mergecraft-split-sizing-input"
 TABLE_SCHEMA_VERSION: Final = split_review.SIZING_TABLE_SCHEMA_VERSION
 TABLE_KIND: Final = split_review.SIZING_TABLE_KIND
 METHOD: Final = split_review.SIZING_METHOD
-Z_95_ONE_SIDED: Final = split_review.SIZING_Z_95_ONE_SIDED
 MIN_SAMPLES: Final = split_review.SIZING_MIN_SAMPLES
 TARGET_COMPLETION: Final = split_review.SIZING_TARGET_COMPLETION
-_BINDING_FIELDS: Final = (
-    "model",
-    "harness",
-    "harness_version",
-    "action_image",
-    "coverage_implementation",
-)
+_BINDING_FIELDS: Final = split_review.BINDING_FIELDS
 _ELIGIBLE_RUN_KINDS: Final = frozenset({"manual", "shadow", "auto"})
 _EXCLUDED_RUN_KINDS: Final = frozenset({"fallback", "advisory"})
-_ISO_DATE: Final = 10
 
 
 class MeasurementError(ValueError):
@@ -101,33 +92,27 @@ def _require_string(value: object, where: str) -> str:
 
 
 def _require_int(value: object, where: str, *, minimum: int = 0) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
-        msg = f"{where} must be an integer >= {minimum}"
-        raise MeasurementError(msg)
-    return value
+    try:
+        return split_review.sizing_int(value, where, minimum=minimum)
+    except ValueError as err:
+        raise MeasurementError(str(err)) from err
 
 
 def _normalize_binding(value: object, where: str) -> dict[str, str]:
     binding = _require_mapping(value, where)
-    normalized: dict[str, str] = {}
-    for field in _BINDING_FIELDS:
-        normalized[field] = _require_string(binding.get(field), f"{where}.{field}")
-    return normalized
+    try:
+        return split_review.normalize_binding(binding)
+    except split_review.SplitReviewError as err:
+        msg = f"{where}: {err}"
+        raise MeasurementError(msg) from err
 
 
 def _validate_date(value: str) -> str:
-    if not isinstance(value, str) or len(value) != _ISO_DATE:
-        msg = "measurement date must be YYYY-MM-DD"
-        raise MeasurementError(msg)
     try:
-        parsed = date_type.fromisoformat(value)
+        return split_review.validate_sizing_date(value)
     except ValueError as err:
         msg = "measurement date must be YYYY-MM-DD"
         raise MeasurementError(msg) from err
-    if parsed.isoformat() != value:
-        msg = "measurement date must be YYYY-MM-DD"
-        raise MeasurementError(msg)
-    return value
 
 
 def _canonical(value: object) -> str:
@@ -136,6 +121,31 @@ def _canonical(value: object) -> str:
     except (TypeError, ValueError) as err:
         msg = "measurement input is not JSON-serializable"
         raise MeasurementError(msg) from err
+
+
+def _fingerprint(item: _Observation) -> str:
+    return _canonical(
+        {
+            "change_id": item.change_id,
+            "head_sha": item.head_sha,
+            "run_kind": item.run_kind,
+            "superseded": item.superseded,
+            "binding": item.binding,
+            "part": item.part,
+            "hunks": item.hunks,
+            "diff_lines": item.diff_lines,
+            "plan": item.plan,
+            "record": item.record,
+        }
+    )
+
+
+def _reject_conflicting_copies(group: list[_Observation], label: str) -> None:
+    fingerprints = {_fingerprint(item) for item in group}
+    if len(fingerprints) > 1:
+        digest = hashlib.sha256("\n".join(sorted(fingerprints)).encode("utf-8")).hexdigest()[:12]
+        msg = f"{label}: {len(fingerprints)} differing copies ({digest})"
+        raise MeasurementError(msg)
 
 
 def _observations(dataset: Mapping[str, Any]) -> tuple[list[_Observation], dict[str, int]]:
@@ -153,6 +163,10 @@ def _observations(dataset: Mapping[str, Any]) -> tuple[list[_Observation], dict[
     kind = dataset.get("kind")
     if kind != INPUT_KIND:
         msg = f"sizing input kind must be {INPUT_KIND!r}"
+        raise MeasurementError(msg)
+    version = dataset.get("schemaVersion")
+    if isinstance(version, bool) or not isinstance(version, int) or version != 1:
+        msg = "sizing input schemaVersion must be 1"
         raise MeasurementError(msg)
     runs = dataset.get("runs")
     if not isinstance(runs, Sequence) or isinstance(runs, (str, bytes)):
@@ -174,7 +188,7 @@ def _observations(dataset: Mapping[str, Any]) -> tuple[list[_Observation], dict[
             raise MeasurementError(msg)
         if not records:
             continue
-        run_id = str(run.get("run_id", ""))
+        run_id = _require_string(run.get("run_id"), f"runs[{run_index}].run_id")
         change_id = _require_string(run.get("change_id"), f"runs[{run_index}].change_id")
         head_sha = _require_string(run.get("head_sha"), f"runs[{run_index}].head_sha")
         run_kind = _require_string(run.get("run_kind"), f"runs[{run_index}].run_kind")
@@ -188,6 +202,20 @@ def _observations(dataset: Mapping[str, Any]) -> tuple[list[_Observation], dict[
         if not isinstance(plan_head, str) or plan_head != head_sha:
             msg = f"runs[{run_index}].head_sha must match plan.head_sha"
             raise MeasurementError(msg)
+        plan_parts = plan.get("parts")
+        if not isinstance(plan_parts, list) or not all(
+            isinstance(part, Mapping)
+            and isinstance(part.get("part"), int)
+            and not isinstance(part.get("part"), bool)
+            for part in plan_parts
+        ):
+            msg = f"runs[{run_index}].plan.parts must be a list of part objects"
+            raise MeasurementError(msg)
+        for key in ("hunks_total", "added_lines_total"):
+            value = plan.get(key)
+            if isinstance(value, bool) or not isinstance(value, int):
+                msg = f"runs[{run_index}].plan.{key} must be an integer"
+                raise MeasurementError(msg)
         raw_superseded = run.get("superseded", False)
         if not isinstance(raw_superseded, bool):
             msg = f"runs[{run_index}].superseded must be a boolean"
@@ -211,7 +239,7 @@ def _observations(dataset: Mapping[str, Any]) -> tuple[list[_Observation], dict[
                     part=_require_int(item.get("part"), f"{where}.part", minimum=1),
                     attempt=_require_int(item.get("attempt", 1), f"{where}.attempt", minimum=1),
                     evidence_id=evidence_id,
-                    hunks=_require_int(item.get("hunks"), f"{where}.hunks", minimum=1),
+                    hunks=_require_int(item.get("hunks"), f"{where}.hunks", minimum=0),
                     diff_lines=_require_int(
                         item.get("diff_lines"), f"{where}.diff_lines", minimum=1
                     ),
@@ -227,32 +255,7 @@ def _observations(dataset: Mapping[str, Any]) -> tuple[list[_Observation], dict[
     deduplicated: list[_Observation] = []
     for evidence_id in sorted(by_evidence):
         group = by_evidence[evidence_id]
-        fingerprints = {
-            _canonical(
-                {
-                    "change_id": item.change_id,
-                    "head_sha": item.head_sha,
-                    "run_kind": item.run_kind,
-                    "superseded": item.superseded,
-                    "binding": item.binding,
-                    "part": item.part,
-                    "hunks": item.hunks,
-                    "diff_lines": item.diff_lines,
-                    "plan": item.plan,
-                    "record": item.record,
-                }
-            )
-            for item in group
-        }
-        if len(fingerprints) > 1:
-            digest = hashlib.sha256("\n".join(sorted(fingerprints)).encode("utf-8")).hexdigest()[
-                :12
-            ]
-            msg = (
-                f"conflicting duplicate evidence_id {evidence_id!r}: "
-                f"{len(fingerprints)} differing copies ({digest})"
-            )
-            raise MeasurementError(msg)
+        _reject_conflicting_copies(group, f"conflicting duplicate evidence_id {evidence_id!r}")
         ordered = sorted(group, key=lambda row: (row.run_id, row.part, row.attempt))
         deduplicated.append(ordered[0])
         counts["duplicates"] += len(group) - 1
@@ -270,61 +273,38 @@ def _observations(dataset: Mapping[str, Any]) -> tuple[list[_Observation], dict[
     unique: list[_Observation] = []
     for attempt_key in sorted(attempts):
         group = attempts[attempt_key]
-        fingerprints = {
-            _canonical(
-                {
-                    "change_id": item.change_id,
-                    "head_sha": item.head_sha,
-                    "run_kind": item.run_kind,
-                    "superseded": item.superseded,
-                    "binding": item.binding,
-                    "part": item.part,
-                    "hunks": item.hunks,
-                    "diff_lines": item.diff_lines,
-                    "plan": item.plan,
-                    "record": item.record,
-                }
-            )
-            for item in group
-        }
-        if len(fingerprints) > 1:
-            digest = hashlib.sha256("\n".join(sorted(fingerprints)).encode("utf-8")).hexdigest()[
-                :12
-            ]
-            run_id, change_id, head_sha, part, attempt = attempt_key
-            msg = (
-                f"conflicting duplicate attempt {change_id}@{head_sha[:12]} "
-                f"run {run_id} part {part} attempt {attempt} ({digest})"
-            )
-            raise MeasurementError(msg)
+        run_id, change_id, head_sha, part, attempt = attempt_key
+        _reject_conflicting_copies(
+            group,
+            f"conflicting duplicate attempt {change_id}@{head_sha[:12]} "
+            f"run {run_id} part {part} attempt {attempt}",
+        )
         ordered = sorted(group, key=lambda row: row.evidence_id)
         unique.append(ordered[0])
         counts["duplicates"] += len(group) - 1
     return unique, counts
 
 
-def _is_infrastructure(record: object, part: int) -> bool:
+def _is_infrastructure(record: object) -> bool:
     if not isinstance(record, Mapping):
         return False
-    candidate = dict(record)
-    candidate.setdefault("part", part)
-    try:
-        problem = split_review._result_problem(candidate)
-    except (KeyError, TypeError, ValueError):
-        return False
-    return bool(problem and problem.startswith("the review run ended infra_error:"))
+    return split_review.infrastructure_problem(record) is not None
 
 
 def _completed(observation: _Observation) -> bool | None:
     """Return True/False for completion, or None when the part was infrastructure."""
-    if _is_infrastructure(observation.record, observation.part):
+    if _is_infrastructure(observation.record):
         return None
     record = observation.record
     if not isinstance(record, Mapping):
         return False
-    unfinished, _objections = split_review.review_part(
-        dict(observation.plan), observation.part, dict(record)
-    )
+    try:
+        unfinished, _objections = split_review.review_part(
+            dict(observation.plan), observation.part, dict(record)
+        )
+    except (KeyError, TypeError, ValueError) as err:
+        msg = f"malformed recorded part or plan: {err}"
+        raise MeasurementError(msg) from err
     return not unfinished
 
 
@@ -338,7 +318,7 @@ class _MeasuredObservation:
 def _row_for_group(
     binding: dict[str, str], observations: list[_MeasuredObservation], measurement_date: str
 ) -> dict[str, Any] | None:
-    hunk_values = sorted({item.hunks for item in observations})
+    hunk_values = sorted({item.hunks for item in observations if item.hunks >= 1})
     line_values = sorted({item.diff_lines for item in observations})
     best: tuple[int, int, int, int, float] | None = None
     for hunk_limit in hunk_values:
@@ -446,22 +426,24 @@ def _merge_inputs(paths: Sequence[Path]) -> dict[str, Any]:
         if data.get("kind") != INPUT_KIND:
             msg = f"measurement input {path} kind must be {INPUT_KIND!r}"
             raise MeasurementError(msg)
+        version = data.get("schemaVersion")
+        if isinstance(version, bool) or not isinstance(version, int) or version != 1:
+            msg = f"measurement input {path} schemaVersion must be 1"
+            raise MeasurementError(msg)
         runs = data.get("runs", [])
         if not isinstance(runs, Sequence) or isinstance(runs, (str, bytes)):
             msg = f"measurement input {path} runs must be a list"
             raise MeasurementError(msg)
         merged["runs"].extend(runs)
-        heads = data.get("current_heads", {})
-        if heads:
-            heads_map = _require_mapping(heads, "current_heads")
-            for change_id, head in heads_map.items():
-                key = str(change_id)
-                value = _require_string(head, "current_heads value")
-                existing = merged["current_heads"].get(key)
-                if existing is not None and existing != value:
-                    msg = f"conflicting current_heads for {key}"
-                    raise MeasurementError(msg)
-                merged["current_heads"][key] = value
+        heads_map = _require_mapping(data.get("current_heads", {}), "current_heads")
+        for change_id, head in heads_map.items():
+            key = _require_string(change_id, "current_heads key")
+            value = _require_string(head, "current_heads value")
+            existing = merged["current_heads"].get(key)
+            if existing is not None and existing != value:
+                msg = f"conflicting current_heads for {key}"
+                raise MeasurementError(msg)
+            merged["current_heads"][key] = value
     return merged
 
 

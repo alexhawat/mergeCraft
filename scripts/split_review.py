@@ -102,7 +102,7 @@ _SIZING_ROW_KEYS: Final = frozenset(
 _SIZING_ROW_OPTIONAL_KEYS: Final = frozenset({"cost_per_part_usd"})
 _IMAGE_DIGEST: Final = re.compile(r"^sha256:[0-9a-f]{64}$")
 COVERAGE_IMPLEMENTATION: Final = "mergecraft-coverage-v1"
-_BINDING_FIELDS: Final = (
+BINDING_FIELDS: Final = (
     "model",
     "harness",
     "harness_version",
@@ -497,13 +497,13 @@ def _base_file(base: str, relative: str) -> str | None:
     return _git("show", f"{base}:{relative}")
 
 
-def _normalize_binding(binding: Mapping[str, object]) -> dict[str, str]:
+def normalize_binding(binding: Mapping[str, object]) -> dict[str, str]:
     """Return the required reviewer-binding fields, refusing an incomplete one."""
     if not isinstance(binding, Mapping):
         msg = "split plan binding must be a mapping"
         raise SplitReviewError(msg)
     normalized: dict[str, str] = {}
-    for field in _BINDING_FIELDS:
+    for field in BINDING_FIELDS:
         value = binding.get(field)
         if not isinstance(value, str) or not value.strip():
             msg = f"split plan binding.{field} is required"
@@ -565,7 +565,7 @@ def binding_from_base(base: str, *, model: str, action_sha: str) -> dict[str, st
     if not isinstance(version, str) or not version.strip():
         msg = f"the pinned Action commit has an invalid version for {package}"
         raise SplitReviewError(msg)
-    return _normalize_binding(
+    return normalize_binding(
         {
             "model": model.strip(),
             "harness": harness,
@@ -574,6 +574,41 @@ def binding_from_base(base: str, *, model: str, action_sha: str) -> dict[str, st
             "coverage_implementation": COVERAGE_IMPLEMENTATION,
         }
     )
+
+
+def sizing_int(value: object, where: str, *, minimum: int = 0) -> int:
+    """Return an integer meeting the sizing contract, or raise ``ValueError``."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        msg = f"{where} must be an integer >= {minimum}"
+        raise ValueError(msg)
+    return value
+
+
+def validate_sizing_date(value: object) -> str:
+    """Return an ISO ``YYYY-MM-DD`` date string, or raise ``ValueError``."""
+    if not isinstance(value, str) or len(value) != 10:
+        msg = "date must be YYYY-MM-DD"
+        raise ValueError(msg)
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError as err:
+        msg = "date must be YYYY-MM-DD"
+        raise ValueError(msg) from err
+    if parsed.isoformat() != value:
+        msg = "date must be YYYY-MM-DD"
+        raise ValueError(msg)
+    return value
+
+
+def _finite_number(value: object) -> float | None:
+    """Return ``value`` as a finite float, or ``None`` for bools/non-numbers/overflow."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        number = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
 
 
 def _table_string(row: Mapping[str, Any], field: str, where: str) -> str:
@@ -586,14 +621,6 @@ def _table_string(row: Mapping[str, Any], field: str, where: str) -> str:
         or "\r" in value
     ):
         msg = f"{where}.{field} must be a non-empty single-line string"
-        raise ValueError(msg)
-    return value
-
-
-def _table_int(row: Mapping[str, Any], field: str, where: str, *, minimum: int) -> int:
-    value = row.get(field)
-    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
-        msg = f"{where}.{field} must be an integer >= {minimum}"
         raise ValueError(msg)
     return value
 
@@ -615,7 +642,11 @@ def validate_sizing_table(data: object) -> dict[str, Any]:
         msg = f"sizing table fields differ (missing: {missing}; extra: {extra})"
         raise ValueError(msg)
     version = data.get("schemaVersion")
-    if isinstance(version, bool) or version != SIZING_TABLE_SCHEMA_VERSION:
+    if (
+        isinstance(version, bool)
+        or not isinstance(version, int)
+        or version != SIZING_TABLE_SCHEMA_VERSION
+    ):
         msg = f"sizing table schemaVersion must be {SIZING_TABLE_SCHEMA_VERSION}"
         raise ValueError(msg)
     if data.get("kind") != SIZING_TABLE_KIND:
@@ -625,16 +656,15 @@ def validate_sizing_table(data: object) -> dict[str, Any]:
         msg = f"sizing table method must be {SIZING_METHOD!r}"
         raise ValueError(msg)
     min_samples = data.get("minSamples")
-    if isinstance(min_samples, bool) or min_samples != SIZING_MIN_SAMPLES:
+    if (
+        isinstance(min_samples, bool)
+        or not isinstance(min_samples, int)
+        or min_samples != SIZING_MIN_SAMPLES
+    ):
         msg = f"sizing table minSamples must be {SIZING_MIN_SAMPLES}"
         raise ValueError(msg)
-    target = data.get("targetCompletion")
-    if (
-        isinstance(target, bool)
-        or not isinstance(target, int | float)
-        or not math.isfinite(float(target))
-        or abs(float(target) - SIZING_TARGET_COMPLETION) > 1e-12
-    ):
+    target = _finite_number(data.get("targetCompletion"))
+    if target is None or abs(target - SIZING_TARGET_COMPLETION) > 1e-12:
         msg = f"sizing table targetCompletion must be {SIZING_TARGET_COMPLETION}"
         raise ValueError(msg)
     rows = data.get("rows")
@@ -658,7 +688,7 @@ def validate_sizing_table(data: object) -> dict[str, Any]:
             )
             msg = f"{where} fields differ (missing: {missing}; extra: {extra})"
             raise ValueError(msg)
-        identity = tuple(_table_string(row_value, field, where) for field in _BINDING_FIELDS)
+        identity = tuple(_table_string(row_value, field, where) for field in BINDING_FIELDS)
         if not _IMAGE_DIGEST.fullmatch(identity[3]):
             msg = f"{where}.action_image must be a sha256 digest"
             raise ValueError(msg)
@@ -666,23 +696,23 @@ def validate_sizing_table(data: object) -> dict[str, Any]:
             msg = f"{where} duplicates another row for the same binding"
             raise ValueError(msg)
         seen.add(identity)
-        _table_int(row_value, "max_part_hunks", where, minimum=1)
-        _table_int(row_value, "max_part_diff_lines", where, minimum=1)
-        measured = _table_int(row_value, "measured_parts", where, minimum=SIZING_MIN_SAMPLES)
-        completed = _table_int(row_value, "completed_parts", where, minimum=0)
+        sizing_int(row_value.get("max_part_hunks"), f"{where}.max_part_hunks", minimum=1)
+        sizing_int(row_value.get("max_part_diff_lines"), f"{where}.max_part_diff_lines", minimum=1)
+        measured = sizing_int(
+            row_value.get("measured_parts"), f"{where}.measured_parts", minimum=SIZING_MIN_SAMPLES
+        )
+        completed = sizing_int(
+            row_value.get("completed_parts"), f"{where}.completed_parts", minimum=0
+        )
         if completed > measured:
             msg = f"{where}.completed_parts cannot exceed measured_parts"
             raise ValueError(msg)
-        lower = row_value.get("lower_bound")
-        if (
-            isinstance(lower, bool)
-            or not isinstance(lower, int | float)
-            or not math.isfinite(float(lower))
-        ):
+        lower = _finite_number(row_value.get("lower_bound"))
+        if lower is None:
             msg = f"{where}.lower_bound must be a finite number"
             raise ValueError(msg)
         expected = wilson_lower_bound(completed, measured)
-        if abs(float(lower) - expected) > 1e-9:
+        if abs(lower - expected) > 1e-9:
             msg = f"{where}.lower_bound does not match the recorded completion counts"
             raise ValueError(msg)
         if expected < SIZING_TARGET_COMPLETION:
@@ -691,34 +721,24 @@ def validate_sizing_table(data: object) -> dict[str, Any]:
         if row_value.get("method") != SIZING_METHOD:
             msg = f"{where}.method must be {SIZING_METHOD!r}"
             raise ValueError(msg)
-        measured_on = row_value.get("date")
-        if not isinstance(measured_on, str) or len(measured_on) != 10:
-            msg = f"{where}.date must be YYYY-MM-DD"
-            raise ValueError(msg)
         try:
-            parsed_date = date.fromisoformat(measured_on)
+            validate_sizing_date(row_value.get("date"))
         except ValueError as err:
             msg = f"{where}.date must be YYYY-MM-DD"
             raise ValueError(msg) from err
-        if parsed_date.isoformat() != measured_on:
-            msg = f"{where}.date must be YYYY-MM-DD"
-            raise ValueError(msg)
-        cost = row_value.get("cost_per_part_usd")
-        if cost is not None and (
-            isinstance(cost, bool)
-            or not isinstance(cost, int | float)
-            or not math.isfinite(float(cost))
-            or float(cost) < 0
-        ):
-            msg = f"{where}.cost_per_part_usd must be a finite non-negative number"
-            raise ValueError(msg)
+        cost_value = row_value.get("cost_per_part_usd")
+        if cost_value is not None:
+            cost = _finite_number(cost_value)
+            if cost is None or cost < 0:
+                msg = f"{where}.cost_per_part_usd must be a finite non-negative number"
+                raise ValueError(msg)
     return dict(data)
 
 
 def resolve_sizing_row(*, base: str, binding: Mapping[str, str], policy: Any) -> SizingResolution:
     """Read the committed sizing table from ``base`` and resolve the exact binding."""
     try:
-        normalized = _normalize_binding(binding)
+        normalized = normalize_binding(binding)
     except SplitReviewError as err:
         return SizingResolution(None, f"sizing binding is invalid: {err}")
     path = getattr(policy, "sizing", "")
@@ -733,13 +753,11 @@ def resolve_sizing_row(*, base: str, binding: Mapping[str, str], policy: Any) ->
         return SizingResolution(None, f"sizing table {path} is invalid: not valid JSON ({err})")
     try:
         table = validate_sizing_table(loaded)
-    except (ValueError, SplitReviewError) as err:
+    except ValueError as err:
         return SizingResolution(None, f"sizing table {path} is invalid: {err}")
     rows = table["rows"]
-    if not rows:
-        return SizingResolution(None, f"no sizing row matches the exact reviewer binding in {path}")
     for row in rows:
-        if all(row[field] == normalized[field] for field in _BINDING_FIELDS):
+        if all(row[field] == normalized[field] for field in BINDING_FIELDS):
             completed = int(row["completed_parts"])
             measured = int(row["measured_parts"])
             cost = row.get("cost_per_part_usd")
@@ -883,7 +901,7 @@ def build_shadow_plan(
     if not _SHA.fullmatch(base) or not _SHA.fullmatch(head):
         msg = "shadow plan requires pinned base and head commit SHAs"
         raise SplitReviewError(msg)
-    bound = _normalize_binding(binding)
+    bound = normalize_binding(binding)
     settings = _base_settings(base)
     policy = settings.review.split_review
     merge_bases = _git("merge-base", "--all", base, head).split()
@@ -992,13 +1010,12 @@ def build_shadow_plan(
     ]
     if not fits:
         reason = (
-            f"no candidate partition between {MIN_PARTS} and maxParts ({policy.max_parts}) "
-            f"fits the sizing row (max {sizing.max_part_hunks} hunks and "
-            f"{sizing.max_part_diff_lines} diff lines per part)"
+            f"no candidate partition fits the sizing row (max {sizing.max_part_hunks} "
+            f"hunks and {sizing.max_part_diff_lines} diff lines per part)"
         )
         result.update(
             status="no_valid_plan",
-            reasons=[reason],
+            reasons=[f"{reason} (tried counts through maxParts={policy.max_parts})"],
             predicted={
                 "part_count": _unknown_prediction("parts", reason),
                 "completion": completion_prediction,
@@ -1117,7 +1134,7 @@ def render_shadow_summary(result: Mapping[str, Any]) -> str:
             "- Binding: "
             + ", ".join(
                 f"{field}={_summary_text(binding.get(field, 'unknown'))}"
-                for field in _BINDING_FIELDS
+                for field in BINDING_FIELDS
             )
         )
     diff = result.get("diff") or {}
@@ -1296,6 +1313,20 @@ def _overlap(left: list[Row], right: list[Row]) -> list[Row]:
         for other_start, other_end in by_path.get(path, [])
         if start <= other_end and other_start <= end
     ]
+
+
+def infrastructure_problem(record: Mapping[str, Any]) -> str | None:
+    """Return why a recorded run ended on infrastructure failure, or ``None``."""
+    if record.get("outcome") == "success":
+        return None
+    try:
+        result = json.loads(record.get("result") or "")
+        outcome, message = result["outcome"], str(result["error"]["message"])
+    except (ValueError, KeyError, TypeError):
+        return None
+    if outcome == "infra_error" and not _REFUSED.match(message):
+        return message[:300] or "infrastructure failure"
+    return None
 
 
 def _result_problem(record: dict[str, Any]) -> str | None:
