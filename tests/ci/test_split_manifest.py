@@ -9,6 +9,11 @@ from __future__ import annotations
 
 import importlib
 import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -72,7 +77,6 @@ def _owner_pair(edge: dict[str, Any]) -> list[int]:
     return sorted([edge["from"]["part"], edge["to"]["part"]])
 
 
-@pytest.mark.xfail(reason="green after W3: deterministic crossing manifest", strict=False)
 def test_test_convention_connects_changed_test_and_source_parts() -> None:
     test_path, source_path = "tests/unit/test_calc.py", "src/calc.py"
     diff, parts = _parts((test_path, 120), (source_path, 120))
@@ -100,7 +104,6 @@ def test_test_convention_connects_changed_test_and_source_parts() -> None:
     assert edge["id"]
 
 
-@pytest.mark.xfail(reason="green after W3: deterministic crossing manifest", strict=False)
 def test_changed_python_imports_connect_importer_and_imported_module() -> None:
     core_path, caller_path = "pkg/core.py", "pkg/caller.py"
     diff, parts = _parts((core_path, 120), (caller_path, 120))
@@ -128,7 +131,6 @@ def test_changed_python_imports_connect_importer_and_imported_module() -> None:
     assert caller_path in edge["question"]
 
 
-@pytest.mark.xfail(reason="green after W3: deterministic crossing manifest", strict=False)
 def test_a_deleted_import_still_records_the_crossing_edge() -> None:
     core_path, caller_path = "pkg/core.py", "pkg/caller.py"
     diff, parts = _parts((core_path, 120), (caller_path, 120))
@@ -148,7 +150,6 @@ def test_a_deleted_import_still_records_the_crossing_edge() -> None:
     assert found[0]["evidence"] == "base"
 
 
-@pytest.mark.xfail(reason="green after W3: deterministic crossing manifest", strict=False)
 def test_removed_settings_field_connects_changed_reader() -> None:
     settings_path, reader_path = (
         "src/mergecraft/config/settings.py",
@@ -178,7 +179,6 @@ def test_removed_settings_field_connects_changed_reader() -> None:
     assert "old_field" in edge["question"] or "oldField" in edge["question"]
 
 
-@pytest.mark.xfail(reason="green after W3: deterministic crossing manifest", strict=False)
 def test_changed_workflow_and_action_inputs_connect_consumers() -> None:
     workflow_path = ".github/workflows/demo.yml"
     action_path = "action.yml"
@@ -214,7 +214,6 @@ def test_changed_workflow_and_action_inputs_connect_consumers() -> None:
     assert any("token-format" in edge["question"] for edge in workflow_edges)
 
 
-@pytest.mark.xfail(reason="green after W3: deterministic crossing manifest", strict=False)
 def test_unchanged_consumer_of_a_changed_public_symbol_is_listed() -> None:
     core_path, app_path = "pkg/core.py", "pkg/app.py"
     diff, parts = _parts((core_path, 120), ("pkg/other.py", 120))
@@ -240,7 +239,6 @@ def test_unchanged_consumer_of_a_changed_public_symbol_is_listed() -> None:
     assert any(consumer["path"] == app_path for consumer in entry["consumers"])
 
 
-@pytest.mark.xfail(reason="green after W3: deterministic crossing manifest", strict=False)
 def test_unsupported_file_is_marked_edges_unknown_without_blocking() -> None:
     python_path, ruby_path = "pkg/core.py", "lib/thing.rb"
     diff, parts = _parts((python_path, 120), (ruby_path, 120))
@@ -257,7 +255,6 @@ def test_unsupported_file_is_marked_edges_unknown_without_blocking() -> None:
     assert manifest["edges"] == []
 
 
-@pytest.mark.xfail(reason="green after W3: deterministic crossing manifest", strict=False)
 def test_duplicate_edges_are_deduplicated_and_order_is_stable() -> None:
     core_path, caller_path = "pkg/core.py", "pkg/caller.py"
     diff, parts = _parts((core_path, 120), (caller_path, 120))
@@ -284,7 +281,6 @@ def test_duplicate_edges_are_deduplicated_and_order_is_stable() -> None:
     assert json.dumps(first, sort_keys=True) == json.dumps(second, sort_keys=True)
 
 
-@pytest.mark.xfail(reason="green after W3: deterministic crossing manifest", strict=False)
 def test_model_question_to_drop_an_edge_keeps_every_required_edge() -> None:
     core_path, caller_path = "pkg/core.py", "pkg/caller.py"
     diff, parts = _parts((core_path, 120), (caller_path, 120))
@@ -319,7 +315,6 @@ def test_model_question_to_drop_an_edge_keeps_every_required_edge() -> None:
     )
 
 
-@pytest.mark.xfail(reason="green after W3: deterministic crossing manifest", strict=False)
 def test_shadow_plan_reports_import_edges_and_parsing_cost(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -383,3 +378,327 @@ def test_shadow_plan_reports_import_edges_and_parsing_cost(
     assert "bytes" in summary.lower()
     serialized = json.dumps(result)
     assert "return extra" not in serialized
+
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_SCRIPT = _REPO_ROOT / "scripts" / "split_review.py"
+
+
+def _fill(text: str) -> str:
+    return text + "".join(f"# filler line {number}\n" for number in range(35))
+
+
+def _make_cli_repo(tmp_path: Path) -> tuple[Path, str, str, Path]:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git_log = tmp_path / "git.log"
+
+    def git(*args: str) -> str:
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+        return subprocess.run(
+            ["git", *identity, *args],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+    def write(relative: str, data: str | bytes) -> None:
+        target = repo / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(data, bytes):
+            target.write_bytes(data)
+        else:
+            target.write_text(data, encoding="utf-8")
+
+    git("init", "-q", "-b", "base")
+    write(
+        ".mergecraft/config.yaml",
+        "models:\n- opencode-go/deepseek-v4.1-flash\nproviders:\n- label: opencode-go\n"
+        "  harness: opencode\n  envIndex: 9\nreview:\n  splitReview:\n    mode: shadow\n"
+        "    threshold:\n      hunks: 1\n",
+    )
+    write(
+        "action.yml",
+        'runs:\n  using: docker\n  image: "docker://ghcr.io/alexhawat/mergecraft@sha256:'
+        + "a" * 64
+        + '"\n',
+    )
+    write(
+        "docker/agent-clis/package.json",
+        json.dumps({"dependencies": {"@opencode/cli": "2.5.1"}}),
+    )
+    for number in range(250):
+        write(f"src/bulk/mod_{number:03d}.py", f"def helper_{number}():\n    return {number}\n")
+    write("src/pkg/core.py", "def value():\n    return 1\n")
+    write("src/pkg/caller.py", "from pkg.core import value\n\nprint(value())\n")
+    write("src/pkg/old_caller.py", "from pkg.core import value\n\nprint(value())\n")
+    write("src/pkg/模块.py", "def label():\n    return 'base'\n")
+    write("src/consumer.py", "from pkg.core import value\n\nprint(value())\n")
+    write(
+        "tests/test_core.py",
+        "from pkg.core import value\n\ndef test_value():\n    assert value() == 1\n",
+    )
+    write(
+        "src/mergecraft/config/settings.py",
+        "class Demo:\n    old_field: int = Field(alias='oldField')\n",
+    )
+    write("src/app/use.py", "def read(settings):\n    return settings.oldField\n")
+    write(
+        ".github/workflows/demo.yml",
+        "on:\n  workflow_dispatch:\n    inputs:\n      mode:\n        type: string\n",
+    )
+    write("scripts/run.py", "MODE = 'inputs.mode'\n")
+    write("lib/thing.rb", "puts 1\n")
+    write("assets/data.bin", b"\x00\xff\xfeold-binary")
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    git("switch", "-qc", "head")
+    write("src/pkg/core.py", _fill("def value(extra):\n    return extra\n"))
+    write("src/pkg/caller.py", _fill("from pkg.core import value\n\nprint(value(2))\n"))
+    write("a_importer.py", _fill("from pkg.core import value\n\nprint(value(3))\n"))
+    write("src/pkg/old_caller.py", _fill("print('done')\n"))
+    write(
+        "src/pkg/模块.py",
+        _fill("from pkg.core import value\n\ndef label():\n    return value('unicode')\n"),
+    )
+    write(
+        "tests/test_core.py",
+        _fill("from pkg.core import value\n\ndef test_value():\n    assert value(2) == 2\n"),
+    )
+    write(
+        "src/mergecraft/config/settings.py",
+        _fill("class Demo:\n    new_field: int = Field(alias='newField')\n"),
+    )
+    write("src/app/use.py", _fill("def read(settings):\n    return settings.newField\n"))
+    write(
+        ".github/workflows/demo.yml",
+        _fill(
+            "on:\n  workflow_dispatch:\n    inputs:\n      run_mode:\n        type: string\n"
+        ).replace("# filler line", "# filler line"),
+    )
+    write("scripts/run.py", _fill("MODE = 'inputs.run_mode'\n"))
+    write("lib/thing.rb", "# filler line\nputs 2\n")
+    write("assets/data.bin", b"\x00\xff\xfenew-binary" * 40)
+    git("add", "-A")
+    git("commit", "-qm", "head")
+    head = git("rev-parse", "HEAD")
+    return repo, base, head, git_log
+
+
+def test_actual_cli_plan_and_shadow_handle_binary_unicode_and_tree_size(
+    tmp_path: Path,
+) -> None:
+    repo, base, head, git_log = _make_cli_repo(tmp_path)
+    real_git = shutil.which("git")
+    assert real_git is not None
+    wrapper_dir = tmp_path / "bin"
+    wrapper_dir.mkdir()
+    wrapper = wrapper_dir / "git"
+    wrapper.write_text(
+        f'#!/bin/sh\necho "$@" >> "$GIT_LOG"\nexec {shlex.quote(real_git)} "$@"\n',
+        encoding="utf-8",
+    )
+    wrapper.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{wrapper_dir}{os.pathsep}{os.environ.get('PATH', '/usr/bin:/bin')}",
+        "GIT_LOG": str(git_log),
+    }
+    plan_path = tmp_path / "plan.json"
+    git_log.write_text("", encoding="utf-8")
+    planned = subprocess.run(
+        [
+            sys.executable,
+            str(_SCRIPT),
+            "plan",
+            "--base",
+            base,
+            "--head",
+            head,
+            "--parts",
+            "20",
+            "--change-id",
+            "acme/demo#7",
+            "--out",
+            str(plan_path),
+        ],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert planned.returncode == 0, planned.stderr
+    log_lines = git_log.read_text(encoding="utf-8").splitlines()
+    assert any("cat-file --batch" in line for line in log_lines)
+    assert sum(1 for line in log_lines if line.startswith("show ")) <= 2
+    assert sum(1 for line in log_lines if "-z --full-tree" in line) >= 2
+    manifest = json.loads(plan_path.read_text(encoding="utf-8"))["manifest"]
+    files = {entry["path"]: entry for entry in manifest["files"]}
+    assert files["assets/data.bin"]["edges"] == "unknown"
+    assert files["lib/thing.rb"]["edges"] == "unknown"
+    assert files["src/pkg/模块.py"]["edges"] == "known"
+    assert {edge["kind"] for edge in manifest["edges"]} == {
+        "config_field",
+        "python_import",
+        "test_convention",
+        "workflow_input",
+    }
+    unicode_edges = [
+        edge
+        for edge in manifest["edges"]
+        if "src/pkg/模块.py" in {edge["from"]["path"], edge["to"]["path"]}
+    ]
+    assert unicode_edges
+    assert any(edge.get("evidence") == "base" for edge in manifest["edges"])
+    assert any(
+        row["symbol"] == "value"
+        and [consumer["path"] for consumer in row["consumers"]] == ["src/consumer.py"]
+        for row in manifest["unchanged_consumers"]
+    )
+    assert manifest["cost"]["files_parsed"] >= 250
+
+    output = tmp_path / "output"
+    summary = tmp_path / "summary.md"
+    output.write_text("", encoding="utf-8")
+    summary.write_text("", encoding="utf-8")
+    shadow_path = tmp_path / "shadow.json"
+    shadow_env = {
+        **env,
+        "GITHUB_OUTPUT": str(output),
+        "GITHUB_STEP_SUMMARY": str(summary),
+    }
+    shadowed = subprocess.run(
+        [
+            sys.executable,
+            str(_SCRIPT),
+            "shadow-plan",
+            "--repo",
+            "acme/demo",
+            "--pr",
+            "7",
+            "--base",
+            base,
+            "--head",
+            head,
+            "--action-sha",
+            base,
+            "--model",
+            "opencode-go/deepseek-v4.1-flash",
+            "--out",
+            str(shadow_path),
+        ],
+        cwd=repo,
+        env=shadow_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert shadowed.returncode == 0, shadowed.stderr
+    shadow = json.loads(shadow_path.read_text(encoding="utf-8"))
+    shadow_files = {entry["path"]: entry for entry in shadow["manifest"]["files"]}
+    assert shadow_files["assets/data.bin"]["edges"] == "unknown"
+    assert shadow_files["src/pkg/模块.py"]["edges"] == "known"
+    assert shadow["crossing"]["import_edges"] >= 1
+    assert shadow["crossing"]["cost"]["files_parsed"] >= 250
+    summary_text = summary.read_text(encoding="utf-8")
+    assert "Crossing manifest" in summary_text
+    assert "Import edges" in summary_text
+    assert "files parsed" in summary_text
+
+
+def test_staged_isolated_commands_need_no_manifest_module(tmp_path: Path) -> None:
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    shutil.copy(_SCRIPT, stage / "split_review.py")
+    head = "a" * 40
+    plan = {
+        "head_sha": head,
+        "hunks_total": 1,
+        "parts": [
+            {
+                "part": 1,
+                "first_line": 1,
+                "last_line": 4,
+                "ranges": [[1, 4]],
+                "rows": [["a.py", 1, 1]],
+            }
+        ],
+    }
+    (stage / "split-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    recorded = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "split_review.py",
+            "record",
+            "--part",
+            "1",
+            "--out",
+            "part-1.json",
+        ],
+        cwd=stage,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert recorded.returncode == 0, recorded.stderr
+    checked = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "split_review.py",
+            "check-part",
+            "--plan",
+            "split-plan.json",
+            "--head",
+            head,
+            "--part",
+            "1",
+            "--record",
+            "part-1.json",
+        ],
+        cwd=stage,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert checked.returncode == 1
+    assert "no evidence packet" in checked.stdout
+    assert "split_manifest" not in checked.stdout + checked.stderr
+    output = stage / "output"
+    output.write_text("", encoding="utf-8")
+    verdict = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "split_review.py",
+            "verdict",
+            "--plan",
+            "split-plan.json",
+            "--head",
+            head,
+            "--records",
+            ".",
+            "--parts-result",
+            "success",
+            "--repo",
+            "o/r",
+            "--pr",
+            "1",
+        ],
+        cwd=stage,
+        env={**os.environ, "GITHUB_OUTPUT": str(output)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert verdict.returncode == 1
+    assert "combined verdict: neutral" in verdict.stdout
+    assert output.read_text(encoding="utf-8").splitlines() == [
+        "approval_verdict=neutral",
+        f"approval_head_sha={head}",
+    ]
+    assert "split_manifest" not in verdict.stdout + verdict.stderr

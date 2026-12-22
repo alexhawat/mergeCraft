@@ -33,3 +33,11 @@ provider, credential or network call is made.
 - The removal-hunk control asserts every part starts at a file section start rather
   than allowing an addition-only hunk to be cut; the oversized-hunk fixture commits
   its synthetic file so both pinned SHAs are real.
+- Actual CLI plan and shadow-plan commands are exercised against a synthetic git
+  repository with 250 unchanged Python modules, a changed binary blob with NUL and
+  non-UTF-8 bytes, a Unicode path and changed edges of every kind; a git wrapper
+  proves tree reading batches with `git cat-file --batch`, uses NUL-separated
+  `ls-tree -z`, and keeps direct `git show` calls to base policy reads only.
+- An isolated `python -I split_review.py` staging directory containing only
+  `split_review.py` and the plan runs `record`, `check-part` and `verdict` without
+  importing the manifest module, keeping the staged job requirements unchanged.
