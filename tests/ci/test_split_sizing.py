@@ -207,9 +207,13 @@ def _many_runs(
         for index in range(count)
     ]
     runs: list[dict[str, Any]] = []
+    kwargs = dict(run_kwargs)
+    prefix = kwargs.pop("evidence_prefix", None)
     for offset in range(0, count, 2):
         chunk = observations[offset : offset + 2]
-        runs.append(_run(offset // 2 + 1, chunk, **run_kwargs))
+        run_id = offset // 2 + 1
+        run_prefix = f"{prefix}-{run_id}" if prefix else f"run-{run_id}"
+        runs.append(_run(run_id, chunk, evidence_prefix=run_prefix, **kwargs))
     return runs
 
 
@@ -395,7 +399,6 @@ def _files(count: int) -> tuple[dict[str, str], dict[str, str]]:
 # ── W1.1 measurement reducer ────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(reason="green after W2: measured completion reducer", strict=False)
 def test_wilson_one_sided_lower_bound_frozen_vectors() -> None:
     module = _measure_module()
     lower = module.wilson_lower_bound
@@ -414,7 +417,6 @@ def test_wilson_one_sided_lower_bound_frozen_vectors() -> None:
     assert accepted["table"]["rows"][0]["completed_parts"] == 187
 
 
-@pytest.mark.xfail(reason="green after W2: measured completion reducer", strict=False)
 def test_measure_rejects_199_observations() -> None:
     module = _measure_module()
     result = module.measure(_dataset(_many_runs(199)), date=_DATE)
@@ -422,7 +424,6 @@ def test_measure_rejects_199_observations() -> None:
     assert result["counts"]["eligible"] == 199
 
 
-@pytest.mark.xfail(reason="green after W2: measured completion reducer", strict=False)
 def test_measure_rejects_200_parts_below_lower_bound() -> None:
     module = _measure_module()
     result = module.measure(_dataset(_many_runs(200, completed=180)), date=_DATE)
@@ -431,7 +432,6 @@ def test_measure_rejects_200_parts_below_lower_bound() -> None:
     assert result["counts"]["completed"] == 180
 
 
-@pytest.mark.xfail(reason="green after W2: measured completion reducer", strict=False)
 def test_measure_accepts_qualifying_cohort_with_row_provenance() -> None:
     module = _measure_module()
     dataset = _dataset(_many_runs(200, completed=190))
@@ -457,7 +457,6 @@ def test_measure_accepts_qualifying_cohort_with_row_provenance() -> None:
     assert result["table"]["targetCompletion"] == pytest.approx(0.9)
 
 
-@pytest.mark.xfail(reason="green after W2: measured completion reducer", strict=False)
 def test_measure_counts_completed_objection_as_completed() -> None:
     module = _measure_module()
     runs = _many_runs(200)
@@ -470,7 +469,6 @@ def test_measure_counts_completed_objection_as_completed() -> None:
     assert result["table"]["rows"][0]["completed_parts"] == 200
 
 
-@pytest.mark.xfail(reason="green after W2: measured completion reducer", strict=False)
 def test_measure_counts_budget_exhaustion_as_unfinished() -> None:
     module = _measure_module()
     runs = _many_runs(200)
@@ -485,7 +483,6 @@ def test_measure_counts_budget_exhaustion_as_unfinished() -> None:
     assert result["table"]["rows"][0]["completed_parts"] == 199
 
 
-@pytest.mark.xfail(reason="green after W2: measured completion reducer", strict=False)
 def test_measure_rejects_unfinished_reviews_against_completion() -> None:
     module = _measure_module()
     runs = _many_runs(200, completed=180)
@@ -494,7 +491,6 @@ def test_measure_rejects_unfinished_reviews_against_completion() -> None:
     assert result["table"]["rows"] == []
 
 
-@pytest.mark.xfail(reason="green after W2: measured completion reducer", strict=False)
 def test_measure_deduplicates_attempts_by_evidence_identity() -> None:
     module = _measure_module()
     runs = _many_runs(200)
@@ -507,7 +503,6 @@ def test_measure_deduplicates_attempts_by_evidence_identity() -> None:
     assert result["table"]["rows"][0]["measured_parts"] == 200
 
 
-@pytest.mark.xfail(reason="green after W2: measured completion reducer", strict=False)
 def test_measure_duplicate_does_not_supply_the_200th_observation() -> None:
     module = _measure_module()
     runs = _many_runs(199)
@@ -520,7 +515,6 @@ def test_measure_duplicate_does_not_supply_the_200th_observation() -> None:
     assert result["table"]["rows"] == []
 
 
-@pytest.mark.xfail(reason="green after W2: measured completion reducer", strict=False)
 def test_measure_duplicate_incomplete_attempt_still_counts_against_completion() -> None:
     module = _measure_module()
     runs = _many_runs(200, completed=180)
@@ -535,7 +529,6 @@ def test_measure_duplicate_incomplete_attempt_still_counts_against_completion() 
     assert result["table"]["rows"] == []
 
 
-@pytest.mark.xfail(reason="green after W2: measured completion reducer", strict=False)
 def test_measure_conflicting_duplicate_evidence_is_rejected_deterministically() -> None:
     module = _measure_module()
     runs = _many_runs(200)
@@ -553,7 +546,6 @@ def test_measure_conflicting_duplicate_evidence_is_rejected_deterministically() 
     assert messages[0] == messages[1]
 
 
-@pytest.mark.xfail(reason="green after W2: measured completion reducer", strict=False)
 def test_measure_excludes_provider_outage_with_separate_count() -> None:
     module = _measure_module()
     runs = _many_runs(200)
@@ -571,7 +563,6 @@ def test_measure_excludes_provider_outage_with_separate_count() -> None:
     assert result["table"]["rows"][0]["measured_parts"] == 200
 
 
-@pytest.mark.xfail(reason="green after W2: measured completion reducer", strict=False)
 def test_measure_excludes_superseded_head_with_separate_count() -> None:
     module = _measure_module()
     current = _many_runs(200, head=_HEAD_B, evidence_prefix="current")
@@ -585,7 +576,6 @@ def test_measure_excludes_superseded_head_with_separate_count() -> None:
     assert result["table"]["rows"][0]["measured_parts"] == 200
 
 
-@pytest.mark.xfail(reason="green after W2: measured completion reducer", strict=False)
 def test_measure_superseded_head_cannot_supply_the_200th_observation() -> None:
     module = _measure_module()
     current = _many_runs(199, head=_HEAD_B, evidence_prefix="current")
@@ -596,7 +586,6 @@ def test_measure_superseded_head_cannot_supply_the_200th_observation() -> None:
     assert result["table"]["rows"] == []
 
 
-@pytest.mark.xfail(reason="green after W2: measured completion reducer", strict=False)
 def test_measure_excludes_fallback_and_advisory_runs() -> None:
     module = _measure_module()
     eligible = _many_runs(200, evidence_prefix="manual")
@@ -619,34 +608,23 @@ def test_measure_excludes_fallback_and_advisory_runs() -> None:
     assert result["table"]["rows"][0]["measured_parts"] == 200
 
 
-@pytest.mark.xfail(reason="green after W2: measured completion reducer", strict=False)
 def test_measure_groups_by_exact_binding_and_picks_largest_qualifying_pair() -> None:
     module = _measure_module()
     other_binding = {**_BINDING, "model": "opencode-go/other-model"}
-    manual = _many_runs(200, evidence_prefix="manual")
-    shadow = _run(
-        900,
-        ["complete", "complete"],
+    mixed = _many_runs(200, evidence_prefix="mixed")
+    for run in mixed[50:]:
+        for record in run["records"]:
+            record["hunks"] = 5
+            record["diff_lines"] = 200
+    shadow = _many_runs(
+        200,
         run_kind="shadow",
         binding=other_binding,
         hunks=20,
         diff_lines=200,
         evidence_prefix="shadow",
     )
-    shadow_extra = _many_runs(
-        198,
-        run_kind="shadow",
-        binding=other_binding,
-        hunks=20,
-        diff_lines=200,
-        evidence_prefix="shadowx",
-    )
-    grid = _many_runs(200, evidence_prefix="grid")
-    for run in grid[:100]:
-        for record in run["records"]:
-            record["hunks"] = 5
-            record["diff_lines"] = 200
-    result = module.measure(_dataset([*manual, *grid, shadow, *shadow_extra]), date=_DATE)
+    result = module.measure(_dataset([*mixed, *shadow]), date=_DATE)
     rows = result["table"]["rows"]
     assert len(rows) == 2
     assert rows[0]["model"] == _BINDING["model"]
@@ -654,11 +632,13 @@ def test_measure_groups_by_exact_binding_and_picks_largest_qualifying_pair() -> 
     assert rows[0]["max_part_hunks"] == 10
     assert rows[0]["max_part_diff_lines"] == 200
     assert rows[0]["measured_parts"] == 200
-    again = module.measure(_dataset([*manual, *grid, shadow, *shadow_extra]), date=_DATE)
+    assert rows[1]["max_part_hunks"] == 20
+    assert rows[1]["max_part_diff_lines"] == 200
+    assert rows[1]["measured_parts"] == 200
+    again = module.measure(_dataset([*mixed, *shadow]), date=_DATE)
     assert again["table"]["rows"] == rows
 
 
-@pytest.mark.xfail(reason="green after W2: measured completion reducer", strict=False)
 def test_measure_shadow_estimates_alone_supply_no_observations() -> None:
     module = _measure_module()
     shadow_estimates = {
