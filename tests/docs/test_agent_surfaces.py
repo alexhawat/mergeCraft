@@ -271,6 +271,15 @@ def test_readme_agent_badges() -> None:
     assert "llms.txt" in text, "README must link or badge llms.txt (RD3.2)"
 
 
+def test_llms_txt_skill_paths_exist() -> None:
+    """Every skill path named in llms.txt resolves in the checkout."""
+    text = _read(LLMS_TXT)
+    paths = sorted(set(re.findall(r"skills/[A-Za-z0-9_./-]+/SKILL\.md", text)))
+    assert paths, "llms.txt must name at least the source and shared skill paths"
+    missing = [path for path in paths if not (REPO_ROOT / path).is_file()]
+    assert not missing, f"llms.txt names missing skill paths: {missing}"
+
+
 def test_llms_txt_lists_required_urls() -> None:
     text = _read(LLMS_TXT)
     required = (

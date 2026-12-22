@@ -6,7 +6,7 @@ directory is the pointer.
 | What | Where it lives | Notes |
 | --- | --- | --- |
 | Code-review skill | [`.github/skills/code-review/`](../../.github/skills/code-review) | The canonical review skill: checks, grading and tool references |
-| mergeCraft skill | [`skills/copilot/mergecraft/`](../../skills/copilot/mergecraft) | **Generated** from the source skill; do not edit by hand |
+| mergeCraft skill | [`skills/shared/mergecraft/`](../../skills/shared/mergecraft) | **Generated** shared package from the source skill; do not edit by hand |
 
 Regenerate the mergeCraft skill after changing the source skill or
 `skills/harnesses.yaml`:

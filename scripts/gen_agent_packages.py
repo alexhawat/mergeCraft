@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
-"""Generate per-harness Agent Skills packages from ``skills/mergecraft/SKILL.md``.
+"""Generate the shared Agent Skills package and release-only harness packages.
 
 Module: scripts.gen_agent_packages
-Depends: argparse, hashlib, json, os, re, subprocess, sys, pathlib
+Depends: argparse, hashlib, io, json, os, re, subprocess, sys, tarfile, pathlib
 
-Reads ``skills/harnesses.yaml``, renders ``skills/<harness-id>/SKILL.md`` for every
-verified harness row, and rewrites ``../../`` relative links to absolute GitHub blob
-URLs so copied skills still resolve. ``make agent-packages`` / ``agent-packages-check`` call this entry point via
+Reads ``skills/harnesses.yaml`` and renders every verified harness package from
+``skills/mergecraft/SKILL.md``, rewriting ``../../`` relative links to absolute
+GitHub blob URLs so copied skills still resolve. Harnesses whose rendered body
+is identical share one tracked package (``skills/shared/mergecraft/SKILL.md``);
+harnesses whose installer needs its own path are marked ``release_only`` and
+built into release assets by ``--release-assets`` instead of being tracked.
+``make agent-packages`` / ``agent-packages-check`` call this entry point via
 ``uv run python`` (requires the ``mergecraft`` package on ``PYTHONPATH``).
 
 Exports:
-    main — regenerate (default) or ``--check`` per-harness packages.
+    main — regenerate (default), ``--check``, or ``--release-assets`` packages.
     SOURCE_SKILL — canonical source skill path.
     HARNESS_MANIFEST — harness declaration consumed by tests and docs.
 """
@@ -19,11 +23,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import re
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +40,6 @@ from mergecraft.utils.git_ref import git_ref_exists
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_SKILL = REPO_ROOT / "skills" / "mergecraft" / "SKILL.md"
 HARNESS_MANIFEST = REPO_ROOT / "skills" / "harnesses.yaml"
-SKILLS_LOCK = REPO_ROOT / "skills-lock.json"
 GITHUB_REPO = "alexhawat/mergeCraft"
 _RELATIVE_LINK = re.compile(r"\(\.\./\.\./([^)]+)\)")
 _FRONTMATTER = re.compile(r"^---\s*\n(.*?)\n---\s*\n", re.DOTALL)
@@ -150,8 +155,28 @@ def _package_paths(manifest: dict[str, Any]) -> dict[str, Path]:
             continue
         if not row.get("source"):
             continue
-        paths[harness_id] = REPO_ROOT / "skills" / harness_id / "mergecraft" / "SKILL.md"
+        skill_path = row.get("skill_path")
+        if isinstance(skill_path, str) and skill_path.strip():
+            paths[harness_id] = REPO_ROOT / skill_path
+        else:
+            paths[harness_id] = REPO_ROOT / "skills" / harness_id / "mergecraft" / "SKILL.md"
     return paths
+
+
+def _tracked_harness_ids(manifest: dict[str, Any]) -> list[str]:
+    return [
+        row["id"]
+        for row in _harness_rows(manifest)
+        if row.get("fallback") != "agents-md" and row.get("source") and not row.get("release_only")
+    ]
+
+
+def _release_harness_ids(manifest: dict[str, Any]) -> list[str]:
+    return [
+        row["id"]
+        for row in _harness_rows(manifest)
+        if row.get("fallback") != "agents-md" and row.get("source") and row.get("release_only")
+    ]
 
 
 def render_all(*, ref: str | None = None) -> dict[str, str]:
@@ -165,50 +190,94 @@ def render_all(*, ref: str | None = None) -> dict[str, str]:
     }
 
 
+def _tracked_outputs(manifest: dict[str, Any], rendered: dict[str, str]) -> dict[Path, str]:
+    package_paths = _package_paths(manifest)
+    outputs: dict[Path, str] = {}
+    for harness_id in _tracked_harness_ids(manifest):
+        path = package_paths[harness_id]
+        body = rendered[harness_id]
+        existing = outputs.get(path)
+        if existing is not None and existing != body:
+            msg = f"{harness_id}: rendered body differs from another harness sharing {path}"
+            raise ValueError(msg)
+        outputs[path] = body
+    return outputs
+
+
 def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def _update_skills_lock(rendered: dict[str, str]) -> None:
-    lock = json.loads(SKILLS_LOCK.read_text(encoding="utf-8"))
+def _update_skills_lock(
+    manifest: dict[str, Any],
+    rendered: dict[str, str],
+) -> None:
+    lock_path = REPO_ROOT / "skills-lock.json"
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
     skills = lock.setdefault("skills", {})
     source_hash = _sha256_text(SOURCE_SKILL.read_text(encoding="utf-8"))
     mergecraft_entry = skills.setdefault("mergecraft", {})
     if isinstance(mergecraft_entry, dict):
         mergecraft_entry["computedHash"] = source_hash
 
-    for harness_id, body in rendered.items():
-        lock_key = f"mergecraft-{harness_id}"
-        skills[lock_key] = {
+    package_paths = _package_paths(manifest)
+    tracked_ids = _tracked_harness_ids(manifest)
+    desired_keys = {f"mergecraft-{harness_id}" for harness_id in tracked_ids}
+    for key in list(skills):
+        if key.startswith("mergecraft-") and key not in desired_keys:
+            del skills[key]
+    for harness_id in tracked_ids:
+        relative = package_paths[harness_id].relative_to(REPO_ROOT).as_posix()
+        skills[f"mergecraft-{harness_id}"] = {
             "source": GITHUB_REPO,
             "sourceType": "local",
-            "skillPath": f"skills/{harness_id}/mergecraft/SKILL.md",
-            "computedHash": _sha256_text(body),
+            "skillPath": relative,
+            "computedHash": _sha256_text(rendered[harness_id]),
         }
 
-    SKILLS_LOCK.write_text(
+    lock_path.write_text(
         json.dumps(lock, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
 
 
-def _write(rendered: dict[str, str]) -> None:
-    for harness_id, body in rendered.items():
-        out_path = REPO_ROOT / "skills" / harness_id / "mergecraft" / "SKILL.md"
+def _write(manifest: dict[str, Any], rendered: dict[str, str]) -> None:
+    outputs = _tracked_outputs(manifest, rendered)
+    for out_path, body in sorted(outputs.items()):
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(body, encoding="utf-8")
-        rel = out_path.relative_to(REPO_ROOT)
-        print(f"wrote {rel}")
-    _update_skills_lock(rendered)
+        print(f"wrote {out_path.relative_to(REPO_ROOT)}")
+    _update_skills_lock(manifest, rendered)
+
+
+def _write_release_assets(
+    manifest: dict[str, Any],
+    rendered: dict[str, str],
+    out_dir: Path,
+) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for harness_id in _release_harness_ids(manifest):
+        asset = out_dir / f"mergecraft-skill-{harness_id}.tar.gz"
+        body = rendered[harness_id].encode("utf-8")
+        info = tarfile.TarInfo(name="mergecraft/SKILL.md")
+        info.size = len(body)
+        info.mode = 0o644
+        with tarfile.open(asset, "w:gz") as archive:
+            archive.addfile(info, io.BytesIO(body))
+        print(f"wrote {asset}")
 
 
 def _validate_packages(
-    package_dirs: dict[str, Path],
+    package_paths: dict[str, Path],
     *,
     harness_rows: dict[str, dict[str, Any]],
 ) -> int:
     failures: list[str] = []
-    for harness_id, skill_path in sorted(package_dirs.items()):
+    validated: set[Path] = set()
+    for harness_id, skill_path in sorted(package_paths.items()):
+        if skill_path in validated:
+            continue
+        validated.add(skill_path)
         if harness_rows.get(harness_id, {}).get("skip_validate"):
             continue
         skill_dir = skill_path.parent
@@ -239,17 +308,22 @@ def _validate_packages(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI: render per-harness packages or verify committed copies."""
+    """CLI: render tracked packages, verify them, or build release-only assets."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--check",
         action="store_true",
-        help="Exit non-zero when committed packages differ from rendered output.",
+        help="Exit non-zero when tracked packages differ from rendered output.",
     )
     parser.add_argument(
         "--skip-validate",
         action="store_true",
         help="Skip skills-ref validation (used only in tests).",
+    )
+    parser.add_argument(
+        "--release-assets",
+        default=None,
+        help="Write release-only harness packages as tar.gz assets into this directory.",
     )
     args = parser.parse_args(argv)
 
@@ -258,11 +332,17 @@ def main(argv: list[str] | None = None) -> int:
     rendered = render_all(ref=ref)
     package_paths = _package_paths(manifest)
     rows_by_id = _harness_by_id(manifest)
+    if args.release_assets is not None:
+        _write_release_assets(manifest, rendered, Path(args.release_assets))
+        return 0
+
+    tracked_ids = _tracked_harness_ids(manifest)
+    tracked_paths = {harness_id: package_paths[harness_id] for harness_id in tracked_ids}
 
     if args.check:
+        outputs = _tracked_outputs(manifest, rendered)
         drift: list[str] = []
-        for harness_id, expected in rendered.items():
-            out_path = package_paths[harness_id]
+        for out_path, expected in sorted(outputs.items()):
             if not out_path.is_file():
                 drift.append(f"missing {out_path.relative_to(REPO_ROOT)}")
                 continue
@@ -274,12 +354,12 @@ def main(argv: list[str] | None = None) -> int:
                 print(line, file=sys.stderr)
             return 1
         if not args.skip_validate:
-            return _validate_packages(package_paths, harness_rows=rows_by_id)
+            return _validate_packages(tracked_paths, harness_rows=rows_by_id)
         return 0
 
-    _write(rendered)
+    _write(manifest, rendered)
     if not args.skip_validate:
-        return _validate_packages(package_paths, harness_rows=rows_by_id)
+        return _validate_packages(tracked_paths, harness_rows=rows_by_id)
     return 0
 
 

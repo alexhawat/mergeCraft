@@ -1,5 +1,5 @@
 {
-  "total": 379,
+  "total": 378,
   "fingerprints": [
     "tests/action/test_action_yml_contract.py::TestActionYmlHygiene::test_docker_action_declares_no_output_values",
     "tests/action/test_action_yml_contract.py::TestActionYmlHygiene::test_no_expression_survives_in_any_output_block",
@@ -168,7 +168,6 @@
     "tests/docs/test_cli_examples.py::test_run_sh_is_offline",
     "tests/docs/test_doc_claims_match_code.py::test_llms_txt_says_check_run_not_commit_status",
     "tests/docs/test_doc_claims_match_code.py::test_readme_features_fork_row_matches_fork_note",
-    "tests/docs/test_docs_gate.py::test_llms_full_matches_generator",
     "tests/docs/test_env_docs.py::test_cli_env_table_rows_are_all_in_env_example",
     "tests/docs/test_env_docs.py::test_env_example_has_no_stale_references",
     "tests/docs/test_env_docs.py::test_env_example_is_generated_and_current",

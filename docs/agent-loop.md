@@ -6,8 +6,9 @@ next, and reviews the new **diff**. This is not a Fix/write loop — mergeCraft
 stays review-only.
 
 Do not put this workflow under `skills/` — this page is contributor reference,
-not an Agent Skills package. Per-harness packages live under
-`skills/<harness>/mergecraft/` per [`skills/harnesses.yaml`](../skills/harnesses.yaml).
+not an Agent Skills package. The shared generated package lives at
+`skills/shared/mergecraft/` and release-only harness assets are declared in
+[`skills/harnesses.yaml`](../skills/harnesses.yaml).
 The machine surface is `mergecraft review --agent`.
 
 ## The five steps
@@ -41,9 +42,9 @@ Named exits the loop should handle: `0` (pass), `10` (findings), `11`
 See also: [`docs/cli.md`](cli.md) (`review --agent`),
 [`docs/workflows.md`](workflows.md) (local review examples).
 
-Per-harness Agent Skills packages ship under `skills/<harness>/mergecraft/`.
-Install paths and alt paths are authoritative in
-[`skills/harnesses.yaml`](../skills/harnesses.yaml).
+The shared Agent Skills package ships at `skills/shared/mergecraft/`; OpenCode
+and Hermes packages are built as release assets. Install paths and alt paths are
+authoritative in [`skills/harnesses.yaml`](../skills/harnesses.yaml).
 
 ## Public MCP (same engine, different wire)
 

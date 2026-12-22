@@ -55,13 +55,62 @@ def test_every_declared_harness_has_a_package_or_fallback() -> None:
         harness_id = row.get("id")
         if not isinstance(harness_id, str):
             continue
-        fallback = row.get("fallback")
-        package_dir = SKILLS_ROOT / harness_id
-        if fallback == "agents-md":
+        if row.get("fallback") == "agents-md" or row.get("release_only"):
             continue
-        if not package_dir.is_dir():
+        skill_path = row.get("skill_path") or f"skills/{harness_id}/mergecraft/SKILL.md"
+        if not (REPO_ROOT / str(skill_path)).is_file():
             missing.append(harness_id)
     assert not missing, f"harnesses without package or agents-md fallback: {missing}"
+
+
+def test_identical_harness_rows_point_at_one_shared_package() -> None:
+    manifest = load_harness_manifest()
+    rows = {
+        str(row["id"]): row
+        for row in manifest.get("harnesses") or []
+        if isinstance(row, dict) and isinstance(row.get("id"), str)
+    }
+    shared = "skills/shared/mergecraft/SKILL.md"
+    for harness_id in (
+        "claude-code",
+        "codex",
+        "copilot",
+        "cursor",
+        "gemini-cli",
+        "grok-bot",
+        "openclaw",
+    ):
+        assert rows[harness_id].get("skill_path") == shared, harness_id
+        assert not (SKILLS_ROOT / harness_id).exists(), harness_id
+    assert (REPO_ROOT / shared).is_file()
+
+
+def test_release_only_assets_built(tmp_path: Path) -> None:  # honesty: allow text-only workflow
+    import tarfile
+
+    manifest = load_harness_manifest()
+    rows = {
+        str(row["id"]): row
+        for row in manifest.get("harnesses") or []
+        if isinstance(row, dict) and isinstance(row.get("id"), str)
+    }
+    for harness_id in ("opencode", "hermes"):
+        assert rows[harness_id].get("release_only") is True, harness_id
+        assert not (SKILLS_ROOT / harness_id / "mergecraft" / "SKILL.md").exists(), harness_id
+
+    module = load_script_module(GEN_SCRIPT)
+    assets = tmp_path / "release-assets"
+    assert module.main(["--release-assets", str(assets), "--skip-validate"]) == 0
+    for harness_id in ("opencode", "hermes"):
+        asset = assets / f"mergecraft-skill-{harness_id}.tar.gz"
+        assert asset.is_file(), asset
+        with tarfile.open(asset, "r:gz") as archive:
+            names = archive.getnames()
+        assert any(name.endswith("mergecraft/SKILL.md") for name in names), names
+
+    release = read_text(".github/workflows/release.yml")
+    assert "--release-assets" in release
+    assert "mergecraft-skill-*.tar.gz" in release or "mergecraft-skill-" in release
 
 
 def test_packages_match_generator(tmp_path: Path) -> None:

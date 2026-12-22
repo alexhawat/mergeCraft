@@ -38,9 +38,10 @@ source, and a release never waits for a `dep_test` promotion: changes still on
    change being listed as both unreleased and released.
    Craft also bumps
    `pyproject.toml`, `server.json`, and `uv.lock` in step. The same transaction
-   updates `docs/consumer-release.json`, consumer install pins, matching release
-   documentation links, and `llms-full.txt`. It does **not** regenerate the
-   per-harness agent packages. The bump rewrites the install pins and the
+   updates `docs/consumer-release.json`, consumer install pins, and matching
+   release documentation links. `llms-full.txt` is built and attached by the
+   release job, not tracked or bumped. It does **not** regenerate the generated
+   Agent Skills packages. The bump rewrites the install pins and the
    `tree/v<release>/docs` links, while `scripts/gen_agent_packages.py` also
    resolves the `{{DOCUMENTATION_REF}}` prose and every `blob/v<release>/` docs
    link, so a prepared branch keeps the previous tag there and fails its own
