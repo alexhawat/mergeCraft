@@ -737,7 +737,10 @@ implementation. An unavailable or mismatched Action pin rejects the binding
 rather than recording a guessed one.
 
 The result lists candidate partitions for measurement at the allowed part
-counts. They are not runnable plans. A runnable plan is recorded only when a
+counts. They are not runnable plans. Every qualifying shadow plan also records the
+deterministic crossing manifest and reports its import edge count and parsing cost
+(files and bytes parsed) in the artifact and step summary; the import-edge rule is
+always evaluated and never silently dropped. A runnable plan is recorded only when a
 valid sizing row matches the exact reviewer binding and a fitting partition
 plus the reserved integration run fits within `review.splitReview.maxRuns`;
 without a valid row there is no runnable plan. Predicted part count, completion
@@ -779,7 +782,24 @@ the union and pairwise disjointness of the part ranges against the filtered diff
 renamed files and files removed by `review.ignorePaths`, and refuses a plan that leaves a
 changed hunk unowned or owned twice. When a single hunk exceeds a configured part size limit
 (`max_part_diff_lines`) it cannot be split, so the planner reports no safe plan instead of
-making a part over the limit. `mergecraft review` passes only when all of these hold:
+making a part over the limit.
+
+Each plan also carries a deterministic crossing manifest. It parses the base and head
+trees as data and never imports or executes the reviewed code. Required edges connect
+changed test files to the changed source files they name by path convention, changed
+Python modules to changed modules that import them (including imports present only in
+the base tree), changed settings models under `src/mergecraft/config/` to changed files
+that name a renamed or removed field, and changed workflow or `action.yml` inputs to
+changed files that name them. Every edge names its stable owner pair, both endpoints
+and the question to answer. A file type the planner cannot analyse is recorded with
+`edges: unknown` for the integration run to review against the rest; unknown alone
+never blocks a plan. Changed public symbols whose callers are unchanged are listed so
+the integration run checks those callers. A part may raise further questions as
+findings: they are recorded separately as additional questions and can never remove a
+required edge. To recover from an invalid base config, an over-large hunk or a missing
+sizing row, correct the base policy or limits, or let the pull request take the ordinary
+single-review route; unsupported files stay marked unknown until the integration run
+reviews them. `mergecraft review` passes only when all of these hold:
 
 - every part approved, with no Critical or Major finding;
 - every part reviewed the commit the run was started on, and the same diff;

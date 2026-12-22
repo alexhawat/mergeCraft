@@ -461,6 +461,170 @@ def _reviewed_diff(*, base: str, merge_base: str, head: str, review: Any = None)
     return filter_diff(_git("diff", merge_base, head), ignore)
 
 
+def _manifest_module() -> Any:
+    """Return the sibling ``split_manifest`` module without importing reviewed code."""
+    try:
+        if __package__:
+            from . import split_manifest
+
+            return split_manifest
+        import split_manifest  # type: ignore[import-not-found]
+
+        return split_manifest
+    except ImportError as err:
+        msg = "the split manifest module is unavailable"
+        raise SplitReviewError(msg) from err
+
+
+def _git_bytes(*args: str) -> bytes:
+    """Run git and return raw stdout bytes without path quoting or text decoding."""
+    done = subprocess.run(["git", *args], check=False, capture_output=True, timeout=120)
+    if done.returncode != 0:
+        msg = f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()}"
+        raise SplitReviewError(msg)
+    return done.stdout
+
+
+def _tree_blobs(ref: str) -> dict[str, str]:
+    """Return ``path -> blob sha`` for every blob in one pinned tree."""
+    raw = _git_bytes("ls-tree", "-r", "-z", "--full-tree", ref)
+    blobs: dict[str, str] = {}
+    for record in raw.split(b"\0"):
+        if not record:
+            continue
+        meta, separator, path_bytes = record.partition(b"\t")
+        if not separator:
+            continue
+        fields = meta.decode("ascii", errors="replace").split()
+        if len(fields) < 3 or fields[1] != "blob":
+            continue
+        blobs[path_bytes.decode("utf-8", errors="surrogateescape")] = fields[2]
+    return blobs
+
+
+def _cat_file_blobs(shas: list[str]) -> dict[str, bytes]:
+    """Read many blobs in one bounded ``git cat-file --batch`` call."""
+    wanted = sorted(set(shas))
+    if not wanted:
+        return {}
+    done = subprocess.run(
+        ["git", "cat-file", "--batch"],
+        input=("\n".join(wanted) + "\n").encode("ascii"),
+        check=False,
+        capture_output=True,
+        timeout=120,
+    )
+    if done.returncode != 0:
+        msg = f"git cat-file failed: {done.stderr.decode(errors='replace').strip()}"
+        raise SplitReviewError(msg)
+    data = done.stdout
+    position = 0
+    found: dict[str, bytes] = {}
+    for sha in wanted:
+        newline = data.find(b"\n", position)
+        if newline < 0:
+            msg = "git cat-file returned a truncated object header"
+            raise SplitReviewError(msg)
+        header = data[position:newline].decode("ascii", errors="replace").split()
+        position = newline + 1
+        if len(header) < 3 or header[1] == "missing":
+            continue
+        try:
+            size = int(header[2])
+        except ValueError as err:
+            msg = "git cat-file returned an invalid object size"
+            raise SplitReviewError(msg) from err
+        content = data[position : position + size]
+        if len(content) != size:
+            msg = "git cat-file returned a truncated object body"
+            raise SplitReviewError(msg)
+        position += size
+        if data[position : position + 1] == b"\n":
+            position += 1
+        found[sha] = content
+    return found
+
+
+def _decode_blob(content: bytes) -> str | None:
+    """Return decoded text, or None for binary or undecodable content."""
+    if b"\x00" in content:
+        return None
+    try:
+        return content.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _manifest_tree_files(
+    merge_base: str, head: str, changed_paths: list[str]
+) -> tuple[dict[str, str], dict[str, str], set[str]]:
+    """Read changed base/head files and head Python files in batched git calls.
+
+    Binary, undecodable or non-blob changed entries are returned as unreadable so the
+    manifest marks them ``edges: unknown`` instead of decoding them as text.
+    """
+    changed = set(changed_paths)
+    base_blobs = _tree_blobs(merge_base)
+    head_blobs = _tree_blobs(head)
+    base_wanted = {path: base_blobs[path] for path in changed if path in base_blobs}
+    head_wanted = {path: head_blobs[path] for path in changed if path in head_blobs}
+    for path, sha in head_blobs.items():
+        if path.endswith(".py") and path not in head_wanted:
+            head_wanted[path] = sha
+    contents = _cat_file_blobs([*base_wanted.values(), *head_wanted.values()])
+    unreadable: set[str] = set()
+    base_files: dict[str, str] = {}
+    head_files: dict[str, str] = {}
+    for path, sha in sorted(base_wanted.items()):
+        text = _decode_blob(contents.get(sha, b"")) if sha in contents else None
+        if text is None:
+            unreadable.add(path)
+        else:
+            base_files[path] = text
+    for path, sha in sorted(head_wanted.items()):
+        text = _decode_blob(contents.get(sha, b"")) if sha in contents else None
+        if text is None:
+            if path in changed:
+                unreadable.add(path)
+        else:
+            head_files[path] = text
+    for path in changed:
+        if path not in base_wanted and path not in head_wanted:
+            unreadable.add(path)
+    return base_files, head_files, unreadable
+
+
+def _build_manifest_for_plan(
+    *,
+    merge_base: str,
+    head: str,
+    diff_text: str,
+    parts: list[dict[str, Any]],
+    changed_paths: list[str] | None = None,
+    additional_questions: list[str] | None = None,
+) -> dict[str, Any]:
+    """Build the crossing manifest for one partition of the filtered diff."""
+    from mergecraft.evidence.diff_coverage import parse_diff_toc
+
+    changed = (
+        list(changed_paths)
+        if changed_paths is not None
+        else [entry.path for entry in parse_diff_toc(diff_text)]
+    )
+    base_files, head_files, unreadable = _manifest_tree_files(merge_base, head, changed)
+    module = _manifest_module()
+    manifest: dict[str, Any] = module.build_manifest(
+        parts=parts,
+        diff_text=diff_text,
+        changed_paths=changed,
+        base_files=base_files,
+        head_files=head_files,
+        additional_questions=additional_questions or [],
+        unreadable_paths=sorted(unreadable),
+    )
+    return manifest
+
+
 def cut_partitions(
     diff_text: str, parts: int, *, carried: frozenset[str] = frozenset()
 ) -> list[dict[str, Any]]:
@@ -514,8 +678,18 @@ def build_plan(
         carried, notes = keep_approvals(
             earlier, before=before.text, ignored=before.ignored_paths, now=filtered.text
         )
+    head_sha = _git("rev-parse", f"{head}^{{commit}}").strip()
+    planned_parts = cut_partitions(
+        filtered.text, parts, carried=frozenset(row["path"] for row in carried)
+    )
+    manifest = _build_manifest_for_plan(
+        merge_base=merge_bases[0],
+        head=head_sha,
+        diff_text=filtered.text,
+        parts=planned_parts,
+    )
     return {
-        "head_sha": _git("rev-parse", f"{head}^{{commit}}").strip(),
+        "head_sha": head_sha,
         "merge_base": merge_bases[0],
         "change_id": change_id,
         "hunks_total": len(coverage_universe(filtered.text)),
@@ -527,9 +701,8 @@ def build_plan(
         ],
         "carried": carried,
         "carried_findings": notes,
-        "parts": cut_partitions(
-            filtered.text, parts, carried=frozenset(row["path"] for row in carried)
-        ),
+        "parts": planned_parts,
+        "manifest": manifest,
     }
 
 
@@ -882,6 +1055,21 @@ def build_shadow_plan(
         seen.add(signature)
         raw_candidates.append((_candidate_entry(parts, hunk_lines), parts))
     result["candidate_partitions"] = [entry for entry, _parts in raw_candidates]
+    representative_parts = raw_candidates[0][1] if raw_candidates else []
+
+    def attach_manifest(parts_used: list[dict[str, Any]]) -> None:
+        manifest = _build_manifest_for_plan(
+            merge_base=merge_bases[0],
+            head=head,
+            diff_text=filtered.text,
+            parts=parts_used,
+        )
+        result["manifest"] = manifest
+        result["crossing"] = {
+            "import_edges": manifest["import_edges"],
+            "cost": manifest["cost"],
+            "part_count": len(parts_used),
+        }
 
     problem = _sizing_problem(sizing)
     if problem is not None or sizing is None:
@@ -891,6 +1079,7 @@ def build_shadow_plan(
             reasons=[reason],
             predicted=_unknown_predictions(reason),
         )
+        attach_manifest(representative_parts)
         return result
 
     completion_rate = sizing.completed_parts / sizing.measured_parts
@@ -932,6 +1121,7 @@ def build_shadow_plan(
                 "cost": _unknown_prediction("USD", reason),
             },
         )
+        attach_manifest(representative_parts)
         return result
 
     chosen_entry, chosen_parts = min(fits, key=lambda item: item[0]["part_count"])
@@ -953,6 +1143,7 @@ def build_shadow_plan(
                 "cost": _unknown_prediction("USD", reason),
             },
         )
+        attach_manifest(chosen_parts)
         return result
     part_count = int(chosen_entry["part_count"])
     min_runs = part_count + 1
@@ -990,6 +1181,7 @@ def build_shadow_plan(
                 "cost": _unknown_prediction("USD", reason),
             },
         )
+        attach_manifest(chosen_parts)
         return result
     result.update(
         status="planned",
@@ -1001,6 +1193,7 @@ def build_shadow_plan(
             "parts": chosen_parts,
         },
     )
+    attach_manifest(chosen_parts)
     return result
 
 
@@ -1103,6 +1296,26 @@ def render_shadow_summary(result: Mapping[str, Any]) -> str:
                 f"- {label}: {_summary_text(entry['value'])} "
                 f"{_summary_text(entry.get('unit', ''))} — {reason}"
             )
+    manifest = result.get("manifest") or {}
+    if manifest:
+        edges = manifest.get("edges") or []
+        crossing = result.get("crossing") or {}
+        import_edges = crossing.get("import_edges", manifest.get("import_edges", 0))
+        cost = crossing.get("cost") or manifest.get("cost") or {}
+        files = manifest.get("files") or []
+        unknown = sum(1 for entry in files if entry.get("edges") == "unknown")
+        lines.extend(
+            [
+                "",
+                "#### Crossing manifest",
+                "",
+                f"- Import edges: {import_edges} of {len(edges)} deterministic crossing "
+                "edge(s) required",
+                f"- Parsing cost: {int(cost.get('files_parsed', 0))} files parsed, "
+                f"{int(cost.get('bytes_parsed', 0))} bytes; "
+                f"{unknown} changed files have edges: unknown",
+            ]
+        )
     candidates = result.get("candidate_partitions") or []
     lines.extend(["", "#### Candidate partitions (measurement only)", ""])
     if candidates:
