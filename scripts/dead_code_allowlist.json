@@ -540,5 +540,17 @@
       "src/mergecraft/policy/schema.py:variable:rationale",
       "src/mergecraft/requirements/ingest.py:variable:requirement_id"
     ]
+  },
+  {
+    "reason": "Pydantic binds the split review policy and field validators from repository YAML. The split workflow consumes these fields outside the src scan.",
+    "symbols": [
+      "src/mergecraft/config/settings.py:method:_relative_sizing_path",
+      "src/mergecraft/config/settings.py:method:_yaml_off",
+      "src/mergecraft/config/settings.py:variable:carry",
+      "src/mergecraft/config/settings.py:variable:max_parts",
+      "src/mergecraft/config/settings.py:variable:max_runs",
+      "src/mergecraft/config/settings.py:variable:sizing",
+      "src/mergecraft/config/settings.py:variable:split_review"
+    ]
   }
 ]

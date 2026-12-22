@@ -2,7 +2,7 @@
 """Generate the shared Agent Skills package and release-only harness packages.
 
 Module: scripts.gen_agent_packages
-Depends: argparse, hashlib, io, json, os, re, subprocess, sys, tarfile, pathlib
+Depends: argparse, hashlib, io, json, os, re, subprocess, sys, tarfile, tempfile, pathlib
 
 Reads ``skills/harnesses.yaml`` and renders every verified harness package from
 ``skills/mergecraft/SKILL.md``, rewriting ``../../`` relative links to absolute
@@ -10,6 +10,8 @@ GitHub blob URLs so copied skills still resolve. Harnesses whose rendered body
 is identical share one tracked package (``skills/shared/mergecraft/SKILL.md``);
 harnesses whose installer needs its own path are marked ``release_only`` and
 built into release assets by ``--release-assets`` instead of being tracked.
+``--check`` validates them from a temporary directory, so a bad release-only
+package fails before a release builds it.
 ``make agent-packages`` / ``agent-packages-check`` call this entry point via
 ``uv run python`` (requires the ``mergecraft`` package on ``PYTHONPATH``).
 
@@ -30,6 +32,7 @@ import re
 import subprocess
 import sys
 import tarfile
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -307,6 +310,23 @@ def _validate_packages(
     return 0
 
 
+def _validate_all_packages(
+    manifest: dict[str, Any],
+    rendered: dict[str, str],
+) -> int:
+    """Validate the tracked packages and the untracked release-only ones."""
+    package_paths = _package_paths(manifest)
+    paths = {harness_id: package_paths[harness_id] for harness_id in _tracked_harness_ids(manifest)}
+    with tempfile.TemporaryDirectory(prefix="mergecraft-agent-packages-") as tmp:
+        for harness_id in _release_harness_ids(manifest):
+            # The validator requires the directory name to match the skill name.
+            skill_path = Path(tmp) / harness_id / "mergecraft" / "SKILL.md"
+            skill_path.parent.mkdir(parents=True)
+            skill_path.write_text(rendered[harness_id], encoding="utf-8")
+            paths[harness_id] = skill_path
+        return _validate_packages(paths, harness_rows=_harness_by_id(manifest))
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI: render tracked packages, verify them, or build release-only assets."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -330,14 +350,9 @@ def main(argv: list[str] | None = None) -> int:
     manifest = _load_manifest()
     ref = _blob_ref()
     rendered = render_all(ref=ref)
-    package_paths = _package_paths(manifest)
-    rows_by_id = _harness_by_id(manifest)
     if args.release_assets is not None:
         _write_release_assets(manifest, rendered, Path(args.release_assets))
         return 0
-
-    tracked_ids = _tracked_harness_ids(manifest)
-    tracked_paths = {harness_id: package_paths[harness_id] for harness_id in tracked_ids}
 
     if args.check:
         outputs = _tracked_outputs(manifest, rendered)
@@ -354,12 +369,12 @@ def main(argv: list[str] | None = None) -> int:
                 print(line, file=sys.stderr)
             return 1
         if not args.skip_validate:
-            return _validate_packages(tracked_paths, harness_rows=rows_by_id)
+            return _validate_all_packages(manifest, rendered)
         return 0
 
     _write(manifest, rendered)
     if not args.skip_validate:
-        return _validate_packages(tracked_paths, harness_rows=rows_by_id)
+        return _validate_all_packages(manifest, rendered)
     return 0
 
 

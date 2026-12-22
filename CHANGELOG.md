@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- In `review.splitReview.mode: shadow`, trusted same-repository pull requests with more
+  than the configured changed-hunk threshold record a versioned, read-only split plan in
+  a step summary and a head-bound `mergecraft-split-shadow-plan-<head-sha>` artifact
+  (retained 14 days). The summary separates Observed counts from Predicted part count,
+  completion and cost with units and provenance, or explicit unknown values and reasons;
+  candidate partitions for measurement are distinct from runnable plans, which require a
+  valid sizing row and fit within `maxRuns`. Setup, planning and artifact-upload failures
+  are reported without changing the existing review, check or verdict, and shadow
+  planning makes no model call.
+
+- The configuration loader accepts a bounded `review.splitReview` policy. Its mode defaults to `off`.
+
 - `review.promotionCredit` (off by default): on a pull request that promotes an
   integration branch, the coverage gate no longer asks the reviewer to re-read files that
   only clean merges of already approved pull requests touched. Directly pushed,
@@ -25,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verdict.
 
 ### Changed
+
+- Manual splits and promotion reuse require opt-in on the target base. Trial reviews cannot approve, even when only one part remains.
 
 - `review.coverage.onIncomplete: warn` no longer lets an incompletely read change be approved. The
   run still ends as it would have, but `mergecraft-approval` concludes `neutral` and an `approve`
@@ -96,6 +110,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The mergeCraft skill's install text names the shared package and the OpenCode and Hermes release
+  assets instead of per-harness directories that no longer exist, and `make agent-packages-check`
+  validates the OpenCode package again before a release builds it.
+- An OpenCode review no longer stops when the model asks to search the web. The review
+  configuration now denies web search up front, so the request is refused at once instead of
+  waiting for an answer a CI run cannot give, which failed the attempt or held it until the job
+  timed out.
+- A change with nothing to read line by line (a rename, a mode change, a binary file) can no longer
+  be approved after the reviewer read only some unrelated file. It needs a read of the diff or of a
+  changed file.
+- A review of a pull request that mostly removes files no longer ends inconclusive without being
+  told what it missed. The check before the verdict now counts unread removed lines, asks a re-review
+  for the whole pull request, and also runs when the review is posted directly. What the coverage
+  gate requires is unchanged.
 - A successful run with missing or partial changed-line evidence can no longer approve a fresh
   review, even when the reviewer skipped mode selection. A change with no hunk to read (a rename, a
   binary file) needs one observed read of the diff.
@@ -150,6 +178,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The Action and analyzer images replace the http-cache-semantics 4.2.0 bundled with npm
+  11.19.1 by the fixed 4.3.0, pinned by checksum, which clears CVE-2026-93750 from the image
+  scans. npm's own range accepts it, and the replacement goes once the pinned npm bundles the
+  fix.
 - Local diff materialization and remote `--repo` acquisition run no repository-selected filter
   command, and the hosted editor's outbound my-ci client's refusals (address and loopback rule,
   no redirects, no proxy environment, 2 MiB answer cap, 10 second timeout, and `--my-ci` refused

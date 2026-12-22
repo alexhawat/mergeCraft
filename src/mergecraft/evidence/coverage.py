@@ -42,6 +42,7 @@ Exports:
     coverage_universe: Every changed hunk of a unified diff.
     account_coverage: Pure accounting over a diff and the reads it observed.
     coverage_section_for_state: The run's coverage section, read from its state.
+    gate_read_breakdown: The reads behind that section, for the verdict pre-flight.
     coverage_summary_line: The one line the checks and the record show.
     coverage_gate_reason: The outcome reason for an incomplete run, per policy.
     fresh_approval_gap: Why this coverage cannot back a fresh approval, whatever the policy.
@@ -51,7 +52,7 @@ Exports:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Literal
 
@@ -347,8 +348,18 @@ def _read_evidence(
     return breakdown.observed, covered
 
 
-def coverage_section_for_state(state: ToolState) -> CoverageSection | None:
-    """Return the run's coverage section, or ``None`` when there is nothing to account for."""
+@dataclass(frozen=True, slots=True)
+class _GateScope:
+    """What the coverage gate counts for a run, after ``review.ignorePaths``."""
+
+    authoritative: str
+    delivered: str
+    unreviewable: list[str]
+    delivered_diffs: dict[str, str]
+
+
+def _gate_scope(state: ToolState) -> _GateScope:
+    """Return the diffs and unreviewable paths the coverage gate accounts for."""
     from mergecraft.mcp.tool_state import primary_repo_state
 
     record = state.coverage
@@ -387,17 +398,52 @@ def coverage_section_for_state(state: ToolState) -> CoverageSection | None:
             authoritative = filtered_authoritative
             delivered = filter_diff(delivered, ignore, changed_paths=changed).text
             unreviewable = filtered_unreviewable
+    return _GateScope(authoritative, delivered, unreviewable, delivered_diffs)
+
+
+def gate_read_breakdown(state: ToolState) -> DiffCoverageBreakdown | None:
+    """Return read coverage over what the gate counts and the reviewer could read.
+
+    The verdict pre-flight asks this, so it cannot accept a submission over a scope
+    the gate then calls incomplete. A file missing from the delivered diff is left out:
+    asking for it would send the reviewer after lines it was never given, and the gate
+    already names it as ``not_delivered``. ``None`` when the run has no full diff.
+    """
+    from mergecraft.evidence.diff_coverage import parse_diff_toc
+
+    scope = _gate_scope(state)
+    if not scope.delivered:
+        return None
+    breakdown = _read_breakdown(state, scope.authoritative, scope.delivered_diffs)
+    if breakdown is None:
+        return None
+    readable = {entry.path for entry in parse_diff_toc(scope.delivered)}
+    return replace(breakdown, files=tuple(f for f in breakdown.files if f.path in readable))
+
+
+def coverage_section_for_state(state: ToolState) -> CoverageSection | None:
+    """Return the run's coverage section, or ``None`` when there is nothing to account for."""
+    record = state.coverage
+    scope = _gate_scope(state)
+    authoritative, delivered = scope.authoritative, scope.delivered
+    unreviewable = scope.unreviewable
     if not authoritative and not unreviewable and not record.diff_truncated:
         return None
-    breakdown = _read_breakdown(state, authoritative, delivered_diffs)
+    breakdown = _read_breakdown(state, authoritative, scope.delivered_diffs)
     observed, covered = _read_evidence(state, authoritative, breakdown)
     # Files whose diff section an observed read showed. This is the only evidence
     # that can cover a hunk which adds no line.
     sections_read = (
         {file.path for file in breakdown.files if file.section_read} if breakdown else set()
     )
+    # Added-line totals stand as read evidence only when a read reached the change
+    # itself: its diff or a changed file. A read of an unrelated file is observed,
+    # but it shows nothing of a change with no hunk to read.
+    added_lines = None
+    if breakdown is not None and any(file.read or file.section_read for file in breakdown.files):
+        added_lines = (breakdown.covered_lines, breakdown.total_lines)
     return account_coverage(
-        added_lines=(breakdown.covered_lines, breakdown.total_lines) if breakdown else None,
+        added_lines=added_lines,
         authoritative_diff=authoritative,
         delivered_diff=delivered,
         unreviewable_paths=unreviewable,
@@ -480,8 +526,9 @@ def fresh_approval_gap(section: CoverageSection | None) -> str | None:
     rows and the totals are checked again.
 
     A change with no hunk to read (a rename, a mode change, a binary file) is not
-    exempt: nothing was read, so at least one observed read of the diff must exist.
-    ``added_lines_read`` is recorded only when a read was observed.
+    exempt: nothing was read, so at least one observed read of the diff or of a
+    changed file must exist. ``added_lines_read`` is recorded only for such a read;
+    a read of an unrelated file does not count.
     """
     if section is None:
         return "no changed-line coverage was recorded"
@@ -538,5 +585,6 @@ __all__ = [
     "coverage_summary_line",
     "coverage_universe",
     "fresh_approval_gap",
+    "gate_read_breakdown",
     "state_fresh_approval_gap",
 ]
