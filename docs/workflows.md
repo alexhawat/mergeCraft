@@ -729,9 +729,12 @@ planning result and nothing else changes. The planner reads the base snapshot's
 policy, ignore rules and `runBounds.maxDiffLines`, computes the authoritative
 merge-base diff with the same ignore rules as the Action, and binds a versioned
 result to the pull request, base and head commits, merge base, diff digest and
-counts, reviewer binding (model, harness resolved from the base model routing
-and version, Action image digest, coverage implementation), and resolved
-configuration.
+counts, resolved configuration, and reviewer binding. The binding records the
+model, the harness resolved from the base model routing, the harness CLI version
+and Action image digest resolved from the pinned `MERGECRAFT_ACTION_SHA` commit
+that split parts run (never from a newer or older base tree), and the coverage
+implementation. An unavailable or mismatched Action pin rejects the binding
+rather than recording a guessed one.
 
 The result lists candidate partitions for measurement at the allowed part
 counts. They are not runnable plans. A runnable plan is recorded only when a

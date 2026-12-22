@@ -551,12 +551,14 @@ jobs:
           SHADOW_BASE: ${{ github.event.pull_request.base.sha }}
           SHADOW_HEAD: ${{ github.event.pull_request.head.sha }}
           SHADOW_MODEL: opencode-go/deepseek-v4.1-flash
+          SHADOW_ACTION_SHA: ${{ env.MERGECRAFT_ACTION_SHA }}
           SHADOW_GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           uv run --frozen --no-dev python scripts/split_review.py shadow-plan \
             --repo "${SHADOW_REPO}" --pr "${SHADOW_PR}" \
             --base "${SHADOW_BASE}" --head "${SHADOW_HEAD}" \
+            --action-sha "${SHADOW_ACTION_SHA}" \
             --model "${SHADOW_MODEL}" \
             --out "${RUNNER_TEMP}/split-shadow-plan.json"
       - name: Upload the shadow split plan

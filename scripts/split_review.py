@@ -455,10 +455,26 @@ def _normalize_binding(binding: Mapping[str, object]) -> dict[str, str]:
     return normalized
 
 
-def binding_from_base(base: str, *, model: str) -> dict[str, str]:
-    """Bind the reviewer to the base model routing, Action digest and harness version."""
+def binding_from_base(base: str, *, model: str, action_sha: str) -> dict[str, str]:
+    """Bind the reviewer to base model routing and the pinned Action image commit.
+
+    The Action files come from the exact Action commit split parts run, never from the
+    base tree, which can lead or lag the workflow pin during a pin cycle.
+    """
     if not isinstance(model, str) or not model.strip():
         msg = "shadow plan requires a reviewer model"
+        raise SplitReviewError(msg)
+    if not isinstance(base, str) or not _SHA.fullmatch(base):
+        msg = "the split plan base must be a full 40-hex commit SHA"
+        raise SplitReviewError(msg)
+    if not _has_commit(base):
+        msg = "the pinned base commit is not available in the checkout"
+        raise SplitReviewError(msg)
+    if not isinstance(action_sha, str) or not _SHA.fullmatch(action_sha):
+        msg = "the Action pin must be a full 40-hex commit SHA"
+        raise SplitReviewError(msg)
+    if not _has_commit(action_sha):
+        msg = "the pinned Action commit is not available in the checkout"
         raise SplitReviewError(msg)
     settings = _base_settings(base)
     from mergecraft.agents.resolution.runtime import resolve_harness
@@ -468,29 +484,29 @@ def binding_from_base(base: str, *, model: str) -> dict[str, str]:
     except (ValueError, RuntimeError, TypeError) as err:
         msg = "the base model routing cannot resolve a reviewer harness for this model"
         raise SplitReviewError(msg) from err
-    action = _base_file(base, "action.yml")
+    action = _base_file(action_sha, "action.yml")
     if action is None:
-        msg = "the base tree has no action.yml to bind the Action image digest"
+        msg = "the pinned Action commit has no action.yml to bind the image digest"
         raise SplitReviewError(msg)
-    digest = re.search(r"docker://[^@\s\"']+@(sha256:[0-9a-f]{64})", action)
+    digest = re.search(r"docker://ghcr\.io/alexhawat/mergecraft@(sha256:[0-9a-f]{64})", action)
     if digest is None:
-        msg = "the base action.yml does not name the Action image by sha256 digest"
+        msg = "the pinned Action commit does not name the mergecraft image by sha256 digest"
         raise SplitReviewError(msg)
     package = _HARNESS_PACKAGES.get(harness)
     if package is None:
         msg = f"unknown reviewer harness {harness!r}"
         raise SplitReviewError(msg)
-    package_text = _base_file(base, "docker/agent-clis/package.json")
+    package_text = _base_file(action_sha, "docker/agent-clis/package.json")
     if package_text is None:
-        msg = "the base tree has no docker/agent-clis/package.json"
+        msg = "the pinned Action commit has no docker/agent-clis/package.json"
         raise SplitReviewError(msg)
     try:
         version = json.loads(package_text)["dependencies"][package]
     except (ValueError, KeyError, TypeError) as err:
-        msg = f"the base tree has no version for {package}"
+        msg = f"the pinned Action commit has no version for {package}"
         raise SplitReviewError(msg) from err
     if not isinstance(version, str) or not version.strip():
-        msg = f"the base tree has an invalid version for {package}"
+        msg = f"the pinned Action commit has an invalid version for {package}"
         raise SplitReviewError(msg)
     return _normalize_binding(
         {
@@ -1516,14 +1532,17 @@ def _has_commit(commit: str) -> bool:
     return done.returncode == 0
 
 
-def _ensure_commit(commit: str, *, pr: int, token: str = "") -> bool:
+def _ensure_commit(commit: str, *, pr: int | None, token: str = "") -> bool:
     """Make the pinned commit object available locally, fetching it when absent."""
     if _has_commit(commit):
         return True
     from mergecraft.utils.git_setup import git_env_for_token
 
     env = git_env_for_token(token)
-    for refspec in (commit, f"refs/pull/{pr}/head"):
+    refspecs = [commit]
+    if pr is not None:
+        refspecs.append(f"refs/pull/{pr}/head")
+    for refspec in refspecs:
         try:
             subprocess.run(
                 ["git", "fetch", "--no-tags", "--quiet", "origin", refspec],
@@ -1547,7 +1566,9 @@ def _shadow_failure_reason(error: SplitReviewError) -> str:
     if "is invalid" in text or "repo settings" in text.lower():
         return "the base configuration is invalid"
     if "not available in the checkout" in text:
-        return "the pinned base or head commit is not available in the checkout"
+        return "a pinned commit is not available in the checkout"
+    if "Action" in text:
+        return "the pinned Action binding is unavailable or invalid"
     if "maxDiffLines" in text:
         return "the diff exceeds runBounds.maxDiffLines"
     if "no reviewable diff" in text:
@@ -1571,11 +1592,14 @@ def _cmd_shadow_plan(args: argparse.Namespace) -> int:
         ):
             msg = "the pinned base or head commit is not available in the checkout"
             raise SplitReviewError(msg)
+        if not _ensure_commit(args.action_sha, pr=None, token=token):
+            msg = "the pinned Action commit is not available in the checkout"
+            raise SplitReviewError(msg)
         policy = _base_settings(args.base).review.split_review
         if policy.mode != "shadow":
             _append("GITHUB_OUTPUT", "written=false\n")
             return 0
-        binding = binding_from_base(args.base, model=args.model)
+        binding = binding_from_base(args.base, model=args.model, action_sha=args.action_sha)
         sizing = resolve_sizing(base=args.base, binding=binding, policy=policy)
         result = build_shadow_plan(
             repo=args.repo,
@@ -1714,6 +1738,7 @@ def _parser() -> argparse.ArgumentParser:
     shadow.add_argument("--pr", required=True, type=int)
     shadow.add_argument("--base", required=True)
     shadow.add_argument("--head", required=True)
+    shadow.add_argument("--action-sha", required=True)
     shadow.add_argument("--model", required=True)
     shadow.add_argument("--out", required=True)
     shadow.set_defaults(run=_cmd_shadow_plan)
