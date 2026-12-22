@@ -163,6 +163,7 @@ def _run_shadow(
     summary: Path,
     output: Path,
     action_sha: str | None = None,
+    out_path: Path | None = None,
     subprocess_calls: list[Any] | None = None,
 ) -> int:
     command = getattr(split_review, "_cmd_shadow_plan", None)
@@ -186,7 +187,7 @@ def _run_shadow(
             return original(*args, **kwargs)
 
         monkeypatch.setattr(split_review.subprocess, "run", recording)
-    out = tmp_path / "split-shadow-plan.json"
+    out = out_path or tmp_path / "split-shadow-plan.json"
     return split_review.main(
         [
             "shadow-plan",
@@ -344,7 +345,9 @@ def test_shadow_command_does_nothing_outside_shadow_mode(
 
 
 def test_shadow_planning_failure_is_reported_without_changing_the_verdict(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     repo, _base, _head = _make_repo(tmp_path, hunks=1)
     repo.write(
@@ -367,6 +370,10 @@ def test_shadow_planning_failure_is_reported_without_changing_the_verdict(
     assert "failed" in text.lower()
     assert "unchanged" in text.lower()
     assert "written=true" in output.read_text(encoding="utf-8")
+    captured = capsys.readouterr()
+    shown = captured.out + captured.err
+    assert "::warning title=mergecraft split shadow plan::" in shown
+    assert "::error" not in shown
 
 
 def _run_report_script(
@@ -687,3 +694,66 @@ def test_binding_rejects_a_mismatched_action_image(
     assert "action_sha" in inspect.signature(binding_fn).parameters
     with pytest.raises(split_review.SplitReviewError, match="Action"):
         binding_fn(base, model=_BINDING_MODEL, action_sha=base)
+
+
+@pytest.mark.parametrize("mode", ["off", "manual", "auto"])
+def test_shadow_mode_check_skips_head_and_action_lookups_outside_shadow(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    mode: str,
+) -> None:
+    _, base, _head = _make_repo(tmp_path, mode=mode, hunks=401)
+    summary = tmp_path / "summary.md"
+    summary.write_text("", encoding="utf-8")
+    output = tmp_path / "github_output"
+    output.write_text("", encoding="utf-8")
+    calls: list[Any] = []
+    code = _run_shadow(
+        monkeypatch,
+        tmp_path,
+        base,
+        "1" * 40,
+        action_sha="2" * 40,
+        summary=summary,
+        output=output,
+        subprocess_calls=calls,
+    )
+    assert code == 0
+    assert not (tmp_path / "split-shadow-plan.json").exists()
+    assert summary.read_text(encoding="utf-8") == ""
+    assert "written=true" not in output.read_text(encoding="utf-8")
+    shown = capsys.readouterr()
+    assert "::warning" not in shown.out + shown.err
+    assert "::error" not in shown.out + shown.err
+    fetches = [call for call in calls if isinstance(call, (list, tuple)) and "fetch" in call]
+    assert not fetches
+
+
+def test_shadow_write_failure_emits_warning_not_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _, base, head = _make_repo(tmp_path, hunks=401)
+    summary = tmp_path / "summary.md"
+    summary.write_text("", encoding="utf-8")
+    output = tmp_path / "github_output"
+    output.write_text("", encoding="utf-8")
+    missing_out = tmp_path / "missing-dir" / "split-shadow-plan.json"
+    code = _run_shadow(
+        monkeypatch,
+        tmp_path,
+        base,
+        head,
+        summary=summary,
+        output=output,
+        out_path=missing_out,
+    )
+    assert code == 1
+    assert not missing_out.exists()
+    assert "written=false" in output.read_text(encoding="utf-8")
+    shown = capsys.readouterr()
+    text = shown.out + shown.err
+    assert "::warning title=mergecraft split shadow plan::" in text
+    assert "::error" not in text
