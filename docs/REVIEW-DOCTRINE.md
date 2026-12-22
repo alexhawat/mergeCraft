@@ -394,7 +394,8 @@ range the CLI reports). A read by a Claude Code subagent is not the reviewer's
 own and is not counted. Cursor Cloud must provide observable MCP reads for
 coverage. The pre-submit
 nudge hands every unread range back before the verdict is accepted (once, or up to
-three times while a large share of the added lines is still unread), including
+three times while a large share of the change, removed lines included, is still
+unread; on a re-review it asks for the whole pull request, as the gate does), including
 every range of an unobserved run when the driver reports its reads (OpenCode, Codex,
 Claude Code and Gemini CLI), where a read now would be seen; there is no second turn.
 
@@ -408,7 +409,7 @@ snapshot. With `warn` the run keeps its outcome, but a fresh approval still
 requires complete coverage: `mergecraft-approval` concludes `neutral` and an
 `approve` verdict is published as a comment, not as an APPROVE review. A change
 with no hunk to read (a rename, a binary file) still needs one observed read of
-the diff. The packet's `coverage` section (see
+the diff or of a changed file; a read of an unrelated file does not count. The packet's `coverage` section (see
 [`evidence-packet.md`](evidence-packet.md)) records the totals and every
 uncovered range with its cause.
 
