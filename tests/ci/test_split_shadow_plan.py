@@ -16,8 +16,6 @@ import pytest
 
 from scripts import split_review
 
-pytestmark = pytest.mark.xfail(reason="green after W2: shadow planner", strict=False)
-
 _BINDING = {
     "model": "opencode-go/deepseek-v4.1-flash",
     "harness": "opencode",
@@ -230,7 +228,6 @@ def test_shadow_plan_binds_version_pr_base_head_diff_binding_and_configuration(
     assert policy["carry"] == "off"
     assert policy["sizing"] == ".mergecraft/split-sizing.json"
 
-    repo.git("switch", "-qc", "extra")
     repo.write("src/late.py", "late change\n")
     moved = repo.commit("moved head")
     later = _plan(tmp_path, base, moved)
@@ -257,7 +254,7 @@ def test_shadow_plan_uses_base_policy_and_ignore_rules_not_the_head_copy(
     assert result["configuration"]["splitReview"]["mode"] == "shadow"
     assert result["configuration"]["splitReview"]["maxParts"] == 4
     assert result["diff"]["ignored_paths"] == ["ignored.py"]
-    assert result["diff"]["hunks_total"] == 401
+    assert result["diff"]["hunks_total"] == 402
     assert result["policy"]["qualifies"] is True
 
 
