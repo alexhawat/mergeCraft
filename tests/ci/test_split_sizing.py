@@ -211,8 +211,9 @@ def _many_runs(
     prefix = kwargs.pop("evidence_prefix", None)
     for offset in range(0, count, 2):
         chunk = observations[offset : offset + 2]
-        run_id = offset // 2 + 1
-        run_prefix = f"{prefix}-{run_id}" if prefix else f"run-{run_id}"
+        number = offset // 2 + 1
+        run_id = f"{prefix}-{number}" if prefix else number
+        run_prefix = f"{prefix}-{number}" if prefix else f"run-{number}"
         runs.append(_run(run_id, chunk, evidence_prefix=run_prefix, **kwargs))
     return runs
 
