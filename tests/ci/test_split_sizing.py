@@ -515,6 +515,80 @@ def test_measure_duplicate_does_not_supply_the_200th_observation() -> None:
     assert result["table"]["rows"] == []
 
 
+def test_measure_rejects_conflicting_duplicate_plan_and_superseded_metadata() -> None:
+    module = _measure_module()
+    runs = _many_runs(200)
+    original = runs[0]["records"][0]
+    for field in ("plan", "superseded"):
+        twin = _run(0, ["complete", "complete"], evidence_prefix="twin")
+        twin["records"][0] = json.loads(json.dumps(original))
+        if field == "plan":
+            twin["plan"] = {**twin["plan"], "added_lines_total": 2}
+        else:
+            twin["superseded"] = True
+        for ordered in ([twin, *runs], [*runs, twin]):
+            with pytest.raises(ValueError, match="conflict"):
+                module.measure(_dataset(ordered), date=_DATE)
+
+
+def test_measure_rejects_run_wrapper_claiming_a_new_head_around_an_old_plan() -> None:
+    module = _measure_module()
+    current = _many_runs(200, head=_HEAD_B, evidence_prefix="current")
+    stale = _run(900, ["complete", "complete"], head=_HEAD_B, evidence_prefix="stale")
+    stale["plan"]["head_sha"] = _HEAD_A
+    stale["records"][0]["record"] = _part_record(1, "complete", head=_HEAD_A)
+    stale["records"][1]["record"] = _part_record(2, "complete", head=_HEAD_A)
+    for ordered in ([*current, stale], [stale, *current]):
+        with pytest.raises(ValueError, match="head"):
+            module.measure(_dataset(ordered, current_heads={"o/r#1": _HEAD_B}), date=_DATE)
+
+
+@pytest.mark.parametrize("flag", ["false", "true", 1, 0])
+def test_measure_rejects_non_boolean_superseded_flag(flag: object) -> None:
+    module = _measure_module()
+    runs = _many_runs(200)
+    runs[0]["superseded"] = flag
+    with pytest.raises(ValueError, match="superseded"):
+        module.measure(_dataset(runs), date=_DATE)
+
+
+def test_measure_relabeled_duplicate_attempt_does_not_inflate_sample() -> None:
+    module = _measure_module()
+    runs = _many_runs(200)
+    relabeled = json.loads(json.dumps(runs[0]["records"][0]))
+    relabeled["evidence_id"] = "relabeled-copy-of-attempt"
+    runs[0]["records"].append(relabeled)
+    result = module.measure(_dataset(runs), date=_DATE)
+    assert result["counts"]["duplicates"] == 1
+    assert result["counts"]["eligible"] == 200
+    assert result["table"]["rows"][0]["measured_parts"] == 200
+
+
+def test_measure_relabeled_duplicate_cannot_supply_the_200th_observation() -> None:
+    module = _measure_module()
+    runs = _many_runs(199)
+    relabeled = json.loads(json.dumps(runs[0]["records"][0]))
+    relabeled["evidence_id"] = "relabeled-copy-of-attempt"
+    runs[0]["records"].append(relabeled)
+    result = module.measure(_dataset(runs), date=_DATE)
+    assert result["counts"]["duplicates"] == 1
+    assert result["counts"]["eligible"] == 199
+    assert result["table"]["rows"] == []
+
+
+def test_measure_packet_head_must_match_the_plan_head_for_completion() -> None:
+    module = _measure_module()
+    runs = _many_runs(200)
+    for run in runs[-10:]:
+        for record in run["records"]:
+            record["record"] = _part_record(record["part"], "complete", head=_HEAD_B)
+    result = module.measure(_dataset(runs), date=_DATE)
+    assert result["counts"]["eligible"] == 200
+    assert result["counts"]["completed"] == 180
+    assert result["counts"]["unfinished"] == 20
+    assert result["table"]["rows"] == []
+
+
 def test_measure_duplicate_incomplete_attempt_still_counts_against_completion() -> None:
     module = _measure_module()
     runs = _many_runs(200, completed=180)
@@ -672,7 +746,7 @@ def test_measure_shadow_estimates_alone_supply_no_observations() -> None:
 
 @pytest.mark.xfail(reason="green after W3: sizing table selection", strict=False)
 def test_sizing_requires_exact_identity_for_every_binding_field(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     resolutions: list[Any] = []
     for index, (field, value) in enumerate(
@@ -686,6 +760,7 @@ def test_sizing_requires_exact_identity_for_every_binding_field(
     ):
         path = tmp_path / f"case-{index}"
         path.mkdir()
+        monkeypatch.chdir(path)
         row = _row(**{field: value})
         _repo, base = _table_repo(path, json.dumps(_table([row])))
         resolution = _resolve_row(base)
@@ -730,8 +805,9 @@ def test_sizing_requires_exact_identity_for_every_binding_field(
 )
 @pytest.mark.xfail(reason="green after W3: sizing table selection", strict=False)
 def test_malformed_sizing_table_returns_no_row_with_explicit_reason(
-    tmp_path: Path, table_text: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, table_text: str
 ) -> None:
+    monkeypatch.chdir(tmp_path)
     _repo, base = _table_repo(tmp_path, table_text)
     resolution = _resolve_row(base)
     assert resolution.result is None
@@ -742,7 +818,10 @@ def test_malformed_sizing_table_returns_no_row_with_explicit_reason(
 
 
 @pytest.mark.xfail(reason="green after W3: sizing table selection", strict=False)
-def test_unknown_binding_returns_explicit_no_plan_reason(tmp_path: Path) -> None:
+def test_unknown_binding_returns_explicit_no_plan_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
     _repo, base = _table_repo(tmp_path, json.dumps(_table([])))
     resolution = _resolve_row(base)
     assert resolution.result is None
@@ -752,7 +831,8 @@ def test_unknown_binding_returns_explicit_no_plan_reason(tmp_path: Path) -> None
 
 
 @pytest.mark.xfail(reason="green after W3: sizing table selection", strict=False)
-def test_exact_limit_is_accepted(tmp_path: Path) -> None:
+def test_exact_limit_is_accepted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
     base_files, head_files = _files(6)
     layouts = {2: [3, 3], 3: [2, 2, 2]}
     dims: dict[str, tuple[int, int]] = {}
@@ -798,7 +878,10 @@ def test_exact_limit_is_accepted(tmp_path: Path) -> None:
 
 
 @pytest.mark.xfail(reason="green after W3: sizing table selection", strict=False)
-def test_line_only_overflow_needs_the_next_part_count(tmp_path: Path) -> None:
+def test_line_only_overflow_needs_the_next_part_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
     base_files, head_files = _files(6)
     dims: dict[str, tuple[int, int]] = {}
 
@@ -843,7 +926,10 @@ def test_line_only_overflow_needs_the_next_part_count(tmp_path: Path) -> None:
 
 
 @pytest.mark.xfail(reason="green after W3: sizing table selection", strict=False)
-def test_uneven_cuts_pick_the_first_feasible_count(tmp_path: Path) -> None:
+def test_uneven_cuts_pick_the_first_feasible_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
     base_files, head_files = _files(6)
     calls: list[int] = []
 
@@ -884,9 +970,15 @@ def test_uneven_cuts_pick_the_first_feasible_count(tmp_path: Path) -> None:
 
 
 @pytest.mark.xfail(reason="green after W3: sizing table selection", strict=False)
-def test_oversized_indivisible_hunk_returns_no_plan(tmp_path: Path) -> None:
-    base_files = {"src/big.py": "".join(f"line {number}\n" for number in range(300))}
-    head_files = {"src/big.py": "replacement\n"}
+def test_oversized_indivisible_hunk_returns_no_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    base_files = {
+        "src/big.py": "".join(f"line {number}\n" for number in range(300)),
+        "src/small.py": "old\n",
+    }
+    head_files = {"src/big.py": "replacement\n", "src/small.py": "new\n"}
 
     def make_table(_diff: str) -> str:
         return json.dumps(_table([_row(max_part_hunks=1, max_part_diff_lines=50)]))
@@ -916,8 +1008,9 @@ def test_oversized_indivisible_hunk_returns_no_plan(tmp_path: Path) -> None:
 
 @pytest.mark.xfail(reason="green after W3: sizing table selection", strict=False)
 def test_maxparts_exhaustion_tries_two_through_maxparts_and_explains(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.chdir(tmp_path)
     base_files, head_files = _files(6)
     built: dict[str, Any] = {}
     calls: list[int] = []
@@ -955,7 +1048,10 @@ def test_maxparts_exhaustion_tries_two_through_maxparts_and_explains(
 
 
 @pytest.mark.xfail(reason="green after W3: sizing table selection", strict=False)
-def test_integration_slot_is_reserved_before_a_plan_is_runnable(tmp_path: Path) -> None:
+def test_integration_slot_is_reserved_before_a_plan_is_runnable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
     base_files, head_files = _files(6)
 
     def make_table(diff_text: str) -> str:
@@ -1011,7 +1107,10 @@ def test_no_plan_keeps_one_ordinary_review_on_the_workflow() -> None:
 
 
 @pytest.mark.xfail(reason="green after W3: sizing table selection", strict=False)
-def test_shipped_sizing_table_is_valid_and_empty(tmp_path: Path) -> None:
+def test_shipped_sizing_table_is_valid_and_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
     path = Path(__file__).resolve().parents[2] / ".mergecraft" / "split-sizing.json"
     assert path.is_file(), "committed .mergecraft/split-sizing.json is missing"
     data = json.loads(path.read_text(encoding="utf-8"))
