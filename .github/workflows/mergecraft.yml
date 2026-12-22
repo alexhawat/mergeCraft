@@ -529,6 +529,64 @@ jobs:
             git branch -f "${base}" "origin/${base}"
           fi
 
+      # Shadow planning is read-only evidence inside the trusted review job: base
+      # checkout, base settings and the authoritative diff, before any mergeCraft
+      # step can check out the pull request head. It posts no review and no check.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: >-
+          github.event_name == 'pull_request_target' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+      - name: Plan the shadow split review
+        id: shadow_plan
+        continue-on-error: true
+        if: >-
+          github.event_name == 'pull_request_target' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          SHADOW_REPO: ${{ github.repository }}
+          SHADOW_PR: ${{ github.event.pull_request.number }}
+          SHADOW_BASE: ${{ github.event.pull_request.base.sha }}
+          SHADOW_HEAD: ${{ github.event.pull_request.head.sha }}
+          SHADOW_MODEL: opencode-go/deepseek-v4.1-flash
+          SHADOW_HARNESS: opencode
+        run: |
+          set -euo pipefail
+          uv run --frozen --no-dev python scripts/split_review.py shadow-plan \
+            --repo "${SHADOW_REPO}" --pr "${SHADOW_PR}" \
+            --base "${SHADOW_BASE}" --head "${SHADOW_HEAD}" \
+            --model "${SHADOW_MODEL}" --harness "${SHADOW_HARNESS}" \
+            --out "${RUNNER_TEMP}/split-shadow-plan.json"
+      - name: Upload the shadow split plan
+        id: shadow_upload
+        if: ${{ always() && steps.shadow_plan.outputs.written == 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mergecraft-split-shadow-plan-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/split-shadow-plan.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+      - name: Report shadow split plan outcome
+        id: shadow_report
+        if: ${{ always() && steps.shadow_plan.outcome != 'skipped' }}
+        continue-on-error: true
+        env:
+          PLAN_OUTCOME: ${{ steps.shadow_plan.outcome }}
+          PLAN_WRITTEN: ${{ steps.shadow_plan.outputs.written }}
+          UPLOAD_OUTCOME: ${{ steps.shadow_upload.outcome }}
+        run: |
+          set -uo pipefail
+          if [ "${PLAN_OUTCOME:-}" != "success" ]; then
+            echo "::warning title=mergecraft split shadow plan::Planning failed (outcome=${PLAN_OUTCOME:-unknown}); the existing review and verdict are unchanged. See the step log."
+            echo "- Shadow planning failed (${PLAN_OUTCOME:-unknown}); the existing review and verdict are unchanged." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          fi
+          if [ "${PLAN_WRITTEN:-}" = "true" ] && [ "${UPLOAD_OUTCOME:-}" != "success" ]; then
+            echo "::warning title=mergecraft split shadow plan::Plan artifact upload failed (outcome=${UPLOAD_OUTCOME:-skipped}); the existing review and verdict are unchanged."
+            echo "- Shadow plan artifact upload failed (${UPLOAD_OUTCOME:-skipped}); the existing review and verdict are unchanged." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          fi
+          exit 0
+
       - name: Skip when provider auth is not configured
         if: env.HAS_AUTH != 'true'
         run: |

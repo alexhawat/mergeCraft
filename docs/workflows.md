@@ -739,7 +739,25 @@ plus the reserved integration run fits within `review.splitReview.maxRuns`;
 without a valid row there is no runnable plan. Predicted part count, completion
 rate and cost in USD carry units and provenance; missing or invalid measurements
 are recorded as explicit unknown values with the reason, with no invented
-prediction. Planning makes no model call and adds no check or review.
+prediction.
+
+For a trusted same-repository pull request, the existing review job records the
+plan and the operator reads a step summary plus a head-bound artifact named
+`mergecraft-split-shadow-plan-<head-sha>` (retained for 14 days). The summary
+separates **Observed** fields (changed hunks against the threshold, added lines,
+diff digest and ignored paths) from **Predicted** fields (part count, completion
+rate and cost with units and provenance), lists candidate partitions as
+measurement only, and shows the runnable plan or why there is none. Both the
+summary and artifact hold planning metadata only: no secret, raw diff text or
+model output. Shadow planning makes no model call, posts no review and adds no
+check; forks, manual dispatches, manual split runs and image-only review routes
+behave as before.
+
+Planning or artifact-upload failures are reported as warnings in the job log and
+step summary without changing the existing review, check or approval verdict.
+Rerun the workflow after correcting the base configuration, the review policy or
+the Actions artifact permission. A denied upload leaves the summary but no
+artifact; a new head is a new plan.
 
 A promotion with more than about a thousand changed hunks can exhaust every reviewer
 before it has been read once. Set `split_parts` to review it in parts:

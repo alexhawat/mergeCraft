@@ -21,6 +21,7 @@ whatever they try to post. ``verdict`` publishes the findings of all parts as on
 Commands:
     admit: Check the target base policy before starting a split or reusing its verdict.
     plan: Write the parts of ``merge-base(base, head)..head`` (needs mergeCraft installed).
+    shadow-plan: Record a read-only shadow planning result without a model call.
     record: Store one review run's packet and result.
     check-part: Exit 1 unless one recorded part read its lines and reached a verdict.
     verdict: Combine the recorded parts, publish one review and write the outputs.
@@ -792,6 +793,131 @@ def build_shadow_plan(
     return result
 
 
+def _shadow_failure_result(
+    *, repo: str, pr: int, base: str, head: str, reason: str
+) -> dict[str, Any]:
+    return {
+        "schema_version": SHADOW_PLAN_SCHEMA_VERSION,
+        "kind": SHADOW_PLAN_KIND,
+        "change_id": f"{repo}#{pr}",
+        "pull_request": {"repo": repo, "number": pr},
+        "base": {"sha": base},
+        "head": {"sha": head},
+        "status": "error",
+        "policy": {"mode": "shadow", "qualifies": True, "reason": reason},
+        "reasons": [reason],
+        "candidate_partitions": [],
+        "runnable_plan": None,
+        "predicted": _unknown_predictions(reason),
+    }
+
+
+def _summary_text(text: object) -> str:
+    """Return untrusted text as one line that cannot form Markdown or HTML."""
+    value = _one_line(str(text))
+    value = (
+        value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\\", "\\\\")
+    )
+    for char in "`*_{}[]()#+-.!|~":
+        value = value.replace(char, f"\\{char}")
+    return value.replace("@", "@\u200b")
+
+
+def render_shadow_summary(result: Mapping[str, Any]) -> str:
+    """Render the operator step summary for one shadow planning result."""
+    change_id = _summary_text(result.get("change_id", "unknown"))
+    base = _summary_text((result.get("base") or {}).get("sha", "unknown"))
+    head = _summary_text((result.get("head") or {}).get("sha", "unknown"))
+    merge_base = _summary_text(result.get("merge_base", "unknown"))
+    status = _summary_text(result.get("status", "unknown"))
+    binding = result.get("binding") or {}
+    if result.get("status") == "error":
+        reason = _summary_text("; ".join(str(row) for row in result.get("reasons", [])))
+        return (
+            "### mergeCraft split shadow plan\n\n"
+            f"Shadow planning failed for {change_id} on `{head}`: {reason}\n\n"
+            "No review, check or verdict changed; the existing route is unchanged.\n"
+        )
+    lines = [
+        "### mergeCraft split shadow plan",
+        "",
+        "No review was started, no check changed, and no model call was made.",
+        "",
+        f"- Pull request: {change_id}",
+        f"- Head: `{head}` · Base: `{base}` · Merge base: `{merge_base}`",
+        f"- Status: {status}",
+    ]
+    if binding:
+        lines.append(
+            "- Binding: "
+            + ", ".join(
+                f"{field}={_summary_text(binding.get(field, 'unknown'))}"
+                for field in _BINDING_FIELDS
+            )
+        )
+    diff = result.get("diff") or {}
+    observed = result.get("observed") or {}
+    if diff:
+        ignored = [str(path) for path in diff.get("ignored_paths", [])]
+        lines.extend(
+            [
+                "",
+                "#### Observed",
+                "",
+                f"- Changed hunks: {observed.get('hunks_total', diff.get('hunks_total', 0))} "
+                f"(threshold {observed.get('threshold_hunks', 'unknown')})",
+                f"- Added lines: {observed.get('added_lines_total', diff.get('added_lines_total', 0))}",
+                f"- Diff sha256: `{_summary_text(diff.get('sha256', ''))}`",
+                f"- Ignored paths: {len(ignored)}"
+                + (
+                    " — " + "; ".join(_summary_text(path) for path in ignored[:20])
+                    if ignored
+                    else ""
+                ),
+            ]
+        )
+    predicted = result.get("predicted") or {}
+    lines.extend(["", "#### Predicted", ""])
+    for key, label in (
+        ("part_count", "Part count"),
+        ("completion", "Completion"),
+        ("cost", "Cost"),
+    ):
+        entry = predicted.get(key) or {}
+        reason = _summary_text(entry.get("provenance", "unknown"))
+        if entry.get("value") is None:
+            lines.append(f"- {label}: unknown — {reason}")
+        else:
+            lines.append(
+                f"- {label}: {_summary_text(entry['value'])} "
+                f"{_summary_text(entry.get('unit', ''))} — {reason}"
+            )
+    candidates = result.get("candidate_partitions") or []
+    lines.extend(["", "#### Candidate partitions (measurement only)", ""])
+    if candidates:
+        counts = sorted(int(entry["part_count"]) for entry in candidates)
+        lines.append(
+            f"- {len(candidates)} candidate partition(s), {counts[0]} to {counts[-1]} parts; "
+            "recorded for measurement, not runnable plans."
+        )
+    else:
+        lines.append("- none")
+    runnable = result.get("runnable_plan")
+    lines.extend(["", "#### Runnable plan", ""])
+    if isinstance(runnable, dict):
+        lines.append(
+            f"- {runnable['part_count']} parts, minimum {runnable['estimated_runs']} runs "
+            "(parts + reserved integration run)"
+        )
+        for part in runnable.get("parts", []):
+            ranges = ", ".join(f"{first}-{last}" for first, last in part.get("ranges") or [])
+            lines.append(f"- part {part['part']}: diff lines {ranges}")
+    else:
+        reasons = "; ".join(_summary_text(reason) for reason in result.get("reasons", []))
+        lines.append(f"- none — {reasons or 'not runnable'}")
+    return "\n".join(lines) + "\n"
+
+
 # ── approvals kept from an earlier run ───────────────────────────────────────
 
 
@@ -1370,6 +1496,56 @@ def _cmd_plan(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_shadow_plan(args: argparse.Namespace) -> int:
+    """Record a shadow planning result, or nothing outside shadow mode."""
+    out_path = Path(args.out)
+    failed = False
+    result: dict[str, Any]
+    try:
+        policy = _base_settings(args.base).review.split_review
+        if policy.mode != "shadow":
+            _append("GITHUB_OUTPUT", "written=false\n")
+            return 0
+        binding = binding_from_base(args.base, model=args.model, harness=args.harness)
+        sizing = resolve_sizing(base=args.base, binding=binding, policy=policy)
+        result = build_shadow_plan(
+            repo=args.repo,
+            pr=args.pr,
+            base=args.base,
+            head=args.head,
+            binding=binding,
+            sizing=sizing,
+        )
+    except SplitReviewError as err:
+        result = _shadow_failure_result(
+            repo=args.repo,
+            pr=args.pr,
+            base=args.base,
+            head=args.head,
+            reason=str(err),
+        )
+        failed = True
+    if not failed and not result["policy"]["qualifies"]:
+        _append("GITHUB_OUTPUT", "written=false\n")
+        return 0
+    try:
+        out_path.write_text(json.dumps(result), encoding="utf-8")
+    except OSError as err:
+        print(
+            "::error title=mergecraft split shadow plan::Could not write the shadow "
+            f"plan artifact ({err.__class__.__name__})."
+        )
+        _append("GITHUB_OUTPUT", "written=false\n")
+        return 1
+    _append("GITHUB_OUTPUT", "written=true\n")
+    _append("GITHUB_STEP_SUMMARY", render_shadow_summary(result))
+    if failed:
+        print(f"::error title=mergecraft split shadow plan::{_annotation(result['reasons'][0])}")
+        return 1
+    print(f"shadow plan recorded: status={result['status']} head={result['head']['sha']}")
+    return 0
+
+
 def _cmd_record(args: argparse.Namespace) -> int:
     record = {
         "part": args.part,
@@ -1464,6 +1640,15 @@ def _parser() -> argparse.ArgumentParser:
     plan.add_argument("--change-id", default="", help="owner/repo#number")
     plan.add_argument("--out", required=True)
     plan.set_defaults(run=_cmd_plan)
+    shadow = commands.add_parser("shadow-plan")
+    shadow.add_argument("--repo", required=True)
+    shadow.add_argument("--pr", required=True, type=int)
+    shadow.add_argument("--base", required=True)
+    shadow.add_argument("--head", required=True)
+    shadow.add_argument("--model", required=True)
+    shadow.add_argument("--harness", required=True)
+    shadow.add_argument("--out", required=True)
+    shadow.set_defaults(run=_cmd_shadow_plan)
     record = commands.add_parser("record")
     record.add_argument("--part", required=True, type=int)
     record.add_argument("--packet", default="")

@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- In `review.splitReview.mode: shadow`, trusted same-repository pull requests with more
+  than the configured changed-hunk threshold record a versioned, read-only split plan in
+  a step summary and a head-bound `mergecraft-split-shadow-plan-<head-sha>` artifact
+  (retained 14 days). The summary separates Observed counts from Predicted part count,
+  completion and cost with units and provenance, or explicit unknown values and reasons;
+  candidate partitions for measurement are distinct from runnable plans, which require a
+  valid sizing row and fit within `maxRuns`. Planning and artifact-upload failures are
+  reported without changing the existing review, check or verdict, and shadow planning
+  makes no model call.
+
 - The configuration loader accepts a bounded `review.splitReview` policy. Its mode defaults to `off`.
 
 - `review.promotionCredit` (off by default): on a pull request that promotes an
