@@ -162,6 +162,7 @@ def _run_shadow(
     *,
     summary: Path,
     output: Path,
+    action_sha: str | None = None,
     subprocess_calls: list[Any] | None = None,
 ) -> int:
     command = getattr(split_review, "_cmd_shadow_plan", None)
@@ -199,6 +200,8 @@ def _run_shadow(
             head,
             "--model",
             _BINDING_MODEL,
+            "--action-sha",
+            action_sha or base,
             "--out",
             str(out),
         ]
@@ -593,7 +596,7 @@ def test_binding_harness_is_resolved_from_base_model_routing(
     base = repo.commit("base")
     settings = repo_settings_from_text(_base_files()[".mergecraft/config.yaml"])
     expected = resolve_harness(settings, _BINDING_MODEL)
-    binding = binding_fn(base, model=_BINDING_MODEL)
+    binding = binding_fn(base, model=_BINDING_MODEL, action_sha=base)
     assert binding["harness"] == expected
     assert binding["harness"] == _BINDING_HARNESS
 
@@ -605,3 +608,79 @@ def test_dogfood_mirror_disposition_is_documented() -> None:
     normalized = " ".join(text.lower().split())
     assert "shadow" in normalized
     assert "does not include" in normalized
+
+
+def test_shadow_step_passes_the_real_action_pin_to_the_planner() -> None:
+    shadow = _shadow_step("shadow_plan")
+    env = shadow.get("env")
+    assert isinstance(env, dict)
+    assert env.get("SHADOW_ACTION_SHA") == "${{ env.MERGECRAFT_ACTION_SHA }}"
+    script = _script(shadow)
+    assert '--action-sha "${SHADOW_ACTION_SHA}"' in script
+
+
+def test_binding_reads_action_files_at_the_pin_not_a_newer_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    repo = _Repo(tmp_path)
+    for relative, text in _base_files().items():
+        repo.write(relative, text)
+    pin = repo.commit("action pin")
+    newer_digest = "sha256:" + "f" * 64
+    repo.write(
+        "action.yml",
+        "runs:\n  using: docker\n"
+        f'  image: "docker://ghcr.io/alexhawat/mergecraft@{newer_digest}"\n',
+    )
+    repo.write(
+        "docker/agent-clis/package.json",
+        json.dumps({"dependencies": {"@opencode/cli": "9.9.9"}}),
+    )
+    base = repo.commit("newer base")
+    binding_fn = getattr(split_review, "binding_from_base", None)
+    assert callable(binding_fn)
+    assert "action_sha" in inspect.signature(binding_fn).parameters
+    binding = binding_fn(base, model=_BINDING_MODEL, action_sha=pin)
+    assert binding["action_image"] == _IMAGE_DIGEST
+    assert binding["harness_version"] == "2.5.1"
+
+
+@pytest.mark.parametrize("bad_pin", ["short", "not-a-sha", "0" * 40])
+def test_binding_rejects_an_invalid_or_unavailable_action_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_pin: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    repo = _Repo(tmp_path)
+    for relative, text in _base_files().items():
+        repo.write(relative, text)
+    base = repo.commit("base")
+    binding_fn = getattr(split_review, "binding_from_base", None)
+    assert callable(binding_fn)
+    assert "action_sha" in inspect.signature(binding_fn).parameters
+    with pytest.raises(split_review.SplitReviewError, match="Action"):
+        binding_fn(base, model=_BINDING_MODEL, action_sha=bad_pin)
+
+
+@pytest.mark.parametrize(
+    "image_line",
+    [
+        '  image: "docker://ghcr.io/someone/other@sha256:' + "c" * 64 + '"\n',
+        '  image: "docker://ghcr.io/alexhawat/mergecraft:latest"\n',
+    ],
+    ids=["wrong-image", "mutable-tag"],
+)
+def test_binding_rejects_a_mismatched_action_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, image_line: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    repo = _Repo(tmp_path)
+    for relative, text in _base_files().items():
+        repo.write(relative, text)
+    repo.write("action.yml", "runs:\n  using: docker\n" + image_line)
+    base = repo.commit("mismatched action")
+    binding_fn = getattr(split_review, "binding_from_base", None)
+    assert callable(binding_fn)
+    assert "action_sha" in inspect.signature(binding_fn).parameters
+    with pytest.raises(split_review.SplitReviewError, match="Action"):
+        binding_fn(base, model=_BINDING_MODEL, action_sha=base)
