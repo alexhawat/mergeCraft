@@ -12,7 +12,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -596,7 +596,7 @@ def test_binding_harness_is_resolved_from_base_model_routing(
     base = repo.commit("base")
     settings = repo_settings_from_text(_base_files()[".mergecraft/config.yaml"])
     expected = resolve_harness(settings, _BINDING_MODEL)
-    binding = binding_fn(base, model=_BINDING_MODEL, action_sha=base)
+    binding = cast("dict[str, Any]", binding_fn(base, model=_BINDING_MODEL, action_sha=base))
     assert binding["harness"] == expected
     assert binding["harness"] == _BINDING_HARNESS
 
@@ -641,7 +641,10 @@ def test_binding_reads_action_files_at_the_pin_not_a_newer_base(
     binding_fn = getattr(split_review, "binding_from_base", None)
     assert callable(binding_fn)
     assert "action_sha" in inspect.signature(binding_fn).parameters
-    binding = binding_fn(base, model=_BINDING_MODEL, action_sha=pin)
+    binding = cast(
+        "dict[str, Any]",
+        binding_fn(base, model=_BINDING_MODEL, action_sha=pin),
+    )
     assert binding["action_image"] == _IMAGE_DIGEST
     assert binding["harness_version"] == "2.5.1"
 
