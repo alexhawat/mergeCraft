@@ -1587,18 +1587,19 @@ def _cmd_shadow_plan(args: argparse.Namespace) -> int:
     result: dict[str, Any]
     try:
         token = os.environ.get("SHADOW_GITHUB_TOKEN", "")
-        if not _ensure_commit(args.base, pr=args.pr, token=token) or not _ensure_commit(
-            args.head, pr=args.pr, token=token
-        ):
-            msg = "the pinned base or head commit is not available in the checkout"
-            raise SplitReviewError(msg)
-        if not _ensure_commit(args.action_sha, pr=None, token=token):
-            msg = "the pinned Action commit is not available in the checkout"
+        if not _ensure_commit(args.base, pr=args.pr, token=token):
+            msg = "the pinned base commit is not available in the checkout"
             raise SplitReviewError(msg)
         policy = _base_settings(args.base).review.split_review
         if policy.mode != "shadow":
             _append("GITHUB_OUTPUT", "written=false\n")
             return 0
+        if not _ensure_commit(args.head, pr=args.pr, token=token):
+            msg = "the pinned head commit is not available in the checkout"
+            raise SplitReviewError(msg)
+        if not _ensure_commit(args.action_sha, pr=None, token=token):
+            msg = "the pinned Action commit is not available in the checkout"
+            raise SplitReviewError(msg)
         binding = binding_from_base(args.base, model=args.model, action_sha=args.action_sha)
         sizing = resolve_sizing(base=args.base, binding=binding, policy=policy)
         result = build_shadow_plan(
@@ -1625,7 +1626,7 @@ def _cmd_shadow_plan(args: argparse.Namespace) -> int:
         out_path.write_text(json.dumps(result), encoding="utf-8")
     except OSError as err:
         print(
-            "::error title=mergecraft split shadow plan::Could not write the shadow "
+            "::warning title=mergecraft split shadow plan::Could not write the shadow "
             f"plan artifact ({err.__class__.__name__})."
         )
         _append("GITHUB_OUTPUT", "written=false\n")
@@ -1633,7 +1634,7 @@ def _cmd_shadow_plan(args: argparse.Namespace) -> int:
     _append("GITHUB_OUTPUT", "written=true\n")
     _append("GITHUB_STEP_SUMMARY", render_shadow_summary(result))
     if failed:
-        print(f"::error title=mergecraft split shadow plan::{_annotation(result['reasons'][0])}")
+        print(f"::warning title=mergecraft split shadow plan::{_annotation(result['reasons'][0])}")
         return 1
     print(f"shadow plan recorded: status={result['status']} head={result['head']['sha']}")
     return 0
