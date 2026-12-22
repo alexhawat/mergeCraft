@@ -65,7 +65,9 @@ async def _fetch_pull_request(
         msg = f"the pull request {what} is not in the event and cannot be read"
         raise RuntimeError(msg)
     key = _pull_snapshot_key(repo.owner, repo.name, int(number), pull)
-    snapshots = getattr(ctx, "pull_request_snapshots", {})
+    snapshots: dict[tuple[str, str, int, str, str], dict[str, Any]] = getattr(
+        ctx, "pull_request_snapshots", {}
+    )
     if key is not None and key in snapshots:
         return deepcopy(snapshots[key])
     fetched = await scm.get_pull(repo.owner, repo.name, int(number))
