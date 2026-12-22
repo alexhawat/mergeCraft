@@ -588,6 +588,18 @@ def test_measure_accepts_a_zero_hunk_part_observation() -> None:
     assert result["table"]["rows"][0]["measured_parts"] == 200
 
 
+def test_measure_malformed_plan_part_rows_raise_measurement_error() -> None:
+    module = _measure_module()
+    for malformed in ("missing", "bad-row"):
+        runs = _many_runs(2)
+        if malformed == "missing":
+            runs[0]["plan"]["parts"][0].pop("rows")
+        else:
+            runs[0]["plan"]["parts"][0]["rows"] = [["a.py", "not-an-int", 1]]
+        with pytest.raises(ValueError, match="plan"):
+            module.measure(_dataset(runs), date=_DATE)
+
+
 def test_measure_normalizes_binding_whitespace_like_the_table_reader() -> None:
     module = _measure_module()
     binding = {**_BINDING, "coverage_implementation": "mergecraft   coverage-v1"}
@@ -824,6 +836,7 @@ def test_sizing_requires_exact_identity_for_every_binding_field(
         json.dumps(_table([{**_row(), "cost_per_part_usd": 10**400}])),
         json.dumps({**_table([]), "schemaVersion": 1.0}),
         json.dumps({**_table([]), "minSamples": 200.0}),
+        json.dumps(_table([_row(measured_parts=10**400)])),
     ],
     ids=[
         "invalid-json",
@@ -840,6 +853,7 @@ def test_sizing_requires_exact_identity_for_every_binding_field(
         "overflow-cost",
         "float-schema-version",
         "float-min-samples",
+        "overflow-measured-parts",
     ],
 )
 def test_malformed_sizing_table_returns_no_row_with_explicit_reason(
