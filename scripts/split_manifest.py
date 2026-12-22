@@ -56,8 +56,10 @@ def _python_asts(
         text = str(files[path])
         cost.record(text)
         try:
-            trees[path] = ast.parse(text, filename=path)
-        except (SyntaxError, ValueError):
+            tree = ast.parse(text, filename=path)
+            ast.dump(tree, include_attributes=False)
+            trees[path] = tree
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
             trees[path] = None
             failures.add(path)
     return trees, failures
@@ -99,49 +101,26 @@ def _resolve_relative(path: str, module: str | None, level: int, package: bool) 
     return ".".join(base_parts)
 
 
-def _import_targets(tree: ast.Module, path: str) -> set[str]:
-    """Return dotted module targets named by import statements in one AST."""
-    package = path.endswith("/__init__.py") or path == "__init__.py"
-    targets: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name:
-                    targets.add(alias.name)
-        elif isinstance(node, ast.ImportFrom):
-            if node.level:
-                base = _resolve_relative(path, node.module, node.level, package)
-            else:
-                base = node.module or ""
-            if base:
-                targets.add(base)
-            for alias in node.names:
-                if alias.name and alias.name != "*":
-                    targets.add(f"{base}.{alias.name}" if base else alias.name)
-    return {target for target in targets if target}
-
-
-def _import_lines(tree: ast.Module, path: str, targets: set[str]) -> dict[str, int]:
-    """Return the first line where each imported target module is named."""
+def _import_target_lines(tree: ast.Module, path: str) -> dict[str, int]:
+    """Return each imported target module mapped to its first statement line."""
     package = path.endswith("/__init__.py") or path == "__init__.py"
     found: dict[str, int] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name in targets:
+                if alias.name:
                     found.setdefault(alias.name, node.lineno)
         elif isinstance(node, ast.ImportFrom):
             if node.level:
                 base = _resolve_relative(path, node.module, node.level, package)
             else:
                 base = node.module or ""
-            if base in targets:
+            if base:
                 found.setdefault(base, node.lineno)
-            if node.module is None:
-                for alias in node.names:
+            for alias in node.names:
+                if alias.name and alias.name != "*":
                     target = f"{base}.{alias.name}" if base else alias.name
-                    if target in targets:
-                        found.setdefault(target, node.lineno)
+                    found.setdefault(target, node.lineno)
     return found
 
 
@@ -149,7 +128,7 @@ def _parse_yaml(text: str) -> Any:
     """Parse YAML as data with a lightweight safe loader."""
     try:
         return yaml.safe_load(text)
-    except yaml.YAMLError:
+    except (yaml.YAMLError, RecursionError, MemoryError):
         return None
 
 
@@ -166,19 +145,22 @@ def _workflow_inputs(path: str, text: str) -> dict[str, str] | None:
     if not isinstance(data, Mapping):
         return None
     definitions: dict[str, str] = {}
-    if path == "action.yml":
-        inputs = data.get("inputs")
-        if isinstance(inputs, Mapping):
-            for name, spec in inputs.items():
-                definitions[str(name)] = json.dumps(spec, sort_keys=True, default=str)
-        return definitions
-    on_block = data.get("on", data.get(True))
-    if isinstance(on_block, Mapping):
-        for trigger in ("workflow_dispatch", "workflow_call"):
-            block = on_block.get(trigger)
-            if isinstance(block, Mapping) and isinstance(block.get("inputs"), Mapping):
-                for name, spec in block["inputs"].items():
+    try:
+        if path == "action.yml":
+            inputs = data.get("inputs")
+            if isinstance(inputs, Mapping):
+                for name, spec in inputs.items():
                     definitions[str(name)] = json.dumps(spec, sort_keys=True, default=str)
+            return definitions
+        on_block = data.get("on", data.get(True))
+        if isinstance(on_block, Mapping):
+            for trigger in ("workflow_dispatch", "workflow_call"):
+                block = on_block.get(trigger)
+                if isinstance(block, Mapping) and isinstance(block.get("inputs"), Mapping):
+                    for name, spec in block["inputs"].items():
+                        definitions[str(name)] = json.dumps(spec, sort_keys=True, default=str)
+    except (TypeError, ValueError, RecursionError, MemoryError):
+        return None
     return definitions
 
 
@@ -286,14 +268,33 @@ def _public_defs(tree: ast.Module | None) -> dict[str, dict[str, Any]]:
         found[node.name] = {
             "kind": kind,
             "line": node.lineno,
+            "end_line": node.end_lineno or node.lineno,
             "dump": ast.dump(node, include_attributes=False),
         }
     return found
 
 
-def _symbol_references(tree: ast.Module, path: str, target_path: str, symbol: str) -> list[int]:
+def _dotted_name(node: ast.AST) -> str | None:
+    """Return a dotted name for a chain of ``Name``/``Attribute`` nodes."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        base = _dotted_name(node.value)
+        return f"{base}.{node.attr}" if base else None
+    return None
+
+
+def _symbol_references(
+    tree: ast.Module,
+    path: str,
+    target_path: str,
+    symbol: str,
+    old_target_path: str | None = None,
+) -> list[int]:
     """Return lines where a Python file references ``symbol`` from ``target_path``."""
-    target_aliases = _module_aliases(target_path)
+    target_aliases = set(_module_aliases(target_path))
+    if old_target_path:
+        target_aliases.update(_module_aliases(old_target_path))
     package = path.endswith("/__init__.py") or path == "__init__.py"
     lines: list[int] = []
     bound_modules: dict[str, str] = {}
@@ -303,21 +304,28 @@ def _symbol_references(tree: ast.Module, path: str, target_path: str, symbol: st
                 base = _resolve_relative(path, node.module, node.level, package)
             else:
                 base = node.module or ""
-            if base in target_aliases and any(
-                alias.name == symbol for alias in node.names if alias.name != "*"
-            ):
-                lines.append(node.lineno)
+            for alias in node.names:
+                if alias.name == "*":
+                    if base in target_aliases:
+                        lines.append(node.lineno)
+                    continue
+                if alias.name == symbol and base in target_aliases:
+                    lines.append(node.lineno)
+                submodule = f"{base}.{alias.name}" if base else alias.name
+                if submodule in target_aliases:
+                    bound_modules[alias.asname or alias.name] = submodule
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name in target_aliases:
                     bound_modules[alias.asname or alias.name.split(".")[0]] = alias.name
-        elif (
-            isinstance(node, ast.Attribute)
-            and node.attr == symbol
-            and isinstance(node.value, ast.Name)
-            and node.value.id in bound_modules
-        ):
-            lines.append(node.lineno)
+        elif isinstance(node, ast.Attribute) and node.attr == symbol:
+            dotted = _dotted_name(node)
+            if dotted is None:
+                continue
+            if any(dotted == f"{bound}.{symbol}" for bound in bound_modules) or any(
+                dotted == f"{alias}.{symbol}" for alias in target_aliases
+            ):
+                lines.append(node.lineno)
     return sorted(set(lines))
 
 
@@ -401,13 +409,9 @@ def _path_parts(
             if isinstance(row, list) and row:
                 mapping.setdefault(str(row[0]), set()).add(number)
     if diff_text:
-        try:
-            from mergecraft.evidence.diff_coverage import parse_diff_toc
+        from mergecraft.evidence.diff_coverage import parse_diff_toc
 
-            entries = parse_diff_toc(diff_text)
-        except Exception:
-            entries = []
-        for entry in entries:
+        for entry in parse_diff_toc(diff_text):
             for part in parts:
                 number = int(part.get("part", 0))
                 ranges = part.get("ranges") or [
@@ -421,11 +425,83 @@ def _path_parts(
     return mapping
 
 
+def _diff_line_owners(
+    parts: Sequence[Mapping[str, Any]], diff_text: str
+) -> dict[tuple[str, str, int], set[int]]:
+    """Map (path, base|new side, source line) to owning parts through the diff."""
+    from mergecraft.diff import diff_lines
+    from mergecraft.evidence.diff_coverage import parse_diff_toc
+
+    if not diff_text:
+        return {}
+    lines = diff_lines(diff_text, strip_cr=True)
+    owners_by_diff: dict[int, set[int]] = {}
+    for part in parts:
+        number = int(part.get("part", 0))
+        ranges = part.get("ranges") or [[part.get("first_line", 1), part.get("last_line", 1)]]
+        for first, last in ranges:
+            for diff_line in range(int(first), int(last) + 1):
+                owners_by_diff.setdefault(diff_line, set()).add(number)
+    mapping: dict[tuple[str, str, int], set[int]] = {}
+    hunk_header = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+    def record(path: str, side: str, line: int, diff_line: int) -> None:
+        owners = owners_by_diff.get(diff_line)
+        if owners and line >= 0:
+            mapping.setdefault((path, side, line), set()).update(owners)
+
+    for entry in parse_diff_toc(diff_text):
+        old_line = new_line = 0
+        old_remaining = new_remaining = 0
+        for diff_line in range(entry.diff_start, entry.diff_end + 1):
+            raw = lines[diff_line - 1]
+            if old_remaining > 0 or new_remaining > 0:
+                if raw.startswith("+"):
+                    record(entry.path, "new", new_line, diff_line)
+                    new_line += 1
+                    new_remaining -= 1
+                elif raw.startswith("-"):
+                    record(entry.path, "old", old_line, diff_line)
+                    old_line += 1
+                    old_remaining -= 1
+                elif raw.startswith("\\"):
+                    continue
+                else:
+                    record(entry.path, "old", old_line, diff_line)
+                    record(entry.path, "new", new_line, diff_line)
+                    old_line += 1
+                    new_line += 1
+                    old_remaining -= 1
+                    new_remaining -= 1
+                continue
+            match = hunk_header.match(raw)
+            if match is not None:
+                old_line = int(match.group(1))
+                new_line = int(match.group(3))
+                old_remaining = int(match.group(2)) if match.group(2) is not None else 1
+                new_remaining = int(match.group(4)) if match.group(4) is not None else 1
+    return mapping
+
+
+LineOwners = Mapping[tuple[str, str, int], set[int]]
+
+
 def _owners_for(
-    mapping: Mapping[str, set[int]], parts: Sequence[Mapping[str, Any]], path: str, line: int | None
+    mapping: Mapping[str, set[int]],
+    parts: Sequence[Mapping[str, Any]],
+    path: str,
+    line: int | None,
+    *,
+    side: str = "new",
+    line_owners: LineOwners | None = None,
 ) -> list[int]:
-    if line is not None:
-        found: set[int] = set()
+    if line is not None and line_owners is not None:
+        diff_key = "old" if side == "base" else "new"
+        found = line_owners.get((path, diff_key, line))
+        if found:
+            return sorted(found)
+    if line is not None and side == "new":
+        row_found: set[int] = set()
         for part in parts:
             number = int(part.get("part", 0))
             for row in part.get("rows") or []:
@@ -435,10 +511,27 @@ def _owners_for(
                     and str(row[0]) == path
                     and int(row[1]) <= line <= int(row[2])
                 ):
-                    found.add(number)
-        if found:
-            return sorted(found)
+                    row_found.add(number)
+        if row_found:
+            return sorted(row_found)
     return sorted(mapping.get(path, set()))
+
+
+def _reader_hit(
+    terms: Sequence[str],
+    base_text: str,
+    head_text: str,
+) -> tuple[str, str, int | None] | None:
+    """Return the matched term, side evidence and line for one changed reader."""
+    for term in terms:
+        in_base = _contains_word(base_text, term)
+        in_head = _contains_word(head_text, term)
+        if not in_base and not in_head:
+            continue
+        evidence = "both" if in_base and in_head else "base" if in_base else "head"
+        line = _line_of(head_text, term) if in_head else _line_of(base_text, term)
+        return term, evidence, line
+    return None
 
 
 def _add_pair_edges(
@@ -453,9 +546,26 @@ def _add_pair_edges(
     to_line: int | None,
     question_template: str,
     evidence: str | None = None,
+    from_side: str = "new",
+    to_side: str = "new",
+    line_owners: LineOwners | None = None,
 ) -> None:
-    from_owners = _owners_for(mapping, parts, from_path, from_line)
-    to_owners = _owners_for(mapping, parts, to_path, to_line)
+    from_owners = _owners_for(
+        mapping,
+        parts,
+        from_path,
+        from_line,
+        side=from_side,
+        line_owners=line_owners,
+    )
+    to_owners = _owners_for(
+        mapping,
+        parts,
+        to_path,
+        to_line,
+        side=to_side,
+        line_owners=line_owners,
+    )
     for from_part in from_owners:
         for to_part in to_owners:
             if from_part == to_part:
@@ -515,29 +625,30 @@ def _add_import_edges(
     mapping: Mapping[str, set[int]],
     base_trees: Mapping[str, ast.Module | None],
     head_trees: Mapping[str, ast.Module | None],
+    rename_sources: Mapping[str, str],
+    line_owners: LineOwners | None,
 ) -> None:
     changed_python = [path for path in changed if path.endswith(".py")]
     alias_map: dict[str, set[str]] = {}
     for path in changed_python:
         for alias in _module_aliases(path):
             alias_map.setdefault(alias, set()).add(path)
+        base_path = rename_sources.get(path)
+        if base_path and base_path.endswith(".py"):
+            for alias in _module_aliases(base_path):
+                alias_map.setdefault(alias, set()).add(path)
     for importer in changed_python:
         base_tree = base_trees.get(importer)
         head_tree = head_trees.get(importer)
-        base_targets = _import_targets(base_tree, importer) if base_tree is not None else set()
-        head_targets = _import_targets(head_tree, importer) if head_tree is not None else set()
-        base_lines = (
-            _import_lines(base_tree, importer, base_targets) if base_tree is not None else {}
-        )
-        head_lines = (
-            _import_lines(head_tree, importer, head_targets) if head_tree is not None else {}
-        )
-        for target in sorted(base_targets | head_targets):
+        base_importer = rename_sources.get(importer, importer)
+        base_lines = _import_target_lines(base_tree, base_importer) if base_tree is not None else {}
+        head_lines = _import_target_lines(head_tree, importer) if head_tree is not None else {}
+        for target in sorted(set(base_lines) | set(head_lines)):
             for target_path in sorted(alias_map.get(target, set())):
                 if target_path == importer or target_path not in changed_python:
                     continue
-                in_base = target in base_targets
-                in_head = target in head_targets
+                in_base = target in base_lines
+                in_head = target in head_lines
                 evidence = "both" if in_base and in_head else "base" if in_base else "head"
                 line = head_lines.get(target) if in_head else base_lines.get(target)
                 _add_pair_edges(
@@ -553,6 +664,8 @@ def _add_import_edges(
                         "Does {from_path} still match the changed module {to_path} it imports?"
                     ),
                     evidence=evidence,
+                    from_side="base" if evidence == "base" else "new",
+                    line_owners=line_owners,
                 )
 
 
@@ -566,12 +679,16 @@ def _add_config_edges(
     head_files: Mapping[str, str],
     base_tree: Mapping[str, ast.Module | None],
     head_tree: Mapping[str, ast.Module | None],
+    rename_sources: Mapping[str, str],
+    line_owners: LineOwners | None,
 ) -> None:
     changed_set = set(changed)
     for settings_path in changed:
-        if not settings_path.startswith("src/mergecraft/config/") or not settings_path.endswith(
-            ".py"
-        ):
+        base_settings_path = rename_sources.get(settings_path, settings_path)
+        if not (
+            settings_path.startswith("src/mergecraft/config/")
+            or base_settings_path.startswith("src/mergecraft/config/")
+        ) or not settings_path.endswith(".py"):
             continue
         base_fields = _config_fields(base_tree.get(settings_path))
         head_fields = _config_fields(head_tree.get(settings_path))
@@ -590,20 +707,10 @@ def _add_config_edges(
                     continue
                 base_text = _python_text(reader, base_files)
                 head_text = _python_text(reader, head_files)
-                matched = next(
-                    (
-                        term
-                        for term in terms
-                        if _contains_word(base_text, term) or _contains_word(head_text, term)
-                    ),
-                    None,
-                )
-                if matched is None:
+                hit = _reader_hit(terms, base_text, head_text)
+                if hit is None:
                     continue
-                in_base = _contains_word(base_text, matched)
-                in_head = _contains_word(head_text, matched)
-                evidence = "both" if in_base and in_head else "base" if in_base else "head"
-                line = _line_of(head_text, matched) if in_head else _line_of(base_text, matched)
+                _matched, evidence, reader_line = hit
                 _add_pair_edges(
                     edges,
                     kind="config_field",
@@ -612,12 +719,15 @@ def _add_config_edges(
                     from_path=settings_path,
                     from_line=new.get("line") if new else old.get("line"),
                     to_path=reader,
-                    to_line=line,
+                    to_line=reader_line,
                     question_template=(
-                        f"Does {{from_path}} ({model}) still match the renamed or removed "
-                        f"field {field_name} of {{to_path}}?"
+                        f"Does {{to_path}} ({model}) still match the renamed or removed "
+                        f"field {field_name} of {{from_path}}?"
                     ),
                     evidence=evidence,
+                    from_side="new" if new else "base",
+                    to_side="base" if evidence == "base" else "new",
+                    line_owners=line_owners,
                 )
 
 
@@ -631,6 +741,7 @@ def _add_workflow_edges(
     head_files: Mapping[str, str],
     cost: _ParseCost,
     failed: set[str],
+    line_owners: LineOwners | None,
 ) -> None:
     for workflow_path in changed:
         if not _workflow_path(workflow_path):
@@ -664,24 +775,16 @@ def _add_workflow_edges(
                     continue
                 base_consumer = _python_text(consumer, base_files)
                 head_consumer = _python_text(consumer, head_files)
-                if not (
-                    _contains_word(base_consumer, input_name)
-                    or _contains_word(head_consumer, input_name)
-                ):
+                hit = _reader_hit([input_name], base_consumer, head_consumer)
+                if hit is None:
                     continue
-                in_base = _contains_word(base_consumer, input_name)
-                in_head = _contains_word(head_consumer, input_name)
-                evidence = "both" if in_base and in_head else "base" if in_base else "head"
-                consumer_line = (
-                    _line_of(head_consumer, input_name)
-                    if in_head
-                    else _line_of(base_consumer, input_name)
-                )
+                _matched, evidence, consumer_line = hit
                 workflow_line = (
                     _workflow_input_line(head_text, input_name)
                     if input_name in head_inputs and head_text
                     else _workflow_input_line(base_text, input_name)
                 )
+                workflow_side = "new" if input_name in head_inputs else "base"
                 _add_pair_edges(
                     edges,
                     kind="workflow_input",
@@ -696,6 +799,9 @@ def _add_workflow_edges(
                         "{from_path}?"
                     ),
                     evidence=evidence,
+                    from_side=workflow_side,
+                    to_side="base" if evidence == "base" else "new",
+                    line_owners=line_owners,
                 )
 
 
@@ -706,6 +812,8 @@ def _unchanged_consumers(
     mapping: Mapping[str, set[int]],
     base_trees: Mapping[str, ast.Module | None],
     head_trees: Mapping[str, ast.Module | None],
+    rename_sources: Mapping[str, str],
+    line_owners: LineOwners | None,
 ) -> list[dict[str, Any]]:
     changed_set = set(changed)
     entries: list[dict[str, Any]] = []
@@ -722,7 +830,30 @@ def _unchanged_consumers(
         for symbol in changed_symbols:
             definition = head_defs.get(symbol) or base_defs[symbol]
             line = int(definition["line"])
-            owners = _owners_for(mapping, parts, path, line) or sorted(mapping.get(path, set()))
+            end_line = int(definition.get("end_line", line))
+            side = "new" if symbol in head_defs else "base"
+            owners = _owners_for(
+                mapping,
+                parts,
+                path,
+                line,
+                side=side,
+                line_owners=line_owners,
+            )
+            if not owners:
+                row_owners = sorted(
+                    {
+                        int(part.get("part", 0))
+                        for part in parts
+                        for row in part.get("rows") or []
+                        if isinstance(row, list)
+                        and len(row) == 3
+                        and str(row[0]) == path
+                        and int(row[1]) <= end_line
+                        and int(row[2]) >= line
+                    }
+                )
+                owners = row_owners or sorted(mapping.get(path, set()))
             if not owners:
                 continue
             part = owners[0]
@@ -733,7 +864,13 @@ def _unchanged_consumers(
                 tree = head_trees.get(consumer_path)
                 if tree is None:
                     continue
-                lines = _symbol_references(tree, consumer_path, path, symbol)
+                lines = _symbol_references(
+                    tree,
+                    consumer_path,
+                    path,
+                    symbol,
+                    old_target_path=rename_sources.get(path),
+                )
                 if lines:
                     consumers.append({"path": consumer_path, "line": lines[0]})
             if not consumers:
@@ -780,6 +917,7 @@ def build_manifest(
     head_files: Mapping[str, str],
     additional_questions: Sequence[object] = (),
     unreadable_paths: Sequence[str] = (),
+    rename_sources: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Build the deterministic crossing manifest for one part partition."""
     changed = sorted(
@@ -792,7 +930,9 @@ def build_manifest(
             )
         )
     )
+    renames = {str(key): str(value) for key, value in (rename_sources or {}).items()}
     mapping = _path_parts(parts, diff_text, changed)
+    line_owners = _diff_line_owners(parts, diff_text)
     cost = _ParseCost()
     base_trees, base_failures = _python_asts(base_files, cost)
     head_trees, head_failures = _python_asts(head_files, cost)
@@ -806,6 +946,8 @@ def build_manifest(
         mapping=mapping,
         base_trees=base_trees,
         head_trees=head_trees,
+        rename_sources=renames,
+        line_owners=line_owners,
     )
     _add_config_edges(
         edges,
@@ -816,6 +958,8 @@ def build_manifest(
         head_files=head_files,
         base_tree=base_trees,
         head_tree=head_trees,
+        rename_sources=renames,
+        line_owners=line_owners,
     )
     _add_workflow_edges(
         edges,
@@ -826,6 +970,7 @@ def build_manifest(
         head_files=head_files,
         cost=cost,
         failed=failed,
+        line_owners=line_owners,
     )
     edges_result = edges.result()
     files = [
@@ -847,6 +992,8 @@ def build_manifest(
             mapping=mapping,
             base_trees=base_trees,
             head_trees=head_trees,
+            rename_sources=renames,
+            line_owners=line_owners,
         ),
         "additional_questions": _clean_questions(additional_questions),
         "import_edges": sum(1 for edge in edges_result if edge["kind"] == "python_import"),

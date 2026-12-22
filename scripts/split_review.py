@@ -563,18 +563,37 @@ def _decode_blob(content: bytes) -> str | None:
         return None
 
 
+def _diff_rename_sources(diff_text: str) -> dict[str, str]:
+    """Return new-path -> old-path for renamed and copied diff sections."""
+    from mergecraft.diff import parse_diff
+
+    found: dict[str, str] = {}
+    for section in parse_diff(diff_text).files:
+        if section.status in {"renamed", "copied"} and section.new_path and section.old_path:
+            found[str(section.new_path)] = str(section.old_path)
+    return found
+
+
 def _manifest_tree_files(
-    merge_base: str, head: str, changed_paths: list[str]
+    merge_base: str,
+    head: str,
+    changed_paths: list[str],
+    rename_sources: Mapping[str, str],
 ) -> tuple[dict[str, str], dict[str, str], set[str]]:
     """Read changed base/head files and head Python files in batched git calls.
 
     Binary, undecodable or non-blob changed entries are returned as unreadable so the
-    manifest marks them ``edges: unknown`` instead of decoding them as text.
+    manifest marks them ``edges: unknown`` instead of decoding them as text. A renamed
+    path reads its base content from the pre-image path under the post-image key.
     """
     changed = set(changed_paths)
     base_blobs = _tree_blobs(merge_base)
     head_blobs = _tree_blobs(head)
-    base_wanted = {path: base_blobs[path] for path in changed if path in base_blobs}
+    base_wanted: dict[str, str] = {}
+    for path in changed:
+        source = rename_sources.get(path, path)
+        if source in base_blobs:
+            base_wanted[path] = base_blobs[source]
     head_wanted = {path: head_blobs[path] for path in changed if path in head_blobs}
     for path, sha in head_blobs.items():
         if path.endswith(".py") and path not in head_wanted:
@@ -619,7 +638,10 @@ def _build_manifest_for_plan(
         if changed_paths is not None
         else [entry.path for entry in parse_diff_toc(diff_text)]
     )
-    base_files, head_files, unreadable = _manifest_tree_files(merge_base, head, changed)
+    rename_sources = _diff_rename_sources(diff_text)
+    base_files, head_files, unreadable = _manifest_tree_files(
+        merge_base, head, changed, rename_sources
+    )
     module = _manifest_module()
     manifest: dict[str, Any] = module.build_manifest(
         parts=parts,
@@ -629,6 +651,7 @@ def _build_manifest_for_plan(
         head_files=head_files,
         additional_questions=additional_questions or [],
         unreadable_paths=sorted(unreadable),
+        rename_sources=rename_sources,
     )
     return manifest
 
@@ -1040,31 +1063,6 @@ def build_shadow_plan(
     if not qualifies:
         return result
 
-    _reduced, omission = apply_diff_line_budget(
-        filtered.text, max_lines=settings.run_bounds.max_diff_lines
-    )
-    if omission is not None:
-        reason = (
-            f"the diff has {omission.original_lines} lines and runBounds.maxDiffLines is "
-            f"{settings.run_bounds.max_diff_lines}, so the reviewers would not be shown "
-            f"{len(omission.omitted_paths)} file(s); raise the limit or promote less at once"
-        )
-        result.update(status="blocked", reasons=[reason], predicted=_unknown_predictions(reason))
-        return result
-
-    hunk_lines = _diff_hunk_lines(filtered.text)
-    raw_candidates: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
-    seen: set[tuple[Any, ...]] = set()
-    for requested in range(MIN_PARTS, policy.max_parts + 1):
-        parts = cutter(filtered.text, requested)
-        signature = tuple(tuple(tuple(span) for span in part.get("ranges") or []) for part in parts)
-        if signature in seen:
-            continue
-        seen.add(signature)
-        raw_candidates.append((_candidate_entry(parts, hunk_lines), parts))
-    result["candidate_partitions"] = [entry for entry, _parts in raw_candidates]
-    representative_parts = raw_candidates[0][1] if raw_candidates else []
-
     def attach_manifest(parts_used: list[dict[str, Any]]) -> None:
         manifest = _build_manifest_for_plan(
             merge_base=merge_bases[0],
@@ -1079,16 +1077,58 @@ def build_shadow_plan(
             "part_count": len(parts_used),
         }
 
+    def finish(
+        status: str,
+        reasons: list[str],
+        predicted: dict[str, Any],
+        parts_used: list[dict[str, Any]],
+        *,
+        runnable_plan: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        result.update(status=status, reasons=reasons, predicted=predicted)
+        if runnable_plan is not None:
+            result["runnable_plan"] = runnable_plan
+        attach_manifest(parts_used)
+        return result
+
+    _reduced, omission = apply_diff_line_budget(
+        filtered.text, max_lines=settings.run_bounds.max_diff_lines
+    )
+    if omission is not None:
+        reason = (
+            f"the diff has {omission.original_lines} lines and runBounds.maxDiffLines is "
+            f"{settings.run_bounds.max_diff_lines}, so the reviewers would not be shown "
+            f"{len(omission.omitted_paths)} file(s); raise the limit or promote less at once"
+        )
+        return finish(
+            "blocked",
+            [reason],
+            _unknown_predictions(reason),
+            cutter(filtered.text, MIN_PARTS),
+        )
+
+    hunk_lines = _diff_hunk_lines(filtered.text)
+    raw_candidates: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+    seen: set[tuple[Any, ...]] = set()
+    for requested in range(MIN_PARTS, policy.max_parts + 1):
+        parts = cutter(filtered.text, requested)
+        signature = tuple(tuple(tuple(span) for span in part.get("ranges") or []) for part in parts)
+        if signature in seen:
+            continue
+        seen.add(signature)
+        raw_candidates.append((_candidate_entry(parts, hunk_lines), parts))
+    result["candidate_partitions"] = [entry for entry, _parts in raw_candidates]
+    representative_parts = raw_candidates[0][1] if raw_candidates else []
+
     problem = _sizing_problem(sizing)
     if problem is not None or sizing is None:
         reason = problem or "no valid sizing row for the reviewer binding"
-        result.update(
-            status="no_valid_sizing",
-            reasons=[reason],
-            predicted=_unknown_predictions(reason),
+        return finish(
+            "no_valid_sizing",
+            [reason],
+            _unknown_predictions(reason),
+            representative_parts,
         )
-        attach_manifest(representative_parts)
-        return result
 
     completion_rate = sizing.completed_parts / sizing.measured_parts
     completion_prediction = {
@@ -1120,39 +1160,18 @@ def build_shadow_plan(
                 f"a hunk (max {sizing.max_part_hunks} hunks and "
                 f"{sizing.max_part_diff_lines} diff lines per part)"
             )
-        result.update(
-            status="no_valid_plan",
-            reasons=[reason],
-            predicted={
+        return finish(
+            "no_valid_plan",
+            [reason],
+            {
                 "part_count": _unknown_prediction("parts", reason),
                 "completion": completion_prediction,
                 "cost": _unknown_prediction("USD", reason),
             },
+            representative_parts,
         )
-        attach_manifest(representative_parts)
-        return result
 
     chosen_entry, chosen_parts = min(fits, key=lambda item: item[0]["part_count"])
-    problems = partition_limit_problems(
-        chosen_parts,
-        filtered.text,
-        max_part_hunks=sizing.max_part_hunks,
-        max_part_diff_lines=sizing.max_part_diff_lines,
-        hunk_lines=hunk_lines,
-    )
-    if problems:
-        reason = "no safe plan: " + "; ".join(problems)
-        result.update(
-            status="no_valid_plan",
-            reasons=[reason],
-            predicted={
-                "part_count": _unknown_prediction("parts", reason),
-                "completion": completion_prediction,
-                "cost": _unknown_prediction("USD", reason),
-            },
-        )
-        attach_manifest(chosen_parts)
-        return result
     part_count = int(chosen_entry["part_count"])
     min_runs = part_count + 1
     if sizing.cost_per_part_usd is None:
@@ -1180,29 +1199,27 @@ def build_shadow_plan(
             f"a runnable plan needs at least {min_runs} runs (parts + reserved "
             f"integration run) but review.splitReview.maxRuns is {policy.max_runs}"
         )
-        result.update(
-            status="no_valid_plan",
-            reasons=[reason],
-            predicted={
+        return finish(
+            "no_valid_plan",
+            [reason],
+            {
                 "part_count": _unknown_prediction("parts", reason),
                 "completion": completion_prediction,
                 "cost": _unknown_prediction("USD", reason),
             },
+            chosen_parts,
         )
-        attach_manifest(chosen_parts)
-        return result
-    result.update(
-        status="planned",
-        reasons=[],
-        predicted=predictions,
+    return finish(
+        "planned",
+        [],
+        predictions,
+        chosen_parts,
         runnable_plan={
             "part_count": part_count,
             "estimated_runs": min_runs,
             "parts": chosen_parts,
         },
     )
-    attach_manifest(chosen_parts)
-    return result
 
 
 def _shadow_failure_result(
