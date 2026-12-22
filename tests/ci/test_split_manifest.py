@@ -1013,3 +1013,58 @@ def test_unchanged_consumer_span_owner_when_definition_header_is_outside_hunk() 
     rows = [row for row in manifest["unchanged_consumers"] if row["symbol"] == "calculate"]
     assert len(rows) == 1
     assert rows[0]["part"] == 2
+
+
+def test_malformed_yaml_tag_in_changed_workflow_is_unknown_not_a_crash() -> None:
+    workflow = ".github/workflows/tags.yml"
+    other = "pkg/other.py"
+    diff, parts = _parts((other, 120), (workflow, 120))
+    manifest = _build(
+        parts=parts,
+        diff_text=diff,
+        changed_paths=[other, workflow],
+        base_files={other: "x = 1\n", workflow: "on: {}\n"},
+        head_files={
+            other: "x = 2\n",
+            workflow: ("on:\n  workflow_dispatch:\n    inputs:\n      mode: !!timestamp nope\n"),
+        },
+    )
+    files = {entry["path"]: entry for entry in manifest["files"]}
+    assert files[workflow]["edges"] == "unknown"
+
+
+def test_symbol_span_owner_prefers_changed_body_hunk_over_context_header() -> None:
+    core = "pkg/core.py"
+    consumer = "pkg/app.py"
+    diff = (
+        f"diff --git a/{core} b/{core}\n--- a/{core}\n+++ b/{core}\n"
+        "@@ -1,4 +1,4 @@\n-x = 0\n+x = 1\n # filler 2\n def calculate(a):\n"
+        "     # filler 4\n"
+        "@@ -78,4 +78,4 @@\n"
+        "     # filler 78\n     # filler 79\n"
+        "-    return a\n+    return a + 1\n"
+        "     # filler 81\n"
+    )
+    parts = split_review.plan_parts(diff, 2)
+    assert [part["part"] for part in parts] == [1, 2]
+    base_lines = ["x = 0\n", "# filler 2\n", "def calculate(a):\n"]
+    base_lines.extend(f"    # filler {number}\n" for number in range(4, 80))
+    base_lines.append("    return a\n")
+    base_lines.append("    # filler 81\n")
+    head_lines = ["x = 1\n", "# filler 2\n", "def calculate(a):\n"]
+    head_lines.extend(f"    # filler {number}\n" for number in range(4, 80))
+    head_lines.append("    return a + 1\n")
+    head_lines.append("    # filler 81\n")
+    manifest = _build(
+        parts=parts,
+        diff_text=diff,
+        changed_paths=[core],
+        base_files={core: "".join(base_lines)},
+        head_files={
+            core: "".join(head_lines),
+            consumer: "from pkg.core import calculate\n\nprint(calculate(1))\n",
+        },
+    )
+    rows = [row for row in manifest["unchanged_consumers"] if row["symbol"] == "calculate"]
+    assert len(rows) == 1
+    assert rows[0]["part"] == 2
