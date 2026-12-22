@@ -123,6 +123,24 @@ def _canonical(value: object) -> str:
         raise MeasurementError(msg) from err
 
 
+def _valid_plan_rows(rows: object) -> bool:
+    if not isinstance(rows, list):
+        return False
+    for row in rows:
+        if (
+            not isinstance(row, Sequence)
+            or isinstance(row, (str, bytes))
+            or len(row) != 3
+            or not isinstance(row[0], str)
+            or not isinstance(row[1], int)
+            or isinstance(row[1], bool)
+            or not isinstance(row[2], int)
+            or isinstance(row[2], bool)
+        ):
+            return False
+    return True
+
+
 def _fingerprint(item: _Observation) -> str:
     return _canonical(
         {
@@ -211,6 +229,9 @@ def _observations(dataset: Mapping[str, Any]) -> tuple[list[_Observation], dict[
         ):
             msg = f"runs[{run_index}].plan.parts must be a list of part objects"
             raise MeasurementError(msg)
+        if not all(_valid_plan_rows(part.get("rows")) for part in plan_parts):
+            msg = f"runs[{run_index}].plan.parts rows must be path/start/end triples"
+            raise MeasurementError(msg)
         for key in ("hunks_total", "added_lines_total"):
             value = plan.get(key)
             if isinstance(value, bool) or not isinstance(value, int):
@@ -298,13 +319,9 @@ def _completed(observation: _Observation) -> bool | None:
     record = observation.record
     if not isinstance(record, Mapping):
         return False
-    try:
-        unfinished, _objections = split_review.review_part(
-            dict(observation.plan), observation.part, dict(record)
-        )
-    except (KeyError, TypeError, ValueError) as err:
-        msg = f"malformed recorded part or plan: {err}"
-        raise MeasurementError(msg) from err
+    unfinished, _objections = split_review.review_part(
+        dict(observation.plan), observation.part, dict(record)
+    )
     return not unfinished
 
 

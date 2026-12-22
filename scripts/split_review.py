@@ -163,12 +163,18 @@ def wilson_lower_bound(completed: int, measured: int) -> float:
         raise ValueError(msg)
     if measured == 0:
         return 0.0
-    z = SIZING_Z_95_ONE_SIDED
-    p = completed / measured
-    denominator = 1 + z * z / measured
-    centre = (p + z * z / (2 * measured)) / denominator
-    margin = z * math.sqrt(p * (1 - p) / measured + z * z / (4 * measured * measured)) / denominator
-    return centre - margin
+    try:
+        z = SIZING_Z_95_ONE_SIDED
+        p = completed / measured
+        denominator = 1 + z * z / measured
+        centre = (p + z * z / (2 * measured)) / denominator
+        margin = (
+            z * math.sqrt(p * (1 - p) / measured + z * z / (4 * measured * measured)) / denominator
+        )
+        return centre - margin
+    except OverflowError as err:
+        msg = "completion counts are too large"
+        raise ValueError(msg) from err
 
 
 # ── plan ─────────────────────────────────────────────────────────────────────
