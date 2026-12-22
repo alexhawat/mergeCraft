@@ -18,7 +18,11 @@ ENV GOTOOLCHAIN=local CGO_ENABLED=0
 ADD --checksum=sha256:09bc3a29ab105e5cd36589550550ab6246711002b8f53a7237ce316e3482315c \
     https://codeload.github.com/cli/cli/tar.gz/e1219499a578b69e3437adaa31cd60614e23c802 /tmp/gh-source.tar.gz
 WORKDIR /src/gh
+# Backport the x/net fix for CVE-2026-97044 and its required x/crypto version.
+COPY docker/gh.sum /tmp/gh.sum
 RUN tar -xzf /tmp/gh-source.tar.gz --strip-components=1 -C /src/gh \
+    && go mod edit -require=golang.org/x/net@v0.64.0 -require=golang.org/x/crypto@v0.60.0 \
+    && cat /tmp/gh.sum >> go.sum \
     && GOOS=linux GOARCH=${TARGETARCH} go build -mod=readonly -trimpath -buildvcs=false \
         -ldflags="-s -w -X github.com/cli/cli/v2/internal/build.Version=2.105.0" \
         -o /out/gh ./cmd/gh
@@ -53,6 +57,12 @@ ADD --checksum=sha256:29c4b8e0b2d86cb8795571c1959012ce057a14ecfd34858335f47c31e7
     https://registry.npmjs.org/undici/-/undici-6.29.1.tgz /tmp/undici.tgz
 ADD --checksum=sha256:eec70368f61a0017a50be754b767432b1d554c3b9a4acc4650c4e1968988b222 \
     https://registry.npmjs.org/tar/-/tar-8.0.2.tgz /tmp/tar.tgz
+# npm 11.19.1 bundles http-cache-semantics 4.2.0 (CVE-2026-93750); npm's
+# make-fetch-happen accepts ^4.1.1, so the fixed 4.3.0 replaces it in place.
+# Drop this when the pinned npm bundles 4.3.0 or later.
+ADD --checksum=sha256:d75e1e6a11587954da5e2f0e2b5c4b397a16d28cc2f7bdf64e9027fc2fe593ee \
+    https://registry.npmjs.org/http-cache-semantics/-/http-cache-semantics-4.3.0.tgz \
+    /tmp/http-cache-semantics.tgz
 COPY docker/npm-tar-compat.cjs /tmp/npm-tar-compat.cjs
 RUN rm -rf /usr/local/lib/node_modules/npm \
     && mkdir -p /usr/local/lib/node_modules/npm \
@@ -60,15 +70,19 @@ RUN rm -rf /usr/local/lib/node_modules/npm \
     && rm -rf /usr/local/lib/node_modules/npm/node_modules/brace-expansion \
         /usr/local/lib/node_modules/npm/node_modules/undici \
         /usr/local/lib/node_modules/npm/node_modules/tar \
+        /usr/local/lib/node_modules/npm/node_modules/http-cache-semantics \
     && mkdir /usr/local/lib/node_modules/npm/node_modules/brace-expansion \
         /usr/local/lib/node_modules/npm/node_modules/undici \
         /usr/local/lib/node_modules/npm/node_modules/tar \
+        /usr/local/lib/node_modules/npm/node_modules/http-cache-semantics \
     && tar -xzf /tmp/brace-expansion.tgz --strip-components=1 \
         -C /usr/local/lib/node_modules/npm/node_modules/brace-expansion \
     && tar -xzf /tmp/undici.tgz --strip-components=1 \
         -C /usr/local/lib/node_modules/npm/node_modules/undici \
     && tar -xzf /tmp/tar.tgz --strip-components=1 \
         -C /usr/local/lib/node_modules/npm/node_modules/tar \
+    && tar -xzf /tmp/http-cache-semantics.tgz --strip-components=1 \
+        -C /usr/local/lib/node_modules/npm/node_modules/http-cache-semantics \
     && mkdir -p /usr/local/lib/node_modules/npm/node_modules/tar7compat \
     && cp /tmp/npm-tar-compat.cjs \
         /usr/local/lib/node_modules/npm/node_modules/tar7compat/index.js \
@@ -84,7 +98,7 @@ RUN rm -rf /usr/local/lib/node_modules/npm \
     && ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
     && rm /tmp/npm.tgz /tmp/brace-expansion.tgz /tmp/undici.tgz /tmp/tar.tgz \
-        /tmp/npm-tar-compat.cjs
+        /tmp/http-cache-semantics.tgz /tmp/npm-tar-compat.cjs
 
 # uv is the supported Python package installer in this image. Even pip's
 # latest release vendors vulnerable msgpack/setuptools; remove that unused
@@ -124,7 +138,10 @@ ENV IS_SANDBOX=1
 # The base's util-linux packages (2.38.1-5+deb12u3) are vulnerable to
 # CVE-2026-53613 (HIGH); bookworm-security ships 2.38.1-5+deb12u4, pinned for
 # all eight binary packages built from util-linux so they move together. Drop
-# these pins once the pinned base digest carries deb12u4.
+# these pins once the pinned base digest carries deb12u4. The base's shadow
+# packages (login/passwd 1:4.13+dfsg1-1+deb12u2) are vulnerable to
+# CVE-2026-150246; bookworm-security ships 1:4.13.1+dfsg1-0+deb12u1, pinned
+# together. Drop these pins once the base carries the fixed shadow release.
 RUN apt-get update -qq \
     && apt-get install -qq -y --no-install-recommends \
         apt=2.6.2 \
@@ -148,9 +165,11 @@ RUN apt-get update -qq \
         libuuid1=2.38.1-5+deb12u4 \
         libzstd1=1.5.4+dfsg2-5+deb12u1 \
         zlib1g=1:1.2.13.dfsg-1+deb12u1 \
+        login=1:4.13.1+dfsg1-0+deb12u1 \
         mount=2.38.1-5+deb12u4 \
         openssh-client \
         openssl=3.0.22-1~deb12u2 \
+        passwd=1:4.13.1+dfsg1-0+deb12u1 \
         procps \
         sudo \
         unzip \
