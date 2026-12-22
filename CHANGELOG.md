@@ -109,6 +109,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The mergeCraft skill's install text names the shared package and the OpenCode and Hermes release
+  assets instead of per-harness directories that no longer exist, and `make agent-packages-check`
+  validates the OpenCode package again before a release builds it.
 - An OpenCode review no longer stops when the model asks to search the web. The review
   configuration now denies web search up front, so the request is refused at once instead of
   waiting for an answer a CI run cannot give, which failed the attempt or held it until the job
