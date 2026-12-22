@@ -577,6 +577,35 @@ def test_measure_relabeled_duplicate_cannot_supply_the_200th_observation() -> No
     assert result["table"]["rows"] == []
 
 
+def test_measure_accepts_a_zero_hunk_part_observation() -> None:
+    module = _measure_module()
+    runs = _many_runs(200)
+    runs[0]["records"][0]["hunks"] = 0
+    result = module.measure(_dataset(runs), date=_DATE)
+    assert result["counts"]["eligible"] == 200
+    assert result["counts"]["completed"] == 200
+    assert len(result["table"]["rows"]) == 1
+    assert result["table"]["rows"][0]["measured_parts"] == 200
+
+
+def test_measure_normalizes_binding_whitespace_like_the_table_reader() -> None:
+    module = _measure_module()
+    binding = {**_BINDING, "coverage_implementation": "mergecraft   coverage-v1"}
+    runs = _many_runs(200, binding=binding)
+    result = module.measure(_dataset(runs), date=_DATE)
+    rows = result["table"]["rows"]
+    assert len(rows) == 1
+    assert rows[0]["coverage_implementation"] == "mergecraft coverage-v1"
+
+
+def test_measure_malformed_plan_raises_measurement_error() -> None:
+    module = _measure_module()
+    runs = _many_runs(2)
+    runs[0]["plan"] = {"head_sha": _HEAD_A}
+    with pytest.raises(ValueError, match="plan"):
+        module.measure(_dataset(runs), date=_DATE)
+
+
 def test_measure_packet_head_must_match_the_plan_head_for_completion() -> None:
     module = _measure_module()
     runs = _many_runs(200)
@@ -790,6 +819,11 @@ def test_sizing_requires_exact_identity_for_every_binding_field(
         json.dumps(_table([_row(date="not-a-date")])),
         json.dumps(_table([_row(max_part_hunks=0)])),
         json.dumps({**_table([]), "method": "normal-approx"}),
+        json.dumps({**_table([]), "targetCompletion": 10**400}),
+        json.dumps(_table([_row(lower_bound=10**400)])),
+        json.dumps(_table([{**_row(), "cost_per_part_usd": 10**400}])),
+        json.dumps({**_table([]), "schemaVersion": 1.0}),
+        json.dumps({**_table([]), "minSamples": 200.0}),
     ],
     ids=[
         "invalid-json",
@@ -801,6 +835,11 @@ def test_sizing_requires_exact_identity_for_every_binding_field(
         "invalid-date",
         "zero-hunks",
         "wrong-table-method",
+        "overflow-target",
+        "overflow-bound",
+        "overflow-cost",
+        "float-schema-version",
+        "float-min-samples",
     ],
 )
 def test_malformed_sizing_table_returns_no_row_with_explicit_reason(
@@ -1098,9 +1137,7 @@ def test_no_plan_keeps_one_ordinary_review_on_the_workflow() -> None:
     assert split_plan["needs"] == "changes"
 
 
-def test_shipped_sizing_table_is_valid_and_empty(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_shipped_sizing_table_is_valid(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
     path = Path(__file__).resolve().parents[2] / ".mergecraft" / "split-sizing.json"
     assert path.is_file(), "committed .mergecraft/split-sizing.json is missing"
@@ -1110,16 +1147,16 @@ def test_shipped_sizing_table_is_valid_and_empty(
     assert data["method"] == _METHOD
     assert data["minSamples"] == 200
     assert data["targetCompletion"] == pytest.approx(0.9)
-    assert data["rows"] == []
+    assert isinstance(data["rows"], list)
     validator = getattr(split_review, "validate_sizing_table", None)
     assert callable(validator), "split_review.validate_sizing_table is not implemented"
     validated = validator(data)
-    assert validated["rows"] == []
+    assert validated["rows"] == data["rows"]
     _repo, base = _table_repo(tmp_path, path.read_text(encoding="utf-8"))
     resolution = _resolve_row(base)
-    assert resolution.result is None
-    assert resolution.reason
-    assert "sizing" in resolution.reason.lower()
+    matching = any(all(row[field] == _BINDING[field] for field in _BINDING) for row in data["rows"])
+    assert (resolution.result is not None) == matching
+    assert matching or (bool(resolution.reason) and "sizing" in str(resolution.reason).lower())
 
 
 def test_sizing_docs_regeneration_and_recovery() -> None:  # honesty: allow text-only docs contract
