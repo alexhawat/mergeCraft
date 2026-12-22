@@ -139,6 +139,52 @@ def _workflow_path(path: str) -> bool:
     return path.startswith(_WORKFLOW_PREFIX) and path.endswith((".yml", ".yaml"))
 
 
+_MAX_SPEC_NODES: Final = 1000
+
+
+def _canonical_spec(value: object) -> str:
+    """Serialize one input spec with bounded node visits and alias rejection."""
+    budget = [0]
+    seen: set[int] = set()
+
+    def encode(item: object) -> str:
+        budget[0] += 1
+        if budget[0] > _MAX_SPEC_NODES:
+            msg = "workflow input specification is too large"
+            raise ValueError(msg)
+        if isinstance(item, Mapping):
+            ident = id(item)
+            if ident in seen:
+                msg = "workflow input specification repeats an alias"
+                raise ValueError(msg)
+            seen.add(ident)
+            entries: list[tuple[str, str]] = []
+            for key, sub in item.items():
+                key_text = (
+                    str(key)
+                    if isinstance(key, (str, int, float, bool)) or key is None
+                    else json.dumps(str(key), ensure_ascii=True)
+                )
+                entries.append((key_text, encode(sub)))
+            entries.sort(key=lambda pair: pair[0])
+            body = ",".join(
+                json.dumps(key, ensure_ascii=True) + ":" + encoded for key, encoded in entries
+            )
+            return "{" + body + "}"
+        if isinstance(item, (list, tuple)):
+            ident = id(item)
+            if ident in seen:
+                msg = "workflow input specification repeats an alias"
+                raise ValueError(msg)
+            seen.add(ident)
+            return "[" + ",".join(encode(sub) for sub in item) + "]"
+        if item is None or isinstance(item, (bool, int, float, str)):
+            return json.dumps(item, sort_keys=True, ensure_ascii=True)
+        return json.dumps(str(item), ensure_ascii=True)
+
+    return encode(value)
+
+
 def _workflow_inputs(path: str, text: str) -> dict[str, str] | None:
     """Return normalized workflow/action input definitions, or None if invalid."""
     data = _parse_yaml(text)
@@ -150,7 +196,7 @@ def _workflow_inputs(path: str, text: str) -> dict[str, str] | None:
             inputs = data.get("inputs")
             if isinstance(inputs, Mapping):
                 for name, spec in inputs.items():
-                    definitions[str(name)] = json.dumps(spec, sort_keys=True, default=str)
+                    definitions[str(name)] = _canonical_spec(spec)
             return definitions
         on_block = data.get("on", data.get(True))
         if isinstance(on_block, Mapping):
@@ -158,7 +204,7 @@ def _workflow_inputs(path: str, text: str) -> dict[str, str] | None:
                 block = on_block.get(trigger)
                 if isinstance(block, Mapping) and isinstance(block.get("inputs"), Mapping):
                     for name, spec in block["inputs"].items():
-                        definitions[str(name)] = json.dumps(spec, sort_keys=True, default=str)
+                        definitions[str(name)] = _canonical_spec(spec)
     except (TypeError, ValueError, RecursionError, MemoryError):
         return None
     return definitions
@@ -544,7 +590,7 @@ def _add_pair_edges(
     from_line: int | None,
     to_path: str,
     to_line: int | None,
-    question_template: str,
+    question: str,
     evidence: str | None = None,
     from_side: str = "new",
     to_side: str = "new",
@@ -578,9 +624,7 @@ def _add_pair_edges(
                 to_path=to_path,
                 to_part=to_part,
                 to_line=to_line,
-                question=question_template.format(
-                    from_path=from_path, to_path=to_path, line=to_line
-                ),
+                question=question,
                 evidence=evidence,
             )
 
@@ -610,9 +654,9 @@ def _add_test_edges(
                 from_line=None,
                 to_path=source_path,
                 to_line=None,
-                question_template=(
-                    "Does the changed test {from_path} still match the changed source "
-                    "{to_path} it names?"
+                question=(
+                    f"Does the changed test {test_path} still match the changed source "
+                    f"{source_path} it names?"
                 ),
             )
 
@@ -660,8 +704,8 @@ def _add_import_edges(
                     from_line=line,
                     to_path=target_path,
                     to_line=None,
-                    question_template=(
-                        "Does {from_path} still match the changed module {to_path} it imports?"
+                    question=(
+                        f"Does {importer} still match the changed module {target_path} it imports?"
                     ),
                     evidence=evidence,
                     from_side="base" if evidence == "base" else "new",
@@ -720,9 +764,9 @@ def _add_config_edges(
                     from_line=new.get("line") if new else old.get("line"),
                     to_path=reader,
                     to_line=reader_line,
-                    question_template=(
-                        f"Does {{to_path}} ({model}) still match the renamed or removed "
-                        f"field {field_name} of {{from_path}}?"
+                    question=(
+                        f"Does {reader} ({model}) still match the renamed or removed "
+                        f"field {field_name} of {settings_path}?"
                     ),
                     evidence=evidence,
                     from_side="new" if new else "base",
@@ -794,15 +838,49 @@ def _add_workflow_edges(
                     from_line=workflow_line,
                     to_path=consumer,
                     to_line=consumer_line,
-                    question_template=(
-                        f"Does {{to_path}} still match the changed input {input_name} of "
-                        "{from_path}?"
+                    question=(
+                        f"Does {consumer} still match the changed input {input_name} of "
+                        f"{workflow_path}?"
                     ),
                     evidence=evidence,
                     from_side=workflow_side,
                     to_side="base" if evidence == "base" else "new",
                     line_owners=line_owners,
                 )
+
+
+def _owners_for_span(
+    mapping: Mapping[str, set[int]],
+    parts: Sequence[Mapping[str, Any]],
+    path: str,
+    line: int,
+    end_line: int,
+    *,
+    side: str,
+    line_owners: LineOwners | None,
+) -> list[int]:
+    """Resolve a symbol definition to its owning part, using its changed span."""
+    if line_owners is not None:
+        diff_key = "old" if side == "base" else "new"
+        found = line_owners.get((path, diff_key, line))
+        if found:
+            return sorted(found)
+    if side == "new":
+        row_owners = sorted(
+            {
+                int(part.get("part", 0))
+                for part in parts
+                for row in part.get("rows") or []
+                if isinstance(row, list)
+                and len(row) == 3
+                and str(row[0]) == path
+                and int(row[1]) <= end_line
+                and int(row[2]) >= line
+            }
+        )
+        if row_owners:
+            return row_owners
+    return sorted(mapping.get(path, set()))
 
 
 def _unchanged_consumers(
@@ -832,28 +910,15 @@ def _unchanged_consumers(
             line = int(definition["line"])
             end_line = int(definition.get("end_line", line))
             side = "new" if symbol in head_defs else "base"
-            owners = _owners_for(
+            owners = _owners_for_span(
                 mapping,
                 parts,
                 path,
                 line,
+                end_line,
                 side=side,
                 line_owners=line_owners,
             )
-            if not owners:
-                row_owners = sorted(
-                    {
-                        int(part.get("part", 0))
-                        for part in parts
-                        for row in part.get("rows") or []
-                        if isinstance(row, list)
-                        and len(row) == 3
-                        and str(row[0]) == path
-                        and int(row[1]) <= end_line
-                        and int(row[2]) >= line
-                    }
-                )
-                owners = row_owners or sorted(mapping.get(path, set()))
             if not owners:
                 continue
             part = owners[0]
