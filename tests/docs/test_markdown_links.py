@@ -53,7 +53,7 @@ _ROOT_FILES = (
     ".github/CODE_OF_CONDUCT.md",
     "AGENTS-mergecraft.md",
 )
-_EXCLUDED = frozenset({"docs/action-reference.md", "docs/changelog-archive.md"})
+_EXCLUDED = frozenset({"docs/action-reference.md"})
 
 
 class LinkBreak(NamedTuple):
