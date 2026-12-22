@@ -70,6 +70,7 @@ def _script(step: dict[str, Any]) -> str:
 class _Repo:
     def __init__(self, path: Path) -> None:
         self.path = path
+        path.mkdir(parents=True, exist_ok=True)
         self.git("init", "-q", "-b", "base")
 
     def git(self, *args: str) -> str:
@@ -544,6 +545,7 @@ def test_shadow_fetches_the_pinned_head_after_a_force_push(
             "--branch",
             "base",
             "--single-branch",
+            "--no-local",
             str(origin.path),
             str(workspace),
         ],
@@ -600,5 +602,6 @@ def test_dogfood_mirror_disposition_is_documented() -> None:
     path = Path(__file__).resolve().parents[2] / "docs" / "artifacts" / "dogfood-main-landing.md"
     text = path.read_text(encoding="utf-8")
     assert "dogfood-mergecraft.yml" in text
-    assert "shadow" in text.lower()
-    assert "does not include" in text.lower()
+    normalized = " ".join(text.lower().split())
+    assert "shadow" in normalized
+    assert "does not include" in normalized
