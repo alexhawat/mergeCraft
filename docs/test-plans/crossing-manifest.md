@@ -23,3 +23,13 @@ provider, credential or network call is made.
 | Duplicate edges dedupe and input order is stable | `tests/ci/test_split_manifest.py::test_duplicate_edges_are_deduplicated_and_order_is_stable` | `split_manifest.build_manifest` | One edge; equal serialized manifest under reordered inputs |
 | Model questions cannot drop required edges | `tests/ci/test_split_manifest.py::test_model_question_to_drop_an_edge_keeps_every_required_edge` | `split_manifest.build_manifest(additional_questions=...)` | Required edges unchanged; additional questions kept separate |
 | Shadow plan reports import edges and parsing cost | `tests/ci/test_split_manifest.py::test_shadow_plan_reports_import_edges_and_parsing_cost` | `split_review.build_shadow_plan`, `render_shadow_summary` | Manifest import edges, crossing summary counts and cost; no raw diff text |
+
+## Amendments
+
+- The single-file plan test now expects one part when the only changed file has a
+  single hunk: the file-preserving cut keeps an indivisible hunk whole.
+- Deletion-only coverage rows use the coverage universe's zero-width new-side range
+  (`[0, 0]` for a deleted file and the new-side position for a mixed deletion hunk).
+- The removal-hunk control asserts every part starts at a file section start rather
+  than allowing an addition-only hunk to be cut; the oversized-hunk fixture commits
+  its synthetic file so both pinned SHAs are real.

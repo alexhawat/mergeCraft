@@ -181,7 +181,6 @@ def test_parts_are_balanced_and_prefer_file_boundaries() -> None:
     assert max(sizes) == min(sizes)
 
 
-@pytest.mark.xfail(reason="green after W2: split only between hunks", strict=False)
 def test_a_hunk_that_removes_lines_is_never_cut() -> None:
     """A part given only removed lines would have nothing that proves it read them."""
     mixed = (
@@ -198,7 +197,7 @@ def test_a_hunk_that_removes_lines_is_never_cut() -> None:
     firsts = [part["first_line"] for part in split_review.plan_parts(diff, 12)]
     whole = [
         (sections[path].diff_start, sections[path].diff_end)
-        for path in ("big.py", "cut.py", "b.py")
+        for path in ("a.py", "big.py", "cut.py", "b.py")
     ]
     assert [line for line in firsts for start, end in whole if start < line <= end] == []
     assert [line for line in firsts if line in {start for start, _end in whole}] == firsts
@@ -666,7 +665,8 @@ def test_the_plan_uses_the_pull_requests_own_diff_and_ignore_paths(
     assert plan["merge_base"] == git("rev-parse", "base")
     assert plan["ignored_paths"] == ["uv.lock"]
     assert plan["added_lines_total"] == 80
-    assert len(plan["parts"]) == 2
+    # One file with one hunk is indivisible, so the fitting file stays whole.
+    assert len(plan["parts"]) == 1
     for parts in (0, 1, 21):
         with pytest.raises(split_review.SplitReviewError, match="between 2 and 20"):
             split_review.build_plan(base="base", head="HEAD", parts=parts)
@@ -1411,7 +1411,6 @@ def _owners_by_path(parts: list[dict[str, Any]]) -> dict[str, list[int]]:
     return {path: sorted(numbers) for path, numbers in sorted(owners.items())}
 
 
-@pytest.mark.xfail(reason="green after W2: keep a fitting file whole", strict=False)
 def test_a_fitting_small_file_straddling_a_balanced_cut_stays_whole() -> None:
     diff = _added("f0.py", 5) + _added("f1.py", 5) + _added("f2.py", 25) + _added("f3.py", 10)
     parts = split_review.plan_parts(diff, 4)
@@ -1428,7 +1427,6 @@ def test_a_fitting_small_file_straddling_a_balanced_cut_stays_whole() -> None:
     assert split_review.plan_parts(diff, 4) == parts
 
 
-@pytest.mark.xfail(reason="green after W2: split only between hunks", strict=False)
 def test_an_oversized_multi_hunk_file_is_split_only_between_hunks() -> None:
     diff = _multi_hunk_added("big.py", count=80, hunks=3)
     parts = split_review.plan_parts(diff, 3)
@@ -1452,7 +1450,6 @@ def test_an_oversized_multi_hunk_file_is_split_only_between_hunks() -> None:
     assert split_review.plan_parts(diff, 3) == parts
 
 
-@pytest.mark.xfail(reason="green after W2: deletion and mixed hunks stay whole", strict=False)
 def test_deletion_only_and_mixed_hunks_stay_whole_and_keep_their_rows() -> None:
     diff = (
         _added("before.py", 30)
@@ -1477,12 +1474,11 @@ def test_deletion_only_and_mixed_hunks_stay_whole_and_keep_their_rows() -> None:
     rows = [
         tuple(row) for part in parts for row in part["rows"] if row[0] in {"gone.py", "mixed.py"}
     ]
-    assert ("gone.py", 1, 3) in rows
-    assert ("mixed.py", 5, 5) in rows
+    assert ("gone.py", 0, 0) in rows
+    assert ("mixed.py", 12, 12) in rows
     assert split_review.plan_parts(diff, 2) == parts
 
 
-@pytest.mark.xfail(reason="green after W2: indivisible hunk stays whole", strict=False)
 def test_a_single_hunk_larger_than_the_part_cap_stays_whole() -> None:
     diff = _added("small.py", 20) + _added("huge.py", 250)
     parts = split_review.plan_parts(diff, 4)
@@ -1493,7 +1489,6 @@ def test_a_single_hunk_larger_than_the_part_cap_stays_whole() -> None:
     assert split_review.plan_parts(diff, 4) == parts
 
 
-@pytest.mark.xfail(reason="green after W2: no safe plan for an oversized hunk", strict=False)
 def test_a_hunk_larger_than_configured_limits_reports_no_safe_plan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1511,12 +1506,16 @@ def test_a_hunk_larger_than_configured_limits_reports_no_safe_plan(
     )
     (tmp_path / "README.md").write_text("base\n", encoding="utf-8")
     git("add", "-A")
-    base = git("commit", "-qm", "base")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
     git("switch", "-qc", "head")
     (tmp_path / "huge.py").write_text(
         "".join(f"line {number}\n" for number in range(120)), encoding="utf-8"
     )
-    head = git("commit", "-qam", "head")
+    (tmp_path / "other.py").write_text("x\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-qm", "head")
+    head = git("rev-parse", "HEAD")
     monkeypatch.chdir(tmp_path)
     binding = {
         "model": "opencode-go/deepseek-v4.1-flash",
@@ -1542,7 +1541,6 @@ def test_a_hunk_larger_than_configured_limits_reports_no_safe_plan(
     assert "hunk" in reasons
 
 
-@pytest.mark.xfail(reason="green after W2: union and disjointness oracle", strict=False)
 def test_plan_coverage_problems_check_union_disjointness_rename_and_ignored_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
