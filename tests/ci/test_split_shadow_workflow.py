@@ -7,6 +7,7 @@ GitHub API call is made.
 
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import subprocess
@@ -103,6 +104,12 @@ def _base_files(
     if ignored:
         ignore_block = "  ignorePaths:\n" + "".join(f"    - {pattern}\n" for pattern in ignored)
     config = (
+        "models:\n"
+        "- opencode-go/deepseek-v4.1-flash\n"
+        "providers:\n"
+        "- label: opencode-go\n"
+        "  harness: opencode\n"
+        "  envIndex: 9\n"
         "review:\n"
         f"  splitReview:\n    mode: {mode}\n    threshold:\n      hunks: {threshold}\n"
         f"{ignore_block}"
@@ -191,8 +198,6 @@ def _run_shadow(
             head,
             "--model",
             _BINDING_MODEL,
-            "--harness",
-            _BINDING_HARNESS,
             "--out",
             str(out),
         ]
@@ -451,3 +456,149 @@ def test_shadow_docs_describe_the_operator_view_and_recovery() -> None:
     assert "mergecraft-split-shadow-plan" in text
     assert "Observed" in text
     assert "Predicted" in text
+
+
+def test_shadow_setup_failure_is_isolated_and_reported_with_a_warning(
+    tmp_path: Path,
+) -> None:
+    setup = _shadow_step("shadow_uv")
+    assert isinstance(setup.get("uses"), str)
+    assert setup["uses"].startswith("astral-sh/setup-uv@")
+    assert setup.get("continue-on-error") is True
+    setup_condition = " ".join(str(setup.get("if", "")).split())
+    assert "github.event_name == 'pull_request_target'" in setup_condition
+    assert "github.event.pull_request.head.repo.full_name == github.repository" in setup_condition
+    shadow_condition = " ".join(str(_shadow_step("shadow_plan").get("if", "")).split())
+    assert "steps.shadow_uv.outcome == 'success'" in shadow_condition
+    report = _shadow_step("shadow_report")
+    env = report.get("env")
+    assert isinstance(env, dict)
+    assert env.get("UV_OUTCOME") == "${{ steps.shadow_uv.outcome }}"
+    report_condition = " ".join(str(report.get("if", "")).split())
+    assert "steps.shadow_uv.outcome != 'skipped'" in report_condition
+    summary = tmp_path / "summary.md"
+    summary.write_text("", encoding="utf-8")
+    done = _run_report_script(
+        _script(report),
+        {
+            "UV_OUTCOME": "failure",
+            "PLAN_OUTCOME": "skipped",
+            "PLAN_WRITTEN": "false",
+            "UPLOAD_OUTCOME": "skipped",
+        },
+        summary,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "::warning" in done.stdout
+    assert "setup failed" in done.stdout.lower()
+    text = summary.read_text(encoding="utf-8")
+    assert "setup failed" in text.lower()
+    assert "unchanged" in text.lower()
+
+
+def test_shadow_missing_pinned_commit_does_not_expose_raw_git_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make_repo(tmp_path, hunks=1)
+    summary = tmp_path / "summary.md"
+    summary.write_text("", encoding="utf-8")
+    output = tmp_path / "github_output"
+    output.write_text("", encoding="utf-8")
+    missing = "0" * 40
+    code = _run_shadow(monkeypatch, tmp_path, missing, "1" * 40, summary=summary, output=output)
+    assert code == 1
+    artifact = (tmp_path / "split-shadow-plan.json").read_text(encoding="utf-8")
+    text = summary.read_text(encoding="utf-8")
+    for surface in (artifact, text):
+        assert "fatal:" not in surface
+        assert "Not a valid object" not in surface
+        assert "diff --git" not in surface
+        assert "ls-tree" not in surface
+    parsed = json.loads(artifact)
+    assert parsed["status"] == "error"
+    assert parsed["reasons"]
+
+
+def test_shadow_fetches_the_pinned_head_after_a_force_push(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    origin_path = tmp_path / "origin"
+    origin = _Repo(origin_path)
+    for relative, text in _base_files(threshold=1).items():
+        origin.write(relative, text)
+    base = origin.commit("base")
+    origin.git("switch", "-qc", "feature")
+    origin.write("src/a.py", "a\n")
+    origin.write("src/b.py", "b\n")
+    head = origin.commit("pinned head")
+    origin.git("update-ref", "refs/pull/7/head", head)
+    origin.write("src/later.py", "later\n")
+    origin.commit("force pushed branch away from the pinned head")
+
+    workspace = tmp_path / "work"
+    subprocess.run(
+        [
+            "git",
+            "clone",
+            "-q",
+            "--branch",
+            "base",
+            "--single-branch",
+            str(origin.path),
+            str(workspace),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    present = subprocess.run(
+        ["git", "cat-file", "-e", f"{head}^{{commit}}"],
+        cwd=workspace,
+        check=False,
+        capture_output=True,
+    )
+    assert present.returncode != 0, "fixture must start without the pinned head object"
+    summary = tmp_path / "summary.md"
+    summary.write_text("", encoding="utf-8")
+    output = tmp_path / "github_output"
+    output.write_text("", encoding="utf-8")
+    code = _run_shadow(monkeypatch, workspace, base, head, summary=summary, output=output)
+    assert code == 0
+    artifact = json.loads((workspace / "split-shadow-plan.json").read_text(encoding="utf-8"))
+    assert artifact["head"]["sha"] == head
+    assert artifact["status"] == "no_valid_sizing"
+    fetched = subprocess.run(
+        ["git", "cat-file", "-e", f"{head}^{{commit}}"],
+        cwd=workspace,
+        check=False,
+        capture_output=True,
+    )
+    assert fetched.returncode == 0
+
+
+def test_binding_harness_is_resolved_from_base_model_routing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mergecraft.agents.resolution.runtime import resolve_harness
+    from mergecraft.analyzers.settings_pin import repo_settings_from_text
+
+    monkeypatch.chdir(tmp_path)
+    binding_fn = getattr(split_review, "binding_from_base", None)
+    assert callable(binding_fn), "binding_from_base is not implemented"
+    assert "harness" not in inspect.signature(binding_fn).parameters
+    repo = _Repo(tmp_path)
+    for relative, text in _base_files().items():
+        repo.write(relative, text)
+    base = repo.commit("base")
+    settings = repo_settings_from_text(_base_files()[".mergecraft/config.yaml"])
+    expected = resolve_harness(settings, _BINDING_MODEL)
+    binding = binding_fn(base, model=_BINDING_MODEL)
+    assert binding["harness"] == expected
+    assert binding["harness"] == _BINDING_HARNESS
+
+
+def test_dogfood_mirror_disposition_is_documented() -> None:
+    path = Path(__file__).resolve().parents[2] / "docs" / "artifacts" / "dogfood-main-landing.md"
+    text = path.read_text(encoding="utf-8")
+    assert "dogfood-mergecraft.yml" in text
+    assert "shadow" in text.lower()
+    assert "does not include" in text.lower()
