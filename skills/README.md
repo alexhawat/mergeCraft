@@ -16,7 +16,8 @@ make agent-packages
 CI enforces drift with `make agent-packages-check`, which runs
 `scripts/gen_agent_packages.py --check` and `agentskills validate` (from the
 [`skills-ref`](https://github.com/agentskills/agentskills/tree/main/skills-ref) package)
-over each generated tracked directory.
+over the generated tracked directory. It also validates release-only packages from a
+temporary directory, except those marked `skip_validate` in `harnesses.yaml` (Hermes).
 
 ## Install matrix (G2 verified 2026-08-21)
 

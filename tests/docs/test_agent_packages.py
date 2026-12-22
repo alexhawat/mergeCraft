@@ -8,6 +8,7 @@ generated packages, README path anti-invention, and ``make agent-packages-check`
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -111,6 +112,43 @@ def test_release_only_assets_built(tmp_path: Path) -> None:  # honesty: allow te
     release = read_text(".github/workflows/release.yml")
     assert "--release-assets" in release
     assert "mergecraft-skill-*.tar.gz" in release or "mergecraft-skill-" in release
+
+
+def test_check_validates_release_only_packages(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--check`` validates untracked packages and fails when one is invalid."""
+    module = load_script_module(GEN_SCRIPT)
+    validated: dict[str, str] = {}
+
+    def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        skill_dir = Path(cmd[-1])
+        assert skill_dir.name == "mergecraft", skill_dir
+        harness_id = skill_dir.parent.name
+        validated[harness_id] = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+        failed = harness_id == "opencode"
+        return subprocess.CompletedProcess(cmd, int(failed), "", "bad frontmatter" * failed)
+
+    monkeypatch.setattr(module.subprocess, "run", _fake_run)
+
+    assert module.main(["--check"]) == 1
+    assert "opencode: bad frontmatter" in capsys.readouterr().err
+    # Hermes sets skip_validate; every other harness shares one tracked package.
+    assert set(validated) == {"shared", "opencode"}
+    assert validated["opencode"] == module.render_all()["opencode"]
+
+
+def test_skill_sources_name_only_existing_package_paths() -> None:
+    """Install text must not name the removed ``skills/<harness>/`` directories."""
+    for path in (
+        "skills/mergecraft/SKILL.md",
+        "skills/shared/mergecraft/SKILL.md",
+        ".github/CONTRIBUTING.md",
+    ):
+        text = read_text(path)
+        assert "skills/<harness>/" not in text, path
+        assert "skills/shared/mergecraft/" in text, path
+        assert "mergecraft-skill-<harness>.tar.gz" in text, path
 
 
 def test_packages_match_generator(tmp_path: Path) -> None:

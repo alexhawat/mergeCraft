@@ -64,7 +64,9 @@ a read-only verifier; typed findings drive inline comments and the
 
 ## Standalone installation links
 
-Install the generated `skills/<harness>/mergecraft/SKILL.md` package. The raw
+Install the generated `skills/shared/mergecraft/SKILL.md` package. OpenCode and
+Hermes have their own packages, attached to each release as
+`mergecraft-skill-<harness>.tar.gz`. The raw
 `skills/mergecraft/SKILL.md` is a generator template; replace a copied template
 with the generated package to repair relative links. Documentation links use the
 `{{DOCUMENTATION_REF}}` release tag, the release this checklist installs. Release
