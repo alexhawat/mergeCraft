@@ -156,6 +156,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The Action and analyzer images replace the http-cache-semantics 4.2.0 bundled with npm
+  11.19.1 by the fixed 4.3.0, pinned by checksum, which clears CVE-2026-93750 from the image
+  scans. npm's own range accepts it, and the replacement goes once the pinned npm bundles the
+  fix.
 - Local diff materialization and remote `--repo` acquisition run no repository-selected filter
   command, and the hosted editor's outbound my-ci client's refusals (address and loopback rule,
   no redirects, no proxy environment, 2 MiB answer cap, 10 second timeout, and `--my-ci` refused
