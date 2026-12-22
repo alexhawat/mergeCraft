@@ -478,7 +478,11 @@ def _manifest_module() -> Any:
 
 def _git_bytes(*args: str) -> bytes:
     """Run git and return raw stdout bytes without path quoting or text decoding."""
-    done = subprocess.run(["git", *args], check=False, capture_output=True, timeout=120)
+    try:
+        done = subprocess.run(["git", *args], check=False, capture_output=True, timeout=120)
+    except subprocess.TimeoutExpired as err:
+        msg = f"git {args[0]} timed out while reading the pinned tree"
+        raise SplitReviewError(msg) from err
     if done.returncode != 0:
         msg = f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()}"
         raise SplitReviewError(msg)
@@ -507,13 +511,17 @@ def _cat_file_blobs(shas: list[str]) -> dict[str, bytes]:
     wanted = sorted(set(shas))
     if not wanted:
         return {}
-    done = subprocess.run(
-        ["git", "cat-file", "--batch"],
-        input=("\n".join(wanted) + "\n").encode("ascii"),
-        check=False,
-        capture_output=True,
-        timeout=120,
-    )
+    try:
+        done = subprocess.run(
+            ["git", "cat-file", "--batch"],
+            input=("\n".join(wanted) + "\n").encode("ascii"),
+            check=False,
+            capture_output=True,
+            timeout=120,
+        )
+    except subprocess.TimeoutExpired as err:
+        msg = "git cat-file timed out while reading the pinned tree"
+        raise SplitReviewError(msg) from err
     if done.returncode != 0:
         msg = f"git cat-file failed: {done.stderr.decode(errors='replace').strip()}"
         raise SplitReviewError(msg)
