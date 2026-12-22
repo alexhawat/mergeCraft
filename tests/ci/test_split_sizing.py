@@ -328,7 +328,7 @@ def _resolve_row(base: str, *, binding: dict[str, str] | None = None) -> Any:
     return resolution
 
 
-def _entries(diff_text: str) -> list[Any]:
+def _entries(diff_text: str) -> tuple[Any, ...]:
     entries = parse_diff_toc(diff_text)
     assert entries, "synthetic diff must have at least one file"
     return entries
@@ -1162,7 +1162,7 @@ def test_shipped_sizing_table_is_valid(tmp_path: Path, monkeypatch: pytest.Monke
     assert data["minSamples"] == 200
     assert data["targetCompletion"] == pytest.approx(0.9)
     assert isinstance(data["rows"], list)
-    validator = getattr(split_review, "validate_sizing_table", None)
+    validator: Any = getattr(split_review, "validate_sizing_table", None)
     assert callable(validator), "split_review.validate_sizing_table is not implemented"
     validated = validator(data)
     assert validated["rows"] == data["rows"]
