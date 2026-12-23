@@ -97,10 +97,13 @@ def test_check_fixture_files_fail_without_baseline(checker) -> None:
     assert code == 1
 
 
+_ALLOW_COMMENT = "# honesty: allow polling window"
+
+
 def test_honesty_allow_regex_requires_reason(visitors) -> None:
     lines = ["time.sleep(1)", "pass"]
     assert not visitors._line_has_allow(lines, 1)
-    lines = ["time.sleep(1)  # honesty: allow polling window"]
+    lines = [f"time.sleep(1)  {_ALLOW_COMMENT}"]
     assert visitors._line_has_allow(lines, 1)
     # It exempts a test from the text-only count, so it must not hide anything else.
     lines = ["time.sleep(1)  # honesty: allow text-only polling window"]
@@ -402,8 +405,8 @@ def test_conditional_expression_shapes(tmp_path: Path) -> None:
         "    assert not a or b\n"
         "    assert a if b else c\n"
         "    assert a or b\n"
-        "    assert not a or b  # honesty: allow explicit implication\n"
-        "    assert a if b else c  # honesty: allow alternative\n"
+        f"    assert not a or b  {_ALLOW_COMMENT}\n"
+        f"    assert a if b else c  {_ALLOW_COMMENT}\n"
     )
     findings = scan_file(path, repo=tmp_path).findings
     assert [item.line_no for item in findings if item.rule == "conditional_assert"] == [2, 3]
