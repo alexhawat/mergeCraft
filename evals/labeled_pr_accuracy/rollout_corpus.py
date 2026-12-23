@@ -2,16 +2,32 @@
 
 from __future__ import annotations
 
+import importlib.util
 import re
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from evals.labeled_pr_accuracy.schema import LabeledCase, validate_case_anchors
-from scripts import split_review
+
+_SPLIT_REVIEW: Any = None
+
+
+def _split_review() -> Any:
+    global _SPLIT_REVIEW
+    if _SPLIT_REVIEW is None:
+        path = Path(__file__).resolve().parents[2] / "scripts" / "split_review.py"
+        spec = importlib.util.spec_from_file_location("_rollout_split_review", path)
+        if spec is None or spec.loader is None:
+            raise RolloutValidationError("cannot load scripts/split_review.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _SPLIT_REVIEW = module
+    return _SPLIT_REVIEW
+
 
 SCHEMA_VERSION: Final[int] = 1
 MIN_BOUNDARY_CHANGES: Final[int] = 40
@@ -34,7 +50,13 @@ RECORD_KIND: Final[str] = "mergecraft-split-rollout-record"
 _ROLLOUT_RECORD_NAME: Final[str] = "rollout_record.json"
 _SHA: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{40}$")
 _IMAGE_DIGEST: Final[re.Pattern[str]] = re.compile(r"^sha256:[0-9a-f]{64}$")
-_BINDING_FIELDS: Final[tuple[str, ...]] = split_review.BINDING_FIELDS
+_BINDING_FIELDS: Final[tuple[str, ...]] = (
+    "model",
+    "harness",
+    "harness_version",
+    "action_image",
+    "coverage_implementation",
+)
 
 
 class RolloutValidationError(ValueError):
@@ -144,8 +166,8 @@ def load_boundary_corpus(path: Path | None = None) -> BoundaryCorpus:
 
 def _case_part_owners(case: BoundaryCase) -> dict[str, set[int]]:
     try:
-        planned = split_review.plan_parts(case.diff, case.enforced_cut.parts)
-    except split_review.SplitReviewError as err:
+        planned = _split_review().plan_parts(case.diff, case.enforced_cut.parts)
+    except Exception as err:
         msg = f"{case.id}: cannot cut the diff for validation: {err}"
         raise RolloutValidationError(msg) from err
     owners: dict[str, set[int]] = {}
@@ -275,8 +297,8 @@ def _normalize_binding(value: Any, *, where: str) -> dict[str, str]:
         msg = f"{where} binding must be a mapping"
         raise RolloutValidationError(msg)
     try:
-        normalized = split_review.normalize_binding(value)
-    except split_review.SplitReviewError as err:
+        normalized = cast("dict[str, str]", _split_review().normalize_binding(value))
+    except Exception as err:
         msg = f"{where} binding is invalid: {err}"
         raise RolloutValidationError(msg) from err
     if not _IMAGE_DIGEST.fullmatch(normalized["action_image"]):

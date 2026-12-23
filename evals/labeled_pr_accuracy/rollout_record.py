@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Final, cast
 
 from evals.labeled_pr_accuracy.rollout_corpus import (
+    _BINDING_FIELDS,
     _SHA,
     MIN_BOUNDARY_CHANGES,
     MIN_PROMOTION_DAYS,
@@ -20,13 +21,12 @@ from evals.labeled_pr_accuracy.rollout_corpus import (
     SCHEMA_VERSION,
     RolloutValidationError,
     _normalize_binding,
+    _split_review,
     load_boundary_corpus,
 )
 from evals.labeled_pr_accuracy.rollout_quality import evaluate_quality
-from scripts import split_review
 
 _ROLLOUT_RECORD_NAME: Final[str] = "rollout_record.json"
-_BINDING_FIELDS: Final[tuple[str, ...]] = split_review.BINDING_FIELDS
 
 
 def rollout_record_path() -> Path:
@@ -347,7 +347,7 @@ def _sizing_verdict(
             "pending": True,
         }
     try:
-        table = split_review.validate_sizing_table(dict(sizing_table))
+        table = _split_review().validate_sizing_table(dict(sizing_table))
     except ValueError as err:
         return {
             "resolved": False,

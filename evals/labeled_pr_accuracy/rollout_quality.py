@@ -345,13 +345,13 @@ def evaluate_quality(
     for _ in range(bootstrap_resamples):
         s_found = s_total = f_found = f_total = b_found = b_total = 0
         for _draw in range(cluster_count):
-            row = cluster_rows[rng.randrange(cluster_count)]
-            s_found += row[0]
-            s_total += row[1]
-            f_found += row[2]
-            f_total += row[3]
-            b_found += row[4]
-            b_total += row[5]
+            cluster_row = cluster_rows[rng.randrange(cluster_count)]
+            s_found += cluster_row[0]
+            s_total += cluster_row[1]
+            f_found += cluster_row[2]
+            f_total += cluster_row[3]
+            b_found += cluster_row[4]
+            b_total += cluster_row[5]
         if s_total > 0 and f_total > 0:
             difference_samples.append(f_found / f_total - s_found / s_total)
         if b_total > 0:
