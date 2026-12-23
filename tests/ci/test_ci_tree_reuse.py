@@ -267,36 +267,37 @@ def test_workflow_contract_uploads_and_reuses_the_proof() -> None:
     assert "changed-tests" not in as_list(static.get("needs"))
 
 
-def test_individual_promotion_job_proof() -> None:
+@pytest.mark.parametrize("key", ["slim", "e2e", "scan_slim", "scan_analyzers", "mutation"])
+def test_individual_promotion_job_proof(key: str) -> None:
     from datetime import UTC, datetime, timedelta
 
     module = _load_module()
     now = datetime.now(UTC)
-    for key, (name, work) in module.JOB_STEPS.items():
-        step = {"name": work, "conclusion": "success", "completed_at": now.isoformat()}
-        job = {"name": name, "conclusion": "success", "steps": [step]}
-        assert module.reusable_jobs([job], now) == {key}
-        assert not module.reusable_jobs([{**job, "conclusion": "failure"}], now)
-        assert not module.reusable_jobs([{**job, "steps": []}], now)
-        assert not module.reusable_jobs([{**job, "name": "other"}], now)
-        step["conclusion"] = "skipped"
-        assert not module.reusable_jobs([job], now)
-        step["conclusion"] = "success"
-        if key.startswith("scan_"):
-            assert not module.reusable_jobs([job], now + timedelta(hours=25))
-            step.pop("completed_at")
-            assert not module.reusable_jobs([job], now)
+    name, work = module.JOB_STEPS[key]
+    step = {"name": work, "conclusion": "success", "completed_at": now.isoformat()}
+    job = {"name": name, "conclusion": "success", "steps": [step]}
+    assert module.reusable_jobs([job], now) == {key}
+    assert not module.reusable_jobs([{**job, "conclusion": "failure"}], now)
+    assert not module.reusable_jobs([{**job, "steps": []}], now)
+    assert not module.reusable_jobs([{**job, "name": "other"}], now)
+    step["conclusion"] = "skipped"
+    assert not module.reusable_jobs([job], now)
+    step["conclusion"] = "success"
+    expected = set() if key.startswith("scan_") else {key}
+    assert module.reusable_jobs([job], now + timedelta(hours=25)) == expected
+    step.pop("completed_at")
+    assert module.reusable_jobs([job], now) == expected
 
 
-def test_published_images_keep_independent_verification() -> None:
+@pytest.mark.parametrize("key", ["sbom-scan", "sign-attest", "verify-images"])
+def test_published_images_keep_independent_verification(key: str) -> None:
     from tests.ci.workflow_support import job, load_workflow
 
     release = load_workflow("ci-cd.yml")
-    for key in ("sbom-scan", "sign-attest", "verify-images"):
-        spec = job(release, key)
-        assert "ci_tree_reuse" not in str(spec)
-        assert "reuse-promotion" not in str(spec)
-        assert "tree_reuse" not in str(spec.get("if"))
+    spec = job(release, key)
+    assert "ci_tree_reuse" not in str(spec)
+    assert "reuse-promotion" not in str(spec)
+    assert "tree_reuse" not in str(spec.get("if"))
     assert "sbom-scan" in job(release, "sign-attest")["needs"]
     assert "sign-attest" in job(release, "verify-images")["needs"]
     assert any(
