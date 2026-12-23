@@ -2986,18 +2986,45 @@ def _rollout_module() -> Any:
     return rollout
 
 
-def test_split_rollout_evaluation_module_is_offline_and_read_only() -> None:
+def test_split_rollout_boundary_corpus_crosses_enforced_cut() -> None:
     module = _rollout_module()
     assert module is not None, "evals.labeled_pr_accuracy.rollout is not implemented"
-    source = inspect.getsource(module)
-    for forbidden in (
-        "subprocess",
-        "os.system",
-        "httpx",
-        "requests.",
-        "urllib.request",
-        "workflow_dispatch",
-        "git push",
-        "gh workflow",
-    ):
-        assert forbidden not in source, f"rollout evaluator must stay offline: {forbidden}"
+    corpus = module.load_boundary_corpus()
+    problems: list[str] = []
+    for case in corpus.cases:
+        planned = split_review.plan_parts(case.diff, case.enforced_cut.parts)
+        owners: dict[str, set[int]] = {}
+        for part in planned:
+            for path, _start, _end in part["rows"]:
+                owners.setdefault(path, set()).add(int(part["part"]))
+        seed_path = case.expected_findings[0].path
+        seed_ok = owners.get(seed_path) == {case.enforced_cut.seed_part}
+        neighbor_ok = owners.get(case.enforced_cut.neighbor_path) == {
+            case.enforced_cut.neighbor_part
+        }
+        distinct = case.enforced_cut.seed_part != case.enforced_cut.neighbor_part
+        if not (seed_ok and neighbor_ok and distinct):
+            problems.append(case.id)
+    assert not problems, f"boundary cases do not cross the enforced cut: {problems}"
+
+
+def test_split_rollout_evaluator_offline_guard() -> None:  # honesty: allow text-only scan
+    module = _rollout_module()
+    assert module is not None, "evals.labeled_pr_accuracy.rollout is not implemented"
+    root = REPO_ROOT / "evals" / "labeled_pr_accuracy"
+    paths = sorted(root.glob("rollout*.py"))
+    assert len(paths) == 4
+    for path in paths:
+        source = path.read_text(encoding="utf-8")
+        for forbidden in (
+            "subprocess",
+            "os.system",
+            "httpx",
+            "requests.",
+            "urllib.request",
+            "workflow_dispatch",
+            "git push",
+            "gh workflow",
+            "write_text",
+        ):
+            assert forbidden not in source, f"{path.name} must stay offline: {forbidden}"

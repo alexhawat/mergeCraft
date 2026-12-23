@@ -245,6 +245,126 @@ def _readiness(
 # ── Paired boundary corpus and observation contracts ───────────────────────
 
 
+def test_boundary_corpus_has_40_distinct_changes_across_required_categories() -> None:
+    module = _rollout()
+    corpus = _corpus()
+    assert len(corpus.cases) >= module.MIN_BOUNDARY_CHANGES == 40
+    ids = [case.id for case in corpus.cases]
+    assert len(set(ids)) == len(ids)
+    categories = {case.category for case in corpus.cases}
+    assert categories == set(module.BOUNDARY_CATEGORIES)
+    problems = [
+        case.id
+        for case in corpus.cases
+        if case.clean is not False
+        or not case.expected_findings
+        or not all(
+            finding.severity in module.SEVERE_SEVERITIES for finding in case.expected_findings
+        )
+        or not case.seeded_interaction.strip()
+        or case.enforced_cut.seed_part == case.enforced_cut.neighbor_part
+        or case.enforced_cut.neighbor_path == case.expected_findings[0].path
+    ]
+    assert not problems, f"boundary cases missing recorded metadata: {problems}"
+    module.validate_boundary_corpus(corpus)
+
+
+def test_corpus_rejects_fewer_than_40_changes() -> None:  # honesty: allow text-only validation
+    module = _rollout()
+    payload = _corpus_payload()
+    cases = payload.get("cases")
+    assert isinstance(cases, list)
+    payload["cases"] = cases[:39]
+    corpus = module.BoundaryCorpus.model_validate(payload)
+    with pytest.raises(module.RolloutValidationError, match="40"):
+        module.validate_boundary_corpus(corpus)
+
+
+def test_case_inside_one_part_is_rejected() -> None:  # honesty: allow text-only validation
+    module = _rollout()
+    payload = _corpus_payload()
+    cases = payload.get("cases")
+    assert isinstance(cases, list)
+    first = copy.deepcopy(cases[0])
+    assert isinstance(first, dict)
+    findings = first["expected_findings"]
+    assert isinstance(findings, list)
+    assert findings
+    seed_path = findings[0]["path"]
+    cut = first["enforced_cut"]
+    assert isinstance(cut, dict)
+    cut["neighbor_path"] = seed_path
+    cut["neighbor_part"] = cut["seed_part"]
+    payload["cases"] = [first, *cases[1:]]
+    corpus = module.BoundaryCorpus.model_validate(payload)
+    with pytest.raises(module.RolloutValidationError, match=r"cut|cross"):
+        module.validate_boundary_corpus(corpus)
+
+
+def test_plan_pairs_three_repetitions_for_every_change_and_arm() -> None:
+    module = _rollout()
+    corpus = _corpus()
+    pairs = module.plan_pairs(corpus)
+    assert len(pairs) == len(corpus.cases) * module.REPETITIONS_PER_CHANGE
+    assert len({row["pair_id"] for row in pairs}) == len(pairs)
+    case_ids = {case.id for case in corpus.cases}
+    assert all(row["change_id"] in case_ids for row in pairs)
+    assert all(row["repetition"] in (1, 2, 3) for row in pairs)
+    assert all(row["arms"] == list(module.REQUIRED_ARMS) for row in pairs)
+
+
+def test_quality_rejects_missing_arm_or_repetition() -> None:
+    module = _rollout()
+    corpus = _corpus()
+    observations = _build_observations(corpus)
+    missing = next(
+        row for row in observations if row["arm"] == "full_split" and row["repetition"] == 3
+    )
+    observations = [row for row in observations if row is not missing]
+    with pytest.raises(module.RolloutValidationError, match=r"missing|repetition|arm"):
+        module.evaluate_quality(
+            corpus,
+            observations,
+            head_sha=_HEAD,
+            binding=_BINDING,
+            bootstrap_resamples=100,
+        )
+
+
+def test_quality_rejects_duplicate_observations() -> None:
+    module = _rollout()
+    corpus = _corpus()
+    observations = _build_observations(corpus)
+    observations.append(copy.deepcopy(observations[0]))
+    with pytest.raises(module.RolloutValidationError, match="duplicate"):
+        module.evaluate_quality(
+            corpus,
+            observations,
+            head_sha=_HEAD,
+            binding=_BINDING,
+            bootstrap_resamples=100,
+        )
+
+
+@pytest.mark.parametrize("mismatch", ["head", "binding"])
+def test_quality_rejects_mismatched_head_or_binding(mismatch: str) -> None:
+    module = _rollout()
+    corpus = _corpus()
+    observations = _build_observations(corpus)
+    if mismatch == "head":
+        observations[0]["head_sha"] = "b" * 40
+    else:
+        observations[0]["binding"]["action_image"] = "sha256:" + "b" * 64
+    with pytest.raises(module.RolloutValidationError, match=r"head|binding"):
+        module.evaluate_quality(
+            corpus,
+            observations,
+            head_sha=_HEAD,
+            binding=_BINDING,
+            bootstrap_resamples=100,
+        )
+
+
 def test_quality_preserves_documented_single_review_noncompletion() -> None:
     module = _rollout()
     corpus = _corpus()
@@ -794,3 +914,64 @@ def test_readiness_rejects_incomplete_or_retagged_recorded_evidence() -> None:
     record = _readiness(wrong_counts)
     assert record["status"] == "pending"
     assert record["promotion_eligible"] is False
+
+
+def test_corpus_rejects_bad_base_file_and_hunk() -> None:  # honesty: allow text-only validation
+    module = _rollout()
+    payload = _corpus_payload()
+    cases = payload.get("cases")
+    assert isinstance(cases, list)
+    first = cases[0]
+    assert isinstance(first, dict)
+
+    missing = copy.deepcopy(first)
+    match = re.search(r"^\+\+\+ b/(\S+)$", missing["diff"], flags=re.MULTILINE)
+    assert match is not None
+    changed_path = match.group(1)
+    missing["files"] = [item for item in missing["files"] if item.get("path") != changed_path]
+    corpus = module.BoundaryCorpus.model_validate({**payload, "cases": [missing, *cases[1:]]})
+    with pytest.raises(module.RolloutValidationError, match=r"base file|file content"):
+        module.validate_boundary_corpus(corpus)
+
+    stale = copy.deepcopy(first)
+    lines = stale["diff"].splitlines(keepends=True)
+    context_indices = [
+        index
+        for index, line in enumerate(lines)
+        if line.startswith(" ") and not line.startswith("---")
+    ]
+    assert context_indices
+    lines[context_indices[0]] = " completely different context\n"
+    stale["diff"] = "".join(lines)
+    corpus = module.BoundaryCorpus.model_validate({**payload, "cases": [stale, *cases[1:]]})
+    with pytest.raises(module.RolloutValidationError, match=r"apply|context|removed|base"):
+        module.validate_boundary_corpus(corpus)
+
+
+def test_readiness_rejects_caller_date_override_mismatch() -> None:
+    _rollout()
+    corpus = _corpus()
+    live = _live_quality(corpus)
+    record = _readiness(
+        live,
+        quality_measured_at="2026-12-21",
+        promotion_started="2026-12-21",
+    )
+    assert record["status"] == "pending"
+    assert record["promotion_eligible"] is False
+    reasons = " ".join(record["reasons"]).lower()
+    assert "does not match" in reasons
+    assert "quality measurement date" in reasons
+
+    future = _quality(corpus, source="recorded_live", measured_at="2027-01-05")
+    record = _readiness(
+        future,
+        quality_measured_at="2026-12-20",
+        promotion_started="2026-12-21",
+        record_date="2027-01-03",
+    )
+    assert record["status"] == "pending"
+    assert record["promotion_eligible"] is False
+    reasons = " ".join(record["reasons"]).lower()
+    assert "does not match" in reasons
+    assert "future" in reasons
