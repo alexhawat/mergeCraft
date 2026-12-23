@@ -249,3 +249,15 @@
   border-top: 1px solid var(--border);
   padding-top: 0.75rem;
 }
+
+.analyzer-library {
+  display: grid;
+  gap: .5rem;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.analyzer-library :is(input, select) { min-width: 0; width: 100%; }
+.analyzer-results { max-height: 45vh; overflow: auto; }
+.analyzer-results details { border-bottom: 1px solid var(--border); padding: .5rem 0; }
+.analyzer-results summary { cursor: pointer; }
+.analyzer-results button { margin-inline-end: .4rem; }

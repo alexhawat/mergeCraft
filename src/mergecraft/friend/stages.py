@@ -279,6 +279,25 @@ def stage_schema(stage_id: str) -> dict[str, Any]:
         raise KeyError(msg)
     schema = _inlined_settings_schema()
     properties = {key: _lookup(schema, key) for key in stage.keys}
+    if stage.id == "analyzers":
+        # Annotate the schema only. Keep the shared settings schema immutable.
+        properties["analyzers"] = {
+            **properties["analyzers"],
+            "x-analyzers": [
+                {
+                    "id": tool.id,
+                    "category": tool.category,
+                    "languages": tool.languages,
+                    "scope": tool.scope,
+                    "files": tool.detect.files,
+                    "default": tool.default_enabled,
+                    "example": next(
+                        (f"{key} → {value}" for key, value in tool.severity_map.items()), None
+                    ),
+                }
+                for tool in _catalog()
+            ],
+        }
     return {
         "stage": stage.id,
         "keys": list(stage.keys),

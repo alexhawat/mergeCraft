@@ -38,6 +38,8 @@ address. Outside a git checkout the page starts with no workspace and says so.
 
 ## Hosted by my-ci
 
+Open Analyzers to filter checks by name, language, category, state or source. Auto checks depend on changed files. Explicit On and Off override the group switch. Reset removes just the selected enabled flag. Review or undo the base change before opening a pull request.
+
 The experimental `mergecraft friend --hosted` runs a second, separate mode for a host: my-ci's
 dashboard embeds the same editor page in a sandboxed frame, proxies its static
 files and forwards a small set of stateless compute calls to this process over a

@@ -149,3 +149,25 @@ test("a generated schema title gives way to the humanised key", async () => {
   );
   assert.equal(written.label, "Reviewer model");
 });
+
+test("analyzer filters preserve explicit overrides and respect a disabled group", async () => {
+  const { analyzerRows } = await import(STAGES);
+  const registry = Array.from({length: 70}, (_, i) => ({
+    id: "tool-" + i, category: i < 10 ? "quality" : "lint", default: true,
+  }));
+  const config = { enabled: false, overrides: {
+    "tool-1": { enabled: true, ignore: ["generated"] },
+    "tool-2": { enabled: true }, "tool-3": { enabled: true }, unknown: { enabled: true },
+  }};
+  const before = structuredClone(config);
+  const all = analyzerRows(registry, config, {});
+  assert.equal(all.filter(row => row.active === true).length, 3);
+  const found = analyzerRows(registry, config, { query: "TOOL-1", category: "quality", status: "on" });
+  assert.deepEqual(found.map(row => row.id), ["tool-1"]);
+  assert.equal(found[0].source, "override");
+  assert.deepEqual(config, before);
+  delete config.overrides["tool-1"].enabled;
+  assert.equal(analyzerRows(registry, config, {status: "on"}).length, 2);
+  assert.equal(analyzerRows(registry, config, {status: "off"}).length, 68);
+  assert.equal(analyzerRows([{id: "auto", default: "auto"}], {}, {})[0].active, "auto");
+});
