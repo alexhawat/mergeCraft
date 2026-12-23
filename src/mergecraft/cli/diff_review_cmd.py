@@ -71,8 +71,8 @@ flag is passed, it reviews the current git checkout immediately:
 \b
   mergecraft review
 
-That reviews uncommitted edits plus commits since the detected base (upstream,
-else origin/main or origin/master). You need:
+That reviews uncommitted edits plus commits since the detected base (the remote
+default branch from origin/HEAD, else upstream, else origin/main or origin/master). You need:
 
 * a git repository here, or --cwd PATH, or --repo, or --diff FILE
 * a provider credential (`mergecraft auth …`) unless you pass --dry-run

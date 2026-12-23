@@ -49,12 +49,17 @@ cannot safely describe a different working tree. Commit or stash that work
 (`git stash push --include-untracked` also saves untracked files), or review in a
 separate clean `git worktree` at the requested revision. Ignored files and
 mergeCraft's untracked runtime artifacts do not trigger this refusal. Use the
-default working-tree review when you intend to review local edits.
+default working-tree review when you intend to review local edits. The default
+local base prefers the remote's announced default branch (`origin/HEAD`) when
+it resolves, then the current branch's upstream, then `origin/main`,
+`origin/master`, `develop`, `trunk` and `HEAD^`.
 
-Flag pairs that select two different review inputs are refused with exit code `2`
-and a message naming both flags:
-`--range` with `--staged`, `--unstaged`, `--base` or `--head`; and `--diff` with
-`--range`, `--staged`, `--unstaged`, `--base`, `--head` or `--repo`. The
+Flag pairs that select two different or ignored review inputs are refused with
+exit code `2` and a message naming both flags:
+`--range` with `--staged`, `--unstaged`, `--base` or `--head`; `--diff` with
+`--range`, `--staged`, `--unstaged`, `--base`, `--head`, `--repo` or `--token`;
+`--base` or `--head` with `--staged` or `--unstaged`; `--cwd` with a local
+`--repo`; and a remote `--repo` with `--staged` or `--unstaged`. The
 combination `--staged --unstaged` stays allowed and reviews every uncommitted
 change.
 
@@ -87,23 +92,39 @@ that the base already tracks (a test fixture `server.pem`, a checked-in
 Credential files are recognised by name, at any depth and in any letter case,
 with trailing spaces and dots ignored (`.netrc .` counts as `.netrc`):
 
-- `.env*` (`.env`, `.env.local`, `.envrc`, and `.env.example` too);
+- `.env*` (`.env`, `.env.local`, `.envrc`, and `.env.example` too), and names
+  ending in `.env` (`prod.env`, `app.env`);
 - `.netrc`, `_netrc`, `.npmrc`, `.yarnrc.yml`, `.pypirc`, `.git-credentials`,
-  `.pgpass`, `.my.cnf`, `.dockercfg`, `.dev.vars`, `credentials.json`;
+  `.pgpass`, `.my.cnf`, `.dockercfg`, `.dev.vars`, `.htpasswd`, `credentials`,
+  `credentials.json`, `application_default_credentials.json`, `auth.json`,
+  `token.json`, `.s3cfg`, `.boto`, `.vault-token`, `.terraformrc`;
 - names starting with `id_rsa`, `id_dsa`, `id_ecdsa` or `id_ed25519`
   (`id_rsa_deploy` too), except those ending in `.pub`;
-- names ending in `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore` or `.kdbx`;
-- `.docker/config.json`, `.aws/credentials`, `.kube/config`, and every file
-  under an `.ssh` directory except `*.pub` and `known_hosts`;
-- `service-account*.json`, and names starting with `secrets.` and ending in
-  `.yaml`, `.yml`, `.json`, `.toml` or `.env` (`secrets.yaml`,
-  `secrets.prod.yaml`);
+- names ending in `.pem`, `.key`, `.p12`, `.pfx`, `.jks`, `.keystore`, `.kdbx`,
+  `.p8`, `.ppk`, `.pkcs12` or `.ovpn`;
+- `.docker/config.json`, `.aws/credentials`, `.kube/config`,
+  `.cargo/credentials.toml`, `.m2/settings.xml`, `.azure/accessTokens.json`,
+  `.config/gh/hosts.yml`, and every file under an `.ssh` directory except
+  `*.pub` and `known_hosts`;
+- kubeconfig data files: `kubeconfig` or `.kubeconfig`, and names containing a
+  `kubeconfig` token separated by `.`, `-` or `_` (`kubeconfig.yaml`,
+  `kubeconfig.yml`, `kubeconfig.dev`, `prod.kubeconfig`, `kubeconfig-prod`);
+  source and document names carrying code or documentation extensions
+  (`kubeconfig.go`, `test_kubeconfig.py`, `kubeconfig_loader.ts`,
+  `docs/kubeconfig.md`) stay review input;
+- `service-account*.json`, `client_secret*.json`, and names starting with
+  `secrets.` and ending in `.yaml`, `.yml`, `.json`, `.toml`, `.ini`,
+  `.properties` or `.env` (`secrets.yaml`, `secrets.prod.yaml`,
+  `secrets.ini`);
 - `.mergecraft/config.local.yaml` and the file `MERGECRAFT_ENV` names;
 - Terraform and Packer variable and state files: exact names `terraform.tfvars`,
   `terraform.tfvars.json`, `terraform.tfstate` and `terraform.tfstate.backup`,
   and names ending in `.tfvars`, `.tfvars.json`, `.auto.tfvars`,
   `.auto.tfvars.json`, `.tfstate`, `.tfstate.backup` or `.pkrvars.hcl`
   (`*.tfvars.example` and `*.tfvars.sample` are not withheld).
+
+Except for the fail-closed `.env.example` rule, names ending in `.pub`,
+`.example`, `.sample` or `.template` are not withheld by these name rules.
 
 A changed file whose name is not valid UTF-8 cannot be checked against these
 names, so it is left out the same way and reported as
