@@ -893,6 +893,14 @@ def test_readiness_rejects_incomplete_or_retagged_recorded_evidence() -> None:
     assert record["status"] == "pending"
     assert "date" in " ".join(record["reasons"]).lower()
 
+    for invalid in ("2026-13-40", "yesterday", ""):
+        bad_date = copy.deepcopy(live)
+        bad_date["measured_at"] = invalid
+        record = _readiness(bad_date)
+        assert record["status"] == "pending"
+        assert record["promotion_eligible"] is False
+        assert "recorded quality measurement date is invalid or missing" in record["reasons"]
+
     retagged = copy.deepcopy(live)
     retagged["source"] = "synthetic_fixture"
     record = _readiness(retagged)

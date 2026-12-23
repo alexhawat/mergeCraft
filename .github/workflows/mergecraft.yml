@@ -2174,6 +2174,7 @@ jobs:
           set -euo pipefail
           "${RESERVATION_PYTHON}" -I "${ROOT}/split_review.py" report-throttle \
             --lease "${ROOT}/lease-${PART}.json" --record "${ROOT}/part-${PART}.json"
+      # An objection also passes, unread lines or not: the retry would replace it.
       - name: Fail unless the part read all its lines and reached a verdict
         id: check_part
         continue-on-error: true

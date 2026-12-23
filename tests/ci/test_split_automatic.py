@@ -1325,8 +1325,8 @@ def test_retry_route_permissions() -> None:  # honesty: allow text-only workflow
     )
     complete_first = next(step for step in part_steps if step.get("id") == "complete_part")
     assert "CHECK_OUTCOME" in complete_first["env"]
-    # The completed-objection branch of check-part exits success, so the retry
-    # condition can never fire for a finished objection or finding.
+    # check-part exits success for a part with a recorded objection, finished or not,
+    # so the retry condition can never fire for it.
     assert job(doc, "split-verdict")["permissions"] == {
         "contents": "read",
         "actions": "read",

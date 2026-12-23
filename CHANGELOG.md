@@ -197,6 +197,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The automatic retry of a split-review part no longer replaces a record that holds a
+  change request, or a Critical or Major finding or draft note, when that part also left
+  lines unread. The combined review stays incomplete and cannot approve.
+- The split-review rollout check reports an invalid recorded measurement date as pending
+  instead of stopping with an error.
 - A merge to `main` publishes its images again. The automatic CI/CD run built them but skipped
   the scan, signing, verification and promotion and still ended green, so `:latest` and
   `:analyzers` moved only after a manual run. They now move after each merge to `main` whose
