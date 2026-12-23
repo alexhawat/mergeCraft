@@ -511,6 +511,17 @@ def with_prompt(result: AgentResult, prompt: str | None) -> AgentResult:
     return result
 
 
+def refused_result(reason: str, *, usage: AgentUsage | None = None) -> AgentResult:
+    """A failed result that carries no verdict and lets the chain advance."""
+    logger.warning("{}", reason)
+    return AgentResult(
+        success=False,
+        error=reason,
+        usage=usage,
+        metadata={"retryable": False, FAILOVER_ELIGIBLE_KEY: True},
+    )
+
+
 @dataclass(slots=True)
 class ResolvedInstructions:
     """Agent prompt bundle — mirrors ``utils.instructions.ResolvedInstructions``."""
@@ -594,6 +605,19 @@ def payload_event_branch(ctx: AgentRunContext) -> str | None:
     if isinstance(branch, str) and branch.strip():
         return branch.strip()
     return None
+
+
+def payload_event_is_pr(ctx: AgentRunContext) -> bool | None:
+    """Return whether the payload event is a pull request, or ``None`` if unknown."""
+    payload = ctx.payload
+    event = payload.get("event") if isinstance(payload, dict) else getattr(payload, "event", None)
+    if isinstance(event, dict):
+        value = event.get("is_pr")
+    elif event is None:
+        return None
+    else:
+        value = getattr(event, "is_pr", None)
+    return value if isinstance(value, bool) else None
 
 
 class Agent(Protocol):

@@ -28,6 +28,7 @@ from mergecraft.agents.shared import (
     log_token_table,
     mcp_auth_headers,
     provider_error_metadata,
+    refused_result,
     stderr_tail_for_error,
     with_prompt,
 )
@@ -479,21 +480,7 @@ def _version_refusal(cli: str) -> str | None:
     )
 
 
-def _refused_result(reason: str, *, usage: AgentUsage | None = None) -> AgentResult:
-    """A failed result that carries no verdict.
-
-    Not retryable on Gemini (the tree will not change by retrying), but the
-    review may move to the next configured reviewer.
-    """
-    from mergecraft.agents.shared import FAILOVER_ELIGIBLE_KEY
-
-    logger.warning("{}", reason)
-    return AgentResult(
-        success=False,
-        error=reason,
-        usage=usage,
-        metadata={"retryable": False, FAILOVER_ELIGIBLE_KEY: True},
-    )
+_refused_result = refused_result
 
 
 def _run_gemini_once(

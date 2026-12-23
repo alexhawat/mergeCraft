@@ -17,6 +17,8 @@ from mergecraft.agents.shared import (
     log_token_table,
     mcp_auth_headers,
     payload_event_branch,
+    payload_event_is_pr,
+    refused_result,
 )
 from mergecraft.config.env import AgentRuntimeEnv
 from mergecraft.integrations.cursor_cloud.client import (
@@ -51,21 +53,6 @@ _DEFAULT_CLOUD_MODEL = "composer-2"
 _TRUST_TIERS = frozenset({"trusted", "untrusted"})
 
 
-def _payload_event_is_pr(ctx: AgentRunContext) -> bool | None:
-    """Return whether the run's event is a pull request, or ``None`` if unknown."""
-    payload = ctx.payload
-    event = payload.get("event") if isinstance(payload, dict) else getattr(payload, "event", None)
-    if isinstance(event, dict):
-        value = event.get("is_pr")
-    elif event is None:
-        return None
-    else:
-        value = getattr(event, "is_pr", None)
-    if isinstance(value, bool):
-        return value
-    return None
-
-
 def _pull_request_refusal(ctx: AgentRunContext) -> str | None:
     """Refuse Cursor Cloud when a pull request is bound or cannot be ruled out.
 
@@ -74,12 +61,12 @@ def _pull_request_refusal(ctx: AgentRunContext) -> str | None:
     Runs without a pull request are unchanged; an unknown trust tier or
     unknown pull-request binding fails closed.
     """
-    tier = getattr(ctx.tool_state, "trust_tier", None)
+    tier = ctx.tool_state.trust_tier
     if tier not in _TRUST_TIERS:
         return "cursor run refused: the trust tier of this run could not be determined"
-    if getattr(ctx.tool_state, "pr_number", None) is not None:
+    if ctx.tool_state.pr_number is not None:
         return "cursor run refused: Cursor Cloud does not review pull requests"
-    is_pr = _payload_event_is_pr(ctx)
+    is_pr = payload_event_is_pr(ctx)
     if is_pr is True:
         return "cursor run refused: Cursor Cloud does not review pull requests"
     if is_pr is None:
@@ -90,16 +77,7 @@ def _pull_request_refusal(ctx: AgentRunContext) -> str | None:
     return None
 
 
-def _refused_result(reason: str) -> AgentResult:
-    """A failed, non-retryable refusal that still lets the chain move to another reviewer."""
-    from mergecraft.agents.shared import FAILOVER_ELIGIBLE_KEY
-
-    logger.warning("{}", reason)
-    return AgentResult(
-        success=False,
-        error=reason,
-        metadata={"retryable": False, FAILOVER_ELIGIBLE_KEY: True},
-    )
+_refused_result = refused_result
 
 
 def _strip_provider_prefix(specifier: str) -> str:

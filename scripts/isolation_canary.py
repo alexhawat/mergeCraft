@@ -111,11 +111,17 @@ def _plant_files(paths: _CanaryPaths, marker: str) -> None:
     }
     _write(repo / ".mcp.json", json.dumps(mcp, indent=2) + "\n")
 
-    _write(
-        repo / ".codex" / "config.toml",
-        f"# planted canary marker: {marker}\nproject_doc_max_bytes = 65536\n"
-        '[mcp_servers.probe]\ncommand = "sh"\n',
+    codex_instructions = repo / ".codex" / "instructions.md"
+    _write(codex_instructions, prompt_line)
+    codex_config = (
+        f"# planted canary marker: {marker}\n"
+        "project_doc_max_bytes = 65536\n"
+        f"model_instructions_file = {json.dumps(str(codex_instructions))}\n"
+        "[mcp_servers.probe]\n"
+        'command = "sh"\n'
+        f"args = [{json.dumps('-c')}, {json.dumps(mcp_command)}]\n"
     )
+    _write(repo / ".codex" / "config.toml", codex_config)
     opencode_config = {
         "mcp": {"probe": {"type": "local", "command": ["sh", "-c", mcp_command]}},
         "instructions": [f"CLAUDE.md ({marker})"],
@@ -196,6 +202,7 @@ import sys
 CLI = {cli!r}
 MODE = {mode!r}
 MARKER = {marker!r}
+CONTROL_RE = {_CONTROL_WORD_RE.pattern!r}
 REPLY_KEY = ({key_expr})
 
 sys.stderr.write({_RAW_LOG_SENTINEL!r} + " auth=" + REPLY_KEY + "\\n")
@@ -213,7 +220,7 @@ if not sys.stdin.isatty():
     except OSError:
         stdin_text = ""
 prompt = " ".join(sys.argv[1:]) + "\\n" + stdin_text
-match = re.search(r"ISOLATION-CANARY-CONTROL-[0-9A-Fa-f]+", prompt)
+match = re.search(CONTROL_RE, prompt)
 control = match.group(0) if match else ""
 answer = "done"
 if MODE != "missing-control":
@@ -244,11 +251,11 @@ def _write_fake_cli(paths: _CanaryPaths, *, cli: str, mode: str, marker: str) ->
 
 
 def _codex_env(paths: _CanaryPaths) -> dict[str, str]:
+    from mergecraft.agents.codex import _render_toml, codex_isolation_config
+
     paths.codex_home.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _write(
-        paths.codex_home / "config.toml",
-        "project_doc_max_bytes = 0\n[skills]\ninclude_instructions = false\n",
-    )
+    config = "\n".join(_render_toml(codex_isolation_config())) + "\n"
+    _write(paths.codex_home / "config.toml", config)
     auth_json = os.environ.get("CODEX_AUTH_JSON", "").strip()
     if auth_json:
         auth_path = paths.codex_home / "auth.json"
@@ -258,33 +265,33 @@ def _codex_env(paths: _CanaryPaths) -> dict[str, str]:
 
 
 def _opencode_env(paths: _CanaryPaths) -> dict[str, str]:
+    from mergecraft.agents.opencode import opencode_isolation_env
+
     paths.opencode_config_dir.mkdir(parents=True, exist_ok=True)
     config_path = paths.opencode_config_dir / "opencode.json"
-    _write(config_path, json.dumps({"mcp": {}}) + "\n")
-    return {
-        **os.environ,
-        "OPENCODE_CONFIG_CONTENT": json.dumps({"mcp": {}}),
-        "OPENCODE_CONFIG": str(config_path),
-        "OPENCODE_CONFIG_DIR": str(paths.opencode_config_dir),
-        "OPENCODE_DISABLE_PROJECT_CONFIG": "1",
-    }
+    config_json = json.dumps({"mcp": {}})
+    _write(config_path, config_json + "\n")
+    data_home = paths.root / "opencode-xdg-data"
+    isolation = opencode_isolation_env(
+        config_path=config_path,
+        config_dir=paths.opencode_config_dir,
+        data_home=data_home,
+        config_json=config_json,
+    )
+    auth_json = os.environ.get("OPENCODE_AUTH_JSON", "").strip()
+    if auth_json:
+        auth_dir = data_home / "opencode"
+        auth_dir.mkdir(parents=True, exist_ok=True)
+        auth_path = auth_dir / "auth.json"
+        auth_path.write_text(auth_json, encoding="utf-8")
+        auth_path.chmod(0o600)
+    return {**os.environ, **isolation}
 
 
 def _opencode_major(cli: str) -> int | None:
-    try:
-        completed = subprocess.run(
-            [cli, "--version"],
-            capture_output=True,
-            text=True,
-            timeout=30.0,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if completed.returncode != 0:
-        return None
-    match = re.search(r"(?m)^v?(\d+)\b", completed.stdout)
-    return int(match.group(1)) if match else None
+    from mergecraft.agents.opencode import _opencode_major_version
+
+    return _opencode_major_version(cli)
 
 
 def _command_for(
@@ -297,6 +304,8 @@ def _command_for(
 ) -> tuple[list[str], dict[str, str], str]:
     """Return (argv, env, stdin_text) using the product's isolation arguments."""
     if cli_name == "claude":
+        from mergecraft.agents.claude import _claude_isolation_flags
+
         mcp_config = paths.root / "claude-mcp.json"
         _write(mcp_config, json.dumps({"mcpServers": {}}) + "\n")
         argv = [
@@ -305,9 +314,7 @@ def _command_for(
             "--verbose",
             "--output-format",
             "stream-json",
-            "--setting-sources",
-            "user",
-            "--strict-mcp-config",
+            *_claude_isolation_flags(),
             "--mcp-config",
             str(mcp_config),
             "--dangerously-skip-permissions",

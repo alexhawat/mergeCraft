@@ -57,6 +57,7 @@ from mergecraft.agents.shared import (
     classify_provider_error_kind,
     payload_shell_mode,
     provider_error_metadata,
+    refused_result,
     stderr_tail_for_error,
     with_prompt,
 )
@@ -827,6 +828,17 @@ def _add_mcp_server_table(config: TomlTable, ctx: AgentRunContext) -> None:
     # these tools for the primary agent either.
 
 
+def codex_isolation_config() -> TomlTable:
+    """Config keys that keep Codex from loading project docs and repository skills."""
+    return {
+        # project_doc_max_bytes=0 stops AGENTS.md discovery/fallbacks;
+        # skills.include_instructions=false keeps repository skills out of the
+        # model context.
+        "project_doc_max_bytes": 0,
+        "skills": {"include_instructions": False},
+    }
+
+
 def _add_read_only_mcp_network_profile(config: TomlTable) -> None:
     profile = CODEX_REVIEW_PERMISSION_PROFILE
     config["default_permissions"] = profile
@@ -869,13 +881,10 @@ def write_mcp_config(
         "approval_policy": "never" if os.environ.get("CI") == "true" else "on-request",
         # The reviewed tree is untrusted input: model_instructions_file is the
         # key Codex 0.174 reads (experimental_instructions_file was renamed and
-        # ignored); project_doc_max_bytes=0 stops AGENTS.md discovery/fallbacks;
-        # skills.include_instructions=false keeps repository skills out of the
-        # model context. Codex runs refuse an older CLI in _run (version floor).
+        # ignored); codex_isolation_config stops project docs and skills.
         "model_instructions_file": str(instructions_path),
         "model_reasoning_effort": CODEX_MODEL_REASONING_EFFORT,
-        "project_doc_max_bytes": 0,
-        "skills": {"include_instructions": False},
+        **codex_isolation_config(),
         # Commands Codex starts must not inherit either broker credential.
         "shell_environment_policy": {
             "ignore_default_excludes": False,
@@ -1215,14 +1224,7 @@ def _version_refusal(cli: str) -> str | None:
     return f"codex run refused: version {found} is older than {CODEX_CLI_VERIFIED_VERSION}"
 
 
-def _refused_result(reason: str) -> AgentResult:
-    """A failed result that carries no verdict and lets the chain advance."""
-    logger.warning("{}", reason)
-    return AgentResult(
-        success=False,
-        error=reason,
-        metadata={"retryable": False, FAILOVER_ELIGIBLE_KEY: True},
-    )
+_refused_result = refused_result
 
 
 async def _run(ctx: AgentRunContext) -> AgentResult:
