@@ -207,9 +207,9 @@ alongside OpenCode reads and observable shell commands. A request alone earns
 no credit: Claude Code is credited with the numbered lines a result returned,
 Gemini CLI with a file it returned in full or with the line range it reports.
 A read whose result shortened a long line, a search, a failed read and a read
-made by a Claude Code subagent earn nothing. Cursor Cloud needs a reachable MCP
-server and observable reads. If the cloud run supplies no read evidence,
-coverage remains `not_observed`.
+made by a Claude Code subagent earn nothing. Cursor Cloud does not review pull
+requests; a permitted cloud run needs a reachable MCP server and observable reads. If the
+cloud run supplies no read evidence, coverage remains `not_observed`.
 
 On a promotion, `review.promotionCredit` (off by default) lets the gate skip files
 that only already-reviewed pull requests touched; see
