@@ -95,12 +95,10 @@ def test_default_cost_estimate_is_conservative() -> None:
 # --- confidence -------------------------------------------------------------
 
 
-@pytest.mark.xfail(reason="green after W3: empty interval is None", strict=True)
 def test_wilson_interval_empty_sample() -> None:
     assert wilson_interval(0, 0) is None
 
 
-@pytest.mark.xfail(reason="green after W3: empty interval is None", strict=True)
 def test_bootstrap_rate_ci_degenerate_inputs() -> None:
     assert bootstrap_rate_ci([]) is None
     assert bootstrap_rate_ci([True]) == (1.0, 1.0)

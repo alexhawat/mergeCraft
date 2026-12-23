@@ -122,7 +122,9 @@ def test_wilson_and_aggregate_spread() -> None:
         config_pin="stub",
     )
     assert report.recall == 0.5
-    lo, hi = wilson_interval(1, 2)
+    interval = wilson_interval(1, 2)
+    assert interval is not None
+    lo, hi = interval
     assert report.recall_wilson_95 == (lo, hi)
     assert report.recall_run_stdev is not None
 
@@ -183,13 +185,10 @@ def test_clean_fp_indicator_flags_unmatched_finding() -> None:
 
 
 def test_aggregate_repeats_requires_one_repeat() -> None:
-    import pytest
-
     with pytest.raises(ValueError, match="at least one repeat"):
         aggregate_repeats((), line_slack=3, mode="stub", model_pin="m", config_pin="c")
 
 
-@pytest.mark.xfail(reason="green after W3: no defect case has no recall", strict=True)
 def test_no_defect_case_reports_no_data(tmp_path: Path) -> None:
     from mergecraft.evals.live_detection.results import write_run_results
 
@@ -214,7 +213,6 @@ def test_no_defect_case_reports_no_data(tmp_path: Path) -> None:
     assert "recall: no data" in md_path.read_text(encoding="utf-8")
 
 
-@pytest.mark.xfail(reason="green after W3: no clean case has no FP rate", strict=True)
 def test_no_clean_case_reports_no_data(tmp_path: Path) -> None:
     from mergecraft.evals.live_detection.results import write_run_results
 
@@ -239,7 +237,6 @@ def test_no_clean_case_reports_no_data(tmp_path: Path) -> None:
     assert "clean FP rate: no data" in md_path.read_text(encoding="utf-8")
 
 
-@pytest.mark.xfail(reason="green after W3: no cases give null rates and intervals", strict=True)
 def test_no_cases_reports_no_data(tmp_path: Path) -> None:
     from mergecraft.evals.live_detection.results import write_run_results
 
@@ -268,7 +265,6 @@ def test_no_cases_reports_no_data(tmp_path: Path) -> None:
     assert "clean FP rate: no data" in markdown
 
 
-@pytest.mark.xfail(reason="green after W3: unconfirmed cases are not measured", strict=True)
 def test_confirmed_and_unconfirmed_cases_are_counted_apart(tmp_path: Path) -> None:
     from mergecraft.evals.live_detection.results import write_run_results
 
@@ -310,7 +306,6 @@ def test_confirmed_and_unconfirmed_cases_are_counted_apart(tmp_path: Path) -> No
     assert "1 unconfirmed" in markdown
 
 
-@pytest.mark.xfail(reason="green after W3: a run with none confirmed says so first", strict=True)
 def test_a_run_with_no_confirmed_cases_says_so_first(tmp_path: Path) -> None:
     from mergecraft.evals.live_detection.results import write_run_results
 

@@ -7,7 +7,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import pytest
 from typer.testing import CliRunner
 
 from mergecraft.cli import eval_detection_cmd as cmd
@@ -52,6 +51,8 @@ def _report(recall: float = 0.75, fp: float = 0.1) -> DetectionScoringReport:
 
 def _write_report_json(path: Path, recall: float, fp: float) -> None:
     report = _report(recall, fp)
+    assert report.recall_wilson_95 is not None
+    assert report.clean_fp_bootstrap_95 is not None
     payload = {
         "mode": report.mode,
         "line_slack": report.line_slack,
@@ -461,7 +462,6 @@ def _no_data_report() -> DetectionScoringReport:
     )
 
 
-@pytest.mark.xfail(reason="green after W3: CLI prints no data for missing rates", strict=True)
 def test_run_success_plain_says_no_data_for_missing_rates(
     monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -482,7 +482,6 @@ def test_run_success_plain_says_no_data_for_missing_rates(
     assert "clean_fp_rate=no data" in output
 
 
-@pytest.mark.xfail(reason="green after W3: CLI JSON has null for missing rates", strict=True)
 def test_run_success_json_emits_null_for_missing_rates(
     monkeypatch: MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -504,7 +503,6 @@ def test_run_success_json_emits_null_for_missing_rates(
     assert payload["clean_fp_rate"] is None
 
 
-@pytest.mark.xfail(reason="green after W3: compare refuses null report", strict=True)
 def test_compare_refuses_a_report_with_null_rates(tmp_path: Path) -> None:
     base, cand = _learnings(tmp_path)
     baseline = tmp_path / "baseline.json"

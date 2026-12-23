@@ -57,6 +57,7 @@ def test_noise_floor_and_acceptance() -> None:
         candidate=_report(0.7, 0.1),
     )
     assert verdict.accepted
+    assert floor.recall_stdev is not None
     assert floor.recall_stdev >= 0.0
 
 
@@ -77,7 +78,6 @@ def _empty_report() -> DetectionScoringReport:
     )
 
 
-@pytest.mark.xfail(reason="green after W3: compare fails closed on no data", strict=True)
 def test_compare_fails_closed_when_a_rate_has_no_data() -> None:
     empty = _empty_report()
     error: str | None = None
