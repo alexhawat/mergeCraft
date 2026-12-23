@@ -2,18 +2,15 @@
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 import tempfile
-from contextlib import suppress
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
-from mergecraft.agents.resolution.runtime import resolve_model
 from mergecraft.analyzers.finding import (
     STRUCTURED_OUTPUT_REQUIRED_MSG,
     Finding,
@@ -30,7 +27,7 @@ from mergecraft.analyzers.trust import (
 from mergecraft.config import load_repo_settings
 from mergecraft.diff import changed_paths_in_diff, diff_lines
 from mergecraft.evidence.merge import merge_findings
-from mergecraft.jev.client import AsyncJevClient
+from mergecraft.jev.client import AsyncJevClient, TypeSafeAPIError
 from mergecraft.review.offline_agent import run_offline_agent_review
 from mergecraft.review.offline_result import (
     OfflineReviewResult as OfflineReviewResult,
@@ -39,8 +36,8 @@ from mergecraft.review.offline_result import (
     _offline_error_outcome,
     _offline_failure,
 )
-from mergecraft.review.pipeline.dispatch import resolve_review_provider_budget
 from mergecraft.run_outcome import RunOutcome
+from mergecraft.utils.agent_resolve import resolve_model
 from mergecraft.utils.fence import Fence, render_untrusted
 from mergecraft.utils.offline_diff import DiffMaterialization, summarize_diff
 from mergecraft.utils.run_bounds import (
@@ -63,12 +60,13 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from mergecraft.config.settings import CliTrustOverride, RepoSettings
-    from mergecraft.jev.cost import TokenBudget
+    from mergecraft.jev.types import JevCallResult
     from mergecraft.mcp.tool_state import AnalyzerRunState
     from mergecraft.review.engine import ReviewEngine
     from mergecraft.tracing.review_context import ReviewContext
     from mergecraft.types import ShellPermission
     from mergecraft.utils.source_resolve import ResolvedWorkspace
+    from mergecraft.verify.models import VerificationReport
 
 
 def parse_offline_review_findings(result: OfflineReviewResult) -> list[Finding]:
@@ -140,6 +138,7 @@ def build_offline_review_prompt(
     base_ref: str | None,
     extra: str | None = None,
     json_mode: bool = False,
+    verification_report: VerificationReport | None = None,
 ) -> str:
     """Build the user prompt for an offline Review-mode run."""
     summary = summarize_diff(diff_path.read_text(encoding="utf-8"))
@@ -149,6 +148,16 @@ def build_offline_review_prompt(
         if extra and extra.strip()
         else ""
     )
+    if verification_report is None:
+        behavior_block = ""
+    else:
+        from mergecraft.verify.review import prepare_verification_report_for_prompt
+
+        behavior_block = (
+            "\n## Behavior verification\n\n"
+            + prepare_verification_report_for_prompt(verification_report)
+            + "\n"
+        )
     if json_mode:
         step_four = (
             "4. Call `set_output` with structured findings — **required**. Each item must "
@@ -164,7 +173,7 @@ def build_offline_review_prompt(
             "`set_output` with key `review`.\n"
         )
     return (
-        "You are running an **offline** local diff review (mergecraft review).\n"
+        "You are running an **offline** local diff review (mergecraft diff-review).\n"
         "There is no GitHub pull request. Do **not** call `checkout_pr`, "
         "`create_pull_request_review`, `create_pull_request`, `push_branch`, "
         "`commit_changes`, or any other GitHub-mutating / push tool.\n\n"
@@ -182,7 +191,7 @@ def build_offline_review_prompt(
         f"Diff path: `{diff_path}`\n\n"
         f"## Diff summary\n\n{summary}\n"
         f"{extra_block}"
-        ""
+        f"{behavior_block}"
     )
 
 
@@ -247,53 +256,12 @@ def _structured_output_failure(result: OfflineReviewResult, reason: str) -> Offl
     outcome, resolved_reason = resolve_run_outcome(
         OutcomeInputs(result=AgentResult(success=True), structured_output_error=reason)
     )
-    return replace(
-        result,
-        success=False,
+    return _offline_failure(
         error=resolved_reason or reason,
         outcome=outcome,
-        structured_output=None,
-        output=None,
+        diff_path=result.diff_path,
+        evidence_packet_path=result.evidence_packet_path,
     )
-
-
-def _write_incomplete_report(result: OfflineReviewResult, json_path: Path) -> OfflineReviewResult:
-    from mergecraft.analyzers.redact import redact_secrets
-    from mergecraft.evidence.packet import MergeEvidencePacket
-    from mergecraft.utils.atomic_write import write_text_atomically
-
-    findings = []
-    draft_notes = []
-    if result.evidence_packet_path:
-        try:
-            packet = MergeEvidencePacket.model_validate_json(
-                Path(result.evidence_packet_path).read_bytes()
-            )
-            findings = [item.model_dump(mode="json") for item in packet.findings]
-            draft_notes = [item.model_dump(mode="json") for item in packet.draft_notes]
-        except (ValueError, OSError) as exc:
-            logger.warning(
-                "Incomplete report could not load the evidence packet: {}", type(exc).__name__
-            )
-    if not findings and result.structured_output:
-        with suppress(ValueError):
-            findings = parse_findings_payload(result.structured_output)
-    report = {
-        "completion_status": "incomplete",
-        "outcome": result.outcome or RunOutcome.inconclusive,
-        "error": redact_secrets(result.error or "review did not complete"),
-        "evidence_packet_path": result.evidence_packet_path,
-        "findings": findings,
-        # #1623 — what the reviewer had drafted when it stopped. Unverified, and
-        # not findings: a publisher must not render or count them as such.
-        "draft_notes": draft_notes,
-    }
-    try:
-        json_path.parent.mkdir(parents=True, exist_ok=True)
-        write_text_atomically(json_path, json.dumps(report, indent=2, ensure_ascii=False) + "\n")
-    except OSError as exc:
-        logger.warning("Could not write the incomplete review report: {}", exc)
-    return result
 
 
 def _finalize_structured_findings(
@@ -302,32 +270,24 @@ def _finalize_structured_findings(
 ) -> OfflineReviewResult:
     """Validate agent structured output and write findings JSON."""
     if not result.success:
-        return _write_incomplete_report(result, json_path)
+        return result
 
     from mergecraft.review.outcome_resolution import structured_output_error
 
     structured_raw = result.structured_output
     unusable = structured_output_error(structured_raw, findings=True)
     if unusable is not None or not structured_raw:
-        return _write_incomplete_report(
-            _structured_output_failure(result, unusable or STRUCTURED_OUTPUT_REQUIRED_MSG),
-            json_path,
-        )
+        return _structured_output_failure(result, unusable or STRUCTURED_OUTPUT_REQUIRED_MSG)
     findings = parse_findings_payload(structured_raw)
 
     try:
         write_findings_json(json_path, findings)
     except OSError as exc:
-        # The review already ran and spent tokens; a failed write is a runner
-        # fault, so keep the recorded cost and paths and report infrastructure,
-        # the same way ``_structured_output_failure`` keeps them.
-        return replace(
-            result,
-            success=False,
+        return _offline_failure(
             error=f"failed to write findings JSON: {exc}",
-            outcome=RunOutcome.infra_error,
-            structured_output=None,
-            output=None,
+            outcome=RunOutcome.configuration_error,
+            diff_path=result.diff_path,
+            evidence_packet_path=result.evidence_packet_path,
         )
 
     return result
@@ -359,7 +319,7 @@ def _finish_offline_result(
 def _apply_tracing_cli_overrides(
     tracing_cli: list[str] | None,
 ) -> dict[str, str | None]:
-    """Translate ``review`` tracing flags into ``MERGECRAFT_*`` env overrides.
+    """Translate ``diff-review`` tracing flags into ``MERGECRAFT_*`` env overrides.
 
     The agent stream tracers resolve their sink from ``os.environ`` via
     :func:`mergecraft.tracing.resolve.resolve_active_tracing`, so forwarding the
@@ -369,7 +329,7 @@ def _apply_tracing_cli_overrides(
     the caller can restore them after the run.
 
     Args:
-        tracing_cli (list[str] | None): CLI-style tokens from the ``review``
+        tracing_cli (list[str] | None): CLI-style tokens from the ``diff-review``
             command (``--tracing``, ``--no-tracing``, ``--tracing-to X``, …).
 
     Returns:
@@ -458,6 +418,7 @@ async def run_offline_diff_review(
     on_finding: Callable[[dict[str, Any]], None] | None = None,
     use_cache: bool = False,
     engine: ReviewEngine[OfflineReviewResult] | None = None,
+    verification_report_path: Path | None = None,
     with_coverage: bool = False,
     with_mutation: bool = False,
 ) -> OfflineReviewResult:
@@ -508,6 +469,7 @@ async def run_offline_diff_review(
             on_finding=on_finding,
             use_cache=use_cache,
             engine=engine,
+            verification_report_path=verification_report_path,
             with_coverage=with_coverage,
             with_mutation=with_mutation,
         )
@@ -601,6 +563,14 @@ def _record_shadow_jev_skip(result: OfflineReviewResult, reason: str) -> None:
         result.jev_skip_reason = reason
 
 
+def _shadow_provider_skip_code(exc: BaseException) -> str:
+    """Skip code for a shadow-path provider or transport failure (D6)."""
+    code = getattr(exc, "code", None)
+    if isinstance(code, str) and code:
+        return code
+    return "transport_error"
+
+
 #: Top-level entries of the offline review's temp dir that outlive it: the
 #: evidence directory (``resolve_evidence_dir`` falls back to ``<tmpdir>/evidence``
 #: for the packet, its Jev shadow sibling and ``--capture-verdicts`` output) and
@@ -617,6 +587,33 @@ def _jev_shadow_artifact_path(
     if packet:
         return Path(packet).with_name("merge-evidence-shadow.jsonl")
     return driver.out_dir / "jev-shadow.jsonl"
+
+
+def _persist_shadow_jev_artifacts(
+    review_out: OfflineReviewResult,
+    *,
+    packet: Any,
+    shadow_path: Path,
+    judge: Any,
+    change_id: str,
+) -> None:
+    """Write judge + unit rows to the durable shadow log and stamp the result."""
+    from mergecraft.jev.judge import record_parallel_judge
+
+    try:
+        if judge is not None:
+            record_parallel_judge(
+                packet,
+                judge,
+                output_path=shadow_path,
+                run_id="offline-review",
+                change_id=change_id,
+            )
+            review_out.jev_judge = judge.model_dump(mode="json")
+        if shadow_path.is_file():
+            review_out.jev_shadow_path = str(shadow_path)
+    except Exception as exc:  # an audit artifact never fails the review (D6)
+        logger.warning("jev shadow persist failed — {}", exc)
 
 
 def _findings_for_shadow_judge(
@@ -639,8 +636,11 @@ async def _run_shadow_jev_review(
 ) -> None:
     """Run residual dispatch, parallel judge, and lens fallback as shadow (D6)."""
     from mergecraft.evidence.packet import PACKET_SCHEMA_VERSION, AgentMetadata, MergeEvidencePacket
-    from mergecraft.jev.shadow import run_shadow_jev
-    from mergecraft.jev.types import PINNED_MODEL
+    from mergecraft.jev.judge import run_parallel_judge
+    from mergecraft.jev.policy import dispatch_residual_units
+    from mergecraft.jev.questions import select_lenses, select_lenses_or_fallback
+    from mergecraft.jev.segment import segment_hunks
+    from mergecraft.jev.types import PINNED_MODEL, JevError
 
     materialization = driver.materialization
     if materialization is None or materialization.empty:
@@ -657,33 +657,64 @@ async def _run_shadow_jev_review(
         deterministic_checks=[],
     )
     shadow_path = _jev_shadow_artifact_path(review_out, driver)
-    outcome = await run_shadow_jev(
-        diff_text=diff_text,
-        findings=findings,
-        review_body=review_out.output or "",
-        client=client,
-        trust_tier=driver.trust_tier,
-        settings=settings,
-        packet=packet,
-        shadow_path=shadow_path,
-        run_id="offline-review",
-        change_id=change_id,
-    )
-    review_out.jev_dispatch_skips = [
-        str(skip.reason or "unknown") for skip in outcome.dispatch_skips
-    ] or None
-    # Predictions were computed, logged to the shadow JSONL, and then
-    # discarded — nothing rendered them into the review a human reads
-    # (#786). Stash the dumps so the caller can build the summary section.
-    review_out.jev_predictions = [
-        prediction.model_dump(mode="json") for prediction in outcome.predictions
-    ]
-    if outcome.judge_dump is not None:
-        review_out.jev_judge = outcome.judge_dump
-    if shadow_path.is_file():
-        review_out.jev_shadow_path = str(shadow_path)
-    if outcome.skip_reason:
-        _record_shadow_jev_skip(review_out, outcome.skip_reason)
+    try:
+        units = segment_hunks(diff_text)
+        dispatch_skips: list[JevCallResult] = []
+        predictions = await dispatch_residual_units(
+            units,
+            findings,
+            client=client,
+            trust_tier=driver.trust_tier,
+            packet=packet,
+            output_path=shadow_path,
+            run_id="offline-review",
+            change_id=change_id,
+            settings=settings,
+            skipped_out=dispatch_skips,
+        )
+        review_out.jev_dispatch_skips = [
+            str(skip.reason or "unknown") for skip in dispatch_skips
+        ] or None
+        # Predictions were computed, logged to the shadow JSONL, and then
+        # discarded — nothing rendered them into the review a human reads
+        # (#786). Stash the dumps so the caller can build the summary section.
+        review_out.jev_predictions = [
+            prediction.model_dump(mode="json") for prediction in predictions
+        ]
+        body = review_out.output or ""
+        judge = None
+        if body:
+            judge = await run_parallel_judge(
+                findings=findings,
+                review_body=body,
+                client=client,
+                trust_tier=driver.trust_tier,
+                settings=settings,
+            )
+        _persist_shadow_jev_artifacts(
+            review_out,
+            packet=packet,
+            shadow_path=shadow_path,
+            judge=judge,
+            change_id=change_id,
+        )
+        selected = await select_lenses(
+            state={"diff": diff_text}, client=client, trust_tier=driver.trust_tier
+        )
+        select_lenses_or_fallback(
+            enabled=True,
+            trigger_ids=(),
+            confidence=selected.confidence,
+            selected_ids=selected.lens_ids,
+            settings=settings,
+        )
+    except (JevError, TypeSafeAPIError) as exc:
+        _record_shadow_jev_skip(review_out, exc.code)
+    except Exception as exc:
+        # Status-less SDK/network failures (DNS/connect/timeout) must not
+        # fail an otherwise completed review (D6).
+        logger.warning("jev shadow provider failure type={} — {}", type(exc).__name__, exc)
+        _record_shadow_jev_skip(review_out, _shadow_provider_skip_code(exc))
 
 
 @dataclass(slots=True)
@@ -706,6 +737,7 @@ class _OfflineDiffReviewRun:
     on_finding: Callable[[dict[str, Any]], None] | None
     read_cache: bool
     settings: RepoSettings | None = None
+    verification_report_path: Path | None = None
     # Operator opt-in (#1). Defaults to the historical hardcoded value so any
     # caller that omits it keeps the pre-flag behaviour: repo-native analyzers
     # stay withheld unless `mergecraft review --shell` explicitly raises this.
@@ -862,11 +894,9 @@ class _OfflineDiffReviewRun:
                 try:
                     write_findings_json(self.json_path, [])
                 except OSError as exc:
-                    # No agent ran, so there is no spend to keep; the fault is
-                    # still the runner's, not the operator's.
                     return _offline_failure(
                         error=f"failed to write findings JSON: {exc}",
-                        outcome=RunOutcome.infra_error,
+                        outcome=RunOutcome.configuration_error,
                     )
             return OfflineReviewResult(
                 success=True,
@@ -890,11 +920,27 @@ class _OfflineDiffReviewRun:
         # findings parse then rejected, so a library caller with no
         # ``json_path`` failed on any model that followed the prompt.
         output_schema = findings_output_schema()
+        from pydantic import ValidationError
+
+        from mergecraft.verify.review import consume_verification_report
+
+        try:
+            verification_report = consume_verification_report(
+                self.verification_report_path,
+                trust_tier=self.trust_tier,
+            )
+        except (OSError, ValidationError, ValueError) as exc:
+            return _offline_failure(
+                error=f"failed to load verification report: {exc}",
+                outcome=RunOutcome.configuration_error,
+                diff_path=str(self.materialization.path),
+            )
         prompt = build_offline_review_prompt(
             diff_path=self.materialization.path,
             base_ref=self.materialization.base_ref,
             extra=self.prompt_extra,
             json_mode=output_schema is not None,
+            verification_report=verification_report,
         )
 
         if self.dry_run:
@@ -912,6 +958,7 @@ class _OfflineDiffReviewRun:
             from mergecraft.utils.review_result_cache import (
                 cache_key_for_diff_path,
                 load_review_result,
+                verification_report_cache_digest,
             )
             from mergecraft.utils.review_source_context import review_source_context_digest
 
@@ -927,6 +974,9 @@ class _OfflineDiffReviewRun:
                     json_mode=output_schema is not None,
                     base_ref=self.materialization.base_ref,
                     cwd=self.cwd,
+                    verification_report_digest=verification_report_cache_digest(
+                        verification_report
+                    ),
                     source_context_digest=source_digest,
                 )
                 if source_digest is not None
@@ -984,81 +1034,6 @@ class _OfflineDiffReviewRun:
             )
 
 
-async def _execute_offline_lifecycle(
-    runner: ReviewEngine[OfflineReviewResult],
-    driver: _OfflineDiffReviewRun,
-    *,
-    settings: RepoSettings,
-    provider_budget: TokenBudget,
-) -> OfflineReviewResult:
-    """Run the timed stages and append any local Jev shadow evidence."""
-    from mergecraft.agents.token_budget import bind_run_budget
-
-    if driver.with_coverage or driver.with_mutation:
-        from mergecraft.ci.local_evidence import checkout_is_fork_pr
-
-        if driver.shell != "enabled":
-            return _offline_failure(
-                error="--with-coverage/--with-mutation require --shell enabled",
-                outcome=RunOutcome.configuration_error,
-            )
-        if driver.trust_tier == "untrusted" or checkout_is_fork_pr(driver.cwd):
-            return _offline_failure(
-                error="--with-coverage/--with-mutation require a trusted review source",
-                outcome=RunOutcome.configuration_error,
-            )
-    with bind_run_budget(provider_budget):
-        jev_client, jev_skip_reason = _construct_review_jev(settings)
-        from mergecraft.agents.resolution.credentials import bound_credential_env_names
-        from mergecraft.utils.secrets import bound_credential_env_scope
-
-        try:
-            with bound_credential_env_scope(bound_credential_env_names(settings)):
-                staged = await runner.run(driver)
-            published = staged.published_or(
-                _offline_failure(
-                    error="review engine returned no result",
-                    outcome=RunOutcome.infra_error,
-                )
-            )
-            if (
-                jev_client is not None
-                and jev_skip_reason is None
-                and not driver.dry_run
-                and driver.materialization is not None
-            ):
-                await _run_shadow_jev_review(
-                    client=jev_client,
-                    driver=driver,
-                    review_out=published,
-                    settings=settings,
-                )
-            return _append_jev_review_section(
-                _stamp_jev_skip(published, jev_skip_reason), settings=settings
-            )
-        except TimeoutError:
-            return _stamp_jev_skip(
-                _offline_failure(
-                    error="review timed out",
-                    outcome=RunOutcome.timed_out,
-                ),
-                jev_skip_reason,
-            )
-        except BudgetExhausted as exc:
-            return _stamp_jev_skip(
-                _offline_failure(
-                    error=str(exc),
-                    outcome=budget_exhaustion_outcome(exc),
-                ),
-                jev_skip_reason,
-            )
-        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
-            return _stamp_jev_skip(
-                _offline_failure(error=str(exc), outcome=_offline_error_outcome(exc)),
-                jev_skip_reason,
-            )
-
-
 async def _run_offline_diff_review(
     *,
     cwd: Path,
@@ -1079,6 +1054,7 @@ async def _run_offline_diff_review(
     on_finding: Callable[[dict[str, Any]], None] | None = None,
     use_cache: bool = False,
     engine: ReviewEngine[OfflineReviewResult] | None = None,
+    verification_report_path: Path | None = None,
     with_coverage: bool = False,
     with_mutation: bool = False,
 ) -> OfflineReviewResult:
@@ -1090,7 +1066,7 @@ async def _run_offline_diff_review(
             outcome=RunOutcome.configuration_error,
         )
 
-    # Forward the ``review`` tracing flags as ``MERGECRAFT_*`` env
+    # Forward the ``diff-review`` tracing flags as ``MERGECRAFT_*`` env
     # overrides so the agent stream tracers (which resolve from
     # ``os.environ``) honor CLI > env precedence. Restored in the ``finally``
     # block so the override never leaks into the caller's environment.
@@ -1113,9 +1089,16 @@ async def _run_offline_diff_review(
         trust_env_previous = apply_cli_trust_tier_env(trust_tier)
         settings = load_repo_settings(root=cwd, load_learnings_files=False)
         run_bounds = resolve_run_bounds(settings=settings)
-        provider_budget = resolve_review_provider_budget(
+        from mergecraft.agents.token_budget import (
+            bind_run_budget,
+            current_run_budget,
+            token_budget_for,
+        )
+
+        provider_budget = current_run_budget() or token_budget_for(
             model=settings.jev.model,
-            max_tokens=run_bounds.token_ceiling,
+            max_tokens=run_bounds.token_budget,
+            advisory=True,
         )
 
         out_dir = Path(tempfile.mkdtemp(prefix="mergecraft-diff-review-"))
@@ -1156,9 +1139,71 @@ async def _run_offline_diff_review(
             evidence_packet_path=evidence_packet_path,
             on_finding=on_finding,
             read_cache=use_cache,
+            verification_report_path=verification_report_path,
             with_coverage=with_coverage,
             with_mutation=with_mutation,
         )
+
+        async def _execute_lifecycle() -> OfflineReviewResult:
+            if with_coverage or with_mutation:
+                from mergecraft.ci.local_evidence import checkout_is_fork_pr
+
+                if shell != "enabled":
+                    return _offline_failure(
+                        error="--with-coverage/--with-mutation require --shell enabled",
+                        outcome=RunOutcome.configuration_error,
+                    )
+                if trust_tier == "untrusted" or checkout_is_fork_pr(cwd):
+                    return _offline_failure(
+                        error="--with-coverage/--with-mutation require a trusted review source",
+                        outcome=RunOutcome.configuration_error,
+                    )
+            with bind_run_budget(provider_budget):
+                jev_client, jev_skip_reason = _construct_review_jev(settings)
+                try:
+                    staged = await runner.run(driver)
+                    published = staged.published_or(
+                        _offline_failure(
+                            error="review engine returned no result",
+                            outcome=RunOutcome.infra_error,
+                        )
+                    )
+                    if (
+                        jev_client is not None
+                        and jev_skip_reason is None
+                        and not dry_run
+                        and driver.materialization is not None
+                    ):
+                        await _run_shadow_jev_review(
+                            client=jev_client,
+                            driver=driver,
+                            review_out=published,
+                            settings=settings,
+                        )
+                    return _append_jev_review_section(
+                        _stamp_jev_skip(published, jev_skip_reason), settings=settings
+                    )
+                except TimeoutError:
+                    return _stamp_jev_skip(
+                        _offline_failure(
+                            error="review timed out",
+                            outcome=RunOutcome.timed_out,
+                        ),
+                        jev_skip_reason,
+                    )
+                except BudgetExhausted as exc:
+                    return _stamp_jev_skip(
+                        _offline_failure(
+                            error=str(exc),
+                            outcome=budget_exhaustion_outcome(exc),
+                        ),
+                        jev_skip_reason,
+                    )
+                except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
+                    return _stamp_jev_skip(
+                        _offline_failure(error=str(exc), outcome=_offline_error_outcome(exc)),
+                        jev_skip_reason,
+                    )
 
         from mergecraft.tracing.tracer import (
             get_tracer_from_settings,
@@ -1171,14 +1216,12 @@ async def _run_offline_diff_review(
             tracer,
             attrs_source=lambda: dict(resolve_correlation_from_env()),
         ) as root_span:
-            result = await _execute_offline_lifecycle(
-                runner, driver, settings=settings, provider_budget=provider_budget
-            )
+            result = await _execute_lifecycle()
             if not result.success:
                 root_span.set_status("error", result.error or "review failed")
             return result
     finally:
-        # Restore the operator's ``.env`` tracing vars so the ``review``
+        # Restore the operator's ``.env`` tracing vars so the ``diff-review``
         # overrides never leak into the caller's environment.
         for key, value in tracing_env_previous.items():
             if value is None:

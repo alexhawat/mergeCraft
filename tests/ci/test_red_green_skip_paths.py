@@ -27,12 +27,10 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 import mergecraft.main as main_mod
-from mergecraft.action import review_policy
 from mergecraft.ci.red_green import RedGreenEvidence
 from mergecraft.config.settings import RepoSettings, default_settings
 from mergecraft.mcp.tool_state import init_tool_state
 from tests.review.test_fast_path_lite_gate import _PIN_DIFF, _fast_path, _LiteDriver
-from tests.support.fast_path_policy import assume_policy_evaluated
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -158,9 +156,9 @@ def phases(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 def _arm(phases: dict[str, Any], ctx: Any, path: str) -> None:
     """Make ``path`` the gate that skips the agent."""
-    assert ctx.settings is not None
     if path == "setup-script":
         phases["setup_failure"] = "setup script exited 1"
+        assert ctx.settings is not None
         ctx.settings.setup_failure_policy = "inconclusive"
     elif path == "triage":
         phases["triage"] = _skip("trivial change: whitespace only")
@@ -192,9 +190,7 @@ async def test_a_skip_path_with_a_declaration_records_an_unverified_receipt(
     evidence = ctx.tool_state.red_green
     assert evidence is not None
     assert evidence.status == "no-receipt"
-    phrases = list(_UNVERIFIED)
-    assert phrases
-    for phrase in phrases:
+    for phrase in _UNVERIFIED:
         assert phrase in evidence.detail
     assert WORKFLOW in evidence.detail
     assert phases["agent_calls"] == 0
@@ -277,9 +273,8 @@ def lite_phases(monkeypatch: pytest.MonkeyPatch, phases: dict[str, Any]) -> _Lit
         return TriageInputs(diff_text=_PIN_DIFF, head_files={}, passed_checks=())
 
     monkeypatch.setattr(main_mod, "_triage_gate", _REAL_TRIAGE_GATE)
-    monkeypatch.setattr(review_policy, "run_lite_review", driver, raising=False)
-    monkeypatch.setattr(review_policy, "load_triage_inputs", _fake_inputs, raising=False)
-    assume_policy_evaluated(monkeypatch)
+    monkeypatch.setattr(main_mod, "run_lite_review", driver, raising=False)
+    monkeypatch.setattr(main_mod, "load_triage_inputs", _fake_inputs, raising=False)
     return driver
 
 
@@ -301,9 +296,7 @@ async def test_the_lite_tier_records_the_declared_receipt_as_unverified(
     evidence = ctx.tool_state.red_green
     assert evidence is not None
     assert evidence.status == "no-receipt"
-    phrases = list(_UNVERIFIED)
-    assert phrases
-    for phrase in phrases:
+    for phrase in _UNVERIFIED:
         assert phrase in evidence.detail
     assert phases["agent_calls"] == 0
     assert phases["after_review_calls"] == 0

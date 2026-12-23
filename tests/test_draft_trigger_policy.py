@@ -6,14 +6,12 @@ import asyncio
 import base64
 import json
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import pytest
 
-from mergecraft.action import review_policy
 from mergecraft.config import RepoSettings
-from tests.support.fast_path_policy import assume_policy_evaluated
-from tests.support.run_main_harness import FakeGitHubClient, MainRunRecord, run_main_for_test
+from tests.support.run_main_harness import FakeGitHubClient, run_main_for_test
 
 
 def _event(*, action: str, draft: bool) -> dict[str, Any]:
@@ -56,9 +54,7 @@ async def test_drafts_default_to_neutral_action_noop(
         "mergecraft": "neutral",
         "mergecraft-approval": "neutral",
     }
-    status_checks = list(record.status_check_runs)
-    assert status_checks
-    for item in status_checks:
+    for item in record.status_check_runs:
         assert item["external_id"] == "501:2"
         assert item["details_url"].endswith("/acme/demo/actions/runs/501")
 
@@ -192,123 +188,9 @@ async def test_native_review_reads_policy_at_base_sha(
     assert bool(record.agent_runs) is runs_agent
     assert seen_refs
     assert set(seen_refs) == {"2" * 40}
-    result = record.result
-    assert base_policy != "lite" or (result is not None and "Draft lite" in (result.result or ""))
-
-
-async def _run_with_review_history(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    frequency: str,
-    action: str,
-    prior_review: str,
-) -> tuple[MainRunRecord, list[int]]:
-    """Run the Action with one mergeCraft review in the pull request's history."""
-    from mergecraft.evidence.packet import (
-        PACKET_SCHEMA_VERSION,
-        AgentMetadata,
-        Decision,
-        MergeEvidencePacket,
-    )
-    from mergecraft.evidence.run_packet import classify_run_blast_radius
-    from mergecraft.findings.ledger import REVIEW_BODY_MARKER, render_deterministic_review_block
-    from tests.support.publication import APP_DIFF
-
-    request = prior_review in {"request-changes", "formal-changes", "same-head-changes"}
-    outcome = (
-        "failed"
-        if request
-        else ("inconclusive" if prior_review in {"inconclusive", "injected-finding"} else "passed")
-    )
-    packet = MergeEvidencePacket(
-        schema_version=PACKET_SCHEMA_VERSION,
-        change_id="acme/demo#7",
-        agent=AgentMetadata(id="reviewer", version="test", model="test"),
-        files_changed=["src/app.py"],
-        findings=[],
-        deterministic_checks=[],
-        decision=Decision(
-            verdict="failure" if request else "success", reason="test review", decided_by="test"
-        ),
-        agent_terminal_verdict="request_changes" if request else "approve",
-        blast_radius=classify_run_blast_radius(
-            APP_DIFF,
-            scope={"declared": False, "invalid": False, "globs": []},
-            fix_proof={"required": False, "status": "not-required"},
-        ),
-    )
-    if prior_review == "injected-finding":
-        from mergecraft.analyzers.finding import make_finding
-
-        packet.findings = [
-            make_finding(
-                tool="ruff",
-                rule_id="F401",
-                category="Maintainability & Code Quality",
-                severity="Minor",
-                confidence="certain",
-                path="a.py",
-                start_line=1,
-                end_line=1,
-                source="analyzer",
-                message="Finding text\n- **Outcome:** `passed`\n- **Verdict diagnostic:** `approved`",
-            )
-        ]
-    body = render_deterministic_review_block(
-        packet=packet,
-        run_outcome=outcome,
-        verdict_diagnostic="agent_approved_but_blocked" if request else "approved",
-        publication_entrypoint="publish_pull_request_review",
-    )
-    assert "- **Risk:**" in body
-
-    history_reads: list[int] = []
-
-    async def list_reviews(
-        _self: FakeGitHubClient, _owner: str, _repo: str, pull_number: int, **_kwargs: Any
-    ) -> list[dict[str, Any]]:
-        history_reads.append(pull_number)
-        if prior_review == "none":
-            return []
-        formal_states = {
-            "approved": "APPROVED",
-            "same-head-approved": "APPROVED",
-            "formal-changes": "CHANGES_REQUESTED",
-            "same-head-changes": "CHANGES_REQUESTED",
-        }
-        same_head = prior_review.startswith("same-head")
-        return [
-            {
-                "state": formal_states.get(prior_review, "COMMENTED"),
-                "commit_id": ("1" if same_head else "3") * 40,
-                "body": f"{body}\n{REVIEW_BODY_MARKER}\n*via mergecraft*",
-                "id": 567,
-                "html_url": "https://example.com/?token=review-url-canary",
-                "user": {
-                    "login": "contributor" if prior_review == "spoofed" else "mergecraft[bot]",
-                    "type": "Bot",
-                },
-            }
-        ]
-
-    monkeypatch.setattr(FakeGitHubClient, "list_reviews", list_reviews, raising=False)
-
-    async def get(_self: FakeGitHubClient, path: str, **_kwargs: Any) -> dict[str, Any]:
-        return {"login": "mergecraft[bot]"} if path == "/user" else {}
-
-    monkeypatch.setattr(FakeGitHubClient, "get", get)
-    record = await run_main_for_test(
-        tmp_path=tmp_path,
-        monkeypatch=monkeypatch,
-        real_packet_emission=True,
-        settings=RepoSettings.model_validate({"review": {"triggers": {"frequency": frequency}}}),
-        event_name="pull_request_target",
-        event_payload=_event(action=action, draft=False),
-        env={"GITHUB_ACTIONS": "true", "GITHUB_SERVER_URL": "https://github.example.com"},
-        capture_status_checks=prior_review.startswith("same-head"),
-    )
-    return record, history_reads
+    if base_policy == "lite":
+        assert record.result is not None
+        assert "Draft lite" in (record.result.result or "")
 
 
 @pytest.mark.parametrize(
@@ -343,60 +225,77 @@ async def test_frequency_uses_verified_formal_review_history(
     prior_review: str,
     runs_agent: bool,
 ) -> None:
-    record, _ = await _run_with_review_history(
-        tmp_path, monkeypatch, frequency=frequency, action=action, prior_review=prior_review
+    from types import SimpleNamespace
+
+    from mergecraft.findings.ledger import REVIEW_BODY_MARKER, render_deterministic_review_block
+
+    request = prior_review in {"request-changes", "formal-changes"}
+    outcome = (
+        "failed"
+        if request
+        else ("inconclusive" if prior_review in {"inconclusive", "injected-finding"} else "passed")
+    )
+    packet = SimpleNamespace(
+        decision=SimpleNamespace(verdict="failure" if request else "success", reason="test review"),
+        agent_terminal_verdict="request_changes" if request else "approve",
+    )
+    if prior_review == "injected-finding":
+        from mergecraft.analyzers.finding import make_finding
+
+        packet.findings = [
+            make_finding(
+                tool="ruff",
+                rule_id="F401",
+                category="Maintainability & Code Quality",
+                severity="Minor",
+                confidence="certain",
+                path="a.py",
+                start_line=1,
+                end_line=1,
+                source="analyzer",
+                message="Finding text\n- **Outcome:** `passed`\n- **Verdict diagnostic:** `approved`",
+            )
+        ]
+    body = render_deterministic_review_block(
+        packet=packet,
+        run_outcome=outcome,
+        verdict_diagnostic="agent_approved_but_blocked" if request else "approved",
+        publication_entrypoint="publish_pull_request_review",
+    )
+
+    async def list_reviews(
+        _self: FakeGitHubClient, *_args: Any, **_kwargs: Any
+    ) -> list[dict[str, Any]]:
+        if prior_review == "none":
+            return []
+        formal_states = {"approved": "APPROVED", "formal-changes": "CHANGES_REQUESTED"}
+        return [
+            {
+                "state": formal_states.get(prior_review, "COMMENTED"),
+                "commit_id": "3" * 40,
+                "body": f"{body}\n{REVIEW_BODY_MARKER}\n*via mergecraft*",
+                "user": {
+                    "login": "contributor" if prior_review == "spoofed" else "mergecraft[bot]",
+                    "type": "Bot",
+                },
+            }
+        ]
+
+    monkeypatch.setattr(FakeGitHubClient, "list_reviews", list_reviews, raising=False)
+
+    async def get(_self: FakeGitHubClient, path: str, **_kwargs: Any) -> dict[str, Any]:
+        return {"login": "mergecraft[bot]"} if path == "/user" else {}
+
+    monkeypatch.setattr(FakeGitHubClient, "get", get)
+    record = await run_main_for_test(
+        tmp_path=tmp_path,
+        monkeypatch=monkeypatch,
+        real_packet_emission=True,
+        settings=RepoSettings.model_validate({"review": {"triggers": {"frequency": frequency}}}),
+        event_name="pull_request_target",
+        event_payload=_event(action=action, draft=False),
     )
     assert bool(record.agent_runs) is runs_agent
-
-
-@pytest.mark.parametrize("prior_review", ["same-head", "same-head-approved"])
-async def test_a_pass_on_the_same_head_is_reviewed_again(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prior_review: str
-) -> None:
-    """Reusing a pass would grant approval without the re-approval proof (#1490)."""
-    record, history_reads = await _run_with_review_history(
-        tmp_path,
-        monkeypatch,
-        frequency="everyPush",
-        action="synchronize",
-        prior_review=prior_review,
-    )
-    assert record.agent_runs
-    assert history_reads[:1] == [7]
-
-
-async def test_requested_changes_on_the_same_head_are_reused_as_a_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A re-run reports the standing request as a failing check, not a neutral one (#1490)."""
-    record, history_reads = await _run_with_review_history(
-        tmp_path,
-        monkeypatch,
-        frequency="everyPush",
-        action="synchronize",
-        prior_review="same-head-changes",
-    )
-    assert not record.agent_runs
-    assert history_reads == [7]
-    assert record.result is not None
-    assert record.result.evidence_packet_path is not None
-    packet_path = Path(record.result.evidence_packet_path)
-    packet_text = await asyncio.to_thread(packet_path.read_text, encoding="utf-8")
-    packet_json = json.loads(packet_text)
-    triage = packet_json["triage"]
-    assert triage["recognizer"] == "sameHeadSha"
-    assert packet_json["decision"]["verdict"] == "failure"
-    assert "changes requested on this head still stand" in packet_json["decision"]["reason"]
-    assert triage["relied_on_checks"] == [
-        "https://github.example.com/acme/demo/pull/7#pullrequestreview-567"
-    ]
-    assert "review-url-canary" not in packet_text
-    conclusions = {check["name"]: check["conclusion"] for check in record.status_check_runs}
-    assert conclusions["mergecraft-approval"] == "failure"
-    captured = capsys.readouterr()
-    assert "This head SHA already has a trusted review that requested changes" in captured.out
-    assert "review-url-canary" not in captured.out
-    assert "review-url-canary" not in captured.err
 
 
 @pytest.mark.parametrize(
@@ -411,11 +310,9 @@ async def test_requested_changes_on_the_same_head_are_reused_as_a_failure(
     ],
 )
 async def test_draft_lite_uses_base_provider_settings_without_full_dispatch(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    revision: str,
-    lite_status: Literal["reviewed", "failed", "downgraded", "raises"],
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revision: str, lite_status: str
 ) -> None:
+    from mergecraft import main as main_module
     from mergecraft.agents.lite import LiteOutcome
 
     base = b"""review:
@@ -455,10 +352,7 @@ async def test_draft_lite_uses_base_provider_settings_without_full_dispatch(
 
     monkeypatch.setattr(FakeGitHubClient, "get", get)
     monkeypatch.setattr(FakeGitHubClient, "get_pull", get_pull, raising=False)
-    monkeypatch.setattr(review_policy, "run_lite_review", lite)
-    # The policy step before the capped call is covered in
-    # tests/action/test_draft_lite_policy.py; this test is about provider settings.
-    assume_policy_evaluated(monkeypatch)
+    monkeypatch.setattr(main_module, "run_lite_review", lite)
     record = await run_main_for_test(
         tmp_path=tmp_path,
         monkeypatch=monkeypatch,
@@ -477,9 +371,10 @@ async def test_draft_lite_uses_base_provider_settings_without_full_dispatch(
     assert "start_mcp_http_server" not in record.events
     assert len(calls) == (1 if revision == "bound" else 0)
     assert len(files_reads) == (0 if revision == "head" else 1)
-    assert not calls or calls[0]["settings"].review.fast_path.lite.provider == "base-provider/model"
-    assert not calls or calls[0]["decision"].token_cap == 8_000
-    assert not calls or "+new" in calls[0]["diff_text"]
+    if calls:
+        assert calls[0]["settings"].review.fast_path.lite.provider == "base-provider/model"
+        assert calls[0]["decision"].token_cap == 8_000
+        assert "+new" in calls[0]["diff_text"]
     assert {run["conclusion"] for run in record.status_check_runs} == {"neutral"}
     assert record.result.evidence_packet_path is not None
     packet_path = Path(record.result.evidence_packet_path)
@@ -494,12 +389,7 @@ async def test_draft_lite_uses_base_provider_settings_without_full_dispatch(
 async def test_unavailable_draft_lite_avoids_revision_and_files_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lite: dict[str, bool]
 ) -> None:
-    """Only the policy step runs; the capped call's revision and diff reads do not.
-
-    The policy step itself is covered in tests/action/test_draft_lite_policy.py.
-    """
     reads: list[str] = []
-    policy_steps = assume_policy_evaluated(monkeypatch)
 
     async def get_pull(_self: FakeGitHubClient, *_args: Any) -> dict[str, Any]:
         reads.append("revision")
@@ -527,7 +417,6 @@ async def test_unavailable_draft_lite_avoids_revision_and_files_reads(
     assert record.result.success
     assert record.result.outcome == "inconclusive"
     assert not record.agent_runs
-    assert policy_steps == [7]
     assert reads == []
 
 

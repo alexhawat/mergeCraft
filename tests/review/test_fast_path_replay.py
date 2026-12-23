@@ -16,11 +16,9 @@ from typing import Any
 
 import pytest
 
-from mergecraft.action import review_policy
+import mergecraft.main as main_mod
 from mergecraft.config.settings import RepoSettings
 from mergecraft.run_outcome import RunOutcome
-from tests.support.fast_path_policy import assume_policy_evaluated
-from tests.support.publication import record_accepted
 from tests.support.run_main_harness import FakeAgent, run_main_for_test
 
 _PIN_DIFF = (
@@ -76,8 +74,7 @@ def triage_inputs(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
         calls.append(args)
         return TriageInputs(diff_text=_PIN_DIFF, head_files={}, passed_checks=(_VERIFIER,))
 
-    monkeypatch.setattr(review_policy, "load_triage_inputs", _fake_inputs, raising=False)
-    assume_policy_evaluated(monkeypatch)
+    monkeypatch.setattr(main_mod, "load_triage_inputs", _fake_inputs, raising=False)
     return calls
 
 
@@ -257,11 +254,6 @@ async def test_a_skipped_run_with_only_minor_findings_is_never_a_success_decisio
     monkeypatch.delenv("MERGECRAFT_EVIDENCE_DIR", raising=False)
     ctx = _make_ctx(tmp_path)
     ctx.authority_trust = "trusted"
-    from mergecraft.evidence.trajectory import record_driver_read
-    from mergecraft.mcp.tool_state import primary_repo_state
-
-    record_driver_read(ctx.tool_state, path=primary_repo_state(ctx.tool_state).diff_path)
-    record_accepted(ctx)
     reviewed = build_run_packet(ctx, run_succeeded=True)
     assert reviewed.decision is not None
     assert reviewed.decision.verdict == "success", "fixture premise: a reviewed run could approve"

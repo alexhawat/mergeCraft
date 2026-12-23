@@ -7,9 +7,8 @@ How a review run moves from a pull request event to a verdict, and which part of
 This is a map, not a specification. Each stage links to the page that owns the
 detail; the pipeline picture in the [README](../README.md#how-it-works) shows
 the same flow without the code. Package names below are the directories under
-`src/mergecraft/`. The Action and offline CLI drive the lifecycle through
-`review/engine.py` and share reviewer preparation, dispatch, and outcome
-resolution in `review/pipeline/`.
+`src/mergecraft/`, and the stage order follows `main()` in
+`src/mergecraft/main.py`.
 
 ## One run, end to end
 
@@ -19,33 +18,32 @@ event  ->  setup  ->  trust tier  ->  analyzers  ->  triage / skip gates
        ->  structural verdict  ->  publish (comments, checks, evidence packet)
 ```
 
-| Stage | What happens | Where it lives | Runs in |
-|-------|--------------|----------------|--------|
-| Entry | The Docker Action starts `mergecraft.main`; the CLI's `mergecraft review` runs the same pipeline offline against a local diff and never posts to GitHub. | `main.py`, `cli/`, `offline_review.py`, `review/engine.py` | Action |
-| Setup | Resolve the event payload, load settings, resolve credentials, assemble the model chain, build the tool context, check out the pull request, run the optional setup script. | `action/review_prep.py` (setup and credentials), `action/review_dispatch.py` (model chain, tool context, and setup script), `mcp/checkout.py`, `config/`, `prep/` | Action |
-| [Trust tier](glossary.md#trust-tier) | Classify the run from the event and the code it would check out: a same-repository pull request is trusted; a fork or `pull_request_target` run is not. The tier decides secrets, tools and which analyzers may run. | `action/review_prep.py` (event binding), `config/trust_policy.py`, `analyzers/trust.py` (`derive_trust_tier`). See [workflows](workflows.md#security-model) and [trust policy](trust-policy.md) | Action |
-| Gates | Skip when every changed file is ignored, and decide whether the change needs a full review at all. | `action/review_policy.py` (`_ignore_paths_gate`, `_triage_gate`, `_reapproval_gate`), `reapproval.py` | Action |
-| [Analyzers](glossary.md#analyzer) | Run the deterministic tools that match the languages and trust tier, and normalize their output to findings. | `analyzers/` (manifests, registry, execution, SARIF); catalog in [ANALYZERS](ANALYZERS.md) | Action |
-| Context (Action) | The run classifies the change and computes the [blast radius](glossary.md#blast-radius). | `context/instruction_discovery.py`, `context/repo_paths.py`, `classify/`, `requirements/`, `xrepo/` | Action |
-| Review agent | The model, run by a [harness](glossary.md#harness), reads the diff with a set of [lenses](glossary.md#lens) and records a verdict and findings through typed tools. Extra reviewers on the [roster](glossary.md#roster) run in their own dispatches. | `review/pipeline/dispatch.py`, `action/review_dispatch.py`, `review/offline_agent.py`, `review/roster_execution.py`, `agents/`, `modes/`, `mcp/`; see [agent roster](agent-roster.md) | Action |
-| [Verifier](glossary.md#verifier) | A read-only second pass re-reads Critical and Major findings before publication. | `agents/verifier.py`; with `risk.mode: jev`, Jev's `risk/v1` pack can raise the blast-radius lane before the reviewer runs (`evidence/risk_resolve.py`); with `jev.enabled`, an advisory Jev screen of the diff, findings and review claims runs when the run record is written and never changes the approval (`jev/gha_advisory.py`) ([Jev gate patterns](jev-gate-patterns.md)); [REVIEW-DOCTRINE](REVIEW-DOCTRINE.md) | Action |
-| [Typed findings](glossary.md#typed-finding) | One schema for analyzer and model findings: severity, location, evidence, scope. | `findings/`, `evidence/`, `review_taxonomy.py` | Action |
-| Verdict | `mergecraft-approval` is a pure function of typed findings, run state and trust tier, never of prose. | `agents/gates.py` (`decide_approval`), `review_checks.py`, `review/pipeline/finalize.py`, `run_outcome.py`; [REVIEW-CHECKS](REVIEW-CHECKS.md) | Action |
-| Publish | Inline comments, the `mergecraft` and `mergecraft-approval` checks, optional SARIF upload, the run record, and the [evidence packet](glossary.md#evidence-packet). | `action/review_finalize.py` (post-run validation), `action/review_publish.py` (checks and packet), `action/review_verdict.py` (formal verdict), `mcp/review_publish.py` (GitHub review and receipt), `mcp/review_body.py` (review rendering), `mcp/review_threads.py` (fixed finding threads), `action/review_record.py` (run record), `evidence/run_packet.py`, `utils/code_scanning.py` (SARIF) | Action |
+| Stage | What happens | Where it lives |
+|-------|--------------|----------------|
+| Entry | The Docker Action starts `mergecraft.main`; the CLI's `mergecraft review` runs the same pipeline offline against a local diff and never posts to GitHub. | `action/`, `main.py`, `cli/`, `offline_review.py` |
+| Setup | Resolve the event payload, load settings, resolve credentials, assemble the model chain, build the tool context, check out the pull request, run the optional setup script. | `main.py` (`_setup_run`, `_resolve_credentials`, `_assemble_model_chain`), `config/`, `workflow/`, `prep/` |
+| [Trust tier](glossary.md#trust-tier) | Classify the run from the event and the code it would check out: a same-repository pull request is trusted; a fork or `pull_request_target` run is not. The tier decides secrets, tools and which analyzers may run. | `analyzers/trust.py` (`derive_trust_tier`), `config/trust_policy.py`; see [workflows](workflows.md#security-model) and [trust policy](trust-policy.md) |
+| Gates | Skip when every changed file is ignored, and decide whether the change needs a full review at all. | `main.py` (`_ignore_paths_gate`, `_triage_gate`, `_reapproval_gate`), `reapproval.py` |
+| [Analyzers](glossary.md#analyzer) | Run the deterministic tools that match the languages and trust tier, and normalize their output to findings. | `analyzers/` (manifests, registry, execution, SARIF); catalog in [ANALYZERS](ANALYZERS.md) |
+| Context | Build the repository map and retrieval context, classify the change, and compute the [blast radius](glossary.md#blast-radius). | `context/`, `classify/`, `requirements/`, `xrepo/` |
+| Review agent | The model, run by a [harness](glossary.md#harness), reads the diff with a set of [lenses](glossary.md#lens) and records a verdict and findings through typed tools. Extra reviewers on the [roster](glossary.md#roster) run in their own dispatches. | `agents/`, `review/` (engine, lens routing, file-group fan-out), `modes/`, `mcp/`; see [agent roster](agent-roster.md) |
+| [Verifier](glossary.md#verifier) | A read-only second pass re-reads Critical and Major findings before publication. | `agents/verifier.py`; the optional Jev screening gate in `jev/` runs before the reviewer ([Jev gate patterns](jev-gate-patterns.md)); [REVIEW-DOCTRINE](REVIEW-DOCTRINE.md) |
+| [Typed findings](glossary.md#typed-finding) | One schema for analyzer and model findings: severity, location, evidence, scope. | `findings/`, `evidence/`, `review_taxonomy.py` |
+| Verdict | `mergecraft-approval` is a pure function of typed findings, run state and trust tier, never of prose. | `agents/gates.py` (`decide_approval`), `review_checks.py`, `run_outcome.py`; [REVIEW-CHECKS](REVIEW-CHECKS.md) |
+| Publish | Inline comments, the `mergecraft` and `mergecraft-approval` checks, optional SARIF upload, the run record, and the [evidence packet](glossary.md#evidence-packet). | `main.py` (`_publish`, `_finalize`), `scm/`, `pr/`, `evidence/`, `analyzers/sarif_upload.py` |
 
 ## Supporting packages
 
 | Package | Role |
 |---------|------|
 | `config/` | Settings schema (`RepoSettings` and friends), precedence layers, trust policy. Security and runtime blocks reject unknown keys ([config failure policy](config-failure-policy.md)). |
-| `agents/resolution/` | Credential detection in `credentials.py`, model chain construction and execution in `chain.py`, and model and harness selection in `runtime.py`. |
 | `policy/`, `review_policy/` | Policy-as-code rules, scoping and enforcement ([policy evidence](policy-evidence.md)). |
 | `memory/`, `evals/` | [Learnings](glossary.md#learnings), review memory, and the file-backed eval bank ([eval bank](eval-bank.md)). |
 | `tracing/` | Optional span export to JSONL, Logfire or OTLP ([tracing](TRACING.md)). |
-| `security/`, `reliability/`, `enterprise/` | Network-boundary and publication surfaces, recovery cleanup, self-hosted controls. The Action writes audit events inside its run container but does not keep them; the audit log stays under the local user's data directory on the machine that ran the CLI. |
-| `mcp/`, `capabilities/` | The review-only tool surface shared by the public stdio MCP server and the reviewer's in-run MCP tools ([MCP](mcp.md)). The legacy publication tool is defined in `mcp/review.py`. |
+| `security/`, `reliability/`, `enterprise/` | Network-boundary and publication surfaces, redacted diagnostic bundles, self-hosted controls. |
+| `mcp/`, `capabilities/` | The review-only tool surface shared by the public stdio MCP server and the reviewer's in-run MCP tools ([MCP](mcp.md)). |
+| `verify/`, `browser/` | Behaviour verification ([verify-behavior](verify-behavior.md)). |
 | `cli/` | The Typer command tree; the generated reference is [cli](cli.md), and exit codes are in [EXIT-CODES](EXIT-CODES.md). |
-| `friend/` | The experimental local pipeline editor server (`mergecraft friend`): a loopback FastAPI app behind one request guard, one JSON router per feature, and the browser files it serves ([friend](friend.md)). |
 
 ## Repeated API reads within a run
 

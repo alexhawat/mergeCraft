@@ -17,7 +17,6 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from mergecraft.action import review_publish
 from mergecraft.agents._stream_consumer import StreamSpanAccumulator
 from mergecraft.agents.opencode import _session_event_handler
 from mergecraft.agents.shared import AgentUsage
@@ -148,9 +147,9 @@ async def test_publish_posts_the_run_record_after_a_modeless_submission(
     async def _noop(*_args: Any, **_kwargs: Any) -> None:
         return None
 
-    monkeypatch.setattr(review_publish, "persist_learnings", _noop)
-    monkeypatch.setattr(review_publish, "report_status_checks", _noop)
-    monkeypatch.setattr(review_publish, "publish_deterministic_record", _capture)
+    monkeypatch.setattr(main_mod, "persist_learnings", _noop)
+    monkeypatch.setattr(main_mod, "report_status_checks", _noop)
+    monkeypatch.setattr(main_mod, "publish_deterministic_record", _capture)
     monkeypatch.setattr(step_summary_mod, "append_step_summary", lambda _body: None)
 
     run_ctx = main_mod.RunContext(tool_context=ctx)
@@ -266,12 +265,12 @@ def test_recorded_cost_keeps_all_usage_across_token_overruns(charge_second: bool
     unpriced = AgentUsage(
         agent="codex", input_tokens=100, output_tokens=10, cost_note="subscription"
     )
-    usage: list[Any] = [first, second, unpriced]
+    usage = [first, second, unpriced]
     record_agent_usage(tracker, first)
     if charge_second:
         record_agent_usage(tracker, second)
-    assert not charge_second or tracker.tokens_used == 270
-    assert not charge_second or tracker.over_target is True
+        assert tracker.tokens_used == 270
+        assert tracker.over_target is True
     assert tracker.cost_used == (0.75 if charge_second else 0.25)
 
     cost = recorded_run_cost(usage, budget_tracker=tracker)
@@ -308,7 +307,7 @@ def test_recorded_cost_keeps_a_valid_zero_among_unavailable_values(
     from mergecraft.utils.review_cost import recorded_run_cost
     from mergecraft.utils.run_bounds import BudgetTracker, resolve_run_bounds
 
-    usage: list[Any] = [
+    usage = [
         AgentUsage(agent="gemini", input_tokens=100, output_tokens=10, cost_usd=0.0),
         AgentUsage(agent="codex", input_tokens=100, output_tokens=10, cost_usd=invalid),
     ]

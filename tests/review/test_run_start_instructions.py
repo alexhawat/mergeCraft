@@ -14,11 +14,8 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 import mergecraft.main as main_mod
-from mergecraft.action import review_dispatch
-from mergecraft.agents.shared import AgentResult
+from mergecraft.agents.shared import AgentResult, ResolvedInstructions
 from mergecraft.config.settings import RepoInfo, RepoSettings, RunContextData
-from mergecraft.review.pipeline import dispatch as pipeline_dispatch
-from mergecraft.utils.instructions import ResolvedInstructions
 from tests.support.publication import RecordingReviewGitHub, publication_ctx, run_ctx_for
 
 if TYPE_CHECKING:
@@ -35,11 +32,6 @@ class _Harness:
 
     async def run(self, ctx: Any) -> AgentResult:
         self.seen.append(ctx.instructions)
-        from mergecraft.mcp.tool_state import record_reviewer_dispatch_run
-
-        record_reviewer_dispatch_run(
-            ctx.tool_state, agent_id="reviewer2", findings=[], model_slug=ctx.resolved_model
-        )
         return AgentResult(success=True, output="ok")
 
 
@@ -71,9 +63,9 @@ def _fallback_ctx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harness: _Har
     async def _chain(*, run_once: Any, **_kwargs: Any) -> tuple[str, AgentResult]:
         return "openai/gpt-5.3-codex", await run_once("openai/gpt-5.3-codex")
 
-    monkeypatch.setattr(pipeline_dispatch, "run_with_model_chain", _chain)
-    monkeypatch.setattr(review_dispatch, "resolve_runtime_agent", lambda **_: harness)
-    monkeypatch.setattr(review_dispatch, "resolve_instructions", _no_render)
+    monkeypatch.setattr(main_mod, "run_with_model_chain", _chain)
+    monkeypatch.setattr(main_mod, "resolve_runtime_agent", lambda **_: harness)
+    monkeypatch.setattr(main_mod, "resolve_instructions", _no_render)
     return run
 
 
@@ -136,14 +128,13 @@ async def test_a_secondary_reviewer_uses_the_run_start_instructions(
     monkeypatch.setattr("mergecraft.utils.instructions.resolve_instructions", _no_render)
     run_start = ResolvedInstructions(system="opencode run-start", user="review")
 
-    instructions_map = {"opencode": run_start}
     summary = await run_pending_roster_reviewers(
         tool_context=tool_context,
         base_run_ctx=run_ctx_for(tool_context),
         settings=load_repo_settings(root=tmp_path),
         payload={"event": {"trigger": "unknown"}},
         repo_root=tmp_path,
-        instructions_for=lambda harness: instructions_map.get(harness),
+        instructions_for={"opencode": run_start}.get,
     )
 
     assert summary.hard_error is None
@@ -254,37 +245,37 @@ review:
         payload={"event": {"trigger": "pull_request", "headSha": head_sha}},
     )
     monkeypatch.setattr(
-        review_dispatch,
-        "start_mcp_http_server",
-        lambda *a, **kw: ("http://local/mcp", lambda: None),
+        main_mod, "start_mcp_http_server", lambda *a, **kw: ("http://local/mcp", lambda: None)
     )
-    monkeypatch.setattr(review_dispatch, "start_installation", lambda *_: None)
-    monkeypatch.setattr(review_dispatch, "install_bundled_skills", lambda **_: None)
-    monkeypatch.setattr(review_dispatch, "_run_start_harnesses", lambda _: ["claude", "codex"])
+    monkeypatch.setattr(main_mod, "start_installation", lambda *_: None)
+    monkeypatch.setattr(main_mod, "install_bundled_skills", lambda **_: None)
+    monkeypatch.setattr(main_mod, "_run_start_harnesses", lambda _: ["claude", "codex"])
 
     async def seed(**kwargs: Any) -> str:
         return ""
 
-    monkeypatch.setattr(review_dispatch, "seed_learnings_file", seed)
+    monkeypatch.setattr(main_mod, "seed_learnings_file", seed)
 
     await main_mod._prepare_agent_dispatch(run)
 
     assert config_refs == [base_sha]
     assert set(run.run_start_instructions) == {"claude", "codex"}
-    bound_scope = scope in {"bound", "operator-owned"}
-    instruction_list = list(run.run_start_instructions.values())
-    assert instruction_list
-    for instructions in instruction_list:
+    for instructions in run.run_start_instructions.values():
         prompt = instructions.full
         blocks = fenced_blocks(prompt)
         assert REPO_INSTRUCTIONS_HEADER not in prompt
         assert "HEAD_SCOPED_RULE" not in prompt
         assert "UNMATCHED_RULE" not in prompt
-        assert not bound_scope or any("BASE_SCOPED_RULE" in block for block in blocks)
-        assert not bound_scope or any("NEAREST_PACKAGE_RULE" in block for block in blocks)
-        assert bound_scope or "BASE_SCOPED_RULE" not in prompt
-    expected_file_calls = (
-        [] if scope == "base-drift" else (list(range(1, 31)) if scope == "incomplete" else [1])
-    )
-    assert file_calls == expected_file_calls
-    assert scope != "head-drift" or identity_reads == ["pull", "pull"]
+        if scope in {"bound", "operator-owned"}:
+            assert any("BASE_SCOPED_RULE" in block for block in blocks)
+            assert any("NEAREST_PACKAGE_RULE" in block for block in blocks)
+        else:
+            assert "BASE_SCOPED_RULE" not in prompt
+    if scope == "base-drift":
+        assert file_calls == []
+    elif scope == "incomplete":
+        assert file_calls == list(range(1, 31))
+    else:
+        assert file_calls == [1]
+    if scope == "head-drift":
+        assert identity_reads == ["pull", "pull"]

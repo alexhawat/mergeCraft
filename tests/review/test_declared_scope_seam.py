@@ -20,13 +20,13 @@ test does not depend on which one the seam reads.
 from __future__ import annotations
 
 import inspect
+from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from mergecraft.action import review_pull
 from mergecraft.config.settings import RepoSettings
 from mergecraft.config.trust_policy import bind_target_pull_request
 from mergecraft.evidence.run_packet import classify_run_blast_radius, scope_signal_for_state
@@ -42,9 +42,7 @@ _NO_SCOPE = "A description with no declared scope.\n- a list item\n"
 
 @pytest.fixture
 def main_mod() -> Any:
-    from mergecraft import main
-
-    return main
+    return import_module("mergecraft.main")
 
 
 def _linked_issues(bodies: tuple[str, ...] | None) -> tuple[LinkedIssue, ...] | None:
@@ -202,14 +200,14 @@ async def test_a_run_without_tool_state_is_left_alone(main_mod: Any) -> None:
 async def test_a_failing_read_leaves_the_scope_unknown_and_never_raises(
     main_mod: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import mergecraft.requirements.ingest as ingest
+    ingest = import_module("mergecraft.requirements.ingest")
 
     def _boom(body: str) -> Any:
         msg = "parser exploded"
         raise RuntimeError(msg)
 
     monkeypatch.setattr(ingest, "parse_scope_paths", _boom)
-    monkeypatch.setattr(review_pull, "parse_scope_paths", _boom, raising=False)
+    monkeypatch.setattr(main_mod, "parse_scope_paths", _boom, raising=False)
     ctx = _ctx(_BODY_SCOPE, (_ISSUE_SCOPE,))
 
     await _record(main_mod, ctx)

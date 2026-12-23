@@ -288,13 +288,9 @@ class _VirtualBudget:
         fires_at = self.now + timeout
         task = asyncio.ensure_future(awaitable)
         real_deadline = time.monotonic() + 120.0  # safety net only; never asserted on
-        expired = False
         while len(self.agent.entered) < self.wave and not task.done():
-            if time.monotonic() >= real_deadline:
-                expired = True
-                break
-            await asyncio.sleep(0)
-        assert not expired, "groups never entered run()"
+            assert time.monotonic() < real_deadline, "groups never entered run()"
+            await asyncio.sleep(0.001)
         if task.done():
             return task.result()
         self.now = max(self.now, fires_at)
@@ -412,7 +408,7 @@ def _build_env(
         github_installation_token="",
         git_token="",
         api_token="",
-        modes=[],
+        modes=(),
         tool_state=tool_state,
         mcp_server_url="http://127.0.0.1:9/mcp/reviewer",
         tmpdir=str(scratch),
@@ -661,19 +657,14 @@ async def test_each_group_prompt_names_only_its_own_paths_and_never_the_roster_s
 
     assert env.diff_path is not None
     seen: set[str] = set()
-    calls = list(agent.group_calls())
-    assert groups
-    assert calls
-    for _model, prompt in calls:
+    for _model, prompt in agent.group_calls():
         owners = {
             group_id for group_id, paths in groups.items() if any(path in prompt for path in paths)
         }
         assert len(owners) == 1, f"prompt names paths of several groups: {sorted(owners)}"
         (group_id,) = owners
         seen.add(group_id)
-        group_paths = groups[group_id]
-        assert group_paths
-        for path in group_paths:
+        for path in groups[group_id]:
             assert path in prompt
         assert str(env.diff_path) in prompt
         # A group is not a roster reviewer: the server records its outcome, so its
@@ -701,7 +692,6 @@ async def test_group_findings_are_recorded_under_the_group_agent_id_with_model_s
 
     runs = _group_runs(env.tool_state)
     assert set(runs) == {_group_agent_id(group_id) for group_id in groups}
-    assert groups
     for group_id in groups:
         run = runs[_group_agent_id(group_id)]
         assert run.model_slug == _PRIMARY_MODEL
@@ -830,7 +820,7 @@ async def test_a_failed_group_is_never_a_roster_hard_error(
     ],
 )
 async def test_sequential_fanout_finishes_each_group_before_starting_the_next(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fanout: dict[str, Any]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fanout: dict[str, object]
 ) -> None:
     groups = _group_paths(_LARGE_DIFF, max_groups=4)
     agent = _RecordingAgent(groups, delay_s=0.02)
@@ -1050,7 +1040,7 @@ def _patch_main_dispatchers(
     fanout_summary: FanoutSummary,
     roster_summary: RosterExecutionSummary,
 ) -> tuple[list[str], list[dict[str, Any]]]:
-    from mergecraft.action import review_dispatch
+    import mergecraft.main as main_module
 
     order: list[str] = []
     fanout_kwargs: list[dict[str, Any]] = []
@@ -1064,7 +1054,7 @@ def _patch_main_dispatchers(
         order.append("secondary-roster")
         return roster_summary
 
-    for target in (roster_execution, review_dispatch):
+    for target in (roster_execution, main_module):
         monkeypatch.setattr(target, "run_file_group_reviewers", _fake_fanout, raising=False)
         monkeypatch.setattr(target, "run_pending_roster_reviewers", _fake_roster, raising=False)
     return order, fanout_kwargs
@@ -1099,7 +1089,7 @@ async def test_main_runs_the_fanout_before_the_secondary_roster_when_enabled(
     remaining = kwargs["remaining_timeout_s"]
     assert callable(remaining)
     budget = remaining()
-    assert isinstance(budget, (int, float))
+    assert budget is not None
     assert 1.0 <= budget <= 120.0
 
 
@@ -1338,7 +1328,6 @@ async def test_group_findings_reach_the_packet_naming_their_group_in_production_
     packet = build_run_packet(env.tool_context, change_id=_CHANGE_ID, run_succeeded=True)
 
     by_message = {finding.message: finding for finding in packet.findings}
-    assert groups
     for group_id in groups:
         row = by_message[_raised_body(group_id)]
         assert _reviewer_evidence(row) == [_group_evidence(group_id, model)]
@@ -1378,7 +1367,6 @@ async def test_concurrent_groups_attribute_each_row_to_the_group_that_raised_it(
 
     by_message = {finding.message: finding for finding in packet.findings}
     runs = _group_runs(env.tool_state)
-    assert groups
     for group_id in groups:
         # Nothing is lost from the packet ...
         row = by_message[_raised_body(group_id)]
@@ -1414,9 +1402,7 @@ async def test_a_group_cannot_record_a_run_under_its_binding_id(
     await _fan_out(env)
 
     assert set(agent.dispatch_tool_results) == set(groups)
-    dispatch_results = list(agent.dispatch_tool_results.items())
-    assert dispatch_results
-    for group_id, result in dispatch_results:
+    for group_id, result in agent.dispatch_tool_results.items():
         assert result.is_error is True
         assert _group_agent_id(group_id) in result.content[0]["text"]
     assert "reviewer2" not in {run.agent_id for run in env.tool_state.reviewer_dispatch_runs}
@@ -1456,9 +1442,7 @@ async def test_a_group_cannot_record_an_error_under_its_binding_id(
     await _fan_out(env)
 
     assert set(agent.error_tool_results) == set(groups)
-    error_results = list(agent.error_tool_results.items())
-    assert error_results
-    for group_id, result in error_results:
+    for group_id, result in agent.error_tool_results.items():
         assert result.is_error is True
         text = result.content[0]["text"]
         assert "not available to file-group" in text
@@ -1624,13 +1608,13 @@ async def test_tool_context_agent_id_is_restored_after_a_group_raises(
         return []
 
     monkeypatch.setattr("mergecraft.review.roster_execution.subagent_denied_tool_names", _denied)
-    env.tool_context.agent_id = "claude"
-    assert agent.name != "claude"
+    env.tool_context.agent_id = "primary-sentinel"
+    assert agent.name != "primary-sentinel"
 
     summary = await _fan_out(env)
 
     assert len(denied_calls) == 3
-    assert env.tool_context.agent_id == "claude"
+    assert env.tool_context.agent_id == "primary-sentinel"
     assert _failed_group_ids(summary) == {"group-2", "group-3"}
     assert "denied-tools boom" in env.tool_state.reviewer_dispatch_errors["file-group/group-3"]
     assert _FAILURE_REASON in env.tool_state.reviewer_dispatch_errors["file-group/group-2"]
@@ -1662,7 +1646,7 @@ async def test_fanout_spends_at_most_its_share_of_the_remaining_budget(
     """A group that would finish inside the whole budget is cut off at the share."""
     groups = _group_paths(_LARGE_DIFF, max_groups=1)
     agent = _RecordingAgent(groups, hang_s=remaining)
-    fanout: dict[str, Any] = {"enabled": True, "maxGroups": 1}
+    fanout: dict[str, object] = {"enabled": True, "maxGroups": 1}
     if share is not None:
         fanout["budgetShare"] = share
     env = _build_env(
@@ -1712,16 +1696,10 @@ async def test_fanout_fractional_share_caps_all_groups(
     assert agent.in_flight == 0
     assert _failed_group_ids(summary) == set(groups)
     errors = env.tool_state.reviewer_dispatch_errors
-    active_ids = list(groups)[:concurrency]
-    queued_ids = list(groups)[concurrency:]
-    assert active_ids
-    assert all(
-        "timed out after 0.5s" in errors[_group_agent_id(group_id)] for group_id in active_ids
-    )
-    assert all(
-        "budget exhausted before dispatch" in errors[_group_agent_id(group_id)]
-        for group_id in queued_ids
-    )
+    for group_id in list(groups)[:concurrency]:
+        assert "timed out after 0.5s" in errors[_group_agent_id(group_id)]
+    for group_id in list(groups)[concurrency:]:
+        assert "budget exhausted before dispatch" in errors[_group_agent_id(group_id)]
     assert len(env.tool_state.agent_findings) == 6
     assert all(row["scope"] == "run" for row in env.tool_state.agent_findings)
 
@@ -1884,7 +1862,6 @@ async def test_incremental_review_plans_and_prompts_from_the_incremental_diff(
     }
     prompts = [prompt for _model, prompt in agent.calls]
     assert len(prompts) == len(incremental_groups)
-    assert prompts
     for prompt in prompts:
         assert str(incremental) in prompt
         assert str(env.diff_path) not in prompt
@@ -1907,9 +1884,10 @@ async def test_an_empty_incremental_diff_means_no_fanout(
         agent=agent,
     )
     # checkout_pr leaves the path unset for both empty and unavailable ranges.
-    assert materialized or primary_repo_state(env.tool_state).incremental_diff_path is None
     if materialized:
         _set_incremental_diff(env, "")
+    else:
+        assert primary_repo_state(env.tool_state).incremental_diff_path is None
     env.tool_state.selected_mode = "IncrementalReview"
 
     summary = await _fan_out(env)

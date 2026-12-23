@@ -15,8 +15,8 @@ from typing import Any
 
 import pytest
 
+import mergecraft.main as main_mod
 import mergecraft.reapproval as reapproval_mod
-from mergecraft.action import review_policy
 from mergecraft.classify.reapproval import (
     ReapprovalRecord,
     ReapprovalVerdict,
@@ -26,7 +26,6 @@ from mergecraft.classify.reapproval import (
 from mergecraft.config.settings import RepoSettings
 from mergecraft.reapproval import ReapprovalOutcome
 from mergecraft.run_outcome import RunOutcome
-from tests.support.fast_path_policy import assume_policy_evaluated
 from tests.support.run_main_harness import FakeAgent, run_main_for_test
 
 _PRIOR = "a" * 40
@@ -98,9 +97,6 @@ def eligible(monkeypatch: pytest.MonkeyPatch) -> _Evaluator:
         ReapprovalOutcome(verdict=ReapprovalVerdict(record, record.reason()), stamp=_STAMP)
     )
     monkeypatch.setattr(reapproval_mod, "evaluate_reapproval", evaluator)
-    # The policy step before the carry-over is covered in
-    # tests/action/test_reapproval_policy.py; these tests are about what follows it.
-    assume_policy_evaluated(monkeypatch)
     return evaluator
 
 
@@ -125,7 +121,7 @@ def no_triage_read(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
         reads.append(args)
         return TriageInputs(diff_text="", head_files={}, passed_checks=())
 
-    monkeypatch.setattr(review_policy, "load_triage_inputs", _inputs, raising=False)
+    monkeypatch.setattr(main_mod, "load_triage_inputs", _inputs, raising=False)
     return reads
 
 

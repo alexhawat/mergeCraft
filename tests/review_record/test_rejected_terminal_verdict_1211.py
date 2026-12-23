@@ -20,7 +20,6 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from mergecraft.action import review_publish
 from mergecraft.agents.shared import AgentResult
 from mergecraft.evidence.shadow import predict_verdict_protocol
 from mergecraft.evidence.trajectory import build_trajectory_record
@@ -102,7 +101,7 @@ async def test_rejected_terminal_call_is_refused_and_never_a_completion_claim(
     ctx = _blocked_modeless_context(tmp_path, _Scm())
     spec = submit_review_verdict_tool(ctx)
 
-    for _attempt in (0, 1):
+    for _attempt in range(2):
         response = await _call(ctx, spec, dict(_APPROVE))
         # The agent still sees an ordinary tool error naming the rejection.
         assert response["result"]["isError"] is True
@@ -249,9 +248,9 @@ async def _publish_once(
     async def _capture_checks(_ctx: Any, **kwargs: Any) -> None:
         checks.append(kwargs)
 
-    monkeypatch.setattr(review_publish, "persist_learnings", _noop)
-    monkeypatch.setattr(review_publish, "report_status_checks", _capture_checks)
-    monkeypatch.setattr(review_publish, "resolve_prepared_run_packet", lambda *_a, **_k: packet)
+    monkeypatch.setattr(main_mod, "persist_learnings", _noop)
+    monkeypatch.setattr(main_mod, "report_status_checks", _capture_checks)
+    monkeypatch.setattr(main_mod, "resolve_prepared_run_packet", lambda *_a, **_k: packet)
     monkeypatch.setattr(step_summary_mod, "append_step_summary", lambda _body: None)
 
     result = AgentResult(success=True)
