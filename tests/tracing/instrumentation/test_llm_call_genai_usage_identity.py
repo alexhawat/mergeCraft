@@ -27,6 +27,17 @@ _INPUT_TOKENS = 100
 _OUTPUT_TOKENS = 7
 
 
+class _StubResponse:
+    def __init__(self, body: dict[str, Any]) -> None:
+        self._body = body
+        self.status_code = 200
+        self.content = b"{}"
+        self.text = "{}"
+
+    def json(self) -> dict[str, Any]:
+        return self._body
+
+
 class _StubClient:
     body: ClassVar[dict[str, Any]] = {}
 
@@ -39,8 +50,8 @@ class _StubClient:
     async def __aexit__(self, *exc: object) -> None:
         return None
 
-    async def post(self, *args: object, **kwargs: object) -> httpx.Response:
-        return httpx.Response(200, json=type(self).body)
+    async def post(self, *args: object, **kwargs: object) -> _StubResponse:
+        return _StubResponse(type(self).body)
 
 
 def _llm_call_events(sink: Any) -> list[Any]:
@@ -68,12 +79,11 @@ def _assert_usage_reported_bundle(
         f"llm.call must stamp gen_ai.system explicitly; expected {system!r}, "
         f"got {attrs.get('gen_ai.system')!r}; keys={sorted(attrs)}"
     )
-    assert response_model is None or attrs.get("gen_ai.response.model") == (
-        as_identifier_sink_value(response_model)
-    ), (
-        f"llm.call must stamp gen_ai.response.model when known; "
-        f"expected {response_model!r}, got {attrs.get('gen_ai.response.model')!r}"
-    )
+    if response_model is not None:
+        assert attrs.get("gen_ai.response.model") == as_identifier_sink_value(response_model), (
+            f"llm.call must stamp gen_ai.response.model when known; "
+            f"expected {response_model!r}, got {attrs.get('gen_ai.response.model')!r}"
+        )
     assert USAGE_UNAVAILABLE_ATTR not in attrs, (
         f"{USAGE_UNAVAILABLE_ATTR} must not be set when usage is reported"
     )
@@ -89,9 +99,9 @@ def _assert_usage_unavailable_marker(attrs: dict[str, Any]) -> None:
 
 @pytest.fixture(autouse=True)
 def _no_opencode_http_instrumentation(monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib
 
-    import mergecraft.agents.opencode_serve as opencode_mod
-
+    opencode_mod = importlib.import_module("mergecraft.agents.opencode")
     monkeypatch.setattr(
         opencode_mod,
         "instrument_httpx",
@@ -114,7 +124,7 @@ def opencode_tracer(monkeypatch: pytest.MonkeyPatch) -> Any:
 
     sink = MemorySink()
     tracer = Tracer(sink=sink, session_id="bd-375", run_id="bd-375-run")
-    monkeypatch.setattr("mergecraft.agents.opencode_serve.current_tracer", lambda: tracer)
+    monkeypatch.setattr("mergecraft.agents.opencode.current_tracer", lambda: tracer)
     return {"sink": sink, "tracer": tracer}
 
 
@@ -185,7 +195,7 @@ def test_claude_streaming_llm_call_stamps_gen_ai_system_on_llm_span(
     from mergecraft.agents.claude import _run_claude_once
 
     patch_driver_subprocess(
-        "mergecraft.agents.shared",
+        "mergecraft.agents.claude",
         stdout=serialize_stream(CLAUDE_TOOL_CALL_STREAM),
         stderr="",
         returncode=0,
@@ -293,7 +303,7 @@ def test_model_chain_llm_call_stamps_prompt_and_output_messages(
 
     monkeypatch.setenv("MERGECRAFT_TRACING_CONTENT", "full")
     monkeypatch.setattr(
-        "mergecraft.agents.resolution.chain.resolve_capture_policy",
+        "mergecraft.utils.agent_resolve.resolve_capture_policy",
         lambda _tier: ContentCapture.FULL,
     )
 

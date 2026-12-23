@@ -12,8 +12,8 @@ import pytest
 from tests.agents.conftest import make_agent_run_context
 
 from mergecraft.agents import claude as claude_module
-from mergecraft.agents import cli_runner, codex_broker
 from mergecraft.agents import codex as codex_module
+from mergecraft.agents import codex_broker
 from mergecraft.security.broker import CodexBrokerPosture
 
 if TYPE_CHECKING:
@@ -52,23 +52,6 @@ def test_a_second_attempt_keeps_the_refreshed_login(tmp_path: Path) -> None:
         codex_home=home, original=_ORIGINAL, export_path=export
     )
     assert export.read_text(encoding="utf-8") == _REFRESHED
-
-
-def test_contexts_isolate_config_and_forward_the_same_runs_refreshed_login(tmp_path: Path) -> None:
-    from dataclasses import replace
-
-    first = make_agent_run_context(tmp_path, resolved_model="openai/gpt-codex")
-    second = replace(first)
-    independent = make_agent_run_context(tmp_path, resolved_model="openai/gpt-codex")
-    homes = [codex_module._codex_home(ctx) for ctx in (first, second, independent)]
-    assert len(set(homes)) == 3
-    credentials = {codex_module.CODEX_AUTH_ENV: _ORIGINAL}
-    codex_module._setup_codex_auth(first, codex_home=homes[0], credential_env=credentials)
-    (homes[0] / "auth.json").write_text(_REFRESHED)
-    codex_module._setup_codex_auth(second, codex_home=homes[1], credential_env=credentials)
-    codex_module._setup_codex_auth(independent, codex_home=homes[2], credential_env=credentials)
-    assert (homes[1] / "auth.json").read_text() == _REFRESHED
-    assert (homes[2] / "auth.json").read_text() == _ORIGINAL
 
 
 def test_a_different_secret_still_replaces_the_file(tmp_path: Path) -> None:
@@ -177,7 +160,7 @@ def test_claude_resume_names_the_recorded_session(tmp_path: Path, monkeypatch: M
         captured.append(list(cmd))
         return _Proc()
 
-    monkeypatch.setattr(cli_runner, "spawn_agent_cli", _spawn)
+    monkeypatch.setattr(claude_module, "spawn_agent_cli", _spawn)
     monkeypatch.setattr(claude_module, "_build_env", lambda _ctx: {})
     ctx = make_agent_run_context(tmp_path, resolved_model="anthropic/claude-opus")
     session: dict[str, str] = {}

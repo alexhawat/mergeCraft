@@ -31,6 +31,7 @@ the checkout-workspace chown that already existed for W3.4.
 
 from __future__ import annotations
 
+import importlib
 import os
 import stat
 import sys
@@ -39,8 +40,6 @@ from unittest.mock import MagicMock
 
 from tests.agents.conftest import make_agent_run_context
 
-import mergecraft.agents.opencode_serve as opencode_serve
-from mergecraft.agents import cli_runner, shared
 from mergecraft.agents.shared import spawn_agent_cli
 from mergecraft.utils import privilege as privilege_module
 
@@ -55,10 +54,10 @@ if TYPE_CHECKING:
 # resolution. Go through ``sys.modules`` via ``importlib`` to get the actual
 # submodules, matching how ``tests/agents/test_codex.py`` resolves
 # ``mergecraft.agents.codex``.
-import mergecraft.agents.claude as claude_module
-import mergecraft.agents.codex as codex_module
-import mergecraft.agents.gemini as gemini_module
-import mergecraft.agents.opencode as opencode_module
+claude_module = importlib.import_module("mergecraft.agents.claude")
+opencode_module = importlib.import_module("mergecraft.agents.opencode")
+codex_module = importlib.import_module("mergecraft.agents.codex")
+gemini_module = importlib.import_module("mergecraft.agents.gemini")
 
 
 class _FakePw:
@@ -186,7 +185,7 @@ def test_boot_opencode_server_redirects_home_under_privilege_drop(
         return _FakeProc()
 
     monkeypatch.setattr(opencode_module.subprocess, "Popen", _fake_popen)
-    monkeypatch.setattr(opencode_serve, "register_process_group", lambda _pid: None)
+    monkeypatch.setattr(opencode_module, "register_process_group", lambda _pid: None)
 
     env = {"HOME": "/github/home", "PATH": "/usr/bin"}
     handle = opencode_module._boot_opencode_server(
@@ -213,9 +212,9 @@ def test_claude_stream_redirects_home_under_privilege_drop(
         captured["kwargs"] = kwargs
         return _EmptyProcess()
 
-    monkeypatch.setattr(shared.subprocess, "Popen", popen)
-    monkeypatch.setattr(cli_runner, "track_process_group", _NullProcessGroup)
-    monkeypatch.setattr(cli_runner, "wait_or_kill_process_group", lambda process, timeout: 0)
+    monkeypatch.setattr(claude_module.subprocess, "Popen", popen)
+    monkeypatch.setattr(claude_module, "track_process_group", _NullProcessGroup)
+    monkeypatch.setattr(claude_module, "wait_or_kill_process_group", lambda process, timeout: 0)
     ctx = make_agent_run_context(tmp_path, resolved_model="claude-sonnet")
     claude_module._run_claude_once(
         cli="claude", prompt="review", ctx=ctx, mcp_config=str(tmp_path / "mcp.json")

@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import functools
 import json
 import os
 import re
 import shutil
 import subprocess
-import tempfile
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,9 +15,13 @@ from typing import TYPE_CHECKING, Any, TypeAlias
 
 from loguru import logger
 
-from mergecraft.agents.cli_runner import CliHarnessSpec, run_cli_attempt
+from mergecraft.agents._stream_consumer import StreamSpanAccumulator, consume_stream
+from mergecraft.agents.activity_watchdog import (
+    event_has_model_output,
+    event_type_name,
+    watchdog_for_process,
+)
 from mergecraft.agents.codex_broker import (
-    CODEX_API_KEY_ENV,
     OPENAI_API_KEY_ENV,
     active_broker_handle,
     add_broker_openai_config,
@@ -51,12 +53,13 @@ from mergecraft.agents.reviewer import REVIEWER_AGENT_NAME, REVIEWER_SYSTEM_PROM
 from mergecraft.agents.shared import (
     FAILOVER_ELIGIBLE_KEY,
     INFRA_REASON_KEY,
+    STDERR_DRAIN_JOIN_TIMEOUT_S,
     AgentResult,
     AgentRunContext,
     agent,
-    classify_provider_error_kind,
     payload_shell_mode,
-    provider_error_metadata,
+    spawn_agent_cli,
+    start_stderr_drain,
     stderr_tail_for_error,
     with_prompt,
 )
@@ -72,8 +75,11 @@ from mergecraft.types import (
     MERGECRAFT_VERIFIER_MCP_NAME,
     format_mcp_tool_ref,
 )
-from mergecraft.utils.provider_failure import is_expired_subscription_credential
-from mergecraft.utils.provider_failure import is_retryable_cli_failure as is_retryable_cli_failure
+from mergecraft.utils.process_group import track_process_group, wait_or_kill_process_group
+from mergecraft.utils.provider_failure import (
+    is_expired_subscription_credential,
+    is_retryable_cli_failure,
+)
 from mergecraft.utils.secrets import build_agent_env
 
 if TYPE_CHECKING:
@@ -103,13 +109,7 @@ CODEX_CREDENTIAL_EXPIRED_KIND = "reviewer_credential_expired"
 # re-exported here: :data:`CODEX_AUTH_EXPORT_ENV`.
 # A Codex ``config.toml`` is built as a nested mapping and rendered once; a
 # nested value is a table, a scalar is a key in the table that holds it.
-TomlTable: TypeAlias = dict[str, "str | int | bool | TomlTable"]
-
-# The Codex CLI version the reviewed-tree isolation was verified on. The
-# config keys that close project documents and skills are silently ignored by
-# older versions, so _run refuses a CLI older than this.
-CODEX_CLI_VERIFIED_VERSION = "0.174.0"
-_CLI_VERSION_TIMEOUT_S = 10
+TomlTable: TypeAlias = dict[str, "str | bool | TomlTable"]
 _BARE_TOML_KEY = re.compile(r"[A-Za-z0-9_-]+")
 CODEX_REVIEW_PERMISSION_PROFILE = "mergecraft-review"
 # D16 — env var name that carries the per-run MCP bearer token into the Codex
@@ -211,7 +211,7 @@ def _codex_home(ctx: AgentRunContext) -> Path:
     ``/tmp`` (world-writable temp). Prefer the run tmpdir when it is safe;
     otherwise relocate under ``RUNNER_TEMP`` / workspace / cache.
     """
-    return _safe_codex_home_parent(ctx) / ".codex" / ctx.codex_home_id
+    return _safe_codex_home_parent(ctx) / ".codex"
 
 
 def _toml_string(value: str) -> str:
@@ -250,7 +250,7 @@ def _render_toml(table: TomlTable, path: tuple[str, ...] = ()) -> list[str]:
     ``tomli_w.dumps`` produces byte-identical output on the real config shape;
     this stays hand-rolled on dependency grounds, written up under "Deferred
     designs the review rounds declined" in
-    ``docs/test-plans/open-issues-sweep-2026-08-19.md``.
+    ``docs/dev/test-plans/open-issues-sweep-2026-08-19.md``.
     """
     scalars = {key: value for key, value in table.items() if not isinstance(value, dict)}
     tables = {key: value for key, value in table.items() if isinstance(value, dict)}
@@ -277,24 +277,26 @@ _SEEDED_CODEX_AUTH: dict[str, str] = {}
 _SEEDED_CODEX_AUTH_LOCK = threading.Lock()
 
 
-def _read_seeded_codex_auth(auth_path: Path, raw: str) -> str | None:
-    """Return a usable login only if its seed and account match this attempt."""
+def _keep_seeded_codex_auth(auth_path: Path, raw: str) -> bool:
+    """Return whether ``auth_path`` holds this process's login for ``raw``, possibly refreshed.
+
+    True only when this process seeded the file from the same secret, the file
+    still parses as a usable subscription login, and it names the same account.
+    """
     with _SEEDED_CODEX_AUTH_LOCK:
         seeded = _SEEDED_CODEX_AUTH.get(str(auth_path))
     if seeded != raw:
-        return None
+        return False
     try:
         current = auth_path.read_text(encoding="utf-8")
     except OSError:
-        return None
+        return False
     if not subscription_auth_usable(current):
-        return None
+        return False
     # Both bodies must name the account, as the export path requires: the file
     # is read after the reviewer processed content the pull request controls.
     seeded_account = _subscription_account_id(raw)
-    if seeded_account is not None and _subscription_account_id(current) == seeded_account:
-        return current
-    return None
+    return seeded_account is not None and _subscription_account_id(current) == seeded_account
 
 
 def _setup_codex_auth(
@@ -313,13 +315,13 @@ def _setup_codex_auth(
     source: Mapping[str, str] = credential_env if credential_env is not None else os.environ
     raw = source.get(CODEX_AUTH_ENV, "").strip()
     if raw and subscription_auth_usable(raw):
-        codex_home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        codex_home.mkdir(parents=True, exist_ok=True)
         auth_path = codex_home / "auth.json"
         # #1327 — Codex rotates the refresh token and rewrites auth.json. A
         # second attempt in this process (a post-run resume, or a same-harness
         # chain rung) must not put the spent original back over the refreshed
         # login, or the next refresh fails and the write-back exports nothing.
-        if _read_seeded_codex_auth(auth_path, raw) is not None:
+        if _keep_seeded_codex_auth(auth_path, raw):
             logger.debug("keeping the Codex login already in {} (it may be refreshed)", auth_path)
             return
         # HS4 — the subscription credential must not be group/world-readable,
@@ -327,27 +329,17 @@ def _setup_codex_auth(
         # agent user after this write so the Codex CLI (dropped via setpriv) can
         # still read its own ``auth.json``; the mode, not the owner, is what keeps
         # other processes and the agent's ``Read`` tool out of it.
-        previous = ctx.tool_state.codex_login_source
-        refreshed = _read_seeded_codex_auth(Path(previous), raw) if previous else None
-        write_private_file(auth_path, refreshed or raw)
+        write_private_file(auth_path, raw)
         with _SEEDED_CODEX_AUTH_LOCK:
             _SEEDED_CODEX_AUTH[str(auth_path)] = raw
-        ctx.tool_state.codex_login_source = str(auth_path)
         return
     if raw:
         logger.warning(
-            "{} is set but not usable subscription JSON — falling back to an API key when present",
+            "{} is set but not usable subscription JSON — falling back to {} when present",
             CODEX_AUTH_ENV,
+            OPENAI_API_KEY_ENV,
         )
-    has_codex_api_key = bool(source.get(CODEX_API_KEY_ENV, "").strip())
-    has_openai_api_key = (
-        _has_openai_api_key()
-        if credential_env is None
-        else bool(source.get(OPENAI_API_KEY_ENV, "").strip())
-    )
-    if has_codex_api_key:
-        logger.info("using {} for Codex CLI authentication", CODEX_API_KEY_ENV)
-    elif has_openai_api_key:
+    if _has_openai_api_key():
         logger.info("using {} for Codex CLI authentication", OPENAI_API_KEY_ENV)
 
 
@@ -567,6 +559,24 @@ def _uses_subscription_login(ctx: AgentRunContext) -> bool:
     return posture.auth_mode == "subscription"
 
 
+def _codex_working_dir(ctx: AgentRunContext) -> str:
+    """Return the directory Codex runs in: the review's primary repo, else this process's.
+
+    ``codex exec`` refuses to start outside a git repository ("Not inside a
+    trusted directory"). In the Action the process already runs in the PR
+    checkout, so this is the same directory; an offline review started from
+    elsewhere (the image's ``/opt/mergecraft`` in the live smoke) must still
+    hand Codex the repo it reviews (#884).
+    """
+    from mergecraft.mcp.tool_state import primary_repo_state
+
+    try:
+        repo_dir = primary_repo_state(ctx.tool_state).dir
+    except RuntimeError:
+        repo_dir = ""
+    return repo_dir or os.getcwd()
+
+
 def _codex_mcp_tool_preamble() -> str:
     """Steer Codex away from the interactive GitHub *plugin* install path.
 
@@ -681,7 +691,7 @@ def user_namespace_failure_hint(
         if granting_tier is not None and granting_tier != configured_tier:
             tier_line += (
                 f"For this run, set trust.agentSandbox to {granting_tier!r} "
-                f"(trust.agentSandbox: {granting_tier}) to grant "
+                f"(mergecraft trust set-agent-sandbox {granting_tier}) to grant "
                 f"{CODEX_SANDBOX_ENV}={CODEX_SANDBOX_UNSANDBOXED}. "
             )
         elif granting_tier is None:
@@ -854,7 +864,7 @@ def write_mcp_config(
 ) -> str:
     """Write Codex ``config.toml`` under ``$CODEX_HOME`` and return its path."""
     codex_home = _codex_home(ctx)
-    codex_home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    codex_home.mkdir(parents=True, exist_ok=True)
     instructions_parts: list[str] = []
     if ctx.mcp_server_url:
         instructions_parts.append(_codex_mcp_tool_preamble())
@@ -867,23 +877,8 @@ def write_mcp_config(
     sandbox_mode = _sandbox_mode(ctx)
     config: TomlTable = {
         "approval_policy": "never" if os.environ.get("CI") == "true" else "on-request",
-        # The reviewed tree is untrusted input: model_instructions_file is the
-        # key Codex 0.174 reads (experimental_instructions_file was renamed and
-        # ignored); project_doc_max_bytes=0 stops AGENTS.md discovery/fallbacks;
-        # skills.include_instructions=false keeps repository skills out of the
-        # model context. Codex runs refuse an older CLI in _run (version floor).
-        "model_instructions_file": str(instructions_path),
+        "experimental_instructions_file": str(instructions_path),
         "model_reasoning_effort": CODEX_MODEL_REASONING_EFFORT,
-        "project_doc_max_bytes": 0,
-        "skills": {"include_instructions": False},
-        # Commands Codex starts must not inherit either broker credential.
-        "shell_environment_policy": {
-            "ignore_default_excludes": False,
-            "filters": {
-                CODEX_API_KEY_ENV: "exclude",
-                OPENAI_API_KEY_ENV: "exclude",
-            },
-        },
     }
     # W3 / #71 — Codex passthrough for OpenAI-compatible providers. No-op
     # when no ``MERGECRAFT_CUSTOM_PROVIDER_*`` env vars are set.
@@ -932,13 +927,10 @@ def _build_env(ctx: AgentRunContext) -> dict[str, str]:
     if ctx.mcp_auth_token:
         extra[_CODEX_MCP_TOKEN_ENV] = ctx.mcp_auth_token
     if broker_active and handle is not None:
-        # D3 — throwaway bearer in CODEX_API_KEY, the variable Codex 0.174 sends
-        # as its sign-in. Extras overwrite filter reinjection; the live parent
-        # OPENAI_API_KEY is removed below so it never reaches the Codex process.
-        extra[CODEX_API_KEY_ENV] = handle.token
+        # D3 — throwaway bearer in OPENAI_API_KEY; extras overwrite reinjection
+        # in build_agent_env so the real parent key never reaches the agent.
+        extra[OPENAI_API_KEY_ENV] = handle.token
     env = build_agent_env("codex", extra, model=ctx.resolved_model)
-    if broker_active:
-        env.pop(OPENAI_API_KEY_ENV, None)
     _with_flat_codex_auth(env, model=ctx.resolved_model)
     if broker_active:
         # Respect the filtered child env: never restore denied parent variables.
@@ -1065,164 +1057,169 @@ def _run_codex_streaming(
         tool_state=ctx.tool_state,
     )
 
-    def session_handler(acc: StreamSpanAccumulator, event: dict[str, Any]) -> None:
+    try:
+        process = spawn_agent_cli(
+            cmd, env=_build_env(ctx), cwd=_codex_working_dir(ctx), stdin_text=stdin_text
+        )
+    except FileNotFoundError as err:
+        return with_prompt(AgentResult(success=False, error=str(err)), prompt)
+
+    assert process.stdout is not None
+    assert process.stderr is not None
+
+    stderr_text = ""
+    returncode: int = -1
+    # P4 / AR-D2 — drain stderr concurrently from spawn. Reading stdout to EOF
+    # first would deadlock a child that fills the stderr pipe buffer.
+    stderr_drain = start_stderr_drain(process.stderr)
+    watchdog = watchdog_for_process(
+        process,
+        label="codex",
+        interval_s=ctx.idle_timeout_s,
+        accumulator=accumulator,
+        stderr_text=stderr_drain.text,
+        deadline_s=AgentRuntimeEnv().agent_timeout,
+    )
+
+    def _watched_handler(acc: StreamSpanAccumulator, event: dict[str, Any]) -> None:
+        watchdog.touch(
+            model_output=event_has_model_output(event), event_type=event_type_name(event)
+        )
         if session is not None and event.get("type") == "thread.started":
             thread_id = event.get("thread_id")
             if isinstance(thread_id, str) and thread_id.strip():
                 session.setdefault("thread_id", thread_id.strip())
         handler(acc, event)
 
-    def classify(returncode: int, stderr_text: str) -> AgentResult:
-        if stderr_text.strip():
-            for line in stderr_text.strip().splitlines()[-20:]:
-                logger.debug("[codex] {}", line)
-
-        if accumulator.parsed_event_count > 0:
-            output = accumulator.final_output
-            usage = accumulator.to_usage()
-        else:
-            output = None
-            usage = None
-
-        # D1: a provider error event fails the attempt whatever the exit code;
-        # the exit code is the second signal, used only when no event exists.
-        stream_error = accumulator.stream_error
-        if stream_error or returncode != 0:
-            # The provider's own event is the authoritative reason; stderr is the
-            # fallback, because it routinely carries benign CLI chatter (#445).
-            error = (
-                stream_error or stderr_tail_for_error(stderr_text) or (f"codex exited {returncode}")
-            )
-            if returncode != 0 and is_user_namespace_failure(f"{stderr_text}\n{output or ''}"):
-                # bwrap fails on the very first exec, so this is the difference between
-                # "the environment cannot run Codex" and "the reviewer errored" (#70).
-                decision = _resolve_agent_sandbox_decision(ctx)
-                hint = user_namespace_failure_hint(
-                    configured_tier=decision.configured_tier if decision else None,
-                    granting_tier=decision.granting_tier if decision else None,
+    try:
+        with track_process_group(process):
+            try:
+                consume_stream(
+                    raw_stream=process.stdout,
+                    accumulator=accumulator,
+                    handler=_watched_handler,
                 )
-                logger.error(
-                    "codex platform sandbox could not start; no review ran. Set {}={} "
-                    "if this runner should request unsandboxed Codex (trust.agentSandbox decides).",
-                    CODEX_SANDBOX_ENV,
-                    CODEX_SANDBOX_UNSANDBOXED,
+                returncode = wait_or_kill_process_group(
+                    process,
+                    timeout=AgentRuntimeEnv().agent_timeout,
                 )
-                error = (
-                    f"{hint}\n\n"
-                    "No review ran: the sandbox failure happened on Codex's first exec, "
-                    f"before any review could start.\n\ncodex stderr:\n{error}"
-                )
-            # A retired subscription login is infrastructure, not a review failure,
-            # and no retry against the same login can succeed (#922), so it is
-            # explicitly not ``retryable``. It is ``failover_eligible`` though: the
-            # next vendor's credential is independent of this one, so the cascade
-            # must still hand the review on (#1009). Only a run
-            # actually using that login can see this: an API-key run that merely
-            # quotes the phrase (a review of this very code does) must fall through
-            # to the ordinary classification below.
-            if _uses_subscription_login(ctx) and is_expired_subscription_credential(
-                stream_error, stderr_text
-            ):
-                logger.error(
-                    "codex credential expired: {} — {}",
-                    CODEX_CREDENTIAL_EXPIRED_REASON,
-                    (stream_error or stderr_text.strip() or "no provider message")[:300],
-                )
+            except subprocess.TimeoutExpired:
                 return with_prompt(
                     AgentResult(
                         success=False,
-                        output=output or None,
-                        error=f"{CODEX_CREDENTIAL_EXPIRED_REASON}\n\ncodex reported: {error}",
-                        usage=usage,
-                        metadata={
-                            INFRA_REASON_KEY: CODEX_CREDENTIAL_EXPIRED_KIND,
-                            "retryable": False,
-                            FAILOVER_ELIGIBLE_KEY: True,
-                        },
+                        error="codex CLI timed out",
+                        metadata={"timeout": True, "retryable": True},
+                        usage=accumulator.to_usage(),
                     ),
                     prompt,
                 )
-            kind = classify_provider_error_kind(
-                f"{stream_error or ''}\n{stderr_text}", returncode=returncode
+            finally:
+                # The process group is gone; collect the drained tail so the
+                # reader thread never outlives it.
+                watchdog.stop()
+                stderr_drain.join(timeout=STDERR_DRAIN_JOIN_TIMEOUT_S)
+        stderr_text = stderr_drain.text()
+    finally:
+        watchdog.stop()
+        try:
+            close_all_open_spans()
+        except Exception as exc:
+            logger.debug("codex stream handler cleanup failed: {}", exc)
+
+    if watchdog.stalled:
+        diagnostic = watchdog.diagnostic()
+        return with_prompt(
+            AgentResult(
+                success=False,
+                error=diagnostic.render(),
+                metadata=diagnostic.as_metadata(),
+                usage=accumulator.to_usage(),
+            ),
+            prompt,
+        )
+
+    if stderr_text.strip():
+        for line in stderr_text.strip().splitlines()[-20:]:
+            logger.debug("[codex] {}", line)
+
+    if accumulator.parsed_event_count > 0:
+        output = accumulator.final_output
+        usage = accumulator.to_usage()
+    else:
+        output = None
+        usage = None
+
+    if returncode != 0:
+        # The provider's own event is the authoritative reason; stderr is the
+        # fallback, because it routinely carries benign CLI chatter (#445).
+        stream_error = accumulator.stream_error
+        error = stream_error or stderr_tail_for_error(stderr_text) or f"codex exited {returncode}"
+        # bwrap fails on the very first exec, so this is the difference between
+        # "the environment cannot run Codex" and "the reviewer errored" (#70).
+        if is_user_namespace_failure(f"{stderr_text}\n{output or ''}"):
+            decision = _resolve_agent_sandbox_decision(ctx)
+            hint = user_namespace_failure_hint(
+                configured_tier=decision.configured_tier if decision else None,
+                granting_tier=decision.granting_tier if decision else None,
+            )
+            logger.error(
+                "codex platform sandbox could not start; no review ran. Set {}={} "
+                "if this runner should request unsandboxed Codex (trust.agentSandbox decides).",
+                CODEX_SANDBOX_ENV,
+                CODEX_SANDBOX_UNSANDBOXED,
+            )
+            error = (
+                f"{hint}\n\n"
+                "No review ran: the sandbox failure happened on Codex's first exec, "
+                f"before any review could start.\n\ncodex stderr:\n{error}"
+            )
+        # A retired subscription login is infrastructure, not a review failure,
+        # and no retry against the same login can succeed (#922), so it is
+        # explicitly not ``retryable``. It is ``failover_eligible`` though: the
+        # next vendor's credential is independent of this one, so the cascade
+        # must still hand the review on (#1009). Only a run
+        # actually using that login can see this: an API-key run that merely
+        # quotes the phrase (a review of this very code does) must fall through
+        # to the ordinary classification below.
+        if _uses_subscription_login(ctx) and is_expired_subscription_credential(
+            stream_error, stderr_text
+        ):
+            logger.error(
+                "codex credential expired: {} — {}",
+                CODEX_CREDENTIAL_EXPIRED_REASON,
+                (stream_error or stderr_text.strip() or "no provider message")[:300],
             )
             return with_prompt(
                 AgentResult(
                     success=False,
                     output=output or None,
-                    error=error,
+                    error=f"{CODEX_CREDENTIAL_EXPIRED_REASON}\n\ncodex reported: {error}",
                     usage=usage,
-                    metadata=provider_error_metadata(kind=kind, returncode=returncode),
+                    metadata={
+                        INFRA_REASON_KEY: CODEX_CREDENTIAL_EXPIRED_KIND,
+                        "retryable": False,
+                        FAILOVER_ELIGIBLE_KEY: True,
+                    },
                 ),
                 prompt,
             )
-        return with_prompt(AgentResult(success=True, output=output or None, usage=usage), prompt)
-
-    return run_cli_attempt(
-        CliHarnessSpec(
-            label="codex",
-            command=cmd,
-            env=_build_env(ctx),
-            accumulator=accumulator,
-            handler=session_handler,
-            classify=classify,
-            close_spans=close_all_open_spans,
-            stdin_text=stdin_text,
-            prompt=prompt,
-        ),
-        ctx,
-    )
-
-
-@functools.lru_cache(maxsize=8)
-def _cli_version(cli: str) -> str | None:
-    """Return the version token from ``<cli> --version``, once per CLI path.
-
-    It runs in an empty directory with an empty ``HOME`` so no settings or
-    project files take part. ``None`` when it cannot be read or parsed.
-    """
-    with tempfile.TemporaryDirectory(prefix="mergecraft-codex-version-") as scratch:
-        env = {"PATH": os.environ.get("PATH", ""), "HOME": scratch}
-        try:
-            completed = subprocess.run(
-                [cli, "--version"],
-                cwd=scratch,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=_CLI_VERSION_TIMEOUT_S,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError):
-            return None
-    if completed.returncode != 0:
-        return None
-    match = re.search(r"(\d+)\.(\d+)\.(\d+)", f"{completed.stdout}\n{completed.stderr}")
-    return match.group(0) if match else None
-
-
-def _version_tuple(version: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in version.split("."))
-
-
-def _version_refusal(cli: str) -> str | None:
-    """Refuse a CLI older than the version the isolation was verified on."""
-    version = _cli_version(cli)
-    if version is not None and _version_tuple(version) >= _version_tuple(
-        CODEX_CLI_VERIFIED_VERSION
-    ):
-        return None
-    found = version or "unknown"
-    return f"codex run refused: version {found} is older than {CODEX_CLI_VERIFIED_VERSION}"
-
-
-def _refused_result(reason: str) -> AgentResult:
-    """A failed result that carries no verdict and lets the chain advance."""
-    logger.warning("{}", reason)
-    return AgentResult(
-        success=False,
-        error=reason,
-        metadata={"retryable": False, FAILOVER_ELIGIBLE_KEY: True},
-    )
+        # Classify against the provider's message too — a stdout-only failure
+        # is invisible to a stderr-only classifier (#445, #446).
+        retryable = is_retryable_cli_failure(
+            returncode=returncode,
+            stderr=f"{stream_error or ''}\n{stderr_text}",
+        )
+        return with_prompt(
+            AgentResult(
+                success=False,
+                output=output or None,
+                error=error,
+                usage=usage,
+                metadata={"retryable": True} if retryable else {},
+            ),
+            prompt,
+        )
+    return with_prompt(AgentResult(success=True, output=output or None, usage=usage), prompt)
 
 
 async def _run(ctx: AgentRunContext) -> AgentResult:
@@ -1233,21 +1230,13 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
     except FileNotFoundError as err:
         return AgentResult(success=False, error=str(err))
 
-    refusal = _version_refusal(cli)
-    if refusal is not None:
-        return _refused_result(refusal)
-
     credential_env = _resolved_parent_credentials(ctx)
-    resolved_api_key = credential_env.get(OPENAI_API_KEY_ENV, "")
     initial_posture = resolve_codex_broker_posture(
         codex_auth_json=credential_env.get(CODEX_AUTH_ENV, ""),
-        openai_api_key=resolved_api_key,
+        openai_api_key=credential_env.get(OPENAI_API_KEY_ENV, ""),
     )
     try:
-        broker_session = begin_broker_session(
-            openai_api_key=resolved_api_key,
-            posture=initial_posture,
-        )
+        broker_session = begin_broker_session(posture=initial_posture)
     except RuntimeError as err:
         failed_posture = CodexBrokerPosture(
             active=False,

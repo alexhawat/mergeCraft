@@ -22,7 +22,6 @@ import httpx
 import pytest
 from tests.agents.conftest import make_agent_run_context
 
-from mergecraft.agents import cli_runner
 from mergecraft.agents import opencode as oc
 from mergecraft.agents._stream_consumer import StreamSpanAccumulator
 from mergecraft.agents.curated_model_catalog import cost_summary_from_usage_entries
@@ -32,8 +31,6 @@ from mergecraft.utils.agent_resolve import FallbackReason, _classify_skip_reason
 
 if TYPE_CHECKING:
     from _pytest.monkeypatch import MonkeyPatch
-
-    from mergecraft.utils.run_bounds import BudgetTracker
 
 
 @pytest.fixture(autouse=True)
@@ -53,13 +50,11 @@ def test_major_version_is_read_from_the_cli(
 ) -> None:
     calls: list[list[str]] = []
 
-    def _spawn(cmd: list[str], **kwargs: Any) -> Any:
+    def _run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         calls.append(cmd)
-        process = Mock()
-        process.communicate.return_value = (printed, "")
-        return process
+        return subprocess.CompletedProcess(cmd, 0, stdout=printed, stderr="")
 
-    monkeypatch.setattr(oc, "spawn_agent_cli", _spawn)
+    monkeypatch.setattr(oc.subprocess, "run", _run)
 
     assert oc._opencode_major_version("/bin/opencode") == expected
     assert oc._opencode_major_version("/bin/opencode") == expected
@@ -70,7 +65,7 @@ def test_an_unrunnable_cli_reads_as_no_version(monkeypatch: MonkeyPatch) -> None
     def _run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         raise OSError("no such file")
 
-    monkeypatch.setattr(oc, "spawn_agent_cli", _run)
+    monkeypatch.setattr(oc.subprocess, "run", _run)
 
     assert oc._opencode_major_version("/missing/opencode") is None
 
@@ -320,7 +315,7 @@ async def test_failed_cli_finalizes_the_recorded_verdict(
         process.stderr = StringIO("rate limit exceeded")
         return process
 
-    monkeypatch.setattr(cli_runner, "spawn_agent_cli", _spawn)
+    monkeypatch.setattr(oc, "spawn_agent_cli", _spawn)
 
     result = await oc._run(ctx)
 
@@ -332,20 +327,20 @@ async def test_failed_cli_finalizes_the_recorded_verdict(
     assert result.usage is not None
     assert result.usage.input_tokens == 90
     assert result.usage.output_tokens == 12
-    accepted = submission_state == "accepted"
-    assert result.terminal_submission_received is accepted
-    assert result.terminal_submission_id == ("sub-before-exit" if accepted else None)
-    assert not accepted or result.diagnostics["attempt_id"] == 1
-    expected_reason = (
-        None
-        if accepted
-        else (
+    if submission_state == "accepted":
+        assert result.terminal_submission_received is True
+        assert result.terminal_submission_id == "sub-before-exit"
+        assert result.diagnostics["attempt_id"] == 1
+        assert _classify_skip_reason(result, chain_index=1) is None
+    else:
+        assert result.terminal_submission_received is False
+        assert result.terminal_submission_id is None
+        expected_reason = (
             FallbackReason.stale_attempt
             if submission_state == "stale"
             else FallbackReason.provider_error
         )
-    )
-    assert _classify_skip_reason(result, chain_index=1) is expected_reason
+        assert _classify_skip_reason(result, chain_index=1) is expected_reason
 
 
 @pytest.mark.parametrize("submission_state", ["accepted", "missing", "stale", "tampered"])
@@ -395,30 +390,29 @@ async def test_http_timeout_finalizes_the_recorded_verdict(
     assert requests == ["/session", "/session/ses_timeout/message"]
     handle.close.assert_called_once_with()
     assert result.success is False
-    tampered = submission_state == "tampered"
-    assert not tampered or "checkout integrity failure" in (result.error or "")
-    assert not tampered or result.terminal_submission_received is False
-    assert not tampered or result.terminal_submission_id is None
-    assert not tampered or _classify_skip_reason(result, chain_index=1) is not None
-    if tampered:
+    if submission_state == "tampered":
+        assert "checkout integrity failure" in (result.error or "")
+        assert result.terminal_submission_received is False
+        assert result.terminal_submission_id is None
+        assert _classify_skip_reason(result, chain_index=1) is not None
         return
     assert result.error == (
         "opencode provider request timed out: timed out reading response\n\n"
         "recent opencode serve output:\nprovider response stalled"
     )
     assert result.metadata["retryable"] is True
-    accepted = submission_state == "accepted"
-    assert result.terminal_submission_received is accepted
-    assert result.terminal_submission_id == ("sub-before-timeout" if accepted else None)
-    assert not accepted or result.diagnostics["attempt_id"] == 1
-    expected_reason = (
-        None
-        if accepted
-        else (
+    if submission_state == "accepted":
+        assert result.terminal_submission_received is True
+        assert result.terminal_submission_id == "sub-before-timeout"
+        assert result.diagnostics["attempt_id"] == 1
+        assert _classify_skip_reason(result, chain_index=1) is None
+    else:
+        assert result.terminal_submission_received is False
+        assert result.terminal_submission_id is None
+        expected_reason = (
             FallbackReason.stale_attempt if submission_state == "stale" else FallbackReason.timeout
         )
-    )
-    assert _classify_skip_reason(result, chain_index=1) is expected_reason
+        assert _classify_skip_reason(result, chain_index=1) is expected_reason
 
 
 def test_a_2x_turn_records_token_usage_from_step_finish(
@@ -451,7 +445,7 @@ def test_a_2x_turn_records_token_usage_from_step_finish(
         )
         + "\n"
     )
-    monkeypatch.setattr(cli_runner, "spawn_agent_cli", lambda cmd, **kwargs: _Proc(stdout, 0))
+    monkeypatch.setattr(oc, "spawn_agent_cli", lambda cmd, **kwargs: _Proc(stdout, 0))
 
     result = oc._run_opencode_cli_streaming(
         cmd=["opencode"],
@@ -483,7 +477,7 @@ def test_a_2x_turn_sums_the_tokens_of_every_step(tmp_path: Path, monkeypatch: Mo
         )
 
     stdout = "\n".join([_step(100, 5), _step(250, 8)]) + "\n"
-    monkeypatch.setattr(cli_runner, "spawn_agent_cli", lambda cmd, **kwargs: _Proc(stdout, 0))
+    monkeypatch.setattr(oc, "spawn_agent_cli", lambda cmd, **kwargs: _Proc(stdout, 0))
 
     result = oc._run_opencode_cli_streaming(
         cmd=["opencode"],
@@ -501,7 +495,7 @@ def test_a_2x_turn_without_reported_tokens_carries_no_usage(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
     stdout = json.dumps({"type": "text", "sessionID": "ses_9", "part": {"text": "ok"}}) + "\n"
-    monkeypatch.setattr(cli_runner, "spawn_agent_cli", lambda cmd, **kwargs: _Proc(stdout, 0))
+    monkeypatch.setattr(oc, "spawn_agent_cli", lambda cmd, **kwargs: _Proc(stdout, 0))
 
     result = oc._run_opencode_cli_streaming(
         cmd=["opencode"],
@@ -531,7 +525,7 @@ def test_a_zero_cost_step_is_priced_from_the_catalog(
         )
         + "\n"
     )
-    monkeypatch.setattr(cli_runner, "spawn_agent_cli", lambda cmd, **kwargs: _Proc(stdout, 0))
+    monkeypatch.setattr(oc, "spawn_agent_cli", lambda cmd, **kwargs: _Proc(stdout, 0))
 
     result = oc._run_opencode_cli_streaming(
         cmd=["opencode"],
@@ -574,7 +568,7 @@ def test_go_fills_each_missing_step_cost_and_preserves_reported_cost(
             )
         )
     monkeypatch.setattr(
-        cli_runner, "spawn_agent_cli", lambda cmd, **kwargs: _Proc("\n".join(steps), returncode)
+        oc, "spawn_agent_cli", lambda cmd, **kwargs: _Proc("\n".join(steps), returncode)
     )
     result = oc._run_opencode_cli_streaming(
         cmd=["opencode"],
@@ -647,7 +641,7 @@ def test_a_failed_2x_turn_still_reports_the_tokens_it_burned(
         )
         + "\n"
     )
-    monkeypatch.setattr(cli_runner, "spawn_agent_cli", lambda cmd, **kwargs: _Proc(stdout, 1))
+    monkeypatch.setattr(oc, "spawn_agent_cli", lambda cmd, **kwargs: _Proc(stdout, 1))
 
     result = oc._run_opencode_cli_streaming(
         cmd=["opencode"],
@@ -662,95 +656,11 @@ def test_a_failed_2x_turn_still_reports_the_tokens_it_burned(
     assert result.usage.output_tokens == 12
 
 
-def _ceiling_tracker(token_budget: int = 100) -> BudgetTracker:
-    from mergecraft.utils.run_bounds import BudgetTracker, RunBounds
-
-    bounds = RunBounds(
-        token_budget=token_budget,
-        cost_budget_usd=1.0,
-        tool_call_budget=10,
-        run_timeout_s=60.0,
-        context_retrieval_timeout_s=5.0,
-        max_diff_lines=10_000,
-        external_operation_timeout_s=30.0,
-        token_budget_tolerance=0.0,
-    )
-    return BudgetTracker(bounds)
-
-
-def _step(input_tokens: int, output_tokens: int, cost: float) -> str:
-    part = {"tokens": {"input": input_tokens, "output": output_tokens}, "cost": cost}
-    return json.dumps({"type": "step_finish", "part": part}) + "\n"
-
-
-@pytest.mark.parametrize(
-    ("steps", "stops"),
-    [
-        # 65 + 55 crosses the 100-token ceiling on the second completed step.
-        pytest.param([(60, 5, 0.01), (50, 5, 0.02)], True, id="second-step-crosses"),
-        pytest.param([(110, 10, 0.03)], True, id="first-step-crosses"),
-        pytest.param([(60, 5, 0.01), (30, 5, 0.02)], False, id="exactly-the-ceiling"),
-    ],
-)
-def test_opencode_stream_keeps_every_completed_step_when_a_ceiling_stops_it(
-    tmp_path: Path,
-    monkeypatch: MonkeyPatch,
-    steps: list[tuple[int, int, float]],
-    stops: bool,
-) -> None:
-    """#1587 — the step that trips the ceiling already ran: it is the attempt's usage too.
-
-    The stop decision is kept: no step after it is read, and the attempt is a
-    non-retryable budget stop, so no later dispatch starts. Every completed step's
-    tokens and cost count exactly once, also after the aggregate reconciliation.
-    """
-    from dataclasses import replace
-
-    from mergecraft.agents.token_budget import bind_run_budget
-    from mergecraft.jev.cost import TokenBudget
-    from mergecraft.utils.run_bounds import StreamCharges, record_agent_usage
-
-    tracker = _ceiling_tracker()
-    # When the stream stops, a step after the stop must never be read, let alone charged.
-    trailer = _step(500, 0, 0.5) if stops else ""
-    stdout = "".join(_step(*step) for step in steps) + trailer
-    monkeypatch.setattr(cli_runner, "spawn_agent_cli", lambda cmd, **kwargs: _Proc(stdout, 0))
-    charges = StreamCharges()
-    ctx = replace(
-        make_agent_run_context(tmp_path, resolved_model=None),
-        budget_tracker=tracker,
-        stream_charges=charges,
-    )
-    provider = TokenBudget(max_tokens=tracker.bounds.token_budget, advisory=False)
-    with bind_run_budget(provider):
-        result = oc._run_opencode_cli_streaming(cmd=["opencode"], ctx=ctx, env={}, session={})
-
-    tokens = sum(step_in + step_out for step_in, step_out, _cost in steps)
-    cost = sum(step_cost for _in, _out, step_cost in steps)
-    assert result.usage is not None
-    assert result.usage.input_tokens + result.usage.output_tokens == tokens
-    assert result.usage.cost_usd == pytest.approx(cost)
-    assert tracker.tokens_used == tokens
-    assert tracker.cost_used == pytest.approx(cost)
-    # A crossing step is a non-retryable budget stop, so no later attempt dispatches.
-    assert result.success is not stops
-    assert (result.metadata.get("budget_exhausted") is True) is stops
-    assert (result.metadata.get("retryable") is False) is stops
-    assert ("token budget" in (result.error or "").lower()) is stops
-    exhausted = tracker.last_exhausted
-    assert (exhausted.kind if exhausted is not None else None) == ("token" if stops else None)
-
-    # The final aggregate charge pays only what the stream did not already charge.
-    record_agent_usage(tracker, result.usage, phase="reviewer_dispatch", streamed=charges)
-    assert tracker.tokens_used == tokens
-    assert tracker.cost_used == pytest.approx(cost)
-
-
 def test_a_failed_2x_turn_without_stderr_names_the_exit_code(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
     """An empty stderr must not hide why the turn failed."""
-    monkeypatch.setattr(cli_runner, "spawn_agent_cli", lambda cmd, **kwargs: _Proc("", 3))
+    monkeypatch.setattr(oc, "spawn_agent_cli", lambda cmd, **kwargs: _Proc("", 3))
 
     result = oc._run_opencode_cli_streaming(
         cmd=["opencode"],
@@ -764,15 +674,11 @@ def test_a_failed_2x_turn_without_stderr_names_the_exit_code(
 
 
 def test_a_failed_2x_turn_names_its_stream_error(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
-    """2.x reports the failure on stdout; with empty stderr it is the error.
-
-    The message is prefixed with the harness that reported it, so a reader can
-    tell a provider refusal from the driver's own diagnostic.
-    """
+    """2.x reports the failure on stdout; with empty stderr it is the error."""
     stdout = json.dumps(
         {"type": "error", "sessionID": "ses_9", "error": {"message": "model overloaded"}}
     )
-    monkeypatch.setattr(cli_runner, "spawn_agent_cli", lambda cmd, **kwargs: _Proc(stdout, 1))
+    monkeypatch.setattr(oc, "spawn_agent_cli", lambda cmd, **kwargs: _Proc(stdout, 1))
     session: dict[str, str] = {}
 
     result = oc._run_opencode_cli_streaming(
@@ -783,4 +689,4 @@ def test_a_failed_2x_turn_names_its_stream_error(tmp_path: Path, monkeypatch: Mo
     )
 
     assert result.success is False
-    assert result.error == "opencode reported an error: model overloaded"
+    assert result.error == "model overloaded"

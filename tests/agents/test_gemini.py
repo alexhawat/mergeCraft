@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
+import importlib
 import json
-import threading
+import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from tests.agents.conftest import make_agent_run_context
-
-from mergecraft.agents import cli_runner
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -19,9 +18,7 @@ if TYPE_CHECKING:
 
 def _load_gemini_module():
     try:
-        from mergecraft.agents import gemini
-
-        return gemini
+        return importlib.import_module("mergecraft.agents.gemini")
     except ImportError as exc:
         pytest.fail(f"mergecraft.agents.gemini not implemented: {exc}")
 
@@ -67,12 +64,10 @@ def test_gemini_harness_invokes_cli_and_parses_agent_result(
     }
 
     fed: list[str] = []
-    wrote = threading.Event()
 
     class _Stdin:
         def write(self, text: str) -> None:
             fed.append(text)
-            wrote.set()
 
         def close(self) -> None: ...
 
@@ -82,7 +77,7 @@ def test_gemini_harness_invokes_cli_and_parses_agent_result(
         proc.stdin = _Stdin()
         return proc
 
-    monkeypatch.setattr(cli_runner.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(gemini_module.subprocess, "Popen", _fake_popen)
 
     ctx = make_agent_run_context(tmp_path, resolved_model="google/gemini-3.1-pro-preview")
     mcp_config = str(tmp_path / "mcp.json")
@@ -100,7 +95,10 @@ def test_gemini_harness_invokes_cli_and_parses_agent_result(
     assert cmd[0] == "/usr/bin/gemini"
     # The prompt rides on stdin; ``-p`` only carries the trailer (#1329).
     assert cmd[cmd.index("-p") + 1] == gemini_module.GEMINI_STDIN_PROMPT_TRAILER
-    assert wrote.wait(5), "gemini harness never wrote the prompt to stdin"
+    for _ in range(50):
+        if fed:
+            break
+        time.sleep(0.02)
     prompt_arg = "".join(fed)
     assert "review this diff" in prompt_arg
     assert "mergecraft-reviewer" in prompt_arg

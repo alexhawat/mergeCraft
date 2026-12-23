@@ -7,7 +7,6 @@ import threading
 import time
 from typing import Any
 
-from mergecraft.agents import cli_runner
 from mergecraft.agents import codex as codex_module
 from mergecraft.agents._stream_consumer import StreamSpanAccumulator
 from mergecraft.agents.activity_watchdog import AgentDiagnostic, IdleWatchdog
@@ -56,13 +55,10 @@ def test_slow_but_streaming_run_does_not_trip() -> None:
     clock = _Clock()
     watchdog = IdleWatchdog(label="claude", interval_s=30.0, clock=clock)
 
-    checks: list[bool] = []
     for _ in range(12):
         watchdog.touch()
         clock.advance(10.0)
-        checks.append(watchdog.check())
-    assert len(checks) == 12
-    assert not any(checks)
+        assert watchdog.check() is False
 
 
 def test_diagnostic_names_provider_error_and_stderr_tail() -> None:
@@ -292,7 +288,7 @@ def test_codex_driver_fails_fast_when_the_stream_goes_quiet(monkeypatch: Any) ->
 
     monkeypatch.setattr("mergecraft.utils.process_group.kill_process_group", _kill)
     monkeypatch.setattr(
-        cli_runner,
+        codex_module,
         "spawn_agent_cli",
         lambda *args, **kwargs: _FakeProcess(_StallingStream(stop)),
     )
@@ -312,7 +308,7 @@ def test_codex_driver_fails_fast_when_the_stream_goes_quiet(monkeypatch: Any) ->
 
 def test_codex_driver_survives_a_slow_but_streaming_run(monkeypatch: Any) -> None:
     monkeypatch.setattr(
-        cli_runner,
+        codex_module,
         "spawn_agent_cli",
         lambda *args, **kwargs: _FakeProcess(_StreamingStream()),
     )

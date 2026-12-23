@@ -11,6 +11,7 @@ cannot show.
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import subprocess
 import sys
@@ -20,7 +21,6 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 import pytest
 from tests.agents.conftest import make_agent_run_context
 
-from mergecraft.agents import cli_runner
 from mergecraft.agents.activity_watchdog import WALL_CLOCK_TIMEOUT_KIND, IdleWatchdog
 
 if TYPE_CHECKING:
@@ -54,13 +54,10 @@ class _Clock:
 def test_deadline_trips_even_while_events_keep_arriving() -> None:
     clock = _Clock()
     watchdog = IdleWatchdog(label="codex", interval_s=30.0, clock=clock, deadline_s=10.0)
-    checks: list[bool] = []
     for _ in range(9):
         clock.now += 1.0
         watchdog.touch()
-        checks.append(watchdog.check())
-    assert len(checks) == 9
-    assert not any(checks)
+        assert watchdog.check() is False
     clock.now += 1.5
     watchdog.touch()
 
@@ -141,8 +138,10 @@ def children() -> Iterator[list[subprocess.Popen[str]]]:
     yield spawned
     for proc in spawned:
         if proc.poll() is None:
-            proc.kill()
-        proc.wait(timeout=5)
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                proc.kill()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                proc.wait(timeout=5)
         for stream in (proc.stdout, proc.stderr):
             if stream is not None:
                 stream.close()
@@ -171,7 +170,7 @@ def test_driver_kills_a_streaming_agent_at_the_cap(
         children.append(proc)
         return proc
 
-    monkeypatch.setattr(cli_runner, "spawn_agent_cli", _spawn)
+    monkeypatch.setattr(module, "spawn_agent_cli", _spawn)
     if hasattr(module, "_build_env"):
         monkeypatch.setattr(module, "_build_env", lambda _ctx: {})
 

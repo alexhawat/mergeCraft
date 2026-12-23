@@ -2,21 +2,23 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import pytest
 from tests.agents.conftest import attach_honoured_sandbox_decision, make_agent_run_context
-
-from mergecraft.agents import cli_runner
-from mergecraft.agents import codex as codex_module
 
 if TYPE_CHECKING:
     from _pytest.monkeypatch import MonkeyPatch
 
 
 def _load_codex_module():
-    return codex_module
+    try:
+        return importlib.import_module("mergecraft.agents.codex")
+    except ImportError as exc:
+        pytest.fail(f"mergecraft.agents.codex not implemented: {exc}")
 
 
 class _FakeCodexProcess:
@@ -72,7 +74,7 @@ def test_codex_harness_invokes_cli_and_parses_agent_result(
         captured.append(list(cmd))
         return _FakeCodexProcess(stdout=json.dumps(payload), stderr="", returncode=0)
 
-    monkeypatch.setattr(cli_runner.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(codex_module.subprocess, "Popen", _fake_popen)
 
     ctx = make_agent_run_context(tmp_path, resolved_model="openai/gpt-5.3-codex")
     mcp_config = str(tmp_path / "mcp.json")
@@ -226,7 +228,7 @@ def test_run_codex_once_omits_sandbox_flag_for_permission_profiles(
         captured.append(list(cmd))
         return _FakeCodexProcess(stdout='{"result":"ok"}', stderr="", returncode=0)
 
-    monkeypatch.setattr(cli_runner.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(codex_module.subprocess, "Popen", _fake_popen)
     ctx = make_agent_run_context(tmp_path, resolved_model="openai/gpt-5.3-codex")
     ctx.payload.shell = "disabled"
     codex_module.write_mcp_config(ctx)
@@ -268,8 +270,7 @@ def test_codex_home_relocates_off_tmp(
     ctx = make_agent_run_context(forbidden, resolved_model="openai/gpt-5.3-codex")
     home = codex_module._codex_home(ctx)
     assert str(home).startswith(str(safe))
-    assert home.parent.name == ".codex"
-    assert home.name == ctx.codex_home_id
+    assert home.name == ".codex"
 
 
 # ── nested-sandbox failure and the operator opt-in (#70) ────────────────
@@ -349,7 +350,7 @@ def test_bwrap_failure_returns_an_actionable_error(
             returncode=1,
         )
 
-    monkeypatch.setattr(cli_runner.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(codex_module.subprocess, "Popen", _fake_popen)
     ctx = make_agent_run_context(tmp_path, resolved_model="openai/gpt-5.3-codex")
 
     result = codex_module._run_codex_once(cli="codex", prompt="p", ctx=ctx, mcp_config="")
@@ -371,7 +372,7 @@ def test_ordinary_failures_do_not_get_the_sandbox_hint(
         del cmd, kwargs
         return _FakeCodexProcess(stdout="", stderr="model overloaded", returncode=1)
 
-    monkeypatch.setattr(cli_runner.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(codex_module.subprocess, "Popen", _fake_popen)
     ctx = make_agent_run_context(tmp_path, resolved_model="openai/gpt-5.3-codex")
 
     result = codex_module._run_codex_once(cli="codex", prompt="p", ctx=ctx, mcp_config="")

@@ -2,7 +2,8 @@
 
 Reads ``claude`` stdout as an incremental NDJSON stream (``stream-json``
 output format) so per-tool-call and per-message spans can be emitted
-during the run. An empty stream returns explicit failure diagnostics.
+during the run rather than after a full-buffer parse. Falls back to a
+explicit failure diagnostics when the streaming read returns no events.
 """
 
 from __future__ import annotations
@@ -12,25 +13,30 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import time
 import uuid
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
-from mergecraft.agents._stream_consumer import StreamSpanAccumulator
-from mergecraft.agents.cli_runner import CliHarnessSpec, run_cli_attempt
+from mergecraft.agents._stream_consumer import StreamSpanAccumulator, consume_stream
+from mergecraft.agents.activity_watchdog import (
+    event_has_model_output,
+    event_type_name,
+    watchdog_for_process,
+)
 from mergecraft.agents.post_run import finalize_agent_result, run_post_run_retry_loop
 from mergecraft.agents.reviewer import REVIEWER_AGENT_NAME, REVIEWER_SYSTEM_PROMPT
 from mergecraft.agents.shared import (
+    STDERR_DRAIN_JOIN_TIMEOUT_S,
     AgentResult,
     AgentRunContext,
     agent,
-    classify_provider_error_kind,
     mcp_http_server_entry,
-    provider_error_metadata,
+    spawn_agent_cli,
+    start_stderr_drain,
 )
 from mergecraft.agents.verifier import (
     VERIFIER_AGENT_NAME,
@@ -39,7 +45,7 @@ from mergecraft.agents.verifier import (
     claude_catalog_subagent_model,
     pinned_judge_model,
 )
-from mergecraft.config.env import McpEnv
+from mergecraft.config.env import AgentRuntimeEnv, McpEnv
 from mergecraft.security.private_files import write_private_file
 from mergecraft.tracing._tool_attrs import (
     emit_verb_subevent,
@@ -63,11 +69,12 @@ from mergecraft.tracing.tracer import (
 )
 from mergecraft.types import MERGECRAFT_MCP_NAME, MERGECRAFT_VERIFIER_MCP_NAME, format_mcp_tool_ref
 from mergecraft.utils.privilege import prepare_workspace_for_agent
-from mergecraft.utils.provider_failure import is_retryable_cli_failure as is_retryable_cli_failure
+from mergecraft.utils.process_group import track_process_group, wait_or_kill_process_group
+from mergecraft.utils.provider_failure import is_retryable_cli_failure
 from mergecraft.utils.secrets import build_agent_env
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Sequence
 
     from mergecraft.evidence.trajectory import ToolCallRecord
     from mergecraft.mcp.tool_state import ToolState
@@ -107,10 +114,7 @@ _CLAUDE_UNMOVABLE_SECRET_PATHS: tuple[str, ...] = (
 # and the MCP tools keep their own trajectory substrate.
 _CLAUDE_READ_AUDIT_TOOLS: frozenset[str] = frozenset({"Read", "Glob", "Grep"})
 # Claude's native read tools carry the path under one of these input keys.
-# ``pattern`` is a path only for Glob; for Grep it is a regular expression,
-# and auditing it as a path reports a false read (``/api/v1/users``).
 _CLAUDE_READ_PATH_KEYS: tuple[str, ...] = ("file_path", "path", "pattern", "glob", "notebook_path")
-_CLAUDE_PATH_PATTERN_TOOLS: frozenset[str] = frozenset({"Glob"})
 # O4 (OB3) — the effort level passed as ``--effort`` is the one request
 # parameter the claude harness exposes; the constant keeps the CLI flag and
 # the span attribute (``mergecraft.reasoning_effort``) from drifting apart.
@@ -122,37 +126,6 @@ _CLAUDE_EXIT_CODE_RE = re.compile(r"^\s*Exit code (-?\d+)\b")
 # The one native exec tool whose result the trajectory records (#858). Monitor,
 # REPL and Workflow are not command runs with an exit status.
 _CLAUDE_RECORDED_EXEC_TOOLS: frozenset[str] = frozenset({"Bash"})
-# The per-message usage counters an ``assistant`` snapshot or a streaming-API
-# event reports (each the message's total so far, not an increment).
-_CLAUDE_MESSAGE_USAGE_COUNTERS: tuple[str, ...] = (
-    "input_tokens",
-    "output_tokens",
-    "cache_read_input_tokens",
-    "cache_creation_input_tokens",
-)
-# The key every snapshot without a ``message.id`` shares (no open message to
-# attach it to): such snapshots cannot be told apart, so they count once.
-_UNIDENTIFIED_MESSAGE = "<unidentified message>"
-# Anthropic's streaming-API events: top-level in the older shape, wrapped in
-# ``stream_event`` when the CLI runs with ``--include-partial-messages``.
-_CLAUDE_STREAMING_API_EVENTS: frozenset[str] = frozenset(
-    {
-        "message_start",
-        "message_delta",
-        "message_stop",
-        "content_block_start",
-        "content_block_delta",
-        "content_block_stop",
-        "tool_result",
-    }
-)
-
-
-# What Claude Code returns in place of a ``Bash`` output too large to show whole: a
-# preview of a saved file, or the text with its middle dropped.
-_CLAUDE_CUT_OUTPUT_RE: re.Pattern[str] = re.compile(
-    r"\A\s*<persisted-output>|^\.\.\. \[\d+ (?:lines|characters) truncated\] \.\.\.$", re.M
-)
 
 
 def _claude_result_text(content: object) -> str:
@@ -193,7 +166,6 @@ def _record_claude_exec_result(
         output=text,
         failed=bool(is_error),
         timed_out=bool(is_error) and text.lstrip().lower().startswith("command timed out"),
-        output_cut=_CLAUDE_CUT_OUTPUT_RE.search(text) is not None,
     )
 
 
@@ -269,11 +241,6 @@ def write_mcp_config(ctx: AgentRunContext) -> str:
     # bug class as codex.py's $CODEX_HOME).
     prepare_workspace_for_agent(str(config_dir))
     return str(config_path)
-
-
-def _claude_isolation_flags() -> list[str]:
-    """Flags that keep Claude Code from loading project settings and extra MCP config."""
-    return ["--setting-sources", "user", "--strict-mcp-config"]
 
 
 def _write_claude_system_prompt(ctx: AgentRunContext, system: str) -> str:
@@ -431,64 +398,16 @@ def _is_within(path: Path, root: Path) -> bool:
     return True
 
 
-def _read_paths_from_tool_input(tool_input: object, tool_name: str) -> list[str]:
+def _read_paths_from_tool_input(tool_input: object) -> list[str]:
     """Return the file/glob paths named by a Claude read tool's input."""
     if not isinstance(tool_input, dict):
         return []
     paths: list[str] = []
     for key in _CLAUDE_READ_PATH_KEYS:
-        if key == "pattern" and tool_name not in _CLAUDE_PATH_PATTERN_TOOLS:
-            continue
         value = tool_input.get(key)
         if isinstance(value, str) and value:
             paths.append(value)
     return paths
-
-
-@dataclass(frozen=True, slots=True)
-class ToolResultSpill:
-    """Where the Claude Code CLI of one run saves tool results too large to show inline.
-
-    The CLI writes them to ``<config_dir>/projects/<project>/<session_id>/tool-results/``
-    and the model Reads them back. ``config_dir`` is ``$CLAUDE_CONFIG_DIR`` or
-    ``$HOME/.claude`` of the environment the CLI runs with; ``session_id`` is
-    the one the run's own ``system`` init event announces.
-    """
-
-    config_dir: Path
-    session_id: str
-
-
-def claude_config_dir(env: Mapping[str, str]) -> Path | None:
-    """The config dir the CLI uses under ``env``; ``None`` when it cannot be told."""
-    configured = (env.get("CLAUDE_CONFIG_DIR") or "").strip()
-    if configured:
-        path = Path(configured)
-        return path if path.is_absolute() else None
-    home = (env.get("HOME") or "").strip()
-    if not home or not Path(home).is_absolute():
-        return None
-    return Path(home) / ".claude"
-
-
-def _is_own_tool_result_spill(resolved: Path, spill: ToolResultSpill | None) -> bool:
-    """True when ``resolved`` (a real path) lies inside this run's tool-result directory.
-
-    Exactly ``<config>/projects/<one segment>/<session_id>/tool-results/<entry>``,
-    compared on real paths, so a symlink out of it or a ``..`` escape is not
-    inside. Transcripts, memory, settings and another session's directory are
-    not exempt.
-    """
-    # The id is compared with one real path component, so an id that is not
-    # one plain segment (``..``, ``a/b``, empty) can never match.
-    if spill is None or not spill.session_id:
-        return False
-    try:
-        projects = (spill.config_dir / "projects").resolve()
-        parts = resolved.relative_to(projects).parts
-    except (OSError, ValueError):
-        return False
-    return len(parts) >= 4 and parts[1] == spill.session_id and parts[2] == "tool-results"
 
 
 def audit_read_boundary(
@@ -496,7 +415,6 @@ def audit_read_boundary(
     *,
     checkout: Path,
     tmpdir: Path,
-    tool_result_spill: ToolResultSpill | None = None,
 ) -> list[str]:
     """Return every read named by ``records`` that is outside the boundary (HS4).
 
@@ -507,11 +425,6 @@ def audit_read_boundary(
     three tools are audited; a ``Bash`` call's paths belong to the trajectory
     substrate, not this check. A relative path resolves against the checkout,
     so a ``..`` escape is reported.
-
-    A read inside the run's own tool-result spill directory
-    (``tool_result_spill``) is not a violation: the CLI saved a large result
-    there and the model reads it back. It stays in ``records``; only the
-    warning is not raised.
 
     Detection only, and total: it never raises into the run — a path that
     cannot be resolved is treated as out of boundary.
@@ -534,8 +447,6 @@ def audit_read_boundary(
             except OSError:
                 resolved = candidate
             if _is_within(resolved, tmpdir_root):
-                continue
-            if _is_own_tool_result_spill(resolved, tool_result_spill):
                 continue
             try:
                 assert_checkout_read_boundary(checkout_root, [resolved])
@@ -677,32 +588,11 @@ def _claude_stream_event_handler(
 ) -> tuple[Any, Callable[[], None]]:
     """Build a per-event handler that emits ``tool.call`` / ``llm.call`` spans.
 
-    ``claude --print --output-format stream-json`` sends a ``system`` init,
-    ``assistant`` message snapshots (a full message with ``content`` blocks
-    and ``usage``; one API message can arrive as several snapshots with the
-    same ``message.id``), ``user`` messages carrying ``tool_result`` blocks,
-    and a final ``result``. With ``--include-partial-messages`` it also sends
-    Anthropic's streaming-API events (``message_start``,
-    ``content_block_start``, ``message_delta``, ``message_stop``) wrapped in
-    ``stream_event``; the same events unwrapped, and a top-level
-    ``tool_result``, are the older shape the W5 fixtures pin. Every form
-    drives the same bookkeeping:
-
-    - one ``provider.call`` / ``llm.call`` pair per ``message.id``, opened by
-      whichever form names the message first and never opened twice; a
-      sub-agent's message (``parent_tool_use_id`` naming an open tool call)
-      parents on that ``tool.call``, every other message on the run's span;
-    - per-message usage folded into the run accumulator by increase only, so
-      a message seen as several snapshots, or in both forms, is counted once;
-      a non-empty ``usage`` on the ``result`` event replaces the run totals,
-      and usage reported after the ``result`` is ignored;
-    - one ``tool.call`` span per ``tool_use`` id, a child of the ``llm.call``
-      of the message that made it (calls of one message are siblings), closed
-      by the matching ``tool_result`` (failed when ``is_error``);
-    - one read-audit record per ``Read`` / ``Glob`` / ``Grep`` ``tool_use``
-      id (HS4), whose paths are completed when a later form carries the input
-      an earlier one left empty. Sub-agent calls (``parent_tool_use_id`` set)
-      are recorded like the reviewer's own.
+    The handler tracks in-flight ``llm.call`` spans keyed by ``message.id`` so
+    ``message_delta`` events update the same span rather than opening a new
+    one. Per-message usage is tracked separately from the run-wide
+    accumulator so each ``llm.call`` span's ``cost.*`` attributes reflect the
+    per-message tokens, not the running total (W5.2 contract).
 
     Returns:
         tuple: ``(handler, close_all)`` where ``handler`` is the per-event
@@ -715,38 +605,15 @@ def _claude_stream_event_handler(
     """
     from mergecraft.evidence.trajectory import ToolCallRecord
 
-    # W5 / H1 / M2 — one ``ProviderLLMPair`` per API message, not two
+    # W5 / H1 / M2 — one ``ProviderLLMPair`` per attempt, not two
     # independent dicts keyed by the same id. Opening the provider span and
     # the LLM span is atomic: they share a ``parent_span_id`` and both
     # enter before the first event. The close path is symmetric: the inner
     # ``llm.call`` span closes first (LIFO), then the outer
     # ``provider.call`` span.
     open_pairs: dict[str, ProviderLLMPair | None] = {}
-    # Messages in the order they opened (still open), every message id ever
-    # opened (a later form of a closed message must not reopen it), and the
-    # usage of each message already folded into the accumulator.
-    open_messages: list[str] = []
-    known_messages: set[str] = set()
-    message_usage: dict[str, dict[str, int]] = {}
-    # The tool calls each open message made; it closes once they are answered.
-    message_tools: dict[str, list[str]] = {}
-    unanswered_tools: set[str] = set()
-    streamed_message: list[str] = []  # the last ``message_start`` id, if any
-    # Set by the ``result`` event: its usage is the run's total, so a message
-    # reported after it adds nothing.
-    result_seen: list[bool] = []
-    # The span the run's own messages parent on, read once from the active span
-    # before any span of this handler exists (``parent_span_id`` wins).
-    root_parent: list[str | None] = []
-    # Messages whose pair is parented on the tool call that started them.
-    parented_on_tool: set[str] = set()
+    open_pair_bookkeeping: dict[str, dict[str, Any]] = {}
     open_tool_spans: dict[str, Any] = {}
-    tool_spans_with_input: set[str] = set()
-    seen_tools: set[str] = set()
-    from mergecraft.agents.read_receipts import NativeReads
-
-    native_reads = NativeReads(tool_state)
-    read_record_by_tool: dict[str, ToolCallRecord] = {}
     # #858 — Bash calls awaiting their result, by tool_use id.
     pending_execs: dict[str, str] = {}
 
@@ -759,479 +626,276 @@ def _claude_stream_event_handler(
         if tool_id and isinstance(command, str) and command:
             pending_execs.setdefault(tool_id, command)
 
-    def _note_read(tool_id: str, tool_name: str, tool_input: object) -> None:
-        """HS4 — record a read tool's paths whether or not a tracer is live.
-
-        The post-run audit (``audit_read_boundary``) consumes this list; it is
-        detection over the reads that actually happened. One record per tool
-        id: a later form of the same call adds the paths an earlier form did
-        not carry (the streaming API announces a ``tool_use`` with an empty
-        input). A call without an id cannot be matched and is always recorded.
-        """
-        if read_records is None or tool_name not in _CLAUDE_READ_AUDIT_TOOLS:
-            return
-        paths = _read_paths_from_tool_input(tool_input, tool_name)
-        record = read_record_by_tool.get(tool_id) if tool_id else None
-        if record is None:
-            record = ToolCallRecord(
-                sequence=len(read_records) + 1,
-                tool=tool_name,
-                signature=f"{tool_name}:{tool_id}",
-                intent="read",
-                ok=True,
-                paths=paths,
-            )
-            read_records.append(record)
-            if tool_id:
-                read_record_by_tool[tool_id] = record
-            return
-        missing = [path for path in paths if path not in record.paths]
-        if missing:
-            record.paths = [*record.paths, *missing]
-
-    def _stamp_tool_input(span: Any, tool_input: Any) -> None:
-        span.set_attribute("tool.input", tool_input)
-        enrich_tool_request(span, arguments=tool_input)
-        span.set_attribute("gen_ai.tool.input", redact_tool_payload(tool_input))
-
-    def _note_tool_use(
-        block: dict[str, Any], message_id: str | None, *, read_noted: bool = False
-    ) -> None:
-        """Handle one ``tool_use`` block, from a snapshot or a ``content_block_start``."""
-        tool_id = str(block.get("id") or "")
-        tool_name = str(block.get("name") or "unknown")
-        tool_input = block.get("input") or {}
-        _note_exec_use(block)
-        if not read_noted:
-            _note_read(tool_id, tool_name, tool_input)
-        if tool_id and tool_id in seen_tools:
-            span = open_tool_spans.get(tool_id)
-            if span is not None and tool_input and tool_id not in tool_spans_with_input:
-                _stamp_tool_input(span, tool_input)
-                tool_spans_with_input.add(tool_id)
-            return
-        if tool_id:
-            seen_tools.add(tool_id)
-            unanswered_tools.add(tool_id)
-            if message_id is not None and message_id in message_tools:
-                message_tools[message_id].append(tool_id)
-        if tracer is None:
-            return
-        # A tool call is a child of the message that made it, so the calls of
-        # one message are siblings. The span is not entered: nothing runs
-        # in-process under it, and entering it would make it the default
-        # parent of whatever opens next.
-        message_pair = open_pairs.get(message_id) if message_id is not None else None
-        span = tracer.start_span(
-            "tool.call",
-            parent_span_id=(
-                message_pair.llm.span_id
-                if isinstance(message_pair, ProviderLLMPair)
-                else _root_parent()
-            ),
-        )
-        span.set_attribute("tool.name", tool_name)
-        span.set_attribute("tool.id", tool_id)
-        span.set_attribute("tool.server", "claude")
-        span.set_attribute("gen_ai.operation.name", "execute_tool")
-        span.set_attribute("gen_ai.tool.name", tool_name)
-        span.set_attribute("gen_ai.tool.call.id", tool_id)
-        _stamp_tool_input(span, tool_input)
-        if tool_input:
-            tool_spans_with_input.add(tool_id)
-        span.ts_start_ns = time.time_ns()
-        open_tool_spans[tool_id] = span
-
-    def _note_tool_result(tool_use_id: str, content: object, is_error: object) -> None:
-        """Handle one ``tool_result``, from a ``user`` message or the older top-level event."""
-        native_reads.finish(tool_use_id, content, success=is_error is None or is_error is False)
-        _record_claude_exec_result(tool_state, pending_execs, tool_use_id, content, is_error)
-        unanswered_tools.discard(tool_use_id)
-        span = open_tool_spans.pop(tool_use_id, None)
-        if span is None:
-            return
-        output = content or ""
-        span.ts_end_ns = time.time_ns()
-        enrich_tool_response(span, output=output)
-        span.set_attribute("tool.output", output)
-        span.set_attribute("gen_ai.tool.output", redact_tool_payload(output))
-        # A failed call is a failed span, as in the other drivers. It is the
-        # tool's failure, not the turn's: no stream error is set.
-        if is_error is True:
-            span.set_attribute("tool.exit_code", "error")
-            span.set_status("error", "tool result reported failure")
-        span.close()
-        # T1 / D5 — known-verb tools also emit a verb-specific child
-        # span (tool.browse for ``browser``, etc.) for finer-grained
-        # Logfire grouping. Fire-and-forget; no new bookkeeping.
-        tool_name = str(span._attrs.get("tool.name", "unknown"))
-        emit_verb_subevent(
-            tracer,
-            parent_span_id=span.span_id,
-            tool_name=tool_name,
-            attrs=dict(span._attrs),
-        )
-
-    def _root_parent() -> str | None:
-        if parent_span_id is not None:
-            return parent_span_id
-        if not root_parent:
-            from mergecraft.tracing.tracer import _ACTIVE_SPAN, Span
-
-            active = _ACTIVE_SPAN.get()
-            root_parent.append(active.span_id if isinstance(active, Span) else None)
-        return root_parent[0]
-
-    def _fold_message_usage(
-        accumulator: StreamSpanAccumulator, message_id: str, usage_payload: object
-    ) -> dict[str, int]:
-        """Fold a message's usage into the run totals by increase only.
-
-        Each form of a message reports its usage so far (a later snapshot or
-        ``message_delta`` repeats or extends it), so only the increase over
-        what this message already contributed is absorbed: a message is
-        counted once however many times, and in however many forms, it
-        arrives.
-        """
-        seen = message_usage.setdefault(message_id, {})
-        if not isinstance(usage_payload, dict) or result_seen:
-            return seen
-        increase: dict[str, int] = {}
-        for key in _CLAUDE_MESSAGE_USAGE_COUNTERS:
-            try:
-                value = int(usage_payload.get(key) or 0)
-            except (TypeError, ValueError, OverflowError):
-                # ``Infinity`` / ``1e999`` parse as JSON; a counter that is no
-                # integer is ignored, the rest of the event still handled.
-                continue
-            if value > seen.get(key, 0):
-                increase[key] = value - seen.get(key, 0)
-                seen[key] = value
-        if increase:
-            accumulator.absorb_usage(increase)
-        return seen
-
-    def _stamp_message_usage(message_id: str) -> None:
-        pair = open_pairs.get(message_id)
-        if not isinstance(pair, ProviderLLMPair):
-            return
-        seen = message_usage.get(message_id, {})
-        tokens_in = seen.get("input_tokens", 0)
-        tokens_out = seen.get("output_tokens", 0)
-        pair.llm.set_attribute("cost.tokens_in", tokens_in)
-        pair.llm.set_attribute("cost.tokens_out", tokens_out)
-        pair.llm.set_attribute("gen_ai.usage.input_tokens", tokens_in)
-        pair.llm.set_attribute("gen_ai.usage.output_tokens", tokens_out)
-
-    def _open_message(
-        message_id: str, *, model_event: str, parent_tool_use_id: object = None
-    ) -> None:
-        """Open the message's pair unless any form of it opened one already.
-
-        A sub-agent's message (``parent_tool_use_id`` naming an open tool
-        call) parents on that call; every other message on the run's span.
-        """
-        if message_id in known_messages:
-            return
-        known_messages.add(message_id)
-        open_messages.append(message_id)
-        message_tools[message_id] = []
-        if tracer is None:
-            return
-        # T2 / D10 — ``provider.call`` is a real span kind, not an attr. It
-        # opens with the message and closes when the message is done, so the
-        # Logfire tree groups every Anthropic request under one row with its
-        # transport family on it; the ``llm.call`` span emitted below becomes
-        # the parent of any ``http.client.request`` row for visibility into
-        # the actual wire call. W5 / H1 — open via the shared pair helper so
-        # the provider + llm attrs + ts_start_ns + ``__enter__`` are applied
-        # atomically; the resulting ``ProviderLLMPair`` is the single state
-        # unit per attempt.
-        parent_tool = (
-            open_tool_spans.get(parent_tool_use_id) if isinstance(parent_tool_use_id, str) else None
-        )
-        if parent_tool is not None:
-            parented_on_tool.add(message_id)
-        pair = _open_provider_llm_pair(
-            tracer,
-            model_id=model_id,
-            family="anthropic",
-            provider_id="anthropic",
-            parent_span_id=parent_tool.span_id if parent_tool is not None else _root_parent(),
-        )
-        span = pair.llm if pair is not None else None
-        if span is not None:
-            # W6 / L3 — ``_open_provider_llm_pair`` already stamps
-            # ``model.id`` on the parent ``provider.call`` span (the
-            # canonical home per the helper docstring). The llm span
-            # inherits the value through the OTel/mergeCraft parent
-            # chain; do not re-stamp here.
-            span.set_attribute("model.event", model_event)
-            span.set_attribute("gen_ai.operation.name", "chat")
-            span.set_attribute("gen_ai.system", "anthropic")
-            tracing_model = resolved_model or model_id
-            span.set_attribute("gen_ai.request.model", tracing_model)
-            for key, value in response_attrs(model=tracing_model).items():
-                span.set_attribute(key, value)
-            # O4 (OB3) — the one request knob the claude harness
-            # exposes: the effort level mergeCraft itself passes as
-            # ``--effort``. No stable OTel name → mergecraft.*.
-            for attr_key, attr_value in request_attrs(
-                model=None,
-                params=ModelParams(reasoning_effort=_CLAUDE_EFFORT),
-            ).items():
-                span.set_attribute(attr_key, attr_value)
-            if capture_policy is not None and input_prompt:
-                for attr_key, attr_value in input_messages_attrs(
-                    [{"role": "user", "content": input_prompt}],
-                    policy=capture_policy,
-                ).items():
-                    span.set_attribute(attr_key, attr_value)
-        open_pairs[message_id] = pair
-
-    def _parent_on_task(message_id: str, parent_tool_use_id: object) -> None:
-        """Parent an open pair on the tool call a later form of its message names.
-
-        A pair opened by a ``stream_event`` ``message_start`` (whose envelope
-        names no parent) learns its ``Task`` from the ``assistant`` snapshot.
-        A span's parent is read when it closes, so an open pair can still
-        move; a pair already parented on a tool call, or closed, stays.
-        """
-        if message_id in parented_on_tool or not isinstance(parent_tool_use_id, str):
-            return
-        pair = open_pairs.get(message_id)
-        task = open_tool_spans.get(parent_tool_use_id)
-        if isinstance(pair, ProviderLLMPair) and task is not None:
-            pair.provider.parent_span_id = task.span_id
-            parented_on_tool.add(message_id)
-
-    def _close_message(message_id: str) -> None:
-        if message_id in open_messages:
-            open_messages.remove(message_id)
-        message_tools.pop(message_id, None)
-        # W4 / M6 — ``Span.close`` inside the helper owns end-time +
-        # active-context reset.
-        _close_provider_llm_pair(open_pairs.pop(message_id, None))
-
-    def _close_answered_messages() -> None:
-        """Close the most recently opened messages whose tool calls are all answered.
-
-        Closing stops at the first message still waiting on a tool (a ``Task``
-        whose sub-agent is running), so spans close in LIFO order and a
-        sub-agent's messages nest under the tool call that started them.
-        """
-        for message_id in reversed(list(open_messages)):
-            if any(tool_id in unanswered_tools for tool_id in message_tools.get(message_id, ())):
-                return
-            _close_message(message_id)
-
-    def _snapshot_message_id(message: dict[str, Any]) -> str:
-        raw = message.get("id")
-        if isinstance(raw, str) and raw:
-            return raw
-        # No id to key on: the sole open message is the one it belongs to;
-        # otherwise every id-less snapshot is one shared message. Two of them
-        # can then never be counted twice (their usage folds by increase), at
-        # the cost of one span for snapshots the CLI does not send without an id.
-        return open_messages[0] if len(open_messages) == 1 else _UNIDENTIFIED_MESSAGE
-
-    def _handle_snapshot(accumulator: StreamSpanAccumulator, event: dict[str, Any]) -> None:
-        """An ``assistant`` message snapshot: the stream-json form of a model turn."""
-        message = event.get("message")
-        if not isinstance(message, dict):
-            return
-        blocks = message.get("content")
-        blocks = blocks if isinstance(blocks, list) else []
-        # HS4 first: the read audit must not depend on the span bookkeeping below.
-        for block in blocks:
-            if isinstance(block, dict) and block.get("type") == "tool_use":
-                if block.get("name") == "Read" and not event.get("parent_tool_use_id"):
-                    native_reads.request(str(block.get("id") or ""), block.get("input"))
-                _note_read(
-                    str(block.get("id") or ""), str(block.get("name") or ""), block.get("input")
-                )
-        message_id = _snapshot_message_id(message)
-        if message_id not in known_messages:
-            _close_answered_messages()
-            _open_message(
-                message_id,
-                model_event="assistant",
-                parent_tool_use_id=event.get("parent_tool_use_id"),
-            )
-        else:
-            _parent_on_task(message_id, event.get("parent_tool_use_id"))
-        _fold_message_usage(accumulator, message_id, message.get("usage"))
-        _stamp_message_usage(message_id)
-        for block in blocks:
-            if isinstance(block, dict) and block.get("type") == "tool_use":
-                _note_tool_use(block, message_id, read_noted=True)
-        # O5/O6 (OB3) — full assistant message snapshot; the harness's
-        # only payload visibility. ``capture_policy=None`` keeps the
-        # pre-OB3 attribute surface byte-identical.
-        if tracer is not None and capture_policy is not None:
-            _capture_claude_assistant_message(
-                event, {message_id: open_pairs.get(message_id)}, capture_policy
-            )
-
-    def _handle_user(event: dict[str, Any]) -> None:
-        """A ``user`` message: the answers to earlier tool calls."""
+    def _note_message_blocks(event: dict[str, Any]) -> None:
+        """Handle the ``stream-json`` shapes: tool_use in ``assistant``, results in ``user``."""
         message = event.get("message")
         blocks = message.get("content") if isinstance(message, dict) else None
         if not isinstance(blocks, list):
             return
         for block in blocks:
-            if isinstance(block, dict) and block.get("type") == "tool_result":
-                _note_tool_result(
-                    str(block.get("tool_use_id") or ""), block.get("content"), block.get("is_error")
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use":
+                _note_exec_use(block)
+            elif block.get("type") == "tool_result":
+                _record_claude_exec_result(
+                    tool_state,
+                    pending_execs,
+                    str(block.get("tool_use_id") or ""),
+                    block.get("content"),
+                    block.get("is_error"),
                 )
-        _close_answered_messages()
 
-    def _streamed_message_id(event: dict[str, Any], hint: object) -> str | None:
-        for candidate in (
-            event.get("message_id"),
-            (event.get("message") or {}).get("id")
-            if isinstance(event.get("message"), dict)
-            else None,
-            hint,
-        ):
-            if isinstance(candidate, str) and candidate:
-                return candidate
-        if streamed_message:
-            return streamed_message[-1]
-        return open_messages[-1] if open_messages else None
-
-    def _handle_streaming_api_event(
-        accumulator: StreamSpanAccumulator,
-        event: dict[str, Any],
-        hint: object = None,
-        *,
-        parent_tool_use_id: object = None,
-    ) -> None:
-        """Anthropic's streaming-API events, top-level or unwrapped from ``stream_event``.
-
-        The ``stream_event`` envelope's ``parent_tool_use_id`` is forwarded to
-        the pair a ``message_start`` opens. The pinned CLI (2.1.330) writes
-        ``null`` there on every envelope, so a sub-agent's pair is parented on
-        its ``Task`` when the message's ``assistant`` snapshot names it.
-        """
+    def _handler(accumulator: StreamSpanAccumulator, event: dict[str, Any]) -> None:
+        nonlocal open_pairs, open_pair_bookkeeping, open_tool_spans
         event_type = event.get("type")
+
+        if event_type in {"assistant", "user"}:
+            _note_message_blocks(event)
 
         if event_type == "message_start":
             message = event.get("message") or {}
-            message_id = str(message.get("id") or "") or _UNIDENTIFIED_MESSAGE
-            streamed_message[:] = [message_id]
-            _open_message(
-                message_id, model_event="message_start", parent_tool_use_id=parent_tool_use_id
+            message_id = str(message.get("id") or "")
+            usage_payload = message.get("usage") or {}
+            accumulator.absorb_usage(usage_payload)
+            if tracer is None:
+                # Still track the open-span bookkeeping so message_stop can
+                # find and clear it.
+                open_pair_bookkeeping[message_id] = {
+                    "tokens_in": int(usage_payload.get("input_tokens") or 0),
+                    "tokens_out": int(usage_payload.get("output_tokens") or 0),
+                }
+                return
+            # T2 / D10 — ``provider.call`` is a real span kind, not an attr.
+            # It opens on ``message_start`` and closes on ``message_stop``
+            # so the Logfire tree groups every Anthropic request under one
+            # row with its transport family on it; the ``llm.call`` span
+            # emitted below becomes the parent of any
+            # ``http.client.request`` row for visibility into the actual
+            # wire call. W5 / H1 — open via the shared pair helper so the
+            # provider + llm attrs + ts_start_ns + ``__enter__`` are
+            # applied atomically; the resulting ``ProviderLLMPair`` is
+            # the single state unit per attempt.
+            pair = _open_provider_llm_pair(
+                tracer,
+                model_id=model_id,
+                family="anthropic",
+                provider_id="anthropic",
+                parent_span_id=parent_span_id,
             )
-            _fold_message_usage(accumulator, message_id, message.get("usage"))
-            _stamp_message_usage(message_id)
+            span = pair.llm if pair is not None else None
+            if span is not None:
+                # W6 / L3 — ``_open_provider_llm_pair`` already stamps
+                # ``model.id`` on the parent ``provider.call`` span (the
+                # canonical home per the helper docstring). The llm span
+                # inherits the value through the OTel/mergeCraft parent
+                # chain; do not re-stamp here.
+                span.set_attribute("model.event", "message_start")
+                span.set_attribute(
+                    "cost.tokens_in",
+                    int(usage_payload.get("input_tokens") or 0),
+                )
+                span.set_attribute(
+                    "cost.tokens_out",
+                    int(usage_payload.get("output_tokens") or 0),
+                )
+                span.set_attribute("gen_ai.operation.name", "chat")
+                span.set_attribute("gen_ai.system", "anthropic")
+                tracing_model = resolved_model or model_id
+                span.set_attribute("gen_ai.request.model", tracing_model)
+                for key, value in response_attrs(model=tracing_model).items():
+                    span.set_attribute(key, value)
+                # O4 (OB3) — the one request knob the claude harness
+                # exposes: the effort level mergeCraft itself passes as
+                # ``--effort``. No stable OTel name → mergecraft.*.
+                for attr_key, attr_value in request_attrs(
+                    model=None,
+                    params=ModelParams(reasoning_effort=_CLAUDE_EFFORT),
+                ).items():
+                    span.set_attribute(attr_key, attr_value)
+                if capture_policy is not None and input_prompt:
+                    for attr_key, attr_value in input_messages_attrs(
+                        [{"role": "user", "content": input_prompt}],
+                        policy=capture_policy,
+                    ).items():
+                        span.set_attribute(attr_key, attr_value)
+                span.set_attribute(
+                    "gen_ai.usage.input_tokens", int(usage_payload.get("input_tokens") or 0)
+                )
+                span.set_attribute(
+                    "gen_ai.usage.output_tokens", int(usage_payload.get("output_tokens") or 0)
+                )
+            open_pairs[message_id] = pair
+            open_pair_bookkeeping[message_id] = {
+                "tokens_in": int(usage_payload.get("input_tokens") or 0),
+                "tokens_out": int(usage_payload.get("output_tokens") or 0),
+            }
             return
 
         if event_type == "message_delta":
-            # The usage sits beside ``delta`` in the streaming API; the W5
-            # fixture puts it inside. The stream does not always carry the
-            # message id; the message being streamed is the one it updates.
             delta = event.get("delta") or {}
-            usage_payload = event.get("usage")
-            if not isinstance(usage_payload, dict):
-                usage_payload = delta.get("usage") if isinstance(delta, dict) else None
-            streamed_id = _streamed_message_id(event, hint)
-            if streamed_id is None:
+            usage_payload = delta.get("usage") or {}
+            accumulator.absorb_usage(usage_payload)
+            # The claude stream does not always carry the message id on
+            # ``message_delta``; find the only open span (the W5 fixture is
+            # single-turn-per-delta, multi-turn sessions are still safely
+            # updated because each delta updates the latest open span).
+            message_id = ""
+            for candidate in (
+                event.get("message_id"),
+                (event.get("message") or {}).get("id")
+                if isinstance(event.get("message"), dict)
+                else None,
+            ):
+                if isinstance(candidate, str) and candidate:
+                    message_id = candidate
+                    break
+            target = (
+                open_pair_bookkeeping.get(message_id)
+                if message_id and message_id in open_pair_bookkeeping
+                else (
+                    next(iter(open_pair_bookkeeping.values()), None)
+                    if open_pair_bookkeeping
+                    else None
+                )
+            )
+            if target is None:
                 return
-            _fold_message_usage(accumulator, streamed_id, usage_payload)
-            _stamp_message_usage(streamed_id)
+            delta_out = int(usage_payload.get("output_tokens") or 0)
+            target["tokens_out"] += delta_out
+            pair_for_msg_id = (
+                open_pairs.get(message_id)
+                if message_id and message_id in open_pairs
+                else next(iter(open_pairs.values()), None)
+            )
+            if isinstance(pair_for_msg_id, ProviderLLMPair):
+                pair_for_msg_id.llm.set_attribute("cost.tokens_out", target["tokens_out"])
+                pair_for_msg_id.llm.set_attribute(
+                    "gen_ai.usage.output_tokens", target["tokens_out"]
+                )
             return
 
         if event_type == "message_stop":
-            # Close the in-flight pairs. The claude stream does not always
+            # Close any in-flight pairs. The claude stream does not always
             # carry the message id on stop, so close all open pairs —
-            # typical shape is one open message at a time. W5 / H1 — the
-            # ``ProviderLLMPair`` owns the close discipline (inner llm span
-            # first, outer provider span second).
-            for message_id in reversed(list(open_messages)):
-                _close_message(message_id)
-            streamed_message.clear()
+            # typical shape is one open pair at a time. W5 / H1 — the
+            # ``ProviderLLMPair`` owns the close discipline (inner llm
+            # span first, outer provider span second), so the driver just
+            # iterates and calls the helper. W4 / M6 — ``Span.close``
+            # inside the helper owns end-time + active-context reset.
+            for pair in list(open_pairs.values()):
+                _close_provider_llm_pair(pair)
+            open_pairs.clear()
+            open_pair_bookkeeping.clear()
+            return
+
+        if event_type == "assistant":
+            # O5/O6 (OB3) — full assistant message snapshot; the harness's
+            # only payload visibility. ``capture_policy=None`` keeps the
+            # pre-OB3 attribute surface byte-identical.
+            if tracer is not None and capture_policy is not None:
+                _capture_claude_assistant_message(event, open_pairs, capture_policy)
             return
 
         if event_type == "content_block_start":
             content_block = event.get("content_block") or {}
-            if isinstance(content_block, dict) and content_block.get("type") == "tool_use":
-                if content_block.get("name") == "Read" and not parent_tool_use_id:
-                    native_reads.request(
-                        str(content_block.get("id") or ""), content_block.get("input")
+            if content_block.get("type") != "tool_use":
+                return
+            tool_id = str(content_block.get("id") or "")
+            tool_name = str(content_block.get("name") or "unknown")
+            tool_input = content_block.get("input") or {}
+            _note_exec_use(content_block)
+            # HS4 — record the read tool's paths whether or not a tracer is
+            # live. The post-run audit (``audit_read_boundary``) consumes this
+            # list; it is detection over the reads that actually happened.
+            if read_records is not None and tool_name in _CLAUDE_READ_AUDIT_TOOLS:
+                read_records.append(
+                    ToolCallRecord(
+                        sequence=len(read_records) + 1,
+                        tool=tool_name,
+                        signature=f"{tool_name}:{tool_id}",
+                        intent="read",
+                        ok=True,
+                        paths=_read_paths_from_tool_input(tool_input),
                     )
-                _note_tool_use(content_block, _streamed_message_id(event, hint))
+                )
+            if tracer is None:
+                return
+            span = tracer.start_span(
+                "tool.call",
+                parent_span_id=parent_span_id,
+            )
+            span.set_attribute("tool.name", tool_name)
+            span.set_attribute("tool.id", tool_id)
+            span.set_attribute("tool.server", "claude")
+            span.set_attribute("tool.input", tool_input)
+            span.set_attribute("gen_ai.operation.name", "execute_tool")
+            span.set_attribute("gen_ai.tool.name", tool_name)
+            span.set_attribute("gen_ai.tool.call.id", tool_id)
+            enrich_tool_request(span, arguments=tool_input)
+            span.set_attribute("gen_ai.tool.input", redact_tool_payload(tool_input))
+            span.ts_start_ns = time.time_ns()
+            span.__enter__()
+            open_tool_spans[tool_id] = span
+            return
+
+        if event_type == "content_block_stop":
+            # The claude stream does not always emit a separate tool_result
+            # event with the tool_use_id. The W5 fixture does, but older
+            # streams may not — closing on content_block_stop is a safe
+            # approximation; the tool_result handler below overrides when
+            # an explicit tool_result arrives later.
+            index = event.get("index")
+            if not open_tool_spans:
+                return
+            # We do not know which tool id maps to which block index, so
+            # leave the actual close to the tool_result handler. This is a
+            # no-op for the W5 fixture which always carries an explicit
+            # tool_result.
+            del index
             return
 
         if event_type == "tool_result":
-            # The older shape's top-level answer; stream-json carries it as a
-            # block in a ``user`` message. ``content_block_stop`` closes
-            # nothing: a block index does not name a tool id.
-            _note_tool_result(
-                str(event.get("tool_use_id") or ""), event.get("content"), event.get("is_error")
+            tool_use_id = str(event.get("tool_use_id") or "")
+            _record_claude_exec_result(
+                tool_state,
+                pending_execs,
+                tool_use_id,
+                event.get("content"),
+                event.get("is_error"),
             )
-
-    def _handler(accumulator: StreamSpanAccumulator, event: dict[str, Any]) -> None:
-        event_type = event.get("type")
-
-        if event_type == "assistant":
-            _handle_snapshot(accumulator, event)
-            return
-
-        if event_type == "user":
-            _handle_user(event)
-            return
-
-        if event_type == "stream_event":
-            inner = event.get("event")
-            if isinstance(inner, dict):
-                _handle_streaming_api_event(
-                    accumulator,
-                    inner,
-                    event.get("api_message_id"),
-                    parent_tool_use_id=event.get("parent_tool_use_id"),
+            span = open_tool_spans.pop(tool_use_id, None)
+            if span is not None:
+                output = event.get("content") or ""
+                span.ts_end_ns = time.time_ns()
+                enrich_tool_response(span, output=output)
+                span.set_attribute("tool.output", output)
+                span.set_attribute("gen_ai.tool.output", redact_tool_payload(output))
+                span.close()
+                # T1 / D5 — known-verb tools also emit a verb-specific child
+                # span (tool.browse for ``browser``, etc.) for finer-grained
+                # Logfire grouping. Fire-and-forget; no new bookkeeping.
+                tool_name = str(span._attrs.get("tool.name", "unknown"))
+                emit_verb_subevent(
+                    tracer,
+                    parent_span_id=span.span_id,
+                    tool_name=tool_name,
+                    attrs=dict(span._attrs),
                 )
-            return
-
-        if event_type in _CLAUDE_STREAMING_API_EVENTS:
-            _handle_streaming_api_event(accumulator, event)
             return
 
         if event_type == "result":
             payload = event.get("result")
             if isinstance(payload, str):
                 accumulator.set_output(payload)
-            # ``is_error: true`` or an ``error*`` subtype is the provider saying
-            # the turn failed, even when the CLI exits 0 (D4). Keep its message as
-            # the attempt's stream error so ``classify`` fails the attempt and the
-            # retry decision sees the real reason.
-            subtype = event.get("subtype")
-            error_subtype = isinstance(subtype, str) and subtype.strip().lower().startswith("error")
-            if event.get("is_error") is True or error_subtype:
-                message = (
-                    payload
-                    if isinstance(payload, str) and payload.strip()
-                    else (
-                        subtype if isinstance(subtype, str) and subtype.strip() else "error result"
-                    )
-                )
-                accumulator.set_stream_error(message)
             # The ``result`` event's ``usage`` is the authoritative final
             # total — replacing (not absorbing) avoids double-counting the
-            # token usage the per-message events already folded into the
-            # accumulator. W5.7's equivalence test pins this: the streaming
-            # ``AgentResult.usage`` must match the legacy blob parser's
-            # last-line JSON parse. A result without usage (an error result)
-            # keeps what the messages reported; a message after the result
-            # adds nothing.
-            final_usage = event.get("usage")
-            if isinstance(final_usage, dict) and final_usage:
-                accumulator.replace_usage(final_usage)
-            result_seen.append(True)
+            # token usage that ``message_start`` / ``message_delta`` events
+            # already folded into the accumulator.
+            accumulator.replace_usage(event.get("usage") or {})
             cost = event.get("total_cost_usd")
             if isinstance(cost, (int, float)):
                 accumulator.cost_usd = float(cost)
-            _close_answered_messages()
 
     def close_all() -> None:
         """Close any still-open spans in LIFO order.
@@ -1248,18 +912,20 @@ def _claude_stream_event_handler(
         """
         from mergecraft.tracing.tracer import _ACTIVE_SPAN
 
-        # Tool spans are inner-most; close them first. They are never entered,
-        # so ``close`` only stamps the end and emits them.
+        # Tool spans are inner-most; close them first.
         for tool_id in list(open_tool_spans.keys()):
             span = open_tool_spans.pop(tool_id)
             if span is not None:
-                span.close()
-        # W5 / H1 / M2 — one ``ProviderLLMPair`` per message owns both
+                if span._context_token is not None:
+                    span.close()
+        # W5 / H1 / M2 — one ``ProviderLLMPair`` per attempt owns both
         # the inner ``llm.call`` span and the outer ``provider.call`` span
-        # close path. LIFO over the open messages mirrors the close
-        # discipline the inner ``_close_provider_llm_pair`` already enforces.
-        for message_id in reversed(list(open_messages)):
-            _close_message(message_id)
+        # close path. LIFO on the pair dict mirrors the close discipline
+        # the inner ``_close_provider_llm_pair`` already enforces.
+        for key in list(reversed(list(open_pairs.keys()))):
+            pair = open_pairs.pop(key)
+            _close_provider_llm_pair(pair)
+        open_pair_bookkeeping.clear()
         # Defensive: the streaming event order can leave ``_ACTIVE_SPAN``
         # pointing at a closed span because individual ``close`` calls
         # popped the wrong ContextVar frame. Clear the slot so the next
@@ -1269,29 +935,6 @@ def _claude_stream_event_handler(
             _ACTIVE_SPAN.set(None)
 
     return _handler, close_all
-
-
-def _claude_tool_result_spill(
-    env: dict[str, str], init_session_ids: Sequence[str]
-) -> ToolResultSpill | None:
-    """The run's spill directory, from the environment the CLI really gets.
-
-    ``spawn_agent_cli`` hands the CLI ``agent_subprocess_env(env)`` (it may
-    move ``HOME`` to the agent user's home), so the config dir is read from
-    that. No session id, or no config dir, means nothing is exempt.
-    """
-    if not init_session_ids or not init_session_ids[0]:
-        return None
-    try:
-        from mergecraft.utils.privilege import agent_subprocess_env
-
-        config_dir = claude_config_dir(agent_subprocess_env(env))
-    except Exception as exc:
-        logger.debug("claude read boundary: no config dir for the spill exemption: {}", exc)
-        return None
-    if config_dir is None:
-        return None
-    return ToolResultSpill(config_dir=config_dir, session_id=init_session_ids[0])
 
 
 def _resolve_active_tracer() -> Tracer | None:
@@ -1361,11 +1004,6 @@ def _run_claude_once(
         "--verbose",
         "--output-format",
         "stream-json",
-        # The reviewed checkout is untrusted input: load only the run's own
-        # user settings, never project or local setting sources (CLAUDE.md,
-        # .claude/settings*.json, commands, agents, skills, output styles,
-        # .mcp.json), and accept MCP servers only from --mcp-config below.
-        *_claude_isolation_flags(),
         "--mcp-config",
         mcp_config,
         "--disallowedTools",
@@ -1404,13 +1042,20 @@ def _run_claude_once(
 
     tracer = _resolve_active_tracer()
 
+    try:
+        process = spawn_agent_cli(cmd, env=_build_env(ctx), stdin_text=user_prompt)
+    except FileNotFoundError as err:
+        return AgentResult(success=False, error=str(err))
+
+    assert process.stdout is not None
+    assert process.stderr is not None
+
     # OB3 — resolve the content-capture policy only when a tracer is live;
     # the trust tier is ``derive_trust_tier()``'s output carried on the tool
     # state, never an env fallback (D7 — the cap must not be env-defeatable).
     capture_policy = (
         resolve_capture_policy(ctx.tool_state.trust_tier) if tracer is not None else None
     )
-    ctx.tool_state.driver_reports_reads = True
     read_records: list[ToolCallRecord] = []
     handler, close_all_open_spans = _claude_stream_event_handler(
         tracer=tracer,
@@ -1423,149 +1068,164 @@ def _run_claude_once(
         tool_state=ctx.tool_state,
     )
 
-    # HS4 — the session id the run's own ``system`` init event announces names
-    # its tool-result spill directory; no other event's id counts.
-    init_session_ids: list[str] = []
-    cli_env = _build_env(ctx)
+    stderr_text = ""
+    returncode: int = -1
+    # P4 / AR-D2 — drain stderr concurrently from spawn. Reading stdout to EOF
+    # first would deadlock a child that fills the stderr pipe buffer.
+    stderr_drain = start_stderr_drain(process.stderr)
+    watchdog = watchdog_for_process(
+        process,
+        label="claude",
+        interval_s=ctx.idle_timeout_s,
+        accumulator=accumulator,
+        stderr_text=stderr_drain.text,
+        deadline_s=AgentRuntimeEnv().agent_timeout,
+    )
 
-    def session_handler(acc: StreamSpanAccumulator, event: dict[str, Any]) -> None:
-        if (
-            not init_session_ids
-            and event.get("type") == "system"
-            and event.get("subtype") == "init"
-            and isinstance(event.get("session_id"), str)
-        ):
-            init_session_ids.append(event["session_id"].strip())
+    def _watched_handler(acc: StreamSpanAccumulator, event: dict[str, Any]) -> None:
+        watchdog.touch(
+            model_output=event_has_model_output(event), event_type=event_type_name(event)
+        )
         if session is not None:
             session_id = event.get("session_id")
             if isinstance(session_id, str) and session_id.strip():
                 session.setdefault("session_id", session_id.strip())
         handler(acc, event)
 
-    def classify(returncode: int, stderr_text: str) -> AgentResult:
-        # HS4 — detection over the reads that actually happened: any ``Read`` /
-        # ``Glob`` / ``Grep`` path outside the checkout and run tmpdir becomes a
-        # run-record warning naming it. Total and non-throwing — a detection
-        # failure is a debug line, never a failed review.
+    try:
+        with track_process_group(process):
+            try:
+                consume_stream(
+                    raw_stream=process.stdout,
+                    accumulator=accumulator,
+                    handler=_watched_handler,
+                )
+                returncode = wait_or_kill_process_group(
+                    process,
+                    timeout=AgentRuntimeEnv().agent_timeout,
+                )
+            except subprocess.TimeoutExpired:
+                return AgentResult(
+                    success=False,
+                    error="claude CLI timed out",
+                    metadata={"timeout": True, "retryable": True},
+                    usage=accumulator.to_usage(),
+                )
+            finally:
+                # The process group is gone; collect the drained tail so the
+                # reader thread never outlives it.
+                watchdog.stop()
+                stderr_drain.join(timeout=STDERR_DRAIN_JOIN_TIMEOUT_S)
+        stderr_text = stderr_drain.text()
+    finally:
+        watchdog.stop()
+        # Defensive close: the streaming event order does not guarantee
+        # LIFO span closure (e.g. ``message_stop`` before ``tool_result``
+        # for the same assistant turn), so any still-open spans must be
+        # closed here so ``_ACTIVE_SPAN`` does not leak into the next
+        # test's context. See the handler's ``close_all`` docstring.
         try:
-            from mergecraft.mcp.tool_state import primary_repo_state
-
-            audit_read_boundary(
-                read_records,
-                checkout=Path(primary_repo_state(ctx.tool_state).dir),
-                tmpdir=Path(ctx.tmpdir),
-                tool_result_spill=_claude_tool_result_spill(cli_env, init_session_ids),
-            )
+            close_all_open_spans()
         except Exception as exc:
-            logger.debug("claude read boundary audit failed: {}", exc)
+            logger.debug("claude stream handler cleanup failed: {}", exc)
 
-        if returncode == 0 and stderr_text.strip():
-            for line in stderr_text.strip().splitlines()[-_STDERR_TAIL_LINES:]:
-                logger.debug("[claude] {}", line)
+    if watchdog.stalled:
+        diagnostic = watchdog.diagnostic()
+        return AgentResult(
+            success=False,
+            error=diagnostic.render(),
+            metadata=diagnostic.as_metadata(),
+            usage=accumulator.to_usage(),
+        )
 
-        # A stream-recorded error (``result`` with ``is_error: true``) fails the
-        # attempt whatever the exit code; its message is the provider's own and
-        # is what the retry classifier must read.
-        stream_error = accumulator.stream_error
-        if stream_error:
-            kind = classify_provider_error_kind(
-                f"{stream_error}\n{stderr_text}", returncode=returncode
+    # HS4 — detection over the reads that actually happened: any ``Read`` /
+    # ``Glob`` / ``Grep`` path outside the checkout and run tmpdir becomes a
+    # run-record warning naming it. Total and non-throwing — a detection
+    # failure is a debug line, never a failed review.
+    try:
+        from mergecraft.mcp.tool_state import primary_repo_state
+
+        audit_read_boundary(
+            read_records,
+            checkout=Path(primary_repo_state(ctx.tool_state).dir),
+            tmpdir=Path(ctx.tmpdir),
+        )
+    except Exception as exc:
+        logger.debug("claude read boundary audit failed: {}", exc)
+
+    if returncode == 0 and stderr_text.strip():
+        for line in stderr_text.strip().splitlines()[-_STDERR_TAIL_LINES:]:
+            logger.debug("[claude] {}", line)
+
+    # If the streaming read observed at least one parsed event, the
+    # accumulator holds the canonical output and usage. An empty stream
+    # follows the explicit failure path below.
+    if accumulator.parsed_event_count > 0:
+        if returncode != 0:
+            logger.warning(
+                "claude CLI failed (exit={}); stderr={!r}",
+                returncode,
+                stderr_text,
             )
-            logger.warning("claude reported an error (exit={}): {}", returncode, stream_error)
+            retryable = is_retryable_cli_failure(returncode=returncode, stderr=stderr_text)
             return AgentResult(
                 success=False,
                 output=accumulator.final_output,
-                error=f"claude reported an error: {stream_error}",
+                error=_build_claude_failure_error(
+                    returncode=returncode,
+                    stderr=stderr_text,
+                    model=model,
+                    skip_permissions=skip_permissions,
+                ),
                 usage=accumulator.to_usage(),
-                metadata=provider_error_metadata(kind=kind, returncode=returncode),
+                metadata={"retryable": True} if retryable else {},
             )
-
-        # Parsed events supply canonical output and usage. An empty stream
-        # follows the explicit failure path below.
-        if accumulator.parsed_event_count > 0:
-            if returncode != 0:
-                logger.warning(
-                    "claude CLI failed (exit={}); stderr={!r}",
-                    returncode,
-                    stderr_text,
-                )
-                kind = classify_provider_error_kind(stderr_text, returncode=returncode)
-                return AgentResult(
-                    success=False,
-                    output=accumulator.final_output,
-                    error=_build_claude_failure_error(
-                        returncode=returncode,
-                        stderr=stderr_text,
-                        model=model,
-                        skip_permissions=skip_permissions,
-                    ),
-                    usage=accumulator.to_usage(),
-                    metadata=provider_error_metadata(kind=kind, returncode=returncode),
-                )
-            return AgentResult(
-                success=True,
-                output=accumulator.final_output,
-                usage=accumulator.to_usage(),
-            )
-
-        # Zero parsed events is not the same as "nothing went wrong". The CLI can
-        # exit immediately -- a rejected credential, an unrecognised flag, a broken
-        # install -- with its explanation on stderr and a non-zero code. Both are
-        # already in hand here, and both used to be dropped: the run reported only
-        # "claude CLI produced no events", which names a symptom and deletes the
-        # evidence for it. Observed on run 33208727218, where the Claude backstop
-        # engaged correctly and then failed with nothing to diagnose from.
-        #
-        # It also skipped ``is_retryable_cli_failure`` entirely, so a transient
-        # failure was classified non-retryable and the model chain abandoned the
-        # rung after one attempt. Closed issue #445 is the same defect in the codex
-        # driver ("stdout error and turn.failed events are discarded, masking the
-        # real failure"); this is its Claude twin.
-        if stderr_text.strip():
-            for line in stderr_text.strip().splitlines()[-_STDERR_TAIL_LINES:]:
-                logger.warning("[claude] {}", line)
-        if returncode != 0:
-            error = _build_claude_failure_error(
-                returncode=returncode,
-                stderr=stderr_text,
-                model=model,
-                skip_permissions=skip_permissions,
-            )
-        else:
-            # Exited cleanly and said nothing. Rare, and worth distinguishing from
-            # a crash so the reader does not go looking for an exit code.
-            context = _claude_attempt_context(model=model, skip_permissions=skip_permissions)
-            lines = [line for line in stderr_text.strip().splitlines() if line.strip()]
-            detail = (
-                "; stderr tail: " + " | ".join(lines[-_STDERR_TAIL_LINES:])
-                if lines
-                else " (no stderr output)"
-            )
-            error = f"claude CLI produced no events and exited 0 ({context}){detail}"
-        if returncode != 0:
-            kind = classify_provider_error_kind(stderr_text, returncode=returncode)
-            metadata = provider_error_metadata(kind=kind, returncode=returncode)
-        else:
-            metadata = {}
         return AgentResult(
-            success=False,
-            error=error,
+            success=True,
+            output=accumulator.final_output,
             usage=accumulator.to_usage(),
-            metadata=metadata,
         )
 
-    return run_cli_attempt(
-        CliHarnessSpec(
-            label="claude",
-            command=cmd,
-            env=cli_env,
-            accumulator=accumulator,
-            handler=session_handler,
-            classify=classify,
-            close_spans=close_all_open_spans,
-            stdin_text=user_prompt,
-        ),
-        ctx,
+    # Zero parsed events is not the same as "nothing went wrong". The CLI can
+    # exit immediately -- a rejected credential, an unrecognised flag, a broken
+    # install -- with its explanation on stderr and a non-zero code. Both are
+    # already in hand here, and both used to be dropped: the run reported only
+    # "claude CLI produced no events", which names a symptom and deletes the
+    # evidence for it. Observed on run 33208727218, where the Claude backstop
+    # engaged correctly and then failed with nothing to diagnose from.
+    #
+    # It also skipped ``is_retryable_cli_failure`` entirely, so a transient
+    # failure was classified non-retryable and the model chain abandoned the
+    # rung after one attempt. Closed issue #445 is the same defect in the codex
+    # driver ("stdout error and turn.failed events are discarded, masking the
+    # real failure"); this is its Claude twin.
+    if stderr_text.strip():
+        for line in stderr_text.strip().splitlines()[-_STDERR_TAIL_LINES:]:
+            logger.warning("[claude] {}", line)
+    if returncode != 0:
+        error = _build_claude_failure_error(
+            returncode=returncode,
+            stderr=stderr_text,
+            model=model,
+            skip_permissions=skip_permissions,
+        )
+    else:
+        # Exited cleanly and said nothing. Rare, and worth distinguishing from
+        # a crash so the reader does not go looking for an exit code.
+        context = _claude_attempt_context(model=model, skip_permissions=skip_permissions)
+        lines = [line for line in stderr_text.strip().splitlines() if line.strip()]
+        detail = (
+            "; stderr tail: " + " | ".join(lines[-_STDERR_TAIL_LINES:])
+            if lines
+            else " (no stderr output)"
+        )
+        error = f"claude CLI produced no events and exited 0 ({context}){detail}"
+    retryable = is_retryable_cli_failure(returncode=returncode, stderr=stderr_text)
+    return AgentResult(
+        success=False,
+        error=error,
+        usage=accumulator.to_usage(),
+        metadata={"retryable": True} if retryable else {},
     )
 
 

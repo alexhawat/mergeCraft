@@ -15,6 +15,7 @@ behaviour; a stubbed stream cannot exhibit it.
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import io
 import subprocess
@@ -24,8 +25,6 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pytest
 from tests.agents.conftest import make_agent_run_context
-
-from mergecraft.agents import cli_runner
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -80,10 +79,12 @@ class _NullProcessGroup:
 
 
 def _kill(proc: subprocess.Popen[str]) -> None:
-    """Kill + reap so nothing outlives a failing case."""
+    """Best-effort kill + reap so nothing outlives a failing case."""
     if proc.poll() is None:
-        proc.kill()
-    proc.wait(timeout=5)
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            proc.kill()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=5)
     for stream in (proc.stdout, proc.stderr):
         if stream is not None:
             stream.close()
@@ -145,7 +146,7 @@ _DRIVERS = (
     _DriverSpec("codex", "mergecraft.agents.codex", _invoke_codex, "codex CLI timed out"),
     _DriverSpec("gemini", "mergecraft.agents.gemini", _invoke_gemini, "gemini CLI timed out"),
     _DriverSpec(
-        "opencode", "mergecraft.agents.opencode", _invoke_opencode, "opencode CLI timed out"
+        "opencode", "mergecraft.agents.opencode", _invoke_opencode, "opencode run timed out"
     ),
 )
 _DRIVER_IDS = tuple(spec.name for spec in _DRIVERS)
@@ -179,17 +180,17 @@ def _patch_driver(
     wait_raises: bool = False,
 ) -> None:
     module = importlib.import_module(spec.module_name)
-    monkeypatch.setattr(cli_runner, "spawn_agent_cli", lambda *_a, **_k: child)
+    monkeypatch.setattr(module, "spawn_agent_cli", lambda *_a, **_k: child)
     if hasattr(module, "_build_env"):
         monkeypatch.setattr(module, "_build_env", lambda _ctx: {})
-    monkeypatch.setattr(cli_runner, "track_process_group", _NullProcessGroup)
+    monkeypatch.setattr(module, "track_process_group", _NullProcessGroup)
 
     def _wait(process: Any, *, timeout: float | None = None) -> int:
         if wait_raises:
             raise subprocess.TimeoutExpired(cmd=spec.name, timeout=timeout or 1)
         return process.wait(timeout=timeout)
 
-    monkeypatch.setattr(cli_runner, "wait_or_kill_process_group", _wait)
+    monkeypatch.setattr(module, "wait_or_kill_process_group", _wait)
 
 
 def _run_in_thread(call: Callable[[], Any], *, bound_s: float) -> tuple[dict[str, Any], Any]:
@@ -282,9 +283,7 @@ def test_driver_timeout_path_still_returns_when_stderr_is_filled(
 
 
 def _shared_module() -> Any:
-    from mergecraft.agents import shared
-
-    return shared
+    return importlib.import_module("mergecraft.agents.shared")
 
 
 def _drain_helper() -> Any:
@@ -418,14 +417,10 @@ def test_text_returns_tail_while_the_reader_is_still_appending() -> None:
             "reader still active (the path this pin targets)"
         )
 
-        probes = range(_SNAPSHOT_PROBES)
-        assert probes
-        for _ in probes:
+        for _ in range(_SNAPSHOT_PROBES):
             snapshot = drain.text()
             assert isinstance(snapshot, str)
-            lines = snapshot.splitlines()
-            assert lines, "the reader produced no snapshot lines"
-            for line in lines:
+            for line in snapshot.splitlines():
                 assert line.startswith("line-"), f"torn snapshot line: {line!r}"
     finally:
         stop.set()

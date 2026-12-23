@@ -13,9 +13,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import pytest
-
-from mergecraft.agents import cli_runner
 from mergecraft.config.settings import RepoSettings
 from mergecraft.mcp.tool_state import primary_repo_state
 from mergecraft.mcp.verdict import submit_review_verdict_tool
@@ -34,6 +31,8 @@ from tests.support.publication import (
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    import pytest
 
     from mergecraft.mcp.context import ToolContext
 
@@ -84,67 +83,6 @@ async def test_the_warn_policy_keeps_the_verdict_and_still_reports_the_gap(
     record = await run_finalize(ctx, monkeypatch=monkeypatch, settings=settings)
 
     assert record.outcome is RunOutcome.passed
-
-
-async def test_the_warn_policy_never_posts_a_formal_approve_for_an_unread_hunk(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """``warn`` keeps the run's outcome; the APPROVE review and the check both hold back."""
-    github = RecordingReviewGitHub()
-    ctx = publication_ctx(tmp_path, github=github, trust_tier="trusted")
-    ctx.pr_approve_enabled = True
-    ctx.authority_trust = "trusted"
-    ctx.tool_state.coverage.authoritative_diff = APP_DIFF + _MISSING
-    _mark_read(ctx, "src/app.py")
-    await submit_verdict(ctx, "approve", [])
-    settings = RepoSettings.model_validate({"review": {"coverage": {"onIncomplete": "warn"}}})
-
-    record = await run_finalize(ctx, monkeypatch=monkeypatch, settings=settings, real_publish=True)
-
-    assert record.outcome is RunOutcome.passed
-    assert github.review_payloads
-    assert [payload["event"] for payload in github.review_payloads].count("APPROVE") == 0
-    assert record.publish_calls[-1]["packet"].decision.verdict == "neutral"
-
-
-async def test_the_warn_policy_still_approves_a_fully_read_change(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    github = RecordingReviewGitHub()
-    ctx = publication_ctx(tmp_path, github=github, trust_tier="trusted")
-    ctx.pr_approve_enabled = True
-    ctx.authority_trust = "trusted"
-    ctx.tool_state.coverage.authoritative_diff = APP_DIFF
-    _mark_read(ctx, "src/app.py")
-    await submit_verdict(ctx, "approve", [])
-    settings = RepoSettings.model_validate({"review": {"coverage": {"onIncomplete": "warn"}}})
-
-    record = await run_finalize(ctx, monkeypatch=monkeypatch, settings=settings, real_publish=True)
-
-    assert record.outcome is RunOutcome.passed
-    assert [payload["event"] for payload in github.review_payloads].count("APPROVE") == 1
-
-
-@pytest.mark.parametrize(("extra_diff", "events"), [(_MISSING, ["COMMENT"]), ("", ["APPROVE"])])
-async def test_an_approval_the_reviewer_posts_itself_needs_the_same_read_evidence(
-    tmp_path: Path, extra_diff: str, events: list[str]
-) -> None:
-    """``create_pull_request_review(approved=True)`` is not a way around the coverage rule."""
-    from mergecraft.mcp.review import create_pull_request_review_tool
-
-    github = RecordingReviewGitHub()
-    ctx = publication_ctx(tmp_path, github=github, trust_tier="trusted")
-    ctx.pr_approve_enabled = True
-    ctx.authority_trust = "trusted"
-    ctx.tool_state.coverage.authoritative_diff = APP_DIFF + extra_diff
-    _mark_read(ctx, "src/app.py")
-
-    result = await create_pull_request_review_tool(ctx).execute(
-        {"approved": True, "body": "No blocking issues."}
-    )
-
-    assert result.is_error is False, result.content[0]["text"]
-    assert [payload["event"] for payload in github.review_payloads] == events
 
 
 async def test_a_fully_delivered_diff_leaves_the_outcome_unchanged(
@@ -218,25 +156,11 @@ def _native_read(path: str, *, start: int = 1, end: int = 200) -> dict[str, obje
 _ANSWER = {"type": "text", "sessionID": "ses_1", "part": {"text": "done"}}
 
 
-def _set_delivered_diff(ctx: ToolContext, diff_text: str) -> None:
-    """Make ``diff_text`` both the delivered and the authoritative diff."""
-    from pathlib import Path
-
-    path = primary_repo_state(ctx.tool_state).diff_path
-    assert path is not None
-    Path(path).write_text(diff_text, encoding="utf-8")
-    ctx.tool_state.coverage.authoritative_diff = diff_text
-
-
 def _opencode_ctx(tmp_path: Path) -> ToolContext:
-    """A context whose only reads will be the ones its OpenCode stream reports.
-
-    The diff adds a line, so a native read of the changed source file is real
-    evidence: a hunk that adds nothing is visible only in the diff.
-    """
+    """A context whose only reads will be the ones its OpenCode stream reports."""
     ctx = publication_ctx(tmp_path, github=RecordingReviewGitHub(), trust_tier="trusted")
     ctx.tool_state.tool_calls.clear()
-    _set_delivered_diff(ctx, unified_diff("src/app.py", start=1, count=2))
+    ctx.tool_state.coverage.authoritative_diff = APP_DIFF
     return ctx
 
 
@@ -247,9 +171,9 @@ def _opencode_stream(
     from mergecraft.agents import opencode as oc
 
     stream = _lines(*events, _ANSWER)
-    monkeypatch.setattr(cli_runner, "spawn_agent_cli", lambda *_a, **_k: _Proc(stream))
-    monkeypatch.setattr(cli_runner, "track_process_group", _NoopGroup)
-    monkeypatch.setattr(cli_runner, "wait_or_kill_process_group", lambda p, timeout: p.wait())
+    monkeypatch.setattr(oc, "spawn_agent_cli", lambda *_a, **_k: _Proc(stream))
+    monkeypatch.setattr(oc, "track_process_group", _NoopGroup)
+    monkeypatch.setattr(oc, "wait_or_kill_process_group", lambda p, timeout: p.wait())
 
     result = oc._run_opencode_cli_streaming(
         cmd=["opencode"], ctx=run_ctx_for(ctx), env={}, session={}

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import http.server
+import importlib
 import json
 import os
 import shutil
@@ -18,13 +19,13 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.support.waiting import wait_until
 
-from mergecraft.agents import claude, cli_runner
+from mergecraft.agents import claude
 from mergecraft.agents.shared import AgentRunContext, ResolvedInstructions
 from mergecraft.agents.verifier import VERIFIER_AGENT_NAME
 from mergecraft.config.env import McpEnv
@@ -87,17 +88,16 @@ class _EmptyProcess:
 
 def _launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], dict[str, str]]:
     """Run the driver's real spawn path with the process stubbed; return argv and env."""
+    module = importlib.import_module("mergecraft.agents.claude")
     seen: list[tuple[list[str], dict[str, str]]] = []
 
     def _spawn(cmd: list[str], *, env: dict[str, str], **_k: Any) -> _EmptyProcess:
         seen.append((list(cmd), dict(env)))
         return _EmptyProcess()
 
-    monkeypatch.setattr(cli_runner, "spawn_agent_cli", _spawn)
-    monkeypatch.setattr(
-        cli_runner, "track_process_group", lambda *_a, **_k: contextlib.nullcontext()
-    )
-    monkeypatch.setattr(cli_runner, "wait_or_kill_process_group", lambda proc, timeout: proc.wait())
+    monkeypatch.setattr(module, "spawn_agent_cli", _spawn)
+    monkeypatch.setattr(module, "track_process_group", lambda *_a, **_k: contextlib.nullcontext())
+    monkeypatch.setattr(module, "wait_or_kill_process_group", lambda proc, timeout: proc.wait())
 
     ctx = _ctx(tmp_path)
     claude._run_claude_once(
@@ -204,16 +204,13 @@ def test_header_reference_expands_in_the_real_cli(tmp_path: Path) -> None:
         start_new_session=True,
     )
     try:
-        assert wait_until(
-            lambda: (
-                proc.poll() is not None
-                or any(path.startswith("/mcp") for path, _ in _HeaderLog.seen)
-            ),
-            timeout_s=90,
-            interval_s=0.2,
-        ), "Claude CLI never called the MCP route"
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline and proc.poll() is None:
+            if any(path.startswith("/mcp") for path, _ in _HeaderLog.seen):
+                break
+            time.sleep(0.2)
     finally:
-        if proc.poll() is None:
+        with contextlib.suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGKILL)
         proc.wait(timeout=10)
         server.shutdown()

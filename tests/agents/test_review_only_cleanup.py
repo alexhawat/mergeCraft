@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import subprocess
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pytest
 from fastapi.testclient import TestClient
@@ -53,7 +53,6 @@ def test_rpc_surfaces_omit_abandoned_write_tools(tmp_path: Path, signed: bool, p
                 route, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
             ).json()
             assert not _REMOVED.intersection(t["name"] for t in listed["result"]["tools"])
-            assert _REMOVED
             for name in _REMOVED:
                 result = client.post(
                     route,
@@ -91,19 +90,19 @@ async def test_dirty_online_review_does_not_request_a_commit(
 def test_missing_claude_binary_does_not_try_buffered_execution(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from mergecraft.agents import claude, shared
+    from mergecraft.agents import claude
 
     calls: list[object] = []
 
     def missing(*args: object, **kwargs: object) -> object:
         raise FileNotFoundError("missing test claude")
 
-    def buffered(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+    def buffered(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
         calls.append(args)
         return subprocess.CompletedProcess(args, 0, stdout='{"result": "fake success"}', stderr="")
 
-    monkeypatch.setattr(shared.subprocess, "Popen", missing)
-    monkeypatch.setattr(shared.subprocess, "run", buffered)
+    monkeypatch.setattr(claude, "spawn_agent_cli", missing)
+    monkeypatch.setattr(claude.subprocess, "run", buffered)
     result = claude._run_claude_once(
         cli="/missing/claude",
         prompt="review",
