@@ -10,6 +10,8 @@ from mergecraft.analyzers.parsers._common import (
     load_json,
     map_confidence,
     map_native_severity,
+    require_fields,
+    require_rows,
     resolve_repo_relative_path,
     taxonomy_category,
 )
@@ -46,6 +48,12 @@ def parse_ember_template_lint_json(
     raw: str, *, manifest: AnalyzerManifest, repo_root: Path
 ) -> list[Finding]:
     payload = load_json(raw)
+    if isinstance(payload, dict) and payload:
+        for path, messages in payload.items():
+            require_rows(messages, path)
+    else:
+        for row in require_rows(payload):
+            require_fields(row, messages=list)
     if not isinstance(payload, dict | list):
         msg = "ember-template-lint JSON output must be an object or array"
         raise ValueError(msg)

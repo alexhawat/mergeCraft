@@ -8,6 +8,7 @@ from mergecraft.analyzers.finding import Finding, make_finding
 from mergecraft.analyzers.parsers._common import (
     map_confidence,
     map_native_severity,
+    require_fields,
     require_json_object,
     resolve_repo_relative_path,
     taxonomy_category,
@@ -21,6 +22,11 @@ if TYPE_CHECKING:
 
 def parse_trivy_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) -> list[Finding]:
     payload = require_json_object(raw, what="trivy JSON output")
+    # Trivy omits Results on a clean target (json:",omitempty").
+    if "Results" in payload:
+        require_fields(payload, Results=list)
+    else:
+        require_fields(payload, SchemaVersion=int)
 
     category = taxonomy_category(manifest)
     findings: list[Finding] = []

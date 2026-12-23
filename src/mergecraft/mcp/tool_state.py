@@ -233,6 +233,7 @@ class AnalyzerStatusRow:
     status: str
     reason: str | None = None
     finding_count: int = 0
+    could_not_run: bool = False
 
 
 @dataclass(frozen=True, slots=True)

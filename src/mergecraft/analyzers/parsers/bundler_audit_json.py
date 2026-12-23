@@ -9,6 +9,7 @@ from mergecraft.analyzers.parsers._common import (
     coerce_optional_line,
     map_confidence,
     map_native_severity,
+    require_fields,
     require_json_object,
     taxonomy_category,
 )
@@ -44,6 +45,7 @@ def parse_bundler_audit_json(
 ) -> list[Finding]:
     _ = repo_root
     payload = require_json_object(raw, what="bundler-audit JSON output")
+    require_fields(payload, results=list)
 
     category = taxonomy_category(manifest)
     findings: list[Finding] = []

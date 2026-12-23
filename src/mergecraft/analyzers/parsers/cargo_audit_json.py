@@ -8,6 +8,7 @@ from mergecraft.analyzers.finding import Finding, make_finding
 from mergecraft.analyzers.parsers._common import (
     map_confidence,
     map_native_severity,
+    require_fields,
     require_json_object,
     resolve_repo_relative_path,
     taxonomy_category,
@@ -66,6 +67,8 @@ def parse_cargo_audit_json(
     raw: str, *, manifest: AnalyzerManifest, repo_root: Path
 ) -> list[Finding]:
     payload = require_json_object(raw, what="cargo-audit JSON output")
+    require_fields(payload, vulnerabilities=dict)
+    require_fields(payload["vulnerabilities"], list=list)
 
     category = taxonomy_category(manifest)
     path = _lockfile_path(payload, repo_root=repo_root)

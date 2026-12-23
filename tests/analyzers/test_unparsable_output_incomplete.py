@@ -197,6 +197,8 @@ def test_empty_output_for_other_analyzers_stays_a_did_not_run_skip(
     assert result.skipped is True
     assert result.tool_error is False
     assert "did not run" in (result.skip_reason or "")
+    assert result.could_not_run
+    assert pipeline.catalog_scan_status(_pipeline_state(tmp_path, monkeypatch, result)) == "incomplete"
 
 
 def test_a_parsed_clean_scan_is_clean(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

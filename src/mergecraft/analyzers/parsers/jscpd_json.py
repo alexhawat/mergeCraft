@@ -9,6 +9,7 @@ from mergecraft.analyzers.parsers._common import (
     coerce_line,
     map_confidence,
     map_native_severity,
+    require_fields,
     require_json_object,
     resolve_repo_relative_path,
     taxonomy_category,
@@ -33,6 +34,7 @@ def _file_span(entry: object, *, repo_root: Path) -> tuple[str, int, int]:
 
 def parse_jscpd_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) -> list[Finding]:
     payload = require_json_object(raw, what="jscpd JSON output")
+    require_fields(payload, duplicates=list)
 
     category = taxonomy_category(manifest)
     findings: list[Finding] = []

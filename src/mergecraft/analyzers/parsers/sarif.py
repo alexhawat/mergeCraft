@@ -13,6 +13,7 @@ from mergecraft.analyzers.parsers._common import (
     coerce_line,
     map_confidence,
     map_native_severity,
+    require_fields,
     require_json_object,
     resolve_path_and_origin,
     taxonomy_category,
@@ -226,6 +227,7 @@ def _parse_run(
 def parse_sarif(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) -> list[Finding]:
     """Parse SARIF 2.1.0 text into normalized findings."""
     document = require_json_object(raw, what="SARIF document")
+    require_fields(document, runs=list)
     if document.get("version") != "2.1.0":
         runs = document.get("runs")
         if not isinstance(runs, list) or not runs:

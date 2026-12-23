@@ -38,6 +38,7 @@ async def test_files_api_rename_roundtrips_scope(
                         "filename": filename,
                         "previous_filename": previous,
                         "status": "renamed",
+                        "sha": "same",
                         "patch": patch,
                         "additions": int(patch is not None),
                         "deletions": int(patch is not None),
@@ -49,7 +50,12 @@ async def test_files_api_rename_roundtrips_scope(
     required, allowed = await pull_request_path_expectations(ctx, pull_number=42)
     assert required == {filename}
     assert allowed == {previous, filename}
-    diff = await _diff_from_pull_files(ctx, pull_number=42)
+    ctx.scm.get.side_effect = [
+        ctx.scm.get.return_value,
+        {"merge_base_commit": {"sha": "common"}},
+        {"sha": "same"},
+    ]
+    diff = await _diff_from_pull_files(ctx, pull_number=42, base_sha="base", head_sha="head")
     assert set(changed_paths_from_diff(diff)) == {previous, filename}
     assert "rename from " in diff
     assert "rename to " in diff

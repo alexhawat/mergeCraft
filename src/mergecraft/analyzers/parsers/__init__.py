@@ -99,7 +99,11 @@ def parse_output(
     repo_root: Path,
 ) -> list[Finding]:
     """Parse analyzer output text using the manifest's configured parser."""
-    return get_parser(manifest.parser)(raw, manifest=manifest, repo_root=repo_root)
+    findings = get_parser(manifest.parser)(raw, manifest=manifest, repo_root=repo_root)
+    if any(not finding.path.strip() for finding in findings):
+        msg = "analyzer output contains an empty finding path"
+        raise ValueError(msg)
+    return findings
 
 
 __all__ = ["get_parser", "parse_output"]

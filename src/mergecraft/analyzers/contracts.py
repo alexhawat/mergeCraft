@@ -272,6 +272,7 @@ def _run_oasdiff(
                 skipped=True,
                 skip_reason=reason,
                 tool_error=run.tool_error,
+                could_not_run=not run.tool_error,
             )
         if not run.raw.strip():
             if run.exit_code:
@@ -345,6 +346,7 @@ def _run_squawk(
             skipped=True,
             skip_reason=reason,
             tool_error=run.tool_error,
+            could_not_run=not run.tool_error,
         )
     if not run.raw.strip():
         if run.exit_code:
@@ -444,6 +446,7 @@ def _run_buf(
                 skipped=True,
                 skip_reason=reason,
                 tool_error=breaking.tool_error,
+                could_not_run=not breaking.tool_error,
             )
         # buf exits non-zero both for reported annotations and for a failed
         # build; only JSON annotation rows mean the comparison actually ran.
@@ -471,11 +474,13 @@ def _run_buf(
         )
         if lint.raw is None:
             logger.info("{} lint did not run: {}", manifest.id, lint.reason)
-            if lint.tool_error:
-                return AdapterRunResult(
-                    findings=findings, skipped=True, skip_reason=lint.reason, tool_error=True
-                )
-            continue
+            return AdapterRunResult(
+                findings=findings,
+                skipped=True,
+                skip_reason=lint.reason,
+                tool_error=lint.tool_error,
+                could_not_run=not lint.tool_error,
+            )
         if lint.exit_code and not _reported_json_rows(lint.raw):
             return tool_error_result(manifest.id, lint.exit_code, findings=findings)
         findings.extend(parse_buf_lint_json(lint.raw, manifest=manifest, repo_root=repo_root))

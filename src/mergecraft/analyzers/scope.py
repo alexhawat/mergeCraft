@@ -403,10 +403,12 @@ def apply_scope_exceptions(
     repo_root: Path | None = None,
     scope: DiffScope | None = None,
     ledger: DispositionLedger | None = None,
+    changed_paths: list[str] | None = None,
 ) -> list[Finding]:
     """Keep findings on changed hunks or on explicit PR-scope exception paths."""
     _ = repo_root
     scope = scope if scope is not None else parse_diff_scope(diff_text)
+    withheld = set(changed_paths or ()) - scope.hunk_ranges.keys()
     kept: list[Finding] = []
     for finding in findings:
         # Project-level findings have no line; their path is often a config
@@ -420,6 +422,8 @@ def apply_scope_exceptions(
         on_hunk = _line_intersects_hunks(finding.path, finding.start_line, finding.end_line, scope)
         if on_hunk or _matches_scope_exception(finding.path, scope):
             kept.append(finding)
+        elif ledger is not None and finding.path in withheld:
+            ledger.record_withheld(finding)
         else:
             _record_out_of_scope(ledger, finding)
     return kept
@@ -564,6 +568,7 @@ def scope_findings(
     learnings_text: str = "",
     scope: DiffScope | None = None,
     ledger: DispositionLedger | None = None,
+    changed_paths: list[str] | None = None,
 ) -> list[Finding]:
     """Apply diff scoping, exceptions, generated policy, and withdrawn suppression."""
     parsed = scope if scope is not None else parse_diff_scope(diff_text)
@@ -573,6 +578,7 @@ def scope_findings(
         repo_root=repo_root,
         scope=parsed,
         ledger=ledger,
+        changed_paths=changed_paths,
     )
     scoped = filter_generated_scope(scoped, diff_text=diff_text, scope=parsed, ledger=ledger)
     return suppress_withdrawn_findings(scoped, learnings_text, ledger=ledger)

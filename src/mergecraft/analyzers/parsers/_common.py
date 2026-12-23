@@ -140,6 +140,28 @@ def _relative_to_root(path: Path, repo_root: Path) -> str | None:
         return None
 
 
+def require_rows(rows: object, key: str = "report") -> list[dict[str, Any]]:
+    """Require an array of objects, including a valid empty report."""
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        msg = f"expected JSON array of objects for {key}"
+        raise ValueError(msg)
+    return rows
+
+
+def require_fields(row: object, **fields: type) -> None:
+    """Reject missing or mistyped report keys before building any findings."""
+    if not isinstance(row, dict):
+        msg = "expected a JSON object"
+        raise ValueError(msg)
+    for name, kind in fields.items():
+        value = row.get(name)
+        if not isinstance(value, kind) or (isinstance(value, str) and not value.strip()):
+            msg = f"expected JSON field {name} of type {kind.__name__}"
+            raise ValueError(msg)
+        if kind is list:
+            require_rows(value, name)
+
+
 def load_json(raw: str) -> object:
     """Parse JSON from ``raw`` or raise ``ValueError``.
 
@@ -264,7 +286,8 @@ def load_jsonl_objects(raw: str) -> list[dict[str, Any]]:
         msg = "expected JSONL objects"
         raise ValueError(msg)
     if payload in ({}, []):
-        return []
+        msg = "expected JSONL records"
+        raise ValueError(msg)
     if isinstance(payload, list):
         rows: list[dict[str, Any]] = []
         for item in payload:

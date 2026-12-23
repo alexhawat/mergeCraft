@@ -95,8 +95,9 @@ def test_json_object_parser_raises_on_garbage(tool_id: str, parser_id: str, raw:
 
 
 @pytest.mark.parametrize(("tool_id", "parser_id"), _JSON_OBJECT_TOOLS)
-def test_json_object_parser_empty_object_is_clean(tool_id: str, parser_id: str) -> None:
-    assert _parse(parser_id, "{}", tool_id=tool_id) == []
+def test_json_object_parser_requires_report_keys(tool_id: str, parser_id: str) -> None:
+    with pytest.raises(ValueError, match="JSON"):
+        _parse(parser_id, "{}", tool_id=tool_id)
 
 
 @pytest.mark.parametrize(("tool_id", "parser_id"), _JSON_OBJECT_OR_ARRAY)
@@ -107,7 +108,7 @@ def test_ember_parser_raises_on_garbage(tool_id: str, parser_id: str, raw: str) 
 
 
 @pytest.mark.parametrize(("tool_id", "parser_id"), _JSON_OBJECT_OR_ARRAY)
-@pytest.mark.parametrize("raw", ["[]", "{}"])
+@pytest.mark.parametrize("raw", ["[]"])
 def test_ember_parser_empty_document_is_clean(tool_id: str, parser_id: str, raw: str) -> None:
     assert _parse(parser_id, raw, tool_id=tool_id) == []
 

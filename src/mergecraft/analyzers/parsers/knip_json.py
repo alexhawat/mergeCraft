@@ -9,6 +9,7 @@ from mergecraft.analyzers.parsers._common import (
     coerce_line,
     map_confidence,
     map_native_severity,
+    require_fields,
     require_json_object,
     resolve_repo_relative_path,
     taxonomy_category,
@@ -63,6 +64,15 @@ def _issue_finding(
 
 def parse_knip_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) -> list[Finding]:
     payload = require_json_object(raw, what="knip JSON output")
+    if "issues" in payload or "files" not in payload:
+        require_fields(payload, issues=list)
+    if "files" in payload:
+        files = payload["files"]
+        if not isinstance(files, list) or any(
+            not isinstance(path, str) or not path for path in files
+        ):
+            msg = "expected JSON array of file names"
+            raise ValueError(msg)
 
     category = taxonomy_category(manifest)
     findings: list[Finding] = []

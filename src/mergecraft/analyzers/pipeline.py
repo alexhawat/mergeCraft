@@ -248,9 +248,17 @@ def _build_pre_merge_summary(
         dispositions = ledger.row_summary()
         if dispositions:
             parts.append(dispositions)
+    missing = incomplete_analyzers(rows)
+    if missing:
+        parts.append(f"incomplete ({', '.join(missing)})")
     parts.extend(base_comparison_notes)
     parts.append(f"lock {lockfile_digest_value}")
     return "; ".join(parts)
+
+
+def incomplete_analyzers(rows: Sequence[AnalyzerStatusRow]) -> list[str]:
+    """List selected analyzers that supplied no verdict, including timeouts."""
+    return [row.id for row in rows if row.could_not_run or row.status == "tool-error"]
 
 
 def catalog_scan_status(state: AnalyzerRunState) -> CatalogScanStatus:
@@ -269,7 +277,7 @@ def catalog_scan_status(state: AnalyzerRunState) -> CatalogScanStatus:
         return CatalogScanStatus.UNAVAILABLE
     if state.findings:
         return CatalogScanStatus.FINDINGS
-    if any(row.status == "tool-error" for row in state.analyzers):
+    if incomplete_analyzers(state.analyzers):
         return CatalogScanStatus.INCOMPLETE
     return CatalogScanStatus.CLEAN
 
@@ -403,6 +411,7 @@ def run_analyzer_pipeline(
     settings_resolved_from: str | None = None,
     settings_detail: str | None = None,
     adapter_diff_text: str = "",
+    full_changed_paths: list[str] | None = None,
     learnings_text: str | None = None,
     memory_root: Path | None = None,
     local_review: bool = False,
@@ -580,7 +589,12 @@ def run_analyzer_pipeline(
                 elif isinstance(result, (KeyError, OSError, ValueError)):
                     logger.info("analyzer {} unavailable: {}", manifest.id, result)
                     rows.append(
-                        AnalyzerStatusRow(id=manifest.id, status="unavailable", reason=str(result))
+                        AnalyzerStatusRow(
+                            id=manifest.id,
+                            status="unavailable",
+                            reason=str(result),
+                            could_not_run=True,
+                        )
                     )
                     run_attrs["analyzer.exit_code"] = 1
                     run_attrs["analyzer.findings_count"] = 0
@@ -596,6 +610,7 @@ def run_analyzer_pipeline(
                                 id=manifest.id,
                                 status="tool-error" if result.tool_error else "unavailable",
                                 reason=result.skip_reason,
+                                could_not_run=result.could_not_run,
                             )
                         )
                         run_attrs["analyzer.skipped"] = True
@@ -641,6 +656,9 @@ def run_analyzer_pipeline(
                 learnings_text=pinned_learnings,
                 scope=diff_scope,
                 ledger=ledger,
+                changed_paths=full_changed_paths
+                if full_changed_paths is not None
+                else changed_files,
             )
         else:
             scoped = suppress_withdrawn_findings(raw_findings, pinned_learnings, ledger=ledger)

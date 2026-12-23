@@ -21,6 +21,7 @@ from mergecraft.analyzers.parsers._common import (
     map_confidence,
     map_native_severity,
     read_repo_text,
+    require_fields,
     require_json_object,
     resolve_repo_relative_path,
     taxonomy_category,
@@ -53,6 +54,7 @@ def _location(diagnostic: dict[str, Any]) -> tuple[str, list[Any] | None, str | 
 def parse_biome_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) -> list[Finding]:
     """Parse a Biome JSON report; a document without ``diagnostics`` raises ``ValueError``."""
     document = require_json_object(raw, what="biome JSON report")
+    require_fields(document, diagnostics=list)
     diagnostics = document.get("diagnostics")
     if not isinstance(diagnostics, list):
         msg = "biome JSON report has no diagnostics array"

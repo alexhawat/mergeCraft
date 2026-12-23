@@ -9,6 +9,7 @@ from mergecraft.analyzers.parsers._common import (
     coerce_line,
     map_confidence,
     map_native_severity,
+    require_fields,
     require_json_object,
     resolve_repo_relative_path,
     taxonomy_category,
@@ -31,6 +32,7 @@ def parse_prisma_lint_json(
     raw: str, *, manifest: AnalyzerManifest, repo_root: Path
 ) -> list[Finding]:
     payload = require_json_object(raw, what="prisma-lint JSON output")
+    require_fields(payload, violations=list)
     category = taxonomy_category(manifest)
     findings: list[Finding] = []
     for item in _violations(payload):

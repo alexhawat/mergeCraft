@@ -10,6 +10,7 @@ from mergecraft.analyzers.parsers._common import (
     coerce_line,
     map_confidence,
     map_native_severity,
+    require_rows,
     resolve_repo_relative_path,
     taxonomy_category,
 )
@@ -25,6 +26,7 @@ def parse_shellcheck_json(
 ) -> list[Finding]:
     _ = repo_root
     payload = json.loads(raw)
+    require_rows(payload)
     if not isinstance(payload, list):
         msg = "shellcheck JSON output must be an array"
         raise ValueError(msg)

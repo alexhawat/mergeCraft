@@ -318,6 +318,39 @@ def reveal_hidden_text(
     return "".join(out), tuple(dict.fromkeys(unreadable))
 
 
+def source_pointers(text: str) -> list[str]:
+    """Find source post-images replaced by a small Git LFS pointer.
+
+    A new pointer must add the signature at line one. An existing pointer
+    changes its object id, leaving the signature as context or outside the hunk.
+    """
+    signature = "version https://git-lfs.github.com/spec/v1"
+    if f"+{signature}" not in text:
+        return []
+    paths: list[str] = []
+    for section in parse_diff(text).files:
+        if not section.path or not is_source_path(section.path):
+            continue
+        hunk = re.search(r"^@@ -[01](?:,\d+)? \+1(?:,\d+)? @@.*$", section.text, re.MULTILINE)
+        if not hunk:
+            continue
+        lines = section.text[hunk.end() :].splitlines()
+        image = [line[1:] for line in lines if line.startswith(("+", " "))]
+        if (
+            image
+            and image[0] == signature
+            and f"-{signature}" not in lines
+            and len("\n".join(image).encode()) < 1024
+        ):
+            paths.append(section.path)
+    return paths
+
+
+def pointer_limitations(text: str) -> tuple[str, ...]:
+    """Name source files whose content is stored outside the reviewed diff."""
+    return tuple(f"large-file pointer not reviewed: {path}" for path in source_pointers(text))
+
+
 def review_diff(args: list[str], run: Callable[[list[str]], str]) -> tuple[str, tuple[str, ...]]:
     """Return the diff of *args* as a reviewer sees it, and the paths left unreadable.
 
@@ -334,9 +367,10 @@ def review_diff(args: list[str], run: Callable[[list[str]], str]) -> tuple[str, 
     """
     # ``.gitmodules`` in the reviewed tree can ask Git to leave a submodule out.
     args = [*args, "--ignore-submodules=none"]
-    return reveal_hidden_text(
+    text, unreadable = reveal_hidden_text(
         run(["diff", *args]), lambda specs: run(["diff", "--text", *args, "--", *specs])
     )
+    return text, (*unreadable, *source_pointers(text))
 
 
 __all__ = ["is_source_path", "reveal_hidden_text", "review_diff"]

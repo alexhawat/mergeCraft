@@ -10,6 +10,7 @@ from mergecraft.analyzers.parsers._common import (
     coerce_line,
     map_confidence,
     map_native_severity,
+    require_fields,
     resolve_repo_relative_path,
     taxonomy_category,
 )
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
 
 def parse_pyright_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) -> list[Finding]:
     payload = json.loads(raw)
+    require_fields(payload, generalDiagnostics=list)
     if not isinstance(payload, dict):
         msg = "pyright JSON output must be an object"
         raise ValueError(msg)

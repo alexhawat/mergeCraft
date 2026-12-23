@@ -62,7 +62,7 @@ def test_report_shape(parser: str, clean: str, tmp_path: Path) -> None:
     parse = get_parser(parser)
     assert parse(clean, manifest=manifest, repo_root=tmp_path) == []
     for raw in ("{}", '{"error":"x"}', "null", "[1]", '{"Results":"x"}', '{"results":{}}'):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match=r"."):
             parse(raw, manifest=manifest, repo_root=tmp_path)
 
 
@@ -81,3 +81,62 @@ def test_missing_selected_tool_is_named(status: str) -> None:
     ctx: Any = SimpleNamespace(tool_state=SimpleNamespace(analyzer_run=state))
     assert catalog_scan_status(state) == "incomplete"
     assert _catalog_unavailable_banner(ctx) == "analyzers: incomplete (mypy)"
+
+
+def test_withheld_hit_is_named_without_its_contents(tmp_path: Path) -> None:
+    from mergecraft.analyzers.dispositions import DispositionLedger
+    from mergecraft.analyzers.scope import scope_findings
+
+    parse = get_parser("ruff_json")
+    findings = parse(
+        '[{"filename":"ignored.py","message":"private contents","code":"E401"},{"filename":"other.py","code":"E402"}]',
+        manifest=get_manifest("ruff"),
+        repo_root=tmp_path,
+    )
+    ledger = DispositionLedger()
+    ledger.register_raw(findings)
+    kept = scope_findings(
+        findings,
+        diff_text="diff --git a/a.py b/a.py\n@@ -1 +1 @@\n-x\n+y\n",
+        ledger=ledger,
+        changed_paths=["a.py", "ignored.py"],
+    )
+    assert kept == []
+    assert ledger.summary().dropped_by_stage == {"withheld": 1, "out_of_scope": 1}
+    ctx: Any = SimpleNamespace(
+        tool_state=SimpleNamespace(analyzer_run=AnalyzerRunState(ran=True, dispositions=ledger))
+    )
+    summary = _catalog_unavailable_banner(ctx) or ""
+    assert f"ignored.py E401 {findings[0].severity}" in summary
+    assert "private contents" not in summary
+    assert "other.py" not in summary
+
+
+@pytest.mark.parametrize("kind", ["sandbox", "egress", "isolation"])
+def test_adapter_refusals(kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from mergecraft.analyzers import adapters, sandbox
+    from mergecraft.analyzers.resolve import AnalyzerPlan
+
+    plan = AnalyzerPlan(manifest_id="ruff", mode="repo-native", argv=("ruff",))
+    monkeypatch.setattr(adapters, "resolve_analyzer", lambda **kw: plan)
+    monkeypatch.setattr(adapters, "finalize_plan", lambda plan, **kw: plan)
+    monkeypatch.setattr(
+        sandbox, "analyzer_egress_skip_reason", lambda **kw: "refused" if kind == "egress" else None
+    )
+    monkeypatch.setattr(
+        adapters,
+        "plan_sandbox",
+        lambda **kw: SimpleNamespace(
+            can_run=kind != "sandbox", skip_reason="refused", context=None, skip_finding=None
+        ),
+    )
+    monkeypatch.setattr(
+        adapters,
+        "run_plan",
+        lambda *a, **kw: SimpleNamespace(ran=False, output="isolation unavailable"),
+    )
+    result = adapters.run_adapter(
+        tool_id="ruff", repo_root=tmp_path, changed_files=["x.py"], tier="trusted"
+    )
+    assert result.skipped
+    assert result.could_not_run

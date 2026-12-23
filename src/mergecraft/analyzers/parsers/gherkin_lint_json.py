@@ -10,6 +10,7 @@ from mergecraft.analyzers.parsers._common import (
     map_confidence,
     map_native_severity,
     require_json_array,
+    require_rows,
     resolve_repo_relative_path,
     taxonomy_category,
 )
@@ -29,6 +30,7 @@ def parse_gherkin_lint_json(
 ) -> list[Finding]:
     """Parse ``[{"filePath", "errors": [{"message", "rule", "line"}]}]`` into findings."""
     payload = require_json_array(raw, what="gherkin-lint JSON output")
+    require_rows(payload)
     category = taxonomy_category(manifest)
     findings: list[Finding] = []
     for entry in payload:

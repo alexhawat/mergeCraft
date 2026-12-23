@@ -10,6 +10,7 @@ from mergecraft.analyzers.parsers._common import (
     load_jsonl_objects,
     map_confidence,
     map_native_severity,
+    require_fields,
     resolve_repo_relative_path,
     taxonomy_category,
 )
@@ -53,6 +54,7 @@ def parse_rustc_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) -
     category = taxonomy_category(manifest)
     findings: list[Finding] = []
     for item in load_jsonl_objects(raw):
+        require_fields(item, reason=str)
         message = _diagnostic_message(item)
         if message is None:
             continue
