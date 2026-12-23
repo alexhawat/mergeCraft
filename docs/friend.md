@@ -38,6 +38,11 @@ address. Outside a git checkout the page starts with no workspace and says so.
 
 ## Hosted by my-ci
 
+Cancelling a key prompt leaves your draft and undo history intact. Storing a
+key refreshes the names available to the editor. Saving settings acknowledges
+only the submitted changes. Later edits and changes for the other destination
+remain in the draft. A base pull request takes effect after it merges.
+
 The experimental `mergecraft friend --hosted` runs a second, separate mode for a host: my-ci's
 dashboard embeds the same editor page in a sandboxed frame, proxies its static
 files and forwards a small set of stateless compute calls to this process over a

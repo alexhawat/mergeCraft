@@ -15,6 +15,7 @@ import {
   createRefresher,
   hideAfterRefusal,
   ownerOf,
+  pipelinesEqual,
   toShape2,
 } from "./hosted-model.js";
 import { createStore } from "./store.js";
@@ -211,6 +212,7 @@ function hostReload() {
  * afterwards only when the write changed nothing.
  */
 async function hostWrite(type, payload) {
+  if (state.writing) throw new Error("Wait for the current write to finish.");
   state.writing = true;
   state.reloadAsked = false;
   state.status = null;
@@ -568,7 +570,7 @@ const context = {
       }
       state.message = null;
       state.status = "Saved in my-ci. The change applies from the next run or retry.";
-      await afterSave("base");
+      await afterSave("base", draft);
     } catch (error) {
       await handleRefusal(error);
     }
@@ -588,7 +590,7 @@ const context = {
       const pull = answer && Number.isInteger(answer.number) ? ` #${answer.number}` : "";
       const url = answer && typeof answer.url === "string" ? `: ${answer.url}` : "";
       state.status = `Opened pull request${pull}${url}. The change applies after it merges.`;
-      await afterSave("my-ci");
+      await afterSave("my-ci", draft);
     } catch (error) {
       await handleRefusal(error);
     }
@@ -604,6 +606,7 @@ const context = {
     if (!state.store.undo()) {
       return;
     }
+    state.draft = draftNow();
     clearFeedback();
     sendDirty();
     scheduleRefresh().catch(() => {});
@@ -612,6 +615,7 @@ const context = {
     if (!state.store.redo()) {
       return;
     }
+    state.draft = draftNow();
     clearFeedback();
     sendDirty();
     scheduleRefresh().catch(() => {});
@@ -659,7 +663,13 @@ function applyLoad(load) {
     pipeline: toShape2(load.pipeline),
     log: [],
   };
-  state.store = createStore(state.draft);
+  // A changed-back setting or slot may still have operations in the replay log.
+  state.store = createStore(state.draft, (live, original) =>
+    live.baseText === original.baseText &&
+    JSON.stringify(live.settings) === JSON.stringify(original.settings) &&
+    pipelinesEqual(live.pipeline, original.pipeline) &&
+    !operationsFor(live.log, state.effective?.origins || {}, "base").length,
+  );
   state.rejectedSetting = null;
   if (previous && previous.commit !== load.base.commit) {
     state.banner = "The default branch has moved since this page read it";
@@ -674,48 +684,71 @@ function operationsFor(log, origins, owner) {
  * Reload after a save and keep the other group's edits, then draw. A
  * re-application the compute API refuses is shown with its message.
  */
-async function afterSave(keep) {
-  const log = (state.draft && state.draft.log) || [];
-  const origins = (state.effective && state.effective.origins) || { agents: {}, keys: {} };
-  const baseOps = operationsFor(log, origins, "base");
+async function afterSave(keep, submitted) {
+  const store = state.store;
+  const origins = state.effective.origins;
   const load = checkReply("load", await bridge.request("load", {}));
-  // This load is everything the host has, whatever changed before it.
+  if (state.store !== store) return;
+  const live = draftNow();
+  const baseOps = operationsFor(live.log, origins, "base");
+  const myCiOps = operationsFor(live.log, origins, "my-ci");
+  const newerSettings =
+    !pipelinesEqual(live.pipeline, submitted.pipeline) ||
+    JSON.stringify(live.settings) !== JSON.stringify(submitted.settings);
+  if (
+    (keep === "my-ci" && myCiOps.length && load.revision !== state.revision) ||
+    (keep === "base" && newerSettings && load.revision !== state.revision)
+  ) {
+    state.banner = CHANGED_ELSEWHERE;
+    state.needsReload = true;
+    await draw();
+    return;
+  }
+  const retainSettings = keep === "my-ci" ? myCiOps.length > 0 : newerSettings;
+  const retainBase = keep === "base" ? baseOps.length > 0 : live.baseText !== submitted.baseText;
+
+  // Prepare the replay before replacing history. A rejected edit must leave the
+  // original draft available, and a late answer cannot replace a newer draft.
+  let baseText = load.baseText;
+  if (retainBase) {
+    const answer = await bridge.request("compute", {
+      name: "edit",
+      body: { configText: load.baseText, operations: baseOps },
+    });
+    if (state.store !== store) return;
+    if (draftNow() !== live || typeof answer.configText !== "string") {
+      state.banner = "Your draft changed during the save. Review it before reloading.";
+      state.needsReload = true;
+      await draw();
+      return;
+    }
+    baseText = answer.configText;
+  }
   state.banner = null;
   state.needsReload = false;
   applyLoad(load);
-  if (keep === "base" && baseOps.length) {
-    try {
-      const answer = await bridge.request("compute", {
-        name: "edit",
-        body: { configText: state.draft.baseText, operations: baseOps },
-      });
-      if (typeof answer.configText === "string") {
-        state.store.push({ ...state.draft, baseText: answer.configText, log: baseOps });
-        state.draft = state.store.current();
-      }
-    } catch (error) {
-      state.message = error.message;
-    }
-  } else if (keep === "my-ci") {
-    const myCiOps = operationsFor(log, origins, "my-ci");
-    let { pipeline, settings } = state.draft;
-    try {
-      for (const operation of myCiOps) {
-        if (
-          ["pipeline.add", "pipeline.remove", "pipeline.move", "pipeline.set", "template.apply", "slot.set", "slot.remove", "slot.move", "agent.convert"].includes(
-            operation.kind,
-          )
-        ) {
-          pipeline = applyPipelineOperation(pipeline, operation);
-        } else if (operation.kind === "settings.set") {
-          settings = applySettingsOperation(settings, operation);
+  if (retainSettings || retainBase) {
+    const log = retainBase ? [...baseOps] : [];
+    if (retainSettings) {
+      // The current pipeline is a snapshot, not an instruction to append slots
+      // already included in the acknowledged version.
+      if (keep === "my-ci") log.push(...myCiOps);
+      else {
+        log.push({ kind: "template.apply", local: true, pipeline: live.pipeline });
+        for (const [path, value] of Object.entries(live.settings)) {
+          if (JSON.stringify(value) !== JSON.stringify(load.settings[path])) {
+            log.push({ kind: "settings.set", path, value });
+          }
         }
       }
-      state.store.push({ ...state.draft, pipeline: toShape2(pipeline), settings, log: myCiOps });
-      state.draft = state.store.current();
-    } catch (error) {
-      state.message = error.message;
     }
+    state.store.push({
+      ...state.draft,
+      baseText,
+      ...(retainSettings ? { settings: live.settings, pipeline: live.pipeline } : {}),
+      log,
+    });
+    state.draft = draftNow();
   }
   sendDirty();
   await refresh();

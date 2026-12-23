@@ -482,7 +482,7 @@ test("a stored key is not listed as missing and only the missing key has a Set k
   }
 });
 
-test("a my-ci edit that is changed back draws no my-ci group", async () => {
+test("a my-ci edit that is changed back clears dirty and draws no my-ci group", async () => {
   const running = await start();
   try {
     running.dom.app.querySelector('[data-node="reviewer"]').fire("click");
@@ -503,6 +503,7 @@ test("a my-ci edit that is changed back draws no my-ci group", async () => {
     modelBack.value = "openai/gpt-5";
     modelBack.fire("change");
     await flush();
+    assert.deepEqual(dirtyFlags(running.page), [true, false]);
     await goToSave(running);
     const text = textOf(running.dom.app);
     assert.ok(!text.includes("Saved in my-ci"), text);
@@ -1074,6 +1075,44 @@ test("a preview without a reviewer says so", async () => {
   try {
     const text = textOf(running.dom.app);
     assert.ok(text.includes("names a reviewer, so there is no order"), text);
+  } finally {
+    running.done();
+  }
+});
+
+test("two replies to an earlier save leave the newer edit dirty", async () => {
+  const running = await start({
+    load: (_payload, count) => ({
+      ...answersFor().load(),
+      revision: count > 1 ? "rev-2" : "rev-1",
+    }),
+  });
+  try {
+    await makeEdits(running);
+    await goToSave(running);
+    const { page, dom } = running;
+    page.withhold();
+    saveButton(dom.app, "my-ci").fire("click");
+    await flush();
+    const save = page.sent("save-my-ci").at(-1);
+    page.resume();
+    page.location.hash = "#/pipeline";
+    await flush();
+    dom.app.querySelector('[data-node="reviewer"]').fire("click");
+    await flush();
+    const custom = control(dom.app, "Other model");
+    custom.value = "openai/newer";
+    custom.fire("change");
+    await flush();
+    await goToSave(running);
+    const reply = { friend: 1, id: save.id, ok: true, payload: { revision: "rev-2" } };
+    page.deliver({ data: reply });
+    page.deliver({ data: reply });
+    await flush();
+    const text = textOf(dom.app);
+    assert.ok(text.includes("openai/newer"), text);
+    assert.equal(text.split("Saved in my-ci.").length, 2);
+    assert.equal(dirtyFlags(page).at(-1), true);
   } finally {
     running.done();
   }
