@@ -72,7 +72,7 @@ def test_relocated_documents_preserve_docs_only_classification() -> None:
         [
             ".github/CONTRIBUTING.md",
             "./.github/CODE_OF_CONDUCT.md",
-            "docs/audit-remediation-index.md",
+            "docs/config-reference.md",
             "docs/coverage-issue.md",
         ]
     )

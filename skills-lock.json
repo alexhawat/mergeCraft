@@ -41,7 +41,7 @@
       "source": "alexhawat/mergeCraft",
       "sourceType": "local",
       "skillPath": "skills/mergecraft/SKILL.md",
-      "computedHash": "b5ac6775d58e9c14171766fc5c64c75eb0b529386198510b1c92f68e6e1e65d6"
+      "computedHash": "c90095255eb321dcc0257b1e46a6509e19198da1e5750e2f4d356a2d76f328aa"
     },
     "merge-attention": {
       "source": "alexhawat/mergeCraft",
@@ -53,43 +53,43 @@
       "source": "alexhawat/mergeCraft",
       "sourceType": "local",
       "skillPath": "skills/shared/mergecraft/SKILL.md",
-      "computedHash": "95a391e5f4f622399b9080cd4f9e1d77f04e862a16bffffcc3dd519e37b77b23"
+      "computedHash": "dd2530236639e679c267582524fb6fb2b2b19febbbb3ba2d2dfacf2e9ac6b99b"
     },
     "mergecraft-cursor": {
       "source": "alexhawat/mergeCraft",
       "sourceType": "local",
       "skillPath": "skills/shared/mergecraft/SKILL.md",
-      "computedHash": "95a391e5f4f622399b9080cd4f9e1d77f04e862a16bffffcc3dd519e37b77b23"
+      "computedHash": "dd2530236639e679c267582524fb6fb2b2b19febbbb3ba2d2dfacf2e9ac6b99b"
     },
     "mergecraft-gemini-cli": {
       "source": "alexhawat/mergeCraft",
       "sourceType": "local",
       "skillPath": "skills/shared/mergecraft/SKILL.md",
-      "computedHash": "95a391e5f4f622399b9080cd4f9e1d77f04e862a16bffffcc3dd519e37b77b23"
+      "computedHash": "dd2530236639e679c267582524fb6fb2b2b19febbbb3ba2d2dfacf2e9ac6b99b"
     },
     "mergecraft-openclaw": {
       "source": "alexhawat/mergeCraft",
       "sourceType": "local",
       "skillPath": "skills/shared/mergecraft/SKILL.md",
-      "computedHash": "95a391e5f4f622399b9080cd4f9e1d77f04e862a16bffffcc3dd519e37b77b23"
+      "computedHash": "dd2530236639e679c267582524fb6fb2b2b19febbbb3ba2d2dfacf2e9ac6b99b"
     },
     "mergecraft-claude-code": {
       "source": "alexhawat/mergeCraft",
       "sourceType": "local",
       "skillPath": "skills/shared/mergecraft/SKILL.md",
-      "computedHash": "95a391e5f4f622399b9080cd4f9e1d77f04e862a16bffffcc3dd519e37b77b23"
+      "computedHash": "dd2530236639e679c267582524fb6fb2b2b19febbbb3ba2d2dfacf2e9ac6b99b"
     },
     "mergecraft-grok-bot": {
       "source": "alexhawat/mergeCraft",
       "sourceType": "local",
       "skillPath": "skills/shared/mergecraft/SKILL.md",
-      "computedHash": "95a391e5f4f622399b9080cd4f9e1d77f04e862a16bffffcc3dd519e37b77b23"
+      "computedHash": "dd2530236639e679c267582524fb6fb2b2b19febbbb3ba2d2dfacf2e9ac6b99b"
     },
     "mergecraft-copilot": {
       "source": "alexhawat/mergeCraft",
       "sourceType": "local",
       "skillPath": "skills/shared/mergecraft/SKILL.md",
-      "computedHash": "95a391e5f4f622399b9080cd4f9e1d77f04e862a16bffffcc3dd519e37b77b23"
+      "computedHash": "dd2530236639e679c267582524fb6fb2b2b19febbbb3ba2d2dfacf2e9ac6b99b"
     }
   }
 }

@@ -90,25 +90,40 @@ class ChangeSet(TypedDict, total=False):
 class RuleOverride(TypedDict, total=False):
     """Per-category rule values that a repository may override."""
 
-    lane: Lane
+    lane: Annotated[Lane, Field(description="Review lane to require for this category.")]
 
 
 class RuleSet(TypedDict, total=False):
     """Additive per-repository blast-radius rule overrides."""
 
-    migrations: RuleOverride
-    auth_security_payment: RuleOverride
-    secrets_config_deployment: RuleOverride
-    generated_files: RuleOverride
-    public_api_changes: RuleOverride
-    dependency_changes: RuleOverride
-    source_without_tests: RuleOverride
-    irreversible_infra: RuleOverride
-    review_config: RuleOverride
+    migrations: Annotated[RuleOverride, Field(description="Override the migration lane.")]
+    auth_security_payment: Annotated[
+        RuleOverride, Field(description="Override the authentication, security and payments lane.")
+    ]
+    secrets_config_deployment: Annotated[
+        RuleOverride, Field(description="Override the secrets, configuration and deployment lane.")
+    ]
+    generated_files: Annotated[RuleOverride, Field(description="Override the generated file lane.")]
+    public_api_changes: Annotated[
+        RuleOverride, Field(description="Override the public API change lane.")
+    ]
+    dependency_changes: Annotated[
+        RuleOverride, Field(description="Override the dependency change lane.")
+    ]
+    source_without_tests: Annotated[
+        RuleOverride, Field(description="Override the lane for source changes without tests.")
+    ]
+    irreversible_infra: Annotated[
+        RuleOverride, Field(description="Override the irreversible infrastructure lane.")
+    ]
+    review_config: Annotated[
+        RuleOverride, Field(description="Override the review configuration lane.")
+    ]
     # Glob patterns for feature-flag files (#1489). When omitted, shipped defaults apply.
     flag_file_globs: Annotated[
         list[str],
         Field(
+            description="File patterns used to detect feature flags.",
             validation_alias=AliasChoices("flagFileGlobs", "flag_file_globs"),
             serialization_alias="flagFileGlobs",
         ),

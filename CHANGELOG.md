@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A [configuration reference](docs/config-reference.md) lists YAML keys, defaults and descriptions. The [workflow guide](docs/workflows.md) now lists the pull request triggers for `test`, including dependency checks.
+
 - Automatic split review can now run from the trusted base-owned review workflow
   when base `review.splitReview.mode` is `auto` and a trusted HTTPS reservation
   endpoint plus the encrypted-admissions repository secret are configured. The
@@ -3599,7 +3601,7 @@ Automation that reads the `mergecraft` check conclusion as `success` will see
   no human-adjudicated, calibrated or benchmarked result ships in it.
 
 Full long-form history, including the entries condensed or omitted here:
-[docs/dev/changelog-archive.md](docs/dev/changelog-archive.md#010a3--long-form-entries).
+[GitHub releases](https://github.com/alexhawat/mergeCraft/releases).
 
 ### Added
 
@@ -4438,7 +4440,7 @@ account, review runs against your own Claude/Codex/Gemini subscription or API
 key.
 
 Full pre-release development history: see
-[`docs/dev/changelog-archive.md`](docs/dev/changelog-archive.md).
+[GitHub releases](https://github.com/alexhawat/mergeCraft/releases).
 
 ### Added
 

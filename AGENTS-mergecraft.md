@@ -5,6 +5,9 @@ or contributing to **this** repository. Read [`README.md`](README.md) for the
 human landing page; use [`skills/mergecraft/SKILL.md`](skills/mergecraft/SKILL.md)
 for a compact setup checklist and CLI reference.
 
+GitHub agent profiles cover [setup and troubleshooting](.github/agents/mergecraft.agent.md)
+and [dependency pull request management](.github/agents/dependency-pr-manager.md).
+
 ## Setup mergeCraft in a consumer repo
 
 Use this when asked to add AI PR review to another repository.

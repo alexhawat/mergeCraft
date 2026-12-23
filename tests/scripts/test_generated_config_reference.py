@@ -15,7 +15,6 @@ from scripts import gen_reference_docs as reference
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_workflow_inventory() -> None:
     text = (ROOT / "docs/workflows.md").read_text()
     assert "<!-- BEGIN:test-workflows -->" in text
@@ -29,11 +28,11 @@ def test_workflow_inventory() -> None:
         "bump-action-pin.yml",
         "deps-lowest.yml",
     }
+    assert table.strip() == reference.render_test_workflows(ROOT / ".github/workflows").strip()
     assert "pyproject.toml" in table
     assert "uv.lock" in table
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_approval_is_a_check_run() -> None:
     result = subprocess.run(
         ["git", "grep", "-iE", r"mergecraft-approval.{0,8}commit[ -]status"],
@@ -45,7 +44,6 @@ def test_approval_is_a_check_run() -> None:
     assert result.returncode == 1, result.stdout + result.stderr
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_schema_coverage() -> None:
     schema = RepoSettings.model_json_schema()
     for model in [schema, *schema["$defs"].values()]:
@@ -53,6 +51,13 @@ def test_schema_coverage() -> None:
             assert field.get("description"), name
     page = (ROOT / "docs/config-reference.md").read_text()
     assert page == reference.render_config(schema)
+    names = {
+        name
+        for model in [schema, *schema["$defs"].values()]
+        for name in model.get("properties", {})
+    }
+    keys = re.findall(r"^\| `([^`]+)` \|", page, re.M)
+    assert names == {path.split(".")[-1] for path in keys}
     public, internal = page.split("## Internal keys")
     assert "`schemaVersion`" in internal
     assert "`schemaVersion`" not in public
@@ -63,7 +68,6 @@ def test_schema_coverage() -> None:
         reference.render_config(schema)
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 @pytest.mark.parametrize(
     "path",
     [
@@ -77,7 +81,6 @@ def test_removed_documents_stay_out(path: str) -> None:
     assert hygiene._forbidden_tracked([path]) == [f"forbidden tracked path: {path}"]
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_orphan_needs_a_reader() -> None:
     doc = "docs/unused.md"
     contents = {doc: "example", "docs/README.md": "unused.md", "docs/manifest.yaml": doc}
