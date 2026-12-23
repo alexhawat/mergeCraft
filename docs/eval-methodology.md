@@ -230,7 +230,7 @@ YAML only).
 exercises mining/replay plumbing with stub findings from
 `evals/live_detection/stub/`, enforces the leakage guard (the replay workspace
 must not reach the fix commit), and prints the cost estimate a live run would
-require. Provider runs need `--live`, the printed estimate, and `--yes`.
+require. Live detection is not available in this build: `--live` always refuses with `live mergecraft review integration is not enabled in this build`.
 
 **Split and compare.** A seeded hold-out (~⅓ of cases) is excluded from the
 default run; use `--include-holdout` for a final check.
