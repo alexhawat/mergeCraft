@@ -334,9 +334,8 @@ def test_live_detection_refusal_is_pinned_in_the_methodology_page(tmp_path: Path
     )
     assert sentence in page
     help_result = _invoke("eval", "detection", "run", "--help")
-    assert (
-        "Live detection is not available in this build" in help_result.stdout + help_result.stderr
-    )
+    help_text = " ".join((help_result.stdout + help_result.stderr).replace("│", " ").split())
+    assert "Live detection is not available in this build" in help_text
 
 
 def test_run_success_json(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:
