@@ -302,10 +302,10 @@ def test_agreement_includes_raw_case_agreement(tmp_path: Path) -> None:
     assert agreement.model_dump().get("raw_agreement") == pytest.approx(7 / 8)
 
 
-def test_perfect_agreement_needs_no_resolution(tmp_path: Path) -> None:
+def _perfect_agreement_payload(campaign: SyntheticCampaign) -> dict[str, Any]:
+    """Rewrite the fixture to identical label sets and a blank resolution."""
     from mergecraft.evals.publication import compute_label_agreement
 
-    campaign = _campaign(tmp_path)
     labels_a = json.loads(campaign.label_paths[0].read_text(encoding="utf-8"))
     identical = json.loads(json.dumps(labels_a))
     identical["rater"] = RATER_B
@@ -328,13 +328,55 @@ def test_perfect_agreement_needs_no_resolution(tmp_path: Path) -> None:
     payload["resolution"]["sha256"] = hashlib.sha256(
         campaign.resolution_path.read_bytes()
     ).hexdigest()
+    return payload
+
+
+def test_perfect_agreement_needs_no_resolution(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    payload = _perfect_agreement_payload(campaign)
+    payload["label_status"] = "unanimous"
+    _write_receipt(campaign, payload)
+    error: str | None = None
+    try:
+        receipt = _load(campaign)
+    except ValueError as exc:
+        error = str(exc)
+        receipt = None
+    assert error is None, error
+    assert receipt is not None
+    assert receipt.label_status == "unanimous"
+
+
+def test_perfect_agreement_refuses_a_non_unanimous_status(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    payload = _perfect_agreement_payload(campaign)
+    payload["label_status"] = "independently_adjudicated"
     _write_receipt(campaign, payload)
     error: str | None = None
     try:
         _load(campaign)
     except ValueError as exc:
         error = str(exc)
-    assert error is None, error
+    assert error is not None
+    assert "label_status" in error
+
+
+def test_freeze_records_unanimous_status_for_identical_label_sets(tmp_path: Path) -> None:
+    from evals.adjudication_pair import freeze_receipt
+
+    campaign = _campaign(tmp_path)
+    _perfect_agreement_payload(campaign)
+    manifest = _manifest(campaign)
+    receipt = freeze_receipt(
+        manifest_path=campaign.manifest_path,
+        cases_path=campaign.case_list_path,
+        labels_a=campaign.label_paths[0],
+        labels_b=campaign.label_paths[1],
+        resolution_path=campaign.resolution_path,
+        output_path=campaign.root / "receipts" / "frozen-unanimous.json",
+        slack=manifest.scoring_line_slack,
+    )
+    assert receipt.get("label_status") == "unanimous"
 
 
 def test_freeze_records_joint_settlement_when_a_rater_resolves(tmp_path: Path) -> None:

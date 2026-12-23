@@ -176,3 +176,23 @@ def test_the_summary_records_label_status_and_raw_agreement(tmp_path: Path) -> N
     label_receipt = summary.get("label_receipt") or {}
     assert label_receipt.get("label_status") == "jointly_adjudicated"
     assert label_receipt.get("raw_agreement") == pytest.approx(0.875)
+
+
+def test_the_page_reports_unanimous_labels_without_a_third_person() -> None:
+    from evals.quality_report import render_quality_report
+
+    summary = {
+        "campaign_id": "synthetic-campaign-001",
+        "label_receipt": {
+            "label_status": "unanimous",
+            "raw_agreement": 1.0,
+            "case_kappa": 1.0,
+            "location_agreement": 1.0,
+        },
+        "providers": [],
+    }
+    page = render_quality_report(summary, {"cases": []})
+    lowered = page.lower()
+    assert "no disagreements" in lowered
+    assert "by a third person" not in lowered
+    assert "weaker evidence" not in lowered

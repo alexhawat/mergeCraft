@@ -131,7 +131,7 @@ def _two_rater_receipt(
                 "schema_version": "1.1.0",
                 "corpus_commit": CORPUS_COMMIT,
                 "case_hashes": case_hashes,
-                "label_status": "independently_adjudicated",
+                "label_status": "unanimous",
                 "raters": list(raters),
                 "label_sets": pins,
                 "agreement": {"case_kappa": 1.0, "location_agreement": 1.0},
