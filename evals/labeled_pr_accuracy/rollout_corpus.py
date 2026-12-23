@@ -216,6 +216,24 @@ def validate_boundary_corpus(corpus: BoundaryCorpus) -> None:
     diffs = [case.diff for case in cases]
     if len(set(diffs)) != len(diffs):
         raise RolloutValidationError("paired boundary corpus repeats a change diff")
+    normalized = [
+        re.sub(
+            r"\d+",
+            "#",
+            "\n".join(
+                [
+                    case.diff,
+                    case.seeded_interaction,
+                    *[f"{item.path}\n{item.content}" for item in case.files],
+                ]
+            ),
+        )
+        for case in cases
+    ]
+    if len(set(normalized)) != len(normalized):
+        raise RolloutValidationError(
+            "paired boundary corpus repeats a renamed clone after digit normalization"
+        )
     seed_paths = [case.expected_findings[0].path for case in cases if case.expected_findings]
     if len(set(seed_paths)) != len(seed_paths):
         raise RolloutValidationError("paired boundary corpus repeats a seeded location")
