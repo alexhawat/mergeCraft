@@ -46,9 +46,13 @@ def test_approval_is_a_check_run() -> None:
 
 def test_schema_coverage() -> None:
     schema = RepoSettings.model_json_schema()
-    for model in [schema, *schema["$defs"].values()]:
-        for name, field in model.get("properties", {}).items():
-            assert field.get("description"), name
+    missing = [
+        name
+        for model in [schema, *schema["$defs"].values()]
+        for name, field in model.get("properties", {}).items()
+        if not field.get("description")
+    ]
+    assert missing == []
     page = (ROOT / "docs/config-reference.md").read_text()
     assert page == reference.render_config(schema)
     names = {
