@@ -207,7 +207,9 @@ def _mentions_rater(value: Any, rater: str) -> bool:
     return re.search(rf"(?<![A-Za-z0-9_.-]){re.escape(rater)}(?![A-Za-z0-9_.-])", value) is not None
 
 
-def label_status_for_resolver(resolved_by: Any, raters: tuple[str, str] | list[str]) -> str:
+def label_status_for_resolver(
+    resolved_by: Any, raters: tuple[str, str] | list[str]
+) -> Literal["jointly_adjudicated", "independently_adjudicated"]:
     """Return the label status a settlement by ``resolved_by`` earns.
 
     When ``resolved_by`` names one of the two raters (or both), the raters
@@ -555,6 +557,9 @@ def load_label_receipt(
             raise ValueError("the written resolution must name who resolved the disagreements")
         if not str(resolution.get("resolved_at") or "").strip():
             raise ValueError("the written resolution must record when it was resolved")
+        expected_status = label_status_for_resolver(resolved_by, receipt.raters)
+        if receipt.label_status != expected_status:
+            raise ValueError("label receipt label_status does not match the resolution resolver")
     entries = resolution.get("cases")
     if not isinstance(entries, dict):
         raise ValueError("the written resolution must resolve every campaign case")
@@ -581,6 +586,9 @@ def load_label_receipt(
         for case in manifest.cases
     }
     first_login, second_login = receipt.raters
+    resolver_is_rater = (
+        label_status_for_resolver(resolved_by, (first_login, second_login)) == "jointly_adjudicated"
+    )
     for case_id in sorted(receipt.case_hashes):
         entry = entries[case_id]
         first_label = label_sets[first_login].cases[case_id]
@@ -601,9 +609,9 @@ def load_label_receipt(
             agreed_by = entry.get("agreed_by")
             if not agreed_by or not str(entry.get("date") or "").strip():
                 raise ValueError(f"resolution for {case_id} must record who agreed and when")
-            if any(
-                _mentions_rater(resolved_by, rater) for rater in (first_login, second_login)
-            ) and not _both_raters_agreed(agreed_by, (first_login, second_login)):
+            if resolver_is_rater and not _both_raters_agreed(
+                agreed_by, (first_login, second_login)
+            ):
                 raise ValueError(
                     f"resolution for {case_id} must record both raters in agreed_by "
                     "when a rater resolves it"
