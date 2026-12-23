@@ -1,0 +1,247 @@
+"""Paired boundary corpus schema, validation and pairing for split-review rollout."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, Final
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from evals.labeled_pr_accuracy.schema import LabeledCase, validate_case_anchors
+from scripts import split_review
+
+SCHEMA_VERSION: Final[int] = 1
+MIN_BOUNDARY_CHANGES: Final[int] = 40
+REPETITIONS_PER_CHANGE: Final[int] = 3
+REQUIRED_ARMS: Final[tuple[str, ...]] = ("single", "split_no_integration", "full_split")
+BOUNDARY_CATEGORIES: Final[tuple[str, ...]] = (
+    "stale_caller",
+    "removed_authorization",
+    "incompatible_migration",
+    "renamed_configuration",
+)
+SEVERE_SEVERITIES: Final[frozenset[str]] = frozenset({"Critical", "Major"})
+SEVERE_RECALL_MARGIN: Final[float] = 0.05
+BOUNDARY_RECALL_MIN: Final[float] = 0.90
+MIN_PROMOTION_DAYS: Final[int] = 14
+QUALITY_SOURCE_SYNTHETIC: Final[str] = "synthetic_fixture"
+QUALITY_SOURCE_RECORDED: Final[str] = "recorded_live"
+QUALITY_KIND: Final[str] = "mergecraft-split-rollout-quality"
+RECORD_KIND: Final[str] = "mergecraft-split-rollout-record"
+_ROLLOUT_RECORD_NAME: Final[str] = "rollout_record.json"
+_SHA: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{40}$")
+_IMAGE_DIGEST: Final[re.Pattern[str]] = re.compile(r"^sha256:[0-9a-f]{64}$")
+_BINDING_FIELDS: Final[tuple[str, ...]] = split_review.BINDING_FIELDS
+
+
+class RolloutValidationError(ValueError):
+    """The paired boundary corpus, observations or record are not usable."""
+
+
+class EnforcedCut(BaseModel):
+    """The split cut a boundary case must cross."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    parts: int = Field(default=2, ge=2, le=20)
+    seed_part: int = Field(ge=1)
+    neighbor_path: str
+    neighbor_part: int = Field(ge=1)
+
+    @field_validator("neighbor_path")
+    @classmethod
+    def _neighbor_path(cls, value: str) -> str:
+        normalized = value.strip()
+        if not normalized or ".." in Path(normalized).parts:
+            raise ValueError("neighbor_path must be a repository-relative path")
+        return normalized
+
+
+class BoundaryCase(LabeledCase):
+    """One synthetic paired boundary change with its seeded metadata."""
+
+    category: str
+    seeded_interaction: str
+    enforced_cut: EnforcedCut
+
+    @field_validator("category")
+    @classmethod
+    def _known_category(cls, value: str) -> str:
+        if value not in BOUNDARY_CATEGORIES:
+            msg = f"category must be one of {BOUNDARY_CATEGORIES!r}, got {value!r}"
+            raise ValueError(msg)
+        return value
+
+    @field_validator("seeded_interaction")
+    @classmethod
+    def _interaction(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("seeded_interaction must be non-empty")
+        return value.strip()
+
+    @model_validator(mode="after")
+    def _boundary_metadata(self) -> BoundaryCase:
+        if self.clean:
+            raise ValueError("boundary case must seed a defect, not a clean change")
+        if not self.expected_findings:
+            raise ValueError("boundary case must declare its seeded finding")
+        if any(finding.severity not in SEVERE_SEVERITIES for finding in self.expected_findings):
+            raise ValueError("boundary seeded findings must be severe (Critical or Major)")
+        return self
+
+
+class BoundaryCorpus(BaseModel):
+    """Versioned synthetic paired boundary corpus."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: int
+    default_line_slack: int = Field(default=3, ge=0)
+    cases: list[BoundaryCase]
+
+    @field_validator("version")
+    @classmethod
+    def _version(cls, value: int) -> int:
+        if value != SCHEMA_VERSION:
+            msg = f"unsupported boundary corpus version {value}; expected {SCHEMA_VERSION}"
+            raise ValueError(msg)
+        return value
+
+    @model_validator(mode="after")
+    def _unique_ids(self) -> BoundaryCorpus:
+        seen: set[str] = set()
+        for case in self.cases:
+            if case.id in seen:
+                msg = f"duplicate boundary case id {case.id!r}"
+                raise ValueError(msg)
+            seen.add(case.id)
+        return self
+
+
+def boundary_corpus_path() -> Path:
+    return Path(__file__).resolve().parent / "cases" / "rollout_boundary_cases.yaml"
+
+
+def load_boundary_corpus(path: Path | None = None) -> BoundaryCorpus:
+    target = path or boundary_corpus_path()
+    raw: Any = yaml.safe_load(target.read_text(encoding="utf-8"))
+    return BoundaryCorpus.model_validate(raw)
+
+
+def _case_part_owners(case: BoundaryCase) -> dict[str, set[int]]:
+    try:
+        planned = split_review.plan_parts(case.diff, case.enforced_cut.parts)
+    except split_review.SplitReviewError as err:
+        msg = f"{case.id}: cannot cut the diff for validation: {err}"
+        raise RolloutValidationError(msg) from err
+    owners: dict[str, set[int]] = {}
+    for part in planned:
+        number = int(part["part"])
+        for path, _start, _end in part["rows"]:
+            owners.setdefault(str(path), set()).add(number)
+    return owners
+
+
+def validate_boundary_case(case: BoundaryCase) -> None:
+    """Reject a case whose seeded defect does not cross the enforced cut."""
+    try:
+        validate_case_anchors(case)
+    except ValueError as err:
+        msg = f"{case.id}: {err}"
+        raise RolloutValidationError(msg) from err
+    owners = _case_part_owners(case)
+    cut = case.enforced_cut
+    seed_path = case.expected_findings[0].path
+    if seed_path == cut.neighbor_path:
+        msg = f"{case.id}: seeded defect does not cross the enforced cut (same file)"
+        raise RolloutValidationError(msg)
+    seed_problems = [
+        finding.id
+        for finding in case.expected_findings
+        if owners.get(finding.path) != {cut.seed_part}
+    ]
+    if seed_problems:
+        msg = (
+            f"{case.id}: seeded findings {seed_problems} are not wholly owned by "
+            f"part {cut.seed_part} of the enforced cut"
+        )
+        raise RolloutValidationError(msg)
+    if owners.get(cut.neighbor_path) != {cut.neighbor_part}:
+        msg = (
+            f"{case.id}: neighbor {cut.neighbor_path!r} is not owned by part "
+            f"{cut.neighbor_part} of the enforced cut"
+        )
+        raise RolloutValidationError(msg)
+    if cut.seed_part == cut.neighbor_part:
+        msg = f"{case.id}: seeded defect stays inside one part of the enforced cut"
+        raise RolloutValidationError(msg)
+
+
+def validate_boundary_corpus(corpus: BoundaryCorpus) -> None:
+    """Validate the corpus size, distinct changes, categories and enforced cuts."""
+    cases = corpus.cases
+    if len(cases) < MIN_BOUNDARY_CHANGES:
+        msg = (
+            f"paired boundary corpus needs at least {MIN_BOUNDARY_CHANGES} distinct "
+            f"changes, got {len(cases)}"
+        )
+        raise RolloutValidationError(msg)
+    ids = [case.id for case in cases]
+    if len(set(ids)) != len(ids):
+        raise RolloutValidationError("paired boundary corpus repeats a change id")
+    diffs = [case.diff for case in cases]
+    if len(set(diffs)) != len(diffs):
+        raise RolloutValidationError("paired boundary corpus repeats a change diff")
+    seed_paths = [case.expected_findings[0].path for case in cases if case.expected_findings]
+    if len(set(seed_paths)) != len(seed_paths):
+        raise RolloutValidationError("paired boundary corpus repeats a seeded location")
+    missing_categories = sorted(set(BOUNDARY_CATEGORIES) - {case.category for case in cases})
+    if missing_categories:
+        msg = f"paired boundary corpus is missing categories: {missing_categories}"
+        raise RolloutValidationError(msg)
+    for case in cases:
+        validate_boundary_case(case)
+
+
+def plan_pairs(corpus: BoundaryCorpus) -> list[dict[str, Any]]:
+    """Return the planned change/repetition pair slots for all three arms."""
+    validate_boundary_corpus(corpus)
+    pairs: list[dict[str, Any]] = []
+    for case in corpus.cases:
+        for repetition in range(1, REPETITIONS_PER_CHANGE + 1):
+            pairs.append(
+                {
+                    "pair_id": f"{case.id}:rep{repetition}",
+                    "change_id": case.id,
+                    "repetition": repetition,
+                    "arms": list(REQUIRED_ARMS),
+                    "eligibility": "planned",
+                }
+            )
+    return pairs
+
+
+def _normalize_binding(value: Any, *, where: str) -> dict[str, str]:
+    if not isinstance(value, Mapping):
+        msg = f"{where} binding must be a mapping"
+        raise RolloutValidationError(msg)
+    try:
+        normalized = split_review.normalize_binding(value)
+    except split_review.SplitReviewError as err:
+        msg = f"{where} binding is invalid: {err}"
+        raise RolloutValidationError(msg) from err
+    if not _IMAGE_DIGEST.fullmatch(normalized["action_image"]):
+        msg = f"{where} binding action_image must be a sha256 digest"
+        raise RolloutValidationError(msg)
+    return normalized
+
+
+def _require_bool(row: Mapping[str, Any], key: str, where: str) -> bool:
+    value = row.get(key)
+    if not isinstance(value, bool):
+        msg = f"{where}.{key} must be a boolean"
+        raise RolloutValidationError(msg)
+    return value
