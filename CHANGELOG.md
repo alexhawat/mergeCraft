@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verdict is published as a comment instead of an APPROVE review until every changed hunk is read.
 - Process documents and historical test plans no longer live in the tracked tree. Process documents are archived privately and the remaining contributor records moved under `docs/`.
 - `.test_durations` and `llms-full.txt` no longer live in the tracked tree: the weekly test-durations workflow validates and saves an untracked shard cache on `main`, release builds attach `llms-full.txt` and harness-specific skill packages, and seven identical harness skills share `skills/shared/mergecraft/SKILL.md`.
+- `make hygiene-check` in `ci-static` keeps orphan documents, duplicate skills, process artefacts and oversized files out of the repository, including on docs-only pull requests.
 - The supported command surface is the 21-command operator cut list; every kept experimental command now says "experimental" wherever a consumer doc or shipped skill names it, and the removed commands' docs, generated rows, and tests are gone.
 - Test honesty ratchets now only fall: `scripts/lint_test_honesty.py` rejects
   `pytest.raises(Exception)` / `BaseException` (including tuple and alias spellings), treats a

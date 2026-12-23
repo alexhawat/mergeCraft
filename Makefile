@@ -35,7 +35,7 @@ SHELL := /bin/bash
 	bench-detect evals-check diagrams diagrams-check \
 	test-integration test-integration-live test-otlp-collector test-durations test-durations-check coverage-measure coverage-combine-gate coverage-gate npm-audit workflow-lint \
 	lint-ruff-advisory wheel-contents-check test-lowest hook-pins-check pins-check action-pin-check action-pin-staleness-check action-image-digest-check action-image-structure-check action-candidate-check action-images-resolve action-images-verify action-images-publish-canonical action-manifest-prepare action-pin-prepare \
-	tracked-markdown-check dead-code-check import-layer-check hosted-contract
+	tracked-markdown-check hygiene-check dead-code-check import-layer-check hosted-contract
 
 PIPELINE_D2 := docs/diagrams/pipeline.d2
 PIPELINE_LIGHT := docs/assets/diagrams/pipeline-light.svg
@@ -133,6 +133,9 @@ action-yml-hygiene-check: ## Fail when an action.yml description embeds a litera
 
 tracked-markdown-check: ## Fail when tracked markdown cites decision IDs or gitignored wave plans
 	$(UV) run python scripts/check_tracked_markdown.py
+
+hygiene-check: ## Fail on orphan docs, duplicate SKILL.md, process artefacts or oversized files
+	$(UV) run python scripts/check_repo_hygiene.py
 
 review-skill-taxonomy-check: ## Drift gate: code-review skill names every taxonomy constant (D8)
 	$(UV) run python scripts/check_review_skill_taxonomy.py
@@ -431,14 +434,14 @@ reference-docs-check: docs-check ## Fail when README reference tables drift (ali
 evals-check: ## Lint, typecheck, and test the repeated detection harness
 	$(MAKE) -C evals check UV="$(UV)"
 
-ci-static: lockcheck lint design-tokens-check typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check mcp-server-json-check ## Static/build tier
+ci-static: lockcheck lint design-tokens-check typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check hygiene-check mcp-server-json-check ## Static/build tier
 	@echo "ci-static OK"
 
 ci-cost-report: ## Measure runner-minutes per head from the Actions API (needs GITHUB_TOKEN/GH_TOKEN)
 	$(UV) run python scripts/ci_cost_report.py $(MERGECRAFT_CI_COST_ARGS)
 
 # Ordered expansion of `make ci`, consumed by the resumable runner (scripts/ci_resume.sh).
-CI_STEPS := lockcheck lint design-tokens-check typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check pyright-new-tests security coverage-gate mcp-server-json-check
+CI_STEPS := lockcheck lint design-tokens-check typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check hygiene-check pyright-new-tests security coverage-gate mcp-server-json-check
 
 ci-steps: ## Print the ordered `make ci` step list (consumed by ci-resume)
 	@echo $(CI_STEPS)

@@ -562,6 +562,9 @@ jobs:
       - name: Docs-check (docs-only PRs)
         if: github.event_name == 'pull_request' && needs.changes.outputs.code != 'true' && needs.changes.outputs.image_only != 'true'
         run: make docs-check
+      - name: Hygiene check (docs-only PRs)
+        if: github.event_name == 'pull_request' && needs.changes.outputs.code != 'true' && needs.changes.outputs.image_only != 'true'
+        run: make hygiene-check
       - name: Docs/skills/eval guards (docs-only PRs)
         if: github.event_name == 'pull_request' && needs.changes.outputs.code != 'true' && needs.changes.outputs.image_only != 'true' && matrix.python == '3.14'
         env:
