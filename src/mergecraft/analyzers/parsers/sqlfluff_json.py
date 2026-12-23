@@ -49,6 +49,7 @@ def parse_sqlfluff_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path
     category = taxonomy_category(manifest)
     findings: list[Finding] = []
     for row in _file_rows(payload):
+        require_fields(row, violations=list)
         path = resolve_repo_relative_path(
             str(row.get("filepath") or row.get("file") or ""), repo_root=repo_root
         )

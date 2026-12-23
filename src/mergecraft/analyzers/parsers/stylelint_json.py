@@ -9,6 +9,7 @@ from mergecraft.analyzers.parsers._common import (
     coerce_line,
     map_confidence,
     map_native_severity,
+    require_fields,
     require_json_array,
     require_rows,
     resolve_repo_relative_path,
@@ -29,12 +30,12 @@ def parse_stylelint_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Pat
     category = taxonomy_category(manifest)
     findings: list[Finding] = []
     for file_result in payload:
-        if not isinstance(file_result, dict):
-            continue
-        path = resolve_repo_relative_path(
-            str(file_result.get("source") or file_result.get("filePath") or ""),
-            repo_root=repo_root,
-        )
+        require_fields(file_result, warnings=list)
+        raw_path = file_result.get("source") or file_result.get("filePath")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            msg = "expected JSON field source of type str"
+            raise ValueError(msg)
+        path = resolve_repo_relative_path(raw_path, repo_root=repo_root)
         warnings = file_result.get("warnings")
         if not isinstance(warnings, list):
             continue

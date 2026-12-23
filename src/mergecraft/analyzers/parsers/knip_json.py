@@ -98,8 +98,7 @@ def parse_knip_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) ->
         return findings
     skip_keys = {"file", "owners"}
     for row in issues:
-        if not isinstance(row, dict):
-            continue
+        require_fields(row, file=str)
         path = resolve_repo_relative_path(str(row.get("file") or ""), repo_root=repo_root)
         if not path:
             continue

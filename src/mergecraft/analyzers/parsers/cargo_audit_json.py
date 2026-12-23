@@ -10,6 +10,7 @@ from mergecraft.analyzers.parsers._common import (
     map_native_severity,
     require_fields,
     require_json_object,
+    require_rows,
     resolve_repo_relative_path,
     taxonomy_category,
 )
@@ -78,6 +79,7 @@ def parse_cargo_audit_json(
     vuln_list = vulns.get("list") if isinstance(vulns, dict) else []
     if isinstance(vuln_list, list):
         for entry in vuln_list:
+            require_fields(entry, advisory=dict)
             finding = _advisory_finding(
                 entry,
                 manifest=manifest,
@@ -89,11 +91,13 @@ def parse_cargo_audit_json(
                 findings.append(finding)
 
     warnings = payload.get("warnings")
+    if "warnings" in payload:
+        require_fields(payload, warnings=dict)
     if isinstance(warnings, dict):
         for group in warnings.values():
-            if not isinstance(group, list):
-                continue
+            require_rows(group, "warnings")
             for entry in group:
+                require_fields(entry, advisory=dict)
                 finding = _advisory_finding(
                     entry,
                     manifest=manifest,

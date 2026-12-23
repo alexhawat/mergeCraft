@@ -36,6 +36,7 @@ def parse_prisma_lint_json(
     category = taxonomy_category(manifest)
     findings: list[Finding] = []
     for item in _violations(payload):
+        require_fields(item, ruleName=str, message=str, fileName=str)
         location_raw = item.get("location")
         location = location_raw if isinstance(location_raw, dict) else {}
         start_line = coerce_line(location.get("startLine", item.get("startLine", 1)))

@@ -10,6 +10,7 @@ from mergecraft.analyzers.parsers._common import (
     coerce_line,
     map_confidence,
     map_native_severity,
+    require_fields,
     require_rows,
     resolve_repo_relative_path,
     taxonomy_category,
@@ -28,8 +29,15 @@ def parse_squawk_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) 
     category = taxonomy_category(manifest)
     findings: list[Finding] = []
     for item in payload:
-        if not isinstance(item, dict):
-            continue
+        if not any(key in item for key in ("name", "rule_name", "level", "message", "file")):
+            msg = "squawk JSON output row is missing required fields"
+            raise ValueError(msg)
+        if "name" in item:
+            require_fields(item, name=str)
+        if "rule_name" in item:
+            require_fields(item, rule_name=str)
+        if "level" in item:
+            require_fields(item, level=str)
         native_level = str(item.get("level") or "Warning").casefold()
         if native_level not in manifest.severity_map:
             native_level = "warning"

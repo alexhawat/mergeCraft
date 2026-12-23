@@ -162,6 +162,16 @@ def require_fields(row: object, **fields: type) -> None:
             require_rows(value, name)
 
 
+def require_string_list(value: object, key: str) -> list[str]:
+    """Require an array of non-empty strings (no object rows)."""
+    if not isinstance(value, list) or any(
+        not isinstance(item, str) or not item.strip() for item in value
+    ):
+        msg = f"expected JSON array of strings for {key}"
+        raise ValueError(msg)
+    return value
+
+
 def load_json(raw: str) -> object:
     """Parse JSON from ``raw`` or raise ``ValueError``.
 

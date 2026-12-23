@@ -11,6 +11,7 @@ from mergecraft.analyzers.parsers._common import (
     coerce_line,
     map_confidence,
     map_native_severity,
+    require_fields,
     require_rows,
     resolve_repo_relative_path,
     taxonomy_category,
@@ -65,8 +66,7 @@ def parse_ruff_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) ->
     category = taxonomy_category(manifest)
     findings: list[Finding] = []
     for item in payload:
-        if not isinstance(item, dict):
-            continue
+        require_fields(item, message=str)
         # ruff reports absolute filenames; hash the repo-relative path so a
         # finding keeps one identity across checkout roots (#1322).
         path = resolve_repo_relative_path(str(item.get("filename") or ""), repo_root=repo_root)

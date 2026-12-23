@@ -96,18 +96,17 @@ def parse_osv_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) -> 
     category = taxonomy_category(manifest)
     findings: list[Finding] = []
     for result in payload.get("results") or []:
-        if not isinstance(result, dict):
-            continue
-        source = result.get("source") or {}
+        require_fields(result, source=dict, packages=list)
+        require_fields(result["source"], path=str)
+        source = result["source"]
         path = resolve_repo_relative_path(str(source.get("path") or "unknown"), repo_root=repo_root)
-        for package in result.get("packages") or []:
-            if not isinstance(package, dict):
-                continue
-            pkg_info = package.get("package") or {}
+        for package in result["packages"]:
+            require_fields(package, package=dict, vulnerabilities=list)
+            require_fields(package["package"], name=str)
+            pkg_info = package["package"]
             pkg_name = str(pkg_info.get("name") or "")
-            for vulnerability in package.get("vulnerabilities") or []:
-                if not isinstance(vulnerability, dict):
-                    continue
+            for vulnerability in package["vulnerabilities"]:
+                require_fields(vulnerability, id=str)
                 native_level = _osv_severity(vulnerability)
                 rule_id = _prefer_rule_id(vulnerability)
                 summary = str(

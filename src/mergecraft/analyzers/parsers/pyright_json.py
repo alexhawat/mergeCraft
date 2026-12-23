@@ -28,8 +28,7 @@ def parse_pyright_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path)
     category = taxonomy_category(manifest)
     findings: list[Finding] = []
     for item in payload.get("generalDiagnostics") or []:
-        if not isinstance(item, dict):
-            continue
+        require_fields(item, file=str, message=str)
         path = resolve_repo_relative_path(str(item.get("file") or ""), repo_root=repo_root)
         severity = str(item.get("severity") or "error")
         rule_id = str(item.get("rule") or "pyright")

@@ -10,6 +10,7 @@ from mergecraft.analyzers.parsers._common import (
     coerce_line,
     map_confidence,
     map_native_severity,
+    require_fields,
     require_rows,
     resolve_repo_relative_path,
     taxonomy_category,
@@ -54,8 +55,20 @@ def parse_oasdiff_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path)
     category = taxonomy_category(manifest)
     findings: list[Finding] = []
     for change in payload:
-        if not isinstance(change, dict):
-            continue
+        if not any(key in change for key in ("id", "text", "level", "path")):
+            msg = "oasdiff JSON change row is missing required fields"
+            raise ValueError(msg)
+        if "id" in change:
+            require_fields(change, id=str)
+        if "text" in change:
+            require_fields(change, text=str)
+        if "level" in change:
+            level = change["level"]
+            if isinstance(level, bool) or not (
+                isinstance(level, int) or (isinstance(level, str) and level.isdigit())
+            ):
+                msg = "expected JSON integer field level"
+                raise ValueError(msg)
         native_level = _native_level(change.get("level"))
         rule_id = str(change.get("id") or "breaking-change")
         message = str(change.get("text") or rule_id)

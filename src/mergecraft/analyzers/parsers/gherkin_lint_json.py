@@ -9,6 +9,7 @@ from mergecraft.analyzers.parsers._common import (
     coerce_line,
     map_confidence,
     map_native_severity,
+    require_fields,
     require_json_array,
     require_rows,
     resolve_repo_relative_path,
@@ -34,8 +35,7 @@ def parse_gherkin_lint_json(
     category = taxonomy_category(manifest)
     findings: list[Finding] = []
     for entry in payload:
-        if not isinstance(entry, dict):
-            continue
+        require_fields(entry, filePath=str, errors=list)
         path = resolve_repo_relative_path(str(entry.get("filePath") or ""), repo_root=repo_root)
         errors = entry.get("errors")
         if not isinstance(errors, list):

@@ -11,8 +11,10 @@ from mergecraft.analyzers.parsers._common import (
     coerce_line,
     map_confidence,
     map_native_severity,
+    require_fields,
     require_json_array,
     require_rows,
+    require_string_list,
     resolve_repo_relative_path,
     taxonomy_category,
 )
@@ -31,9 +33,8 @@ def parse_markdownlint_json(
     category = taxonomy_category(manifest)
     findings: list[Finding] = []
     for item in payload:
-        if not isinstance(item, dict):
-            continue
-        names = item.get("ruleNames")
+        require_fields(item, fileName=str, lineNumber=int)
+        names = require_string_list(item.get("ruleNames"), "ruleNames")
         rule_id = "markdownlint"
         if isinstance(names, list) and names:
             rule_id = str(names[0])

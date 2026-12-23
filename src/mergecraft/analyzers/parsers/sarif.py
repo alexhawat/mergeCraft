@@ -236,8 +236,10 @@ def parse_sarif(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) -> lis
 
     findings: list[Finding] = []
     for run in document.get("runs") or []:
-        if isinstance(run, dict):
-            findings.extend(_parse_run(run, manifest=manifest, repo_root=repo_root))
+        require_fields(run, tool=dict)
+        if "results" in run:
+            require_fields(run, results=list)
+        findings.extend(_parse_run(run, manifest=manifest, repo_root=repo_root))
     return findings
 
 

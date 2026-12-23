@@ -63,8 +63,7 @@ def parse_biome_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) -
     category = taxonomy_category(manifest)
     findings: list[Finding] = []
     for diagnostic in diagnostics:
-        if not isinstance(diagnostic, dict):
-            continue
+        require_fields(diagnostic, category=str, severity=str, description=str)
         raw_path, span, source = _location(diagnostic)
         path = resolve_repo_relative_path(raw_path, repo_root=repo_root)
         start_line = end_line = 1
