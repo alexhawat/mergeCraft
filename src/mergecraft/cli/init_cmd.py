@@ -15,7 +15,6 @@ from mergecraft.cli.provider_cmd import seed_builtin_providers
 from mergecraft.cli.startup_env import implicit_env_is_tracked
 from mergecraft.cli.target_dir import implicit_repo_root
 from mergecraft.config.io import load_config_dict, patch_config_dict
-from mergecraft.enterprise.audit import DEFAULT_AUDIT_REL
 from mergecraft.example_workflows import render_minimal_workflow
 from mergecraft.review.completed import COMPLETED_REVIEWS_GITIGNORE_LINE
 from mergecraft.utils.git_hardening import git_argv
@@ -32,6 +31,9 @@ _DEFAULT_MODELS = DEFAULT_CONFIG["models"]
 assert isinstance(_DEFAULT_MODELS, list)
 assert _DEFAULT_MODELS
 _DEFAULT_MODEL = str(_DEFAULT_MODELS[0])
+
+#: Legacy audit-log path, kept only so old repositories stay ignored on ``init``.
+DEFAULT_AUDIT_REL: Path = Path(".mergecraft") / "audit.jsonl"
 
 
 def config_template(*, agent_sandbox: str = "dispatch") -> str:
