@@ -9,13 +9,20 @@ from pathlib import Path
 from typing import Any, Final, cast
 
 from evals.labeled_pr_accuracy.rollout_corpus import (
+    _SHA,
+    MIN_BOUNDARY_CHANGES,
     MIN_PROMOTION_DAYS,
+    QUALITY_KIND,
     QUALITY_SOURCE_RECORDED,
     RECORD_KIND,
+    REPETITIONS_PER_CHANGE,
+    REQUIRED_ARMS,
     SCHEMA_VERSION,
     RolloutValidationError,
     _normalize_binding,
+    load_boundary_corpus,
 )
+from evals.labeled_pr_accuracy.rollout_quality import evaluate_quality
 from scripts import split_review
 
 _ROLLOUT_RECORD_NAME: Final[str] = "rollout_record.json"
@@ -61,49 +68,242 @@ def _quality_verdict(
     if not isinstance(quality, Mapping):
         msg = "quality measurements must be a mapping"
         raise RolloutValidationError(msg)
+
+    def pending(
+        reason: str,
+        *,
+        source: Any = None,
+        synthetic: Any = None,
+        criteria: Any = None,
+        measured_at: Any = None,
+    ) -> dict[str, Any]:
+        return {
+            "present": True,
+            "source": source,
+            "synthetic": synthetic,
+            "criteria_passed": False,
+            "criteria": criteria,
+            "measured_at": measured_at,
+            "reason": reason,
+            "pending": True,
+            "hold": False,
+        }
+
+    required_keys = {
+        "schemaVersion",
+        "kind",
+        "source",
+        "synthetic",
+        "pipeline_test_only",
+        "measured_at",
+        "head_sha",
+        "binding",
+        "changes",
+        "planned_observations",
+        "paired",
+        "single_attrition",
+        "boundary_recall",
+        "per_arm",
+        "incomplete_approvals_total",
+        "criteria",
+        "status",
+        "reasons",
+        "pairing",
+        "slack",
+        "bootstrap",
+        "observations",
+    }
+    missing = sorted(required_keys - set(quality))
+    if missing:
+        return pending(
+            "recorded quality evidence is missing required fields: " + ", ".join(missing),
+            source=quality.get("source"),
+            synthetic=quality.get("synthetic"),
+            criteria=quality.get("criteria"),
+            measured_at=quality.get("measured_at"),
+        )
     source = quality.get("source")
-    synthetic = bool(
-        quality.get("synthetic") is True
-        or quality.get("pipeline_test_only") is True
-        or source != QUALITY_SOURCE_RECORDED
-    )
+    synthetic_flag = quality.get("synthetic")
+    pipeline_only = quality.get("pipeline_test_only")
     criteria_raw = quality.get("criteria")
     criteria = (
         dict(cast("Mapping[str, Any]", criteria_raw)) if isinstance(criteria_raw, Mapping) else None
     )
-    criteria_passed = bool(criteria is not None and criteria.get("pass") is True)
     measured_at = quality.get("measured_at")
+    if (
+        source != QUALITY_SOURCE_RECORDED
+        or synthetic_flag is not False
+        or pipeline_only is not False
+    ):
+        return pending(
+            "quality measurements are synthetic pipeline-test fixtures or lack an "
+            "explicit recorded-review label, not recorded review results",
+            source=source,
+            synthetic=synthetic_flag,
+            criteria=criteria,
+            measured_at=measured_at,
+        )
+    if quality.get("schemaVersion") != SCHEMA_VERSION or quality.get("kind") != QUALITY_KIND:
+        return pending(
+            "recorded quality evidence has an unsupported schema or kind",
+            source=source,
+            synthetic=synthetic_flag,
+            criteria=criteria,
+            measured_at=measured_at,
+        )
     quality_binding = quality.get("binding")
-    binding_matches = isinstance(quality_binding, Mapping) and dict(quality_binding) == binding
-    if synthetic:
-        return {
-            "present": True,
-            "source": source,
-            "synthetic": True,
-            "criteria_passed": criteria_passed,
-            "criteria": criteria,
-            "measured_at": measured_at,
-            "reason": (
-                "quality measurements are synthetic pipeline-test fixtures, not "
-                "recorded review results"
-            ),
-            "pending": True,
-            "hold": False,
-        }
-    if not binding_matches:
-        return {
-            "present": True,
-            "source": source,
-            "synthetic": False,
-            "criteria_passed": criteria_passed,
-            "criteria": criteria,
-            "measured_at": measured_at,
-            "reason": "quality measurements were recorded for another reviewer binding",
-            "pending": True,
-            "hold": False,
-        }
-    if not criteria_passed:
-        quality_reasons = quality.get("reasons")
+    if not isinstance(quality_binding, Mapping) or dict(quality_binding) != binding:
+        return pending(
+            "quality measurements were recorded for another reviewer binding or omit "
+            "the exact binding",
+            source=source,
+            synthetic=synthetic_flag,
+            criteria=criteria,
+            measured_at=measured_at,
+        )
+    if not isinstance(measured_at, str):
+        return pending(
+            "recorded quality measurement date is missing",
+            source=source,
+            synthetic=synthetic_flag,
+            criteria=criteria,
+            measured_at=measured_at,
+        )
+    try:
+        _iso_date(measured_at, field="quality measured_at")
+    except RolloutValidationError:
+        return pending(
+            "recorded quality measurement date is invalid or missing",
+            source=source,
+            synthetic=synthetic_flag,
+            criteria=criteria,
+            measured_at=measured_at,
+        )
+    head_sha = quality.get("head_sha")
+    if not isinstance(head_sha, str) or not _SHA.fullmatch(head_sha):
+        return pending(
+            "recorded quality evidence has no complete reviewed head commit",
+            source=source,
+            synthetic=synthetic_flag,
+            criteria=criteria,
+            measured_at=measured_at,
+        )
+    corpus = load_boundary_corpus()
+    expected_changes = len(corpus.cases)
+    expected_observations = expected_changes * len(REQUIRED_ARMS) * REPETITIONS_PER_CHANGE
+    if (
+        expected_changes < MIN_BOUNDARY_CHANGES
+        or quality.get("changes") != expected_changes
+        or quality.get("planned_observations") != expected_observations
+    ):
+        return pending(
+            "recorded quality evidence does not cover the required "
+            f"{MIN_BOUNDARY_CHANGES} changes x {REPETITIONS_PER_CHANGE} repetitions x "
+            f"{len(REQUIRED_ARMS)} arms",
+            source=source,
+            synthetic=synthetic_flag,
+            criteria=criteria,
+            measured_at=measured_at,
+        )
+    observations_raw = quality.get("observations")
+    if not isinstance(observations_raw, list):
+        return pending(
+            "recorded quality evidence is missing its underlying observations",
+            source=source,
+            synthetic=synthetic_flag,
+            criteria=criteria,
+            measured_at=measured_at,
+        )
+    if len(observations_raw) != expected_observations:
+        return pending(
+            "recorded quality observations are incomplete for the required "
+            f"{expected_observations} change/arm/repetition slots",
+            source=source,
+            synthetic=synthetic_flag,
+            criteria=criteria,
+            measured_at=measured_at,
+        )
+    slack = quality.get("slack")
+    if isinstance(slack, bool) or not isinstance(slack, int) or slack < 0:
+        return pending(
+            "recorded quality evidence has an invalid line slack",
+            source=source,
+            synthetic=synthetic_flag,
+            criteria=criteria,
+            measured_at=measured_at,
+        )
+    bootstrap = quality.get("bootstrap")
+    if not isinstance(bootstrap, Mapping):
+        return pending(
+            "recorded quality evidence is missing its bootstrap settings",
+            source=source,
+            synthetic=synthetic_flag,
+            criteria=criteria,
+            measured_at=measured_at,
+        )
+    resamples = bootstrap.get("resamples")
+    seed = bootstrap.get("seed")
+    if (
+        isinstance(resamples, bool)
+        or not isinstance(resamples, int)
+        or resamples < 1
+        or isinstance(seed, bool)
+        or not isinstance(seed, int)
+    ):
+        return pending(
+            "recorded quality evidence has invalid bootstrap settings",
+            source=source,
+            synthetic=synthetic_flag,
+            criteria=criteria,
+            measured_at=measured_at,
+        )
+    try:
+        recomputed = evaluate_quality(
+            corpus,
+            cast("list[Mapping[str, Any]]", observations_raw),
+            head_sha=head_sha,
+            binding=binding,
+            slack=slack,
+            bootstrap_resamples=resamples,
+            seed=seed,
+            source=QUALITY_SOURCE_RECORDED,
+            measured_at=measured_at,
+        )
+    except (RolloutValidationError, TypeError, ValueError, KeyError) as err:
+        return pending(
+            f"recorded quality evidence is incomplete or inconsistent: {err}",
+            source=source,
+            synthetic=synthetic_flag,
+            criteria=criteria,
+            measured_at=measured_at,
+        )
+    consistent = (
+        recomputed["criteria"] == quality.get("criteria")
+        and recomputed["status"] == quality.get("status")
+        and recomputed["paired"] == quality.get("paired")
+        and recomputed["single_attrition"] == quality.get("single_attrition")
+        and recomputed["boundary_recall"] == quality.get("boundary_recall")
+        and recomputed["per_arm"] == quality.get("per_arm")
+        and recomputed["incomplete_approvals_total"] == quality.get("incomplete_approvals_total")
+        and recomputed["pairing"] == quality.get("pairing")
+        and recomputed["binding"] == quality.get("binding")
+        and recomputed["head_sha"] == quality.get("head_sha")
+        and recomputed["changes"] == quality.get("changes")
+        and recomputed["planned_observations"] == quality.get("planned_observations")
+        and recomputed["slack"] == quality.get("slack")
+        and recomputed["bootstrap"] == quality.get("bootstrap")
+    )
+    if not consistent:
+        return pending(
+            "recorded quality evidence is inconsistent with its underlying observations",
+            source=source,
+            synthetic=synthetic_flag,
+            criteria=recomputed["criteria"],
+            measured_at=measured_at,
+        )
+    recomputed_criteria = dict(cast("Mapping[str, Any]", recomputed["criteria"]))
+    if recomputed_criteria.get("pass") is not True:
+        quality_reasons = recomputed.get("reasons")
         text = (
             "; ".join(str(item) for item in quality_reasons)
             if isinstance(quality_reasons, list) and quality_reasons
@@ -114,7 +314,7 @@ def _quality_verdict(
             "source": source,
             "synthetic": False,
             "criteria_passed": False,
-            "criteria": criteria,
+            "criteria": recomputed_criteria,
             "measured_at": measured_at,
             "reason": f"recorded review results failed the quality criteria: {text}",
             "pending": False,
@@ -125,7 +325,7 @@ def _quality_verdict(
         "source": source,
         "synthetic": False,
         "criteria_passed": True,
-        "criteria": criteria,
+        "criteria": recomputed_criteria,
         "measured_at": measured_at,
         "reason": None,
         "pending": False,

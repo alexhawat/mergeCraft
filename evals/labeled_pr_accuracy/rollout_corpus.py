@@ -66,6 +66,17 @@ class BoundaryCase(LabeledCase):
     category: str
     seeded_interaction: str
     enforced_cut: EnforcedCut
+    unchanged_reader: str | None = None
+
+    @field_validator("unchanged_reader")
+    @classmethod
+    def _unchanged_reader_path(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized or ".." in Path(normalized).parts:
+            raise ValueError("unchanged_reader must be a repository-relative path")
+        return normalized
 
     @field_validator("category")
     @classmethod
@@ -178,6 +189,16 @@ def validate_boundary_case(case: BoundaryCase) -> None:
     if cut.seed_part == cut.neighbor_part:
         msg = f"{case.id}: seeded defect stays inside one part of the enforced cut"
         raise RolloutValidationError(msg)
+    if case.unchanged_reader is not None:
+        if case.unchanged_reader not in {item.path for item in case.files}:
+            msg = (
+                f"{case.id}: unchanged reader {case.unchanged_reader!r} is not "
+                "recorded in the case files"
+            )
+            raise RolloutValidationError(msg)
+        if case.unchanged_reader in owners:
+            msg = f"{case.id}: unchanged reader {case.unchanged_reader!r} is changed in the diff"
+            raise RolloutValidationError(msg)
 
 
 def validate_boundary_corpus(corpus: BoundaryCorpus) -> None:
@@ -202,6 +223,13 @@ def validate_boundary_corpus(corpus: BoundaryCorpus) -> None:
     if missing_categories:
         msg = f"paired boundary corpus is missing categories: {missing_categories}"
         raise RolloutValidationError(msg)
+    if not any(
+        item.category == "incompatible_migration" and item.unchanged_reader is not None
+        for item in cases
+    ):
+        raise RolloutValidationError(
+            "paired boundary corpus needs an incompatible migration broken by an unchanged reader"
+        )
     for case in cases:
         validate_boundary_case(case)
 

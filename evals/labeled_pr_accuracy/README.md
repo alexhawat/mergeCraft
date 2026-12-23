@@ -16,7 +16,7 @@ aggregation). Treat live metrics as the only source of real reviewer accuracy.
 ## Layout
 
 - `cases/corpus.yaml` — versioned dataset (schema-validated at load time)
-- `cases/rollout_boundary_cases.yaml` — synthetic paired boundary corpus for split-review rollout evaluation (40 distinct changes across stale callers, removed authorization, incompatible migrations and renamed configuration)
+- `cases/rollout_boundary_cases.yaml` — synthetic paired boundary corpus for split-review rollout evaluation (40 genuinely distinct changes across stale callers, removed authorization, incompatible migrations and renamed configuration, including unchanged readers broken by migrations)
 - `replay/<case-id>.json` — recorded `findings` arrays for replay mode
 - `schema.py` — Pydantic models for the corpus
 - `scoring.py` — deterministic precision / recall / F1 / clean-case FP metrics

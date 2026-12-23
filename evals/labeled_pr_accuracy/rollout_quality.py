@@ -113,6 +113,8 @@ def _validate_observations(
             "change_id": change_id,
             "arm": str(arm),
             "repetition": repetition,
+            "head_sha": obs_head,
+            "binding": obs_binding,
             "outcome": outcome,
             "incomplete_reason": reason,
             "findings": findings,
@@ -430,6 +432,14 @@ def evaluate_quality(
         "status": "pass" if passed else "hold",
         "reasons": [] if passed else reasons,
         "pairing": pairing,
+        "slack": line_slack,
+        "bootstrap": {"resamples": bootstrap_resamples, "seed": seed},
+        "observations": [
+            rows[(case.id, arm, repetition)]
+            for case in corpus.cases
+            for arm in REQUIRED_ARMS
+            for repetition in range(1, REPETITIONS_PER_CHANGE + 1)
+        ],
     }
 
 

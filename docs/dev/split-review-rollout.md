@@ -21,10 +21,16 @@ labeled PR suite with 40 distinct changes, ten in each required category:
   the old name;
 - `renamed_configuration` — a renamed config key that a changed consumer still reads.
 
-Each case records its seeded finding location, severity, expected interaction and
-`enforced_cut` (part count, seed part, neighbor path and neighbor part). Validation
-rejects fewer than 40 distinct changes, duplicate ids, diffs, or seeded locations, a
-missing category, an anchor outside the added diff lines, and any defect that stays
+The 40 cases are distinct interactions with different logic, not renamed clones;
+there are no duplicate cases after digit normalization. Five incompatible migrations
+also record an unchanged reader (for example an old order query or signup insert)
+that the migration breaks, with that reader kept as base context rather than changed
+in the diff. Each case records its seeded finding location, severity, expected
+interaction and `enforced_cut` (part count, seed part, neighbor path and neighbor
+part). Validation rejects fewer than 40 distinct changes, duplicate ids, diffs or
+seeded locations, a missing category, a missing unchanged-reader regression, an
+anchor outside the added diff lines, a changed path without base file content, a
+diff that fails to apply to the recorded base files, and any defect that stays
 inside one part. The enforced cut is computed with the same `scripts/split_review.py`
 planner the workflow uses, so the two files genuinely land in different parts.
 
@@ -75,10 +81,14 @@ The two rollout stages are distinct:
 
 - **Promotions (`test` to `main`)** become eligible for operator approval only after a
   measured sizing row matches the exact reviewer binding and recorded review results
-  pass all quality criteria with their dates and source artifacts. Missing sizing,
-  synthetic fixture scores, a wrong image digest or a different binding keeps the
-  record `pending`; a failed criterion holds it. Promotion enablement still needs an
-  operator decision.
+  pass all quality criteria with their dates and source artifacts. A recorded quality
+  report must include its exact binding, reviewed head, measurement date, slack,
+  bootstrap settings and complete 40 changes x 3 repetitions x 3 arms observations;
+  the evaluator recomputes every denominator and criterion from those observations
+  and rejects a bare `criteria.pass`, forged or inconsistent reports, missing fields
+  or any synthetic label. Missing sizing, synthetic fixture scores, a wrong image
+  digest or a different binding keeps the record `pending`; a failed recomputed
+  criterion holds it. Promotion enablement still needs an operator decision.
 - **Ordinary pull requests into `test`** additionally need at least two weeks (14 days)
   of promotions with zero disputed approvals. The window starts at `promotion_started`,
   must not predate promotion eligibility (a pre-promotion window is not counted), must
