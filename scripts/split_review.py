@@ -1263,14 +1263,26 @@ def require_manual_split(base: str, *, parts: int, carry: bool) -> Any:
 
 def _reviewed_diff(*, base: str, merge_base: str, head: str, review: Any = None) -> Any:
     """Return the diff checkout_pr shows: the merge-base diff without the ignored paths."""
+    from mergecraft.diff import review_diff
     from mergecraft.review_policy.ignore_paths import build_review_ignore, filter_diff
+
+    def run(command: list[str]) -> str:
+        try:
+            return _git(*command)
+        except SplitReviewError as err:
+            raise RuntimeError(str(err)) from err
 
     ignore = build_review_ignore(
         input_value=None,
         review=_base_review(base) if review is None else review,
         source="base_sha",
     )
-    return filter_diff(_git("diff", merge_base, head), ignore)
+    try:
+        # The parts read checkout_pr's diff, so the plan must count the same lines.
+        text, _ = review_diff([merge_base, head], run)
+    except RuntimeError as err:
+        raise SplitReviewError(str(err)) from err
+    return filter_diff(text, ignore)
 
 
 def _manifest_module() -> Any:

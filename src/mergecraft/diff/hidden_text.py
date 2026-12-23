@@ -11,6 +11,7 @@ source code or mostly text, it is reported as unreadable.
 
 Exports:
     reveal_hidden_text: The diff with readable sections restored, and what is left.
+    review_diff: The diff a reviewer is shown, from one ``git diff`` invocation.
 """
 
 from __future__ import annotations
@@ -317,4 +318,25 @@ def reveal_hidden_text(
     return "".join(out), tuple(dict.fromkeys(unreadable))
 
 
-__all__ = ["is_source_path", "reveal_hidden_text"]
+def review_diff(args: list[str], run: Callable[[list[str]], str]) -> tuple[str, tuple[str, ...]]:
+    """Return the diff of *args* as a reviewer sees it, and the paths left unreadable.
+
+    Whatever plans or measures a review must use this too: a plain ``git diff`` has
+    other lines when the reviewed tree hides text or a submodule.
+
+    Args:
+        args (list[str]): The revisions and options after ``git diff``.
+        run (Callable[[list[str]], str]): Runs git with the given arguments. It raises
+            ``RuntimeError`` when git fails.
+
+    Returns:
+        tuple[str, tuple[str, ...]]: As :func:`reveal_hidden_text` returns them.
+    """
+    # ``.gitmodules`` in the reviewed tree can ask Git to leave a submodule out.
+    args = [*args, "--ignore-submodules=none"]
+    return reveal_hidden_text(
+        run(["diff", *args]), lambda specs: run(["diff", "--text", *args, "--", *specs])
+    )
+
+
+__all__ = ["is_source_path", "reveal_hidden_text", "review_diff"]

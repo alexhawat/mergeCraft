@@ -21,7 +21,7 @@ from loguru import logger
 from mergecraft.analyzers.impact import resolve_ast_grep_binary, write_impact
 from mergecraft.analyzers.trust import analyzers_enabled
 from mergecraft.config.trust_policy import is_fork_pull_request
-from mergecraft.diff import changed_paths_in_diff, reveal_hidden_text
+from mergecraft.diff import changed_paths_in_diff, review_diff
 from mergecraft.diff.hidden_text import is_source_path
 from mergecraft.mcp.checkout_state import invalidate_checkout_review_state
 from mergecraft.mcp.gemini_tree_guard import (
@@ -1142,12 +1142,7 @@ def _git_review_diff(args: list[str], *, cwd: str) -> tuple[str, list[str]]:
     The reviewed tree's ``.gitattributes`` can make Git print a changed file without
     its lines, so every section Git calls binary is rendered again as text.
     """
-    # ``.gitmodules`` in the reviewed tree can ask Git to leave a submodule out.
-    args = [*args, "--ignore-submodules=none"]
-    diff = _run_git(["diff", *args], cwd=cwd)
-    text, unreadable = reveal_hidden_text(
-        diff, lambda specs: _run_git(["diff", "--text", *args, "--", *specs], cwd=cwd)
-    )
+    text, unreadable = review_diff(args, lambda command: _run_git(command, cwd=cwd))
     return text, list(unreadable)
 
 
