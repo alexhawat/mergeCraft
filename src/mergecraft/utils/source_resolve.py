@@ -582,10 +582,9 @@ def resolve_workspace(spec: SourceResolverSpec) -> ResolvedWorkspace:
                     env=auth_env,
                 )
                 match = re.search(r"^ref: refs/heads/(.+)\tHEAD$", advertised, re.MULTILINE)
-                if not match:
+                if not match or not (comparison_base := match.group(1)):
                     msg = "Could not determine remote default branch; pass --base explicitly."
                     raise SourceResolveError(msg)
-                comparison_base = match[1]
                 refuse_option_like_revision(comparison_base, option="--base")
                 _fetch_remote_ref(ref=comparison_base, cwd=acquired.path, env=auth_env)
                 _run_git(["remote", "set-head", "origin", comparison_base], cwd=str(acquired.path))
