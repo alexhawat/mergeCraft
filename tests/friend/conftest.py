@@ -123,11 +123,13 @@ def build_state(
     *,
     github: Any = None,
     clones: Any = None,
+    library_dir: Path | None = None,
 ) -> Any:
     """Build the real :class:`FriendState` for *root* (product import here).
 
     *github* is the fake client a test passes; without one the state gets the
     unavailable client, so no test ever starts ``gh`` or reaches the network.
+    *library_dir* is the saved-pipeline directory a test owns.
     """
     from mergecraft.friend.state import FriendState
     from mergecraft.friend.workspaces import local_workspace
@@ -141,6 +143,8 @@ def build_state(
         kwargs["github"] = github if github is not None else UnavailableGitHub()
     if "clones" in parameters:
         kwargs["clones"] = clones or {}
+    if "library_dir" in parameters and library_dir is not None:
+        kwargs["library_dir"] = library_dir
     return FriendState(**kwargs)
 
 
@@ -166,14 +170,19 @@ def build_client(state: Any) -> Any:
 class _LazyState:
     """A fixture value whose product object is built on first attribute use."""
 
-    def __init__(self, root: Path, *, github: Any = None) -> None:
+    def __init__(self, root: Path, *, github: Any = None, library_dir: Path | None = None) -> None:
         self._root = root
         self._github = github
+        self._library_dir = library_dir
         self._state: Any = None
 
     def _inner(self) -> Any:
         if self._state is None:
-            self._state = build_state(self._root, github=self._github)
+            self._state = build_state(
+                self._root,
+                github=self._github,
+                library_dir=self._library_dir,
+            )
         return self._state
 
     def __getattr__(self, name: str) -> Any:
@@ -220,9 +229,15 @@ def friend_repo(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def friend_state(friend_repo: Path) -> Any:
+def friend_state(friend_repo: Path, library_dir: Path) -> Any:
     """The server state for the fixture repository, built on first use."""
-    return _LazyState(friend_repo)
+    return _LazyState(friend_repo, library_dir=library_dir)
+
+
+@pytest.fixture
+def library_dir(tmp_path: Path) -> Path:
+    """A saved-pipeline directory the test owns, created by the first write."""
+    return tmp_path / "library"
 
 
 class _LazyWorkspace:

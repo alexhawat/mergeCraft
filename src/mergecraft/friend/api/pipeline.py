@@ -9,17 +9,19 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from mergecraft.config.io import config_has_yaml_comments, load_config_dict
+from mergecraft.config.io import config_has_yaml_comments
 from mergecraft.friend.document import (
     DocumentHasErrors,
     StaleDocument,
     WorkspaceNotWritable,
     check,
     file_hashes,
+    load_document,
     preview,
     save,
     view,
 )
+from mergecraft.friend.library import LibraryError
 from mergecraft.friend.operations import BadOperation, OperationRefused, apply
 
 if TYPE_CHECKING:
@@ -66,14 +68,20 @@ def _workspace(request: Request, workspace_id: str) -> Workspace | None:
     return state.workspace(workspace_id)
 
 
-def _remote_put_refused(workspace: Workspace) -> JSONResponse | None:
-    if workspace.kind != "remote":
-        return None
-    return _error(
-        403,
-        "use-save",
-        "a remote workspace is written through the save route, not this one",
-    )
+def _direct_put_refused(workspace: Workspace) -> JSONResponse | None:
+    if workspace.kind == "remote":
+        return _error(
+            403,
+            "use-save",
+            "a remote workspace is written through the save route, not this one",
+        )
+    if workspace.kind == "library":
+        return _error(
+            403,
+            "use-save",
+            "a saved pipeline is written through the library save target, not this one",
+        )
+    return None
 
 
 def _wire_workflow_refused(wire_workflow: bool) -> JSONResponse | None:
@@ -93,7 +101,9 @@ def get_pipeline(request: Request, workspace_id: str) -> Any:
     if workspace is None:
         return _error(404, "unknown-workspace", "unknown workspace")
     try:
-        document = load_config_dict(workspace.config_path)
+        document = load_document(workspace)
+    except LibraryError as exc:
+        return _error(exc.status, exc.code, exc.message)
     except (ValueError, yaml.YAMLError):
         return _error(422, "document", "the configuration could not be read as a mapping")
     return {
@@ -151,7 +161,7 @@ def save_pipeline(request: Request, workspace_id: str, body: SaveRequest) -> Any
     workspace = _workspace(request, workspace_id)
     if workspace is None:
         return _error(404, "unknown-workspace", "unknown workspace")
-    refused = _remote_put_refused(workspace) or _wire_workflow_refused(body.wire_workflow)
+    refused = _direct_put_refused(workspace) or _wire_workflow_refused(body.wire_workflow)
     if refused is not None:
         return refused
     try:

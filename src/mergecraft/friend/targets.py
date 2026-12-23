@@ -67,6 +67,9 @@ class TargetOptions:
     branch: str | None = None
     title: str | None = None
     hashes: dict[str, str] = field(default_factory=dict)
+    name: str | None = None
+    overwrite: bool = False
+    document: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -434,6 +437,39 @@ def save_clone(
     )
 
 
+def probe_library(workspace: Workspace, state: FriendState) -> tuple[bool, str | None]:
+    """A library save needs no repository, so it is always available."""
+    return True, None
+
+
+def save_library(
+    workspace: Workspace,
+    state: FriendState,
+    files: list[dict[str, Any]],
+    options: TargetOptions,
+) -> SaveOutcome:
+    """Store the document's roster keys under a name in the library directory."""
+    del workspace
+    from mergecraft.friend.library import LibraryError, valid_name
+    from mergecraft.friend.library import save as save_entry
+
+    name = options.name
+    if not name:
+        raise TargetError(400, "name-required", "a library entry needs a name")
+    if not valid_name(name):
+        raise TargetError(400, "invalid-name", f"invalid pipeline name {name!r}")
+    directory = state.library_dir
+    path = directory / f"{name}.yaml"
+    if (path.is_file() or path.is_symlink()) and not options.overwrite:
+        raise TargetError(409, "exists", f"a saved pipeline named {name!r} already exists")
+    document = options.document if options.document is not None else _document_from(files)
+    try:
+        written = save_entry(name, document, directory=directory)
+    except LibraryError as exc:
+        raise TargetError(exc.status, exc.code, exc.message) from None
+    return SaveOutcome(target="library", path=str(written))
+
+
 def _document_from(files: list[dict[str, Any]]) -> dict[str, Any]:
     for entry in files:
         if str(entry.get("path")) == CONFIG_RELATIVE_PATH.as_posix():
@@ -483,6 +519,7 @@ TARGETS: tuple[Target, ...] = (
     Target("pull-request", probe_pull_request, save_pull_request),
     Target("commit", probe_commit, save_commit),
     Target("clone", probe_clone, save_clone),
+    Target("library", probe_library, save_library),
 )
 
 
@@ -503,8 +540,10 @@ __all__ = [
     "Target",
     "TargetError",
     "TargetOptions",
+    "probe_library",
     "save_clone",
     "save_commit",
+    "save_library",
     "save_pull_request",
     "target_named",
 ]
