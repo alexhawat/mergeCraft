@@ -19,6 +19,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are reported without changing the existing review, check or verdict, and shadow
   planning makes no model call.
 
+- Split-review part sizing is measured from recorded part evidence with the
+  deterministic offline `scripts/measure_split_sizing.py` reducer and the
+  committed `.mergecraft/split-sizing.json` table. Rows are keyed to the exact
+  reviewer binding, require at least 200 eligible parts with a one-sided 95%
+  Wilson lower bound of at least 0.90, and count completed objections while
+  counting unfinished reviews against completion and excluding superseded,
+  infrastructure, fallback and advisory runs. The shadow planner reads the
+  pinned base table, requires exact reviewer identity and both changed-hunk and
+  diff-line bounds, chooses the first feasible part count with an integration
+  slot reserved, or records an explicit no-plan reason. No synthetic production
+  row is shipped when no cohort qualifies; the committed table starts empty and
+  operators regenerate measured rows with the offline reducer.
+
 - The configuration loader accepts a bounded `review.splitReview` policy. Its mode defaults to `off`.
 
 - `review.promotionCredit` (off by default): on a pull request that promotes an
