@@ -139,7 +139,9 @@ def _quality(
     )
 
 
-def _sizing_table(*, action_image: str | None = None) -> dict[str, Any]:
+def _sizing_table(
+    *, action_image: str | None = None, measured_date: str = "2026-12-20"
+) -> dict[str, Any]:
     row = {
         "model": _BINDING["model"],
         "harness": _BINDING["harness"],
@@ -152,7 +154,7 @@ def _sizing_table(*, action_image: str | None = None) -> dict[str, Any]:
         "completed_parts": 200,
         "lower_bound": wilson_lower_bound(200, 200),
         "method": "wilson-one-sided-95",
-        "date": "2026-12-20",
+        "date": measured_date,
     }
     return {
         "schemaVersion": 1,
@@ -165,14 +167,16 @@ def _sizing_table(*, action_image: str | None = None) -> dict[str, Any]:
 
 
 def _live_quality(corpus: Any) -> dict[str, Any]:
-    return _quality(corpus, source="recorded_live", measured_at="2026-12-22")
+    return _quality(corpus, source="recorded_live", measured_at="2026-12-20")
 
 
 def _readiness(
     quality: dict[str, Any] | None,
     *,
     sizing_table: dict[str, Any] | None = None,
-    observation_start: str | None = "2026-12-08",
+    record_date: str = "2027-01-03",
+    quality_measured_at: str | None = "2026-12-20",
+    promotion_started: str | None = "2026-12-20",
     disputed_approvals: int = 0,
     source_artifacts: list[str] | None = None,
 ) -> dict[str, Any]:
@@ -183,9 +187,9 @@ def _readiness(
             binding=_BINDING,
             sizing_table=_sizing_table() if sizing_table is None else sizing_table,
             quality=quality,
-            record_date="2026-12-23",
-            quality_measured_at="2026-12-22" if quality is not None else None,
-            observation_start=observation_start,
+            record_date=record_date,
+            quality_measured_at=quality_measured_at if quality is not None else None,
+            promotion_started=promotion_started,
             disputed_approvals=disputed_approvals,
             source_artifacts=(
                 ["artifact://offline/recorded-results.json"]
@@ -374,42 +378,76 @@ def test_quality_preserves_documented_single_review_noncompletion() -> None:
 
 
 @pytest.mark.xfail(reason="green after W3: paired recall criterion is implemented", strict=False)
-def test_paired_severe_recall_passes_at_five_point_margin_and_fails_below() -> None:
-    module = _rollout()
+def test_paired_recall_criterion_uses_the_cluster_interval_at_the_margin() -> None:
+    _rollout()
     corpus = _corpus()
-    pair_ids = [
-        f"{case.id}:rep{repetition}"
-        for case in corpus.cases
-        for repetition in range(1, module.REPETITIONS_PER_CHANGE + 1)
-    ]
-    at_margin = _quality(
+    pair_ids = [f"{case.id}:rep{repetition}" for case in corpus.cases for repetition in range(1, 4)]
+    perfect = _quality(corpus)
+    assert perfect["paired"]["severe_recall_difference"] == pytest.approx(0.0)
+    assert perfect["paired"]["cluster_unit"] == "change_id"
+    assert perfect["paired"]["clusters"] == len(corpus.cases)
+    assert perfect["criteria"]["paired_margin_met"] is True
+    assert perfect["criteria"]["pass"] is True
+    assert perfect["status"] == "pass"
+
+    # The point estimate (-2.5 pp) is inside the five-point margin, but the 97.5%
+    # percentile of the change-cluster bootstrap falls below -5 pp. The interval
+    # governs the criterion, so this fails.
+    disagreeing = _quality(
         corpus,
         _build_observations(
             corpus,
-            miss_pairs={(pair_id, "full_split") for pair_id in pair_ids[:6]},
+            miss_pairs={(pair_id, "full_split") for pair_id in pair_ids[:3]},
         ),
     )
-    assert at_margin["paired"]["severe_recall_difference"] == pytest.approx(-0.05)
-    assert at_margin["paired"]["severe_denominator"] > 0
-    interval = at_margin["paired"]["severe_recall_difference_ci95"]
+    difference = disagreeing["paired"]["severe_recall_difference"]
+    interval = disagreeing["paired"]["severe_recall_difference_ci95"]
+    assert difference == pytest.approx(-3 / 120)
+    assert difference > -0.05
     assert isinstance(interval, list)
     assert len(interval) == 2
-    assert interval[0] <= interval[1]
-    assert at_margin["criteria"]["paired_margin_met"] is True
-    assert at_margin["criteria"]["pass"] is True
-    assert at_margin["status"] == "pass"
+    assert interval[0] < -0.05
+    assert interval[0] <= interval[1] <= difference + 0.05
+    assert disagreeing["paired"]["severe_denominator"] > 0
+    assert disagreeing["criteria"]["paired_margin_met"] is False
+    assert disagreeing["criteria"]["pass"] is False
+    assert disagreeing["status"] == "hold"
 
-    below_margin = _quality(
+    below = _quality(
         corpus,
         _build_observations(
             corpus,
-            miss_pairs={(pair_id, "full_split") for pair_id in pair_ids[:7]},
+            miss_pairs={(pair_id, "full_split") for pair_id in pair_ids[:12]},
         ),
     )
-    assert below_margin["paired"]["severe_recall_difference"] == pytest.approx(-7 / 120)
-    assert below_margin["criteria"]["paired_margin_met"] is False
-    assert below_margin["criteria"]["pass"] is False
-    assert below_margin["status"] == "hold"
+    assert below["paired"]["severe_recall_difference"] == pytest.approx(-12 / 120)
+    assert below["criteria"]["paired_margin_met"] is False
+    assert below["criteria"]["pass"] is False
+    assert below["status"] == "hold"
+
+
+@pytest.mark.xfail(reason="green after W3: repeated cases resample by change", strict=False)
+def test_cluster_interval_accounts_for_repeated_cases() -> None:
+    _rollout()
+    corpus = _corpus()
+    pairs_by_change: dict[str, list[str]] = {}
+    for case in corpus.cases:
+        pairs_by_change[case.id] = [f"{case.id}:rep{rep}" for rep in (1, 2, 3)]
+    changes = list(pairs_by_change)
+    spread_misses = {(pairs_by_change[change][0], "full_split") for change in changes[:6]}
+    concentrated_misses = {
+        (pair_id, "full_split") for change in changes[:2] for pair_id in pairs_by_change[change]
+    }
+    spread = _quality(corpus, _build_observations(corpus, miss_pairs=spread_misses))
+    concentrated = _quality(corpus, _build_observations(corpus, miss_pairs=concentrated_misses))
+    assert spread["paired"]["severe_recall_difference"] == pytest.approx(-6 / 120)
+    assert concentrated["paired"]["severe_recall_difference"] == pytest.approx(-6 / 120)
+    spread_ci = spread["paired"]["severe_recall_difference_ci95"]
+    concentrated_ci = concentrated["paired"]["severe_recall_difference_ci95"]
+    assert isinstance(spread_ci, list)
+    assert isinstance(concentrated_ci, list)
+    assert spread["paired"]["clusters"] == concentrated["paired"]["clusters"] == 40
+    assert (concentrated_ci[1] - concentrated_ci[0]) > (spread_ci[1] - spread_ci[0])
 
 
 @pytest.mark.xfail(reason="green after W3: boundary recall criterion is implemented", strict=False)
@@ -498,12 +536,16 @@ def test_missing_measurements_leave_readiness_pending() -> None:
         quality=None,
         record_date="2026-12-23",
         quality_measured_at=None,
-        observation_start=None,
+        promotion_started=None,
         disputed_approvals=0,
         source_artifacts=[],
     )
     assert record["status"] == "pending"
     assert record["promotion_eligible"] is False
+    assert record["stages"]["promotions"]["eligible"] is False
+    assert record["stages"]["promotions"]["requires_operator_consent"] is True
+    assert record["stages"]["pull_requests"]["eligible"] is False
+    assert record["stages"]["pull_requests"]["requires_operator_consent"] is True
     reasons = " ".join(record["reasons"]).lower()
     assert "sizing" in reasons
     assert "quality" in reasons
@@ -521,6 +563,7 @@ def test_wrong_image_in_sizing_row_leaves_readiness_pending() -> None:
     )
     assert record["status"] == "pending"
     assert record["promotion_eligible"] is False
+    assert record["stages"]["promotions"]["eligible"] is False
     assert record["sizing"]["resolved"] is False
     assert "image" in " ".join(record["reasons"]).lower()
 
@@ -536,40 +579,76 @@ def test_synthetic_quality_never_passes_readiness_but_recorded_results_can() -> 
     pending = _readiness(synthetic)
     assert pending["status"] == "pending"
     assert pending["promotion_eligible"] is False
+    assert pending["stages"]["promotions"]["eligible"] is False
+    assert pending["stages"]["pull_requests"]["eligible"] is False
     assert "synthetic" in " ".join(pending["reasons"]).lower()
 
     ready = _readiness(_live_quality(corpus))
     assert ready["status"] == "pass"
     assert ready["promotion_eligible"] is True
+    assert ready["stages"]["promotions"]["eligible"] is True
+    assert ready["stages"]["promotions"]["requires_operator_consent"] is True
+    assert ready["stages"]["pull_requests"]["eligible"] is True
+    assert ready["stages"]["pull_requests"]["requires_operator_consent"] is True
     assert ready["binding"] == _BINDING
     assert ready["sizing"]["resolved"] is True
     assert ready["sizing"]["row"]["action_image"] == _BINDING["action_image"]
     assert ready["quality"]["criteria_passed"] is True
     assert ready["source_artifacts"] == ["artifact://offline/recorded-results.json"]
-    assert ready["dates"]["observation_days"] == 15
+    assert ready["dates"]["observation_days"] == 14
     assert ready["rollback"] == {"setting": "review.splitReview.mode", "value": "manual"}
     assert ready["ordinary_test_prs_require_operator_consent"] is True
 
 
-@pytest.mark.xfail(reason="green after W3: two-week observation window is required", strict=False)
-def test_readiness_requires_two_uncontested_weeks_for_promotions() -> None:
+@pytest.mark.xfail(reason="green after W3: promotion and PR stages are distinct", strict=False)
+def test_promotion_and_ordinary_pr_stages_are_distinct_with_a_clean_window() -> None:
     _rollout()
     corpus = _corpus()
     quality = _live_quality(corpus)
-    short = _readiness(quality, observation_start="2026-12-10")
-    assert short["status"] in {"pending", "hold"}
-    assert short["promotion_eligible"] is False
-    assert short["dates"]["observation_days"] == 13
-    assert "14" in " ".join(short["reasons"]) or "two" in " ".join(short["reasons"]).lower()
+
+    promotions_only = _readiness(quality, promotion_started=None)
+    assert promotions_only["promotion_eligible"] is True
+    assert promotions_only["stages"]["promotions"]["eligible"] is True
+    assert promotions_only["stages"]["pull_requests"]["eligible"] is False
+    assert promotions_only["stages"]["pull_requests"]["requires_operator_consent"] is True
+    assert "promotion" in " ".join(promotions_only["stages"]["pull_requests"]["reasons"]).lower()
+
+    short = _readiness(quality, record_date="2027-01-02")
+    assert short["promotion_eligible"] is True
+    assert short["stages"]["pull_requests"]["eligible"] is False
+    assert short["stages"]["pull_requests"]["observed_days"] == 13
+    assert "14" in " ".join(short["stages"]["pull_requests"]["reasons"])
+
+    pre_promotion = _readiness(quality, promotion_started="2026-12-19")
+    assert pre_promotion["promotion_eligible"] is True
+    assert pre_promotion["stages"]["pull_requests"]["eligible"] is False
+    pre_reason = " ".join(pre_promotion["stages"]["pull_requests"]["reasons"]).lower()
+    assert "before" in pre_reason or "pre-promotion" in pre_reason
+
+    future = _readiness(
+        quality,
+        record_date="2027-01-03",
+        promotion_started="2027-01-04",
+    )
+    assert future["promotion_eligible"] is True
+    assert future["stages"]["pull_requests"]["eligible"] is False
+    assert "future" in " ".join(future["stages"]["pull_requests"]["reasons"]).lower()
 
     disputed = _readiness(quality, disputed_approvals=1)
-    assert disputed["status"] == "hold"
-    assert disputed["promotion_eligible"] is False
-    assert "disputed" in " ".join(disputed["reasons"]).lower()
+    assert disputed["promotion_eligible"] is True
+    assert disputed["stages"]["pull_requests"]["eligible"] is False
+    assert "disputed" in " ".join(disputed["stages"]["pull_requests"]["reasons"]).lower()
 
-    ready = _readiness(quality, observation_start="2026-12-09")
+    missing = _readiness(None, promotion_started="2026-12-20")
+    assert missing["stages"]["promotions"]["eligible"] is False
+    assert missing["stages"]["pull_requests"]["eligible"] is False
+    assert "quality" in " ".join(missing["stages"]["pull_requests"]["reasons"]).lower()
+
+    ready = _readiness(quality)
     assert ready["status"] == "pass"
-    assert ready["dates"]["observation_days"] == 14
+    assert ready["stages"]["promotions"]["eligible"] is True
+    assert ready["stages"]["pull_requests"]["eligible"] is True
+    assert ready["stages"]["pull_requests"]["observed_days"] == 14
     assert ready["ordinary_test_prs_require_operator_consent"] is True
 
 
@@ -590,6 +669,9 @@ def test_committed_rollout_record_is_pending_with_the_current_binding() -> None:
     )
     assert record["sizing"]["resolved"] is False
     assert record["quality"]["present"] is False
+    assert record["stages"]["promotions"]["eligible"] is False
+    assert record["stages"]["pull_requests"]["eligible"] is False
+    assert record["stages"]["pull_requests"]["requires_operator_consent"] is True
     assert record["rollback"] == {"setting": "review.splitReview.mode", "value": "manual"}
     assert record["ordinary_test_prs_require_operator_consent"] is True
     reasons = " ".join(record["reasons"]).lower()
