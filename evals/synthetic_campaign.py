@@ -389,7 +389,7 @@ def build(
                 "baseline_path": f"cases/{spec.case_id}/baseline.json",
                 "baseline_sha256": baseline_sha,
                 "closed_world": True,
-                "label_status": "independently_adjudicated",
+                "label_status": "jointly_adjudicated",
                 "provenance": _case_payload(spec, selector=selectors[spec.case_class]),
             }
         )
@@ -459,7 +459,7 @@ def build(
         "synthetic": synthetic,
         "corpus_commit": CORPUS_COMMIT,
         "case_hashes": case_hashes,
-        "label_status": "independently_adjudicated",
+        "label_status": "jointly_adjudicated",
         "raters": [RATER_A, RATER_B],
         "label_sets": {
             RATER_A: {"path": "labels/rater-a.json", "sha256": label_hashes[0]},
@@ -467,6 +467,12 @@ def build(
         },
         "agreement": {
             "case_kappa": cohen_kappa(_class_map(labels[0]), _class_map(labels[1])),
+            "raw_agreement": sum(
+                1
+                for case_id, case_class in _class_map(labels[0]).items()
+                if _class_map(labels[1])[case_id] == case_class
+            )
+            / len(_class_map(labels[0])),
             "location_agreement": location_agreement(
                 _location_map(labels[0]), _location_map(labels[1])
             ),

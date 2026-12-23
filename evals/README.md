@@ -186,10 +186,23 @@ make --no-print-directory -C evals adjudication-compare \
   OUTPUT=/path/to/resolution.json
 ```
 
-The comparison prints Cohen's κ on the case class and the location agreement.
-Every disagreement in the template needs a discussion summary, a final label,
-who agreed and the date; an unresolved disagreement excludes the case from the
-campaign. Freeze the receipt last — it pins both label files and the resolution:
+The comparison prints the agreement before discussion — raw case-class
+agreement, Cohen's κ on the case class and the location agreement — and lists
+every disagreement in the resolution template. The two raters discuss each
+disagreement and settle it together in writing: every disagreement needs a
+discussion summary, a final label, who agreed and the date. When `resolved_by`
+is one of the raters (or names both), `agreed_by` must list both raters; one
+rater deciding alone is refused. A third person may settle a disagreement
+instead — set `resolved_by` to that person and record them in `agreed_by`.
+When both label sets agree on every case, no resolution of disagreements is
+needed, `resolved_by`/`resolved_at` may stay empty, and the receipt records
+`label_status: unanimous`. A disagreement the two raters cannot settle excludes
+the case from the campaign with a written reason, within the draw's exclusion
+limit (`labelling-impossible`). Freeze the receipt last — it pins both label
+files and the resolution, and records `label_status: jointly_adjudicated` when
+the raters settled their disagreements together, `independently_adjudicated`
+when a third person did, or `unanimous` when the two label sets agree on every
+case:
 
 ```bash
 make --no-print-directory -C evals adjudication-freeze \
@@ -375,7 +388,7 @@ runner does not turn a floating provider alias into verified immutable identity.
 
 ## Repeated held-out detection campaign
 
-Use the operator harness to run the same independently adjudicated,
+Use the operator harness to run the same independently labelled,
 closed-world corpus at least three times per provider. Start with the
 [bounded campaign inputs and receipts](../docs/eval-methodology.md#reproducible-live-campaign).
 The case selection protocol — pool, permissive-licence allow-list, date window,
@@ -389,7 +402,7 @@ used to tune the reviewer or the judge.
 Each case needs a unified diff, a `baseline.json` with an explicit
 `closed_world: true` and an `issues` array, and a `repo/` directory next to
 the patch with the files from before the patch. An empty issues array denotes
-an independently adjudicated clean case. Repository context must exclude symlinks, Git metadata,
+an independently labelled clean case. Repository context must exclude symlinks, Git metadata,
 and files named `.env` or beginning with `.env.`. Every positive issue needs
 `provenance: human` and a valid path and line range. Include both defect and
 clean cases. Repository context is copied into a fresh scratch directory
@@ -502,10 +515,12 @@ output is never a result.
    licence against the allow-list; fill the case list and run
    `make -C evals campaign-cases-check CASES=… MANIFEST=…`.
 3. Give each rater a `make -C evals adjudication-blank` sheet; they label
-   independently, without reviewer output; `adjudication-compare` lists the
-   disagreements; settle each in writing; `adjudication-freeze` writes the
-   `1.1.0` receipt and `make -C evals campaign-pin-receipt` pins its hash in
-   the manifest and refreshes the protocol.
+   alone and blind, without reviewer output; `adjudication-compare` lists the
+   disagreements with the agreement before discussion. The two raters settle
+   each disagreement together in writing (or a third person settles it);
+   `adjudication-freeze` writes the `1.1.0` receipt with the matching
+   `label_status` and `make -C evals campaign-pin-receipt` pins its hash in the
+   manifest and refreshes the protocol.
 4. Build each case's patch, `baseline.json` and `repo/` tree; compute the
    context digests with `make -C evals detection-context-sha256`; write the
    manifest (`repetitions: 3`, `scoring: location`, two providers with

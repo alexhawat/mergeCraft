@@ -25,13 +25,15 @@ if TYPE_CHECKING:
 class SuiteMetrics:
     mode: str
     total_cases: int
-    precision: float
-    recall: float
-    f1: float
-    clean_case_fp_rate: float
+    precision: float | None
+    recall: float | None
+    f1: float | None
+    clean_case_fp_rate: float | None
     false_positives_on_clean: int
     pipeline_test_only: bool
     per_case: list[tuple[str, ScoreReport]]
+    confirmed_cases: int = 0
+    unconfirmed_cases: int = 0
 
 
 @dataclass(frozen=True)
@@ -46,14 +48,16 @@ class DetectionScoringReport:
     line_slack: int
     repeats: int
     per_repeat: tuple[RepeatRunMetrics, ...]
-    recall: float
-    recall_wilson_95: tuple[float, float]
-    clean_fp_rate: float
-    clean_fp_bootstrap_95: tuple[float, float]
+    recall: float | None
+    recall_wilson_95: tuple[float, float] | None
+    clean_fp_rate: float | None
+    clean_fp_bootstrap_95: tuple[float, float] | None
     false_positives_on_clean: int
     recall_run_stdev: float | None
     model_pin: str
     config_pin: str
+    confirmed_cases: int = 0
+    unconfirmed_cases: int = 0
 
 
 def _baseline_for_case(case: DetectionCaseRecord) -> list[BaselineIssue]:
@@ -106,8 +110,10 @@ def score_detection_cases(
     mode: str,
     pipeline_test_only: bool,
 ) -> SuiteMetrics:
+    confirmed = [case for case in cases if case.human_confirmed]
+    unconfirmed_cases = len(cases) - len(confirmed)
     per_case: list[tuple[str, ScoreReport]] = []
-    for case in cases:
+    for case in confirmed:
         issues = _baseline_for_case(case)
         rows = findings_by_case.get(case.case_id, [])
         findings = reported_rows_to_findings(rows)
@@ -120,16 +126,27 @@ def score_detection_cases(
         for _, report in per_case
         if report.total_issues == 0 and report.total_reported > 0
     )
+    precision = None if folded.total_reported == 0 else folded.corpus_confirmed_precision
+    recall = None if folded.total_issues == 0 else folded.recall
+    if precision is None or recall is None:
+        f1 = None
+    elif precision + recall == 0:
+        f1 = 0.0
+    else:
+        f1 = 2 * precision * recall / (precision + recall)
+    has_clean_case = any(report.closed_world for _, report in per_case)
     return SuiteMetrics(
         mode=mode,
         total_cases=len(per_case),
-        precision=folded.corpus_confirmed_precision,
-        recall=folded.recall,
-        f1=folded.f1,
-        clean_case_fp_rate=folded.clean_case_fp_rate,
+        precision=precision,
+        recall=recall,
+        f1=f1,
+        clean_case_fp_rate=folded.clean_case_fp_rate if has_clean_case else None,
         false_positives_on_clean=clean_fps,
         pipeline_test_only=pipeline_test_only,
         per_case=per_case,
+        confirmed_cases=len(per_case),
+        unconfirmed_cases=unconfirmed_cases,
     )
 
 
@@ -160,23 +177,28 @@ def aggregate_repeats(
         for _, report in row.suite.per_case:
             if report.total_issues > 0 and not report.missed_issue_ids:
                 bug_success += 1
-    recall = bug_success / bug_n if bug_n else 0.0
-    recall_ci = wilson_interval(bug_success, bug_n, alpha=0.05)
+    recall: float | None = bug_success / bug_n if bug_n else None
+    recall_ci = wilson_interval(bug_success, bug_n, alpha=0.05) if bug_n else None
 
     clean_indicators: list[bool] = []
     for row in repeats:
         clean_indicators.extend(_clean_fp_indicators(row.suite))
-    fp_rate = (
-        sum(1 for x in clean_indicators if x) / len(clean_indicators) if clean_indicators else 0.0
+    fp_rate: float | None = (
+        sum(1 for x in clean_indicators if x) / len(clean_indicators) if clean_indicators else None
     )
-    fp_ci = bootstrap_rate_ci(clean_indicators, alpha=0.05)
+    fp_ci = bootstrap_rate_ci(clean_indicators, alpha=0.05) if clean_indicators else None
     fps = sum(
         len(report.unmatched_finding_indexes)
         for row in repeats
         for _, report in row.suite.per_case
         if report.total_issues == 0 and report.total_reported > 0
     )
-    stdev = statistics.stdev(recalls) if len(recalls) > 1 else None
+    numeric_recalls = [value for value in recalls if value is not None]
+    stdev = (
+        statistics.stdev(numeric_recalls)
+        if len(recalls) > 1 and len(numeric_recalls) == len(recalls)
+        else None
+    )
     return DetectionScoringReport(
         mode=mode,
         line_slack=line_slack,
@@ -190,6 +212,8 @@ def aggregate_repeats(
         recall_run_stdev=stdev,
         model_pin=model_pin,
         config_pin=config_pin,
+        confirmed_cases=repeats[0].suite.confirmed_cases,
+        unconfirmed_cases=repeats[0].suite.unconfirmed_cases,
     )
 
 

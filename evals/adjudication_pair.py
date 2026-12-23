@@ -33,6 +33,7 @@ from mergecraft.evals.labelling import (
     DetectionLabelReceipt,
     LabelSet,
     compute_label_agreement,
+    label_status_for_resolver,
     load_label_receipt,
 )
 from mergecraft.utils.atomic_write import write_text_atomically
@@ -154,6 +155,15 @@ def freeze_receipt(
     agreement = compute_label_agreement(
         {first_set.rater: first, second_set.rater: second}, slack=slack
     )
+    resolution = _load_json(resolution_path)
+    unanimous = all(
+        first_set.cases[case_id] == second_set.cases[case_id] for case_id in first_set.cases
+    )
+    label_status = label_status_for_resolver(
+        resolution.get("resolved_by"),
+        [first_set.rater, second_set.rater],
+        unanimous=unanimous,
+    )
     root = manifest_path.parent.resolve()
 
     def relative(path: Path) -> str:
@@ -174,7 +184,7 @@ def freeze_receipt(
             }
             for case in manifest.cases
         },
-        "label_status": "independently_adjudicated",
+        "label_status": label_status,
         "raters": [first_set.rater, second_set.rater],
         "label_sets": {
             first_set.rater: {"path": relative(labels_a), "sha256": _sha256(labels_a)},

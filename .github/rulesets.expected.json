@@ -78,9 +78,7 @@
         "non_fast_forward": {},
         "pull_request": {
           "allowed_merge_methods": [
-            "merge",
-            "rebase",
-            "squash"
+            "merge"
           ],
           "dismiss_stale_reviews_on_push": true,
           "require_code_owner_review": false,
@@ -106,8 +104,7 @@
         "non_fast_forward": {},
         "pull_request": {
           "allowed_merge_methods": [
-            "merge",
-            "squash"
+            "merge"
           ],
           "dismiss_stale_reviews_on_push": false,
           "require_code_owner_review": false,
