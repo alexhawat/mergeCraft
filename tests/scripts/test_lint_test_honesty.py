@@ -391,3 +391,19 @@ def test_partial_scan_does_not_call_unrelated_baseline_entries_stale(
     )
     target = str(baseline_repo / "tests" / "test_old.py")
     assert checker.main([target, "--skip-ruff"]) == 0
+
+
+def test_conditional_expression_shapes(tmp_path: Path) -> None:
+    from scripts.test_honesty_visitors import scan_file
+
+    path = tmp_path / "test_guards.py"
+    path.write_text(
+        "def test_case(a, b, c):\n"
+        "    assert not a or b\n"
+        "    assert a if b else c\n"
+        "    assert a or b\n"
+        "    assert not a or b  # honesty: allow explicit implication\n"
+        "    assert a if b else c  # honesty: allow alternative\n"
+    )
+    findings = scan_file(path, repo=tmp_path).findings
+    assert [item.line_no for item in findings if item.rule == "conditional_assert"] == [2, 3]
