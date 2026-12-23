@@ -100,7 +100,8 @@ def test_resolved_source_controls_snapshot_manifest_and_history(
             "mergecraft.utils.source_resolve.resolve_auth_token",
             lambda **_: AuthResolution(token=None, source="anonymous"),
         )
-    result = CliRunner().invoke(app, ["review", "--cwd", str(caller), "--repo", source])
+    cwd_flags = ["--cwd", str(caller)] if remote else []
+    result = CliRunner().invoke(app, ["review", *cwd_flags, "--repo", source])
     assert result.exit_code == 0, result.output
     assert len(seen) == 1
     completed = load_completed_review("source-provenance", repo_root=storage)

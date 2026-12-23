@@ -870,7 +870,7 @@ class _OfflineDiffReviewRun:
                     )
             return OfflineReviewResult(
                 success=True,
-                output="Dry run: no review ran (empty diff)."
+                output="Dry run: no review ran. There are no changes to review (empty diff)."
                 if self.dry_run
                 else "no changes to review (empty diff).",
                 dry_run=self.dry_run,
