@@ -291,7 +291,11 @@ function controlNode(model, handlers, wrapper) {
       select.appendChild(unset);
     }
     for (const option of model.options) {
-      const node = element("option", null, option);
+      const label =
+        typeof handlers.optionLabel === "function"
+          ? handlers.optionLabel(model.path, option)
+          : option;
+      const node = element("option", null, label);
       node.value = option;
       select.appendChild(node);
     }
@@ -393,7 +397,12 @@ function fieldNode(model, handlers) {
   const label = element("label", "field-label", model.label);
   label.setAttribute("for", controlId(model.path));
   wrapper.appendChild(label);
-  wrapper.appendChild(controlNode(model, handlers, wrapper));
+  const control = controlNode(model, handlers, wrapper);
+  wrapper.appendChild(control);
+  if (model.locked && model.locked.reason) {
+    control.disabled = true;
+    wrapper.appendChild(element("p", "field-locked", model.locked.reason));
+  }
   if (model.description) {
     wrapper.appendChild(element("p", "field-description", model.description));
   }

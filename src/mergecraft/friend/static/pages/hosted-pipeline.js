@@ -1,0 +1,248 @@
+/**
+ * The hosted pipeline screen: the toolbar, the graph the host's `view` answer
+ * describes, the inspector for the selection and the issue list. It edits only
+ * through the page's handlers and decides nothing about validity: my-ci's
+ * `effective` answer and the compute API do.
+ */
+
+import { chainIndexFor, lockFields, PIPELINE_LIMITS } from "../hosted-model.js";
+import { renderGraph } from "../graph.js";
+import { renderInspector } from "../inspector.js";
+import { element, issueList, notice } from "../widgets.js";
+import { stagePanelEntries } from "../stages.js";
+import {
+  renderConvertForm,
+  renderLockedSummary,
+  renderMyCiPanel,
+  renderReviewerForm,
+} from "../my-ci.js";
+
+function button(label, onClick, disabledReason) {
+  const node = element("button", "toolbar-item", label);
+  node.type = "button";
+  if (disabledReason) {
+    node.disabled = true;
+    node.setAttribute("title", disabledReason);
+  } else {
+    node.addEventListener("click", onClick);
+  }
+  return node;
+}
+
+function toolbar(state, context) {
+  const bar = element("div", "toolbar");
+  const reviewers = (state.draft.pipeline || []).length;
+  const addReason =
+    reviewers >= PIPELINE_LIMITS.reviewers
+      ? `A pipeline carries at most ${PIPELINE_LIMITS.reviewers} reviewers in contract 1`
+      : null;
+  bar.appendChild(button("+ Reviewer", () => context.beginAddReviewer(), addReason));
+  bar.appendChild(button("Undo", () => context.undo(), null));
+  bar.appendChild(button("Redo", () => context.redo(), null));
+  if (!state.readOnly) {
+    const save = element("a", "toolbar-item", "Review and save");
+    save.setAttribute("href", "#/save");
+    bar.appendChild(save);
+  }
+  return bar;
+}
+
+function addForm({ confirmLabel, onConfirm }) {
+  const form = element("div", "card add-slot");
+  const fields = {};
+  for (const name of ["Label", "Model", "Credential"]) {
+    const label = element("label", "field-label", name);
+    const input = element("input");
+    input.type = "text";
+    input.setAttribute("aria-label", name);
+    label.appendChild(input);
+    form.appendChild(label);
+    fields[name] = input;
+  }
+  const confirm = element("button", "small", confirmLabel);
+  confirm.type = "button";
+  confirm.addEventListener("click", () => {
+    const slot = {
+      label: fields.Label.value.trim(),
+      model: fields.Model.value.trim(),
+      credential: fields.Credential.value.trim(),
+    };
+    if (!slot.label || !slot.model || !slot.credential) {
+      return;
+    }
+    onConfirm(slot);
+  });
+  form.appendChild(confirm);
+  return form;
+}
+
+function stageContext(state, context) {
+  const view = state.view || { stages: [], agents: [], issues: [] };
+  return {
+    api: context.api,
+    mode: "hosted",
+    state: { view, commented: false, issues: view.issues || [] },
+    effective: state.effective,
+    formValues: () => (state.effective && state.effective.config) || {},
+    lockModels: (models) => lockFields(models, state.effective),
+    setStageValue: (path, value, unset) => context.setStageValue(path, value, unset),
+  };
+}
+
+function inspectorHandlers(state, context) {
+  return {
+    schema: (id) => context.api(`/api/stages/${id}/schema`),
+    setSetting: (path, value) => context.setSetting(path, value),
+    setSkipPaths: (lines) => context.setSkipPaths(lines),
+    setKey: (name) => context.setKey(name),
+    setSlot: (name, index, slot) => context.setSlot(name, index, slot),
+    moveSlot: (name, from, to) => context.moveSlot(name, from, to),
+    removeSlot: (name, index) => context.removeSlot(name, index),
+    addBackup: (name) => context.beginAddBackup(name),
+    addBackupSlot: (name, index, slot) => context.addBackupSlot(name, index, slot),
+    moveReviewer: (from, to) => context.moveReviewer(from, to),
+    removeReviewer: (index) => context.removeReviewer(index),
+    convert: (name, chain) => context.convert(name, chain),
+  };
+}
+
+function drawInspector(container, state, context) {
+  const selection = state.selection;
+  const view = state.view || { stages: [], agents: [], issues: [] };
+  if (!selection) {
+    renderInspector(container, null, view, null, {});
+    return;
+  }
+  const agent = (view.agents || []).find((item) => item.name === selection.id);
+  const stage = (view.stages || []).find((item) => item.id === selection.id);
+  if (selection.kind === "stage" && stage) {
+    if (stage.id === "my-ci") {
+      container.appendChild(
+        renderMyCiPanel(container, state, inspectorHandlers(state, context)),
+      );
+      return;
+    }
+    const entry = stagePanelEntries.find((item) => item.stage === stage.id);
+    if (entry) {
+      container.appendChild(entry.load(stageContext(state, context)));
+      return;
+    }
+    renderInspector(container, { kind: "stage", id: stage.id }, view, null, {});
+    return;
+  }
+  if (!agent) {
+    renderInspector(container, { kind: "agent", id: selection.id }, view, null, {});
+    return;
+  }
+  if (state.convertTo === agent.name) {
+    container.appendChild(
+      renderConvertForm(agent, {
+        convert: (name, chain) => context.convert(name, chain),
+      }),
+    );
+    return;
+  }
+  if (agent.origin === "my-ci") {
+    container.appendChild(
+      renderReviewerForm(agent, state, inspectorHandlers(state, context)),
+    );
+    return;
+  }
+  if (agent.origin === "fixed" || agent.locked) {
+    const entry = ((state.effective && state.effective.fixed) || []).find(
+      (item) => item.key === `agents.${agent.name}`,
+    );
+    container.appendChild(
+      renderLockedSummary(
+        agent.name,
+        (entry && entry.reason) || "my-ci fixes this agent; it cannot be changed here.",
+      ),
+    );
+    return;
+  }
+  renderInspector(container, { kind: "agent", id: agent.name }, view, null, {
+    edit: (operation) => context.editBase([operation]),
+  });
+  if (agent.role === "reviewer" && !agent.lens) {
+    const manage = element("button", "small", "Manage in my-ci");
+    manage.type = "button";
+    manage.addEventListener("click", () => context.setConvert(agent.name));
+    container.appendChild(manage);
+  }
+}
+
+/**
+ * Return *view* with each my-ci chain entry carrying the credential name of the
+ * draft slot it belongs to. The host's `view` answer names the status only; the
+ * name is the draft's own data.
+ */
+export function withCredentialNames(view, pipeline) {
+  return {
+    ...view,
+    agents: (view.agents || []).map((agent) => {
+      if (!Array.isArray(agent.modelChain)) {
+        return agent;
+      }
+      const index = chainIndexFor(agent.name);
+      const chain = index >= 0 ? (pipeline || [])[index] || [] : [];
+      return {
+        ...agent,
+        modelChain: agent.modelChain.map((entry, position) => {
+          const slot = chain[position];
+          if (
+            entry.credential === "missing" &&
+            !entry.credentialName &&
+            slot &&
+            slot.credential
+          ) {
+            return { ...entry, credentialName: slot.credential };
+          }
+          return entry;
+        }),
+      };
+    }),
+  };
+}
+
+/**
+ * Draw the pipeline screen for *state* and return its element.
+ */
+export async function render(state, context) {
+  const section = element("section", "hosted-pipeline");
+  section.appendChild(toolbar(state, context));
+
+  if (state.addingReviewer) {
+    section.appendChild(
+      addForm({
+        confirmLabel: "Add reviewer",
+        onConfirm: (slot) => context.addChain(slot),
+      }),
+    );
+  }
+
+  const baseView = state.view || {
+    stages: [],
+    agents: [],
+    issues: [],
+    layout: { nodes: {} },
+  };
+  const view = withCredentialNames(baseView, state.draft && state.draft.pipeline);
+  const graph = element("div", "graph-pane");
+  renderGraph(graph, view, state.selection && state.selection.id, {
+    select: (id) => context.select(id),
+  });
+  section.appendChild(graph);
+
+  const inspector = element("aside", "inspector-pane");
+  section.appendChild(inspector);
+  drawInspector(inspector, state, context);
+
+  if (state.readOnly) {
+    section.appendChild(
+      notice("my-ci does not run this repository; this is a preview of the pipeline."),
+    );
+  }
+  section.appendChild(element("h2", null, "Issues"));
+  section.appendChild(issueList(view.issues || []));
+  return section;
+}

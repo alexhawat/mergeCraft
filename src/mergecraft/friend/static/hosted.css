@@ -1,0 +1,184 @@
+:root.theme-light {
+  --ground: #fbf9f6;
+  --surface: #ffffff;
+  --ink: #1c1917;
+  --muted: #57504a;
+  --border: #ddd5c9;
+  --accent: #1f6aa8;
+  --danger: #a3360f;
+  --success: #1e6b3a;
+  --warning: #8a4b00;
+  --code-ground: #1c1917;
+  --code-ink: #ece7e1;
+  --code-muted: #c9c1b7;
+  color-scheme: light;
+}
+
+:root.theme-dark {
+  --ground: #1c1917;
+  --surface: #262220;
+  --ink: #ece7e1;
+  --muted: #c9c1b8;
+  --border: #44403b;
+  --accent: #7ab6e6;
+  --danger: #f08a68;
+  --success: #7ec89a;
+  --warning: #e0a75a;
+  --code-ground: #100f0e;
+  --code-ink: #ece7e1;
+  --code-muted: #c9c1b8;
+  color-scheme: dark;
+}
+
+.hosted-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.repo-name {
+  color: var(--ink);
+  font-size: 1.2rem;
+}
+
+.base-revision,
+.status-line {
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.toolbar-item,
+.save-button,
+.small {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 0.35rem;
+  padding: 0.35rem 0.7rem;
+}
+
+.toolbar-item:disabled,
+.save-button:disabled,
+.small:disabled {
+  color: var(--muted);
+  border-style: dashed;
+}
+
+.graph-pane {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  min-height: 12rem;
+  overflow: auto;
+}
+
+.inspector-pane {
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+}
+
+.origin-line {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.origin-my-ci {
+  color: var(--accent);
+}
+
+.origin-fixed {
+  color: var(--danger);
+}
+
+.key-stored {
+  color: var(--success);
+}
+
+.key-missing {
+  color: var(--warning);
+}
+
+.locked-item,
+.field-locked {
+  color: var(--warning);
+  background: var(--surface);
+  border-left: 3px solid var(--warning);
+  padding: 0.35rem 0.6rem;
+}
+
+.fixed-item {
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.35rem;
+  padding: 0.35rem 0.6rem;
+  margin-bottom: 0.35rem;
+}
+
+.skip-globs {
+  color: var(--ink);
+  background: var(--code-ground);
+  color: var(--code-ink);
+  padding: 0.35rem 0.6rem;
+  border-radius: 0.35rem;
+}
+
+.save-group {
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.missing-keys {
+  border: 1px solid var(--warning);
+  border-radius: 0.5rem;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+}
+
+.missing-key {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.refused {
+  color: var(--danger);
+}
+
+.base-diff {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.35rem;
+  padding: 0.5rem;
+}
+
+.diff-line {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+}
+
+.diff-add {
+  color: var(--success);
+}
+
+.diff-remove {
+  color: var(--danger);
+}
+
+/**
+ * The hosted page's styles: the same tokens as app.css under an explicit theme
+ * class, and the classes for origin lines, locks and the save groups. Every
+ * colour comes from a token; the two theme blocks are the only place a value is
+ * written, and hosted.js sets the class from the host's ready reply and events.
+ */

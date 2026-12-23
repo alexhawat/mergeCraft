@@ -90,6 +90,14 @@ function panelBody(stage, context, body, readOnly) {
 
   function applyValue(path, value, unset) {
     panelError.textContent = "";
+    if (typeof context.setStageValue === "function") {
+      try {
+        context.setStageValue(path, value, unset);
+      } catch (error) {
+        fail(error);
+      }
+      return;
+    }
     try {
       const next = unset
         ? unsetPath(context.store.current(), path)
@@ -122,7 +130,12 @@ function panelBody(stage, context, body, readOnly) {
       return;
     }
     const schema = answer.schema || { type: "object", properties: {} };
-    const models = fieldModels(schema, context.store.current(), "");
+    const values =
+      typeof context.formValues === "function" ? context.formValues() : context.store.current();
+    let models = fieldModels(schema, values, "");
+    if (typeof context.lockModels === "function") {
+      models = context.lockModels(models);
+    }
     try {
       await prepareYaml(models, context);
     } catch (error) {
@@ -137,6 +150,7 @@ function panelBody(stage, context, body, readOnly) {
     );
     renderForm(body, models, {
       issues,
+      optionLabel: context.optionLabel,
       onChange: (path, value) => applyValue(path, value, false),
       onUnset: (path) => applyValue(path, undefined, true),
       onYaml: (path, text) => parseYaml(path, text),

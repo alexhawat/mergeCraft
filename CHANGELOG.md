@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   1 (`mergecraft friend --hosted --print-contract`). `mergecraft friend` without `--hosted` is
   unchanged.
 
+- `mergecraft friend --hosted`: the editor page for a host such as my-ci. It runs in the host's
+  sandboxed frame, makes no network request of its own, and shows the pipeline my-ci will run
+  with every item marked as base config, my-ci or fixed by my-ci. my-ci's settings and reviewers
+  are saved in my-ci; base-config changes are handed to the host as a pull request. A key is
+  entered in my-ci and never reaches the page.
+
 - Evaluation campaign tooling for published review quality: campaign cases record their
   pull request, commits, permissive licence and sampling slot (validated before any run);
   the label receipt names two independent raters, pins both label sets and a written
