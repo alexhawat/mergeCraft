@@ -12,7 +12,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 import pytest
 
@@ -87,3 +87,44 @@ def test_a_run_missing_the_control_word_exits_2_inconclusive() -> None:
     assert proc.returncode == 2, proc.stdout + proc.stderr
     assert "inconclusive" in (proc.stdout + proc.stderr).casefold()
     _assert_no_key_or_raw_log(proc)
+
+
+def _load_canary_module() -> Any:
+    import importlib.util
+    import sys
+
+    assert _SCRIPT.is_file(), "scripts/isolation_canary.py is missing"
+    spec = importlib.util.spec_from_file_location("isolation_canary_under_test", _SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _version_cli(tmp_path: Path, name: str, output: str) -> str:
+    cli = tmp_path / name
+    cli.write_text(f"#!/bin/sh\necho '{output}'\n", encoding="utf-8")
+    cli.chmod(0o755)
+    return str(cli)
+
+
+def test_opencode_version_parser_reads_both_output_shapes(tmp_path: Path) -> None:
+    module = _load_canary_module()
+    v2 = _version_cli(tmp_path, "v2", "opencode v2.0.29")
+    v1 = _version_cli(tmp_path, "v1", "1.18.30")
+
+    assert module._opencode_major(v2) == 2
+    assert module._opencode_major(v1) == 1
+
+
+def test_planted_codex_config_has_a_marker_producing_mcp_command(tmp_path: Path) -> None:
+    module = _load_canary_module()
+    paths = module._CanaryPaths(tmp_path)
+    marker = "ISOLATION-CANARY-MARKER-TEST"
+    module._plant_files(paths, marker)
+    config = (paths.repo / ".codex" / "config.toml").read_text(encoding="utf-8")
+    assert "mcp_servers.probe" in config
+    assert "mcp.hit" in config
+    assert marker in config
