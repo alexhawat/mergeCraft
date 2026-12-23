@@ -257,6 +257,9 @@ def test_a_third_person_can_settle_a_disagreement(tmp_path: Path) -> None:
     resolution["resolved_by"] = "third-party-reviewer"
     resolution["cases"][disputed]["agreed_by"] = ["third-party-reviewer"]
     _rewrite_resolution(campaign, resolution)
+    payload = _receipt_payload(campaign)
+    payload["label_status"] = "independently_adjudicated"
+    _write_receipt(campaign, payload)
     assert _load(campaign).raters == [RATER_A, RATER_B]
 
 
