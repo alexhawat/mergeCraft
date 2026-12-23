@@ -229,6 +229,14 @@ unsigned canonical tag that blocks a fresh attempt. Existing source tags are reu
 when the same source and trusted provenance verify; an unsigned collision or
 registry outage fails rather than overwriting an immutable tag.
 
+A push to `main` starts CI/CD when its CI run succeeds, and that run scans, signs,
+verifies and publishes the images without a manual dispatch. When the built commit
+is still the tip of `main`, it also moves `:latest` and `:analyzers`. The
+certificate of such a run names the tip of `main` at the time CI finished. If
+`main` moved while CI was running, that differs from the built commit, so
+`verify-images` fails and nothing is published for the older commit; the run for
+the newer commit publishes its own images.
+
 After an approved CI/CD run completes, prepare **two separate reviewed changes**:
 
 1. In a clean isolated worktree checked out at S, set `SOURCE_REVISION` to that

@@ -53,7 +53,9 @@ column says where it runs today.
   this workflow on the prepared branch) runs the full gate there.
   `Action-image E2E (release gate)` runs on tags and dispatches only: on a
   branch push the required `action-e2e` in `ci.yml` is part of the result
-  `verify` waits for, so `build-images` accepts `e2e-gate` as skipped.
+  `verify` waits for, so `build-images` accepts `e2e-gate` as skipped. Every later
+  job requires each of its direct needs to have succeeded, so the skipped gate does
+  not skip the scan, signing, verification or promotion.
 - **Mutation testing is blocking where it matters.** `Mutation (approval gate
   py3.14)` scores the approval gate on a pull request when the gate or its mapped
   test packages change (and always on a `push`, `merge_group` or dispatch). It is
