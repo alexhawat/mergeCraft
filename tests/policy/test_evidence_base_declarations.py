@@ -382,10 +382,9 @@ async def test_an_operator_owned_snapshot_wins_over_the_base_commit(
 
     evidence = await _collect(ctx, ["health_check"])
 
-    if expected_present:
-        assert evidence.present["health_check"].source == "declared-check-run"
-    else:
-        assert _reason(evidence, "health_check") == _not_declared("health_check")
+    assert ("health_check" in evidence.present) is expected_present
+    assert not expected_present or (evidence.present["health_check"].source == "declared-check-run")
+    assert expected_present or _reason(evidence, "health_check") == _not_declared("health_check")
 
 
 # ---------------------------------------------------------------------------

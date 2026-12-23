@@ -27,7 +27,7 @@ import importlib
 import io
 import json
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -457,7 +457,7 @@ def claude_code_partial_subagent_stream(*, envelope_parent: bool = False) -> lis
     ]
 
 
-def serialize_stream(stream: list[dict[str, Any] | str]) -> str:
+def serialize_stream(stream: Sequence[dict[str, Any] | str]) -> str:
     """Render a recorded stream as a newline-delimited JSON string."""
     out: list[str] = []
     for item in stream:
@@ -468,7 +468,7 @@ def serialize_stream(stream: list[dict[str, Any] | str]) -> str:
     return "\n".join(out) + "\n"
 
 
-def stream_lines(stream: list[dict[str, Any] | str]) -> Iterator[str]:
+def stream_lines(stream: Sequence[dict[str, Any] | str]) -> Iterator[str]:
     """Yield one line per stream entry, mirroring ``stdout`` byte-for-byte."""
     for item in stream:
         if isinstance(item, str):
@@ -502,7 +502,12 @@ class CapturedSink:
 
     @property
     def kinds(self) -> list[str]:
-        return [getattr(event, "kind", None) for event in self.events]
+        kinds: list[str] = []
+        for event in self.events:
+            kind = getattr(event, "kind", None)
+            if isinstance(kind, str):
+                kinds.append(kind)
+        return kinds
 
 
 def _build_memory_tracing_settings() -> Any:

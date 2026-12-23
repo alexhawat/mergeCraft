@@ -34,7 +34,9 @@ def test_every_manifest_has_fixture() -> None:
 
     fixture_root = REPO_ROOT / "tests" / "analyzers" / "fixtures"
 
-    for manifest in _catalog_manifests():
+    manifests = list(_catalog_manifests())
+    assert manifests
+    for manifest in manifests:
         assert docs.manifest_has_fixture(manifest, fixture_root=fixture_root), (
             f"{manifest.id} must have a test fixture (C5/C6)"
         )
@@ -43,7 +45,9 @@ def test_every_manifest_has_fixture() -> None:
 def test_every_manifest_has_complete_severity_map() -> None:
     import mergecraft.analyzers.catalog_docs as docs
 
-    for manifest in _catalog_manifests():
+    manifests = list(_catalog_manifests())
+    assert manifests
+    for manifest in manifests:
         assert docs.severity_map_complete(manifest), (
             f"{manifest.id} severity_map must cover every native level (C5/C6)"
         )

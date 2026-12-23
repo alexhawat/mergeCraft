@@ -24,6 +24,7 @@ def _host_dirs() -> list[Path]:
 def test_every_host_directory_has_a_readme() -> None:
     hosts = _host_dirs()
     assert {path.name for path in hosts} >= {"opencode", "claude", "copilot"}
+    assert hosts
     for host in hosts:
         assert (host / "README.md").is_file(), f"integrations/{host.name} has no README.md"
 
@@ -33,10 +34,13 @@ def test_the_pointer_readmes_link_to_files_that_exist() -> None:
         readme = _INTEGRATIONS / host / "README.md"
         targets = _LINK.findall(readme.read_text(encoding="utf-8"))
         assert targets, f"{readme} links to nothing"
-        for target in targets:
-            if target.startswith(("http://", "https://")):
-                continue
-            assert (readme.parent / target).resolve().exists(), f"{readme}: dead link {target}"
+        external = [t for t in targets if t.startswith(("http://", "https://"))]
+        broken = [
+            target
+            for target in targets
+            if target not in external and not (readme.parent / target).resolve().exists()
+        ]
+        assert not broken, f"{readme}: dead link {broken[0]}"
 
 
 def test_host_dictated_locations_did_not_move() -> None:
@@ -58,5 +62,7 @@ def test_contributing_states_the_rule_and_the_python_split() -> None:
 
 def test_the_index_names_every_host_directory() -> None:
     index = (_INTEGRATIONS / "README.md").read_text(encoding="utf-8")
-    for host in _host_dirs():
+    hosts = _host_dirs()
+    assert hosts
+    for host in hosts:
         assert f"integrations/{host.name}/" in index, f"index omits {host.name}"

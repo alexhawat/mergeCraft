@@ -36,10 +36,10 @@ def test_ci_yml_has_blocking_eval_gate_job() -> None:
     gate = ci_eval_gate_job()
     assert gate.get("continue-on-error") in (None, False)
     if_expr = gate.get("if")
-    if isinstance(if_expr, str):
-        lowered = if_expr.casefold()
-        # Only a docs-only PR (code != 'true') may skip the gate.
-        assert "needs.changes.outputs.code == 'true'" in lowered or "pull_request" not in lowered
+    assert not isinstance(if_expr, str) or (
+        "needs.changes.outputs.code == 'true'" in if_expr.casefold()
+        or "pull_request" not in if_expr.casefold()
+    ), "only a docs-only PR (code != 'true') may skip the eval gate"
 
 
 def test_removing_eval_gate_job_fails() -> None:
@@ -55,6 +55,7 @@ def test_eval_gate_pr_job_is_keyless() -> None:
     assert PROVIDER_SECRET_ENV.isdisjoint(set(env))
     assert "secrets" not in gate
     text = job_script_text(gate)
+    assert PROVIDER_SECRET_ENV
     for name in PROVIDER_SECRET_ENV:
         assert name not in text
 
@@ -102,7 +103,7 @@ def test_mutation_advisory_is_not_the_eval_gate() -> None:
 def test_mutation_advisory_skips_pull_request_runs() -> None:
     """Mutation harness runs on main/nightly only — not on the PR critical path."""
     advisory = job(load_workflow("ci.yml"), "mutation-advisory")
-    condition = advisory.get("if")
+    condition = str(advisory.get("if") or "")
     assert "pull_request" not in condition
     assert "schedule" in condition
 
@@ -130,14 +131,11 @@ def test_eval_gate_pr_job_permissions_are_read_only() -> None:
     gate = ci_eval_gate_job()
     permissions = gate.get("permissions")
     if permissions is None:
-        workflow = load_workflow("ci.yml").get("permissions") or {}
-        assert workflow.get("contents") == "read"
-        return
+        permissions = load_workflow("ci.yml").get("permissions") or {}
     assert permissions.get("contents") == "read"
-    for key, value in permissions.items():
-        if key == "contents":
-            continue
-        assert value in ("read", "none", None)
+    assert all(
+        value in ("read", "none", None) for key, value in permissions.items() if key != "contents"
+    ), permissions
 
 
 def test_makefile_keeps_keyless_eval_targets() -> None:

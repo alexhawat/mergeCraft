@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
@@ -28,7 +29,7 @@ from mergecraft.utils.diff_paths import changed_paths_from_diff
 async def test_files_api_rename_roundtrips_scope(
     previous: str, filename: str, patch: str | None
 ) -> None:
-    ctx = SimpleNamespace(
+    ctx: Any = SimpleNamespace(
         repo=SimpleNamespace(owner="acme", name="demo"),
         scm=SimpleNamespace(
             get=AsyncMock(
@@ -52,7 +53,6 @@ async def test_files_api_rename_roundtrips_scope(
     assert set(changed_paths_from_diff(diff)) == {previous, filename}
     assert "rename from " in diff
     assert "rename to " in diff
-    if patch:
-        assert parse_diff_scope(diff).hunk_ranges == {filename: [(1, 1)]}
+    assert not patch or parse_diff_scope(diff).hunk_ranges == {filename: [(1, 1)]}
     assert not diff.unreviewable_paths
     assert not diff.truncated

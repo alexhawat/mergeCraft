@@ -12,7 +12,7 @@ import hashlib
 import json
 import os
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -276,12 +276,15 @@ def diff_coverage_nudge_for_state(tool_state: ToolState) -> str | None:
     The nudge normally fires once: after it is returned, the flag is set so a
     second submission is accepted even if the agent chose not to read every
     range. It fires again, up to ``DIFF_COVERAGE_NUDGE_CAP`` times in all, only
-    while a large share of the change is still unread (#1516): a verdict
+    while a large share of the change, removed lines included, is still unread
+    (#1516). It asks for what the coverage gate counts, which on a re-review is the
+    whole pull request and not only the new commits: a verdict
     submitted with most of a large diff unread got one nudge, paged through the
     rest and resubmitted with nothing new. It stays guidance, never a gate: once
     the cap is reached the submission is accepted, and nothing here changes
     findings, verdicts, or approval.
     """
+    from mergecraft.evidence.coverage import gate_read_breakdown
     from mergecraft.evidence.diff_coverage import (
         DIFF_COVERAGE_NUDGE_CAP,
         coverage_nudge,
@@ -290,10 +293,23 @@ def diff_coverage_nudge_for_state(tool_state: ToolState) -> str | None:
 
     if tool_state.diff_coverage_nudge_sent:
         return None
-    scope = _scope_read_breakdown(tool_state)
-    if scope is None:
-        return None
-    breakdown, _calls, path = scope
+    repo = primary_repo_state(tool_state)
+    gate_breakdown = gate_read_breakdown(tool_state)
+    if gate_breakdown is not None:
+        breakdown, path = gate_breakdown, str(repo.diff_path)
+    else:
+        # No full diff on disk: fall back to the diff the reviewer was handed.
+        scope = _scope_read_breakdown(tool_state)
+        if scope is None:
+            return None
+        breakdown, _calls, path = scope
+    credit = tool_state.coverage.promotion_credit
+    if credit is not None and breakdown.observed:
+        # The gate does not ask for these files, so neither does the nudge. A run that
+        # opened nothing earns no credit and keeps the full list.
+        breakdown = replace(
+            breakdown, files=tuple(f for f in breakdown.files if not credit.covers(f.path))
+        )
     # The pre-flight repeats only while a large share of the change is unread and
     # the cap is not reached; the refusal that will not repeat says so.
     final = (
@@ -305,6 +321,7 @@ def diff_coverage_nudge_for_state(tool_state: ToolState) -> str | None:
         diff_path=path,
         driver_reports_reads=tool_state.driver_reports_reads,
         final=final,
+        re_review=gate_breakdown is not None and bool(repo.incremental_diff_path),
     )
     if nudge is None:
         return None
@@ -313,10 +330,11 @@ def diff_coverage_nudge_for_state(tool_state: ToolState) -> str | None:
     tool_state.diff_coverage_nudge_count += 1
     tool_state.diff_coverage_nudge_sent = final
     logger.info(
-        "diff coverage nudge {}/{}: {} unread added line(s) across {} file(s)",
+        "diff coverage nudge {}/{}: {} unread added and {} removed line(s) across {} file(s)",
         tool_state.diff_coverage_nudge_count,
         DIFF_COVERAGE_NUDGE_CAP,
         breakdown.unread_lines,
+        sum(file.unread_removed_count for file in breakdown.files),
         len(breakdown.unread_files()),
     )
     return nudge
@@ -358,6 +376,24 @@ def review_depth_nudge_for_state(tool_state: ToolState) -> str | None:
     tool_state.review_depth_nudge_sent = True
     logger.info("review depth nudge: {} source file(s) opened beyond the diff", len(source_files))
     return nudge
+
+
+def refuse_unread_verdict(tool_state: ToolState) -> None:
+    """Send a verdict back while the pre-flights still have something to ask for.
+
+    Every tool that can record a fresh terminal verdict calls this, so a review posted
+    without ``submit_review_verdict`` meets the same questions. Both pre-flights are
+    advisory and bounded: once they are spent, the next submission proceeds.
+
+    Raises:
+        ValueError: With the unread ranges, or the one-time depth guidance.
+    """
+    nudge = diff_coverage_nudge_for_state(tool_state)
+    if nudge is None:
+        # One-time and advisory, after the diff itself has been read.
+        nudge = review_depth_nudge_for_state(tool_state)
+    if nudge is not None:
+        raise ValueError(nudge)
 
 
 def register_review_scope(
@@ -530,7 +566,7 @@ def ensure_review_scope_for_terminal(tool_state: ToolState, tool_name: str) -> N
     """
     mode = tool_state.selected_mode
     # A run with no selected mode is adopted as ``Review`` once its terminal
-    # verdict is accepted (``_adopt_review_mode_for_accepted_verdict``), so it
+    # verdict is accepted (``adopt_review_mode_for_accepted_verdict``), so it
     # needs review scope exactly as a Review run does, whatever its phase.
     if (
         not tool_state.checkout_scope_invalidated
@@ -1466,14 +1502,15 @@ def after_terminal_submission_recorded(
     maybe_audit_blocking_terminal_submission(ctx, recorded)
 
 
-def _adopt_review_mode_for_accepted_verdict(ctx: ToolContext) -> None:
+def adopt_review_mode_for_accepted_verdict(ctx: ToolContext, tool_name: str) -> None:
     """Record a modeless run as ``Review`` once its terminal verdict is accepted.
 
     Some agents submit a verdict without ever calling ``select_mode``. Every
     Review-mode gate keys on ``selected_mode``, so such a run published neither
     its verdict nor its run record, and its progress went to a separate issue
-    comment (PR #1021). An accepted ``submit_review_verdict`` is a Review run;
-    an explicitly selected mode is never overwritten.
+    comment (PR #1021). An accepted verdict is a Review run, whether it came
+    through ``submit_review_verdict`` or ``create_pull_request_review``; an
+    explicitly selected mode is never overwritten.
     """
     if ctx.tool_state.selected_mode is not None:
         return
@@ -1481,23 +1518,16 @@ def _adopt_review_mode_for_accepted_verdict(ctx: ToolContext) -> None:
         return
     ctx.tool_state.selected_mode = "Review"
     logger.warning(
-        "submit_review_verdict: no mode was selected; recording this run as Review so "
-        "the run publishes the verdict and its run record"
+        "{}: no mode was selected; recording this run as Review so "
+        "the run publishes the verdict and its run record",
+        tool_name,
     )
 
 
 def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
     async def _run(params: dict[str, Any]) -> dict[str, Any]:
         ensure_review_scope_for_terminal(ctx.tool_state, "submit_review_verdict")
-        coverage_nudge = diff_coverage_nudge_for_state(ctx.tool_state)
-        if coverage_nudge is not None:
-            # Advisory and bounded, not a gate: once the cap is reached the next
-            # submission proceeds whether or not the agent read the named ranges.
-            raise ValueError(coverage_nudge)
-        depth = review_depth_nudge_for_state(ctx.tool_state)
-        if depth is not None:
-            # One-time and advisory, after the diff itself has been read.
-            raise ValueError(depth)
+        refuse_unread_verdict(ctx.tool_state)
         dropped = purge_malformed_agent_findings(ctx.tool_state)
         if dropped:
             logger.warning(
@@ -1629,7 +1659,7 @@ def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
             findings=verdict_inputs,
         )
         replayed = existing_id is not None and recorded.id == existing_id
-        _adopt_review_mode_for_accepted_verdict(ctx)
+        adopt_review_mode_for_accepted_verdict(ctx, "submit_review_verdict")
         after_terminal_submission_recorded(ctx, recorded, replayed=replayed)
         from mergecraft.mcp.review_phase_machine import advance_review_phase
 
@@ -1706,14 +1736,21 @@ def establish_review_scope_tool(ctx: ToolContext) -> ToolSpec:
             await reject_diff_that_does_not_match_the_pr(
                 ctx, diff_path=diff_path, pull_number=int(pull_number)
             )
-        # Bind the head this route proved. The validator refuses a head that does
-        # not match the pull request's head from the API, so a verdict accepted
-        # after this call is recorded against a real reviewed commit instead of
-        # an unbound ``None``. An earlier route's binding is kept: this is the
-        # one binding on this route, and it is what makes publication fail closed
-        # and idempotent (a second publish for the same commit is a no-op).
+        # Bind the head this route proved. A binding is valid for one head only:
+        # proving a different head after an earlier binding is refused (naming
+        # both short SHAs), and the earlier binding is cleared so publication
+        # fails closed as unbound rather than posting on the superseded head. A
+        # matching earlier binding is a no-op, as before.
         primary = primary_repo_state(ctx.tool_state)
-        if not primary.checkout_sha:
+        earlier = primary.checkout_sha
+        if earlier and earlier.lower() != api_head:
+            primary.checkout_sha = None
+            msg = (
+                f"review scope is already bound to {earlier[:12]} but this diff proves "
+                f"{api_head[:12]}; a scope binding is valid for one head only"
+            )
+            raise ValueError(msg)
+        if not earlier:
             primary.checkout_sha = api_head
         register_review_scope(ctx.tool_state, diff_path=diff_path, provenance="local-diff")
         return {
@@ -1762,6 +1799,7 @@ __all__ = [
     "TerminalSubmissionRejectedError",
     "ValidationState",
     "VerdictDiagnostic",
+    "adopt_review_mode_for_accepted_verdict",
     "after_terminal_submission_recorded",
     "build_validation_state",
     "diff_coverage_nudge_for_state",
@@ -1771,6 +1809,7 @@ __all__ = [
     "record_terminal_rejection",
     "record_validated_terminal_submission",
     "recorded_submission_payload",
+    "refuse_unread_verdict",
     "register_review_scope",
     "revalidate_recorded_submission",
     "review_depth_nudge_for_state",

@@ -33,7 +33,7 @@ from tests.cli.support_provider_registry import (
     write_env_pairs,
     write_provider_entry,
 )
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 from mergecraft.cli.app import app
 from mergecraft.cli.exits import CLI_SUCCESS_EXIT_CODE
@@ -55,7 +55,7 @@ def _plain(text: str) -> str:
     return _ANSI.sub("", text)
 
 
-def _invoke(*argv: str) -> object:
+def _invoke(*argv: str) -> Result:
     return runner.invoke(app, list(argv), env=_DUMB_ENV)
 
 
@@ -265,11 +265,15 @@ def test_provider_migrate_config_yaml_never_contains_credential_values(
     assert "cursor-secret-VALUE999" not in raw
     parsed = yaml.safe_load(raw)
     assert isinstance(parsed, dict)
-    for entry in provider_entries(parsed):
-        for _key, value in entry.items():
-            if isinstance(value, str):
-                assert _OPENAI_LEGACY_SECRET not in value
-                assert "cursor-secret-VALUE999" not in value
+    _entries = provider_entries(parsed)
+    assert _entries
+    string_values = [
+        value for entry in _entries for _key, value in entry.items() if isinstance(value, str)
+    ]
+    assert string_values
+    for value in string_values:
+        assert _OPENAI_LEGACY_SECRET not in value
+        assert "cursor-secret-VALUE999" not in value
 
 
 def test_provider_migrate_env_never_contains_harness_or_url_structure(
@@ -288,6 +292,7 @@ def test_provider_migrate_env_never_contains_harness_or_url_structure(
     assert apply.exit_code == CLI_SUCCESS_EXIT_CODE, apply.stdout + apply.stderr
 
     env_blob = env_text(tmp_path).lower()
+    assert LEGACY_STRUCTURE_IN_ENV
     for token in LEGACY_STRUCTURE_IN_ENV:
         assert f"{token}=" not in env_blob
     assert "harness:" not in env_blob
@@ -378,6 +383,7 @@ def test_provider_migrate_bedrock_maps_multi_secret_under_one_index(
 
     env = read_env_file(tmp_path)
     assert env.get(f"LLM_PROVIDER_{env_index}") == "bedrock"
+    assert BEDROCK_LEGACY_SECRET_KEYS
     for suffix in BEDROCK_LEGACY_SECRET_KEYS:
         assert env.get(indexed_env_key(env_index, suffix)) == legacy[suffix]
     assert indexed_env_key(env_index, "API_KEY") not in env
@@ -437,6 +443,7 @@ def test_provider_migrate_vertex_maps_credentials_under_one_index(
     env_index = int(vertex["envIndex"])
     env = read_env_file(tmp_path)
     assert env.get(f"LLM_PROVIDER_{env_index}") == "vertex"
+    assert VERTEX_LEGACY_SECRET_KEYS
     for suffix in VERTEX_LEGACY_SECRET_KEYS:
         assert env.get(indexed_env_key(env_index, suffix)) == cred_path
     assert indexed_env_key(env_index, "API_KEY") not in env

@@ -1,4 +1,4 @@
-"""W1.1 — Codex sandbox policy gate (wave plan 15, green after W2)."""
+"""W1.1 — Codex sandbox policy gate (wave plan 15, green after wave W2)."""
 
 from __future__ import annotations
 
@@ -50,6 +50,7 @@ def test_agent_sandbox_tier_head_matrix(tmp_path: Path, tier: str, scenario: str
 
 def test_fork_head_is_hard_floor_in_every_tier(tmp_path: Path) -> None:
     """D1b — fork head refuses in all four tiers; name the floor explicitly."""
+    assert AGENT_SANDBOX_TIERS
     for tier in AGENT_SANDBOX_TIERS:
         decision = resolve_agent_sandbox_decision(
             root=tmp_path,
@@ -73,7 +74,9 @@ def test_lane_d_coupling_self_review_does_not_open_sandbox_on_prt(tmp_path: Path
 @pytest.mark.parametrize("self_review", SELF_REVIEW_LEVELS)
 def test_self_review_level_does_not_change_matrix_cells(tmp_path: Path, self_review: str) -> None:
     """Symmetric guard — flipping selfReview must not change any matrix cell."""
+    assert AGENT_SANDBOX_TIERS
     for tier in AGENT_SANDBOX_TIERS:
+        assert HEAD_SCENARIOS
         for scenario in HEAD_SCENARIOS:
             decision = resolve_agent_sandbox_decision(
                 root=tmp_path,

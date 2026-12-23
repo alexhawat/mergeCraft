@@ -56,9 +56,13 @@ def test_committed_config_lists_shipped_extended_sarif_artifacts() -> None:
     assert isinstance(ci_evidence, dict)
     artifacts = ci_evidence.get("sarifArtifacts") or []
     assert isinstance(artifacts, list)
-    for name in _FIRST_WAVE:
+    first_wave = list(_FIRST_WAVE)
+    assert first_wave
+    for name in first_wave:
         assert name in artifacts
-    for name in _SHIPPED_EXTENDED_ARTIFACTS:
+    extended = list(_SHIPPED_EXTENDED_ARTIFACTS)
+    assert extended
+    for name in extended:
         assert name in artifacts
 
 
@@ -90,33 +94,31 @@ def test_sarif_uploads_continue_on_github_artifact_errors(job: str, names: set[s
     """
     steps = load_workflow("ci.yml")["jobs"][job]
     assert isinstance(steps, dict)
-    seen: set[str] = set()
-    for step in as_list(steps.get("steps")):
-        if not isinstance(step, dict):
-            continue
-        with_block = step.get("with") or {}
-        if not isinstance(with_block, dict):
-            continue
-        name = with_block.get("name")
-        if name not in names:
-            continue
-        seen.add(str(name))
+    named_steps = [
+        (str(with_block["name"]), step)
+        for step in as_list(steps.get("steps"))
+        if isinstance(step, dict)
+        for with_block in [step.get("with") or {}]
+        if isinstance(with_block, dict) and with_block.get("name") in names
+    ]
+    assert {name for name, _ in named_steps} == names
+    assert named_steps
+    for name, step in named_steps:
         assert step.get("continue-on-error") is True, name
-    assert seen == names
 
 
 def test_static_workflow_sarif_emit_continues_on_github_release_errors() -> None:
     """A GitHub-releases 504 must not fail Verify after ``make ci-static`` passed."""
     static = load_workflow("ci.yml")["jobs"]["static-checks"]
     assert isinstance(static, dict)
-    for step in as_list(static.get("steps")):
-        if not isinstance(step, dict):
-            continue
-        if step.get("name") != "Emit actionlint and zizmor SARIF":
-            continue
-        assert step.get("continue-on-error") is True
-        return
-    pytest.fail("static job is missing the actionlint/zizmor SARIF emit step")
+    matching = [
+        step
+        for step in as_list(static.get("steps"))
+        if isinstance(step, dict) and step.get("name") == "Emit actionlint and zizmor SARIF"
+    ]
+    if not matching:
+        pytest.fail("static job is missing the actionlint/zizmor SARIF emit step")
+    assert matching[0].get("continue-on-error") is True
 
 
 def test_ci_yml_static_job_sets_workflow_sarif_dir() -> None:
@@ -178,7 +180,9 @@ def test_ci_extended_sarif_cli_requires_output_path() -> None:
 def test_mergecraft_yml_is_not_the_sarif_upload_surface_guard() -> None:
     """D8 guard — lane D must not move SARIF upload onto ``mergecraft.yml``."""
     text = read_text(".github/workflows/mergecraft.yml")
-    for name in _FIRST_WAVE + _SHIPPED_EXTENDED_ARTIFACTS:
+    artifacts = list(_FIRST_WAVE + _SHIPPED_EXTENDED_ARTIFACTS)
+    assert artifacts
+    for name in artifacts:
         assert name not in text
 
 

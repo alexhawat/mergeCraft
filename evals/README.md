@@ -15,7 +15,7 @@ These are often confused. They measure different things and belong in different 
 | Question | *Did we break something we already fixed?* | *How good is the review?* |
 | Source | real failures, via `mergecraft eval add` | frozen human-curated baselines |
 | Cost | free, deterministic | one Docker environment per task |
-| Gate | `make eval-gate`, plus promoted pytests in `make test` | `make bench-review`, periodic |
+| Gate | `make eval-gate`, plus promoted pytests in `make test` | none here; this repository no longer ships a runner |
 
 Use the **eval bank** for per-PR CI. Use **ReviewBench** to compare versions or
 providers — never as a per-PR gate, regardless of corpus size.
@@ -25,14 +25,11 @@ providers — never as a per-PR gate, regardless of corpus size.
 The frozen task corpus is **not** vendored here — it lives in
 [sevn-bot/tripll](https://github.com/sevn-bot/tripll) under `bench/review/`
 (delivered by [tripll#64](https://github.com/sevn-bot/tripll/issues/64), closed).
-Point at it directly rather than copying:
+The Harbor agent that ran it from here has been removed, so there is no
+`make` target for it in this repository.
 
-```bash
-make bench-review REVIEWBENCH_DIR=../tripll/bench/review
-```
-
-It is currently **one Harbor task with two baseline issues**. That is enough to
-prove the loop end to end and nowhere near enough to detect a quality regression
+It is currently **one benchmark task with two baseline issues**. That is enough to
+prove a loop end to end and nowhere near enough to detect a quality regression
 — scaling it means running tripll's `findings gate` / `findings promote` pipeline
 over more merged PRs, which needs no new code here.
 
@@ -301,7 +298,7 @@ different questions and are never conflated:
 
 A bank case cannot answer a detection question (no patch to review) and a
 detection case cannot answer a gate question (no `expected_decision`) — see
-`docs/dev/test-plans/eval-benchmark-b3-live.md` for why `discover_detection_cases`
+`docs/test-plans/eval-benchmark-b3-live.md` for why `discover_detection_cases`
 silently ignores anything shaped like the other corpus rather than erroring.
 
 ### Live detection join (B3, #140)
@@ -369,25 +366,6 @@ No approved campaign manifest or real comparative result is committed. The
 agent-seeded smoke manifest remains an integrity/readiness artifact only. Model
 pins are operator declarations that must exactly equal the requested slug; the
 runner does not turn a floating provider alias into verified immutable identity.
-
-## Harbor agent
-
-Batch B ships a Harbor agent at `mergecraft.harbor.agent:MergecraftReviewAgent`.
-Install the optional extra and invoke via Harbor:
-
-```bash
-uv sync --extra harbor
-harbor run -d "<dataset>" --agent mergecraft.harbor.agent:MergecraftReviewAgent
-```
-
-The agent installs mergecraft with `uv tool install git+https://github.com/alexhawat/mergeCraft@<ref>`
-(default ref `v0.1.0a8`, the value `action_pin_minimal()` returns; override
-with `MERGECRAFT_INSTALL_REF`) and runs `mergecraft diff-review --json` inside each
-task environment — that is the hidden deprecated alias of `mergecraft review`
-(one stderr warning per invocation).
-
-Structured JSON output is `--json` on `mergecraft review` (the Harbor agent still
-calls the hidden alias).
 
 ## See also
 
@@ -511,6 +489,13 @@ credentials are available. See [labeled_pr_accuracy/README.md](labeled_pr_accura
 Every step runs before the first provider call; each produces a file the
 operator keeps for publication.
 
+Before spending provider quota, exercise the tooling and runbook with
+`make -C evals campaign-dry-run OUT=<dir outside the checkout>`. It builds a
+synthetic campaign at the release bar's size, runs the runbook's campaign
+commands in order, and expects the gate's final synthetic refusal. It proves
+the tooling works end to end; it proves nothing about review quality and its
+output is never a result.
+
 1. Fix the repository pool, date window and sampling seed; run the candidate
    query and record the query, pool and seed.
 2. Screen candidates and write an exclusion reason for each; check each
@@ -519,7 +504,8 @@ operator keeps for publication.
 3. Give each rater a `make -C evals adjudication-blank` sheet; they label
    independently, without reviewer output; `adjudication-compare` lists the
    disagreements; settle each in writing; `adjudication-freeze` writes the
-   `1.1.0` receipt and the printed hash is pinned in the manifest.
+   `1.1.0` receipt and `make -C evals campaign-pin-receipt` pins its hash in
+   the manifest and refreshes the protocol.
 4. Build each case's patch, `baseline.json` and `repo/` tree; compute the
    context digests with `make -C evals detection-context-sha256`; write the
    manifest (`repetitions: 3`, `scoring: location`, two providers with
@@ -550,5 +536,5 @@ operator keeps for publication.
 
 See the [1.0 exit criteria](release-criteria.md) for the publication bar and
 the rules the gate checks, and the
-[operator runbook](../docs/dev/live-captures-and-campaign.md) for the exact
+[operator runbook](../docs/live-captures-and-campaign.md) for the exact
 commands.

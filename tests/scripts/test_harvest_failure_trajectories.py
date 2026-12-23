@@ -66,6 +66,7 @@ def test_the_plan_covers_each_phase_and_commit() -> None:
 
     assert len(plan) == len(harvest.PHASES) * 2
     assert {step.phase for step in plan} == set(harvest.PHASES)
+    assert plan
     for step in plan:
         assert step.argv[:2] == ("mergecraft", "review")
         assert step.source_url == f"https://github.com/alexhawat/mergeCraft/commit/{step.commit}"
@@ -248,6 +249,7 @@ def test_run_step_reads_the_packet_its_own_review_wrote(
         phases=["environment"],
         evidence_dir=tmp_path,
     )
+    assert plan
     for step in plan:
         _fake_review(
             monkeypatch,

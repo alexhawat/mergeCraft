@@ -12,11 +12,9 @@ from pathlib import PurePosixPath
 
 # Paths that may change without running the full unit/coverage/integration matrix.
 _DOCS_ONLY_PATTERNS: tuple[str, ...] = (
-    "docs/dev/plans/**",
     ".github/CONTRIBUTING.md",
     ".github/CODE_OF_CONDUCT.md",
     "evals/results/**",
-    "llms-full.txt",
     "llms.txt",
     "LICENSE",
     "LICENSE.*",

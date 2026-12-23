@@ -83,13 +83,8 @@ your merge policy.
   [limits](#what-the-author-gate-does-and-does-not-establish)).
 - Adding a collaborator widens `same-repo` to anyone with write access.
 
-Inspect and configure:
-
-```bash
-mergecraft trust show
-mergecraft trust set-agent-sandbox dispatch
-mergecraft trust set-agent-sandbox same-repo --i-understand-same-repo-sandbox
-```
+Inspect and configure `trust.agentSandbox` in `.mergecraft/config.yaml`; the
+accepted values are `never`, `merged-only`, `dispatch` and `same-repo`.
 
 Upgrade the pinned Action image **before** writing `agentSandbox` in config —
 `TrustSettings` is `extra="forbid"`, so an unknown key against an older pin
@@ -182,8 +177,8 @@ authority/execution separation. Default `off` preserves today's posture byte-for
 `full` is an explicit operator opt-out of that separation for **their own**
 repository. It requires:
 
-- `mergecraft trust set-self-review full --i-understand-this-grants-approval-authority`
-- A warning at CLI write time and at run start (`trust_policy.py`)
+- `trust.selfReview: full` in the committed `.mergecraft/config.yaml`
+- A warning at run start (`trust_policy.py`)
 
 It must not appear as the happy-path recommendation in consumer docs.
 
@@ -220,17 +215,9 @@ Implementation:
 - `resolve_trust_policy()` reads `trust.selfReview` only from that snapshot.
 - A mismatch during the run fails closed (same primitive as other snapshot guards).
 
-Inspect the live posture:
-
-```bash
-mergecraft trust show              # effective policy + resolution source + hash
-mergecraft trust set-self-review analyzers   # writes committed config (patches comments)
-mergecraft trust set-self-review full --i-understand-this-grants-approval-authority --gh-apply
-# --gh-apply opens a default-branch PR so pull_request_target sees the change
-# a second --gh-apply reuses the same branch/PR instead of failing on 422
-```
-
-`--cwd` selects every target — both the `.mergecraft/` path and git resolution.
+Inspect the live posture from the resolved `trust.selfReview` setting in the
+committed `.mergecraft/config.yaml`; open a pull request against the default
+branch for changes that `pull_request_target` must see.
 
 ## A PR's own analyzer config never applies to its own review
 
@@ -269,11 +256,14 @@ agent subprocess can read during a review run.
 When Codex authenticates with `OPENAI_API_KEY` (and `CODEX_AUTH_JSON` is absent
 or unusable), mergeCraft routes model API calls through a loopback credential
 broker started in the parent process. The agent receives a per-run throwaway
-bearer; the real key never enters the agent environment or `$CODEX_HOME/auth.json`.
+bearer as `CODEX_API_KEY` (the variable Codex 0.174 sends as its API-key
+sign-in); the real key never enters the agent environment, `$CODEX_HOME/auth.json`
+or logs. Commands Codex starts also exclude `CODEX_API_KEY` and
+`OPENAI_API_KEY` through the written `shell_environment_policy`.
 
 | Posture | Broker | Credential exposure |
 |---------|--------|---------------------|
-| `OPENAI_API_KEY` only | Active | Throwaway bearer only — a stolen token is useless after the run |
+| `OPENAI_API_KEY` only | Active | Throwaway bearer in `CODEX_API_KEY` only — a stolen token is useless after the run |
 | `CODEX_AUTH_JSON` (subscription) | **Inactive** | Raw subscription bundle remains agent-readable at `$CODEX_HOME/auth.json` |
 
 ### Subscription vs API-key trade
@@ -297,7 +287,6 @@ covered each Codex run. Read more: [SECURITY.md — agent credential broker](../
 
 - [Workflows — security model](workflows.md#security-model)
 - [Threat model — trust knob boundary](THREAT-MODEL.md#operator-trust-knob)
-- [CLI — `mergecraft trust`](cli.md)
 - [Glossary — trust tier](glossary.md#trust-tier)
 
 ### Same-repository pull requests in forks

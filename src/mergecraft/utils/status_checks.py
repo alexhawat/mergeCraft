@@ -29,6 +29,7 @@ that only have the boolean (pre-W5 call sites, tests) keep working unchanged —
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 from loguru import logger
@@ -47,6 +48,29 @@ if TYPE_CHECKING:
 COMPLETION_CHECK = "mergecraft"
 APPROVAL_CHECK = "mergecraft-approval"
 Conclusion = Literal["success", "failure", "neutral"]
+
+
+def review_identity_error(checkout_sha: str | None, packet_sha: str | None) -> str | None:
+    """Return why the approval check cannot claim a reviewed commit, or ``None``."""
+    if checkout_sha and packet_sha and checkout_sha != packet_sha:
+        return "The evidence packet and checkout identify different reviewed commits."
+    if not (checkout_sha or packet_sha):
+        return "No immutable reviewed commit was recorded for this run."
+    return None
+
+
+def approval_check_conclusion(
+    packet: MergeEvidencePacket | None,
+    *,
+    identity_error: str | None = None,
+) -> Conclusion:
+    """Return the ``mergecraft-approval`` conclusion from the packet and identity."""
+    if packet is None or packet.decision is None:
+        return "neutral"
+    conclusion: Conclusion = packet.decision.verdict
+    if conclusion == "success" and identity_error:
+        return "neutral"
+    return conclusion
 
 
 def github_run_url(ctx: ToolContext) -> str | None:
@@ -343,18 +367,17 @@ async def create_check_run(
     title: str,
     summary: str,
 ) -> None:
-    body: dict[str, Any] = {
-        "name": name,
-        "head_sha": head_sha,
-        "status": "completed",
-        "conclusion": conclusion,
-        "output": {"title": title, "summary": summary},
-    }
-    if run_id:
-        body["external_id"] = f"{run_id}:{os.environ.get('GITHUB_RUN_ATTEMPT', '1')}"
-        server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
-        body["details_url"] = f"{server}/{owner}/{repo}/actions/runs/{run_id}"
-    body["output"]["summary"] = truncate_check_summary(summary, run_url=body.get("details_url"))
+    body = _check_run_body(
+        owner=owner,
+        repo=repo,
+        run_id=run_id,
+        name=name,
+        head_sha=head_sha,
+        status="completed",
+        conclusion=conclusion,
+        title=title,
+        summary=summary,
+    )
     await scm.post(f"/repos/{owner}/{repo}/check-runs", json=body)
     logger.info(
         "» posted {} check ({}) on {}",
@@ -362,6 +385,105 @@ async def create_check_run(
         conclusion,
         head_sha[:7],
     )
+
+
+def _response_check_run_id(response: Any) -> int | None:
+    """Return the integer ``id`` in a check-run create response, when present."""
+    if not isinstance(response, Mapping):
+        return None
+    raw = response.get("id")
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, str) and raw.isdigit():
+        return int(raw)
+    return None
+
+
+async def create_in_progress_check_run(
+    scm: ScmProvider,
+    *,
+    owner: str,
+    repo: str,
+    run_id: int | str | None,
+    name: str,
+    head_sha: str,
+    title: str,
+    summary: str,
+) -> int | None:
+    """Post a pending (``status: in_progress``) check-run and return its id."""
+    body = _check_run_body(
+        owner=owner,
+        repo=repo,
+        run_id=run_id,
+        name=name,
+        head_sha=head_sha,
+        status="in_progress",
+        conclusion=None,
+        title=title,
+        summary=summary,
+    )
+    response = await scm.post(f"/repos/{owner}/{repo}/check-runs", json=body)
+    check_run_id = _response_check_run_id(response)
+    logger.info("» posted {} check (in_progress, id={}) on {}", name, check_run_id, head_sha[:7])
+    return check_run_id
+
+
+async def update_check_run(
+    scm: ScmProvider,
+    *,
+    owner: str,
+    repo: str,
+    check_run_id: int,
+    run_id: int | str | None,
+    conclusion: CompletionConclusion,
+    title: str,
+    summary: str,
+) -> None:
+    """Complete an existing check-run in place so no pending run is orphaned."""
+    run_url: str | None = None
+    if run_id:
+        server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+        run_url = f"{server}/{owner}/{repo}/actions/runs/{run_id}"
+    body: dict[str, Any] = {
+        "status": "completed",
+        "conclusion": conclusion,
+        "output": {
+            "title": title,
+            "summary": truncate_check_summary(summary, run_url=run_url),
+        },
+    }
+    await scm.patch(f"/repos/{owner}/{repo}/check-runs/{check_run_id}", json=body)
+    logger.info("» updated {} check ({}) on check-run {}", title, conclusion, check_run_id)
+
+
+def _check_run_body(
+    *,
+    owner: str,
+    repo: str,
+    run_id: int | str | None,
+    name: str,
+    head_sha: str,
+    status: Literal["in_progress", "completed"],
+    conclusion: CompletionConclusion | None,
+    title: str,
+    summary: str,
+) -> dict[str, Any]:
+    body: dict[str, Any] = {
+        "name": name,
+        "head_sha": head_sha,
+        "status": status,
+        "output": {"title": title, "summary": summary},
+    }
+    if conclusion is not None:
+        body["conclusion"] = conclusion
+    if run_id:
+        body["external_id"] = f"{run_id}:{os.environ.get('GITHUB_RUN_ATTEMPT', '1')}"
+        server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+        body["details_url"] = f"{server}/{owner}/{repo}/actions/runs/{run_id}"
+    body["output"]["summary"] = truncate_check_summary(summary, run_url=body.get("details_url"))
+    return body
 
 
 async def _create_check_run(
@@ -379,6 +501,50 @@ async def _create_check_run(
         repo=ctx.repo.name,
         run_id=ctx.run_id,
         name=name,
+        head_sha=head_sha,
+        conclusion=conclusion,
+        title=title,
+        summary=summary,
+    )
+
+
+async def _complete_approval_check(
+    ctx: ToolContext,
+    *,
+    head_sha: str,
+    conclusion: CompletionConclusion,
+    title: str,
+    summary: str,
+) -> None:
+    """Patch the pending approval check on this head, or post one when none was kept."""
+    state = ctx.tool_state
+    pending_id = state.approval_check_run_id
+    pending_head = state.approval_check_run_head
+    if pending_id is not None and pending_head == head_sha:
+        try:
+            await update_check_run(
+                ctx.scm,
+                owner=ctx.repo.owner,
+                repo=ctx.repo.name,
+                check_run_id=pending_id,
+                run_id=ctx.run_id,
+                conclusion=conclusion,
+                title=title,
+                summary=summary,
+            )
+        except Exception as err:
+            _log_check_post_failure(
+                check_name=APPROVAL_CHECK,
+                head_sha=head_sha,
+                err=err,
+            )
+        else:
+            state.approval_check_run_id = None
+            state.approval_check_run_head = None
+            return
+    await _create_check_run(
+        ctx,
+        name=APPROVAL_CHECK,
         head_sha=head_sha,
         conclusion=conclusion,
         title=title,
@@ -448,11 +614,7 @@ async def report_status_checks(
     checkout_sha = primary_repo_state(ctx.tool_state).checkout_sha
     packet_sha = packet.reviewed_head_sha if packet is not None else None
     bound_sha = checkout_sha or packet_sha
-    identity_error = None
-    if checkout_sha and packet_sha and checkout_sha != packet_sha:
-        identity_error = "The evidence packet and checkout identify different reviewed commits."
-    elif not bound_sha:
-        identity_error = "No immutable reviewed commit was recorded for this run."
+    identity_error = review_identity_error(checkout_sha, packet_sha)
     head_sha = bound_sha
     triage_tier = getattr(ctx.tool_state.triage, "tier", None)
     skip_unbound = ctx.tool_state.skip_unbound
@@ -543,9 +705,8 @@ async def report_status_checks(
         ]
         _append_run_metadata(sink_lines, run_url=run_url, reviewed_sha=reviewed_sha)
         try:
-            await _create_check_run(
+            await _complete_approval_check(
                 ctx,
-                name=APPROVAL_CHECK,
                 head_sha=head_sha,
                 conclusion="failure",
                 title="mergeCraft would not approve",
@@ -569,9 +730,8 @@ async def report_status_checks(
         ]
         _append_run_metadata(neutral_lines, run_url=run_url, reviewed_sha=reviewed_sha)
         try:
-            await _create_check_run(
+            await _complete_approval_check(
                 ctx,
-                name=APPROVAL_CHECK,
                 head_sha=head_sha,
                 conclusion="neutral",
                 title="mergeCraft review did not complete",
@@ -590,12 +750,10 @@ async def report_status_checks(
         decision_reason: str | None = None
         if packet.decision is None:
             logger.debug("status checks: packet has no decision; posting neutral approval")
-            approval_conclusion: Conclusion = "neutral"
         else:
-            approval_conclusion = packet.decision.verdict
             decision_reason = packet.decision.reason
-        if approval_conclusion == "success" and identity_error:
-            approval_conclusion = "neutral"
+        approval_conclusion = approval_check_conclusion(packet, identity_error=identity_error)
+        if packet.decision is not None and approval_conclusion != packet.decision.verdict:
             decision_reason = identity_error
         findings = list(packet.findings)
         if packet.run_health is not None:
@@ -643,9 +801,8 @@ async def report_status_checks(
             stamp_lines=stamp_lines,
         )
 
-        await _create_check_run(
+        await _complete_approval_check(
             ctx,
-            name=APPROVAL_CHECK,
             head_sha=head_sha,
             conclusion=approval_conclusion,
             title=approval_title,
@@ -665,6 +822,11 @@ __all__ = [
     "CompletionConclusion",
     "Conclusion",
     "_run_url",
+    "approval_check_conclusion",
+    "create_check_run",
+    "create_in_progress_check_run",
     "github_run_url",
     "report_status_checks",
+    "review_identity_error",
+    "update_check_run",
 ]

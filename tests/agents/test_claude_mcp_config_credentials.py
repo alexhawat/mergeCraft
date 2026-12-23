@@ -18,11 +18,11 @@ import signal
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.support.waiting import wait_until
 
 from mergecraft.agents import claude, cli_runner
 from mergecraft.agents.shared import AgentRunContext, ResolvedInstructions
@@ -204,13 +204,16 @@ def test_header_reference_expands_in_the_real_cli(tmp_path: Path) -> None:
         start_new_session=True,
     )
     try:
-        deadline = time.monotonic() + 90
-        while time.monotonic() < deadline and proc.poll() is None:
-            if any(path.startswith("/mcp") for path, _ in _HeaderLog.seen):
-                break
-            time.sleep(0.2)
+        assert wait_until(
+            lambda: (
+                proc.poll() is not None
+                or any(path.startswith("/mcp") for path, _ in _HeaderLog.seen)
+            ),
+            timeout_s=90,
+            interval_s=0.2,
+        ), "Claude CLI never called the MCP route"
     finally:
-        with contextlib.suppress(ProcessLookupError):
+        if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGKILL)
         proc.wait(timeout=10)
         server.shutdown()

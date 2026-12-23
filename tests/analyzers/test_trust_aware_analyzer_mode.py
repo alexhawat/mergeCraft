@@ -285,7 +285,9 @@ def test_trusted_only_manifests_skip_under_auto_on_pull_request_target(
 
     trusted_only = {m.id for m in _catalog() if m.trust == "trusted"}
     assert not (trusted_only & reached)
-    for analyzer_id in sorted(trusted_only):
+    trusted_ids = sorted(trusted_only)
+    assert trusted_ids
+    for analyzer_id in trusted_ids:
         assert rows[analyzer_id].status == "unavailable"
         assert rows[analyzer_id].reason
 
@@ -315,9 +317,12 @@ def test_event_trust_analyzers_matrix(
     """
     monkeypatch.setenv("GITHUB_EVENT_NAME", "" if event == "offline" else event)
 
+    off_enabled: bool | None = None
     if mode == "off":
         ctx = _ctx(tmp_path, analyzers_mode=mode, tier=tier)
-        assert analyzers_enabled(ctx) is False
+        off_enabled = analyzers_enabled(ctx)
+    assert off_enabled is None or off_enabled is False
+    if off_enabled is not None:
         return
 
     reached, rows = _run_selection(tmp_path, monkeypatch, tier=tier, mode=mode)
@@ -326,9 +331,11 @@ def test_event_trust_analyzers_matrix(
     assert reached == expected
 
     # Everything the catalog offers but this cell excluded is a named skip.
-    for analyzer_id in sorted({m.id for m in _catalog()} - expected):
-        assert rows[analyzer_id].status == "unavailable"
-        assert rows[analyzer_id].reason
+    excluded_ids = {m.id for m in _catalog()} - expected
+    assert all(
+        rows[analyzer_id].status == "unavailable" and rows[analyzer_id].reason
+        for analyzer_id in excluded_ids
+    )
 
 
 @pytest.mark.parametrize(
@@ -382,7 +389,9 @@ def test_trusted_only_analyzers_skip_not_fail(
     catalog_ids = {m.id for m in _catalog()}
     assert set(rows) == catalog_ids, "every manifest must produce exactly one row"
     assert not any(row.status == "failed" for row in rows.values())
-    for analyzer_id in sorted(catalog_ids - reached):
+    skipped_ids = catalog_ids - reached
+    assert skipped_ids
+    for analyzer_id in skipped_ids:
         assert rows[analyzer_id].status == "unavailable"
 
 
@@ -448,6 +457,7 @@ def test_full_does_not_loosen_the_tier_gate_on_untrusted_runs(
 
 def test_selection_tier_never_relaxes_the_derived_tier() -> None:
     """No mode may turn an untrusted run into a trusted selection."""
+    assert MODES
     for mode in MODES:
         assert _resolve_selection_tier(mode=mode, tier="untrusted") == "untrusted"
     assert _resolve_selection_tier(mode="untrusted-only", tier="trusted") == "untrusted"
@@ -488,6 +498,7 @@ def test_unknown_mode_value_is_not_more_permissive_than_auto_anywhere(
 ) -> None:
     """The fallback must be a subset of `auto`'s selection on every tier."""
     fallback = _resolve_analyzers_mode("nonsense-value")
+    assert TIERS
     for tier in TIERS:
         fallback_selected, _ = _run_selection(tmp_path, monkeypatch, tier=tier, mode=fallback)
         auto_selected, _ = _run_selection(tmp_path, monkeypatch, tier=tier, mode="auto")
@@ -545,7 +556,9 @@ def test_in_process_allowlist_matches_the_resolver(tmp_path: Path) -> None:
     """
     from mergecraft.analyzers.resolve import resolve_analyzer
 
-    for analyzer_id in sorted(_trust().IN_PROCESS_ANALYZER_IDS):
+    analyzer_ids = sorted(_trust().IN_PROCESS_ANALYZER_IDS)
+    assert analyzer_ids
+    for analyzer_id in analyzer_ids:
         plan = resolve_analyzer(
             manifest=get_manifest(analyzer_id),
             repo_root=tmp_path,
@@ -557,9 +570,13 @@ def test_in_process_allowlist_matches_the_resolver(tmp_path: Path) -> None:
 def test_no_other_repo_native_manifest_is_admitted() -> None:
     """The allowlist stays a narrow exception, not a hole in the runtime axis."""
     trust = _trust()
-    for manifest in _catalog():
-        if manifest.runtime in SHIPPED_ARGV_RUNTIMES or manifest.id in IN_PROCESS_IDS:
-            continue
+    candidates = [
+        manifest
+        for manifest in _catalog()
+        if manifest.runtime not in SHIPPED_ARGV_RUNTIMES and manifest.id not in IN_PROCESS_IDS
+    ]
+    assert candidates
+    for manifest in candidates:
         assert (
             trust.evaluate_manifest_for_shell(manifest=manifest, shell="disabled").skipped is True
         )
@@ -591,6 +608,10 @@ def test_mcp_run_analyzers_passes_the_context_mode_to_the_pipeline(
 
     ctx = _ctx(tmp_path, analyzers_mode="untrusted-only", tier="untrusted")
     spec = run_analyzers_tool(ctx)
-    asyncio.run(spec.execute({"repo_root": str(tmp_path), "changed_files": ["a.py"]}))
+
+    async def _invoke() -> Any:
+        return await spec.execute({"repo_root": str(tmp_path), "changed_files": ["a.py"]})
+
+    asyncio.run(_invoke())
 
     assert seen.get("mode") == "untrusted-only"

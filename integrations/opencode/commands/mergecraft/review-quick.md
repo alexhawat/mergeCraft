@@ -1,16 +1,16 @@
 ---
-description: Fast mergeCraft review — deterministic analyzers only, no LLM call
+description: Fast mergeCraft preview — prints the review prompt, no analyzers, no LLM call
 agent: build
 ---
 
-Run only the deterministic analyzers over the current change. $ARGUMENTS
+Preview what a review of the current change would send. $ARGUMENTS
 
 ```bash
-mergecraft analyzers detect       # which analyzers apply to the changed paths
-mergecraft analyzers run <id>     # run one against the working tree
-mergecraft analyzers list         # catalog and enablement
+mergecraft review --dry-run       # print the review prompt; no model call, no analyzers
 ```
 
-This engine makes no model call, so it is safe to run often and in tight loops.
-It is a narrowing step, not a substitute for `/mergecraft/review` — report it as
-"analyzers only" so nobody mistakes it for a full verdict.
+This engine makes no model call and runs no analyzer, so it is safe to run often and
+in tight loops. The deterministic analyzers run only inside a full `mergecraft review`;
+there is no separate analyzer command. It is a preview, not a substitute for
+`/mergecraft/review` — report it as "prompt preview only" so nobody mistakes it for a
+verdict.

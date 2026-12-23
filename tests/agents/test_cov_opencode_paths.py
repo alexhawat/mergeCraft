@@ -298,6 +298,7 @@ def test_security_config_without_a_model_omits_model_and_provider_keys(tmp_path:
     assert "provider" not in config
     assert config["permission"]["bash"] == "deny"
     assert config["permission"]["webfetch"] == "deny"
+    assert config["permission"]["websearch"] == "deny"
 
 
 def test_unprefixed_model_registers_no_enabled_providers(tmp_path: Path) -> None:

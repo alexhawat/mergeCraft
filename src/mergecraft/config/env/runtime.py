@@ -146,7 +146,6 @@ class PathsEnv(EnvSettings):
     audit_root: str | None = Field(default=None, validation_alias="MERGECRAFT_AUDIT_ROOT")
     evidence_dir: str | None = Field(default=None, validation_alias="MERGECRAFT_EVIDENCE_DIR")
     keep_tmp: str | None = Field(default=None, validation_alias="MERGECRAFT_KEEP_TMP")
-    cdp_url: _Stripped = Field(default=None, validation_alias="MERGECRAFT_CDP_URL")
 
 
 @register_env_model

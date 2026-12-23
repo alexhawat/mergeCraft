@@ -88,7 +88,7 @@ never quietly more privileged than it declares.
 | `oasdiff_json`, `squawk_json` parsers (C4.5) | Differential contract output shapes — only new parsers in the catalog plan. |
 | `agentsec/*` manifest readers (C5) | MCP/skill manifests are inputs, not linter stdout; rules stay YAML (C7). |
 | `antislop/*` rule matchers (C5) | Source files are inputs, not linter stdout; rules stay YAML with AST/regex matchers. |
-| `catalog_docs.py`, `cli/analyzers_cmd.py` (C6) | Contributor path and enforced catalog documentation. |
+| `catalog_docs.py` (C6) | Contributor path and enforced catalog documentation. |
 | `execution.py`, `adapters.py`, `contracts.py`, `supply_chain.py` (C2/C4) | Category adapter routing and shared run orchestration — not per-tool bespoke parsers. |
 | `detect.py`, `pattern.py` (C1/C3) | Repo-native tool resolution and pattern-scanner backend selection. |
 | `declared_unavailable` + `resolve_analyzer` skip (C6.4) | Honest skip for compile-db and non-Linux tools without fake runs. |
@@ -119,6 +119,6 @@ Adding `luacheck` is representative of the long tail:
 1. Copy a similar manifest (e.g. `rubocop.yaml`).
 2. Adjust `detect.files`, `command`, and `languages`.
 3. Add `tests/analyzers/fixtures/sarif/luacheck-minimal.sarif.json`.
-4. Run `mergecraft analyzers explain luacheck` and `make catalog-check`.
+4. Inspect the `luacheck` manifest fields and run `make catalog-check`.
 
 No Python changes required.

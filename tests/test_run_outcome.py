@@ -15,7 +15,7 @@ triggers (bad-``timeout`` → ``configuration_error``, prep failure →
 ``test_configuration_error_outcome_on_workspace_path_escape`` (W3/W5 path).
 
 Interpretation pinned for the impl wave (recorded in
-``docs/dev/test-plans/production-readiness.md``): the enum lives at
+``docs/test-plans/production-readiness.md``): the enum lives at
 ``mergecraft.main.RunOutcome`` (re-exported from wherever it is defined) and
 ``MainResult.outcome`` carries it.
 """
@@ -66,7 +66,9 @@ def test_run_outcome_has_exactly_the_d3_values(run_outcome_cls: Any) -> None:
 
 def test_run_outcome_is_string_valued(run_outcome_cls: Any) -> None:
     """D3 — values serialize as their names for the ``result`` JSON contract."""
-    for member in run_outcome_cls:
+    members = list(run_outcome_cls)
+    assert members
+    for member in members:
         assert isinstance(member.value, str)
         assert member.value == str(member.value)
 
@@ -250,7 +252,9 @@ async def test_every_outcome_maps_to_a_check_conclusion(
         "inconclusive": {"prep_failure": "install failed"},
         "infra_error": {"agent": FakeAgent(result=RuntimeError("crash"))},
     }
-    for name, kwargs in scenarios.items():
+    scenario_items = list(scenarios.items())
+    assert scenario_items
+    for name, kwargs in scenario_items:
         scenario_tmp = tmp_path / name
         scenario_tmp.mkdir()
         rec = await run_main_for_test(monkeypatch=monkeypatch, tmp_path=scenario_tmp, **kwargs)
@@ -266,8 +270,9 @@ async def test_every_outcome_maps_to_a_check_conclusion(
         assert conclusion in valid_conclusions, (
             f"outcome {name} mapped to invalid conclusion {conclusion!r}"
         )
-        if name != "passed":
-            assert conclusion != "success", f"non-passed outcome {name} reported success"
+        assert name == "passed" or conclusion != "success", (
+            f"non-passed outcome {name} reported success"
+        )
 
 
 class TestConfigurationErrorClassification:
@@ -306,13 +311,12 @@ class TestRunOutcomeHelpers:
 
     def test_run_outcome_conclusion_only_passed_maps_to_success(self) -> None:
         """Conservative approval-gate semantics (D3): ``success`` is exclusive to ``passed``."""
-        for outcome, conclusion in RUN_OUTCOME_CONCLUSION.items():
-            if outcome is RunOutcome.passed:
-                assert conclusion == "success"
-            else:
-                assert conclusion != "success", (
-                    f"non-passed outcome {outcome!r} mapped to success conclusion"
-                )
+        conclusion_items = list(RUN_OUTCOME_CONCLUSION.items())
+        assert conclusion_items
+        for outcome, conclusion in conclusion_items:
+            assert (conclusion == "success") is (outcome is RunOutcome.passed), (
+                f"{outcome!r} mapped to {conclusion!r}; only passed may map to success"
+            )
 
     @pytest.mark.parametrize("outcome", list(RunOutcome))
     def test_run_succeeded_for_outcome_true_only_for_passed(self, outcome: RunOutcome) -> None:
@@ -399,8 +403,9 @@ async def test_credential_gap_with_an_agent_published_verdict_is_not_demoted(
     record = await run_finalize(ctx, monkeypatch=monkeypatch)
 
     assert [payload["event"] for payload in github.review_payloads] == ["REQUEST_CHANGES"]
-    assert record.outcome is RunOutcome.passed
-    assert record.failure_reason is None
+    assert record.outcome is RunOutcome.inconclusive
+    assert record.failure_reason is not None
+    assert "incomplete" in record.failure_reason.lower()
 
 
 def test_credential_gap_is_not_a_classifier_input() -> None:

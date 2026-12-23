@@ -12,14 +12,10 @@ inline comment.
 ## The two commands
 
 ```bash
-# Read-only. Print what a merge would bury.
+# experimental commands: read-only export, then carryover dry run / apply
 mergecraft findings export --pr 161 --output-format markdown
 mergecraft findings export --pr 161 --output-format json
-
-# Dry run: print the issues that would be filed.
 mergecraft findings carryover --pr 161
-
-# Actually file them.
 mergecraft findings carryover --pr 161 --apply
 ```
 
@@ -80,7 +76,7 @@ finding the review publishes is recorded as `open`; `deferred`, `unpublished` an
 verification budget, or are dropped by the verifier before publication.
 Only reviews written by an expected publisher (the reviewer App's bot login or
 the PAT the run publishes with — never the shared `github-actions[bot]`) are
-folded into the ledger; see `docs/dev/self-review.md` for that authorship rule.
+folded into the ledger; see `docs/self-review.md` for that authorship rule.
 These markers are hidden in GitHub's rendered review. A withdrawn fingerprint
 remains in the ledger for later runs, but its finding is absent from the visible
 review body and inline comments.
@@ -89,6 +85,7 @@ The ledger survives ephemeral Action checkouts. Review history is folded across
 runs, and legacy progress comments are read during migration. Read it with:
 
 ```bash
+# experimental command
 mergecraft findings ledger --pr 161 --output-format json
 ```
 
@@ -160,7 +157,7 @@ reaches the CLI through `env:` rather than a `run:` interpolation. It needs
 Note that `pull_request_target` checks out the repository's **default** branch,
 not the pull request's base branch. The sweep therefore runs whatever build of
 the CLI is on the default branch when the pull request closes, so
-`mergecraft findings` must already be merged there for a run to do anything.
+the experimental `mergecraft findings` commands must already be merged there for a run to do anything.
 
 `workflow_dispatch` backfills pull requests that closed before the workflow
 existed. Manual runs are dry by default; tick **apply** to file.

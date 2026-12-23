@@ -1,0 +1,2061 @@
+#!/usr/bin/env python3
+"""Review one large pull request in parts and decide on the parts together.
+
+A pull request with more than a thousand changed hunks does not fit one review: the
+reviewer runs out of tokens or time, and the coverage gate rightly refuses an approval
+for a diff nobody finished reading. This splits the reviewer's own diff into
+consecutive line ranges, one review run per range, and combines the evidence packets.
+
+The combined verdict is ``success`` only when every part approved, no part reported a
+blocking finding, every part reviewed the same commit and the same diff, every part
+read the lines it was given, and no changed line is listed as unread by all of them.
+Anything else, including a missing or malformed record, is not an approval.
+
+``plan --carry-from`` can keep the approvals of an earlier split run of the same pull
+request: a file whose section of the diff is unchanged, read in full by parts that
+approved and named by no blocking finding, is not reviewed again. Off by default.
+
+The parts run with a token that cannot write to pull requests, so GitHub refuses
+whatever they try to post. ``verdict`` publishes the findings of all parts as one review.
+
+Commands:
+    admit: Check the target base policy before starting a split or reusing its verdict.
+    plan: Write the parts of ``merge-base(base, head)..head`` (needs mergeCraft installed).
+    shadow-plan: Record a read-only shadow planning result without a model call.
+    record: Store one review run's packet and result.
+    check-part: Exit 1 unless one recorded part read its lines and reached a verdict.
+    verdict: Combine the recorded parts, publish one review and write the outputs.
+    accepted: Say whether the newest split run of a promotion's head approved it.
+
+Only ``admit`` and ``plan`` import mergeCraft. The other commands can run from a staged
+copy on a bare runner.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+from bisect import bisect_left, bisect_right
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import Any, Final
+
+MIN_PARTS: Final = 2
+MAX_PARTS: Final = 20
+_BLOCKING: Final = frozenset({"Critical", "Major"})
+_SEVERITIES: Final = ("Critical", "Major", "Minor", "Trivial")  # most severe first
+# The one way a part may end: GitHub refused its posts, because the token is read-only.
+# The Action reports the last refusal, of its run record, as ``infra_error``. That replaces
+# whatever the run had concluded, so a part is judged from its packet, which also has to
+# show that the Action accepted the verdict and tried to post it.
+_REFUSED: Final = re.compile(
+    r"Client error '403 Forbidden' for url "
+    r"'https://api\.github\.com/repos/[^/\s']+/[^/\s']+/pulls/\d+/reviews'"
+)
+_PUBLISH_STEP: Final = "orchestrator.publish_review"
+_MARKER: Final = "<!-- mergecraft-split-review -->"
+_MAX_MESSAGE: Final = 4_000
+_MAX_BODY: Final = 60_000
+_SHA: Final = re.compile(r"^[0-9a-f]{40}$")
+_WORKFLOW: Final = ".github/workflows/mergecraft.yml"
+# The one branch whose manual runs are believed. A manual run uses the workflow file of its
+# own branch, so on any other branch its author could have written the result. Nothing
+# reaches this one without a reviewed pull request.
+_PROMOTED: Final = "test"
+_PLAN_JOB: Final = "mergecraft split review (plan)"
+_APPROVING_JOBS: Final = ("mergecraft split review (verdict)", "mergecraft review")
+SHADOW_PLAN_SCHEMA_VERSION: Final = 1
+SHADOW_PLAN_KIND: Final = "mergecraft-split-shadow-plan"
+SIZING_TABLE_SCHEMA_VERSION: Final = 1
+SIZING_TABLE_KIND: Final = "mergecraft-split-sizing-table"
+SIZING_METHOD: Final = "wilson-one-sided-95"
+SIZING_Z_95_ONE_SIDED: Final = 1.6448536269514722
+SIZING_MIN_SAMPLES: Final = 200
+SIZING_TARGET_COMPLETION: Final = 0.90
+_SIZING_TABLE_KEYS: Final = frozenset(
+    {"schemaVersion", "kind", "method", "minSamples", "targetCompletion", "rows"}
+)
+_SIZING_ROW_KEYS: Final = frozenset(
+    {
+        "model",
+        "harness",
+        "harness_version",
+        "action_image",
+        "coverage_implementation",
+        "max_part_hunks",
+        "max_part_diff_lines",
+        "measured_parts",
+        "completed_parts",
+        "lower_bound",
+        "method",
+        "date",
+    }
+)
+_SIZING_ROW_OPTIONAL_KEYS: Final = frozenset({"cost_per_part_usd"})
+_IMAGE_DIGEST: Final = re.compile(r"^sha256:[0-9a-f]{64}$")
+COVERAGE_IMPLEMENTATION: Final = "mergecraft-coverage-v1"
+BINDING_FIELDS: Final = (
+    "model",
+    "harness",
+    "harness_version",
+    "action_image",
+    "coverage_implementation",
+)
+_HARNESS_PACKAGES: Final = {
+    "opencode": "@opencode/cli",
+    "codex": "@openai/codex",
+    "claude": "@anthropic-ai/claude-code",
+    "gemini": "@google/gemini-cli",
+}
+
+Row = tuple[str, int, int]
+CutFunction = Callable[..., list[dict[str, Any]]]
+
+
+@dataclass(frozen=True)
+class SizingResult:
+    """One measured sizing row for an exact reviewer binding (P3 interface).
+
+    The sizing table reader owns validation of the committed table and resolves a
+    row only when the model, harness, image digest and coverage implementation all
+    match. The planner accepts this interface and turns the measurements into
+    estimates with units and provenance; it never invents a missing row.
+    """
+
+    max_part_hunks: int
+    max_part_diff_lines: int
+    completed_parts: int
+    measured_parts: int
+    cost_per_part_usd: float | None
+    provenance: str
+
+
+@dataclass(frozen=True)
+class SizingResolution:
+    """The sizing row for a binding, or an explicit reason there is none."""
+
+    result: SizingResult | None
+    reason: str | None = None
+
+
+class SplitReviewError(Exception):
+    """The split review cannot be planned or a record cannot be used."""
+
+
+def wilson_lower_bound(completed: int, measured: int) -> float:
+    """Return the one-sided 95% Wilson score lower bound of ``completed / measured``."""
+    if isinstance(completed, bool) or isinstance(measured, bool):
+        msg = "completion counts must be integers"
+        raise ValueError(msg)
+    if not isinstance(completed, int) or not isinstance(measured, int):
+        msg = "completion counts must be integers"
+        raise ValueError(msg)
+    if measured < 0 or completed < 0 or completed > measured:
+        msg = "completion counts are inconsistent"
+        raise ValueError(msg)
+    if measured == 0:
+        return 0.0
+    try:
+        z = SIZING_Z_95_ONE_SIDED
+        p = completed / measured
+        denominator = 1 + z * z / measured
+        centre = (p + z * z / (2 * measured)) / denominator
+        margin = (
+            z * math.sqrt(p * (1 - p) / measured + z * z / (4 * measured * measured)) / denominator
+        )
+        return centre - margin
+    except OverflowError as err:
+        msg = "completion counts are too large"
+        raise ValueError(msg) from err
+
+
+# ── plan ─────────────────────────────────────────────────────────────────────
+
+
+def _git(*args: str) -> str:
+    done = subprocess.run(["git", *args], check=False, capture_output=True)
+    if done.returncode != 0:
+        msg = f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()}"
+        raise SplitReviewError(msg)
+    return done.stdout.decode("utf-8", errors="replace")
+
+
+def cut_lines(
+    sizes: list[int], *, files: set[int], hunks: set[int], inside: set[int], parts: int
+) -> list[int]:
+    """Return the first line (1-based) of each part, at most ``parts`` of them.
+
+    Parts are balanced by size and start at a file, at a hunk, or at a line in ``inside``.
+    A file start is preferred, then a hunk start, when the part before it is at least half
+    full. A part grows past the balanced size when there is no allowed line to cut at.
+    """
+
+    def starts_for(capacity: int) -> list[int]:
+        # ``done`` is the size before the current line, ``cut_at`` the size before the part.
+        starts, cut_at, done = [1], 0, 0
+        last_file, last_hunk, last_any = (1, 0), (1, 0), (1, 0)
+        for line, size in enumerate(sizes, start=1):
+            if line in files:
+                last_file = (line, done)
+            if line in hunks:
+                last_hunk = (line, done)
+            if line in files or line in hunks or line in inside:
+                last_any = (line, done)
+            if done + size - cut_at > capacity and last_any[0] > starts[-1]:
+                cut = last_any
+                for candidate in (last_hunk, last_file):
+                    if candidate[0] > starts[-1] and (candidate[1] - cut_at) * 2 >= capacity:
+                        cut = candidate
+                starts.append(cut[0])
+                cut_at = cut[1]
+            done += size
+        return starts
+
+    capacity = max(sum(sizes) // parts, 1)
+    while len(starts := starts_for(capacity)) > parts:
+        capacity += max(capacity // 50, 1)
+    return starts
+
+
+def plan_parts(
+    diff_text: str, parts: int, *, carried: frozenset[str] = frozenset()
+) -> list[dict[str, Any]]:
+    """Split ``diff_text`` into line ranges and name the changed lines in each.
+
+    The files in ``carried`` belong to no part. The other lines are then split into fewer
+    parts of about the size ``parts`` would give the whole diff.
+
+    The changed lines come from the same index the coverage gate uses, so a part's
+    ``rows`` compare directly with a packet's unread ranges.
+
+    A read is only proven for added lines, so a hunk that removes lines is never cut: the
+    part given its removed lines alone would have nothing to prove it read them.
+    """
+    from mergecraft.diff import diff_lines
+    from mergecraft.evidence.coverage import coverage_universe
+    from mergecraft.evidence.diff_coverage import parse_diff_toc
+
+    lines = diff_lines(diff_text, strip_cr=True)
+    entries = parse_diff_toc(diff_text)
+    universe = coverage_universe(diff_text)
+    if not entries or not universe:
+        msg = "the pull request has no reviewable diff"
+        raise SplitReviewError(msg)
+    by_path: dict[str, list[tuple[int, int]]] = {}
+    for hunk in universe:
+        by_path.setdefault(hunk.path, []).append((hunk.start_line, hunk.end_line))
+
+    added: list[tuple[int, str, int]] = []
+    deletions: list[tuple[int, str, int, int]] = []
+    hunk_starts: set[int] = set()
+    inside: set[int] = set()
+    skipped: set[int] = set()
+    for entry in entries:
+        if entry.path in carried:
+            skipped.update(range(entry.diff_start, entry.diff_end + 1))
+            by_path.pop(entry.path, None)
+            continue
+        headers = _hunk_headers(lines, entry.diff_start, entry.diff_end)
+        ranges = by_path.pop(entry.path, [])
+        if len(headers) != len(ranges):
+            msg = f"the hunks of {entry.path} could not be matched to the diff"
+            raise SplitReviewError(msg)
+        # The first hunk stays with its file's header.
+        hunk_starts.update(headers[1:])
+        added.extend((line, entry.path, new_line) for line, new_line in entry.line_map)
+        changed = {new_line for _line, new_line in entry.line_map}
+        for position, (header, (start, end)) in enumerate(zip(headers, ranges, strict=True)):
+            after = headers[position + 1] if position + 1 < len(headers) else entry.diff_end + 1
+            if changed.isdisjoint(range(start, end + 1)):
+                deletions.append((header, entry.path, start, end))
+            elif not any(line.startswith("-") for line in lines[header : after - 1]):
+                inside.update(range(header + 2, after))
+    if by_path:
+        msg = f"the diff index has no section for {len(by_path)} changed file(s)"
+        raise SplitReviewError(msg)
+
+    sizes = [len(line.encode("utf-8")) + 1 for line in lines]
+    kept = [line for line in range(1, len(lines) + 1) if line not in skipped]
+    if not kept:
+        msg = "every file keeps its approval, so there is nothing to review"
+        raise SplitReviewError(msg)
+    kept_sizes = [sizes[line - 1] for line in kept]
+    if skipped:
+        parts = max(1, math.ceil(parts * sum(kept_sizes) / sum(sizes)))
+    # Cut the kept lines as if they were one text, then go back to the diff's line numbers.
+    place = {line: position for position, line in enumerate(kept, start=1)}
+    starts = cut_lines(
+        kept_sizes,
+        files={place[entry.diff_start] for entry in entries if entry.diff_start in place},
+        hunks={place[line] for line in hunk_starts},
+        inside={place[line] for line in inside},
+        parts=parts,
+    )
+    planned: list[dict[str, Any]] = []
+    for number, first in enumerate(starts, start=1):
+        mine = kept[first - 1 : starts[number] - 1 if number < len(starts) else None]
+        inside_part = set(mine)
+        rows: list[list[Any]] = []
+        for line, path, new_line in added:
+            if line in inside_part:
+                if rows and rows[-1][0] == path and rows[-1][2] == new_line - 1:
+                    rows[-1][2] = new_line
+                else:
+                    rows.append([path, new_line, new_line])
+        # A hunk that only deletes has no new line to read. Its part must have opened
+        # the file's section of the diff.
+        rows.extend(
+            [path, start, end] for header, path, start, end in deletions if header in inside_part
+        )
+        planned.append(
+            {
+                "part": number,
+                "first_line": mine[0],
+                "last_line": mine[-1],
+                "ranges": _ranges(mine),
+                "rows": rows,
+            }
+        )
+    return planned
+
+
+def _ranges(lines: list[int]) -> list[list[int]]:
+    """Return ascending line numbers as ``[first, last]`` ranges."""
+    found: list[list[int]] = []
+    for line in lines:
+        if found and found[-1][1] == line - 1:
+            found[-1][1] = line
+        else:
+            found.append([line, line])
+    return found
+
+
+def _hunk_headers(lines: list[str], first: int, last: int) -> list[int]:
+    """Return the diff lines holding a hunk header, skipping content that looks like one."""
+    header = re.compile(r"^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@")
+    found: list[int] = []
+    old = new = 0
+    for number in range(first, last + 1):
+        raw = lines[number - 1]
+        if old > 0 or new > 0:
+            if raw.startswith("+"):
+                new -= 1
+            elif raw.startswith("-"):
+                old -= 1
+            elif not raw.startswith("\\"):
+                old, new = old - 1, new - 1
+            continue
+        match = header.match(raw)
+        if match is not None:
+            found.append(number)
+            old, new = (int(count) if count is not None else 1 for count in match.groups())
+    return found
+
+
+def _base_settings(base: str) -> Any:
+    """Return the repository settings snapshot at the pinned base commit."""
+    from mergecraft.analyzers.settings_pin import repo_settings_from_text
+    from mergecraft.config.settings import default_settings
+
+    config = ".mergecraft/config.yaml"
+    if not _git("ls-tree", "--name-only", base, "--", f":/{config}").strip():
+        return default_settings()
+    try:
+        return repo_settings_from_text(_git("show", f"{base}:{config}"))
+    except ValueError as error:
+        msg = f"{config} at {base} is invalid: {error}"
+        raise SplitReviewError(msg) from error
+
+
+def _base_review(base: str) -> Any:
+    """Return the ``review`` settings of the pull request's base.
+
+    The Action never takes a pull request's ignore paths from the pull request itself, so
+    neither may the plan: it would cover other lines than the parts are shown.
+    """
+    return _base_settings(base).review
+
+
+def _split_policy(base: str) -> Any:
+    """Never use the dispatch checkout's settings to authorize a split."""
+    if not _SHA.fullmatch(base):
+        msg = "split review requires a pinned base commit SHA"
+        raise SplitReviewError(msg)
+    return _base_review(base).split_review
+
+
+def require_manual_split(base: str, *, parts: int, carry: bool) -> None:
+    """Validate an explicit split against the target base before using any earlier run."""
+    policy = _split_policy(base)
+    if policy.mode == "off":
+        msg = "review.splitReview.mode is off on the target base; split reviews are disabled"
+        raise SplitReviewError(msg)
+    if not MIN_PARTS <= parts <= policy.max_parts:
+        msg = (
+            f"split_parts must be between {MIN_PARTS} and review.splitReview.maxParts "
+            f"({policy.max_parts}), got {parts}"
+        )
+        raise SplitReviewError(msg)
+    if carry and policy.carry != "unchangedFiles":
+        msg = "split_carry requires review.splitReview.carry: unchangedFiles on the target base"
+        raise SplitReviewError(msg)
+
+
+def _reviewed_diff(*, base: str, merge_base: str, head: str, review: Any = None) -> Any:
+    """Return the diff checkout_pr shows: the merge-base diff without the ignored paths."""
+    from mergecraft.review_policy.ignore_paths import build_review_ignore, filter_diff
+
+    ignore = build_review_ignore(
+        input_value=None,
+        review=_base_review(base) if review is None else review,
+        source="base_sha",
+    )
+    return filter_diff(_git("diff", merge_base, head), ignore)
+
+
+def cut_partitions(
+    diff_text: str, parts: int, *, carried: frozenset[str] = frozenset()
+) -> list[dict[str, Any]]:
+    """Cut ``diff_text`` for the planner (P4's file-preserving cut plugs in here)."""
+    return plan_parts(diff_text, parts, carried=carried)
+
+
+def build_plan(
+    *,
+    base: str,
+    head: str,
+    parts: int,
+    change_id: str = "",
+    earlier: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Plan the review of ``head`` against ``base`` from the checked-out repository.
+
+    ``earlier`` is a run from ``load_earlier`` whose approvals are kept where they still hold.
+    """
+    from mergecraft.config.settings import load_repo_settings
+    from mergecraft.evidence.coverage import coverage_universe
+    from mergecraft.evidence.diff_coverage import parse_diff_toc
+    from mergecraft.utils.run_bounds import apply_diff_line_budget, resolve_run_bounds
+
+    if not MIN_PARTS <= parts <= MAX_PARTS:
+        msg = f"split_parts must be between {MIN_PARTS} and {MAX_PARTS}, got {parts}"
+        raise SplitReviewError(msg)
+    merge_bases = _git("merge-base", "--all", base, head).split()
+    if len(merge_bases) != 1:
+        msg = f"expected one merge base for {base} and {head}, found {len(merge_bases)}"
+        raise SplitReviewError(msg)
+    root = Path(_git("rev-parse", "--show-toplevel").strip())
+    settings = load_repo_settings(root=root, load_learnings_files=False)
+    filtered = _reviewed_diff(base=base, merge_base=merge_bases[0], head=head)
+    # checkout_pr then drops whole files from a diff over the line limit. No part could
+    # read those, so such a run can never approve: say so before paying for it.
+    limit = resolve_run_bounds(settings=settings).max_diff_lines
+    _reduced, omission = apply_diff_line_budget(filtered.text, max_lines=limit)
+    if omission is not None:
+        msg = (
+            f"the diff has {omission.original_lines} lines and runBounds.maxDiffLines is {limit}, "
+            f"so the reviewers would not be shown {len(omission.omitted_paths)} file(s); "
+            "raise the limit or promote less at once"
+        )
+        raise SplitReviewError(msg)
+    carried: list[dict[str, Any]] = []
+    notes: list[dict[str, Any]] = []
+    if earlier is not None:
+        old = earlier["plan"]
+        before = _reviewed_diff(base=base, merge_base=old["merge_base"], head=old["head_sha"])
+        carried, notes = keep_approvals(
+            earlier, before=before.text, ignored=before.ignored_paths, now=filtered.text
+        )
+    return {
+        "head_sha": _git("rev-parse", f"{head}^{{commit}}").strip(),
+        "merge_base": merge_bases[0],
+        "change_id": change_id,
+        "hunks_total": len(coverage_universe(filtered.text)),
+        "added_lines_total": sum(entry.line_count for entry in parse_diff_toc(filtered.text)),
+        "ignored_paths": filtered.ignored_paths,
+        # The new-side lines a review comment can be attached to.
+        "hunks": [
+            [hunk.path, hunk.start_line, hunk.end_line] for hunk in coverage_universe(filtered.text)
+        ],
+        "carried": carried,
+        "carried_findings": notes,
+        "parts": cut_partitions(
+            filtered.text, parts, carried=frozenset(row["path"] for row in carried)
+        ),
+    }
+
+
+# ── shadow planning (read-only, no model call) ──────────────────────────────
+
+
+def _base_file(base: str, relative: str) -> str | None:
+    """Return ``relative`` from the pinned base commit, or ``None`` when absent."""
+    if not _git("ls-tree", "--name-only", base, "--", f":/{relative}").strip():
+        return None
+    return _git("show", f"{base}:{relative}")
+
+
+def normalize_binding(binding: Mapping[str, object]) -> dict[str, str]:
+    """Return the required reviewer-binding fields, refusing an incomplete one."""
+    if not isinstance(binding, Mapping):
+        msg = "split plan binding must be a mapping"
+        raise SplitReviewError(msg)
+    normalized: dict[str, str] = {}
+    for field in BINDING_FIELDS:
+        value = binding.get(field)
+        if not isinstance(value, str) or not value.strip():
+            msg = f"split plan binding.{field} is required"
+            raise SplitReviewError(msg)
+        normalized[field] = _one_line(value)
+    return normalized
+
+
+def binding_from_base(base: str, *, model: str, action_sha: str) -> dict[str, str]:
+    """Bind the reviewer to base model routing and the pinned Action image commit.
+
+    The Action files come from the exact Action commit split parts run, never from the
+    base tree, which can lead or lag the workflow pin during a pin cycle.
+    """
+    if not isinstance(model, str) or not model.strip():
+        msg = "shadow plan requires a reviewer model"
+        raise SplitReviewError(msg)
+    if not isinstance(base, str) or not _SHA.fullmatch(base):
+        msg = "the split plan base must be a full 40-hex commit SHA"
+        raise SplitReviewError(msg)
+    if not _has_commit(base):
+        msg = "the pinned base commit is not available in the checkout"
+        raise SplitReviewError(msg)
+    if not isinstance(action_sha, str) or not _SHA.fullmatch(action_sha):
+        msg = "the Action pin must be a full 40-hex commit SHA"
+        raise SplitReviewError(msg)
+    if not _has_commit(action_sha):
+        msg = "the pinned Action commit is not available in the checkout"
+        raise SplitReviewError(msg)
+    settings = _base_settings(base)
+    from mergecraft.agents.resolution.runtime import resolve_harness
+
+    try:
+        harness = resolve_harness(settings, model.strip())
+    except (ValueError, RuntimeError, TypeError) as err:
+        msg = "the base model routing cannot resolve a reviewer harness for this model"
+        raise SplitReviewError(msg) from err
+    action = _base_file(action_sha, "action.yml")
+    if action is None:
+        msg = "the pinned Action commit has no action.yml to bind the image digest"
+        raise SplitReviewError(msg)
+    digest = re.search(r"docker://ghcr\.io/alexhawat/mergecraft@(sha256:[0-9a-f]{64})", action)
+    if digest is None:
+        msg = "the pinned Action commit does not name the mergecraft image by sha256 digest"
+        raise SplitReviewError(msg)
+    package = _HARNESS_PACKAGES.get(harness)
+    if package is None:
+        msg = f"unknown reviewer harness {harness!r}"
+        raise SplitReviewError(msg)
+    package_text = _base_file(action_sha, "docker/agent-clis/package.json")
+    if package_text is None:
+        msg = "the pinned Action commit has no docker/agent-clis/package.json"
+        raise SplitReviewError(msg)
+    try:
+        version = json.loads(package_text)["dependencies"][package]
+    except (ValueError, KeyError, TypeError) as err:
+        msg = f"the pinned Action commit has no version for {package}"
+        raise SplitReviewError(msg) from err
+    if not isinstance(version, str) or not version.strip():
+        msg = f"the pinned Action commit has an invalid version for {package}"
+        raise SplitReviewError(msg)
+    return normalize_binding(
+        {
+            "model": model.strip(),
+            "harness": harness,
+            "harness_version": version,
+            "action_image": digest.group(1),
+            "coverage_implementation": COVERAGE_IMPLEMENTATION,
+        }
+    )
+
+
+def sizing_int(value: object, where: str, *, minimum: int = 0) -> int:
+    """Return an integer meeting the sizing contract, or raise ``ValueError``."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+        msg = f"{where} must be an integer >= {minimum}"
+        raise ValueError(msg)
+    return value
+
+
+def validate_sizing_date(value: object) -> str:
+    """Return an ISO ``YYYY-MM-DD`` date string, or raise ``ValueError``."""
+    if not isinstance(value, str) or len(value) != 10:
+        msg = "date must be YYYY-MM-DD"
+        raise ValueError(msg)
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError as err:
+        msg = "date must be YYYY-MM-DD"
+        raise ValueError(msg) from err
+    if parsed.isoformat() != value:
+        msg = "date must be YYYY-MM-DD"
+        raise ValueError(msg)
+    return value
+
+
+def _finite_number(value: object) -> float | None:
+    """Return ``value`` as a finite float, or ``None`` for bools/non-numbers/overflow."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    try:
+        number = float(value)
+    except (OverflowError, TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _table_string(row: Mapping[str, Any], field: str, where: str) -> str:
+    value = row.get(field)
+    if (
+        not isinstance(value, str)
+        or not value
+        or value != value.strip()
+        or "\n" in value
+        or "\r" in value
+    ):
+        msg = f"{where}.{field} must be a non-empty single-line string"
+        raise ValueError(msg)
+    return value
+
+
+def validate_sizing_table(data: object) -> dict[str, Any]:
+    """Validate a committed sizing table and return it unchanged.
+
+    The table may only narrow a plan through a complete exact-binding row whose
+    stored completion evidence reproduces a qualifying one-sided 95% Wilson lower
+    bound. Anything missing, tampered with or outside the frozen format is refused.
+    """
+    if not isinstance(data, Mapping):
+        msg = "sizing table must be a JSON object"
+        raise ValueError(msg)
+    keys = set(data)
+    if keys != _SIZING_TABLE_KEYS:
+        missing = ", ".join(sorted(_SIZING_TABLE_KEYS - keys)) or "none"
+        extra = ", ".join(sorted(keys - _SIZING_TABLE_KEYS)) or "none"
+        msg = f"sizing table fields differ (missing: {missing}; extra: {extra})"
+        raise ValueError(msg)
+    version = data.get("schemaVersion")
+    if (
+        isinstance(version, bool)
+        or not isinstance(version, int)
+        or version != SIZING_TABLE_SCHEMA_VERSION
+    ):
+        msg = f"sizing table schemaVersion must be {SIZING_TABLE_SCHEMA_VERSION}"
+        raise ValueError(msg)
+    if data.get("kind") != SIZING_TABLE_KIND:
+        msg = f"sizing table kind must be {SIZING_TABLE_KIND!r}"
+        raise ValueError(msg)
+    if data.get("method") != SIZING_METHOD:
+        msg = f"sizing table method must be {SIZING_METHOD!r}"
+        raise ValueError(msg)
+    min_samples = data.get("minSamples")
+    if (
+        isinstance(min_samples, bool)
+        or not isinstance(min_samples, int)
+        or min_samples != SIZING_MIN_SAMPLES
+    ):
+        msg = f"sizing table minSamples must be {SIZING_MIN_SAMPLES}"
+        raise ValueError(msg)
+    target = _finite_number(data.get("targetCompletion"))
+    if target is None or abs(target - SIZING_TARGET_COMPLETION) > 1e-12:
+        msg = f"sizing table targetCompletion must be {SIZING_TARGET_COMPLETION}"
+        raise ValueError(msg)
+    rows = data.get("rows")
+    if not isinstance(rows, list):
+        msg = "sizing table rows must be a list"
+        raise ValueError(msg)
+    seen: set[tuple[str, ...]] = set()
+    for index, row_value in enumerate(rows):
+        where = f"sizing table rows[{index}]"
+        if not isinstance(row_value, Mapping):
+            msg = f"{where} must be an object"
+            raise ValueError(msg)
+        row_keys = set(row_value)
+        if not _SIZING_ROW_KEYS.issubset(row_keys) or not row_keys <= (
+            _SIZING_ROW_KEYS | _SIZING_ROW_OPTIONAL_KEYS
+        ):
+            missing = ", ".join(sorted(_SIZING_ROW_KEYS - row_keys)) or "none"
+            extra = (
+                ", ".join(sorted(row_keys - (_SIZING_ROW_KEYS | _SIZING_ROW_OPTIONAL_KEYS)))
+                or "none"
+            )
+            msg = f"{where} fields differ (missing: {missing}; extra: {extra})"
+            raise ValueError(msg)
+        identity = tuple(_table_string(row_value, field, where) for field in BINDING_FIELDS)
+        if not _IMAGE_DIGEST.fullmatch(identity[3]):
+            msg = f"{where}.action_image must be a sha256 digest"
+            raise ValueError(msg)
+        if identity in seen:
+            msg = f"{where} duplicates another row for the same binding"
+            raise ValueError(msg)
+        seen.add(identity)
+        sizing_int(row_value.get("max_part_hunks"), f"{where}.max_part_hunks", minimum=1)
+        sizing_int(row_value.get("max_part_diff_lines"), f"{where}.max_part_diff_lines", minimum=1)
+        measured = sizing_int(
+            row_value.get("measured_parts"), f"{where}.measured_parts", minimum=SIZING_MIN_SAMPLES
+        )
+        completed = sizing_int(
+            row_value.get("completed_parts"), f"{where}.completed_parts", minimum=0
+        )
+        if completed > measured:
+            msg = f"{where}.completed_parts cannot exceed measured_parts"
+            raise ValueError(msg)
+        lower = _finite_number(row_value.get("lower_bound"))
+        if lower is None:
+            msg = f"{where}.lower_bound must be a finite number"
+            raise ValueError(msg)
+        expected = wilson_lower_bound(completed, measured)
+        if abs(lower - expected) > 1e-9:
+            msg = f"{where}.lower_bound does not match the recorded completion counts"
+            raise ValueError(msg)
+        if expected < SIZING_TARGET_COMPLETION:
+            msg = f"{where}.lower_bound is below the target {SIZING_TARGET_COMPLETION}"
+            raise ValueError(msg)
+        if row_value.get("method") != SIZING_METHOD:
+            msg = f"{where}.method must be {SIZING_METHOD!r}"
+            raise ValueError(msg)
+        try:
+            validate_sizing_date(row_value.get("date"))
+        except ValueError as err:
+            msg = f"{where}.date must be YYYY-MM-DD"
+            raise ValueError(msg) from err
+        cost_value = row_value.get("cost_per_part_usd")
+        if cost_value is not None:
+            cost = _finite_number(cost_value)
+            if cost is None or cost < 0:
+                msg = f"{where}.cost_per_part_usd must be a finite non-negative number"
+                raise ValueError(msg)
+    return dict(data)
+
+
+def resolve_sizing_row(*, base: str, binding: Mapping[str, str], policy: Any) -> SizingResolution:
+    """Read the committed sizing table from ``base`` and resolve the exact binding."""
+    try:
+        normalized = normalize_binding(binding)
+    except SplitReviewError as err:
+        return SizingResolution(None, f"sizing binding is invalid: {err}")
+    path = getattr(policy, "sizing", "")
+    if not isinstance(path, str) or not path:
+        return SizingResolution(None, "sizing table path is not configured")
+    text = _base_file(base, path)
+    if text is None:
+        return SizingResolution(None, f"no sizing table at {path} on the pinned base")
+    try:
+        loaded = json.loads(text)
+    except ValueError as err:
+        return SizingResolution(None, f"sizing table {path} is invalid: not valid JSON ({err})")
+    try:
+        table = validate_sizing_table(loaded)
+    except ValueError as err:
+        return SizingResolution(None, f"sizing table {path} is invalid: {err}")
+    rows = table["rows"]
+    for row in rows:
+        if all(row[field] == normalized[field] for field in BINDING_FIELDS):
+            completed = int(row["completed_parts"])
+            measured = int(row["measured_parts"])
+            cost = row.get("cost_per_part_usd")
+            return SizingResolution(
+                SizingResult(
+                    max_part_hunks=int(row["max_part_hunks"]),
+                    max_part_diff_lines=int(row["max_part_diff_lines"]),
+                    completed_parts=completed,
+                    measured_parts=measured,
+                    cost_per_part_usd=None if cost is None else float(cost),
+                    provenance=(
+                        f"sizing table {path} row measured {row['date']}: "
+                        f"{completed}/{measured} parts completed, lower bound "
+                        f"{float(row['lower_bound']):.4f} ({row['method']})"
+                    ),
+                ),
+                None,
+            )
+    return SizingResolution(None, f"no sizing row matches the exact reviewer binding in {path}")
+
+
+def resolve_sizing(*, base: str, binding: Mapping[str, str], policy: Any) -> SizingResult | None:
+    """Return the valid sizing row for this binding, or ``None``."""
+    return resolve_sizing_row(base=base, binding=binding, policy=policy).result
+
+
+def _diff_hunk_lines(diff_text: str) -> list[int]:
+    """Return the diff line numbers of every hunk header in ``diff_text``."""
+    from mergecraft.diff import diff_lines
+    from mergecraft.evidence.diff_coverage import parse_diff_toc
+
+    lines = diff_lines(diff_text, strip_cr=True)
+    found: list[int] = []
+    for entry in parse_diff_toc(diff_text):
+        found.extend(_hunk_headers(lines, entry.diff_start, entry.diff_end))
+    return sorted(found)
+
+
+def _candidate_entry(parts: list[dict[str, Any]], hunk_lines: list[int]) -> dict[str, Any]:
+    """Return the compact measurement view of one candidate partition."""
+    rows: list[dict[str, Any]] = []
+    for part in parts:
+        ranges = part.get("ranges") or [[part["first_line"], part["last_line"]]]
+        diff_lines = sum(last - first + 1 for first, last in ranges)
+        hunks = sum(
+            bisect_right(hunk_lines, last) - bisect_left(hunk_lines, first)
+            for first, last in ranges
+        )
+        rows.append(
+            {
+                "part": part["part"],
+                "first_line": part["first_line"],
+                "last_line": part["last_line"],
+                "ranges": ranges,
+                "hunks": hunks,
+                "diff_lines": diff_lines,
+            }
+        )
+    return {
+        "part_count": len(parts),
+        "parts": rows,
+        "max_part_hunks": max((row["hunks"] for row in rows), default=0),
+        "max_part_diff_lines": max((row["diff_lines"] for row in rows), default=0),
+    }
+
+
+def _sizing_problem(sizing: SizingResult | None) -> str | None:
+    """Return why ``sizing`` is not a valid measurement, or ``None``."""
+    if sizing is None:
+        return "no valid sizing row for the reviewer binding"
+    integers = ("max_part_hunks", "max_part_diff_lines", "completed_parts", "measured_parts")
+    values: dict[str, int] = {}
+    for field in integers:
+        value = getattr(sizing, field, None)
+        if not isinstance(value, int) or isinstance(value, bool):
+            return f"invalid sizing result: {field} must be an integer"
+        values[field] = value
+    if values["max_part_hunks"] < 1 or values["max_part_diff_lines"] < 1:
+        return "invalid sizing result: part limits must be positive"
+    if (
+        values["measured_parts"] < 1
+        or values["completed_parts"] < 0
+        or values["completed_parts"] > values["measured_parts"]
+    ):
+        return "invalid sizing result: completion counts are inconsistent"
+    cost = getattr(sizing, "cost_per_part_usd", None)
+    if cost is not None and (
+        isinstance(cost, bool)
+        or not isinstance(cost, int | float)
+        or not math.isfinite(float(cost))
+        or float(cost) < 0
+    ):
+        return "invalid sizing result: cost must be a finite non-negative number"
+    provenance = getattr(sizing, "provenance", None)
+    if not isinstance(provenance, str) or not provenance.strip():
+        return "invalid sizing result: provenance is required"
+    return None
+
+
+def _unknown_prediction(unit: str, reason: str) -> dict[str, Any]:
+    return {"value": None, "unit": unit, "provenance": f"unknown: {reason}"}
+
+
+def _unknown_predictions(reason: str) -> dict[str, Any]:
+    return {
+        "part_count": _unknown_prediction("parts", reason),
+        "completion": _unknown_prediction("rate (0..1)", reason),
+        "cost": _unknown_prediction("USD", reason),
+    }
+
+
+def build_shadow_plan(
+    *,
+    repo: str,
+    pr: int,
+    base: str,
+    head: str,
+    binding: Mapping[str, object],
+    sizing: SizingResult | None = None,
+    sizing_reason: str | None = None,
+    cutter: CutFunction = cut_partitions,
+) -> dict[str, Any]:
+    """Return a versioned, read-only shadow planning result for one pull request.
+
+    The planner reads its policy, ignore rules and run bounds from the pinned base
+    snapshot, computes the authoritative filtered diff between the merge base and the
+    head, records candidate partitions for measurement, and emits a runnable plan only
+    when a valid sizing row selects a fitting partition within the run ceiling. It
+    never invokes a model, writes a check or treats missing measurements as a guess.
+    """
+    from mergecraft.evidence.coverage import coverage_universe
+    from mergecraft.evidence.diff_coverage import parse_diff_toc
+    from mergecraft.utils.run_bounds import apply_diff_line_budget
+
+    if not isinstance(repo, str) or not repo.strip():
+        msg = "shadow plan requires a repository"
+        raise SplitReviewError(msg)
+    if not isinstance(pr, int) or isinstance(pr, bool) or pr < 1:
+        msg = "shadow plan requires a positive pull request number"
+        raise SplitReviewError(msg)
+    if not _SHA.fullmatch(base) or not _SHA.fullmatch(head):
+        msg = "shadow plan requires pinned base and head commit SHAs"
+        raise SplitReviewError(msg)
+    bound = normalize_binding(binding)
+    settings = _base_settings(base)
+    policy = settings.review.split_review
+    merge_bases = _git("merge-base", "--all", base, head).split()
+    if len(merge_bases) != 1:
+        msg = f"expected one merge base for {base} and {head}, found {len(merge_bases)}"
+        raise SplitReviewError(msg)
+    filtered = _reviewed_diff(
+        base=base, merge_base=merge_bases[0], head=head, review=settings.review
+    )
+    hunks_total = len(coverage_universe(filtered.text))
+    added_total = sum(entry.line_count for entry in parse_diff_toc(filtered.text))
+    threshold = policy.threshold.hunks
+    qualifies = hunks_total > threshold
+    policy_reason = (
+        f"{hunks_total} changed hunks > {threshold} (review.splitReview.threshold.hunks)"
+        if qualifies
+        else f"{hunks_total} changed hunks <= {threshold} (review.splitReview.threshold.hunks)"
+    )
+    result: dict[str, Any] = {
+        "schema_version": SHADOW_PLAN_SCHEMA_VERSION,
+        "kind": SHADOW_PLAN_KIND,
+        "change_id": f"{repo}#{pr}",
+        "pull_request": {"repo": repo, "number": pr},
+        "base": {"sha": base},
+        "head": {"sha": head},
+        "merge_base": merge_bases[0],
+        "diff": {
+            "sha256": hashlib.sha256(filtered.text.encode("utf-8")).hexdigest(),
+            "hunks_total": hunks_total,
+            "added_lines_total": added_total,
+            "ignored_paths": list(filtered.ignored_paths),
+        },
+        "binding": bound,
+        "configuration": {
+            "splitReview": policy.model_dump(by_alias=True),
+            "maxDiffLines": settings.run_bounds.max_diff_lines,
+        },
+        "observed": {
+            "hunks_total": hunks_total,
+            "added_lines_total": added_total,
+            "threshold_hunks": threshold,
+        },
+        "policy": {
+            "mode": policy.mode,
+            "qualifies": qualifies,
+            "threshold_hunks": threshold,
+            "reason": policy_reason,
+        },
+        "status": "below_threshold" if not qualifies else "no_valid_sizing",
+        "reasons": [] if qualifies else [policy_reason],
+        "candidate_partitions": [],
+        "runnable_plan": None,
+        "predicted": _unknown_predictions(policy_reason),
+    }
+    if not qualifies:
+        return result
+
+    _reduced, omission = apply_diff_line_budget(
+        filtered.text, max_lines=settings.run_bounds.max_diff_lines
+    )
+    if omission is not None:
+        reason = (
+            f"the diff has {omission.original_lines} lines and runBounds.maxDiffLines is "
+            f"{settings.run_bounds.max_diff_lines}, so the reviewers would not be shown "
+            f"{len(omission.omitted_paths)} file(s); raise the limit or promote less at once"
+        )
+        result.update(status="blocked", reasons=[reason], predicted=_unknown_predictions(reason))
+        return result
+
+    hunk_lines = _diff_hunk_lines(filtered.text)
+    raw_candidates: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+    seen: set[tuple[Any, ...]] = set()
+    for requested in range(MIN_PARTS, policy.max_parts + 1):
+        parts = cutter(filtered.text, requested)
+        signature = tuple(tuple(tuple(span) for span in part.get("ranges") or []) for part in parts)
+        if signature in seen:
+            continue
+        seen.add(signature)
+        raw_candidates.append((_candidate_entry(parts, hunk_lines), parts))
+    result["candidate_partitions"] = [entry for entry, _parts in raw_candidates]
+
+    problem = _sizing_problem(sizing)
+    if problem is not None or sizing is None:
+        reason = sizing_reason or problem or "no valid sizing row for the reviewer binding"
+        result.update(
+            status="no_valid_sizing",
+            reasons=[reason],
+            predicted=_unknown_predictions(reason),
+        )
+        return result
+
+    completion_rate = sizing.completed_parts / sizing.measured_parts
+    completion_prediction = {
+        "value": completion_rate,
+        "unit": "rate (0..1)",
+        "provenance": (
+            f"{sizing.provenance} "
+            f"({sizing.completed_parts}/{sizing.measured_parts} parts completed)"
+        ),
+    }
+    fits = [
+        (entry, parts)
+        for entry, parts in raw_candidates
+        if entry["max_part_hunks"] <= sizing.max_part_hunks
+        and entry["max_part_diff_lines"] <= sizing.max_part_diff_lines
+    ]
+    if not fits:
+        reason = (
+            f"no candidate partition fits the sizing row (max {sizing.max_part_hunks} "
+            f"hunks and {sizing.max_part_diff_lines} diff lines per part)"
+        )
+        result.update(
+            status="no_valid_plan",
+            reasons=[f"{reason} (tried counts through maxParts={policy.max_parts})"],
+            predicted={
+                "part_count": _unknown_prediction("parts", reason),
+                "completion": completion_prediction,
+                "cost": _unknown_prediction("USD", reason),
+            },
+        )
+        return result
+
+    chosen_entry, chosen_parts = min(fits, key=lambda item: item[0]["part_count"])
+    part_count = int(chosen_entry["part_count"])
+    min_runs = part_count + 1
+    if sizing.cost_per_part_usd is None:
+        cost_prediction = _unknown_prediction("USD", "the sizing result has no cost measurement")
+    else:
+        cost_prediction = {
+            "value": round(float(sizing.cost_per_part_usd) * part_count, 2),
+            "unit": "USD",
+            "provenance": (
+                f"{sizing.provenance} "
+                f"({sizing.cost_per_part_usd} USD per part x {part_count} parts)"
+            ),
+        }
+    predictions = {
+        "part_count": {
+            "value": part_count,
+            "unit": "parts",
+            "provenance": f"smallest fitting candidate for {sizing.provenance}",
+        },
+        "completion": completion_prediction,
+        "cost": cost_prediction,
+    }
+    if min_runs > policy.max_runs:
+        reason = (
+            f"a runnable plan needs at least {min_runs} runs (parts + reserved "
+            f"integration run) but review.splitReview.maxRuns is {policy.max_runs}"
+        )
+        result.update(
+            status="no_valid_plan",
+            reasons=[reason],
+            predicted={
+                "part_count": _unknown_prediction("parts", reason),
+                "completion": completion_prediction,
+                "cost": _unknown_prediction("USD", reason),
+            },
+        )
+        return result
+    result.update(
+        status="planned",
+        reasons=[],
+        predicted=predictions,
+        runnable_plan={
+            "part_count": part_count,
+            "estimated_runs": min_runs,
+            "parts": chosen_parts,
+        },
+    )
+    return result
+
+
+def _shadow_failure_result(
+    *, repo: str, pr: int, base: str, head: str, reason: str
+) -> dict[str, Any]:
+    return {
+        "schema_version": SHADOW_PLAN_SCHEMA_VERSION,
+        "kind": SHADOW_PLAN_KIND,
+        "change_id": f"{repo}#{pr}",
+        "pull_request": {"repo": repo, "number": pr},
+        "base": {"sha": base},
+        "head": {"sha": head},
+        "status": "error",
+        "policy": {"mode": "shadow", "qualifies": True, "reason": reason},
+        "reasons": [reason],
+        "candidate_partitions": [],
+        "runnable_plan": None,
+        "predicted": _unknown_predictions(reason),
+    }
+
+
+def _summary_text(text: object) -> str:
+    """Return untrusted text as one line that cannot form Markdown or HTML."""
+    value = _one_line(str(text))
+    value = (
+        value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\\", "\\\\")
+    )
+    for char in "`*_{}[]()#+-.!|~":
+        value = value.replace(char, f"\\{char}")
+    return value.replace("@", "@\u200b")
+
+
+def render_shadow_summary(result: Mapping[str, Any]) -> str:
+    """Render the operator step summary for one shadow planning result."""
+    change_id = _summary_text(result.get("change_id", "unknown"))
+    base = _summary_text((result.get("base") or {}).get("sha", "unknown"))
+    head = _summary_text((result.get("head") or {}).get("sha", "unknown"))
+    merge_base = _summary_text(result.get("merge_base", "unknown"))
+    status = _summary_text(result.get("status", "unknown"))
+    binding = result.get("binding") or {}
+    if result.get("status") == "error":
+        reason = _summary_text("; ".join(str(row) for row in result.get("reasons", [])))
+        return (
+            "### mergeCraft split shadow plan\n\n"
+            f"Shadow planning failed for {change_id} on `{head}`: {reason}\n\n"
+            "No review, check or verdict changed; the existing route is unchanged.\n"
+        )
+    lines = [
+        "### mergeCraft split shadow plan",
+        "",
+        "No review was started, no check changed, and no model call was made.",
+        "",
+        f"- Pull request: {change_id}",
+        f"- Head: `{head}` · Base: `{base}` · Merge base: `{merge_base}`",
+        f"- Status: {status}",
+    ]
+    if binding:
+        lines.append(
+            "- Binding: "
+            + ", ".join(
+                f"{field}={_summary_text(binding.get(field, 'unknown'))}"
+                for field in BINDING_FIELDS
+            )
+        )
+    diff = result.get("diff") or {}
+    observed = result.get("observed") or {}
+    if diff:
+        ignored = [str(path) for path in diff.get("ignored_paths", [])]
+        lines.extend(
+            [
+                "",
+                "#### Observed",
+                "",
+                f"- Changed hunks: {observed.get('hunks_total', diff.get('hunks_total', 0))} "
+                f"(threshold {observed.get('threshold_hunks', 'unknown')})",
+                f"- Added lines: {observed.get('added_lines_total', diff.get('added_lines_total', 0))}",
+                f"- Diff sha256: `{_summary_text(diff.get('sha256', ''))}`",
+                f"- Ignored paths: {len(ignored)}"
+                + (
+                    " — " + "; ".join(_summary_text(path) for path in ignored[:20])
+                    if ignored
+                    else ""
+                ),
+            ]
+        )
+    predicted = result.get("predicted") or {}
+    lines.extend(["", "#### Predicted", ""])
+    for key, label in (
+        ("part_count", "Part count"),
+        ("completion", "Completion"),
+        ("cost", "Cost"),
+    ):
+        entry = predicted.get(key) or {}
+        reason = _summary_text(entry.get("provenance", "unknown"))
+        if entry.get("value") is None:
+            lines.append(f"- {label}: unknown — {reason}")
+        else:
+            lines.append(
+                f"- {label}: {_summary_text(entry['value'])} "
+                f"{_summary_text(entry.get('unit', ''))} — {reason}"
+            )
+    candidates = result.get("candidate_partitions") or []
+    lines.extend(["", "#### Candidate partitions (measurement only)", ""])
+    if candidates:
+        counts = sorted(int(entry["part_count"]) for entry in candidates)
+        lines.append(
+            f"- {len(candidates)} candidate partition(s), {counts[0]} to {counts[-1]} parts; "
+            "recorded for measurement, not runnable plans."
+        )
+    else:
+        lines.append("- none")
+    runnable = result.get("runnable_plan")
+    lines.extend(["", "#### Runnable plan", ""])
+    if isinstance(runnable, dict):
+        lines.append(
+            f"- {runnable['part_count']} parts, minimum {runnable['estimated_runs']} runs "
+            "(parts + reserved integration run)"
+        )
+        for part in runnable.get("parts", []):
+            ranges = ", ".join(f"{first}-{last}" for first, last in part.get("ranges") or [])
+            lines.append(f"- part {part['part']}: diff lines {ranges}")
+    else:
+        reasons = "; ".join(_summary_text(reason) for reason in result.get("reasons", []))
+        lines.append(f"- none — {reasons or 'not runnable'}")
+    return "\n".join(lines) + "\n"
+
+
+# ── approvals kept from an earlier run ───────────────────────────────────────
+
+
+def load_earlier(folder: Path, *, run: str, head: str, change_id: str) -> dict[str, Any]:
+    """Return the plan and the records an earlier split run left in ``folder``.
+
+    ``head`` is the commit GitHub says that run was started on.
+    """
+    plan = _load_plan(folder / "split-plan.json", head=head)
+    if not _SHA.match(str(plan.get("merge_base"))):
+        msg = f"the plan of run {run} names no merge base"
+        raise SplitReviewError(msg)
+    return {
+        "run": run,
+        "change_id": change_id,
+        "plan": plan,
+        "records": _load_records(folder, plan),
+    }
+
+
+def _sections(diff_text: str) -> dict[str, tuple[int, int, list[str]]]:
+    """Return each file's first line, last line and text in the diff."""
+    from mergecraft.diff import diff_lines
+    from mergecraft.evidence.diff_coverage import parse_diff_toc
+
+    lines = diff_lines(diff_text, strip_cr=True)
+    found: dict[str, tuple[int, int, list[str]]] = {}
+    twice: set[str] = set()
+    for entry in parse_diff_toc(diff_text):
+        if entry.path in found:
+            twice.add(entry.path)
+        section = lines[entry.diff_start - 1 : entry.diff_end]
+        found[entry.path] = (entry.diff_start, entry.diff_end, section)
+    return {path: section for path, section in found.items() if path not in twice}
+
+
+def keep_approvals(
+    earlier: dict[str, Any], *, before: str, ignored: list[str], now: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return the files that keep their approval, and the findings to list with them.
+
+    ``before`` is the diff the earlier run reviewed, rebuilt without the ``ignored`` paths,
+    and ``now`` the current one. Both the hunks and the ignored paths must be those of the
+    earlier plan: a binary or renamed file has no hunk, so the hunks alone would not show
+    that the ignore paths changed and the earlier run never saw it. A file is
+    kept when its whole section is the same in both (Git's ``index`` line holds the blob
+    hashes, so neither side of the file changed), every line of the section was in a part
+    that finished and approved, and no part reported a blocking finding against it. The
+    earlier run's own kept files count as approved, with the run that did review them.
+    """
+    from mergecraft.evidence.coverage import coverage_universe
+
+    plan, records = earlier["plan"], earlier["records"]
+    hunks = [[hunk.path, hunk.start_line, hunk.end_line] for hunk in coverage_universe(before)]
+    if hunks != plan.get("hunks") or ignored != plan.get("ignored_paths"):
+        msg = f"the diff run {earlier['run']} reviewed cannot be rebuilt; start without split_carry"
+        raise SplitReviewError(msg)
+    approved: set[int] = set()
+    blocked: set[object] = set()
+    findings: list[dict[str, Any]] = list(plan.get("carried_findings", []))
+    for part in plan["parts"]:
+        record = records.get(part["part"])
+        packet = record.get("packet") if isinstance(record, dict) else None
+        if not isinstance(packet, dict):
+            continue
+        rows = _finding_rows(packet)
+        blocked.update(row.get("path") for row in rows if row["severity"] in _BLOCKING)
+        if packet.get("change_id") != earlier["change_id"]:
+            continue
+        if review_part(plan, part["part"], record) == ([], []):
+            for first, last in part.get("ranges") or [[part["first_line"], part["last_line"]]]:
+                approved.update(range(first, last + 1))
+            # Every run repeats the analyzers, so only the reviewer's own words would be lost.
+            findings.extend(row for row in rows if row.get("source") == "agent")
+    same = plan.get("change_id") == earlier["change_id"]
+    origin = {row["path"]: row for row in plan.get("carried", [])} if same else {}
+    current = _sections(now)
+    kept: list[dict[str, Any]] = []
+    for path, (first, last, text) in _sections(before).items():
+        if path in blocked or path not in current or current[path][2] != text:
+            continue
+        if path in origin:
+            kept.append(origin[path])
+        elif approved.issuperset(range(first, last + 1)):
+            kept.append({"path": path, "run": earlier["run"], "head_sha": plan["head_sha"]})
+    # A remark about a file that is reviewed again, or is gone, is out of date.
+    listed = {None, *(row["path"] for row in kept)}
+    return kept, [row for row in findings if row.get("path") in listed]
+
+
+# ── the recorded parts ───────────────────────────────────────────────────────
+
+
+def _unread(packet: dict[str, Any]) -> list[Row]:
+    """Return the packet's unread ranges, without files excluded by policy."""
+    return [
+        (str(row["path"]), int(row["start_line"]), int(row["end_line"]))
+        for row in packet["coverage"]["uncovered"]
+        if row["cause"] != "excluded_generated"
+    ]
+
+
+def _overlap(left: list[Row], right: list[Row]) -> list[Row]:
+    """Return the ranges both lists contain."""
+    by_path: dict[str, list[tuple[int, int]]] = {}
+    for path, start, end in right:
+        by_path.setdefault(path, []).append((start, end))
+    return [
+        (path, max(start, other_start), min(end, other_end))
+        for path, start, end in left
+        for other_start, other_end in by_path.get(path, [])
+        if start <= other_end and other_start <= end
+    ]
+
+
+def infrastructure_problem(record: Mapping[str, Any]) -> str | None:
+    """Return why a recorded run ended on infrastructure failure, or ``None``."""
+    if record.get("outcome") == "success":
+        return None
+    try:
+        result = json.loads(record.get("result") or "")
+        outcome, message = result["outcome"], str(result["error"]["message"])
+    except (ValueError, KeyError, TypeError):
+        return None
+    if outcome == "infra_error" and not _REFUSED.match(message):
+        return message[:300] or "infrastructure failure"
+    return None
+
+
+def _result_problem(record: dict[str, Any]) -> str | None:
+    """Say why the run itself did not end as a silent part must, or ``None``."""
+    if record.get("outcome") == "success":
+        return "the review run published by itself; a part must not be able to"
+    try:
+        result = json.loads(record.get("result") or "")
+        outcome, message = result["outcome"], str(result["error"]["message"])
+    except (ValueError, KeyError, TypeError):
+        return "the review run failed without a usable result"
+    if outcome == "infra_error" and _REFUSED.match(message):
+        return None
+    return f"the review run ended {outcome}: {message[:300]}"
+
+
+def _publish_problem(packet: dict[str, Any]) -> str | None:
+    """Say why the recorded verdict was not one the Action tried to post, or ``None``.
+
+    A verdict the Action rejected afterwards stays in the packet as the reviewer gave it;
+    only this step shows the rejection.
+    """
+    steps = [call for call in packet["trajectory"]["tool_calls"] if call["tool"] == _PUBLISH_STEP]
+    if not steps:
+        return "the Action never tried to post the verdict"
+    error = str(steps[-1]["error"])
+    if steps[-1]["ok"] is False and _REFUSED.match(error.removeprefix("HTTPStatusError: ")):
+        return None
+    return f"the verdict was not refused by GitHub: {error[:300]}"
+
+
+def review_part(plan: dict[str, Any], number: int, record: object) -> tuple[list[str], list[str]]:
+    """Return ``(unfinished, objections)`` for part ``number``.
+
+    ``unfinished`` says why the part is no complete review of its own lines, so it has to
+    run again. ``objections`` are a complete review's reasons not to approve.
+    """
+    planned = next((part for part in plan["parts"] if part["part"] == number), None)
+    if planned is None:
+        return ["the plan has no such part"], []
+    if not isinstance(record, dict) or record.get("part") != number:
+        return ["no record of this part"], []
+    unfinished = [problem] if (problem := _result_problem(record)) else []
+    objections: list[str] = []
+    packet = record.get("packet")
+    if not isinstance(packet, dict):
+        return [*unfinished, "the review produced no evidence packet"], []
+    try:
+        coverage = packet["coverage"]
+        if packet["reviewed_head_sha"] != plan["head_sha"]:
+            unfinished.append(f"it reviewed {packet['reviewed_head_sha']}, not {plan['head_sha']}")
+        triage = packet.get("triage")
+        if triage is not None and triage["tier"] != "full":
+            unfinished.append(f"it was a {triage['tier']} review, not a full one")
+        for key in ("hunks_total", "added_lines_total"):
+            if coverage[key] != plan[key]:
+                unfinished.append(f"its diff has {key}={coverage[key]}, the plan has {plan[key]}")
+        if problem := _publish_problem(packet):
+            unfinished.append(problem)
+        if packet["draft_notes"]:
+            unfinished.append("it left draft notes that no verdict carried")
+        assigned: list[Row] = [(path, start, end) for path, start, end in planned["rows"]]
+        unread = _overlap(assigned, _unread(packet))
+        if packet["agent_terminal_verdict"] == "request_changes":
+            objections.append("the reviewer requested changes")
+        elif packet["agent_terminal_verdict"] != "approve":
+            unfinished.append(f"the reviewer's verdict is {packet['agent_terminal_verdict']}")
+        if _finding_rows(packet) != packet["findings"]:
+            unfinished.append("its findings are malformed")
+        blocking = [row for row in _finding_rows(packet) if row["severity"] in _BLOCKING]
+        if blocking:
+            objections.append(f"{len(blocking)} blocking finding(s)")
+        if packet["decision"]["verdict"] not in {"success", "neutral"}:
+            objections.append(f"mergeCraft decided {packet['decision']['verdict']}")
+    except (KeyError, TypeError, ValueError) as err:
+        return [*unfinished, f"its evidence packet is malformed ({type(err).__name__}: {err})"], []
+    if unread:
+        shown = ", ".join(f"{path}:{start}-{end}" for path, start, end in unread[:5])
+        unfinished.append(f"{len(unread)} of its own range(s) were not read ({shown})")
+    return unfinished, objections
+
+
+def combine(
+    plan: dict[str, Any], records: dict[int, object], *, change_id: str
+) -> tuple[str, list[str]]:
+    """Return the combined verdict and the reasons it is not ``success``.
+
+    ``success``: every part finished and approved. ``failure``: every part finished and at
+    least one objected. ``neutral``: the review is not complete, so there is no verdict.
+    """
+    if plan.get("trial"):
+        # Carry or a small diff can leave just one part, even in a trial.
+        return "neutral", ["split_only is a trial and cannot approve a pull request"]
+    numbers = [part["part"] for part in plan["parts"]]
+    if not numbers or numbers != list(range(1, len(numbers) + 1)):
+        return "neutral", ["the plan's parts are not numbered 1..n"]
+    unfinished: list[str] = []
+    objections: list[str] = []
+    for number in numbers:
+        missing, against = review_part(plan, number, records.get(number))
+        unfinished.extend(f"part {number}: {reason}" for reason in missing)
+        objections.extend(f"part {number}: {reason}" for reason in against)
+    if unfinished:
+        return "neutral", [*unfinished, *objections]
+    packets = _packets(plan, records)
+    if any(packet.get("change_id") != change_id for packet in packets):
+        return "neutral", [f"a part reviewed another pull request than {change_id}"]
+    # Independent of the plan: a line no part read is in every packet's unread list.
+    # A file that kept its approval was read by the run named in the plan.
+    carried = {row["path"] for row in plan.get("carried", [])}
+    left = [row for row in _unread(packets[0]) if row[0] not in carried]
+    for packet in packets[1:]:
+        left = _overlap(left, _unread(packet))
+    if left:
+        shown = ", ".join(f"{path}:{start}-{end}" for path, start, end in left[:5])
+        return "neutral", [f"{len(left)} range(s) were read by no part ({shown})"]
+    return ("failure", objections) if objections else ("success", [])
+
+
+def _packets(plan: dict[str, Any], records: dict[int, object]) -> list[dict[str, Any]]:
+    """Return the packets that exist, in part order."""
+    found = (records.get(part["part"]) for part in plan["parts"])
+    return [
+        record["packet"]
+        for record in found
+        if isinstance(record, dict) and isinstance(record.get("packet"), dict)
+    ]
+
+
+# ── the one published review ─────────────────────────────────────────────────
+
+
+def _plain(text: object) -> str:
+    """Return reviewer text that cannot notify anyone or hide itself in a comment."""
+    safe = str(text).strip().replace("<!--", "&lt;!--").replace("@", "@\u200b")
+    return safe if len(safe) <= _MAX_MESSAGE else f"{safe[:_MAX_MESSAGE]}… (cut)"
+
+
+def _code(text: object) -> str:
+    """Return a path as one code span that its own characters cannot end."""
+    return f"`{_one_line(_plain(text)).replace('`', chr(39))}`"
+
+
+def _is_finding(row: object) -> bool:
+    return (
+        isinstance(row, dict)
+        and row.get("severity") in _SEVERITIES
+        and all(isinstance(row.get(key), int | None) for key in ("start_line", "end_line"))
+    )
+
+
+def _finding_rows(packet: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the well-formed findings. A part that has any other is not finished."""
+    rows = packet.get("findings")
+    return [row for row in rows if _is_finding(row)] if isinstance(rows, list) else []
+
+
+def merged_findings(packets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return every finding once, most severe first.
+
+    Each part runs the analyzers on the whole pull request, so the same finding arrives
+    up to once per part. Parts can grade it differently: the most severe row is kept, and
+    of two equal ones the reviewer's own, because only that one is commented inline.
+    """
+
+    def weight(row: dict[str, Any]) -> tuple[int, bool]:
+        return _SEVERITIES.index(row["severity"]), row.get("source") != "agent"
+
+    unique: dict[tuple[str, object, str], dict[str, Any]] = {}
+    for packet in packets:
+        for row in _finding_rows(packet):
+            key = (str(row.get("path")), row.get("start_line"), str(row.get("message")).strip())
+            if key not in unique or weight(row) < weight(unique[key]):
+                unique[key] = row
+
+    def rank(row: dict[str, Any]) -> tuple[int, str, int]:
+        return _SEVERITIES.index(row["severity"]), str(row.get("path")), row.get("start_line") or 0
+
+    return sorted(unique.values(), key=rank)
+
+
+def _comment_line(row: dict[str, Any], hunks: list[list[Any]]) -> int | None:
+    """Return the line a comment on ``row`` can be attached to, or ``None``."""
+    for line in (row.get("end_line"), row.get("start_line")):
+        if isinstance(line, int) and any(
+            path == row.get("path") and start <= line <= end for path, start, end in hunks
+        ):
+            return line
+    return None
+
+
+def render_review(
+    plan: dict[str, Any], packets: list[dict[str, Any]], verdict: str, reasons: list[str]
+) -> dict[str, Any]:
+    """Return the GitHub request for the single review of all parts.
+
+    A finding on a changed line becomes one inline comment; the others are listed in the
+    body. The event is always ``COMMENT``: the required check carries the verdict.
+    """
+    words = {"success": "approved", "failure": "changes requested", "neutral": "not complete"}
+    findings = merged_findings(packets)
+    comments: list[dict[str, Any]] = []
+    listed: list[str] = []
+    for row in findings:
+        text = f"**{_plain(row.get('severity'))}** · {_plain(row.get('message'))}"
+        if row.get("remediation"):
+            text += f"\n\n**Suggested fix:** {_plain(row['remediation'])}"
+        line = _comment_line(row, plan["hunks"]) if row.get("source") == "agent" else None
+        if line is not None:
+            comments.append({"path": row["path"], "line": line, "side": "RIGHT", "body": text})
+            continue
+        where = str(row.get("path") or "the pull request")
+        if row.get("start_line"):
+            where += f":{row['start_line']}"
+        listed.append(f"- {_code(where)} {_one_line(text)}")
+    body = [
+        _MARKER,
+        f"### mergeCraft split review: {words[verdict]}",
+        "",
+        f"{plan['hunks_total']} changed hunks on `{plan['head_sha'][:12]}`, reviewed in "
+        f"{len(plan['parts'])} parts and combined here. {len(findings)} finding(s), "
+        f"{len(comments)} of them commented inline.",
+        "",
+        "No single reviewer saw the whole change at once.",
+    ]
+    body.extend(_carried_lines(plan))
+    if plan.get("ignored_paths"):
+        ignored = ", ".join(_code(path) for path in plan["ignored_paths"][:20])
+        body.append(f"Left out by the review ignore paths: {ignored}.")
+    if reasons:
+        body.extend(["", "**Why it is not an approval**", ""])
+        body.extend(f"- {_plain(_one_line(reason))}" for reason in reasons)
+    if listed:
+        body.extend(["", "**Findings without an inline comment**", "", *listed])
+    text = "\n".join(body)
+    return {
+        "commit_id": plan["head_sha"],
+        "event": "COMMENT",
+        "body": _cut(text, _MAX_BODY),
+        "comments": comments,
+    }
+
+
+def _carried_lines(plan: dict[str, Any]) -> list[str]:
+    """Say which files this run did not review, and what was said about them before."""
+    carried = plan.get("carried", [])
+    if not carried:
+        return []
+    files = len({row[0] for row in plan["hunks"]} | {row["path"] for row in carried})
+    by_run: dict[tuple[str, str], int] = {}
+    for row in carried:
+        key = (str(row["run"]), str(row["head_sha"])[:12])
+        by_run[key] = by_run.get(key, 0) + 1
+    runs = ", ".join(f"{count} in run {run} on `{sha}`" for (run, sha), count in by_run.items())
+    lines = [
+        "",
+        f"**{len(carried)} of {files} files were not reviewed again.** An earlier split run "
+        f"approved them and they have not changed since: {runs}. What changed elsewhere may "
+        "still affect them.",
+    ]
+    notes = merged_findings([{"findings": plan.get("carried_findings", [])}])
+    if notes:
+        lines.extend(["", "Non-blocking findings of those runs:", ""])
+    for row in notes:
+        where = str(row.get("path") or "the pull request")
+        if row.get("start_line"):
+            where += f":{row['start_line']}"
+        lines.append(
+            f"- {_code(where)} **{_plain(row['severity'])}** {_one_line(_plain(row['message']))}"
+        )
+    return [*lines, ""]
+
+
+def _cut(text: str, limit: int) -> str:
+    """Return ``text``, shortened with a note when it is longer than ``limit``."""
+    note = "\n\n… (cut; the run's artifacts hold every finding)"
+    return text if len(text) <= limit else text[: max(0, limit - len(note))] + note
+
+
+def _inline_as_text(review: dict[str, Any]) -> dict[str, Any]:
+    """Return ``review`` with its inline comments moved into the body.
+
+    When both do not fit, the body is shortened to a quarter of the room and every
+    finding to an equal share of the rest, so no finding is lost to the others.
+    """
+    share = (_MAX_BODY * 3 // 4 - 100) // max(1, len(review["comments"])) - 1
+    rows = []
+    for comment in review["comments"]:
+        where = _code(f"{comment['path']}:{comment['line']}")
+        rows.append(f"- {where} {_one_line(comment['body'])}")
+    if sum(len(row) + 1 for row in rows) > _MAX_BODY * 3 // 4 - 100:
+        rows = [row if len(row) <= share else f"{row[: share - 1]}…" for row in rows]
+    inline = "\n".join(["", "", "**Inline findings**", "", *rows])
+    body = _cut(review["body"], _MAX_BODY - len(inline))
+    return {**review, "body": _cut(body + inline, _MAX_BODY), "comments": []}
+
+
+def publish_review(review: dict[str, Any], *, repo: str, pull_number: int) -> None:
+    """Post the review, or raise. Retried once without inline comments.
+
+    GitHub refuses a whole review when it cannot place one inline comment (HTTP 422).
+    Nothing was created then, so the second attempt is still the only review.
+    """
+    attempts = [review, _inline_as_text(review)] if review["comments"] else [review]
+    error = ""
+    for attempt in attempts:
+        done = subprocess.run(
+            ["gh", "api", f"repos/{repo}/pulls/{pull_number}/reviews", "--input", "-"],
+            input=json.dumps(attempt),
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        if done.returncode == 0:
+            return
+        error = done.stderr.strip()
+        if "HTTP 422" not in error:
+            break
+    msg = f"the combined review could not be published: {error[:300]}"
+    raise SplitReviewError(msg)
+
+
+# ── accepting a finished run ─────────────────────────────────────────────────
+
+
+def _api(path: str) -> Any:
+    done = subprocess.run(
+        ["gh", "api", path], check=False, capture_output=True, text=True, timeout=60
+    )
+    if done.returncode != 0:
+        msg = f"GitHub could not be asked: {done.stderr.strip()[:300]}"
+        raise SplitReviewError(msg)
+    try:
+        return json.loads(done.stdout)
+    except ValueError as err:
+        msg = "GitHub's answer is not JSON"
+        raise SplitReviewError(msg) from err
+
+
+def accepted_run(*, repo: str, head_repo: str, branch: str, head: str) -> tuple[int | None, str]:
+    """Return the split run that approved ``head``, or ``None`` and why there is none.
+
+    Only the newest split run of the commit counts, so an older approval never outlives a
+    later objection. Both its combined verdict and its review gate must have passed.
+    """
+    if head_repo != repo or branch != _PROMOTED:
+        return None, f"only a promotion of {repo}:{_PROMOTED} can use a split review"
+    if not _SHA.match(head):
+        return None, "the head is not a full commit SHA"
+    query = f"event=workflow_dispatch&branch={_PROMOTED}&head_sha={head}&per_page=100"
+    name = _WORKFLOW.rsplit("/", 1)[-1]
+    try:
+        runs = _api(f"repos/{repo}/actions/workflows/{name}/runs?{query}")["workflow_runs"]
+        mine = [
+            run
+            for run in runs
+            if run["head_sha"] == head
+            and run["event"] == "workflow_dispatch"
+            and run["head_branch"] == _PROMOTED
+            and run["head_repository"]["full_name"] == repo
+            and run["path"].split("@")[0] == _WORKFLOW
+        ]
+        for run in sorted(mine, key=lambda row: int(row["id"]), reverse=True):
+            jobs = _api(f"repos/{repo}/actions/runs/{int(run['id'])}/jobs?per_page=100")["jobs"]
+            if not any(row["name"] == _PLAN_JOB and row["conclusion"] != "skipped" for row in jobs):
+                continue
+            ended = {
+                name: [row["conclusion"] for row in jobs if row["name"] == name]
+                for name in _APPROVING_JOBS
+            }
+            good = all(found == ["success"] for found in ended.values())
+            if run["status"] == "completed" and run["conclusion"] == "success" and good:
+                return int(run["id"]), ""
+            return None, f"the newest split review, run {int(run['id'])}, has not approved it"
+    except (KeyError, TypeError, ValueError, AttributeError) as err:
+        msg = f"GitHub's answer has an unexpected shape ({type(err).__name__})"
+        raise SplitReviewError(msg) from err
+    return None, "no split review of this commit was started"
+
+
+# ── command line ─────────────────────────────────────────────────────────────
+
+
+def _load(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _load_plan(path: Path, *, head: str) -> dict[str, Any]:
+    plan = _load(path)
+    if not isinstance(plan, dict) or not isinstance(plan.get("parts"), list):
+        msg = f"no usable plan at {path}"
+        raise SplitReviewError(msg)
+    if not _SHA.match(head) or plan.get("head_sha") != head:
+        msg = f"the plan is for {plan.get('head_sha')}, not {head}"
+        raise SplitReviewError(msg)
+    return plan
+
+
+def _load_records(folder: Path, plan: dict[str, Any]) -> dict[int, object]:
+    return {part["part"]: _load(folder / f"part-{part['part']}.json") for part in plan["parts"]}
+
+
+def _append(variable: str, text: str) -> None:
+    if target := os.environ.get(variable):
+        with Path(target).open("a", encoding="utf-8") as handle:
+            handle.write(text)
+
+
+def _cmd_admit(args: argparse.Namespace) -> int:
+    if args.promotion:
+        # Disabled splits leave the ordinary approval decision untouched.
+        permitted = _split_policy(args.base).mode != "off"
+        _append("GITHUB_OUTPUT", f"permitted={str(permitted).lower()}\n")
+    else:
+        require_manual_split(args.base, parts=args.parts, carry=bool(args.carry_run))
+    return 0
+
+
+def _cmd_plan(args: argparse.Namespace) -> int:
+    base = _git("rev-parse", "--verify", "--end-of-options", f"{args.base}^{{commit}}").strip()
+    require_manual_split(base, parts=args.parts, carry=bool(args.carry_from or args.carry_run))
+    earlier = None
+    if args.carry_from:
+        earlier = load_earlier(
+            Path(args.carry_from),
+            run=args.carry_run,
+            head=args.carry_head,
+            change_id=args.change_id,
+        )
+    plan = build_plan(
+        base=base,
+        head=args.head,
+        parts=args.parts,
+        change_id=args.change_id,
+        earlier=earlier,
+    )
+    if args.only:
+        plan["trial"] = True
+    Path(args.out).write_text(json.dumps(plan), encoding="utf-8")
+    matrix = [
+        {
+            "part": part["part"],
+            "lines": ", ".join(f"{first}-{last}" for first, last in part["ranges"]),
+        }
+        for part in plan["parts"]
+    ]
+    run = [part for part in matrix if not args.only or part["part"] == int(args.only)]
+    if not run:
+        msg = f"there is no part {args.only}; the plan has {len(matrix)} parts"
+        raise SplitReviewError(msg)
+    _append("GITHUB_OUTPUT", f"matrix={json.dumps(run)}\ntotal={len(matrix)}\n")
+    print(f"{plan['hunks_total']} hunks on {plan['head_sha']} in {len(matrix)} parts")
+    for part in matrix:
+        print(f"  part {part['part']}: diff lines {part['lines']}")
+    if earlier is not None:
+        print(f"{len(plan['carried'])} file(s) keep the approval of an earlier run:")
+        for row in plan["carried"]:
+            print(f"  {_one_line(row['path'])} (run {row['run']}, {row['head_sha'][:12]})")
+    return 0
+
+
+def _has_commit(commit: str) -> bool:
+    done = subprocess.run(
+        ["git", "cat-file", "-e", f"{commit}^{{commit}}"],
+        check=False,
+        capture_output=True,
+    )
+    return done.returncode == 0
+
+
+def _ensure_commit(commit: str, *, pr: int | None, token: str = "") -> bool:
+    """Make the pinned commit object available locally, fetching it when absent."""
+    if _has_commit(commit):
+        return True
+    from mergecraft.utils.git_setup import git_env_for_token
+
+    env = git_env_for_token(token)
+    refspecs = [commit]
+    if pr is not None:
+        refspecs.append(f"refs/pull/{pr}/head")
+    for refspec in refspecs:
+        try:
+            subprocess.run(
+                ["git", "fetch", "--no-tags", "--quiet", "origin", refspec],
+                check=False,
+                capture_output=True,
+                env=env,
+                timeout=60,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if _has_commit(commit):
+            return True
+    return False
+
+
+def _shadow_failure_reason(error: SplitReviewError) -> str:
+    """Return a bounded, closed failure reason that exposes no git error or diff."""
+    text = _one_line(str(error))
+    if text.startswith("git "):
+        return "a required git read failed while planning the shadow split"
+    if "is invalid" in text or "repo settings" in text.lower():
+        return "the base configuration is invalid"
+    if "not available in the checkout" in text:
+        return "a pinned commit is not available in the checkout"
+    if "Action" in text:
+        return "the pinned Action binding is unavailable or invalid"
+    if "maxDiffLines" in text:
+        return "the diff exceeds runBounds.maxDiffLines"
+    if "no reviewable diff" in text:
+        return "the pull request has no reviewable diff"
+    if "could not be matched" in text:
+        return "the pull request diff could not be matched to its changed hunks"
+    if "binding" in text:
+        return "the reviewer binding could not be resolved"
+    return "shadow planning could not produce a plan"
+
+
+def _cmd_shadow_plan(args: argparse.Namespace) -> int:
+    """Record a shadow planning result, or nothing outside shadow mode."""
+    out_path = Path(args.out)
+    failed = False
+    result: dict[str, Any]
+    try:
+        token = os.environ.get("SHADOW_GITHUB_TOKEN", "")
+        if not _ensure_commit(args.base, pr=args.pr, token=token):
+            msg = "the pinned base commit is not available in the checkout"
+            raise SplitReviewError(msg)
+        policy = _base_settings(args.base).review.split_review
+        if policy.mode != "shadow":
+            _append("GITHUB_OUTPUT", "written=false\n")
+            return 0
+        if not _ensure_commit(args.head, pr=args.pr, token=token):
+            msg = "the pinned head commit is not available in the checkout"
+            raise SplitReviewError(msg)
+        if not _ensure_commit(args.action_sha, pr=None, token=token):
+            msg = "the pinned Action commit is not available in the checkout"
+            raise SplitReviewError(msg)
+        binding = binding_from_base(args.base, model=args.model, action_sha=args.action_sha)
+        resolution = resolve_sizing_row(base=args.base, binding=binding, policy=policy)
+        result = build_shadow_plan(
+            repo=args.repo,
+            pr=args.pr,
+            base=args.base,
+            head=args.head,
+            binding=binding,
+            sizing=resolution.result,
+            sizing_reason=resolution.reason,
+        )
+    except SplitReviewError as err:
+        result = _shadow_failure_result(
+            repo=args.repo,
+            pr=args.pr,
+            base=args.base,
+            head=args.head,
+            reason=_shadow_failure_reason(err),
+        )
+        failed = True
+    if not failed and not result["policy"]["qualifies"]:
+        _append("GITHUB_OUTPUT", "written=false\n")
+        return 0
+    try:
+        out_path.write_text(json.dumps(result), encoding="utf-8")
+    except OSError as err:
+        print(
+            "::warning title=mergecraft split shadow plan::Could not write the shadow "
+            f"plan artifact ({err.__class__.__name__})."
+        )
+        _append("GITHUB_OUTPUT", "written=false\n")
+        return 1
+    _append("GITHUB_OUTPUT", "written=true\n")
+    _append("GITHUB_STEP_SUMMARY", render_shadow_summary(result))
+    if failed:
+        print(f"::warning title=mergecraft split shadow plan::{_annotation(result['reasons'][0])}")
+        return 1
+    print(f"shadow plan recorded: status={result['status']} head={result['head']['sha']}")
+    return 0
+
+
+def _cmd_record(args: argparse.Namespace) -> int:
+    record = {
+        "part": args.part,
+        "outcome": os.environ.get("PART_OUTCOME", ""),
+        "result": os.environ.get("PART_RESULT", ""),
+        "packet": _load(Path(args.packet)) if args.packet else None,
+    }
+    Path(args.out).write_text(json.dumps(record), encoding="utf-8")
+    return 0
+
+
+def _cmd_check_part(args: argparse.Namespace) -> int:
+    """Fail an unfinished part only: one that objects is complete, and must not be rerun."""
+    plan = _load_plan(Path(args.plan), head=args.head)
+    unfinished, objections = review_part(plan, args.part, _load(Path(args.record)))
+    for problem in unfinished:
+        print(f"::error title=mergecraft split review part {args.part}::{_annotation(problem)}")
+    for problem in objections:
+        print(f"::warning title=mergecraft split review part {args.part}::{_annotation(problem)}")
+    if not unfinished:
+        print(f"part {args.part} read all its lines and reached a verdict")
+    return 1 if unfinished else 0
+
+
+def _cmd_verdict(args: argparse.Namespace) -> int:
+    """Publish one review for a complete run, then write the outputs the gate reads.
+
+    An incomplete run publishes nothing: its failed parts can be repeated, and the review
+    is posted once they are done. The outputs come last, so a review that could not be
+    published leaves the gate without a verdict.
+    """
+    plan = _load_plan(Path(args.plan), head=args.head)
+    records = _load_records(Path(args.records), plan)
+    verdict, reasons = combine(plan, records, change_id=f"{args.repo}#{args.pr}")
+    if args.parts_result != "success":
+        verdict = "neutral"
+        reasons.insert(0, f"not every part finished ({args.parts_result or 'no result'})")
+    review = render_review(plan, _packets(plan, records), verdict, reasons)
+    _append("GITHUB_STEP_SUMMARY", _inline_as_text(review)["body"] + "\n")
+    for reason in reasons:
+        print(f"::error title=mergecraft split review::{_annotation(reason)}")
+    print(f"combined verdict: {verdict}")
+    if verdict != "neutral":
+        publish_review(review, repo=args.repo, pull_number=args.pr)
+    _append("GITHUB_OUTPUT", f"approval_verdict={verdict}\napproval_head_sha={plan['head_sha']}\n")
+    return 0 if verdict == "success" else 1
+
+
+def _cmd_accepted(args: argparse.Namespace) -> int:
+    """Write ``accepted=true`` for an approved head, and say why for any other."""
+    try:
+        run, reason = accepted_run(
+            repo=args.repo, head_repo=args.head_repo, branch=args.branch, head=args.head
+        )
+    except SplitReviewError as err:
+        run, reason = None, str(err)
+    _append("GITHUB_OUTPUT", f"accepted={'false' if run is None else 'true'}\n")
+    if run is not None:
+        print(f"split review run {run} approved {args.head}")
+        return 0
+    print(f"::notice title=mergecraft split review::{_annotation(reason)}")
+    return 0
+
+
+def _one_line(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _annotation(text: str) -> str:
+    """Return ``text`` as the message of a workflow command, with no escape of its own."""
+    return _one_line(text).replace("%", "%25")
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Review one pull request in parts.")
+    commands = parser.add_subparsers(required=True)
+    admit = commands.add_parser("admit")
+    admit.add_argument("--base", required=True)
+    request = admit.add_mutually_exclusive_group(required=True)
+    request.add_argument("--parts", type=int)
+    request.add_argument("--promotion", action="store_true")
+    admit.add_argument("--carry-run", default="")
+    admit.set_defaults(run=_cmd_admit)
+    plan = commands.add_parser("plan")
+    plan.add_argument("--base", required=True)
+    plan.add_argument("--head", required=True)
+    plan.add_argument("--parts", required=True, type=int)
+    plan.add_argument("--only", default="", help="run this part alone, as a trial")
+    plan.add_argument("--carry-from", default="", help="folder with an earlier run's records")
+    plan.add_argument("--carry-run", default="", help="that run's ID")
+    plan.add_argument("--carry-head", default="", help="the commit that run was started on")
+    plan.add_argument("--change-id", default="", help="owner/repo#number")
+    plan.add_argument("--out", required=True)
+    plan.set_defaults(run=_cmd_plan)
+    shadow = commands.add_parser("shadow-plan")
+    shadow.add_argument("--repo", required=True)
+    shadow.add_argument("--pr", required=True, type=int)
+    shadow.add_argument("--base", required=True)
+    shadow.add_argument("--head", required=True)
+    shadow.add_argument("--action-sha", required=True)
+    shadow.add_argument("--model", required=True)
+    shadow.add_argument("--out", required=True)
+    shadow.set_defaults(run=_cmd_shadow_plan)
+    record = commands.add_parser("record")
+    record.add_argument("--part", required=True, type=int)
+    record.add_argument("--packet", default="")
+    record.add_argument("--out", required=True)
+    record.set_defaults(run=_cmd_record)
+    check = commands.add_parser("check-part")
+    check.add_argument("--plan", required=True)
+    check.add_argument("--head", required=True)
+    check.add_argument("--part", required=True, type=int)
+    check.add_argument("--record", required=True)
+    check.set_defaults(run=_cmd_check_part)
+    verdict = commands.add_parser("verdict")
+    verdict.add_argument("--plan", required=True)
+    verdict.add_argument("--head", required=True)
+    verdict.add_argument("--records", required=True)
+    verdict.add_argument("--parts-result", required=True)
+    verdict.add_argument("--repo", required=True)
+    verdict.add_argument("--pr", required=True, type=int)
+    verdict.set_defaults(run=_cmd_verdict)
+    accepted = commands.add_parser("accepted")
+    accepted.add_argument("--repo", required=True)
+    accepted.add_argument("--head-repo", required=True)
+    accepted.add_argument("--branch", required=True)
+    accepted.add_argument("--head", required=True)
+    accepted.set_defaults(run=_cmd_accepted)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    try:
+        code: int = args.run(args)
+    except SplitReviewError as err:
+        print(f"::error title=mergecraft split review::{_annotation(str(err))}", file=sys.stderr)
+        return 1
+    return code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

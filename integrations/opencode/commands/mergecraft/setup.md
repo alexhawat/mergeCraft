@@ -10,7 +10,7 @@ Set up mergeCraft in this repository per
 1. Install the CLI (uv fetches its own Python — do not install Python):
 
    ```bash
-   uv tool install mergecraft-action   # latest published release; upgrade with `mergecraft update`
+   uv tool install mergecraft-action   # latest published release; upgrade with the experimental `mergecraft update`
    ```
 
 2. Scaffold:
@@ -29,12 +29,14 @@ Set up mergeCraft in this repository per
    --scope github` command themselves (or `--scope local` for evaluation).
    Never invent, paste, or commit credentials.
 
-5. Optional, on request: `mergecraft jev enable` (screening gate; prompts for
-   `TYPESAFE_API_KEY`) and `mergecraft auth logfire` (tracing).
+5. Optional, on request: enable the JEV screening gate in `.mergecraft/config.yaml`
+   (`jev.enabled: true`, with `TYPESAFE_API_KEY` in the environment or `.env`) and
+   configure tracing with `mergecraft auth logfire`.
 
-6. Install this integration:
+6. Install this integration (experimental commands):
 
    ```bash
+   # `mergecraft opencode` is experimental
    mergecraft opencode install
    mergecraft opencode doctor --strict
    ```

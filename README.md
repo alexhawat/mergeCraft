@@ -27,18 +27,21 @@ No SaaS account. No dashboard. Your repo, your keys, your reviewers.
 <!-- mergecraft-status -->
 > **Alpha.** mergeCraft is pre-1.0; its interfaces and configuration may change between releases.
 >
+<!-- BEGIN:review-quality -->
 > **Review quality is not yet measured.** No published precision or recall figure exists yet; the
 > [review-quality tracking issue](https://github.com/alexhawat/mergeCraft/issues/1379) records the
 > work to produce one.
+<!-- END:review-quality -->
 >
 > **Fork pull requests get no secrets.** mergeCraft withholds repository secrets from a fork PR —
 > the default `pull_request` scaffold receives none from GitHub, and the hardened
 > `pull_request_target` template's same-repo guard withholds them — so no review runs and the
 > workflow must not report a passing check. See the [trust policy](docs/trust-policy.md).
 >
-> **Some features are experimental and CLI-only.** The repository map and call graph
-> (`mergecraft context`), behaviour verification (`mergecraft verify-behavior`), and the `friend`
-> editor (`mergecraft friend`) are experimental and run from the CLI, not in the Action.
+> **Some features are experimental and CLI-only.** The `friend` editor
+> (`mergecraft friend`), the MCP server (`mergecraft mcp serve`), and the other
+> experimental commands listed by `mergecraft --help-all` are experimental and run from the CLI,
+> not in the Action.
 <!-- /mergecraft-status -->
 
 ## Quickstart
@@ -60,7 +63,7 @@ and Claude Code for `anthropic`
 1. **Install the CLI and scaffold the repo:**
 
 ```bash
-uv tool install mergecraft-action==0.1.0a8
+uv tool install mergecraft-action==0.1.0a9
 mergecraft init   # writes .mergecraft/config.yaml + .github/workflows/mergecraft.yml, no secrets
 ```
 
@@ -97,7 +100,7 @@ mergecraft doctor   # git, providers, analyzers, auth, config, workflow auth, MC
    `@mergecraft review` comments.
 
 Docs on `main` may describe unreleased behavior; the
-[Release documentation](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a8/docs) match
+[Release documentation](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a9/docs) match
 this install. Offline first: `mergecraft review --dry-run` prints the review prompt
 with no credential. Something wrong? [`docs/troubleshooting.md`](docs/troubleshooting.md).
 
@@ -115,7 +118,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
+      - uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
 ```
 
 For ignore paths, comment triggers and hardened workflows, see the [workflow guide](docs/workflows.md).
@@ -165,10 +168,10 @@ completion; `mergecraft --help-all` lists them, and the
 |---|---|
 | 🔍 **Deep PR review** | Correctness, risk, [blast radius](docs/glossary.md#blast-radius) and hygiene lenses; inline findings + narrative verdict |
 | ✅ **[Structural approval gate](docs/glossary.md#structural-approval-gate)** | `mergecraft-approval` is a pure function of typed findings |
-| 🛡️ **Trust tiers** | Fork PRs degrade to untrusted: no secrets, read-only analyzers; `mergecraft review` also works offline |
+| 🛡️ **Trust tiers** | Fork PRs get no secrets and no review, and a fork PR must not report a passing check; `mergecraft review` also works offline |
 | 🤖 **Agent-native** | `--agent` JSONL protocol, contractual exit codes, MCP server, shipped skill + plugin |
 | 🌐 **Opt-in extras** | SARIF upload, tracing ([`docs/TRACING.md`](docs/TRACING.md)) |
-| 💻 **CLI only** | The repository map and call graph (`mergecraft context`), behaviour verification ([`docs/verify-behavior.md`](docs/verify-behavior.md)), and the `friend` editor ([`docs/friend.md`](docs/friend.md)) are experimental and not available in the Action |
+| 💻 **CLI only** | The `friend` editor ([`docs/friend.md`](docs/friend.md)) and the other experimental commands listed by `mergecraft --help-all` are experimental and not available in the Action |
 
 ## Authentication
 

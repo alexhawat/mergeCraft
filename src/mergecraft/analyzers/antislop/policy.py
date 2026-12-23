@@ -40,13 +40,9 @@ class AntislopRule:
     compiled_pattern: re.Pattern[str] | None
 
 
-def _rules_dir(custom: Path | None) -> Path:
-    return custom if custom is not None else _RULES_DIR
-
-
-def load_native_rules(*, rules_dir: Path | None = None) -> tuple[AntislopRule, ...]:
+def load_native_rules() -> tuple[AntislopRule, ...]:
     """Load every anti-slop rule from ``antislop/rules/*.yaml``."""
-    root = _rules_dir(rules_dir)
+    root = _RULES_DIR
     if not root.is_dir():
         return ()
 

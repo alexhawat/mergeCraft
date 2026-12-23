@@ -23,8 +23,19 @@ from mergecraft.analyzers.trust import analyzers_enabled
 from mergecraft.config.trust_policy import is_fork_pull_request
 from mergecraft.diff import changed_paths_in_diff
 from mergecraft.mcp.checkout_state import invalidate_checkout_review_state
+from mergecraft.mcp.gemini_tree_guard import (
+    gemini_reads_only,
+    in_place_operation,
+    refuse_checkout_target,
+)
 from mergecraft.mcp.git import _git_env, _is_auth_failure, _is_shallow_repository, _run_git
-from mergecraft.mcp.shared import JsonSchema, ToolClass, execute, tool
+from mergecraft.mcp.shared import (
+    JsonSchema,
+    ToolClass,
+    bind_local_review_git_mode,
+    execute,
+    tool,
+)
 from mergecraft.mcp.tool_call import normalize_pull_number_aliases
 from mergecraft.mcp.tool_state import StoredPushDest, primary_repo_state
 from mergecraft.modes._api_only_scope import API_ONLY_SCOPE, degraded_checkout_reason
@@ -1230,6 +1241,36 @@ def _record_delivered_diff(
     record.authoritative_diff = str(diff_text)
     record.unreviewable_paths = list(unreviewable)
     record.diff_truncated = truncated
+    record.promotion_credit = None
+
+
+async def _record_promotion_credit(
+    ctx: ToolContext, *, cwd: str, base_ref: str, head_ref: str, head_sha: str, is_fork: bool
+) -> dict[str, Any] | None:
+    """Record what a promotion's own reviewed pull requests vouch for, if it is one.
+
+    Reads only the settings pinned before the checkout, with their base-side
+    provenance. Returns the reviewer's note, or ``None`` when nothing is credited.
+    """
+    snapshot = ctx.repo_settings_snapshot
+    if snapshot is None or not snapshot.settings.review.promotion_credit.enabled:
+        return None
+    from mergecraft.review.promotion_credit import credit_note, evaluate_promotion_credit
+
+    credit = await evaluate_promotion_credit(
+        ctx.scm,
+        ctx.repo.owner,
+        ctx.repo.name,
+        cwd=cwd,
+        base=f"origin/{base_ref}",
+        head=head_sha,
+        head_ref=head_ref,
+        same_repo=not is_fork,
+        operator_owned=snapshot.operator_owned,
+        config=snapshot.settings.review.promotion_credit,
+    )
+    ctx.tool_state.coverage.promotion_credit = credit
+    return credit_note(credit) if credit is not None else None
 
 
 def _record_full_change_set(
@@ -1605,20 +1646,29 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
                 "retry checkout before reviewing this revision."
             )
             raise RuntimeError(msg)
-        try:
-            await run_blocking(_run_git, ["checkout", "-B", local_branch, checkout_sha], cwd=cwd)
-        except BaseException:
-            # Cancellation can arrive after Git changes the tree but before its
-            # worker returns. Join the boundary re-pin while retaining the lock;
-            # the outer handler still invalidates all authoritative review proof.
+        # A Gemini CLI run reads context files from this tree as its own
+        # instructions. Register the checkout first, then check the target tree
+        # against the guards seen at registration, before switching to it.
+        with in_place_operation(ctx, operation=None) as guards:
+            await run_blocking(
+                refuse_checkout_target, ctx, cwd=cwd, commit=checkout_sha, workdirs=guards
+            )
             try:
-                await run_blocking_cleanup(_rebaseline_config_after_checkout, ctx)
-            except BaseException as cleanup_error:
-                logger.warning(
-                    "checkout rebaseline cleanup failed ({}); preserving checkout failure",
-                    type(cleanup_error).__name__,
+                await run_blocking(
+                    _run_git, ["checkout", "-B", local_branch, checkout_sha], cwd=cwd
                 )
-            raise
+            except BaseException:
+                # Cancellation can arrive after Git changes the tree but before its
+                # worker returns. Join the boundary re-pin while retaining the lock;
+                # the outer handler still invalidates all authoritative review proof.
+                try:
+                    await run_blocking_cleanup(_rebaseline_config_after_checkout, ctx)
+                except BaseException as cleanup_error:
+                    logger.warning(
+                        "checkout rebaseline cleanup failed ({}); preserving checkout failure",
+                        type(cleanup_error).__name__,
+                    )
+                raise
         # Configuration and tree bytes may change at this controlled boundary.
         # Re-pin their hashes before later API calls can fail or be cancelled;
         # the run's trusted settings/policy values remain pinned across retries.
@@ -1712,6 +1762,18 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         diff, unreviewable = _apply_diff_budget(ctx, diff, unreviewable=unreviewable)
         Path(diff_path).write_text(diff, encoding="utf-8")
         _record_delivered_diff(ctx, diff, unreviewable=unreviewable, truncated=diff_truncated)
+        promotion_credit: dict[str, Any] | None = None
+        if diff_failure is None and base_fetch_failure is None:
+            # Credit is a claim about this exact range, so a stale base or a
+            # files-API fallback earns none.
+            promotion_credit = await _record_promotion_credit(
+                ctx,
+                cwd=cwd,
+                base_ref=base_ref,
+                head_ref=head_ref,
+                head_sha=checkout_sha,
+                is_fork=is_fork,
+            )
         from mergecraft.mcp.verdict import register_review_scope
 
         degraded_reason: str | None = None
@@ -1756,6 +1818,8 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         if diff_truncated:
             result["diffTruncated"] = True
         _annotate_ignored(result, ignored_paths)
+        if promotion_credit is not None:
+            result["promotionCredit"] = promotion_credit
 
         prior_reviews = await list_mergecraft_reviews(ctx, pull_number=pull_number)
         from mergecraft.review.authorship import resolve_publisher_logins
@@ -1864,15 +1928,24 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
                         pull_number,
                     )
                 else:
-                    impact_result = await run_blocking(
-                        write_impact,
-                        diff,
-                        cwd,
-                        temp,
-                        pull_number,
-                        ast_grep_binary=ast_grep_binary,
-                        tier=ctx.trust_tier,
-                    )
+                    # The Gemini reviewer's scan runs with a read-only checkout;
+                    # another caller's runs as usual, and in place it ends a
+                    # Gemini run on this tree (``mcp.gemini_tree_guard``).
+                    impact_tier = "untrusted" if gemini_reads_only() else ctx.trust_tier
+                    with in_place_operation(
+                        ctx,
+                        repo_root,
+                        "the impact scan" if impact_tier != "untrusted" else None,
+                    ):
+                        impact_result = await run_blocking(
+                            write_impact,
+                            diff,
+                            cwd,
+                            temp,
+                            pull_number,
+                            ast_grep_binary=ast_grep_binary,
+                            tier=impact_tier,
+                        )
                     if impact_result is not None:
                         result["impactPath"] = impact_result["impactPath"]
                         result["impactTruncated"] = impact_result["impactTruncated"]
@@ -1966,7 +2039,7 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         async with ctx.tool_state.checkout_operation_lock:
             return await _run_locked(params)
 
-    return tool(
+    spec = tool(
         name="checkout_pr",
         tool_class=ToolClass.SCOPE,
         mutates=True,
@@ -1984,3 +2057,4 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
         input_schema=_CHECKOUT_PR_INPUT_SCHEMA,
         execute=execute(_run, "checkout_pr"),
     )
+    return bind_local_review_git_mode(spec, enabled=ctx.local_review)

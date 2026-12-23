@@ -477,8 +477,10 @@ class ReviewCoverageSettings(BaseModel):
 
     ``onIncomplete`` decides what a run does when any changed hunk never reached the
     reviewer: ``inconclusive`` (the default) ends the run ``inconclusive`` (a ``neutral``
-    check) even if the agent submitted a verdict; ``warn`` keeps the verdict and only
-    reports the gap. Blockers win either way.
+    check) even if the agent submitted a verdict; ``warn`` keeps the run's outcome and
+    reports the gap. Under either value a fresh approval needs every changed hunk read:
+    with a gap the ``mergecraft-approval`` check is ``neutral`` and an ``approve``
+    verdict is published as a comment, not as an APPROVE review. Blockers win either way.
     """
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
@@ -625,6 +627,52 @@ class FileGroupFanoutSettings(BaseModel):
     budget_share: float = Field(default=0.5, alias="budgetShare", gt=0, le=0.9)
 
 
+class SplitReviewThreshold(BaseModel):
+    """Only consider automatic planning above this many changed hunks."""
+
+    model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
+
+    hunks: int = Field(default=400, strict=True, ge=1, le=50_000)
+
+
+class SplitReviewSettings(BaseModel):
+    """Base-branch split policy, independent of advisory file-group fan-out.
+
+    Only an explicit non-off mode permits manual split requests. The run ceiling
+    need never exceed two attempts per part plus one integration review.
+    """
+
+    model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
+
+    mode: Literal["off", "manual", "shadow", "auto"] = "off"
+    threshold: SplitReviewThreshold = Field(default_factory=SplitReviewThreshold)
+    max_parts: int = Field(default=20, alias="maxParts", strict=True, ge=2, le=20)
+    concurrency: int = Field(default=2, strict=True, ge=1, le=20)
+    max_runs: int = Field(default=24, alias="maxRuns", strict=True, ge=1, le=41)
+    carry: Literal["off", "unchangedFiles"] = "off"
+    sizing: str = ".mergecraft/split-sizing.json"
+
+    @field_validator("mode", "carry", mode="before")
+    @classmethod
+    def _yaml_off(cls, value: object) -> object:
+        # PyYAML parses an unquoted off as False. Never coerce true or 0.
+        return "off" if value is False else value
+
+    @field_validator("sizing")
+    @classmethod
+    def _relative_sizing_path(cls, value: str) -> str:
+        if (
+            value != value.strip()
+            or value.startswith("~")
+            or not value.isprintable()
+            or "\\" in value
+            or ":" in value
+            or any(part in {"", ".", ".."} for part in value.split("/"))
+        ):
+            raise ValueError("sizing must be a repository-relative file path")
+        return value
+
+
 class ReviewTriggerSettings(BaseModel):
     """Frequency of automatic pull-request reviews."""
 
@@ -667,6 +715,30 @@ class MergeQueueSettings(BaseModel):
 
     model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
 
+    trusted_check_apps: list[str] = Field(default_factory=list, alias="trustedCheckApps")
+
+
+class PromotionCreditSettings(BaseModel):
+    """``review.promotionCredit``: do not re-read what a promotion's pull requests had reviewed.
+
+    Off by default, and only honoured from the operator's base-side config. On a pull
+    request whose head is one of ``headBranches`` in this repository, a changed file
+    counts toward the coverage gate without being read again when every merge that
+    touched it is a clean two-parent merge of a head that carries a passing
+    ``mergecraft-approval`` check from a ``trustedCheckApps`` GitHub App, stamped for
+    that branch. Any other file must still be read. The review itself always runs.
+
+    Args:
+        enabled: Turn promotion credit on. Default ``False``.
+        head_branches: Integration branches whose promotion may earn credit.
+        trusted_check_apps: GitHub App slugs whose approval checks vouch. Empty means
+            no credit; ``github-actions`` is refused.
+    """
+
+    model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
+
+    enabled: bool = False
+    head_branches: list[str] = Field(default_factory=list, alias="headBranches")
     trusted_check_apps: list[str] = Field(default_factory=list, alias="trustedCheckApps")
 
 
@@ -760,9 +832,16 @@ class ReviewSettings(BaseModel):
     # Deterministic triage before dispatch (default off; base-side config only).
     fast_path: FastPathSettings = Field(default_factory=FastPathSettings, alias="fastPath")
     merge_queue: MergeQueueSettings = Field(default_factory=MergeQueueSettings, alias="mergeQueue")
+    # Files a promotion's own pull requests already had reviewed (default off; base-side only).
+    promotion_credit: PromotionCreditSettings = Field(
+        default_factory=PromotionCreditSettings, alias="promotionCredit"
+    )
     # Bounded read-only file-group fan-out on large diffs (default off).
     file_group_fanout: FileGroupFanoutSettings = Field(
         default_factory=FileGroupFanoutSettings, alias="fileGroupFanout"
+    )
+    split_review: SplitReviewSettings = Field(
+        default_factory=SplitReviewSettings, alias="splitReview"
     )
     roster_required: Literal["all", "marked"] = Field(
         default="all",
@@ -856,6 +935,20 @@ class ReviewSettings(BaseModel):
     merge_attention: MergeAttentionSettings = Field(
         default_factory=MergeAttentionSettings,
         alias="mergeAttention",
+    )
+    # Prototype: publish the review as a GitHub Pull Request Artifact (public
+    # preview). Off by default; the ``review_artifacts`` Action input overrides
+    # this in both directions. Publishing is best effort and never a gate.
+    artifacts: bool = Field(
+        default=False,
+        alias="artifacts",
+        description=(
+            "Publish each completed review as a self-contained HTML artifact in "
+            "the pull request's Artifacts tab, pinned to the reviewed commit. "
+            "GitHub public preview; needs the Pull Request Artifacts feature "
+            "preview and pull-requests: write. Best effort: failures never fail "
+            "the review. The review_artifacts Action input overrides this."
+        ),
     )
 
 
@@ -1220,7 +1313,7 @@ _JEV_PACK_IDS: Final[tuple[str, ...]] = (
     "claim/v1",
     "align/v1",
     "lens/v1",
-    # Behaviour verification (``verify-behavior``) criterion / repro judges.
+    # Retained criterion / repro pack ids.
     "criterion/v1",
     "repro/v1",
     "risk/v1",
@@ -1230,18 +1323,6 @@ _JEV_DEFAULT_BUDGET_TOKENS: Final[int] = 250_000
 
 def _default_jev_packs() -> dict[str, bool]:
     return {pack_id: True for pack_id in _JEV_PACK_IDS}
-
-
-class VerifyBehaviorSettings(BaseModel):
-    """Verify-behavior kill switch. Invoking the CLI still requires trust.
-
-    ``enabled: false`` refuses the run. ``enabled: true`` cannot re-enable the
-    capability on an untrusted tier.
-    """
-
-    model_config = ConfigDict(extra=_SECURITY_RUNTIME_EXTRA, populate_by_name=True)
-
-    enabled: bool = True
 
 
 class AdjudicatorSettings(BaseModel):
@@ -1471,6 +1552,8 @@ class RepoSettings(BaseModel):
             "operator_pipeline",
             "orchestrator",
             "pipeline",
+            "verifyBehavior",
+            "verify_behavior",
         ):
             if key not in result:
                 continue
@@ -1592,10 +1675,6 @@ class RepoSettings(BaseModel):
     tracing: TracingSettings = Field(default_factory=TracingSettings)
     jev: JevSettings = Field(default_factory=JevSettings)
     adjudication: AdjudicationSettings = Field(default_factory=AdjudicationSettings)
-    verify_behavior: VerifyBehaviorSettings = Field(
-        default_factory=VerifyBehaviorSettings,
-        alias="verifyBehavior",
-    )
     run_bounds: RunBoundsSettings = Field(default_factory=RunBoundsSettings, alias="runBounds")
     enterprise: EnterpriseSettings = Field(default_factory=EnterpriseSettings)
     # #477 / BA — operator provider registry (structure only; secrets in ``.env``).
@@ -1686,6 +1765,15 @@ def apply_trust_tier_to_repo_settings(
         drops["review.mcp_servers"] = _executable_drop_reason("review.mcp_servers", source_label)
         review_update = updates.get("review", settings.review)
         updates["review"] = review_update.model_copy(update={"mcp_servers": []})
+
+    if settings.review.artifacts:
+        # Artifact publishing is an outward GitHub write configured by the
+        # operator. A fork-controlled config must not switch it on; an explicit
+        # ``review_artifacts: enabled`` Action input (operator-owned workflow)
+        # still can.
+        drops["review.artifacts"] = f"dropped review.artifacts on untrusted tier ({source_label})"
+        review_update = updates.get("review", settings.review)
+        updates["review"] = review_update.model_copy(update={"artifacts": False})
 
     if not updates:
         return settings, drops
@@ -2016,7 +2104,7 @@ def parse_cli_trust_override(raw: str | None) -> CliTrustOverride | None:
     """Parse the CLI-only ``--trust`` override (D3).
 
     Repo config cannot declare trust — this parser is for explicit operator
-    flags on ``mergecraft diff-review`` only.
+    flags on ``mergecraft review`` only.
     """
     if raw is None:
         return None

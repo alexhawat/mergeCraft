@@ -69,9 +69,10 @@ def test_py314_shards_do_not_repeat_the_suite_the_coverage_gate_runs() -> None:
     run_steps = [s for s in steps if s.get("run") == "make test"]
     assert len(run_steps) == 1
     assert "matrix.python != '3.14'" in run_steps[0]["if"]
-    for step in steps:
-        if "uses" in step:
-            assert "matrix.python != '3.14'" in step["if"], step.get("name")
+    uses_steps = [step for step in steps if "uses" in step]
+    assert uses_steps
+    for step in uses_steps:
+        assert "matrix.python != '3.14'" in step["if"], step.get("name")
     gate = [s for s in _steps("ci.yml", "coverage-gate") if s.get("run") == "make coverage-gate"]
     assert len(gate) == 1
 
@@ -161,9 +162,12 @@ def test_mutation_advisory_is_nightly_only() -> None:
     assert "schedule" in condition
 
 
-def test_required_final_gate_waits_for_both_image_scans() -> None:
+def test_required_final_gate_does_not_wait_for_image_scans() -> None:
     needs = as_list(job(load_workflow("ci.yml"), "static")["needs"])
-    assert {"image-scan-slim", "image-scan-analyzers"} <= set(needs)
+    assert {"image-scan-slim", "image-scan-analyzers"}.isdisjoint(set(needs))
+    ci = load_workflow("ci.yml")
+    for name in ("image-scan-slim", "image-scan-analyzers"):
+        assert job(ci, name)["uses"] == "./.github/workflows/image-security.yml"
 
 
 def test_required_static_job_blocks_on_workflow_lint() -> None:
@@ -190,9 +194,14 @@ def test_semgrep_and_trufflehog_steps_pass_fail_on_findings() -> None:
     for name in ("Emit semgrep SARIF", "Emit trufflehog SARIF"):
         assert "--fail-on-findings" in _step("ci.yml", "security", name)["run"]
     # Evidence uploads still run after a failing scan.
-    for step in _steps("ci.yml", "security"):
-        if str(step.get("name", "")).startswith("Upload semgrep"):
-            assert "always()" in step["if"]
+    uploads = [
+        step
+        for step in _steps("ci.yml", "security")
+        if str(step.get("name", "")).startswith("Upload semgrep")
+    ]
+    assert uploads
+    for step in uploads:
+        assert "always()" in step["if"]
 
 
 def test_image_scan_fails_on_unwaived_findings_and_checks_waiver_expiry() -> None:
@@ -214,7 +223,7 @@ def test_docs_only_guard_requires_skips_only_for_docs_only_prs() -> None:
 
     def run(event: str, code: str, skipped: set[str]) -> int:
         results: dict[str, Any] = {n: {"result": "success"} for n in needs}
-        for name in skipped:
+        for name in skipped & set(needs):
             results[name] = {"result": "skipped"}
         results["changes"] = {"result": "success", "outputs": {"code": code, "image_only": "false"}}
         return subprocess.run(
@@ -255,18 +264,20 @@ def test_dockerignore_is_an_allow_list_covering_every_copy_source() -> None:
     ]
     assert patterns[0] == "*"
     allowed = {p.removeprefix("!") for p in patterns if p.startswith("!")}
-    for name in ("Dockerfile", "Dockerfile.analyzers"):
-        for line in (REPO_ROOT / "docker" / name).read_text(encoding="utf-8").splitlines():
-            if not line.startswith("COPY ") or "--from=" in line:
-                continue
-            for source in line.split()[1:-1]:
-                top = source.removeprefix("./")
-                assert any(
-                    top == a
-                    or top == a.removesuffix("/**")
-                    or top.startswith(a.removesuffix("/**").rstrip("/") + "/")
-                    for a in allowed
-                ), f"{name} COPYs {source}, which .dockerignore drops"
+    missing = [
+        (name, source)
+        for name in ("Dockerfile", "Dockerfile.analyzers")
+        for line in (REPO_ROOT / "docker" / name).read_text(encoding="utf-8").splitlines()
+        if line.startswith("COPY ") and "--from=" not in line
+        for source in line.split()[1:-1]
+        if not any(
+            source.removeprefix("./") == a
+            or source.removeprefix("./") == a.removesuffix("/**")
+            or source.removeprefix("./").startswith(a.removesuffix("/**").rstrip("/") + "/")
+            for a in allowed
+        )
+    ]
+    assert not missing, f"{missing[0][0]} COPYs {missing[0][1]}, which .dockerignore drops"
 
 
 def test_classifier_runs_from_the_base_blob_on_pull_requests() -> None:
@@ -341,12 +352,14 @@ def test_main_push_runs_of_artifact_publishers_are_never_cancelled(workflow: str
     key = group["group"]
     assert "github.sha" in key, f"{workflow}: non-PR runs must not share a concurrency group"
     cancel = group["cancel-in-progress"]
-    if workflow == "ci-cd.yml":
-        assert cancel is False
-        assert "github.sha" in key
-    else:
-        assert cancel == "${{ github.event_name == 'pull_request' }}"
-        assert "github.event_name == 'pull_request' && github.ref || github.sha" in key
+    assert (
+        cancel is False
+        if workflow == "ci-cd.yml"
+        else cancel == "${{ github.event_name == 'pull_request' }}"
+    ), f"{workflow}: unexpected cancel-in-progress {cancel!r}"
+    assert workflow == "ci-cd.yml" or (
+        "github.event_name == 'pull_request' && github.ref || github.sha" in key
+    ), f"{workflow}: PR runs must share a per-ref group and fall back to the SHA"
 
 
 def test_artifact_publishing_workflows_are_all_covered() -> None:
@@ -363,11 +376,15 @@ def test_artifact_publishing_workflows_are_all_covered() -> None:
 def test_commit_keyed_image_builds_are_not_cancelled_by_a_newer_merge() -> None:
     """A shared group cancelled queued builds of older merges (run 43027933983, #1363)."""
     ci_cd = load_workflow("ci-cd.yml")
-    for name, spec in ci_cd["jobs"].items():
-        group = spec.get("concurrency")
-        if group is not None:
-            assert group["cancel-in-progress"] is False, name
-            assert "github.sha" in group["group"] or name == "promote", name
+    groups = [
+        (name, spec["concurrency"])
+        for name, spec in ci_cd["jobs"].items()
+        if spec.get("concurrency") is not None
+    ]
+    assert groups
+    for name, group in groups:
+        assert group["cancel-in-progress"] is False, name
+        assert "github.sha" in group["group"] or name == "promote", name
 
 
 @pytest.mark.parametrize(
@@ -410,6 +427,96 @@ def test_every_mutable_tag_writer_is_serialised_and_guarded_against_stale_commit
         run = step["run"]
         assert run.count("imagetools create") == 2, "slim and analyzers move as one step"
         assert "set -euo pipefail" in run
-        guard = run.index('"${tip}" != "${GITHUB_SHA}"')
+        guard = run.index('"${tip}" != "${BUILT_SHA}"')
         assert guard < run.index("imagetools create"), "tip check precedes any retag"
         assert "Promotion skipped" in run
+
+
+def _all_step_text(spec: dict[str, Any]) -> str:
+    return "\n".join(
+        [str(step.get("run", "")) for step in spec.get("steps") or []]
+        + [str(step.get("env") or {}) for step in spec.get("steps") or []]
+        + [str(step.get("with") or {}) for step in spec.get("steps") or []]
+    )
+
+
+def test_changed_tests_does_not_run_when_the_base_is_main() -> None:
+    fast = job(load_workflow("ci.yml"), "changed-tests")
+    condition = str(fast.get("if", ""))
+    assert "github.event_name == 'pull_request'" in condition
+    assert "github.base_ref != 'main'" in condition
+
+
+def test_pull_request_run_uploads_the_tested_tree_proof() -> None:
+    static = job(load_workflow("ci.yml"), "static")
+    upload = next(
+        step
+        for step in static["steps"]
+        if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+        and (step.get("with") or {}).get("name") == "ci-tree-proof"
+    )
+    assert "ci-tree-proof.json" in str(upload["with"]["path"])
+    text = _all_step_text(static)
+    assert 'git rev-parse "HEAD^{tree}"' in text
+    assert "needs.test.result" in text
+    assert "needs.coverage-gate.result" in text
+
+
+def test_push_to_main_skips_the_suite_and_reuses_coverage_for_the_same_tree() -> None:
+    ci = load_workflow("ci.yml")
+    test_job = job(ci, "test")
+    test_steps = test_job["steps"]
+    test_text = _all_step_text(test_job)
+    assert "scripts/ci_tree_reuse.py" in test_text
+    assert "actions" in (test_job.get("permissions") or {})
+    shard = next(step for step in test_steps if step.get("run") == "make test")
+    assert "steps.tree_reuse.outputs.reuse != 'true'" in str(shard.get("if", ""))
+    assert any(
+        "steps.tree_reuse.outputs.reuse == 'true'" in str(step.get("if", ""))
+        and "::notice" in str(step.get("run", ""))
+        for step in test_steps
+    )
+
+    gate_job = job(ci, "coverage-gate")
+    gate_steps = gate_job["steps"]
+    gate_text = _all_step_text(gate_job)
+    assert "scripts/ci_tree_reuse.py" in gate_text
+    gate_run = next(step for step in gate_steps if step.get("run") == "make coverage-gate")
+    assert "steps.tree_reuse.outputs.reuse != 'true'" in str(gate_run.get("if", ""))
+    assert "mergecraft-coverage-json" in gate_text
+    assert "source_run_id" in gate_text
+    assert any(
+        "steps.tree_reuse.outputs.reuse == 'true'" in str(step.get("if", ""))
+        and "::notice" in str(step.get("run", ""))
+        for step in gate_steps
+    )
+    assert any(
+        (step.get("with") or {}).get("name") == "mergecraft-coverage-json"
+        for step in gate_steps
+        if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+    )
+
+
+def test_ci_cd_starts_on_ci_completion_for_a_main_push_instead_of_polling() -> None:
+    doc = load_workflow("ci-cd.yml")
+    triggers = workflow_on(doc)
+    assert isinstance(triggers, dict)
+    workflow_run = triggers.get("workflow_run")
+    assert isinstance(workflow_run, dict), "ci-cd.yml needs a workflow_run trigger"
+    assert as_list(workflow_run.get("workflows")) == ["CI"]
+    assert "completed" in as_list(workflow_run.get("types"))
+    assert workflow_run.get("branches") == ["main"]
+    push = triggers.get("push") or {}
+    assert "main" not in as_list(push.get("branches"))
+    verify = job(doc, "verify")
+    text = _all_step_text(verify) + "\n" + str(verify.get("if", ""))
+    unguarded_waits = [
+        step
+        for step in verify["steps"]
+        if "scripts/ci_wait_for_ci_run.sh" in str(step.get("run", ""))
+        and "github.ref != 'refs/heads/main'" not in str(step.get("if", ""))
+    ]
+    assert unguarded_waits == []
+    assert "workflow_run.conclusion == 'success'" in text
+    assert "workflow_run.event == 'push'" in text
+    assert "workflow_run.head_branch == 'main'" in text

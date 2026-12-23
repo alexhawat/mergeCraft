@@ -1,0 +1,12 @@
+{
+  "findings": [
+    {
+      "path": "src/mergecraft/friend/hosted_preview.py",
+      "start_line": 1,
+      "end_line": 1,
+      "severity": "Major",
+      "category": "Functional Correctness",
+      "message": "stub: clean PR false positive"
+    }
+  ]
+}

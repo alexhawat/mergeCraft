@@ -19,9 +19,11 @@ def _read_line(process: subprocess.Popen[str]) -> str:
     with selectors.DefaultSelector() as selector:
         selector.register(process.stdout, selectors.EVENT_READ)
         while True:
-            assert selector.select(timeout=10), "corpus worker did not report progress"
+            if not selector.select(timeout=10):
+                raise AssertionError("corpus worker did not report progress")
             char = os.read(process.stdout.fileno(), 1)
-            assert char, "corpus worker exited before reporting progress"
+            if not char:
+                raise AssertionError("corpus worker exited before reporting progress")
             if char == b"\n":
                 return line.decode()
             line.extend(char)
@@ -56,7 +58,7 @@ print("ready", flush=True)
 """
     processes: list[subprocess.Popen[str]] = []
     try:
-        for _ in range(2):
+        for expected_lines in (("calling", "building"), ("calling",)):
             process = subprocess.Popen(
                 [sys.executable, "-c", worker, str(tmp_path)],
                 cwd=Path(__file__).resolve().parents[2],
@@ -66,9 +68,9 @@ print("ready", flush=True)
                 text=True,
             )
             processes.append(process)
-            assert _read_line(process) == "calling"
-            if len(processes) == 1:
-                assert _read_line(process) == "building"
+            assert expected_lines
+            for expected in expected_lines:
+                assert _read_line(process) == expected
 
         first, second = processes
         with pytest.raises(subprocess.TimeoutExpired):

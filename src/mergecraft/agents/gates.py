@@ -17,6 +17,7 @@ from loguru import logger
 
 from mergecraft.analyzers.run import REQUIRED_CHECK_SATISFIED_STATUSES
 from mergecraft.classify.blast_radius import GATE_ORDER, SIGNAL_MISSING_CATEGORY
+from mergecraft.evidence.coverage import fresh_approval_gap
 from mergecraft.evidence.gate_policy import (
     DEFAULT_GATE_POLICIES,
     NAMED_GATE_POLICY_ROWS,
@@ -39,6 +40,7 @@ if TYPE_CHECKING:
 
     from mergecraft.analyzers.finding import Finding
     from mergecraft.analyzers.manifest import TrustTier
+    from mergecraft.evidence.packet import ReapprovalSection
     from mergecraft.mcp.context import ToolContext
     from mergecraft.utils.status_checks import Conclusion
 
@@ -258,6 +260,9 @@ def decide_approval(
     *,
     run_succeeded: bool,
     tier: TrustTier,
+    accepted_verdict: AcceptedVerdict | None = None,
+    carry_over: ReapprovalSection | None = None,
+    merge_group_proof: None = None,
 ) -> Conclusion: ...
 
 
@@ -268,15 +273,31 @@ def decide_approval(
     run_succeeded: bool,
     tier: TrustTier,
     accepted_verdict: AcceptedVerdict | None,
+    carry_over: ReapprovalSection | None = None,
+    merge_group_proof: None = None,
 ) -> PacketDecision: ...
 
 
+@overload
 def decide_approval(
-    findings: Union[list[Finding], MergeEvidencePacket],  # noqa: UP007
+    findings: None = None,
     *,
     run_succeeded: bool,
-    tier: TrustTier,
+    merge_group_proof: list[str],
+    tier: TrustTier = "untrusted",
+    accepted_verdict: None = None,
+    carry_over: None = None,
+) -> Conclusion: ...
+
+
+def decide_approval(
+    findings: Union[list[Finding], MergeEvidencePacket, None] = None,  # noqa: UP007
+    *,
+    run_succeeded: bool,
+    tier: TrustTier = "untrusted",
     accepted_verdict: AcceptedVerdict | None = None,
+    carry_over: ReapprovalSection | None = None,
+    merge_group_proof: list[str] | None = None,
 ) -> Union[Conclusion, PacketDecision]:  # noqa: UP007
     """Pure structural approval verdict - finding list or merge-evidence packet (D5, D12-D14, #41).
 
@@ -342,18 +363,45 @@ def decide_approval(
     W9 closed-action vocabulary can then derive ``auto_merge`` only after
     further positive evidence (blast-radius lane, trajectory clean, …).
 
+    A merge-group proof uses the third overload: ``merge_group_proof`` is the
+    source-approval list :func:`mergecraft.merge_queue.prove_merge_group`
+    returns. The verdict is ``success`` only when the proof holds and the run
+    succeeded, and ``failure`` otherwise. A re-approval skip passes its
+    :class:`ReapprovalSection` as ``carry_over``; the carry-over conditions live
+    here so no other module writes an approval ``success``.
+
     The function is pure: no I/O, no logging, no module state. The merge-evidence
     plan's W2 (#41) and W9 (#46) call this function without re-shaping; the
     signature is the contract.
     """
+    if merge_group_proof is not None:
+        return _decide_merge_group_approval(
+            merge_group_proof,
+            run_succeeded=run_succeeded,
+        )
+    if findings is None:
+        msg = "decide_approval requires findings, a packet or a merge_group_proof"
+        raise TypeError(msg)
     if isinstance(findings, MergeEvidencePacket):
         return _decide_approval_from_packet(
             findings,
             run_succeeded=run_succeeded,
             tier=tier,
             accepted_verdict=accepted_verdict,
+            carry_over=carry_over,
         )
     return _decide_approval_from_findings(findings, run_succeeded=run_succeeded, tier=tier)
+
+
+def _decide_merge_group_approval(
+    proof: list[str],
+    *,
+    run_succeeded: bool,
+) -> Conclusion:
+    """Merge-group approval: ``success`` only for a proven, completed queue layer."""
+    if not run_succeeded or not proof:
+        return "failure"
+    return "success"
 
 
 def _decide_approval_from_findings(
@@ -380,6 +428,7 @@ def _decide_approval_from_packet(
     run_succeeded: bool,
     tier: TrustTier,
     accepted_verdict: AcceptedVerdict | None,
+    carry_over: ReapprovalSection | None = None,
 ) -> PacketDecision:
     """Packet-aware structural approval decision (#41, W2.2, W2.3).
 
@@ -451,11 +500,48 @@ def _decide_approval_from_packet(
     # never into upgrading a computed ``neutral``/``failure`` to ``success``.
     if conclusion == "success" and packet.agent_terminal_verdict == "request_changes":
         conclusion = "neutral"
+    triage_tier = packet.triage.tier if packet.triage is not None else None
+    if triage_tier in {"skip", "lite"} and conclusion == "success":
+        # No full review ran (none at all for ``skip``, one capped call for ``lite``), so
+        # mergeCraft never grants approval for it; a human does. A ``failure`` is kept.
+        lead = (
+            "no LLM review ran (triage tier skip)"
+            if triage_tier == "skip"
+            else "a lite review is one capped LLM call, not a full review (triage tier lite)"
+        )
+        conclusion = "neutral"
+        reason = f"{lead}; approval is left to a human"
+    else:
+        reason = _packet_decision_reason(
+            conclusion, packet, tier=tier, verdict_missing=verdict_missing
+        )
+    # A successful process or a bound verdict cannot stand in for read evidence.
+    # This applies even to a warning-only run. A trusted skip below carries its
+    # own prior proof and does not purport to be a fresh review.
+    if conclusion == "success" and (gap := fresh_approval_gap(packet.coverage)) is not None:
+        conclusion = "neutral"
+        reason = f"neutral: missing or incomplete changed-line coverage ({gap})"
+    if (
+        triage_tier == "skip"
+        and carry_over is not None
+        and conclusion != "failure"
+        and run_succeeded
+        and tier == "trusted"
+        and packet.reviewed_head_sha == carry_over.head_sha
+    ):
+        # A re-approval (#1284) reuses a trusted pass on a head whose only PR-authored
+        # change since is proven changelog prose. No new finding exists to attest to,
+        # so the verdict is the prior one, carried over and stated as such. A
+        # ``failure`` (any blocker) is never softened, and an untrusted, crashed or
+        # unbound run falls through to the skip clamp above.
+        conclusion = "success"
+        reason = (
+            f"re-approved: the mergeCraft pass on {carry_over.prior_head_sha} "
+            f"carries over ({carry_over.prior_url})"
+        )
     return PacketDecision(
         verdict=conclusion,
-        reason=_packet_decision_reason(
-            conclusion, packet, tier=tier, verdict_missing=verdict_missing
-        ),
+        reason=reason,
         decided_by="mergecraft.agents.gates.decide_approval",
     )
 

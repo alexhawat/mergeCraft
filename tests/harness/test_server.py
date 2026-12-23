@@ -68,6 +68,7 @@ def test_dummy_api_key_is_accepted_only_by_test_server(provider_harness) -> None
         "opencode_serve.py",
         "opencode_tool_parts.py",
     }
+    assert harness_sources
     for path in harness_sources:
         assert "sk-mergecraft-test" not in path.read_text(encoding="utf-8"), path.name
 

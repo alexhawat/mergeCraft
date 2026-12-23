@@ -52,7 +52,7 @@ Examples:
 |---------|-----------|
 | Learnings seed / bundled-skills install failure | Warn and continue without that feature |
 
-`mergecraft config validate` parses every contributing configuration file and
+The experimental `mergecraft config validate` parses every contributing configuration file and
 validates the migrated, merged result. A valid local overlay does not hide
 malformed committed YAML. Files replaced by an explicit `--config` or existing
 `MERGECRAFT_CONFIG` are not contributors; local overlays do not contribute in
@@ -204,9 +204,9 @@ Both checks fail closed: no `file://` URI is emitted and no bytes are read from 
 ## Retired preview configuration
 
 The unused `autoMergeEnabled` and `signedCommits` settings (including their
-snake-case aliases) and preview `orchestrator`, `pipeline`, and
-`operatorPipeline` settings are removed from the runtime model and new
-scaffolds. Existing configurations still load: these exact keys are discarded,
+snake-case aliases), the `verifyBehavior` / `verify_behavior` block, and preview
+`orchestrator`, `pipeline`, and `operatorPipeline` settings are removed from the
+runtime model and new scaffolds. Existing configurations still load: these exact keys are discarded,
 and non-default values produce a warning. Unknown keys still fail validation.
 
 `review.roundBudgets.multipliers` must contain at least one value, each greater

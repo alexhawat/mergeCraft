@@ -10,7 +10,7 @@ Contributor setup, make targets, and PR expectations for mergeCraft itself.
 make setup
 ```
 
-Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/) ([`docs/dev/python-version-floor.md`](../docs/dev/python-version-floor.md)).
+Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/) ([`docs/python-version-floor.md`](../docs/python-version-floor.md)).
 
 `make setup` and all Makefile targets use a dedicated project virtualenv at
 `.venv-dev` (via `UV_PROJECT_ENVIRONMENT` in the Makefile). This keeps the dev
@@ -28,8 +28,12 @@ make ci
 ```
 
 `make lint` includes **test honesty** checks (`make lint-test-honesty`) that block
-fixed sleeps, flake masking, conditional-only assertions, and related patterns in
-`tests/`. See [`docs/dev/test-honesty.md`](../docs/dev/test-honesty.md).
+fixed sleeps, flake masking, conditional-only assertions, broad
+`pytest.raises(Exception)` / `BaseException` calls, and related patterns in
+`tests/`. The test-honesty, text-only-test and pyright-test-error baselines only
+shrink; `make lint` checks them against the base, and `make test-honesty-prune`
+drops stale entries (it never adds). See
+[`docs/test-honesty.md`](../docs/test-honesty.md).
 
 `make test` runs the unit and mocked-integration suite — **no API keys or secrets required**.
 Live-provider tests are excluded by default (`-m "not integration"`).
@@ -129,9 +133,12 @@ self-review's session.
 
 On a code PR these fail the required checks, not just a side job:
 actionlint and zizmor (`Static checks (py3.14)`, which
-`Verify (static + build py3.14)` requires), npm audit, semgrep
-and trufflehog (`Verify (security audit py3.14)`), and the Trivy image scans
-(`static` needs `image-scan-slim` and `image-scan-analyzers`). Docs-only PRs skip
+`Verify (static + build py3.14)` requires), and npm audit, semgrep
+and trufflehog (`Verify (security audit py3.14)`). The Trivy image scans
+(`image-scan-slim`, `image-scan-analyzers`) still run and fail their own check
+on an unwaived HIGH or CRITICAL finding, but they are not required by
+`static`; the release pipeline's `sbom-scan` job and the nightly
+`image-security.yml` schedule are the blocking image gates. Docs-only PRs skip
 the image builds and scans. To accept a semgrep, trufflehog or npm-audit finding,
 add a `[[waiver]]` entry to `.github/scanner-waivers.toml` with a justification
 and an expiry at most 90 days out; image CVEs go in `.trivyignore` as before.
@@ -226,8 +233,9 @@ protection and the self-review CI wait need no settings changes.
 Both final gates require the complete static matrix, test shards, security
 matrix, coverage gate, lock/toolchain, deployment candidate verification,
 structural evaluation, root-container privilege, privileged proofs, keyless
-integration on both Python versions, Action E2E and both image scans. Failure,
-cancellation, or an unexpected skip fails the gate, even if static checks pass.
+integration on both Python versions and Action E2E. Failure, cancellation, or
+an unexpected skip fails the gate, even if static checks pass. The image scans
+report separately as non-required checks.
 
 The existing skip policy is unchanged: documentation-only PRs run docs checks
 and skip image builds, image scans, structural evaluation, root-container
@@ -245,8 +253,8 @@ checks and ``mergecraft review``, strict and without a bypass. ``protect-main``
 requires a pull request and resolved review threads, but no approving review is
 required (``required_approving_review_count: 0``, ``require_code_owner_review:
 false``); the repository's admin role can still bypass that pull-request
-requirement (``bypass_mode: always``). See ``docs/ci-tiers.md`` § What gates a
-merge.
+requirement (``bypass_mode: always``) until the operator applies the ruleset
+policy checklist below. See ``docs/ci-tiers.md`` § What gates a merge.
 
 A workflow that fails at startup (`startup_failure`) may produce no check
 runs, for example when reusable-workflow permissions are incompatible. Missing
@@ -262,10 +270,18 @@ rulesets (`protect-main`, `require-ci-on-main`, `protect-test`,
 target, ref include/exclude, and every rule with its parameters (required
 status-check contexts, the strict up-to-date policy, pull-request review
 settings, `deletion`, `non_fast_forward`). Lists are sorted, so ordering never
-counts as drift; ids, timestamps, links and bypass actors are left out
-(bypass actors are only returned to callers with write access, and they are not a
-rule a pull request can fix). Read them with
-``gh api repos/<owner>/<repo>/rulesets/<id>``.
+counts as drift; ids, timestamps, links and bypass actors are left out of the
+expectation file (bypass actors are only returned to callers with write access).
+Read them with ``gh api repos/<owner>/<repo>/rulesets/<id>``.
+
+`.github/rulesets.policy.json` records the merge policy: `protect-test` and
+`protect-main` must allow `merge` only and have no bypass actor.
+`scripts/check_ruleset_drift.py --check` checks the expectation's allowed merge
+methods against the policy and, when the API returns `bypass_actors`, the live
+payload too. When the API returns no `bypass_actors` field for a ruleset it
+prints "bypass not verifiable with this token" and does not fail that part.
+Until the operator applies the changes below, the scheduled drift job reports
+the policy gap; it is not a required check, so nothing wedges.
 
 `.github/workflows/ruleset-drift.yml` runs
 `scripts/check_ruleset_drift.py --check` on push to `main`, daily, and on
@@ -289,6 +305,26 @@ git add .github/rulesets.expected.json && git commit
 
 Also update `scripts/ci_required_verify_checks.txt` if the Verify contexts
 changed.
+
+### Ruleset policy: operator checklist
+
+The live rulesets still need these changes by the repository operator (an
+agent never edits a live ruleset):
+
+1. Set the allowed merge methods of `protect-test` and `protect-main` to
+   `merge` only.
+2. Remove `protect-main`'s `always` admin bypass (`bypass_mode: always`). An
+   emergency bypass is added for the emergency and removed after it.
+3. Run `uv run python scripts/check_ruleset_drift.py --write` and commit
+   `.github/rulesets.expected.json` in a pull request.
+4. Attach the admin-token `gh api repos/alexhawat/mergeCraft/rulesets/<id>`
+   output of both rulesets to that pull request as evidence.
+5. Remove the stale Dependabot update job for `/meat_python_plus` in the
+   repository's Dependabot settings.
+
+`protect-dep-test` is the operator's choice and is not in the policy. The
+scheduled `ruleset-drift.yml` job reports the gap until the changes are live;
+it is not a required PR check.
 
 `make lint` now includes ``scripts/check_called_workflow_permissions.py`` to catch
 the permissions mismatch at authoring time.
@@ -381,9 +417,13 @@ that can merge into `main`: a pull request into `main` from any other branch
 fails the required `Merge source (test only)` check.
 
 - **What runs on your pull request.** The mergeCraft review, and
-  `Verify (test tier)`: `make lint`, `make typecheck` and `make test` on one
-  Python version. Run `make ci` locally before you open it; the full CI runs
-  once, on the promotion pull request.
+  `Verify (test tier)`: three parallel work jobs cover `make lint`,
+  `make typecheck`, `make evals-check` and `make pyright-new-tests` against the
+  pull request's base, plus the unit suite on Python 3.11 and on Python 3.14.
+  `Verify (test tier)` is their aggregate and fails unless every work job
+  succeeded (or was skipped for a documentation-only change). Run `make ci`
+  locally before you open it; the full CI runs once, on the promotion pull
+  request.
 - **What lets it merge.** The `protect-test` ruleset: a pull request, a
   passing `mergecraft review` and a passing `Verify (test tier)`. No approving
   review is required and the branch need not be up to date. The ruleset has no
@@ -437,8 +477,9 @@ lists which workflows run for it.
   between assets and code. A host that dictates where its files live keeps them
   there (`.claude-plugin/` and `commands/` at the repository root for Claude Code,
   `.github/skills/` for Copilot) and its `integrations/<host>/README.md` points at
-  them. Generated Agent Skills packages live in `skills/<harness>/` and are never
-  edited by hand. See [`integrations/README.md`](../integrations/README.md) for where a
+  them. The generated Agent Skills package is `skills/shared/mergecraft/SKILL.md` and is
+  never edited by hand; OpenCode and Hermes packages are built only as release assets
+  (`mergecraft-skill-<harness>.tar.gz`). See [`integrations/README.md`](../integrations/README.md) for where a
   new integration goes.
 
 ## Notes

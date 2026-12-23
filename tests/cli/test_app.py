@@ -16,7 +16,7 @@ def test_cli_help() -> None:
     assert "init" in result.stdout
     assert "auth" in result.stdout
     assert "review" in result.stdout
-    assert "watch" not in result.stdout
+    assert "findings" not in result.stdout
     assert "friend" not in result.stdout
     assert "diff-review" not in result.stdout
     assert "gha" not in result.stdout
@@ -25,8 +25,9 @@ def test_cli_help() -> None:
 def test_cli_help_all_lists_experimental_commands() -> None:
     result = runner.invoke(app, ["--help-all"])
     assert result.exit_code == 0
-    assert "watch" in result.stdout
+    assert "findings" in result.stdout
     assert "friend" in result.stdout
+    assert "watch" not in result.stdout
     assert "diff-review" not in result.stdout
     assert "gha" not in result.stdout
 

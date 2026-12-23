@@ -37,7 +37,7 @@ Remove it from the required checks first (below).
 
    `--scope both` deletes the Actions secret and blanks the entry in your local `.env`. It
    clears both the flat secret the workflow names and the indexed
-   `LLM_PROVIDER_<N>_*` key. If you added a Logfire token, clear it with
+   `LLM_PROVIDER_<N>_*` key. If you added a Logfire token, clear it with the experimental
    `mergecraft tracing logfire disable --scope both`. A secret you created by
    hand is removed with `gh secret delete <NAME>`.
 
@@ -72,7 +72,7 @@ mergeCraft can also be installed into coding agents. Remove what you added:
 - **MCP server:** delete the `mergecraft` server entry from the host's MCP
   config ([MCP](mcp.md)).
 - **OpenCode:** delete the commands, subagent, plugin and MCP block that
-  `mergecraft opencode install` wrote ([OpenCode](opencode.md)).
+  the experimental `mergecraft opencode install` wrote ([OpenCode](opencode.md)).
 - **Claude plugin:** remove the plugin from your Claude Code installation.
 
 ## What stays behind

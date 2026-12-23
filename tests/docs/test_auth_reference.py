@@ -63,9 +63,9 @@ def _recommended_model_column_index(header: list[str]) -> int:
 
 def _auth_subcommands() -> set[str]:
     names: set[str] = set()
-    for command in auth_app.registered_commands:
-        if command.hidden:
-            continue
+    commands = [command for command in auth_app.registered_commands if not command.hidden]
+    assert commands
+    for command in commands:
         assert command.name, "unnamed auth subcommand"
         names.add(command.name)
     return names

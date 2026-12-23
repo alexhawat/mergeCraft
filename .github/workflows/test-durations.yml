@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT
-# Weekly regeneration of `.test_durations` (least-duration CI sharding input).
-# Read-only on purpose: the refreshed file is uploaded as an artifact for a
-# maintainer to commit; this workflow never pushes or opens PRs.
+# Weekly regeneration of the untracked `.test_durations` CI cache (least-duration
+# sharding input). The file is validated against the 95% coverage rule and saved
+# with actions/cache/save on the default branch; this workflow never pushes,
+# opens a pull request or uploads an artifact for a maintainer to commit.
 name: Test durations
 
 on:
@@ -11,7 +12,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
   group: test-durations
@@ -31,46 +31,18 @@ jobs:
           python-version: "3.14"
         env:
           MERGECRAFT_UV_EXTRAS: tracing
-      - name: Measure coverage of the committed file
-        id: before
-        run: |
-          uv run --extra dev --extra tracing pytest tests -q --collect-only -p no:randomly \
-            -m "not integration" | grep '::' > collected-ids.txt
-          python - <<'PY' >> "$GITHUB_OUTPUT"
-          import json
-          ids = {line.strip() for line in open("collected-ids.txt")}
-          known = set(json.load(open(".test_durations")))
-          print(f"covered={len(ids & known)}")
-          PY
       - name: Regenerate durations
         # Test failures must not stop the timing run; pytest-split still stores
         # every executed case's duration.
         continue-on-error: true
         run: make test-durations
-      - name: Summarise coverage
-        env:
-          COVERED_BEFORE: ${{ steps.before.outputs.covered }}
-        run: |
-          python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json, os
-          ids = {line.strip() for line in open("collected-ids.txt")}
-          new = json.load(open(".test_durations"))
-          before = int(os.environ["COVERED_BEFORE"])
-          total = len(ids)
-          after = len(ids & set(new))
-          print("## Test durations refresh")
-          print(f"- Collected ids: {total}")
-          print(f"- Covered by committed file: {before} ({before / total:.1%})")
-          print(f"- Covered by regenerated file: {after} ({after / total:.1%})")
-          print(f"- Recorded time: {sum(new.values()):.0f}s")
-          if before / total < 0.95:
-              print()
-              print("> The committed `.test_durations` covers under 95% of collected ids.")
-              print("> Download the artifact and commit it to rebalance the CI shards.")
-          PY
-      - name: Upload regenerated durations
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - name: Validate regenerated durations
+        # The 95% coverage rule and scanner-marker check live here now that the
+        # file is an untracked cache.
+        run: uv run --extra dev --extra tracing python scripts/check_test_durations.py
+      - name: Save durations cache
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          name: test-durations
           path: .test_durations
-          if-no-files-found: error
+          key: test-durations-${{ runner.os }}-${{ hashFiles('pyproject.toml', 'uv.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}

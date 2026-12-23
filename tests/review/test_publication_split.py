@@ -107,10 +107,10 @@ def _tool_names(ctx: ToolContext) -> set[str]:
     for attr in dir(server_mod):
         if not (attr.startswith("build_") and attr.endswith("_tools")):
             continue
-        builder = getattr(server_mod, attr)
+        builder: Any = getattr(server_mod, attr)
         if not callable(builder):
             continue
-        specs = builder(ctx)
+        specs: Any = builder(ctx)
         names.update(spec.name for spec in specs)
     return names
 
@@ -198,19 +198,17 @@ async def test_publication_requires_a_validated_submission(tmp_path: Path) -> No
     except Exception as exc:
         caught = exc
 
-    if caught is not None:
-        message = str(caught).lower()
-        assert "submission" in message or "validat" in message, (
-            f"publisher error must name the missing validated submission, got {caught!r}"
-        )
-        assert getattr(ctx.tool_state, "terminal_submission", None) is None
-        assert github.review_payloads == []
-        return
-
-    assert isinstance(outcome, ToolResult)
-    assert outcome.is_error is True
-    text = _error_text(outcome).lower()
-    assert "submission" in text or "validat" in text
+    tool_outcome = outcome if isinstance(outcome, ToolResult) else None
+    message = (
+        str(caught).lower()
+        if caught is not None
+        else (_error_text(tool_outcome).lower() if tool_outcome is not None else "")
+    )
+    assert "submission" in message or "validat" in message, (
+        f"publisher error must name the missing validated submission, got {caught!r}"
+    )
+    assert caught is not None or tool_outcome is not None
+    assert tool_outcome is None or tool_outcome.is_error is True
     assert getattr(ctx.tool_state, "terminal_submission", None) is None
     assert github.review_payloads == []
 
@@ -234,6 +232,7 @@ async def test_body_only_unapproved_legacy_review_does_not_github_approve(
         "approved": False,
     }
     mapped = _legacy_params_to_submission(params)
+    assert mapped is not None
     assert mapped["verdict"] != "approve", (
         "body-only approved=false must not fall through to verdict=approve"
     )
@@ -246,8 +245,7 @@ async def test_body_only_unapproved_legacy_review_does_not_github_approve(
         f"body-only approved=false must not GitHub-APPROVE, got {github.review_payloads!r}"
     )
     submission = getattr(ctx.tool_state, "terminal_submission", None)
-    if submission is not None:
-        assert submission.verdict != "approve"
+    assert submission is None or submission.verdict != "approve"
 
 
 @pytest.mark.asyncio
@@ -318,13 +316,12 @@ async def test_stale_approve_replay_does_not_github_approve_after_blocker(
         "stale approve replay must not GitHub-APPROVE after a confirmed blocker, "
         f"got {github.review_payloads!r}"
     )
-    if not result.is_error:
-        text = _error_text(result).lower()
-        assert "skip" in text or "reject" in text, (
-            "create_pull_request_review must error or skip/reject publication "
-            "when a confirmed blocker now stands; "
-            f"got success: {result.content!r}"
-        )
+    error_text = _error_text(result).lower() if not result.is_error else ""
+    assert result.is_error or "skip" in error_text or "reject" in error_text, (
+        "create_pull_request_review must error or skip/reject publication "
+        "when a confirmed blocker now stands; "
+        f"got success: {result.content!r}"
+    )
     approval = ctx.tool_state.approval
     assert approval is None or approval.would_approve is False, (
         "second call must not record a successful GitHub approve on ApprovalRecord; "
@@ -344,7 +341,9 @@ def test_publisher_is_not_an_mcp_tool(tmp_path: Path) -> None:
     names = _tool_names(ctx)
     assert _PUBLISHER_NAME not in names
     assert publish_pull_request_review.__name__ not in names
-    for spec in (*build_common_tools(ctx), *build_orchestrator_tools(ctx)):
+    all_tools = [*build_common_tools(ctx), *build_orchestrator_tools(ctx)]
+    assert all_tools
+    for spec in all_tools:
         assert spec.execute is not publish_pull_request_review
 
 
@@ -411,6 +410,33 @@ async def test_orchestrator_publishes_a_recorded_verdict_exactly_once(
     assert ctx.tool_state.terminal_publication_failed is False
     assert record.outcome is RunOutcome.passed
     assert record.failure_reason is None
+
+
+@pytest.mark.asyncio
+async def test_a_modeless_review_posted_directly_is_not_posted_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Adopting Review mode hands the run to the orchestrator, which must not repost."""
+    from mergecraft.mcp.review import create_pull_request_review_tool
+    from mergecraft.run_outcome import RunOutcome
+    from tests.support.finalize_harness import run_finalize
+    from tests.support.publication import RecordingReviewGitHub, publication_ctx
+
+    github = RecordingReviewGitHub()
+    ctx = publication_ctx(tmp_path, github=github, trust_tier="trusted")
+    ctx.tool_state.selected_mode = None
+    result = await create_pull_request_review_tool(ctx).execute(
+        {"approved": True, "body": "No blocking issues."}
+    )
+    assert result.is_error is False, result.content[0]["text"]
+    assert ctx.tool_state.selected_mode == "Review"
+    assert len(github.review_payloads) == 1
+
+    record = await run_finalize(ctx, monkeypatch=monkeypatch)
+
+    assert len(github.review_payloads) == 1
+    assert github.dismissals == []
+    assert record.outcome is RunOutcome.passed
 
 
 @pytest.mark.asyncio
@@ -536,7 +562,9 @@ async def test_orchestrator_does_not_republish_over_a_matching_receipt(
     record = await run_finalize(ctx, monkeypatch=monkeypatch)
 
     assert len(github.review_payloads) == 1
-    assert record.outcome is RunOutcome.passed
+    assert record.outcome is RunOutcome.inconclusive
+    assert record.failure_reason is not None
+    assert "incomplete" in record.failure_reason.lower()
 
 
 @pytest.mark.asyncio

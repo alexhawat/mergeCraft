@@ -88,10 +88,9 @@ def test_agents_md_exists_and_teaches_review_not_diff_review_as_primary() -> Non
     assert "mergecraft init" in text, (
         "AGENTS-mergecraft.md must document mergecraft init for consumer setup"
     )
-    if "diff-review" in text:
-        assert "alias" in text.lower(), (
-            "AGENTS-mergecraft.md must describe diff-review as a deprecated alias when mentioned (D10)"
-        )
+    assert "diff-review" not in text or "alias" in text.lower(), (
+        "AGENTS-mergecraft.md must describe diff-review as a deprecated alias when mentioned (D10)"
+    )
 
 
 def test_agents_md_stops_on_interactive_auth() -> None:
@@ -270,6 +269,15 @@ def test_readme_agent_badges() -> None:
         "README must link or badge skills/mergecraft/SKILL.md (RD3.2)"
     )
     assert "llms.txt" in text, "README must link or badge llms.txt (RD3.2)"
+
+
+def test_llms_txt_skill_paths_exist() -> None:
+    """Every skill path named in llms.txt resolves in the checkout."""
+    text = _read(LLMS_TXT)
+    paths = sorted(set(re.findall(r"skills/[A-Za-z0-9_./-]+/SKILL\.md", text)))
+    assert paths, "llms.txt must name at least the source and shared skill paths"
+    missing = [path for path in paths if not (REPO_ROOT / path).is_file()]
+    assert not missing, f"llms.txt names missing skill paths: {missing}"
 
 
 def test_llms_txt_lists_required_urls() -> None:

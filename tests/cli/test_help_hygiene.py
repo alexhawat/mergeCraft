@@ -31,12 +31,15 @@ _PLANNING_ID = re.compile(
 
 def _paths() -> list[tuple[str, ...]]:
     def walk(command: _click.Command, path: tuple[str, ...]) -> list[tuple[str, ...]]:
+        if not isinstance(command, TyperGroup):
+            return [path]
         found = [path]
-        if isinstance(command, TyperGroup):
-            for name in command.list_commands(_click.Context(command)):
-                sub = command.get_command(_click.Context(command), name)
-                assert sub is not None
-                found.extend(walk(sub, (*path, name)))
+        names = command.list_commands(_click.Context(command))
+        assert names
+        for name in names:
+            sub = command.get_command(_click.Context(command), name)
+            assert sub is not None
+            found.extend(walk(sub, (*path, name)))
         return found
 
     return walk(typer.main.get_command(app), ())
@@ -72,7 +75,7 @@ def test_help_has_no_rst_planning_ids_or_foreign_names() -> None:
 
 def test_unknown_command_suggests_once() -> None:
     """A mistyped command prints one suggestion, not the same one twice."""
-    result = CliRunner().invoke(app, ["helth"], env=_ENV)
+    result = CliRunner().invoke(app, ["frined"], env=_ENV)
 
     assert result.exit_code == 2
     assert result.output.count("Did you mean") == 1
@@ -98,10 +101,9 @@ def test_legacy_credential_can_read_stdin_without_echoing_it(tmp_path: Path) -> 
 def test_local_repo_aliases_select_the_same_credential_directory(tmp_path: Path) -> None:
     from mergecraft.cli.startup_env import startup_local_target
 
-    for option in ("--repo", "-r", "--cwd"):
-        assert startup_local_target(app, ["memory", "list", option, str(tmp_path)]) == tmp_path
-    for option in ("--repo-root", "--cwd"):
-        assert (
-            startup_local_target(app, ["evidence", "show", "sample", option, str(tmp_path)])
-            == tmp_path
-        )
+    for option in ("--repo", "--cwd"):
+        assert startup_local_target(app, ["review", option, str(tmp_path)]) == tmp_path
+    assert (
+        startup_local_target(app, ["eval", "detection", "mine", "--repo-root", str(tmp_path)])
+        == tmp_path
+    )

@@ -1,4 +1,4 @@
-"""Resolve a local unified diff for offline ``mergecraft diff-review``."""
+"""Resolve a local unified diff for offline ``mergecraft review``."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from loguru import logger
 from mergecraft.diff import DiffFile, diff_lines, parse_diff
 from mergecraft.diff.quoting import unquote_git_path_bytes
 from mergecraft.utils.credential_files import is_credential_file
-from mergecraft.utils.git_hardening import git_argv
+from mergecraft.utils.git_hardening import run_offline_git, run_offline_git_bytes
 from mergecraft.utils.runtime_artifacts import is_untracked_runtime_artifact
 
 _DEFAULT_BASES = ("main", "master", "develop", "trunk")
@@ -40,18 +40,8 @@ def _run_git(
     cwd: Path,
     timeout_s: float | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    if timeout_s is None:
-        from mergecraft.utils.run_bounds import timeout_for_external_operation
-
-        timeout_s = timeout_for_external_operation("git_diff")
-    return subprocess.run(
-        git_argv(args),
-        cwd=cwd,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=timeout_s,
-    )
+    """Offline git seam used by the diff helpers (patchable in unit tests)."""
+    return run_offline_git(args, cwd=cwd, timeout_s=timeout_s)
 
 
 def detect_default_base(cwd: Path, *, git_dir: Path | None = None) -> str:
@@ -211,15 +201,7 @@ def withhold_new_credential_files(
 
 def _run_git_raw(args: list[str], *, cwd: Path) -> subprocess.CompletedProcess[bytes]:
     """Run git and keep its output as bytes (path listings need not be UTF-8)."""
-    from mergecraft.utils.run_bounds import timeout_for_external_operation
-
-    return subprocess.run(
-        git_argv(args),
-        cwd=cwd,
-        check=False,
-        capture_output=True,
-        timeout=timeout_for_external_operation("git_diff"),
-    )
+    return run_offline_git_bytes(args, cwd=cwd)
 
 
 def _undecodable_notice(raw: bytes) -> str:
@@ -645,11 +627,10 @@ def materialize_diff(
     line_count = 0 if not text.strip() else text.count("\n")
     empty = not text.strip()
     logger.info(
-        "» offline diff ready ({} lines{}{}) → {}",
+        "» offline diff ready ({} lines{}{})",
         line_count,
         f", base={base_ref}" if base_ref else "",
         f", {len(coverage_limitations)} coverage limitation(s)" if coverage_limitations else "",
-        path,
     )
     return DiffMaterialization(
         path=path,
@@ -658,6 +639,24 @@ def materialize_diff(
         empty=empty,
         coverage_limitations=coverage_limitations,
     )
+
+
+def display_diff_path(diff_path: str, *, invocation_root: Path) -> str:
+    """Return the diff path relative to the invocation directory or home."""
+    path = Path(diff_path)
+    try:
+        resolved = path.resolve()
+    except OSError:
+        resolved = path
+    try:
+        return resolved.relative_to(invocation_root.resolve()).as_posix()
+    except ValueError:
+        pass
+    try:
+        home = Path.home().resolve()
+        return f"~/{resolved.relative_to(home).as_posix()}"
+    except (ValueError, OSError, RuntimeError):
+        return str(resolved)
 
 
 def summarize_diff(text: str) -> str:
@@ -684,6 +683,7 @@ def summarize_diff(text: str) -> str:
 __all__ = [
     "DiffMaterialization",
     "detect_default_base",
+    "display_diff_path",
     "git_merge_base_diff",
     "git_merge_base_diff_with_limitations",
     "git_range_diff",

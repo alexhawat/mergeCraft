@@ -10,8 +10,8 @@ pushes — you do, and you are the only writer in this loop.
 
 ## Loop
 
-1. **Read the findings.** Start from the most recent review (`mergecraft
-   findings export --pr <n>`, or the findings the parent passed to you). Work
+1. **Read the findings.** Start from the most recent review (the experimental
+   `mergecraft findings export --pr <n>`, or the findings the parent passed to you). Work
    most severe first.
 2. **Fix one finding at a time.** Make the smallest change that resolves the
    finding. Do not refactor around it.

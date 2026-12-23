@@ -1,4 +1,4 @@
-"""W1.1 — settings-root resolution (wave 16, green after W2)."""
+"""W1.1 — settings-root resolution (wave 16, green after wave W2)."""
 
 from __future__ import annotations
 

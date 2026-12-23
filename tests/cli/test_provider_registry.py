@@ -74,9 +74,10 @@ def test_harness_support_predicate_agrees_with_agent_resolve() -> None:
         "gemini": {"google"},
         "cursor": {"cursor"},
     }
-    labels = ("openai", "anthropic", "google", "cursor", "openrouter")
-    for harness, supported in expected.items():
-        for label in labels:
+    entries = list(expected.items())
+    assert entries
+    for harness, supported in entries:
+        for label in ("openai", "anthropic", "google", "cursor", "openrouter"):
             assert supports(harness, label) is (label in supported), (harness, label)
 
 

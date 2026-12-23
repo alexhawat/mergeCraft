@@ -119,7 +119,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     NODE_OPTIONS=--disable-warning=ExperimentalWarning
 
 # The action runs as root in an ephemeral CI container; Claude Code treats this
-# as a sandbox context. Scoped to the image, so local `mergecraft diff-review`
+# as a sandbox context. Scoped to the image, so local `mergecraft review`
 # (non-root) is unaffected.
 ENV IS_SANDBOX=1
 

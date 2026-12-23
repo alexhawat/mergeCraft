@@ -28,7 +28,9 @@ def test_agent_span_lens_attribute_is_a_lens_id_not_the_mode() -> None:
         "update this test if the dispatch wiring moved"
     )
 
-    for index, block in enumerate(matches[:2], start=1):
+    items = list(enumerate(matches[:2], start=1))
+    assert items
+    for index, block in items:
         assert "lens=" in block, f"call site {index} must pass lens= to agent_run_span"
         assert "selected_mode" not in block, (
             f"call site {index} passes tool_state.selected_mode as lens= — "

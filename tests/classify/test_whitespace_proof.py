@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
+import ast
 import difflib
 
 import pytest
 
 from mergecraft.classify.triage import recognize_whitespace_only, triage_diff
 from mergecraft.config.settings import FastPathSettings
+
+
+def _python_literal_value(source: str) -> object:
+    """Return the literal value assigned in a Python fixture snippet."""
+    module = ast.parse(source)
+    assignment = next(node for node in module.body if isinstance(node, ast.Assign))
+    return ast.literal_eval(assignment.value)
 
 
 def patch(path: str, before: str, after: str, *, context: int = 3) -> str:
@@ -39,15 +47,15 @@ def patch(path: str, before: str, after: str, *, context: int = 3) -> str:
 def test_literal_or_unmodeled_syntax_gets_full_review(
     path: str, before: str, after: str, context: int
 ) -> None:
+    old_value: object = None
+    new_value: object = None
     if path.endswith(".py"):
-        old: dict[str, object] = {}
-        new: dict[str, object] = {}
-        exec(before, old)  # controlled constant fixture
-        exec(after, new)  # verifies the changed runtime value
-        assert old["value"] != new["value"]
+        old_value = _python_literal_value(before)
+        new_value = _python_literal_value(after)
+    assert not path.endswith(".py") or old_value != new_value
     decision = triage_diff(
         patch(path, before, after, context=context),
-        config=FastPathSettings(enabled=True, skip_llm=["whitespace"]),
+        config=FastPathSettings.model_validate({"enabled": True, "skipLlm": ["whitespace"]}),
         head_files={path: after},
     )
     assert decision.tier == "full"

@@ -25,17 +25,17 @@ PRE_COMMIT ?= $(UV) run pre-commit
 # test-integration uses pipefail and PIPESTATUS (bash-only); GNU make defaults to /bin/sh (dash on Ubuntu CI).
 SHELL := /bin/bash
 
-.PHONY: help setup install lockcheck npm-lockcheck lint format typecheck pyright test security security-bandit security-deps \
+.PHONY: help setup install lockcheck npm-lockcheck lint format typecheck pyright test security security-bandit security-deps ci-cost-report \
 	precommit build ci ci-static ci-steps ci-resume ci-reset catalog-check catalog-pins catalog-pins-check docker-build clean \
-	lint-test-honesty \
+	lint-test-honesty test-honesty-prune \
 	mutation-test-decisions \
 	mutation-test-gates \
-	examples example-workflows-check agent-packages agent-packages-check cli-examples cli-examples-check docs docs-check llms llms-check mcp-server-json mcp-server-json-check reference-docs reference-docs-check bench-review eval-skill-corpus eval-cases-sync eval-cases-sync-check eval-gate eval-replay eval-convergence eval-harvest-failures eval-trajectory eval-trajectory-gate shadow-compare \
+	examples example-workflows-check agent-packages agent-packages-check cli-examples cli-examples-check docs docs-check llms llms-check mcp-server-json mcp-server-json-check reference-docs reference-docs-check eval-skill-corpus eval-cases-sync eval-cases-sync-check eval-gate eval-replay eval-convergence eval-harvest-failures eval-trajectory eval-trajectory-gate shadow-compare \
 	review-skill-taxonomy-check review-skill-spec-check \
 	bench-detect evals-check diagrams diagrams-check \
 	test-integration test-integration-live test-otlp-collector test-durations test-durations-check coverage-measure coverage-combine-gate coverage-gate npm-audit workflow-lint \
-	lint-ruff-advisory hook-pins-check pins-check action-pin-check action-pin-staleness-check action-image-digest-check action-image-structure-check action-candidate-check action-images-resolve action-images-verify action-images-publish-canonical action-manifest-prepare action-pin-prepare \
-	tracked-markdown-check dead-code-check import-layer-check hosted-contract
+	lint-ruff-advisory wheel-contents-check test-lowest hook-pins-check pins-check action-pin-check action-pin-staleness-check action-image-digest-check action-image-structure-check action-candidate-check action-images-resolve action-images-verify action-images-publish-canonical action-manifest-prepare action-pin-prepare \
+	tracked-markdown-check hygiene-check dead-code-check import-layer-check hosted-contract
 
 PIPELINE_D2 := docs/diagrams/pipeline.d2
 PIPELINE_LIGHT := docs/assets/diagrams/pipeline-light.svg
@@ -109,6 +109,7 @@ lint: dead-code-check import-layer-check ## Ruff check + formatting + loguru-onl
 	$(UV) run python scripts/check_called_workflow_permissions.py
 	$(MAKE) lint-test-hygiene
 	$(MAKE) lint-test-honesty
+	$(UV) run python scripts/check_test_ratchets.py
 	@$(MAKE) npm-lockcheck
 
 dead-code-check: ## Vulture confidence-60 scan with reviewed contract exceptions
@@ -123,11 +124,18 @@ lint-test-hygiene: ## Block on tautological test patterns (D16)
 lint-test-honesty: ## Block dishonest test patterns (sleeps, flake masking, conditional asserts)
 	$(UV) run python scripts/lint_test_honesty.py
 
+test-honesty-prune: ## Drop stale test-honesty and text-only baseline entries (never adds)
+	$(UV) run python scripts/lint_test_honesty.py --prune-baseline --skip-ruff
+	$(UV) run python scripts/count_text_only_tests.py --prune
+
 action-yml-hygiene-check: ## Fail when an action.yml description embeds a literal ${{ }} expression
 	$(UV) run python scripts/check_action_yml_hygiene.py
 
 tracked-markdown-check: ## Fail when tracked markdown cites decision IDs or gitignored wave plans
 	$(UV) run python scripts/check_tracked_markdown.py
+
+hygiene-check: ## Fail on orphan docs, duplicate SKILL.md, process artefacts or oversized files
+	$(UV) run python scripts/check_repo_hygiene.py
 
 review-skill-taxonomy-check: ## Drift gate: code-review skill names every taxonomy constant (D8)
 	$(UV) run python scripts/check_review_skill_taxonomy.py
@@ -181,11 +189,14 @@ typecheck: ## mypy strict
 pyright: ## Supplemental Pyright pass
 	$(UV) run pyright src/mergecraft
 
-.PHONY: pyright-tests pyright-new-tests
+.PHONY: pyright-tests pyright-tests-ratchet pyright-new-tests
 pyright-tests: ## Report Pyright diagnostics across the complete test tree
 	$(UV) run pyright tests
 
-pyright-new-tests: ## Gate Python test modules added since MERGECRAFT_TEST_TYPE_BASE (default origin/main)
+pyright-tests-ratchet: ## Enforce the pyright tests baseline (PYRIGHT_TESTS_RATCHET_ARGS=--prune lowers entries only)
+	$(UV) run python scripts/check_test_ratchets.py --pyright $(PYRIGHT_TESTS_RATCHET_ARGS)
+
+pyright-new-tests: ## Gate Python test modules added/touched since MERGECRAFT_TEST_TYPE_BASE (default origin/main; MERGECRAFT_TEST_TYPE_SCOPE=added|touched)
 	$(UV) run python scripts/check_new_test_types.py
 
 catalog-check: ## Manifest fixture/doc/severity gate (C5/C6)
@@ -207,17 +218,17 @@ test: ## Unit tests
 	$(PYTEST) $${MERGECRAFT_TEST_NODES:-tests} -v --tb=short --strict-markers -m "not integration and not coverage" $(PYTEST_XDIST) $(PYTEST_SPLIT) \
 		--randomly-seed=$${MERGECRAFT_PYTEST_RANDOM_SEED:-424242}
 
-# Least-duration sharding is only honest when the timings exist. This refreshes
-# the committed `.test_durations` from one full unit-suite run, so the selector
-# above balances by real durations instead of advertising an algorithm it lacks.
+# Least-duration sharding uses the CI cache saved by test-durations.yml on the
+# default branch. This refreshes `.test_durations` locally from one full
+# unit-suite run; the file is ignored and never tracked.
 # The selector is `not integration` (the coverage lane's), a superset of the unit
 # lane's `not integration and not coverage`, so both lanes' cases get timings.
-test-durations: ## Regenerate the committed .test_durations used by least-duration sharding
+test-durations: ## Regenerate the ignored .test_durations used by least-duration sharding
 	$(UV) run --extra dev --extra tracing pytest tests -q --tb=short --strict-markers -m "not integration" $(PYTEST_XDIST) \
 		--store-durations --durations-path=.test_durations \
 		--randomly-seed=$${MERGECRAFT_PYTEST_RANDOM_SEED:-424242}
 
-# Collection-only guard (about 35 s): runs once in the static tier, not in every test shard.
+# Collection-only guard (about 35 s): run in test-durations.yml against the regenerated cache.
 test-durations-check: ## Fail when .test_durations covers <95% of collected unit-lane ids or embeds scanner markers
 	$(UV) run --extra dev --extra tracing python scripts/check_test_durations.py
 
@@ -318,6 +329,37 @@ precommit: ## Run pre-commit on all files
 
 build: ## Build wheel/sdist
 	$(UV) build
+	$(MAKE) wheel-contents-check
+
+wheel-contents-check: ## Fail when the built wheel holds modules outside the import closure
+	$(UV) run python scripts/check_wheel_contents.py
+
+LOWEST_VENV := $(CURDIR)/.cache/venv-lowest
+LOWEST_REQS := $(CURDIR)/.cache/requirements-lowest.txt
+test-lowest: ## Resolve runtime deps at their declared floors on Python 3.11, audit and test
+	@set -eu -o pipefail; \
+	mkdir -p .cache; \
+	$(UV) venv --python 3.11 --clear "$(LOWEST_VENV)"; \
+	$(UV) pip compile pyproject.toml --resolution lowest-direct \
+		--python "$(LOWEST_VENV)/bin/python" --quiet --output-file "$(LOWEST_REQS)"; \
+	$(UV) export --frozen --extra dev --extra tracing --no-hashes --no-emit-project \
+		--output-file .cache/requirements-locked.txt; \
+	$(UV) pip install --python "$(LOWEST_VENV)/bin/python" --quiet \
+		-r .cache/requirements-locked.txt; \
+	$(UV) pip install --python "$(LOWEST_VENV)/bin/python" --quiet --reinstall \
+		-r "$(LOWEST_REQS)"; \
+	grep -E '^(logfire|opentelemetry-)' .cache/requirements-locked.txt \
+		> .cache/requirements-tracing-locked.txt; \
+	$(UV) pip install --python "$(LOWEST_VENV)/bin/python" --quiet --no-deps \
+		-r .cache/requirements-tracing-locked.txt; \
+	$(UV) pip install --python "$(LOWEST_VENV)/bin/python" --quiet --no-deps -e .; \
+	"$(LOWEST_VENV)/bin/python" scripts/check_lowest_deps.py; \
+	"$(LOWEST_VENV)/bin/python" -m pip_audit --vulnerability-service=osv \
+		--timeout 60 --cache-dir .cache/pip-audit; \
+	PATH="$(LOWEST_VENV)/bin:$$PATH" "$(LOWEST_VENV)/bin/python" -m pytest tests \
+		-q --tb=short --strict-markers \
+		-m "not integration and not coverage" -n auto \
+		--randomly-seed=$${MERGECRAFT_PYTEST_RANDOM_SEED:-424242}
 
 examples: ## Render example workflow YAML from templates
 	$(UV) run python scripts/render_example_workflows.py
@@ -352,10 +394,10 @@ docs: ## Regenerate generated doc pages (CLI, action ref, docs index, llms-full)
 docs-check: llms-check diagrams-check pins-check ## Fail when generated docs drift
 	$(UV) run python scripts/gen_docs.py --check
 
-llms: ## Regenerate llms-full.txt concatenation
+llms: ## Regenerate the local ignored llms-full.txt concatenation
 	$(UV) run python scripts/gen_llms_full.py
 
-llms-check: ## Fail when llms-full.txt drifts
+llms-check: ## Validate that the llms-full generator runs and its output parses
 	$(UV) run python scripts/gen_llms_full.py --check
 
 mcp-server-json: ## Regenerate MCP Registry server.json and docs/mcp-tools.md
@@ -392,11 +434,14 @@ reference-docs-check: docs-check ## Fail when README reference tables drift (ali
 evals-check: ## Lint, typecheck, and test the repeated detection harness
 	$(MAKE) -C evals check UV="$(UV)"
 
-ci-static: lockcheck lint design-tokens-check typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check test-durations-check mcp-server-json-check ## Static/build tier
+ci-static: lockcheck lint design-tokens-check typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check hygiene-check mcp-server-json-check ## Static/build tier
 	@echo "ci-static OK"
 
+ci-cost-report: ## Measure runner-minutes per head from the Actions API (needs GITHUB_TOKEN/GH_TOKEN)
+	$(UV) run python scripts/ci_cost_report.py $(MERGECRAFT_CI_COST_ARGS)
+
 # Ordered expansion of `make ci`, consumed by the resumable runner (scripts/ci_resume.sh).
-CI_STEPS := lockcheck lint design-tokens-check typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check test-durations-check pyright-new-tests security coverage-gate mcp-server-json-check
+CI_STEPS := lockcheck lint design-tokens-check typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check hygiene-check pyright-new-tests security coverage-gate mcp-server-json-check
 
 ci-steps: ## Print the ordered `make ci` step list (consumed by ci-resume)
 	@echo $(CI_STEPS)
@@ -411,18 +456,6 @@ ci-reset: ## Clear the ci-resume checkpoint (start the gate over)
 
 ci: ci-static pyright-new-tests security coverage-gate ## Full gate
 	@echo "ci OK"
-
-REVIEWBENCH_DIR ?= evals/reviewbench
-
-bench-review: ## Run ReviewBench via Harbor (set REVIEWBENCH_DIR to an external corpus)
-	@if [ ! -d "$(REVIEWBENCH_DIR)" ]; then \
-	  echo "ReviewBench corpus not present at '$(REVIEWBENCH_DIR)'."; \
-	  echo "The frozen corpus lives in sevn-bot/tripll (bench/review/) — point at it with:"; \
-	  echo "  make bench-review REVIEWBENCH_DIR=../tripll/bench/review"; \
-	  echo "See evals/README.md"; \
-	  exit 2; \
-	fi
-	$(UV) run --extra harbor harbor run -d "$(REVIEWBENCH_DIR)" --agent mergecraft.harbor.agent:MergecraftReviewAgent
 
 eval-skill-corpus: ## Review-skill eval corpus gate — fixture-only, no live provider (D11/F9)
 	$(UV) run python -m mergecraft.evals.skill

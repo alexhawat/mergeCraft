@@ -1,4 +1,4 @@
-"""TrustSettings agentSandbox schema (wave 15, green after W2; hardened in CF2).
+"""TrustSettings agentSandbox schema (wave 15, green after wave W2; hardened in CF2).
 
 Contracts pinned here:
 
@@ -66,6 +66,7 @@ def test_invalid_agent_sandbox_fails_validation(raw: object) -> None:
     with pytest.raises(ValidationError) as exc_info:
         TrustSettings.model_validate({"selfReview": "off", "agentSandbox": raw})
     text = str(exc_info.value).lower()
+    assert _FOUR_TIERS
     for tier in _FOUR_TIERS:
         assert tier in text, f"error does not name tier {tier!r}: {exc_info.value}"
 
@@ -89,5 +90,6 @@ def test_load_repo_settings_rejects_invalid_agent_sandbox(tmp_path: Path) -> Non
     with pytest.raises((ValidationError, ValueError)) as exc_info:
         load_repo_settings(root=tmp_path, load_learnings_files=False)
     text = str(exc_info.value).lower()
+    assert _FOUR_TIERS
     for tier in _FOUR_TIERS:
         assert tier in text, f"error does not name tier {tier!r}: {exc_info.value}"

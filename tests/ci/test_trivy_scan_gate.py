@@ -7,7 +7,7 @@ import re
 from datetime import UTC, datetime, timedelta
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from tests.ci.workflow_support import REPO_ROOT, job, load_workflow, read_text, workflow_on
 
@@ -116,16 +116,16 @@ def test_trivyignore_exists_with_required_header_schema() -> None:
     assert "justification" in text.lower(), ".trivyignore header must document justification"
     assert "expir" in text.lower(), ".trivyignore header must document expiry"
     prev_end = 0
-    found = False
+    problems: list[str] = []
     for match in _CVE.finditer(text):
-        found = True
         window = text[prev_end : match.end()]
         prev_end = match.end()
         cve = match.group(0)
-        assert _JUSTIFICATION.search(window), f"{cve} missing justification"
-        assert _EXPIRY.search(window), f"{cve} missing expiry date"
-    if not found:
-        return
+        if not _JUSTIFICATION.search(window):
+            problems.append(f"{cve} missing justification")
+        if not _EXPIRY.search(window):
+            problems.append(f"{cve} missing expiry date")
+    assert not problems, problems[0]
 
 
 def _load_expiry_checker() -> Any:
@@ -147,9 +147,13 @@ def test_expiry_checker_fails_on_past_dated_entry(tmp_path: Path) -> None:
         "# justification: fixture for expiry-guard test\n# expiry: 2000-01-01\nCVE-1999-0001\n",
         encoding="utf-8",
     )
-    check = getattr(module, "check_trivyignore", None) or getattr(module, "main", None)
+    check: Any = getattr(module, "check_trivyignore", None) or getattr(module, "main", None)
     assert callable(check), "expiry checker must export check_trivyignore or main"
-    rc = int(check([str(stale)])) if check.__name__ == "main" else int(check(stale))
+    rc = (
+        int(cast("Any", check([str(stale)])))
+        if check.__name__ == "main"
+        else int(cast("Any", check(stale)))
+    )
     assert rc != 0, "past-dated .trivyignore entry was accepted (expiry guard deleted?)"
 
 
@@ -163,16 +167,24 @@ def test_expiry_checker_accepts_future_dated_entry(tmp_path: Path) -> None:
         f"# justification: still investigating upstream\n# expiry: {future}\nCVE-2099-0001\n",
         encoding="utf-8",
     )
-    check = getattr(module, "check_trivyignore", None) or getattr(module, "main", None)
+    check: Any = getattr(module, "check_trivyignore", None) or getattr(module, "main", None)
     assert callable(check)
-    rc = int(check([str(fresh)])) if check.__name__ == "main" else int(check(fresh))
+    rc = (
+        int(cast("Any", check([str(fresh)])))
+        if check.__name__ == "main"
+        else int(cast("Any", check(fresh)))
+    )
     assert rc == 0
 
 
 def _run_expiry_checker(module: Any, path: Path) -> int:
-    check = getattr(module, "check_trivyignore", None) or getattr(module, "main", None)
+    check: Any = getattr(module, "check_trivyignore", None) or getattr(module, "main", None)
     assert callable(check), "expiry checker must export check_trivyignore or main"
-    return int(check([str(path)])) if check.__name__ == "main" else int(check(path))
+    return (
+        int(cast("Any", check([str(path)])))
+        if check.__name__ == "main"
+        else int(cast("Any", check(path)))
+    )
 
 
 def test_trivyignore_schema_rejects_entry_without_justification_or_expiry(tmp_path: Path) -> None:
@@ -217,15 +229,14 @@ def test_waiver_docs_exist() -> None:
     """Operators must have a documented path to waive a finding (D7)."""
     supply = REPO_ROOT / "docs" / "supply-chain.md"
     contributing = REPO_ROOT / ".github" / "CONTRIBUTING.md"
-    if supply.is_file():
-        text = supply.read_text(encoding="utf-8")
-    else:
-        text = contributing.read_text(encoding="utf-8")
-        assert re.search(r"trivyignore|waiv", text, re.IGNORECASE), (
-            "neither docs/supply-chain.md nor a CONTRIBUTING.md waiver section exists"
-        )
-        return
-    assert re.search(r"trivyignore|waiv", text, re.IGNORECASE)
+    text = (
+        supply.read_text(encoding="utf-8")
+        if supply.is_file()
+        else contributing.read_text(encoding="utf-8")
+    )
+    assert re.search(r"trivyignore|waiv", text, re.IGNORECASE), (
+        "neither docs/supply-chain.md nor a CONTRIBUTING.md waiver section exists"
+    )
 
 
 def test_release_scans_both_images_and_retains_attribution_after_findings() -> None:
@@ -302,3 +313,20 @@ def test_pr_image_scan_has_no_release_authority_and_is_blocking() -> None:
     }
     for name in ("image-scan-slim", "image-scan-analyzers"):
         assert job(ci, name)["uses"] == "./.github/workflows/image-security.yml"
+
+
+def test_required_static_gate_does_not_need_the_scan_jobs_which_still_fail_high_critical() -> None:
+    ci = load_workflow("ci.yml")
+    static = job(ci, "static")
+    static_needs = static.get("needs")
+    need_values = static_needs if isinstance(static_needs, list) else [static_needs]
+    needs = {str(n) for n in need_values if n}
+    assert {"image-scan-slim", "image-scan-analyzers"}.isdisjoint(needs)
+    assert str(job(ci, "image-scan-slim").get("uses")) == "./.github/workflows/image-security.yml"
+    assert (
+        str(job(ci, "image-scan-analyzers").get("uses")) == "./.github/workflows/image-security.yml"
+    )
+    scan = _step(job(load_workflow("image-security.yml"), "scan"), "Scan built image")
+    assert str(scan["with"]["exit-code"]) == "1"
+    assert scan["with"]["severity"] == "CRITICAL,HIGH"
+    assert not scan.get("continue-on-error", False)

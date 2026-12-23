@@ -35,7 +35,7 @@ from loguru import logger
 from mergecraft.tracing.event import TraceEvent
 from mergecraft.tracing.resolve import resolve_active_tracing
 from mergecraft.tracing.review_context import current_review_context
-from mergecraft.tracing.sinks import claim_sink
+from mergecraft.tracing.sinks import claim_sink, flush_sink
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -501,7 +501,7 @@ def resolve_trace_id(*, pin: bool = False) -> str:
     """Resolve the per-run trace identifier (Logfire / OTel ``trace_id``).
 
     One ``trace_id`` is shared by every span emitted by a single
-    ``mergecraft diff-review`` run; Logfire (and any OTel backend) groups
+    ``mergecraft review`` run; Logfire (and any OTel backend) groups
     those spans under one trace. The precedence mirrors the existing
     session-id resolver (D7 / T3.2):
 
@@ -857,28 +857,30 @@ def run_root_span(
     *,
     attrs_source: Callable[[], dict[str, Any]] | None = None,
 ) -> Iterator[Span | NullSpan]:
-    """Reuse the active run root or own one for a standalone lifecycle."""
+    """Reuse the active run root or own one; flush the sink once when owning."""
     global _PROCESS_TRACER, _PROCESS_TRACING_FINGERPRINT
 
     active_run = _ACTIVE_RUN_SPAN.get()
     if active_run is not None and active_run.tracer is tracer:
         yield active_run
         return
-    with tracer.start_span("mergecraft.run", attrs_source=attrs_source) as root:
-        if isinstance(root, Span):
-            token = _ACTIVE_RUN_SPAN.set(root)
-            identity = TraceParent(trace_id=root.trace_id, span_id=root.span_id)
-            _RUN_TRACERS[identity] = root.tracer
-            try:
+    try:
+        with tracer.start_span("mergecraft.run", attrs_source=attrs_source) as root:
+            if isinstance(root, Span):
+                token = _ACTIVE_RUN_SPAN.set(root)
+                identity = TraceParent(trace_id=root.trace_id, span_id=root.span_id)
+                _RUN_TRACERS[identity] = root.tracer
+                try:
+                    yield root
+                finally:
+                    _ACTIVE_RUN_SPAN.reset(token)
+                    _RUN_TRACERS.pop(identity, None)
+                    if _PROCESS_TRACER is root.tracer:
+                        _PROCESS_TRACER, _PROCESS_TRACING_FINGERPRINT = None, None
+            else:
                 yield root
-            finally:
-                _ACTIVE_RUN_SPAN.reset(token)
-                _RUN_TRACERS.pop(identity, None)
-                if _PROCESS_TRACER is root.tracer:
-                    _PROCESS_TRACER = None
-                    _PROCESS_TRACING_FINGERPRINT = None
-        else:
-            yield root
+    finally:
+        flush_sink(tracer.sink if isinstance(tracer, Tracer) else None)
 
 
 def resolve_session_id() -> str:

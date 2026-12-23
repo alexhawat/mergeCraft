@@ -62,12 +62,10 @@ async def test_jev_specific_attrs_live_under_mergecraft_not_gen_ai(
     assert attrs["mergecraft.jev.pack_id"] == "unit/v1"
     assert attrs["mergecraft.jev.trust_tier"] == "untrusted"
     assert attrs["mergecraft.jev.ratchet_applied"] is True
-    for key in attrs:
-        if key.startswith("gen_ai."):
-            assert "unit_id" not in key
-            assert "pack" not in key
-            assert "trust" not in key
-            assert "ratchet" not in key
+    gen_ai_keys = [key for key in attrs if key.startswith("gen_ai.")]
+    assert not any(
+        marker in key for key in gen_ai_keys for marker in ("unit_id", "pack", "trust", "ratchet")
+    ), gen_ai_keys
 
 
 async def test_unreported_usage_does_not_zero_gen_ai_usage_attrs(

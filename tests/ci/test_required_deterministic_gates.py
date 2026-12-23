@@ -24,8 +24,6 @@ _PREREQUISITES = {
     "privileged-proofs",
     "deterministic-integration",
     "action-e2e",
-    "image-scan-slim",
-    "image-scan-analyzers",
     "mutation-gate",
 }
 
@@ -41,7 +39,9 @@ def test_static_work_starts_without_waiting_for_the_final_gate() -> None:
     assert checks["runs-on"] == gate["runs-on"] == "ubuntu-latest"
     assert checks["name"] != gate["name"]
     assert any(step.get("run") == "make ci-static" for step in checks["steps"])
-    assert len(gate["steps"]) == 1, "the final gate must not repeat the static work"
+    assert all(step.get("run") != "make ci-static" for step in gate["steps"]), (
+        "the final gate must not repeat the static work"
+    )
     assert gate["strategy"]["matrix"]["python"] == ["3.11", "3.14"]
     assert gate["strategy"]["fail-fast"] is False
     assert not gate.get("continue-on-error", False)
@@ -88,7 +88,9 @@ def test_rules_job_always_reports_and_gates_the_expensive_jobs() -> None:
         step.get("run") == "make lint && make typecheck && make lockcheck"
         for step in rules["steps"]
     )
-    for name in _GATED_ON_RULES:
+    gated_jobs = list(_GATED_ON_RULES)
+    assert gated_jobs
+    for name in gated_jobs:
         assert "verify-rules" in as_list(job(ci, name)["needs"]), name
 
 
@@ -96,11 +98,18 @@ def test_tier_three_jobs_still_run_on_code_prs() -> None:
     """No merge queue requires tier 3 yet, so it must keep gating PRs (#1493)."""
     ci = load_workflow("ci.yml")
     assert "merge_group" in workflow_on(ci)
-    for name in _TIER_THREE_ON_PRS:
+    tier_three = list(_TIER_THREE_ON_PRS)
+    assert tier_three
+    for name in tier_three:
         condition = job(ci, name)["if"]
         assert "needs.changes.outputs.code == 'true'" in condition, name
-    for name in set(_TIER_THREE_ON_PRS) - {"slim-image"}:
-        assert name in _PREREQUISITES, name
+    gate_prerequisites = set(_TIER_THREE_ON_PRS) - {
+        "slim-image",
+        "image-scan-slim",
+        "image-scan-analyzers",
+    }
+    missing = sorted(name for name in gate_prerequisites if name not in _PREREQUISITES)
+    assert not missing, missing[0]
 
 
 @pytest.mark.parametrize("failed_job", sorted(_PREREQUISITES))
@@ -122,8 +131,7 @@ def test_actual_required_guard_rejects_unsuccessful_dependency(
         check=False,
     )
     assert (run.returncode == 0) == (status == "success"), run.stdout + run.stderr
-    if status != "success":
-        assert failed_job in run.stderr
+    assert status == "success" or failed_job in run.stderr
 
 
 def test_required_artifact_lane_is_reusable_keyless_and_not_duplicated() -> None:
@@ -170,8 +178,6 @@ def test_final_gate_enforces_prerequisites_for_each_pr_scope(
         "privilege-root",
         "deterministic-integration",
         "action-e2e",
-        "image-scan-slim",
-        "image-scan-analyzers",
     }
     if scope == "image":
         skipped |= {"toolchain", "privileged-proofs"}

@@ -108,6 +108,10 @@ def _start_and_probe(tmp_path: Path) -> tuple[int, str, str, Callable[[], None]]
     if not isinstance(orchestrator_token, str) or not orchestrator_token:
         stop()
         pytest.fail("per-run MCP orchestrator token missing after server start")
+    assert isinstance(agent_token, str)
+    assert agent_token
+    assert isinstance(orchestrator_token, str)
+    assert orchestrator_token
     list_body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode()
     headers = {
         "Content-Type": "application/json",
@@ -284,11 +288,13 @@ def test_flaky_mcp_live_tests_are_not_serialized_with_xdist_group() -> None:
     for rel_path in ("test_tool_classes.py", "test_mcp_auth_and_port.py"):
         module_path = _MCP_DIR / rel_path
         tree = ast.parse(module_path.read_text(encoding="utf-8"))
-        for node in tree.body:
-            if not isinstance(node, ast.FunctionDef):
-                continue
-            if node.name not in _FLAKY_TEST_NAMES:
-                continue
+        targets = [
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name in _FLAKY_TEST_NAMES
+        ]
+        assert targets
+        for node in targets:
             assert not _function_has_xdist_group_marker(node), (
                 f"{node.name} must not use xdist_group — fix isolation instead (D4)"
             )
@@ -313,7 +319,7 @@ def test_pair_of_flaky_mcp_tests_survive_repeated_xdist_runs() -> None:
         "not integration",
         "-q",
     ]
-    for attempt in range(3):
+    for attempt in (0, 1, 2):
         proc = subprocess.run(
             cmd,
             cwd=_REPO_ROOT,

@@ -15,9 +15,10 @@ import pytest
 
 import mergecraft.main as main_mod
 from mergecraft.action import review_dispatch
-from mergecraft.agents.shared import AgentResult, ResolvedInstructions
+from mergecraft.agents.shared import AgentResult
 from mergecraft.config.settings import RepoInfo, RepoSettings, RunContextData
 from mergecraft.review.pipeline import dispatch as pipeline_dispatch
+from mergecraft.utils.instructions import ResolvedInstructions
 from tests.support.publication import RecordingReviewGitHub, publication_ctx, run_ctx_for
 
 if TYPE_CHECKING:
@@ -135,13 +136,14 @@ async def test_a_secondary_reviewer_uses_the_run_start_instructions(
     monkeypatch.setattr("mergecraft.utils.instructions.resolve_instructions", _no_render)
     run_start = ResolvedInstructions(system="opencode run-start", user="review")
 
+    instructions_map = {"opencode": run_start}
     summary = await run_pending_roster_reviewers(
         tool_context=tool_context,
         base_run_ctx=run_ctx_for(tool_context),
         settings=load_repo_settings(root=tmp_path),
         payload={"event": {"trigger": "unknown"}},
         repo_root=tmp_path,
-        instructions_for={"opencode": run_start}.get,
+        instructions_for=lambda harness: instructions_map.get(harness),
     )
 
     assert summary.hard_error is None
@@ -269,22 +271,20 @@ review:
 
     assert config_refs == [base_sha]
     assert set(run.run_start_instructions) == {"claude", "codex"}
-    for instructions in run.run_start_instructions.values():
+    bound_scope = scope in {"bound", "operator-owned"}
+    instruction_list = list(run.run_start_instructions.values())
+    assert instruction_list
+    for instructions in instruction_list:
         prompt = instructions.full
         blocks = fenced_blocks(prompt)
         assert REPO_INSTRUCTIONS_HEADER not in prompt
         assert "HEAD_SCOPED_RULE" not in prompt
         assert "UNMATCHED_RULE" not in prompt
-        if scope in {"bound", "operator-owned"}:
-            assert any("BASE_SCOPED_RULE" in block for block in blocks)
-            assert any("NEAREST_PACKAGE_RULE" in block for block in blocks)
-        else:
-            assert "BASE_SCOPED_RULE" not in prompt
-    if scope == "base-drift":
-        assert file_calls == []
-    elif scope == "incomplete":
-        assert file_calls == list(range(1, 31))
-    else:
-        assert file_calls == [1]
-    if scope == "head-drift":
-        assert identity_reads == ["pull", "pull"]
+        assert not bound_scope or any("BASE_SCOPED_RULE" in block for block in blocks)
+        assert not bound_scope or any("NEAREST_PACKAGE_RULE" in block for block in blocks)
+        assert bound_scope or "BASE_SCOPED_RULE" not in prompt
+    expected_file_calls = (
+        [] if scope == "base-drift" else (list(range(1, 31)) if scope == "incomplete" else [1])
+    )
+    assert file_calls == expected_file_calls
+    assert scope != "head-drift" or identity_reads == ["pull", "pull"]

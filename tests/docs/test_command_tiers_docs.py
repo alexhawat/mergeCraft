@@ -27,7 +27,8 @@ _BEGIN = "<!-- BEGIN:cli-commands -->"
 _END = "<!-- END:cli-commands -->"
 _EXPERIMENTAL_HEADING = re.compile(r"^#{2,4}\s+Experimental commands\s*$", re.MULTILINE)
 _ROW = re.compile(r"^\|\s*`(mergecraft [^`]+)`\s*\|\s*(.*?)\s*\|\s*$", re.MULTILINE)
-_MENTION = re.compile(r"mergecraft ([a-z][a-z0-9-]*)")
+# The name may be on the next line, also inside a blockquote.
+_MENTION = re.compile(r"mergecraft(?:[ \t]+|[ \t]*\n[ \t>]*)([a-z][a-z0-9-]*)")
 
 
 def _tiers() -> Mapping[str, str]:
@@ -204,6 +205,62 @@ def test_audit_log_documented_as_local() -> None:
             ):
                 return
     raise AssertionError("no doc says the Action does not keep the audit log")
+
+
+def _experimental_mention_files() -> list[Path]:
+    """Return tracked product docs, skills and integrations that mention the CLI.
+
+    Process documents under ``docs/test-plans/``, the historical changelog
+    archive and the former ``docs/dev/``/``docs/plans/`` working trees are
+    historical records, not product documentation, and are excluded here.
+    """
+    files = sorted(
+        path
+        for folder in ("skills", "integrations", "commands")
+        for path in (REPO_ROOT / folder).rglob("*.md")
+        if path.is_file() and "node_modules" not in path.parts
+    )
+    files.extend(
+        sorted(
+            path
+            for path in (REPO_ROOT / "docs").rglob("*.md")
+            if path.is_file()
+            and not path.relative_to(REPO_ROOT)
+            .as_posix()
+            .startswith(("docs/dev/", "docs/plans/", "docs/test-plans/"))
+            and path.relative_to(REPO_ROOT).as_posix() != "docs/changelog-archive.md"
+        )
+    )
+    files.extend([README, LLMS, REPO_ROOT / "AGENTS-mergecraft.md"])
+    return files
+
+
+def _d8_sentences(text: str) -> list[str]:
+    """Split prose into sentences while keeping each markdown table row separate."""
+    segments: list[str] = []
+    for block in re.split(r"\n\s*\n", text):
+        lines = block.splitlines()
+        if any(line.lstrip().startswith("|") for line in lines):
+            segments.extend(line for line in lines if line.strip())
+        else:
+            segments.extend(_sentences(block))
+    return segments
+
+
+def test_experimental_command_mentions_are_labelled_experimental() -> None:
+    """Every mention of a kept experimental command says so in the same sentence."""
+    experimental = {name for name, tier in _tiers().items() if tier == "experimental"}
+    problems: list[str] = []
+    for path in _experimental_mention_files():
+        text = _read(path)
+        for sentence in _d8_sentences(text):
+            for name in _MENTION.findall(sentence):
+                if name in experimental and "experimental" not in sentence.lower():
+                    problems.append(
+                        f"{path.relative_to(REPO_ROOT).as_posix()} names experimental "
+                        f"command {name!r} without the label: {sentence.strip()!r}"
+                    )
+    assert not problems, problems
 
 
 def test_opt_out_and_off_disable_export() -> None:

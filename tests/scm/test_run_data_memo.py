@@ -74,14 +74,11 @@ async def test_policy_consumers_read_one_consistent_base_snapshot(failure: str |
         receipt, labels, ignored = await _policy_reads(scm)
     assert len(calls) == 1
     assert calls[0].url.params["ref"] == _BASE
-    if failure is not None:
-        assert receipt[0] is None
-        assert labels == ("bug", "fix")
-        assert ignored.source == "defaults"
-    else:
-        assert receipt[0].artifact == "receipt"
-        assert labels == ("repair",)
-        assert ignored.source == "base_sha"
+    failed = failure is not None
+    assert (receipt[0] is None) is failed
+    assert labels == (("bug", "fix") if failed else ("repair",))
+    assert ignored.source == ("defaults" if failed else "base_sha")
+    assert failed or receipt[0].artifact == "receipt"
 
 
 async def test_real_file_consumers_fetch_each_page_once(tmp_path: Path) -> None:

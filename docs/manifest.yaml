@@ -1,5 +1,5 @@
 # Consumer and contributor documentation inventory for mergeCraft.
-# Per-wave working trees (docs/dev/test-plans/, docs/artifacts/) are intentionally excluded.
+# Generated and process-document exclusions: docs/artifacts/ is intentionally excluded; historical test plans live under docs/test-plans/ with manifest rows.
 pages:
   - path: README.md
     audience: consumer
@@ -25,12 +25,6 @@ pages:
     generator: null
     purpose: Curated documentation map for LLM agents (llms.txt convention).
 
-  - path: llms-full.txt
-    audience: consumer
-    template: generated-ref
-    generator: llms-full
-    purpose: Concatenated LLM bundle of core consumer and contributor docs (generated).
-
   - path: docs/README.md
     audience: contributor
     template: contributor
@@ -53,13 +47,7 @@ pages:
     audience: consumer
     template: consumer
     generator: null
-    purpose: "mergecraft friend: the local pipeline editor server, its page, and its security model."
-
-  - path: docs/verify-behavior.md
-    audience: consumer
-    template: consumer
-    generator: null
-    purpose: "mergecraft verify-behavior and review --verification-report: flags, trust rule, artifact layout."
+    purpose: "Experimental mergecraft friend: the local pipeline editor server, its page, and its security model."
 
   - path: docs/action-reference.md
     audience: consumer
@@ -169,6 +157,12 @@ pages:
     generator: null
     purpose: Merge evidence packet schema emitted as the evidence_packet action output.
 
+  - path: docs/pr-artifacts.md
+    audience: consumer
+    template: consumer
+    generator: null
+    purpose: "Pull request review artifacts (prototype): opt-in HTML artifact in the PR Artifacts tab, contents and failure behaviour."
+
   - path: docs/findings-carryover.md
     audience: contributor
     template: contributor
@@ -210,36 +204,6 @@ pages:
     template: contributor
     generator: null
     purpose: How to add or change a catalog analyzer and keep make catalog-check green.
-
-  - path: docs/dev/python-version-floor.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: ADR for the Python 3.11 install floor and PEP 758 parenthesize-now strategy.
-
-  - path: docs/dev/provider-harness.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: Provider harness notes for OpenCode, Codex, and OpenAI-compatible gateways.
-
-  - path: docs/dev/live-captures-and-campaign.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: Operator runbook for live fixture captures and the published detection campaign.
-
-  - path: docs/dev/self-review.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: How this repository reviews its own PRs - Action pin guards, App tokens, approval lifecycle, and Codex login write-back.
-
-  - path: docs/dev/verify-behavior-provenance.md
-    audience: contributor
-    template: contributor
-    generator: null
-    purpose: Which GitHub issue asked for each verify-behavior input and report field.
 
   - path: docs/assets/README.md
     audience: satellite
@@ -408,3 +372,141 @@ pages:
     template: consumer
     generator: null
     purpose: Copy-paste prompts that let a coding agent install mergeCraft and learn to use it.
+
+  - path: docs/changelog-archive.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: Historical changelog archive kept readable for the tracked-markdown allowlist.
+
+  - path: docs/live-captures-and-campaign.md
+    audience: maintainer
+    template: contributor
+    generator: null
+    purpose: Operator runbook for live fixture captures and the published detection campaign.
+
+  - path: docs/local-analyzers.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: Repo-native analyzer tooling — installed binaries, skip reasons, and generated pin copies.
+
+  - path: docs/python-version-floor.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: ADR for the Python 3.11 install floor and PEP 758 parenthesize-now strategy.
+
+  - path: docs/self-review.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: How this repository reviews its own PRs - Action pin guards, App tokens, approval lifecycle, and Codex login write-back.
+
+  - path: docs/test-honesty.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: Test-suite honesty rules, baseline entries, and the pruning workflow.
+
+  - path: docs/coverage-shards.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: Plan record for isolated coverage shards and the complete-data gate.
+
+  - path: docs/coverage-baseline.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: Attributable coverage floor baseline and its provenance.
+
+  - path: docs/audit-remediation-index.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: Historical audit and remediation index.
+
+  - path: docs/audit-2026-11-05-testing.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: Testing, CI and release audit from 2026-11-05.
+
+  - path: docs/coverage-issue.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: "Filed coverage-metric defect record for issue #824."
+
+  - path: docs/test-plans/04-observability-eval.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: "Historical test plan: 04-observability-eval."
+
+  - path: docs/test-plans/30-verification-evals-receipts.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: "Historical test plan: 30-verification-evals-receipts."
+
+  - path: docs/test-plans/crap-mutation-evidence.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: "Historical test plan: crap-mutation-evidence."
+
+  - path: docs/test-plans/cross-file-deps.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: "Historical test plan: cross-file-deps."
+
+  - path: docs/test-plans/eval-benchmark-b1-metrics.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: "Historical test plan: eval-benchmark-b1-metrics."
+
+  - path: docs/test-plans/eval-benchmark-b2-gate.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: "Historical test plan: eval-benchmark-b2-gate."
+
+  - path: docs/test-plans/eval-benchmark-b3-live.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: "Historical test plan: eval-benchmark-b3-live."
+
+  - path: docs/test-plans/open-issues-sweep-2026-08-19.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: "Historical test plan: open-issues-sweep-2026-08-19."
+
+  - path: docs/test-plans/production-readiness.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: "Historical test plan: production-readiness."
+
+  - path: docs/test-plans/red-green-receipts.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: "Historical test plan: red-green-receipts."
+
+  - path: docs/test-plans/tracing.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: "Historical test plan: tracing."
+
+  - path: docs/test-plans/trust-boundaries.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: "Historical test plan: trust-boundaries."

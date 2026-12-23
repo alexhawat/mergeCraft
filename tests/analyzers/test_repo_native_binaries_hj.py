@@ -33,7 +33,7 @@ from mergecraft.analyzers.manifest import AnalyzerManifest
 from mergecraft.analyzers.registry import load_catalog
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_LOCAL_ANALYZERS_DOC = _REPO_ROOT / "docs" / "dev" / "local-analyzers.md"
+_LOCAL_ANALYZERS_DOC = _REPO_ROOT / "docs" / "local-analyzers.md"
 _INSTALLED_TOOL_IDS = ("vulture", "typos", "markdownlint", "jscpd")
 _DOCUMENTED_SKIP_IDS = ("knip", "tsc")
 _ALL_HJ_TOOL_IDS = _INSTALLED_TOOL_IDS + _DOCUMENTED_SKIP_IDS
@@ -70,6 +70,7 @@ def _resolution_or_skip(manifest: AnalyzerManifest) -> RepoToolResolution:
             f"{binary} not installed under repo tooling (node_modules/.bin) — "
             f"run `make setup` (npm ci) to install {manifest.id} locally"
         )
+    assert resolution is not None
     return resolution
 
 
@@ -219,7 +220,7 @@ def test_resolve_repo_tool_succeeds_after_make_setup(tool_id: str) -> None:
 def test_knip_and_tsc_skip_documented() -> None:
     """D8 written skip: vendor JS under ``docker/agent-clis``, no first-party ``tsconfig``."""
     assert _LOCAL_ANALYZERS_DOC.is_file(), (
-        "docs/dev/local-analyzers.md must document which repo-native tools are installed vs skipped"
+        "docs/local-analyzers.md must document which repo-native tools are installed vs skipped"
     )
     text = _LOCAL_ANALYZERS_DOC.read_text(encoding="utf-8").casefold()
     for term in ("knip", "tsc", "docker/agent-clis", "tsconfig"):
@@ -334,7 +335,9 @@ def test_catalog_versions_are_pinned_for_installed_tools() -> None:
         "markdownlint": "0.42.2",
         "jscpd": "4.1.0",
     }
-    for tool_id, version in expected.items():
+    items = list(expected.items())
+    assert items
+    for tool_id, version in items:
         assert _manifest(tool_id).version == version
 
 

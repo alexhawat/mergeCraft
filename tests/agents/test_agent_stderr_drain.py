@@ -15,7 +15,6 @@ behaviour; a stubbed stream cannot exhibit it.
 
 from __future__ import annotations
 
-import contextlib
 import importlib
 import io
 import subprocess
@@ -81,12 +80,10 @@ class _NullProcessGroup:
 
 
 def _kill(proc: subprocess.Popen[str]) -> None:
-    """Best-effort kill + reap so nothing outlives a failing case."""
+    """Kill + reap so nothing outlives a failing case."""
     if proc.poll() is None:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            proc.kill()
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            proc.wait(timeout=5)
+        proc.kill()
+    proc.wait(timeout=5)
     for stream in (proc.stdout, proc.stderr):
         if stream is not None:
             stream.close()
@@ -421,10 +418,14 @@ def test_text_returns_tail_while_the_reader_is_still_appending() -> None:
             "reader still active (the path this pin targets)"
         )
 
-        for _ in range(_SNAPSHOT_PROBES):
+        probes = range(_SNAPSHOT_PROBES)
+        assert probes
+        for _ in probes:
             snapshot = drain.text()
             assert isinstance(snapshot, str)
-            for line in snapshot.splitlines():
+            lines = snapshot.splitlines()
+            assert lines, "the reader produced no snapshot lines"
+            for line in lines:
                 assert line.startswith("line-"), f"torn snapshot line: {line!r}"
     finally:
         stop.set()

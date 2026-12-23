@@ -41,18 +41,19 @@ def test_generated_package_links_exist_in_pinned_git_tree(
     assert fixture["ref"] == module.DOCUMENTATION_REF
     tree = fixture["blobs"]
     targets: set[str] = set()
-    for index, (_, content) in enumerate(module.render_all().items()):
+    indexed = list(enumerate(module.render_all().items()))
+    assert indexed
+    for index, (_, content) in indexed:
         copied = tmp_path / str(index) / "SKILL.md"
         copied.parent.mkdir()
         copied.write_text(content)
         text = copied.read_text()
         assert "(../../" not in text
-        for ref, path in re.findall(
-            r"https://github.com/alexhawat/mergeCraft/blob/([^/]+)/([^\s)#]+)", text
-        ):
-            assert ref == module.DOCUMENTATION_REF
-            targets.add(path)
-            assert path in tree
+        links = re.findall(r"https://github.com/alexhawat/mergeCraft/blob/([^/]+)/([^\s)#]+)", text)
+        assert all(ref == module.DOCUMENTATION_REF for ref, _ in links)
+        missing = [path for _, path in links if path not in tree]
+        assert not missing, f"{missing} missing from pinned git tree"
+        targets.update(path for _, path in links)
         assert "mergecraft provider auth" in text
     assert "docs/mcp.md" in targets
 

@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import os
+import secrets
 import shutil
+import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
-from mergecraft.agents.cli_runner import CliHarnessSpec, run_cli_attempt
+from mergecraft.agents.cli_runner import CliHarnessSpec, cli_working_directory, run_cli_attempt
 from mergecraft.agents.post_run import finalize_agent_result, run_post_run_retry_loop
 from mergecraft.agents.reviewer import REVIEWER_AGENT_NAME, REVIEWER_SYSTEM_PROMPT
 from mergecraft.agents.shared import (
@@ -20,6 +24,7 @@ from mergecraft.agents.shared import (
     AgentRunContext,
     AgentUsage,
     agent,
+    classify_provider_error_kind,
     log_token_table,
     mcp_auth_headers,
     provider_error_metadata,
@@ -27,6 +32,7 @@ from mergecraft.agents.shared import (
     with_prompt,
 )
 from mergecraft.agents.verifier import VERIFIER_AGENT_NAME, VERIFIER_SYSTEM_PROMPT
+from mergecraft.mcp.endpoints import GEMINI_CALLER_HEADER
 from mergecraft.tracing._tool_attrs import (
     emit_verb_subevent,
     enrich_tool_request,
@@ -44,13 +50,14 @@ from mergecraft.tracing.tracer import (
     _open_provider_llm_pair,
 )
 from mergecraft.types import MERGECRAFT_MCP_NAME, format_mcp_tool_ref
-from mergecraft.utils.provider_failure import is_retryable_cli_failure
+from mergecraft.utils.provider_failure import is_retryable_cli_failure as is_retryable_cli_failure
 from mergecraft.utils.secrets import build_agent_env
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from mergecraft.agents._stream_consumer import StreamSpanAccumulator
+    from mergecraft.mcp.tool_state import ToolState
     from mergecraft.tracing.content import ContentCapture
     from mergecraft.tracing.tracer import Tracer
 
@@ -59,12 +66,12 @@ GOOGLE_GENERATIVE_AI_API_KEY_ENV = "GOOGLE_GENERATIVE_AI_API_KEY"
 
 # S7 / AR-D16 — the Gemini sibling of the Claude deny list. Every production
 # mode is non-committing, so the reviewer never needs Gemini's *built-in*
-# write, shell or web tools; they are excluded unconditionally via the
-# top-level ``excludeTools`` in the written settings (it feeds
-# ``Config.excludeTools`` -> ``getExcludeTools``). ``-y`` below removes the
-# interactive prompt in headless CI, so this exclusion list is the boundary.
-# AR0 recorded these names against the pinned Gemini CLI (0.53.0 local /
-# 0.59.0 Docker).
+# write, shell or web tools; they are excluded unconditionally in the written
+# settings. The pinned CLI reads ``tools.exclude`` (it feeds the tool registry
+# and a deny rule per tool); older CLIs read a top-level ``excludeTools``, so
+# both carry the list. ``-y`` below removes the interactive prompt in headless
+# CI, so this exclusion list is the boundary. The names are unchanged on the
+# pinned CLI in ``docker/agent-clis/package.json``.
 GEMINI_BUILTIN_DENIED_TOOLS = (
     "write_file",
     "replace",
@@ -72,6 +79,21 @@ GEMINI_BUILTIN_DENIED_TOOLS = (
     "web_fetch",
     "google_web_search",
 )
+
+# The Gemini CLI version the checkout-isolation properties below were verified
+# on, by reading its source and running it against planted configuration.
+# ``--skip-trust`` is safe there only because the CLI reads its settings
+# before it parses the flag, so the checkout's ``.gemini/settings.json`` stays
+# unloaded. A test fails when ``docker/agent-clis/package.json`` pins another
+# version; re-verify before changing this constant.
+GEMINI_CLI_VERIFIED_VERSION = "0.70.0"
+_CLI_VERSION_TIMEOUT_S = 60
+
+# Trusts the working directory for this session only. The settings, the
+# environment checks and the refusals below keep the checkout's configuration
+# out of the run; the environment variable, a trusted-folders file and
+# switching folder trust off would each load the checkout's settings as well.
+GEMINI_TRUST_FLAG = "--skip-trust"
 
 
 def _strip_provider_prefix(specifier: str) -> str:
@@ -81,6 +103,31 @@ def _strip_provider_prefix(specifier: str) -> str:
 
 def _gemini_home(ctx: AgentRunContext) -> Path:
     return Path(ctx.tmpdir) / ".gemini"
+
+
+def _context_file_name() -> str:
+    """Return a per-run ``context.fileName`` that names no file anywhere.
+
+    The CLI loads every file of the configured name it finds, in the run's
+    ``HOME`` and in the reviewed checkout, and expands ``@path`` imports inside
+    them. mergeCraft writes no context file (the instructions go on stdin), and
+    a random name cannot be planted in a repository, so the setting adds
+    nothing to what the CLI loads. ``GEMINI.md`` stays loaded whatever is set;
+    ``_checkout_refusal`` covers it.
+    """
+    return f"mergecraft-{secrets.token_hex(16)}.md"
+
+
+def _escape_prompt_references(text: str) -> str:
+    """Escape every ``@`` so the CLI expands no reference in the prompt.
+
+    In headless mode the CLI reads ``@path`` (and agent and MCP resource
+    names) in the prompt and inlines what they name, searching the workspace
+    when a path does not exist. The prompt carries text from the pull
+    request, so nothing in it may pull files into the context. The CLI skips
+    an ``@`` with a backslash before it and passes the text on unchanged.
+    """
+    return text.replace("@", "\\@")
 
 
 def _build_subagent_instructions(subagent_block: str | None = None) -> str:
@@ -105,27 +152,26 @@ def _build_instruction_text(ctx: AgentRunContext, *, subagent_block: str | None 
     return "\n\n".join(instructions_parts)
 
 
-def _build_gemini_prompt(ctx: AgentRunContext, prompt: str) -> str:
-    sections = [_build_instruction_text(ctx)]
+def _build_gemini_prompt(
+    ctx: AgentRunContext, prompt: str, *, subagent_block: str | None = None
+) -> str:
+    """Return the stdin prompt: instructions, roster and request, references escaped."""
+    sections = [_build_instruction_text(ctx, subagent_block=subagent_block)]
     user = (prompt or ctx.instructions.user or "").strip()
     if user:
         sections.append(user)
-    return "\n\n".join(sections)
+    return _escape_prompt_references("\n\n".join(sections))
 
 
-def write_mcp_config(
-    ctx: AgentRunContext,
-    *,
-    subagent_block: str | None = None,
-) -> str:
-    """Write Gemini ``settings.json`` under the run temp dir and return its path."""
+def write_mcp_config(ctx: AgentRunContext) -> str:
+    """Write Gemini ``settings.json`` under the run temp dir and return its path.
+
+    No context file is written: the CLI expands ``@path`` imports in context
+    files, and the instructions carry text from the pull request.
+    """
     gemini_home = _gemini_home(ctx)
     gemini_home.mkdir(parents=True, exist_ok=True)
-    instructions_path = gemini_home / "GEMINI.md"
-    instructions_path.write_text(
-        _build_instruction_text(ctx, subagent_block=subagent_block),
-        encoding="utf-8",
-    )
+    context_file_name = _context_file_name()
 
     server_config: dict[str, object] = {
         "httpUrl": ctx.mcp_server_url,
@@ -139,6 +185,9 @@ def write_mcp_config(
     headers: dict[str, str] = {**mcp_auth_headers(ctx)}
     if agent_id:
         headers["X-MergeCraft-Agent-Id"] = agent_id
+    # Marks every call from this CLI as a Gemini call on whichever route the
+    # role uses (``mcp.gemini_tree_guard``); it travels with the token.
+    headers[GEMINI_CALLER_HEADER] = "1"
     if headers:
         server_config["headers"] = headers
     # T9 / DC-D12 — the per-server exclusion list must carry the documented
@@ -156,17 +205,50 @@ def write_mcp_config(
     if excluded_tools:
         server_config["excludeTools"] = excluded_tools
 
+    # The CLI runs in the reviewed checkout and reads project configuration
+    # from it. These user settings switch off the parts the review never
+    # needs; the checkout's own settings file is not loaded (see
+    # ``GEMINI_TRUST_FLAG``), and what no setting reaches is refused before
+    # the run (``_checkout_refusal``).
     settings = {
         "mcpServers": {
             MERGECRAFT_MCP_NAME: server_config,
         },
-        "context": {
-            "fileName": "GEMINI.md",
+        # ``mcp.allowed`` is intersected across every settings scope, so no
+        # other scope or extension can add a server to the run.
+        "mcp": {
+            "allowed": [MERGECRAFT_MCP_NAME],
         },
-        # S7 / AR-D16 — the top-level ``excludeTools`` covers Gemini's built-in
-        # tools. The per-MCP-server ``excludeTools`` above only filters that
-        # server's MCP tools, so the built-ins must be named here.
+        "context": {
+            "fileName": context_file_name,
+            # Ignore files in the checkout would otherwise hide files from the
+            # built-in read and search tools; every file stays readable.
+            "fileFiltering": {
+                "respectGitIgnore": False,
+                "respectGeminiIgnore": False,
+            },
+        },
+        # S7 / AR-D16 — Gemini's built-in tools. The per-MCP-server
+        # ``excludeTools`` above only filters that server's MCP tools, so the
+        # built-ins are named here: ``tools.exclude`` for the pinned CLI, the
+        # top-level key for older ones.
+        "tools": {
+            "exclude": list(GEMINI_BUILTIN_DENIED_TOOLS),
+        },
         "excludeTools": list(GEMINI_BUILTIN_DENIED_TOOLS),
+        # Project ``.env`` files can set provider variables (an API base URL,
+        # a system prompt file); the run's environment comes from mergeCraft.
+        "advanced": {
+            "ignoreLocalEnv": True,
+        },
+        # Skills are read from the checkout's skill directories; hooks run
+        # commands. The review uses neither.
+        "skills": {
+            "enabled": False,
+        },
+        "hooksConfig": {
+            "enabled": False,
+        },
     }
     config_path = gemini_home / "settings.json"
     config_path.write_text(json.dumps(settings, indent=2), encoding="utf-8")
@@ -322,6 +404,98 @@ def _result_error_message(event: dict[str, Any]) -> str | None:
 GEMINI_STDIN_PROMPT_TRAILER = "Follow the instructions above."
 
 
+def _checkout_refusal(ctx: AgentRunContext) -> str | None:
+    """Return why the CLI must not run on the tree it would run in, or ``None``.
+
+    Once the working directory is trusted, the CLI loads its own instructions
+    and configuration from the tree, and no setting turns that off: every
+    ``GEMINI.md`` in the repository, ``.gemini/`` in the working directory,
+    and a ``.gemini/.env`` there or above. The run is refused whenever the
+    tree holds any of them, whoever wrote it, and stays refused once a check
+    during the run tripped (``gemini_tree_refusal`` on the tool state). See
+    ``mergecraft.context.cli_context_files``.
+    """
+    from mergecraft.context.cli_context_files import tree_refusal
+
+    sticky = ctx.tool_state.gemini_tree_refusal
+    if sticky:
+        return sticky
+    return tree_refusal(Path(cli_working_directory(ctx)), Path(ctx.tmpdir))
+
+
+async def _await_dependency_installation(ctx: AgentRunContext) -> None:
+    state = ctx.tool_state.dependency_installation
+    if state is None or state.status != "in_progress" or state.promise is None:
+        return
+    try:
+        await state.promise
+    except Exception as exc:
+        logger.debug("dependency installation ended with {}", exc)
+
+
+def _record_tree_refusal(ctx: AgentRunContext, reason: str) -> None:
+    """Make a refusal found during or after a run stick for the rest of the run."""
+    if not ctx.tool_state.gemini_tree_refusal:
+        ctx.tool_state.gemini_tree_refusal = reason
+
+
+@functools.lru_cache(maxsize=8)
+def _cli_version(cli: str) -> str | None:
+    """Return what ``<cli> --version`` prints, once per CLI path and process.
+
+    It runs in an empty directory with an empty ``HOME``, so no settings or
+    project files take part. ``None`` when it cannot be read.
+    """
+    with tempfile.TemporaryDirectory(prefix="mergecraft-gemini-version-") as scratch:
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": scratch}
+        try:
+            completed = subprocess.run(
+                [cli, "--version"],
+                cwd=scratch,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=_CLI_VERSION_TIMEOUT_S,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+    lines = [line.strip() for line in completed.stdout.splitlines() if line.strip()]
+    if completed.returncode != 0 or not lines:
+        return None
+    return lines[-1]
+
+
+def _version_refusal(cli: str) -> str | None:
+    """Refuse a CLI other than the one the checkout isolation was verified on."""
+    version = _cli_version(cli)
+    if version == GEMINI_CLI_VERIFIED_VERSION:
+        return None
+    found = f"reports {version!r}" if version else "did not report a version"
+    return (
+        f"gemini run refused: the Gemini CLI at {cli} {found}; mergeCraft runs only "
+        f"Gemini CLI {GEMINI_CLI_VERIFIED_VERSION}, the version its isolation of the "
+        "reviewed checkout was verified on"
+    )
+
+
+def _refused_result(reason: str, *, usage: AgentUsage | None = None) -> AgentResult:
+    """A failed result that carries no verdict.
+
+    Not retryable on Gemini (the tree will not change by retrying), but the
+    review may move to the next configured reviewer.
+    """
+    from mergecraft.agents.shared import FAILOVER_ELIGIBLE_KEY
+
+    logger.warning("{}", reason)
+    return AgentResult(
+        success=False,
+        error=reason,
+        usage=usage,
+        metadata={"retryable": False, FAILOVER_ELIGIBLE_KEY: True},
+    )
+
+
 def _run_gemini_once(
     *,
     cli: str,
@@ -329,13 +503,17 @@ def _run_gemini_once(
     ctx: AgentRunContext,
     mcp_config: str,
     continue_session: bool = False,
+    subagent_block: str | None = None,
 ) -> AgentResult:
     del mcp_config  # MCP lives in $HOME/.gemini/settings.json from write_mcp_config()
+    refusal = _checkout_refusal(ctx)
+    if refusal is not None:
+        return with_prompt(_refused_result(refusal), prompt)
     model = None
     if ctx.resolved_model:
         model = _strip_provider_prefix(ctx.resolved_model)
 
-    user_prompt = _build_gemini_prompt(ctx, prompt)
+    user_prompt = _build_gemini_prompt(ctx, prompt, subagent_block=subagent_block)
     # #1329 — the prompt goes on stdin; ``-p`` (headless mode) only carries a
     # short trailer, which the CLI appends to the stdin input. One argv string
     # past 128 KiB cannot be passed to ``execve`` at all.
@@ -345,6 +523,7 @@ def _run_gemini_once(
         GEMINI_STDIN_PROMPT_TRAILER,
         "--output-format",
         "stream-json",
+        GEMINI_TRUST_FLAG,
     ]
     if model:
         cmd.extend(["-m", model])
@@ -358,13 +537,20 @@ def _run_gemini_once(
     # W6 migration: switch to ``subprocess.Popen`` and consume the
     # ``stream-json`` output through ``consume_stream`` so per-event
     # ``tool.call`` / ``llm.call`` spans are emitted via the W4 tracer.
-    return _run_gemini_streaming(
+    result = _run_gemini_streaming(
         cmd=cmd,
         ctx=ctx,
         model=model,
         prompt=user_prompt,
         stdin_text=user_prompt,
     )
+    # The tree may have changed while the CLI ran; an attempt that ends with
+    # such a file on disk, or after a refused tool call, is refused.
+    after = _checkout_refusal(ctx)
+    if after is not None:
+        _record_tree_refusal(ctx, after)
+        return with_prompt(_refused_result(after, usage=result.usage), prompt)
+    return result
 
 
 def _run_gemini_streaming(
@@ -393,12 +579,22 @@ def _run_gemini_streaming(
     capture_policy = (
         resolve_capture_policy(ctx.tool_state.trust_tier) if tracer is not None else None
     )
-    handler, close_all_open_spans = _gemini_stream_event_handler(
+    ctx.tool_state.driver_reports_reads = True
+    stream_handler, close_all_open_spans = _gemini_stream_event_handler(
         tracer=tracer,
         model_id=model or "default",
         capture_policy=capture_policy,
         input_prompt=prompt,
+        tool_state=ctx.tool_state,
     )
+
+    def handler(acc: StreamSpanAccumulator, event: dict[str, Any]) -> None:
+        stream_handler(acc, event)
+        # A refusal set during the run (a refused tool call, or another
+        # reviewer making the tree unsafe) stops the CLI at its next event.
+        refusal = ctx.tool_state.gemini_tree_refusal
+        if refusal and not acc.halt_reason:
+            acc.halt_reason = refusal
 
     def classify(returncode: int, stderr_text: str) -> AgentResult:
         if stderr_text.strip():
@@ -414,9 +610,8 @@ def _run_gemini_streaming(
         # attempt at any exit code, and its message is what decides the retry.
         stream_error = accumulator.stream_error
         if stream_error:
-            retryable = is_retryable_cli_failure(
-                returncode=returncode,
-                stderr=f"{stream_error}\n{stderr_text}",
+            kind = classify_provider_error_kind(
+                f"{stream_error}\n{stderr_text}", returncode=returncode
             )
             return with_prompt(
                 AgentResult(
@@ -424,20 +619,20 @@ def _run_gemini_streaming(
                     output=output or None,
                     error=f"gemini reported an error: {stream_error}",
                     usage=usage,
-                    metadata=provider_error_metadata(returncode=returncode, retryable=retryable),
+                    metadata=provider_error_metadata(kind=kind, returncode=returncode),
                 ),
                 prompt,
             )
 
         if returncode != 0:
-            retryable = is_retryable_cli_failure(returncode=returncode, stderr=stderr_text)
+            kind = classify_provider_error_kind(stderr_text, returncode=returncode)
             return with_prompt(
                 AgentResult(
                     success=False,
                     output=output or None,
                     error=stderr_tail_for_error(stderr_text) or f"gemini exited {returncode}",
                     usage=usage,
-                    metadata={"retryable": True} if retryable else {},
+                    metadata=provider_error_metadata(kind=kind, returncode=returncode),
                 ),
                 prompt,
             )
@@ -465,6 +660,7 @@ def _gemini_stream_event_handler(
     model_id: str,
     capture_policy: ContentCapture | None = None,
     input_prompt: str | None = None,
+    tool_state: ToolState | None = None,
 ) -> tuple[
     Callable[[StreamSpanAccumulator, dict[str, Any]], None],
     Callable[[], None],
@@ -492,6 +688,9 @@ def _gemini_stream_event_handler(
     # ``result`` and an ``error`` of any severity. No recorded stream shows a
     # warning inside a streamed message, so a warning ends it too: two
     # messages are never joined.
+    from mergecraft.agents.read_receipts import NativeReads
+
+    native_reads = NativeReads(tool_state)
     assistant_chunks: list[str] = []
 
     def handler(
@@ -589,6 +788,8 @@ def _gemini_stream_event_handler(
             tool_name = str(event.get("tool_name") or event.get("name") or "unknown")
             if not tool_id:
                 return
+            if tool_name == "read_file":
+                native_reads.request(tool_id, event.get("parameters", event.get("input")))
             if tool_id in open_tool_spans:
                 return
             if tracer is not None:
@@ -613,6 +814,12 @@ def _gemini_stream_event_handler(
 
         if event_type == "tool_result":
             tool_id = str(event.get("tool_id") or event.get("tool_use_id") or "")
+            native_reads.finish(
+                tool_id,
+                event.get("output"),
+                success=event.get("status") == "success" and not event.get("error"),
+                gemini=True,
+            )
             entry = open_tool_spans.pop(tool_id, None)
             if entry is None:
                 return
@@ -746,30 +953,65 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
     except FileNotFoundError as err:
         return AgentResult(success=False, error=str(err))
 
-    render_result = render_for_run(ctx, "gemini")
-    subagent_block = render_result.payload if isinstance(render_result.payload, str) else None
-    write_mcp_config(ctx, subagent_block=subagent_block)
-    # Blocking Popen/wait/stream consume runs in a worker thread so
-    # ``asyncio.wait_for`` in ``main`` can preempt the coroutine (W9.2).
-    initial = await asyncio.to_thread(
-        _run_gemini_once,
-        cli=cli,
-        prompt=ctx.instructions.user,
-        ctx=ctx,
-        mcp_config="",
+    # An install begun at run start writes into the checkout; let it finish so
+    # the check below sees the tree the CLI will run in.
+    await _await_dependency_installation(ctx)
+    refusal = _version_refusal(cli)
+    if refusal is not None:
+        return _refused_result(refusal)
+
+    # From here until the run ends, mergeCraft's own tools check any tree they
+    # are about to produce against the same rule (``mcp.gemini_tree_guard``).
+    # The guard is taken before the pre-run check, after waiting for writes
+    # into the tree that began before it, so the check sees their result.
+    from mergecraft.mcp.gemini_tree_guard import (
+        enter_gemini_run,
+        leave_gemini_run,
+        settle_in_place_operations,
     )
 
-    async def resume(prompt: str) -> AgentResult:
-        return await asyncio.to_thread(
+    guarded = enter_gemini_run(ctx.tool_state, Path(cli_working_directory(ctx)))
+    try:
+        refusal = await settle_in_place_operations(ctx.tool_state) or await asyncio.to_thread(
+            _checkout_refusal, ctx
+        )
+        if refusal is not None:
+            return _refused_result(refusal)
+        render_result = render_for_run(ctx, "gemini")
+        subagent_block = render_result.payload if isinstance(render_result.payload, str) else None
+        write_mcp_config(ctx)
+        # Blocking Popen/wait/stream consume runs in a worker thread so
+        # ``asyncio.wait_for`` in ``main`` can preempt the coroutine (W9.2).
+        initial = await asyncio.to_thread(
             _run_gemini_once,
             cli=cli,
-            prompt=prompt,
+            prompt=ctx.instructions.user,
             ctx=ctx,
             mcp_config="",
-            continue_session=True,
+            subagent_block=subagent_block,
         )
 
-    result = await run_post_run_retry_loop(ctx, initial=initial, resume=resume)
+        async def resume(prompt: str) -> AgentResult:
+            return await asyncio.to_thread(
+                _run_gemini_once,
+                cli=cli,
+                prompt=prompt,
+                ctx=ctx,
+                mcp_config="",
+                continue_session=True,
+                subagent_block=subagent_block,
+            )
+
+        result = await run_post_run_retry_loop(ctx, initial=initial, resume=resume)
+    finally:
+        leave_gemini_run(ctx.tool_state, guarded)
+    # The backstop: no verdict from a run that ended with such a file on disk
+    # or that a check during the run refused. The result is replaced, not
+    # finalized, so the recorded submission is not carried into it.
+    after = await asyncio.to_thread(_checkout_refusal, ctx)
+    if after is not None:
+        _record_tree_refusal(ctx, after)
+        return merge_manifest_metadata(_refused_result(after, usage=result.usage), render_result)
     finalized = await finalize_agent_result(ctx, result)
     return merge_manifest_metadata(finalized, render_result)
 
