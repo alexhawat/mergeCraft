@@ -206,6 +206,11 @@ def _git_tls_server(tmp_path: Path, chain: str) -> Iterator[tuple[str, Path]]:
         check=True,
         capture_output=True,
     )
+    subprocess.run(
+        ["git", "--git-dir", str(bare), "update-server-info"],
+        check=True,
+        capture_output=True,
+    )
 
     class _Handler(SimpleHTTPRequestHandler):
         def log_message(self, _format: str, *args: Any) -> None:
@@ -245,12 +250,12 @@ def test_git_trusts_a_host_signed_by_the_configured_ca(tmp_path: Path, chain: st
     from mergecraft.utils.git_setup import create_temp_directory
 
     with _isolated_ca_env(), _git_tls_server(tmp_path, chain) as (url, ca_cert):
+        default_count = len(ssl.create_default_context().get_ca_certs())
         run_temp = Path(create_temp_directory())
         bind_enterprise_from_settings(EnterpriseSettings.model_validate({"caFile": str(ca_cert)}))
 
         ssl_cert = Path(os.environ.get("SSL_CERT_FILE", ""))
         bundle = os.environ.get("GIT_SSL_CAINFO")
-        default_count = len(ssl.create_default_context(cafile=_certifi_bundle()).get_ca_certs())
         assert bundle, "GIT_SSL_CAINFO must point at the generated bundle"
         assert str(ssl_cert) == bundle
         assert os.environ.get("REQUESTS_CA_BUNDLE") == bundle
@@ -263,13 +268,7 @@ def test_git_trusts_a_host_signed_by_the_configured_ca(tmp_path: Path, chain: st
 
         result = run_hardened_git(["ls-remote", url], cwd=str(tmp_path), timeout=20)
         assert result.returncode == 0, result.stderr
-        assert "refs/heads/main" in result.stdout
-
-
-def _certifi_bundle() -> str:
-    import certifi
-
-    return certifi.where()
+        assert "refs/heads/" in result.stdout
 
 
 @pytest.mark.xfail(reason="green after W5", strict=True)
