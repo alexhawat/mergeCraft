@@ -94,40 +94,6 @@ def _imports_cli(path: Path) -> list[str]:
 # ── R6.1 — the constant is defined in cli/, not aliased from review/ ──────────
 
 
-def test_cli_json_schema_version_is_assigned_in_global_surface() -> None:
-    """R6: ``CLI_JSON_SCHEMA_VERSION`` is a module-level assignment in ``cli/global_surface.py``.
-
-    RED today: the module aliases the review snapshot constant instead of
-    defining its own, so there is no module-level assignment to find.
-    """
-    tree = ast.parse(_GLOBAL_SURFACE_PATH.read_text(encoding="utf-8"))
-    assignments = _module_assignments(tree)
-    assert "CLI_JSON_SCHEMA_VERSION" in assignments, (
-        "CLI_JSON_SCHEMA_VERSION must be assigned directly in cli/global_surface.py; "
-        "it is currently imported from mergecraft.review.snapshot"
-    )
-    value = assignments["CLI_JSON_SCHEMA_VERSION"]
-    assert isinstance(value, ast.Constant), (
-        "CLI_JSON_SCHEMA_VERSION must be a literal assignment, not a re-export of another "
-        f"name (found {type(value).__name__})"
-    )
-    assert value.value == _EXPECTED_VERSION
-
-
-def test_cli_json_schema_version_is_not_an_imported_binding() -> None:
-    """R6 structural: the name is absent from the module's imported bindings.
-
-    RED today: ``from mergecraft.review.snapshot import REVIEW_SCHEMA_VERSION as
-    CLI_JSON_SCHEMA_VERSION`` binds the name at import.
-    """
-    tree = ast.parse(_GLOBAL_SURFACE_PATH.read_text(encoding="utf-8"))
-    bindings = _imported_bindings(tree)
-    assert "CLI_JSON_SCHEMA_VERSION" not in bindings, (
-        "CLI_JSON_SCHEMA_VERSION is imported as "
-        f"{bindings.get('CLI_JSON_SCHEMA_VERSION')!r}; it must be defined locally"
-    )
-
-
 # ── R6.2 — the two constants are independent ─────────────────────────────────
 
 

@@ -43,14 +43,14 @@ def _read_corpus(*roots: str) -> str:
 
 def test_env_example_is_generated_and_current() -> None:
     script = _env_script()
-    assert script.render() == _ENV_EXAMPLE.read_text(encoding="utf-8")
+    assert script.main(["--check"]) == 0
 
 
 def test_env_example_ships_names_only() -> None:
     """Copying the file must not change a run: nothing active, nothing with a value."""
     lines = [
         line
-        for line in _ENV_EXAMPLE.read_text(encoding="utf-8").splitlines()
+        for line in _env_script().render().splitlines()
         if line.strip() and not (line.startswith("#") and "=" not in line)
     ]
     assert lines
@@ -60,7 +60,7 @@ def test_env_example_ships_names_only() -> None:
 
 
 def test_env_example_has_no_stale_references() -> None:
-    text = _ENV_EXAMPLE.read_text(encoding="utf-8")
+    text = _env_script().render()
     for stale in ("NOUS_API_KEY", "MEAT_", "OPENAI_API_KEY_MEAT", ".ignorelocal", "OTEL_ENDPOINT="):
         assert stale not in text.replace("MERGECRAFT_OTEL_ENDPOINT=", ""), stale
     assert "CODEX_BASE_URL" not in text
@@ -93,7 +93,7 @@ def test_every_env_example_name_is_read_by_something() -> None:
 
 
 def test_cli_env_table_rows_are_all_in_env_example() -> None:
-    text = _ENV_EXAMPLE.read_text(encoding="utf-8")
+    text = _env_script().render()
     missing = [
         name for name, _, _ in _env_script().cli_env_table_rows() if f"# {name}=" not in text
     ]
@@ -119,10 +119,7 @@ def test_every_catalog_provider_is_in_the_compatibility_matrix() -> None:
 
 def test_provider_docs_are_current() -> None:
     script = _provider_script()
-    generated = list(script._generate().items())
-    assert generated
-    for rel, new_text in generated:
-        assert (REPO_ROOT / rel).read_text(encoding="utf-8") == new_text, rel
+    assert script.main(["--check"]) == 0
 
 
 def test_no_doc_requires_system_python_or_unconditional_gh() -> None:

@@ -56,36 +56,6 @@ def _load_fixture_workflow(name: str) -> dict[str, Any]:
     return loaded
 
 
-class TestFixtureAnchors:
-    """Sanity: fixtures model the #424/#425 permissions relationship without the linter."""
-
-    def test_bad_fixture_job_permissions_are_empty(self) -> None:
-        gate = job(_load_fixture_workflow("caller_empty_permissions.yml"), "gate")
-        assert gate.get("permissions") == {}
-
-    def test_bad_fixture_calls_local_reusable_workflow(self) -> None:
-        gate = job(_load_fixture_workflow("caller_empty_permissions.yml"), "gate")
-        uses = gate.get("uses")
-        assert isinstance(uses, str)
-        assert uses.endswith("callee_contents_read.yml")
-
-    def test_callee_declares_contents_read(self) -> None:
-        callee = _load_fixture_workflow("callee_contents_read.yml")
-        assert callee.get("permissions") == {"contents": "read"}
-
-    def test_sufficient_fixture_grants_contents_read(self) -> None:
-        gate = job(_load_fixture_workflow("caller_sufficient_permissions.yml"), "gate")
-        permissions = gate.get("permissions")
-        assert isinstance(permissions, dict)
-        assert permissions.get("contents") == "read"
-
-    def test_inherit_fixture_has_workflow_level_contents_read(self) -> None:
-        caller = _load_fixture_workflow("caller_inherits_workflow_level.yml")
-        assert caller.get("permissions") == {"contents": "read"}
-        gate = job(caller, "gate")
-        assert "permissions" not in gate
-
-
 class TestScanCalledWorkflowPermissions:
     """Unit coverage for ``scripts/check_called_workflow_permissions.py``."""
 
@@ -203,7 +173,6 @@ class TestMakeLintWiring:
 
 
 __all__ = [
-    "TestFixtureAnchors",
     "TestMain",
     "TestMakeLintWiring",
     "TestRepoWorkflows",

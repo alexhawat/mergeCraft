@@ -12,14 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from mergecraft.friend.server import static_directory
-
-
-def _static() -> Path:
-    """Return the static directory the product serves."""
-    return static_directory()
-
-
+STATIC = Path(__file__).resolve().parents[2] / "src" / "mergecraft" / "friend" / "static"
 FRAME_ANCESTOR = "http://localhost:8787"
 TOKEN = "hosted-test-token"
 
@@ -97,7 +90,7 @@ def _parse_theme_blocks(css: str) -> dict[str, dict[str, str]]:
 
 
 def test_no_module_names_a_network_api() -> None:
-    files = sorted(_static().rglob("*.js"))
+    files = sorted(STATIC.rglob("*.js"))
     assert files
     offenders: list[str] = []
     for path in files:
@@ -107,17 +100,17 @@ def test_no_module_names_a_network_api() -> None:
                 continue
             if path.name == "transport.js" and name == "fetch":
                 continue
-            offenders.append(f"{name} in {path.relative_to(_static())}")
+            offenders.append(f"{name} in {path.relative_to(STATIC)}")
     assert offenders == []
-    assert (_static() / "transport.js").is_file()
+    assert (STATIC / "transport.js").is_file()
 
 
 def test_only_the_bridge_posts_messages_and_never_to_star() -> None:
-    bridge = _static() / "bridge.js"
+    bridge = STATIC / "bridge.js"
     assert bridge.is_file(), "bridge.js must exist"
     posters = [
         path.name
-        for path in sorted(_static().rglob("*.js"))
+        for path in sorted(STATIC.rglob("*.js"))
         if "postMessage" in _strip_comments(path.read_text(encoding="utf-8"))
     ]
     assert posters == ["bridge.js"]
@@ -125,8 +118,8 @@ def test_only_the_bridge_posts_messages_and_never_to_star() -> None:
 
 
 def test_hosted_import_closure_excludes_the_laptop_only_modules() -> None:
-    closure = _closure(_static())
-    names = {path.relative_to(_static()).as_posix() for path in closure}
+    closure = _closure(STATIC)
+    names = {path.relative_to(STATIC).as_posix() for path in closure}
     assert names & LAPTOP_ONLY == set()
     assert "pages/hosted-pipeline.js" in names
     assert "pages/hosted-save.js" in names
@@ -141,8 +134,8 @@ def test_hosted_import_closure_excludes_the_laptop_only_modules() -> None:
 def test_hosted_closure_uses_no_storage_cookie_top_or_opener() -> None:
     forbidden = ("localStorage", "sessionStorage", "document.cookie", "window.top", ".opener")
     offenders = [
-        f"{word} in {path.relative_to(_static())}"
-        for path, source in _closure(_static()).items()
+        f"{word} in {path.relative_to(STATIC)}"
+        for path, source in _closure(STATIC).items()
         for word in forbidden
         if word in _strip_comments(source)
     ]
@@ -150,7 +143,7 @@ def test_hosted_closure_uses_no_storage_cookie_top_or_opener() -> None:
 
 
 def test_hosted_html_has_relative_urls_no_inline_code_and_loads_three_files() -> None:
-    page = _static() / "hosted.html"
+    page = STATIC / "hosted.html"
     assert page.is_file(), "hosted.html must exist"
     html = page.read_text(encoding="utf-8")
     references = re.findall(r'(?:src|href)="([^"]*)"', html, re.IGNORECASE)
@@ -164,7 +157,7 @@ def test_hosted_html_has_relative_urls_no_inline_code_and_loads_three_files() ->
 
 
 def test_hosted_html_has_no_repositories_or_library_link() -> None:
-    page = _static() / "hosted.html"
+    page = STATIC / "hosted.html"
     assert page.is_file(), "hosted.html must exist"
     html = page.read_text(encoding="utf-8")
     for forbidden in ("#/repos", "#/library", "Repositories", "Library"):
@@ -193,14 +186,14 @@ def test_hosted_files_are_served_with_the_hosted_headers(tmp_path: Path) -> None
 
 
 def test_hosted_css_theme_blocks_equal_the_app_css_values() -> None:
-    app_css = _parse_theme_blocks((_static() / "app.css").read_text(encoding="utf-8"))
+    app_css = _parse_theme_blocks((STATIC / "app.css").read_text(encoding="utf-8"))
     light = app_css[":root"]
     dark_selector = next(
         selector for selector in app_css if "prefers-color-scheme: dark" in selector
     )
     dark = app_css[dark_selector]
 
-    hosted = _static() / "hosted.css"
+    hosted = STATIC / "hosted.css"
     assert hosted.is_file(), "hosted.css must exist"
     hosted_blocks = _parse_theme_blocks(hosted.read_text(encoding="utf-8"))
     hosted_light = next(
@@ -214,7 +207,7 @@ def test_hosted_css_theme_blocks_equal_the_app_css_values() -> None:
 
 
 def test_hosted_css_uses_no_colour_literal_outside_the_theme_blocks() -> None:
-    hosted = _static() / "hosted.css"
+    hosted = STATIC / "hosted.css"
     assert hosted.is_file(), "hosted.css must exist"
     css = hosted.read_text(encoding="utf-8")
     remainder = css
@@ -229,7 +222,7 @@ def test_pipeline_limits_match_plan_0001_models() -> None:
 
     from mergecraft.friend.hosted.models import MyCiPipeline, MyCiSlot
 
-    model = _static() / "hosted-model.js"
+    model = STATIC / "hosted-model.js"
     assert model.is_file(), "hosted-model.js must exist"
     source = model.read_text(encoding="utf-8")
     match = re.search(
@@ -275,12 +268,12 @@ def _closure_from(root: Path, entry: str) -> dict[Path, str]:
 
 
 def test_the_preview_module_is_pure_and_only_the_hosted_page_reaches_it() -> None:
-    preview = _static() / "preview.js"
+    preview = STATIC / "preview.js"
     assert preview.is_file(), "preview.js must exist"
-    assert "preview.js" in {
-        path.relative_to(_static()).as_posix() for path in _closure(_static())
-    }, "the hosted page imports the preview logic"
-    laptop = _closure_from(_static(), "app.js")
+    assert "preview.js" in {path.relative_to(STATIC).as_posix() for path in _closure(STATIC)}, (
+        "the hosted page imports the preview logic"
+    )
+    laptop = _closure_from(STATIC, "app.js")
     assert "preview.js" not in {path.name for path in laptop}
     source = _strip_comments(preview.read_text(encoding="utf-8"))
     offenders = [name for name in (*NETWORK_NAMES, "document.", "innerHTML") if name in source]
