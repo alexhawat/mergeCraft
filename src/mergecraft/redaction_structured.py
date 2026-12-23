@@ -1,7 +1,7 @@
-"""Shared structured redaction keys for analyzer, trace, and audit surfaces (MCB-30).
+"""Shared structured redaction keys for analyzer and trace surfaces (MCB-30).
 
-Leaf module: must not import from :mod:`mergecraft.tracing.redaction`,
-:mod:`mergecraft.analyzers.redact`, or :mod:`mergecraft.enterprise.audit`.
+Leaf module: must not import from :mod:`mergecraft.tracing.redaction` or
+:mod:`mergecraft.analyzers.redact`.
 
 Exports:
     DENY_KEYS -- attr/dict keys whose values are replaced wholesale.

@@ -953,17 +953,17 @@ forensic surface for tool identity, outcomes, paths, and failure class.
 Loguru queue drain is registered beside the existing temp-dir `atexit` hook so
 Docker action tails are not lost when the container exits.
 
-### Local trace retention and enterprise audit
+### Local trace retention
 
 JSONL retention runs once when a sink opens, using the configured retention
 period. It removes only daily `YYYY-MM-DD.jsonl` trace files; unrelated JSONL
 files in that directory are preserved.
 
-Enterprise audit events include both approving and blocking terminal submissions.
-Action users must persist or forward the audit directory to retain events after
-the runner exits. The unkeyed hash chain detects corruption; it does not prevent
-someone with write access from replacing the file and recomputing its hashes.
-
-A trusted `enterprise.caFile` also sets `NODE_EXTRA_CA_CERTS` for Node-based agent
-CLIs. Existing Node CA and the already-supported uppercase proxy variables are
+A trusted `enterprise.caFile` is validated and written into a generated trust
+bundle with the default CAs for Python and git (`SSL_CERT_FILE`,
+`REQUESTS_CA_BUNDLE`, `GIT_SSL_CAINFO`); `NODE_EXTRA_CA_CERTS` keeps the
+configured file alone because Node adds it to its own trust store. The bundle
+lives in a protected directory the dropped-UID agent can read but cannot
+modify, outside the agent-writable run directory, and is removed with the run.
+Existing Node CA and the already-supported uppercase proxy variables are
 forwarded into the restricted agent environment.

@@ -2054,11 +2054,11 @@ def load_repo_settings(
             # An explicitly named config that is missing must not fall back to defaults.
             raise ConfigParseError(f"config file not found: {candidate}")
         from mergecraft.config.layered import config_parse_error
-        from mergecraft.config.yaml_unique import safe_load_unique
+        from mergecraft.config.yaml_unique import YamlLimitError, safe_load_unique
 
         try:
             loaded = safe_load_unique(candidate.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        except (OSError, UnicodeDecodeError, yaml.YAMLError, YamlLimitError) as exc:
             # Fail closed: a config that cannot be parsed must not widen to defaults.
             raise config_parse_error(candidate, exc) from exc
         if loaded is None:
