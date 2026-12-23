@@ -55,7 +55,6 @@ def _assert_no_key_or_raw_log(proc: subprocess.CompletedProcess[str]) -> None:
     assert _RAW_LOG_SENTINEL not in combined
 
 
-@pytest.mark.xfail(reason="green after W4: isolation canary script", strict=True)
 @pytest.mark.parametrize("cli", ["claude", "codex", "opencode"])
 def test_clean_fake_run_exits_0_without_printing_a_key_or_raw_log(cli: str) -> None:
     proc = _run_fake(cli, mode="clean")
@@ -65,7 +64,6 @@ def test_clean_fake_run_exits_0_without_printing_a_key_or_raw_log(cli: str) -> N
     _assert_no_key_or_raw_log(proc)
 
 
-@pytest.mark.xfail(reason="green after W4: isolation canary script", strict=True)
 @pytest.mark.parametrize("cli", ["claude", "codex", "opencode"])
 def test_a_leaked_marker_exits_1(cli: str) -> None:
     proc = _run_fake(cli, mode="leak")
@@ -75,7 +73,6 @@ def test_a_leaked_marker_exits_1(cli: str) -> None:
     _assert_no_key_or_raw_log(proc)
 
 
-@pytest.mark.xfail(reason="green after W4: isolation canary script", strict=True)
 def test_a_crashed_cli_exits_2_inconclusive() -> None:
     proc = _run_fake("claude", mode="crash")
 
@@ -84,7 +81,6 @@ def test_a_crashed_cli_exits_2_inconclusive() -> None:
     _assert_no_key_or_raw_log(proc)
 
 
-@pytest.mark.xfail(reason="green after W4: isolation canary script", strict=True)
 def test_a_run_missing_the_control_word_exits_2_inconclusive() -> None:
     proc = _run_fake("codex", mode="missing-control")
 
