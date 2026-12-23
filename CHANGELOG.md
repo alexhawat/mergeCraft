@@ -117,6 +117,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   approvals are kept for files that have not changed since. For a promotion of `test` into
   `main`, an approving split review stands in for an automatic review that ended without a
   verdict.
+- `scripts/isolation_canary.py` plants instruction, settings, hook, MCP and skill files in a
+  scratch repository, runs Claude Code, Codex or OpenCode with mergeCraft's isolation
+  arguments and reports pass (exit 0), a leaked marker (exit 1) or an inconclusive run
+  (exit 2) without printing a key or a raw log.
 
 ### Changed
 
@@ -306,6 +310,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Claude Code and Gemini CLI native reads now count toward changed-line coverage, like OpenCode's:
   the numbered lines a Claude Code read returned, and for Gemini CLI a file returned in full or the
   line range it reports. A request alone, a failed read, a search and a subagent's read earn nothing.
+- Cursor Cloud runs on pull requests are refused before a cloud client is created, on every trust
+  tier, and when the pull request binding or trust tier cannot be determined; runs without a pull
+  request continue to start.
+- Credential redaction now covers command-aware password options (bundled `curl` short flags,
+  `mysql`/`mysqldump`/`mariadb -p<value>`, `docker`/`podman`/`helm registry`/`az login -p`,
+  `sshpass -p`, `redis-cli -a`, `mongosh -p`, `smbclient -U`, piped `--password-stdin` and
+  `Authorization: Basic`) and lone URL userinfo values, whatever the command-line flag order or
+  path prefix. Ordinary options such as `mkdir -p`, `docker run -p`, `cp -p`, `ssh -p`, `git@host`
+  and `mysql -p` without a value stay readable, as do the `git` and `x-access-token` URL user names.
 
 ### Internal
 

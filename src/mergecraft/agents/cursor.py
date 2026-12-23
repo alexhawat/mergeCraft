@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 from urllib.parse import urlparse
 
@@ -17,6 +18,8 @@ from mergecraft.agents.shared import (
     log_token_table,
     mcp_auth_headers,
     payload_event_branch,
+    payload_event_is_pr,
+    refused_result,
 )
 from mergecraft.config.env import AgentRuntimeEnv
 from mergecraft.integrations.cursor_cloud.client import (
@@ -48,6 +51,55 @@ _TERMINAL_STATUSES = frozenset(
 )
 _POLL_INTERVAL_S = 5.0
 _DEFAULT_CLOUD_MODEL = "composer-2"
+_TRUST_TIERS = frozenset({"trusted", "untrusted"})
+_PULL_REQUEST_MENTION_RE = re.compile(r"pull request\s*#\s*\d+", re.IGNORECASE)
+
+
+def _known_non_pr_action_event(ctx: AgentRunContext) -> bool:
+    """True for native Action events that carry no pull-request binding."""
+    payload = ctx.payload
+    event = payload.get("event") if isinstance(payload, dict) else getattr(payload, "event", None)
+    if not isinstance(event, dict):
+        return False
+    trigger = event.get("trigger")
+    known_non_pr = trigger == "workflow_dispatch" or (
+        trigger == "unknown" and event.get("authorPermission") == "write"
+    )
+    if not known_non_pr:
+        return False
+    texts: list[str] = []
+    if isinstance(payload, dict):
+        prompt = payload.get("prompt")
+        if isinstance(prompt, str):
+            texts.append(prompt)
+    inputs = event.get("inputs")
+    if isinstance(inputs, dict):
+        texts.extend(item for item in inputs.values() if isinstance(item, str))
+    return all(_PULL_REQUEST_MENTION_RE.search(text) is None for text in texts)
+
+
+def _pull_request_refusal(ctx: AgentRunContext) -> str | None:
+    """Refuse Cursor Cloud when a pull request is bound or cannot be ruled out.
+
+    The cloud agent starts from the base repository's branch and cannot read
+    the local diff or mergeCraft's MCP tools, so it cannot review the change.
+    Runs without a pull request are unchanged; an unknown trust tier or
+    unknown pull-request binding fails closed.
+    """
+    tier = ctx.tool_state.trust_tier
+    if tier not in _TRUST_TIERS:
+        return "cursor run refused: the trust tier of this run could not be determined"
+    if ctx.tool_state.pr_number is not None:
+        return "cursor run refused: Cursor Cloud does not review pull requests"
+    is_pr = payload_event_is_pr(ctx)
+    if is_pr is True:
+        return "cursor run refused: Cursor Cloud does not review pull requests"
+    if is_pr is None and not _known_non_pr_action_event(ctx):
+        return (
+            "cursor run refused: whether this run is bound to a pull request could not be "
+            "determined"
+        )
+    return None
 
 
 def _strip_provider_prefix(specifier: str) -> str:
@@ -301,6 +353,10 @@ async def _install(_token: str | None = None) -> str:
 
 
 async def _run(ctx: AgentRunContext) -> AgentResult:
+    refusal = _pull_request_refusal(ctx)
+    if refusal is not None:
+        return refused_result(refusal)
+
     from mergecraft.agents.harness_render import merge_manifest_metadata, render_for_run
 
     try:
