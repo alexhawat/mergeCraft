@@ -166,6 +166,7 @@ def _clean_integration(plan: dict[str, Any], records: dict[int, Any]) -> Any:
         "change_id": plan["change_id"],
         "head_sha": plan["head_sha"],
         "manifest_id": request["manifest_id"],
+        "request_digest": request["request_digest"],
         "verdict": "approve",
         "answers": [
             {"edge_id": edge["id"], "status": "ok", "finding": None}
@@ -646,6 +647,7 @@ def _run_verdict(
     *,
     gh: str = "exit 0",
     parts_result: str = "success",
+    integration_result: str = "success",
     integration: object = _AUTO,
     current_head: str = _HEAD,
     plan: dict[str, Any] | None = None,
@@ -676,7 +678,8 @@ def _run_verdict(
     output.touch()
     done = _cli(
         *("verdict", "--plan", "split-plan.json", "--head", _HEAD, "--records", "."),
-        *("--parts-result", parts_result, "--repo", "o/r", "--pr", "1"),
+        *("--parts-result", parts_result, "--integration-result", integration_result),
+        *("--repo", "o/r", "--pr", "1"),
         cwd=tmp_path,
         env={"GITHUB_OUTPUT": str(output)},
     )
@@ -1175,6 +1178,7 @@ def test_one_part_can_be_run_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 # ── accepting a finished run ─────────────────────────────────────────────────
 
 _PLAN_NAME = "mergecraft split review (plan)"
+_INTEGRATION_NAME = "mergecraft split review (integration)"
 _VERDICT_NAME = "mergecraft split review (verdict)"
 _GATE_NAME = "mergecraft review"
 
@@ -1193,8 +1197,18 @@ def _run_row(number: int, **changed: object) -> dict[str, Any]:
     return {**row, **changed}
 
 
-def _jobs(plan: str = "success", verdict: str = "success", gate: str = "success") -> dict[str, Any]:
-    names = {_PLAN_NAME: plan, _VERDICT_NAME: verdict, _GATE_NAME: gate}
+def _jobs(
+    plan: str = "success",
+    integration: str = "success",
+    verdict: str = "success",
+    gate: str = "success",
+) -> dict[str, Any]:
+    names = {
+        _PLAN_NAME: plan,
+        _INTEGRATION_NAME: integration,
+        _VERDICT_NAME: verdict,
+        _GATE_NAME: gate,
+    }
     return {"jobs": [{"name": name, "conclusion": ended} for name, ended in names.items()]}
 
 
@@ -1250,12 +1264,22 @@ def test_any_other_run_is_not_accepted(
 @pytest.mark.parametrize(
     "jobs",
     [
+        _jobs(integration="failure"),
+        _jobs(integration="skipped"),
         _jobs(verdict="failure"),
         _jobs(verdict="skipped"),
         _jobs(gate="failure"),
         _jobs(gate="skipped"),
         _jobs(plan="skipped"),
         {"jobs": [{"name": _PLAN_NAME, "conclusion": "success"}]},
+        {
+            "jobs": [
+                {"name": _PLAN_NAME, "conclusion": "success"},
+                {"name": _INTEGRATION_NAME, "conclusion": "failure"},
+                {"name": _VERDICT_NAME, "conclusion": "success"},
+                {"name": _GATE_NAME, "conclusion": "success"},
+            ]
+        },
         {"jobs": []},
     ],
 )
@@ -1758,6 +1782,7 @@ def _answers_payload(plan: dict[str, Any], records: dict[int, Any]) -> dict[str,
         "change_id": plan["change_id"],
         "head_sha": plan["head_sha"],
         "manifest_id": request["manifest_id"],
+        "request_digest": request["request_digest"],
         "verdict": "approve",
         "answers": [
             {"edge_id": edge["id"], "status": "ok", "finding": None}
@@ -1824,6 +1849,7 @@ def test_integration_request_pins_manifest_head_findings_and_crossing_checks() -
         "change_id",
         "head_sha",
         "manifest_id",
+        "request_digest",
         "verdict",
         "answers",
         "unchanged_consumers",
@@ -1833,6 +1859,7 @@ def test_integration_request_pins_manifest_head_findings_and_crossing_checks() -
     assert properties["change_id"] == {"const": _CHANGE}
     assert properties["head_sha"] == {"const": _HEAD}
     assert properties["manifest_id"] == {"const": request["manifest_id"]}
+    assert properties["request_digest"] == {"const": request["request_digest"]}
     answers = properties["answers"]["items"]
     assert answers["additionalProperties"] is False
     assert answers["properties"]["edge_id"]["enum"] == ["edge-import", "edge-test"]
@@ -1923,6 +1950,18 @@ def test_integration_checks_accept_ok_problem_cannot_tell_and_reject_bad_answers
     assert checked.incomplete
     assert "manifest" in " ".join(checked.incomplete).lower()
 
+    payload = _answers_payload(plan, records)
+    payload["request_digest"] = "0" * 64
+    checked = check_fn(plan, records, _integration_from_payload(plan, records, payload))
+    assert checked.incomplete
+    assert "request" in " ".join(checked.incomplete).lower()
+
+    payload = _answers_payload(plan, records)
+    payload.pop("request_digest")
+    checked = check_fn(plan, records, _integration_from_payload(plan, records, payload))
+    assert checked.incomplete
+    assert "malformed" in " ".join(checked.incomplete).lower()
+
     record = _clean_integration(plan, records)
     record["head_sha"] = _OTHER
     checked = check_fn(plan, records, record)
@@ -1948,6 +1987,9 @@ def test_integration_checks_accept_ok_problem_cannot_tell_and_reject_bad_answers
     assert "old_caller.py" in " ".join(checked.incomplete)
 
     stale = _clean_integration(plan, records)
+    request = _api("integration_request")(plan, records)
+    assert stale["manifest_id"] == request["manifest_id"]
+    assert stale["head_sha"] == plan["head_sha"]
     records[1]["packet"]["findings"] = [_finding(message="changed after integration")]
     checked = check_fn(plan, records, stale)
     assert checked.incomplete
@@ -2134,6 +2176,9 @@ def test_integration_job_is_read_only_staged_and_uses_the_pinned_action() -> Non
     assert all("${{" not in str(step.get("run", "")) for step in integration["steps"]), (
         "untrusted expressions must stay out of run"
     )
+    combine = _step("split-verdict", name="Combine the parts and publish one review")
+    assert combine["env"]["INTEGRATION_RESULT"] == "${{ needs.split-integration.result }}"
+    assert '--integration-result "${INTEGRATION_RESULT}"' in combine["run"]
 
 
 def test_integration_prompt_and_schema_are_bounded_and_built_as_data() -> None:
@@ -2312,6 +2357,7 @@ def test_manual_split_reserves_the_integration_run_before_workers(
         ("wrong-record-head", "head"),
         ("wrong-answer-head", "head"),
         ("wrong-manifest", "manifest"),
+        ("wrong-request-digest", "request"),
         ("failed-run", "integration"),
         ("missing-unknown", "logo.bin"),
         ("missing-consumer", "old_caller.py"),
@@ -2353,6 +2399,9 @@ def test_combine_returns_neutral_for_missing_stale_or_bad_integration(
         record = _integration_from_payload(plan, records, payload)
     elif case == "wrong-manifest":
         payload["manifest_id"] = "0" * 64
+        record = _integration_from_payload(plan, records, payload)
+    elif case == "wrong-request-digest":
+        payload["request_digest"] = "0" * 64
         record = _integration_from_payload(plan, records, payload)
     elif case == "wrong-change":
         payload["change_id"] = "o/r#999"
@@ -2416,6 +2465,9 @@ def test_combine_requires_an_integration_verdict_and_a_matching_request() -> Non
     assert verdict == "neutral"
     assert "integration" in reasons.lower()
     stale = _clean_integration(plan, records)
+    request = _api("integration_request")(plan, records)
+    assert stale["manifest_id"] == request["manifest_id"]
+    assert stale["head_sha"] == plan["head_sha"]
     records[1]["packet"]["findings"] = [_finding(message="after integration")]
     verdict, reasons = _verdict(plan, records, integration=stale)
     assert verdict == "neutral"
@@ -2737,3 +2789,70 @@ def test_carry_is_invalidated_when_a_required_edge_connects_a_changed_neighbor(
         for edge in import_edges
     )
     assert all(edge["from"]["part"] != 0 and edge["to"]["part"] != 0 for edge in edges)
+
+
+@pytest.mark.parametrize("job_result", ["failure", "skipped", "cancelled", ""])
+def test_verdict_requires_the_current_integration_job_to_have_succeeded(
+    tmp_path: Path, job_result: str
+) -> None:
+    code, output, posted = _run_verdict(tmp_path, _records(_plan()), integration_result=job_result)
+    assert (code, posted) == (1, [])
+    assert "approval_verdict=neutral" in output
+
+
+def test_verdict_rejects_stale_integration_artifact_after_part_findings_change(
+    tmp_path: Path,
+) -> None:
+    plan = _plan()
+    records = _records(plan)
+    integration = _clean_integration(plan, records)
+    records[2]["packet"]["findings"] = [
+        _finding(message="changed after integration", path="a.py", start_line=2, end_line=2)
+    ]
+    code, output, posted = _run_verdict(tmp_path, records, integration=integration, plan=plan)
+    assert (code, posted) == (1, [])
+    assert "approval_verdict=neutral" in output
+
+
+def test_integration_input_cli_writes_bounded_serialized_files_and_payload(
+    tmp_path: Path,
+) -> None:
+    plan = _plan()
+    records = _records(plan)
+    (tmp_path / "split-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    for number, record in records.items():
+        (tmp_path / f"part-{number}.json").write_text(json.dumps(record), encoding="utf-8")
+    done = _cli(
+        *("integration-input", "--plan", "split-plan.json", "--records", "."),
+        *("--head", _HEAD, "--out", "request.json", "--schema-out", "schema.json"),
+        *("--prompt-out", "prompt.txt"),
+        cwd=tmp_path,
+    )
+    assert done.returncode == 0, done.stderr
+    prepared = _api("integration_input")(plan, records, head=_HEAD)
+    schema_bytes = (tmp_path / "schema.json").read_bytes()
+    prompt_bytes = (tmp_path / "prompt.txt").read_bytes()
+    assert len(schema_bytes) == prepared["schema_bytes"]
+    assert len(schema_bytes) <= split_review.MAX_INTEGRATION_SCHEMA_BYTES
+    assert len(prompt_bytes) == prepared["prompt_bytes"]
+    assert len(prompt_bytes) <= split_review.MAX_INTEGRATION_PROMPT_BYTES
+    request = json.loads((tmp_path / "request.json").read_text(encoding="utf-8"))
+    schema = json.loads(schema_bytes)
+    assert request == prepared["request"]
+    assert schema == prepared["schema"]
+    assert request["request_digest"] == schema["properties"]["request_digest"]["const"]
+    payload_path = tmp_path / "payload.json"
+    payload_done = _cli(
+        "integration-payload",
+        "--prompt",
+        "prompt.txt",
+        "--pr",
+        "7",
+        "--out",
+        "payload.json",
+        cwd=tmp_path,
+    )
+    assert payload_done.returncode == 0, payload_done.stderr
+    payload = json.loads(payload_path.read_text(encoding="utf-8"))
+    assert payload["prompt"] == prompt_bytes.decode("utf-8")
+    assert payload["event"]["issue_number"] == 7
