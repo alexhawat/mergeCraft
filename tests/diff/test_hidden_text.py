@@ -63,6 +63,7 @@ def test_binary_content_stays_out_of_the_diff(path: str, body: str) -> None:
     ("path", "body"),
     [
         ("bin/deploy", "+#!/bin/sh\n+" + "\0\ufffd" * 500 + "\n+echo two\n"),
+        ("app.py", "+one = 1\n+# \ufffd\n"),
         ("page.erb", "+<%= one %>\n" * 20 + "+# \0\ufffd\n"),
         ("setup.py", "+" + "\0" * 5000 + "\n"),
     ],

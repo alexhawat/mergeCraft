@@ -246,11 +246,17 @@ def _all_paths(sections: Sequence[DiffFile]) -> list[str]:
 
 
 def _is_shown(text: str, suffix: str) -> bool:
-    """Return whether a section rendered as text is worth reading as text."""
-    nuls, lost = text.count(_NUL), text.count(_REPLACEMENT)
+    """Return whether a section rendered as text shows exactly what changed.
+
+    A replacement character stands for bytes the reader can't see, so a section
+    that holds one is never shown as if it were complete.
+    """
+    if _REPLACEMENT in text:
+        return False
+    nuls = text.count(_NUL)
     if suffix in _BINARY_SUFFIXES:
-        return not nuls and not lost
-    return not (nuls and lost) and nuls <= len(text) * _MAX_TEXT_NUL_SHARE
+        return not nuls
+    return nuls <= len(text) * _MAX_TEXT_NUL_SHARE
 
 
 def _is_gap(section: DiffFile, text: str | None) -> bool:

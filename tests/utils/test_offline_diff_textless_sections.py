@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -19,19 +20,19 @@ if TYPE_CHECKING:
     from mergecraft.utils.offline_diff import DiffMaterialization
 
 
-_SPECS = {
-    "default": {},
-    "base": {"base": "main"},
-    "staged": {"staged": True},
-    "unstaged": {"unstaged": True},
-    "range": {"commit_range": "main..feature"},
-    "refs": {"base": "main", "head": "feature"},
+_SPECS: dict[str, SourceResolverSpec] = {
+    "default": SourceResolverSpec(),
+    "base": SourceResolverSpec(base="main"),
+    "staged": SourceResolverSpec(staged=True),
+    "unstaged": SourceResolverSpec(unstaged=True),
+    "range": SourceResolverSpec(commit_range="main..feature"),
+    "refs": SourceResolverSpec(base="main", head="feature"),
 }
 
 
 def _materialize(repo: Path, out: Path, mode: str) -> DiffMaterialization:
     workspace = ResolvedWorkspace(cwd=repo, git_common_dir=None, cloned=False)
-    spec = SourceResolverSpec(cwd=repo, **_SPECS[mode])  # type: ignore[arg-type]  # test table
+    spec = replace(_SPECS[mode], cwd=repo)
     return materialize_resolved_diff(workspace, spec=spec, out_dir=out)
 
 

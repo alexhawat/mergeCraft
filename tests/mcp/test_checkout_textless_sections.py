@@ -140,6 +140,22 @@ async def test_source_that_cannot_be_shown_is_unreviewable(tmp_path: Path) -> No
     assert "run.sh" in gap
 
 
+async def test_marked_source_with_invalid_bytes_is_unreviewable(tmp_path: Path) -> None:
+    """Without a NUL only the attribute hides it, and its bytes still can't be shown."""
+    repo, _ = _repo(
+        tmp_path, {".gitattributes": b"*.py binary\n", "app.py": b"one = 1\n# \xff\ntwo = 2\n"}
+    )
+
+    ctx, result, diff = await _run(repo, tmp_path)
+
+    assert result["unreviewablePaths"] == ["app.py"]
+    assert "\ufffd" not in diff
+    _read(ctx, f"cat {result['diffPath']}")
+    gap = state_fresh_approval_gap(ctx.tool_state)
+    assert gap is not None
+    assert "app.py" in gap
+
+
 async def test_a_nul_in_readable_source_is_shown_as_a_symbol(tmp_path: Path) -> None:
     repo, _ = _repo(tmp_path, {"run.sh": b"echo one\n# \x00\necho two\n"})
 
