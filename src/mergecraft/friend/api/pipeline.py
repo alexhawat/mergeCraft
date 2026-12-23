@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from mergecraft.config.io import config_has_yaml_comments
+from mergecraft.config.yaml_unique import YamlLimitError
 from mergecraft.friend.document import (
     DocumentHasErrors,
     DocumentWriteFailed,
@@ -97,6 +98,8 @@ def get_pipeline(request: Request, workspace_id: str) -> Any:
         document = load_document(workspace)
     except LibraryError as exc:
         return _error(exc.status, exc.code, exc.message)
+    except YamlLimitError:
+        raise
     except (ValueError, yaml.YAMLError):
         return _error(422, "document", "the configuration could not be read as a mapping")
     state: FriendState = request.app.state.friend

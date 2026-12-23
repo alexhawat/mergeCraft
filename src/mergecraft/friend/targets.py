@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
+from mergecraft.config.yaml_unique import check_yaml_limits
 from mergecraft.friend.document import (
     DocumentHasErrors,
     DocumentWriteFailed,
@@ -181,6 +182,7 @@ def _pr_body(files: list[dict[str, Any]]) -> str:
                 document = yaml.safe_load(str(entry["after"])) or {}
             except yaml.YAMLError:
                 document = {}
+            check_yaml_limits(document)
             agents = document.get("agents") if isinstance(document, dict) else None
             if isinstance(agents, dict) and agents:
                 roster = f"roster: {', '.join(str(name) for name in agents)}"
@@ -340,6 +342,7 @@ def save_pull_request(
         raise TargetError(409, "no-repository", "this workspace has no GitHub repository")
     if not _changed(files):
         raise TargetError(409, "no-changes", "nothing changed since the last save")
+    body = _pr_body(files)
     tree_sha = _git_data(workspace, state, files, base_commit=new_head)
     branch = _resolve_branch(workspace, state, files, tree_sha, new_head)
     owner, name = _split(workspace)
@@ -352,7 +355,7 @@ def save_pull_request(
                 "title": options.title or PULL_REQUEST_TITLE,
                 "head": branch,
                 "base": workspace.default_branch or "main",
-                "body": _pr_body(files),
+                "body": body,
             },
         )
         if status not in {200, 201} or not isinstance(pull, dict):
@@ -499,6 +502,7 @@ def _document_from(files: list[dict[str, Any]]) -> dict[str, Any]:
     for entry in files:
         if str(entry.get("path")) == CONFIG_RELATIVE_PATH.as_posix():
             loaded = yaml.safe_load(str(entry.get("after") or "")) or {}
+            check_yaml_limits(loaded)
             if isinstance(loaded, dict):
                 return loaded
     return {}

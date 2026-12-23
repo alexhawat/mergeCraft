@@ -93,14 +93,16 @@ class Workspace:
 def local_workspace(root: Path) -> Workspace | None:
     """Return the local workspace for *root*, or ``None`` outside a git checkout."""
     resolved = root.resolve()
-    if git_repo_root(str(resolved)) is None:
+    git_root = git_repo_root(str(resolved))
+    if git_root is None:
         return None
+    workspace_root = git_root.resolve()
     return Workspace(
         id="local",
         kind="local",
-        root=resolved,
+        root=workspace_root,
         repo=None,
-        label=resolved.name or str(resolved),
+        label=workspace_root.name or str(workspace_root),
         writable=True,
     )
 
