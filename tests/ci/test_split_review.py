@@ -16,7 +16,7 @@ import subprocess
 import sys
 from itertools import pairwise
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import pytest
@@ -157,7 +157,7 @@ def _clean_integration(plan: dict[str, Any], records: dict[int, Any]) -> Any:
     digest_fn = getattr(split_review, "manifest_digest", None)
     if not (callable(request_fn) and callable(record_fn) and callable(digest_fn)):
         return _MISSING
-    request = request_fn(plan, records)
+    request = cast("dict[str, Any]", request_fn(plan, records))
     payload = {
         "schema_version": 1,
         "kind": getattr(
@@ -535,11 +535,12 @@ def _render(
     plan: dict[str, Any],
     packets: list[dict[str, Any]],
     verdict: str,
-    reasons: list[str],
+    reasons: list[str] | str,
     *,
     records: dict[int, Any] | None = None,
     integration: object = _AUTO,
 ) -> dict[str, Any]:
+    reason_list = reasons.splitlines() if isinstance(reasons, str) else reasons
     if "integration" in inspect.signature(split_review.render_review).parameters:
         if integration is _AUTO and records is not None:
             integration = _clean_integration(plan, records)
@@ -548,8 +549,8 @@ def _render(
         }
         if records is not None:
             kwargs["records"] = records
-        return split_review.render_review(plan, packets, verdict, reasons, **kwargs)
-    return split_review.render_review(plan, packets, verdict, reasons)
+        return split_review.render_review(plan, packets, verdict, reason_list, **kwargs)
+    return split_review.render_review(plan, packets, verdict, reason_list)
 
 
 def _review(findings: dict[int, list[dict[str, Any]]]) -> dict[str, Any]:
