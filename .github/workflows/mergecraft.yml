@@ -2205,10 +2205,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ needs.split-plan.outputs.pr_number }}
           PARTS_RESULT: ${{ needs.split-part.result }}
+          INTEGRATION_RESULT: ${{ needs.split-integration.result }}
         run: |
           set -euo pipefail
           python3 -I scripts/split_review.py verdict --plan "${RUNNER_TEMP}/split/split-plan.json" \
             --head "${GITHUB_SHA}" --records "${RUNNER_TEMP}/split" --parts-result "${PARTS_RESULT}" \
+            --integration-result "${INTEGRATION_RESULT}" \
             --repo "${GITHUB_REPOSITORY}" --pr "${PR_NUMBER}"
 
   approval-gate:

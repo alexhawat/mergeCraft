@@ -72,7 +72,12 @@ _WORKFLOW: Final = ".github/workflows/mergecraft.yml"
 # reaches this one without a reviewed pull request.
 _PROMOTED: Final = "test"
 _PLAN_JOB: Final = "mergecraft split review (plan)"
-_APPROVING_JOBS: Final = ("mergecraft split review (verdict)", "mergecraft review")
+_INTEGRATION_JOB: Final = "mergecraft split review (integration)"
+_APPROVING_JOBS: Final = (
+    _INTEGRATION_JOB,
+    "mergecraft split review (verdict)",
+    "mergecraft review",
+)
 SHADOW_PLAN_SCHEMA_VERSION: Final = 1
 SHADOW_PLAN_KIND: Final = "mergecraft-split-shadow-plan"
 SIZING_TABLE_SCHEMA_VERSION: Final = 1
@@ -136,6 +141,7 @@ _INTEGRATION_RESULT_KEYS: Final = frozenset(
         "change_id",
         "head_sha",
         "manifest_id",
+        "request_digest",
         "verdict",
         "answers",
         "unchanged_consumers",
@@ -394,6 +400,7 @@ def integration_output_schema(request: Mapping[str, Any]) -> dict[str, Any]:
             "change_id",
             "head_sha",
             "manifest_id",
+            "request_digest",
             "verdict",
             "answers",
             "unchanged_consumers",
@@ -405,6 +412,7 @@ def integration_output_schema(request: Mapping[str, Any]) -> dict[str, Any]:
             "change_id": {"const": str(request.get("change_id") or "")},
             "head_sha": {"const": str(request.get("head_sha") or "")},
             "manifest_id": {"const": str(request.get("manifest_id") or "")},
+            "request_digest": {"const": str(request.get("request_digest") or "")},
             "verdict": {"type": "string", "enum": ["approve", "request_changes"]},
             "answers": {
                 "type": "array",
@@ -442,8 +450,8 @@ def integration_prompt(request: Mapping[str, Any]) -> str:
         "severity Critical, Major, Minor or Trivial, message, path, start_line and "
         "end_line; set finding to null otherwise. Set verdict to approve unless you "
         "report a blocking problem or request changes. Finish by calling set_output "
-        "with only the schema-required JSON, echoing change_id, head_sha and "
-        "manifest_id exactly. Trusted request JSON:\n" + _canonical_json(request)
+        "with only the schema-required JSON, echoing change_id, head_sha, "
+        "manifest_id and request_digest exactly. Trusted request JSON:\n" + _canonical_json(request)
     )
 
 
@@ -458,7 +466,8 @@ def integration_input(
     request = integration_request(plan, records)
     schema = integration_output_schema(request)
     prompt = integration_prompt(request)
-    schema_bytes = len(_canonical_json(schema).encode("utf-8"))
+    schema_text = _canonical_json(schema)
+    schema_bytes = len(schema_text.encode("utf-8"))
     if schema_bytes > MAX_INTEGRATION_SCHEMA_BYTES:
         msg = (
             f"the integration schema is too large ({schema_bytes} bytes, "
@@ -620,6 +629,8 @@ def _check_expected_answers(
             f"the integration result names manifest {payload.get('manifest_id')}, "
             f"which is not the trusted manifest"
         )
+    if payload.get("request_digest") != request.get("request_digest"):
+        incomplete.append("the integration result does not echo the trusted request digest")
     verdict = payload.get("verdict")
     if verdict not in {"approve", "request_changes"}:
         incomplete.append("the integration result is malformed: verdict is unknown")
@@ -3319,6 +3330,12 @@ def _cmd_verdict(args: argparse.Namespace) -> int:
     if args.parts_result != "success":
         verdict = "neutral"
         reasons.insert(0, f"not every part finished ({args.parts_result or 'no result'})")
+    if args.integration_result != "success":
+        verdict = "neutral"
+        reasons.insert(
+            0,
+            f"the integration job did not succeed ({args.integration_result or 'no result'})",
+        )
     if verdict != "neutral":
         current = _pull_request_head(args.repo, args.pr)
         if current is None:
@@ -3353,10 +3370,8 @@ def _cmd_integration_input(args: argparse.Namespace) -> int:
     plan = _load_plan(Path(args.plan), head=args.head)
     records = _load_records(Path(args.records), plan)
     prepared = integration_input(plan, records, head=args.head)
-    Path(args.out).write_text(json.dumps(prepared["request"], ensure_ascii=True), encoding="utf-8")
-    Path(args.schema_out).write_text(
-        json.dumps(prepared["schema"], ensure_ascii=True), encoding="utf-8"
-    )
+    Path(args.out).write_text(_canonical_json(prepared["request"]), encoding="utf-8")
+    Path(args.schema_out).write_text(_canonical_json(prepared["schema"]), encoding="utf-8")
     Path(args.prompt_out).write_text(str(prepared["prompt"]), encoding="utf-8")
     print(
         f"integration request: {len(prepared['request']['required_edges'])} edge(s), "
@@ -3458,6 +3473,7 @@ def _parser() -> argparse.ArgumentParser:
     verdict.add_argument("--head", required=True)
     verdict.add_argument("--records", required=True)
     verdict.add_argument("--parts-result", required=True)
+    verdict.add_argument("--integration-result", default="")
     verdict.add_argument("--repo", required=True)
     verdict.add_argument("--pr", required=True, type=int)
     verdict.set_defaults(run=_cmd_verdict)

@@ -891,7 +891,11 @@ fill a part's read gap.
 
 The integration run is reserved before the parts start: `review.splitReview.maxRuns`
 must fit the requested parts plus that one integration run, or the split is refused.
-A `split_only` trial skips the integration run and can never approve.
+A `split_only` trial skips the integration run and can never approve. The combined
+verdict is also `neutral` whenever the current integration job is missing, skipped,
+cancelled or failed, even if an older artifact for the same head and manifest is
+present; only the current job's `success` together with matching, complete evidence
+can approve.
 
 To recover from an incomplete split verdict, read the step summary's unresolved
 checks and the reasons printed with the verdict. A part that failed or left lines unread
