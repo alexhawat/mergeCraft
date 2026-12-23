@@ -27,6 +27,7 @@ import urllib.request
 import zipfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -262,8 +263,45 @@ def http_fetch_bytes(path: str) -> bytes:
     return bytes(data)
 
 
+# Require the actual work step, since a conditional no-op job also reports success.
+JOB_STEPS = {
+    "slim": ("Build slim image (shared)", "Build slim image once"),
+    "e2e": (
+        "action-e2e / Action-image E2E (PR / security slice)",
+        "In-image W4 adversarial suite (shell \u00d7 push)",
+    ),
+    "scan_slim": ("image-scan-slim / Image scan (slim)", "Scan built image"),
+    "scan_analyzers": ("image-scan-analyzers / Image scan (analyzers)", "Scan built image"),
+    "mutation": ("Mutation (approval gate py3.14)", "Approval-gate mutation run"),
+}
+
+
+def reusable_jobs(jobs: list[dict[str, Any]], now: datetime) -> set[str]:
+    """Accept only successful jobs whose work ran, with fresh scan evidence."""
+    reusable = set()
+    for key, (name, step_name) in JOB_STEPS.items():
+        matches = [job for job in jobs if job.get("name") == name]
+        if len(matches) != 1 or matches[0].get("conclusion") != "success":
+            continue
+        steps = [step for step in matches[0].get("steps", []) if step.get("name") == step_name]
+        if len(steps) != 1 or steps[0].get("conclusion") != "success":
+            continue
+        if key.startswith("scan_"):
+            try:
+                age = now - datetime.fromisoformat(steps[0].get("completed_at", ""))
+            except (TypeError, ValueError):
+                continue
+            if not timedelta() <= age <= timedelta(days=1):
+                continue
+        reusable.add(key)
+    return reusable
+
+
 def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument(
+        "--jobs", action="store_true", help="Check individual promotion job results"
+    )
     parser.add_argument("--tree", required=True, help="tested tree id (git rev-parse HEAD^{tree})")
     parser.add_argument(
         "--repo",
@@ -298,6 +336,18 @@ def main(
         f"source_run_id={decision.run_id if decision.run_id is not None else ''}",
         f"reason={reason}",
     ]
+    if args.jobs and decision.reused and decision.run_id:
+        try:
+            payload = (fetch_json or http_fetch_json)(
+                f"repos/{args.repo}/actions/runs/{decision.run_id}/jobs?per_page=100"
+            )
+            if payload["total_count"] == len(payload["jobs"]):
+                lines.extend(
+                    f"{name}=true"
+                    for name in sorted(reusable_jobs(payload["jobs"], datetime.now(UTC)))
+                )
+        except (FetchError, KeyError, ValueError, TypeError, AttributeError):
+            print("Incomplete job evidence; running promotion jobs again.")
     if args.output:
         with Path(args.output).open("a", encoding="utf-8") as handle:
             handle.write("\n".join(lines) + "\n")

@@ -87,14 +87,28 @@ jobs:
         if: needs.changes.outputs.code != 'true'
         run: echo "::notice title=Static checks skipped::Documentation-only change; lint, type check, evals-check and the new-test type gate skipped."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.changes.outputs.code == 'true'
         with:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/bootstrap
-        if: needs.changes.outputs.code == 'true'
         with:
           python-version: "3.14"
+      - name: Verify generated documentation and docs tests
+        run: |
+          make docs-check
+          UV_PROJECT_ENVIRONMENT=.venv-dev uv run pytest tests/docs -q
+      - name: Check lockfile changes
+        id: lock
+        if: needs.changes.outputs.code == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if ! git diff --quiet "$BASE_SHA" HEAD -- uv.lock; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Audit changed lockfile
+        if: needs.changes.outputs.code == 'true' && steps.lock.outputs.changed == 'true'
+        run: make security-deps
       - name: Lint
         if: needs.changes.outputs.code == 'true'
         env:
@@ -142,7 +156,7 @@ jobs:
               failed["changes"] = jobs.get("changes", {}).get("result")
           for name in ("unit-314", "unit-311", "static"):
               result = jobs.get(name, {}).get("result")
-              if result == "success" or (docs_only and result == "skipped"):
+              if result == "success" or (docs_only and name != "static" and result == "skipped"):
                   continue
               failed[name] = result
           if failed:

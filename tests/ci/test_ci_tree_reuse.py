@@ -265,3 +265,32 @@ def test_workflow_contract_uploads_and_reuses_the_proof() -> None:
     assert "changed-tests" in (ci.get("jobs") or {})
     assert "github.base_ref != 'main'" in str(job(ci, "changed-tests").get("if", ""))
     assert "changed-tests" not in as_list(static.get("needs"))
+
+
+def test_individual_promotion_job_proof() -> None:
+    from datetime import UTC, datetime, timedelta
+
+    module = _load_module()
+    now = datetime.now(UTC)
+    for key, (name, work) in module.JOB_STEPS.items():
+        step = {"name": work, "conclusion": "success", "completed_at": now.isoformat()}
+        job = {"name": name, "conclusion": "success", "steps": [step]}
+        assert module.reusable_jobs([job], now) == {key}
+        assert not module.reusable_jobs([{**job, "conclusion": "failure"}], now)
+        assert not module.reusable_jobs([{**job, "steps": []}], now)
+        assert not module.reusable_jobs([{**job, "name": "other"}], now)
+        step["conclusion"] = "skipped"
+        assert not module.reusable_jobs([job], now)
+        step["conclusion"] = "success"
+        if key.startswith("scan_"):
+            assert not module.reusable_jobs([job], now + timedelta(hours=25))
+            step.pop("completed_at")
+            assert not module.reusable_jobs([job], now)
+
+
+def test_published_images_keep_independent_verification() -> None:
+    release = (REPO_ROOT / ".github/workflows/ci-cd.yml").read_text()
+    assert "ci_tree_reuse" not in release
+    assert "reuse-promotion" not in release
+    assert "cosign" in release
+    assert "trivy" in release

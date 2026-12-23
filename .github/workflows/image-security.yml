@@ -10,6 +10,10 @@ name: Image security
 on:
   workflow_call:
     inputs:
+      reuse-promotion:
+        description: A matching successful promotion job was verified on push to main
+        type: boolean
+        default: false
       image:
         description: "Which image to scan: slim or analyzers"
         required: true
@@ -43,6 +47,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Free disk space for image build and scan
+        if: inputs.reuse-promotion != true
         # These hosted-runner SDKs are unused: the toolchain is built in Docker.
         # Trivy also needs space for Docker's temporary image export.
         run: |
@@ -50,18 +55,18 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
           df -h /
       - name: Download shared slim image
-        if: env.SHARED_SLIM == 'true'
+        if: inputs.reuse-promotion != true && (env.SHARED_SLIM == 'true')
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.slim-artifact }}
           path: ${{ runner.temp }}/slim-image
       - name: Load shared slim image
-        if: env.SHARED_SLIM == 'true'
+        if: inputs.reuse-promotion != true && (env.SHARED_SLIM == 'true')
         run: docker load --input "${{ runner.temp }}/slim-image/mergecraft-slim.tar"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        if: env.SHARED_SLIM != 'true'
+        if: inputs.reuse-promotion != true && (env.SHARED_SLIM != 'true')
       - name: Build without publishing
-        if: env.SHARED_SLIM != 'true'
+        if: inputs.reuse-promotion != true && (env.SHARED_SLIM != 'true')
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
@@ -72,10 +77,12 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.image == 'slim' && 'mergeCraft-slim' || 'mergeCraft-analyzers' }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image == 'slim' && 'mergeCraft-slim' || 'mergeCraft-analyzers' }}
       - name: Runtime toolchain smoke test
+        if: inputs.reuse-promotion != true
         env:
           IMAGE_SCAN_REF: mergecraft:scan-${{ matrix.image }}
         run: make image-toolchain-check
       - name: Release build cache before scanning
+        if: inputs.reuse-promotion != true
         # The cache is already exported to GHA; the loaded, tagged Docker image
         # survives pruning the separate BuildKit cache.
         if: env.SHARED_SLIM != 'true'
@@ -83,8 +90,10 @@ jobs:
           docker buildx prune --all --force
           df -h /
       - name: Reject expired scan waivers
+        if: inputs.reuse-promotion != true
         run: python3 scripts/check_trivyignore_expiry.py
       - name: Scan built image
+        if: inputs.reuse-promotion != true
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: v0.74.0
@@ -96,16 +105,16 @@ jobs:
           ignore-unfixed: true
           trivyignores: .trivyignore
       - name: List blocking image findings
-        if: failure() && hashFiles('trivy-image.json') != ''
+        if: inputs.reuse-promotion != true && (failure() && hashFiles('trivy-image.json') != '')
         run: |
           jq -r '.Results[] | .Target as $target |
             (.Vulnerabilities[]? | [$target, .VulnerabilityID, .PkgName, .InstalledVersion, .FixedVersion]),
             (.Secrets[]? | [$target, .RuleID, .Severity]) | @tsv' trivy-image.json
       - name: Convert scan report
-        if: always() && hashFiles('trivy-image.json') != ''
+        if: inputs.reuse-promotion != true && (always() && hashFiles('trivy-image.json') != '')
         run: make image-scan-sarif
       - name: Upload scan evidence
-        if: always()
+        if: inputs.reuse-promotion != true && (always())
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: image-security-${{ matrix.image }}

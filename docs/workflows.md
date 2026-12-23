@@ -324,12 +324,11 @@ and the `mergecraft-approval` check. `ci-test.yml` runs three parallel work jobs
 with read-only permissions and no secret: `unit-314` runs `make test` on Python
 3.14, `unit-311` runs `make test` on Python 3.11, and `static` runs
 `make lint`, `make typecheck`, `make evals-check` and `make pyright-new-tests`
-against the pull request's base commit. The job `Verify (test tier)` is their
-aggregate: it needs all three and fails unless each succeeded (or was skipped
-for a documentation-only change). A new push to the pull request cancels the
-run for the previous head. A documentation-only change is classified the way
-`ci.yml` classifies it, and the work jobs then report success without running
-the steps while the aggregate still reports.
+against the pull request's base commit. The static job also runs `make docs-check` and
+the documentation tests on every pull request. Changes to `uv.lock` trigger
+`make security-deps`. Documentation-only changes run just the documentation
+checks. The aggregate `Verify (test tier)` requires a successful static job
+even on these changes. A new push cancels the previous run.
 No other workflow with a `pull_request` or `push` trigger selects `test`:
 `ci.yml`, `integration.yml`, `codeql.yml` and `ci-matrix.yml` do not list it,
 and `agents-sdk-smoke.yml` ignores it, so the full matrix still runs once, on
