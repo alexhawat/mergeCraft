@@ -139,7 +139,6 @@ def test_a_case_list_without_excluded_reason_still_renders(tmp_path: Path) -> No
     assert "Python (" in page
 
 
-@pytest.mark.xfail(reason="green after W2: report names settlement and raw agreement", strict=True)
 def test_the_page_states_the_settlement_method_and_agreement_before_discussion(  # honesty: allow text-only rendered report is the output
     tmp_path: Path,
 ) -> None:
@@ -154,7 +153,6 @@ def test_the_page_states_the_settlement_method_and_agreement_before_discussion( 
     assert "weaker evidence" in lowered
 
 
-@pytest.mark.xfail(reason="green after W2: third-person method named", strict=True)
 def test_the_page_names_a_third_person_settlement() -> None:
     from evals.quality_report import render_quality_report
 
@@ -172,7 +170,6 @@ def test_the_page_names_a_third_person_settlement() -> None:
     assert "by a third person" in page.lower()
 
 
-@pytest.mark.xfail(reason="green after W2: summary carries status and raw agreement", strict=True)
 def test_the_summary_records_label_status_and_raw_agreement(tmp_path: Path) -> None:
     campaign = build(tmp_path)
     summary = write_runs(campaign)

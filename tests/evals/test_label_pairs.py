@@ -210,7 +210,6 @@ def _disputed_case(campaign: SyntheticCampaign) -> str:
     return next(case_id for case_id in resolution["cases"] if case_id.endswith("002"))
 
 
-@pytest.mark.xfail(reason="green after W2: one rater alone is refused", strict=True)
 def test_one_rater_alone_cannot_settle_a_disagreement(tmp_path: Path) -> None:
     campaign = _campaign(tmp_path)
     resolution = json.loads(campaign.resolution_path.read_text(encoding="utf-8"))
@@ -227,9 +226,6 @@ def test_one_rater_alone_cannot_settle_a_disagreement(tmp_path: Path) -> None:
     assert "both raters" in error
 
 
-@pytest.mark.xfail(
-    reason="green after W2: naming both raters requires both in agreed_by", strict=True
-)
 def test_a_resolver_naming_both_raters_requires_both_in_agreed_by(tmp_path: Path) -> None:
     campaign = _campaign(tmp_path)
     resolution = json.loads(campaign.resolution_path.read_text(encoding="utf-8"))
@@ -264,7 +260,6 @@ def test_a_third_person_can_settle_a_disagreement(tmp_path: Path) -> None:
     assert _load(campaign).raters == [RATER_A, RATER_B]
 
 
-@pytest.mark.xfail(reason="green after W2: jointly_adjudicated status", strict=True)
 def test_jointly_adjudicated_status_is_accepted(tmp_path: Path) -> None:
     campaign = _campaign(tmp_path)
     payload = _receipt_payload(campaign)
@@ -281,7 +276,6 @@ def test_jointly_adjudicated_status_is_accepted(tmp_path: Path) -> None:
     assert receipt.label_status == "jointly_adjudicated"
 
 
-@pytest.mark.xfail(reason="green after W2: campaign case accepts jointly_adjudicated", strict=True)
 def test_a_campaign_case_accepts_jointly_adjudicated(tmp_path: Path) -> None:
     campaign = _campaign(tmp_path)
     manifest = json.loads(campaign.manifest_path.read_text(encoding="utf-8"))
@@ -295,7 +289,6 @@ def test_a_campaign_case_accepts_jointly_adjudicated(tmp_path: Path) -> None:
     assert error is None, error
 
 
-@pytest.mark.xfail(reason="green after W2: raw agreement is recorded", strict=True)
 def test_agreement_includes_raw_case_agreement(tmp_path: Path) -> None:
     from mergecraft.evals.publication import compute_label_agreement
 
@@ -306,7 +299,6 @@ def test_agreement_includes_raw_case_agreement(tmp_path: Path) -> None:
     assert agreement.model_dump().get("raw_agreement") == pytest.approx(7 / 8)
 
 
-@pytest.mark.xfail(reason="green after W2: perfect agreement needs no resolution", strict=True)
 def test_perfect_agreement_needs_no_resolution(tmp_path: Path) -> None:
     from mergecraft.evals.publication import compute_label_agreement
 
@@ -342,7 +334,6 @@ def test_perfect_agreement_needs_no_resolution(tmp_path: Path) -> None:
     assert error is None, error
 
 
-@pytest.mark.xfail(reason="green after W2: freeze records joint settlement", strict=True)
 def test_freeze_records_joint_settlement_when_a_rater_resolves(tmp_path: Path) -> None:
     from evals.adjudication_pair import freeze_receipt
 
