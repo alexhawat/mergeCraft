@@ -32,10 +32,11 @@ _BASELINE_JOBS = {
     "review-sonnet",
     "split-plan",
     "split-part",
+    "split-integration",
     "split-verdict",
     "approval-gate",
 }
-_BASELINE_MERGECRAFT_STEPS = 5
+_BASELINE_MERGECRAFT_STEPS = 6
 _BINDING_MODEL = "opencode-go/deepseek-v4.1-flash"
 _BINDING_HARNESS = "opencode"
 _IMAGE_DIGEST = "sha256:" + "a" * 64

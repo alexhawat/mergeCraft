@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Split review adds one read-only integration run after its parts. The run receives the
+  trusted crossing manifest, every part's findings, required edges, unchanged consumers
+  and files marked `edges: unknown`, and must return structured `ok`, `problem` (with a
+  typed finding) or `cannot_tell` answers through `set_output` in Plan mode without
+  posting a review. Integration evidence is bound to the pull request, head, manifest
+  and request digest; missing, stale, malformed, foreign, duplicate, partial,
+  contradictory or fallback evidence leaves the combined verdict `neutral`. Blocking
+  problems and `request_changes` fail the combined verdict, while integration reads never
+  count as part coverage. The per-head run ceiling reserves the integration run, a
+  carried approval whose required edge reaches a changed file is reviewed again, and the
+  single published review now lists per-part coverage, carry provenance, every edge and
+  answer, unresolved checks, run count against the ceiling and recorded cost when known.
+
 - Split review planning keeps a file section whole when it fits the part size and cuts
   larger files only between hunks. Deletion-only and mixed hunks stay whole, every hunk has
   one owner, and the planner rejects a plan whose part ranges leave the filtered diff

@@ -988,8 +988,14 @@ def build_manifest(
     additional_questions: Sequence[object] = (),
     unreadable_paths: Sequence[str] = (),
     rename_sources: Mapping[str, str] | None = None,
+    carried_paths: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Build the deterministic crossing manifest for one part partition."""
+    """Build the deterministic crossing manifest for one part partition.
+
+    ``carried_paths`` is used only by the planner's carry probe: carried files are
+    given pseudo-owner 0 so a deterministic edge to a reviewed part can invalidate
+    their reuse. The published manifest is built without it.
+    """
     changed = sorted(
         set(
             str(path)
@@ -1002,6 +1008,10 @@ def build_manifest(
     )
     renames = {str(key): str(value) for key, value in (rename_sources or {}).items()}
     mapping = _path_parts(parts, diff_text, changed)
+    carried = {str(path) for path in carried_paths}
+    for path in changed:
+        if path in carried:
+            mapping[path] = {0}
     line_owners = _diff_line_owners(parts, diff_text)
     cost = _ParseCost()
     base_trees, base_failures = _python_asts(base_files, cost)
