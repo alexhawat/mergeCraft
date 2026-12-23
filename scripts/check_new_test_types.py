@@ -2,9 +2,9 @@
 
 The base is ``MERGECRAFT_TEST_TYPE_BASE`` when set (pull-request CI passes the
 base commit), else ``origin/main``. ``MERGECRAFT_TEST_TYPE_SCOPE`` selects
-``added`` (default: added modules only) or ``touched`` (added and modified).
-Modules count whether committed, staged or untracked, so the local gate covers
-a test before it is committed.
+``touched`` (default: added and modified modules) or ``added`` (added modules
+only). Modules count whether committed, staged or untracked, so the local gate
+covers a test before it is committed.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ import sys
 _BASE_ENV = "MERGECRAFT_TEST_TYPE_BASE"
 _SCOPE_ENV = "MERGECRAFT_TEST_TYPE_SCOPE"
 _DEFAULT_BASE = "origin/main"
-_DEFAULT_SCOPE = "added"
+_DEFAULT_SCOPE = "touched"
 _SCOPES = frozenset({"added", "touched"})
 _TEST_MODULES = "tests/*.py"
 

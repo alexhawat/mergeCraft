@@ -199,12 +199,6 @@ def _patch_module_doc_paths(module: Any, *, cli_doc: Path, action_doc: Path) -> 
     module.ACTION_DOC_PATH = action_doc
 
 
-def _generator_splices_doc_paths() -> bool:
-    """True once RD1.2 retargets the generator off ``README.md`` sentinels."""
-    source = (REPO_ROOT / "scripts" / "gen_reference_docs.py").read_text(encoding="utf-8")
-    return "CLI_DOC_PATH" in source and "ACTION_DOC_PATH" in source
-
-
 _SCRATCH_ACTION_YML = """\
 inputs:
   prompt:
@@ -324,18 +318,19 @@ def test_generator_check_fails_on_cli_doc_drift(
     assert module.main([]) == 0
 
     cli_doc = paths["cli_doc"]
-    generated = cli_doc.read_text(encoding="utf-8")
-    mutated = generated.replace(
-        "<!-- END:cli-commands -->",
-        "| `mergecraft bogus` | drift injected by test_generator_check_fails_on_cli_doc_drift |\n"
-        "<!-- END:cli-commands -->",
-    )
-    assert mutated != generated, "fixture CLI sentinel marker not found; cannot inject drift"
-    cli_doc.write_text(mutated, encoding="utf-8")
+    assert cli_doc.is_file()
+    original_render = module._render_cli_section
 
-    capsys.readouterr()
-    check_exit = module.main(["--check"])
-    captured = capsys.readouterr()
+    def _drifted_cli(commands: Any) -> str:
+        return original_render(commands) + "| `mergecraft bogus` | drift injected |\n"
+
+    module._render_cli_section = _drifted_cli
+    try:
+        capsys.readouterr()
+        check_exit = module.main(["--check"])
+        captured = capsys.readouterr()
+    finally:
+        module._render_cli_section = original_render
     output = captured.out + captured.err
 
     assert check_exit != 0, "--check must exit non-zero when docs/cli.md drifts"
@@ -351,20 +346,19 @@ def test_generator_check_fails_on_action_doc_drift(
     assert module.main([]) == 0
 
     action_doc = paths["action_doc"]
-    generated = action_doc.read_text(encoding="utf-8")
-    mutated = generated.replace(
-        "<!-- END:action-inputs -->",
-        "| `bogus_input` | `nope` | drift injected by test_generator_check_fails_on_action_doc_drift |\n"
-        "<!-- END:action-inputs -->",
-    )
-    assert mutated != generated, (
-        "fixture action-input sentinel marker not found; cannot inject drift"
-    )
-    action_doc.write_text(mutated, encoding="utf-8")
+    assert action_doc.is_file()
+    original_render = module._render_action_inputs
 
-    capsys.readouterr()
-    check_exit = module.main(["--check"])
-    captured = capsys.readouterr()
+    def _drifted_actions(inputs: dict[str, dict[str, Any]]) -> str:
+        return original_render(inputs) + "| `bogus_input` | `nope` | drift injected |\n"
+
+    module._render_action_inputs = _drifted_actions
+    try:
+        capsys.readouterr()
+        check_exit = module.main(["--check"])
+        captured = capsys.readouterr()
+    finally:
+        module._render_action_inputs = original_render
     output = captured.out + captured.err
 
     assert check_exit != 0, "--check must exit non-zero when docs/action-reference.md drifts"
@@ -476,20 +470,19 @@ def test_generator_check_mode_detects_drift(
     assert module.main([]) == 0
 
     action_doc = paths["action_doc"]
-    generated = action_doc.read_text(encoding="utf-8")
-    mutated = generated.replace(
-        "<!-- END:action-inputs -->",
-        "| `bogus_input` | `nope` | drift injected by test_generator_check_mode_detects_drift |\n"
-        "<!-- END:action-inputs -->",
-    )
-    assert mutated != generated, (
-        "fixture action-input sentinel marker not found; cannot inject drift"
-    )
-    action_doc.write_text(mutated, encoding="utf-8")
+    assert action_doc.is_file()
+    original_render = module._render_action_inputs
 
-    capsys.readouterr()
-    check_exit = module.main(["--check"])
-    captured = capsys.readouterr()
+    def _drifted_actions(inputs: dict[str, dict[str, Any]]) -> str:
+        return original_render(inputs) + "| `bogus_input` | `nope` | drift injected |\n"
+
+    module._render_action_inputs = _drifted_actions
+    try:
+        capsys.readouterr()
+        check_exit = module.main(["--check"])
+        captured = capsys.readouterr()
+    finally:
+        module._render_action_inputs = original_render
     output = captured.out + captured.err
 
     assert check_exit != 0, "--check must exit non-zero when generated docs drift"
@@ -500,17 +493,13 @@ def test_generator_check_mode_detects_drift(
 
 
 def test_generator_fails_when_a_sentinel_pair_is_removed(tmp_path: Path) -> None:
-    assert _generator_splices_doc_paths(), (
-        "gen_reference_docs.py must splice docs/action-reference.md (RD1.2)"
-    )
     module = _load_gen_reference_docs()
     paths = _write_scratch_repo(tmp_path, module)
     action_doc = paths["action_doc"]
-
-    text = action_doc.read_text(encoding="utf-8")
-    assert "<!-- BEGIN:action-outputs -->" in text
-    stripped = text.replace("<!-- BEGIN:action-outputs -->\n<!-- END:action-outputs -->\n", "", 1)
-    assert stripped != text, "fixture action-output sentinel pair not found; cannot remove it"
+    stripped = _SCRATCH_ACTION_REF.replace(
+        "<!-- BEGIN:action-outputs -->\n<!-- END:action-outputs -->\n", "", 1
+    )
+    assert stripped != _SCRATCH_ACTION_REF
     action_doc.write_text(stripped, encoding="utf-8")
 
     with pytest.raises(SystemExit):

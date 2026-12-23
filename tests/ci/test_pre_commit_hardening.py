@@ -15,6 +15,7 @@ from typing import Any, Final
 import yaml
 
 from tests.ci.workflow_support import REPO_ROOT
+from tests.docs.support import load_script_module
 
 _PRE_COMMIT: Final = REPO_ROOT / ".pre-commit-config.yaml"
 _HOOKS_REPO: Final = "https://github.com/pre-commit/pre-commit-hooks"
@@ -80,18 +81,8 @@ def test_gitleaks_hook_is_present_and_sha_pinned() -> None:
 
 
 def test_every_non_local_rev_is_a_sha_with_a_version_comment() -> None:
-    raw = _PRE_COMMIT.read_text(encoding="utf-8")
-    repos = [repo for repo in _repos() if str(repo.get("repo", "")) != _LOCAL_REPO]
-    assert repos
-    for repo in repos:
-        url = str(repo.get("repo", ""))
-        rev = str(repo.get("rev", ""))
-        assert _SHA_REV.fullmatch(rev), f"{url} rev must be a 40-character SHA, got {rev!r}"
-        line = re.search(rf"^\s*rev:\s*{re.escape(rev)}\b.*$", raw, re.MULTILINE)
-        assert line is not None, f"cannot find the raw rev line for {url}"
-        assert re.search(r"#\s*v[0-9]", line.group(0)), (
-            f"{url} rev must carry a `# v<version>` comment: {line.group(0).strip()!r}"
-        )
+    module = load_script_module("scripts/check_hook_pins.py")
+    assert module.main() == 0
 
 
 def test_pin_tracking_repos_are_frozen_to_known_shas() -> None:

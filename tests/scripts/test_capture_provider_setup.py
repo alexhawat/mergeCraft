@@ -10,6 +10,7 @@ run without the headless trust flag. Every key is an obvious placeholder.
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import stat
@@ -22,11 +23,18 @@ from tests.scripts.test_capture_external_shapes import (
     _env,
     _fake_cli,
     _pinned_versions,
-    _script,
 )
 
 if TYPE_CHECKING:
+    from types import ModuleType
+
     import pytest
+
+
+def _script() -> ModuleType:
+    """Load a fresh copy of the capture script module."""
+    return importlib.reload(importlib.import_module("scripts.capture_external_shapes"))
+
 
 _VALID_KEY = "placeholder-openai-key-valid"
 _LIMITED_KEY = "placeholder-openai-key-limited"

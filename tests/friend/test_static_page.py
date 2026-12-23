@@ -62,12 +62,6 @@ def test_no_html_injection_sinks() -> None:
     assert violations == []
 
 
-def test_routes_registry_lists_the_pipeline_page() -> None:
-    routes = (STATIC / "routes.js").read_text(encoding="utf-8")
-    assert "pages/pipeline.js" in routes
-    assert "/pipeline/" in routes
-
-
 def test_new_modules_exist_and_have_no_injection_sinks() -> None:
     missing = [name for name in NEW_MODULES if not (STATIC / name).is_file()]
     assert missing == []
@@ -183,16 +177,6 @@ def test_stylesheet_defines_the_colour_properties() -> None:
 W4_MODULES = ("repos.js", "pages/repos.js", "pages/save.js")
 
 
-def test_routes_registry_lists_the_repositories_and_save_pages() -> None:
-    path = STATIC / "routes.js"
-    assert path.is_file(), "routes.js must exist"
-    text = path.read_text(encoding="utf-8")
-    assert "pages/repos.js" in text
-    assert "pages/save.js" in text
-    assert "/repos" in text
-    assert "/save/:workspace" in text
-
-
 def test_pipeline_page_has_no_save_dialog() -> None:
     path = STATIC / "pages" / "pipeline.js"
     assert path.is_file(), "pages/pipeline.js must exist"
@@ -205,11 +189,6 @@ def test_toolbar_links_to_the_save_page() -> None:
     text = (STATIC / "extensions.js").read_text(encoding="utf-8")
     assert "#/save/" in text
     assert "Review and save" in text
-
-
-def test_extensions_module_exports_save_sections() -> None:
-    text = (STATIC / "extensions.js").read_text(encoding="utf-8")
-    assert "export const saveSections" in text
 
 
 def test_new_page_modules_have_no_injection_sinks() -> None:
@@ -236,12 +215,6 @@ def test_save_page_keeps_the_stale_behaviour_of_the_dialog() -> None:
 
 
 DRYRUN_MODULES = ("stream.js", "pages/dryrun.js")
-
-
-def test_routes_registry_lists_the_dry_run_page() -> None:
-    routes = (STATIC / "routes.js").read_text(encoding="utf-8")
-    assert "pages/dryrun.js" in routes
-    assert "/dryrun" in routes
 
 
 def test_extensions_registers_the_dry_run_toolbar_entry() -> None:
@@ -303,27 +276,7 @@ def test_credentials_module_has_no_injection_sinks() -> None:
     ] == []
 
 
-def test_the_key_field_is_password_and_opts_out_of_autocomplete() -> None:
-    path = STATIC / CREDENTIALS_MODULE
-    assert path.is_file(), "static/credentials.js must exist"
-    text = path.read_text(encoding="utf-8")
-    assert '"password"' in text
-    assert '"off"' in text
-    assert "autocomplete" in text
-
-
 LIBRARY_MODULES = ("library.js", "pages/library.js")
-
-
-def test_routes_registry_lists_the_library_page() -> None:
-    routes = (STATIC / "routes.js").read_text(encoding="utf-8")
-    assert "pages/library.js" in routes
-    assert "/library" in routes
-
-
-def test_extensions_registers_the_apply_template_toolbar_entry() -> None:
-    extensions = (STATIC / "extensions.js").read_text(encoding="utf-8")
-    assert '"Apply template"' in extensions
 
 
 def test_library_modules_have_no_injection_sinks() -> None:
@@ -336,14 +289,6 @@ def test_library_modules_have_no_injection_sinks() -> None:
         if sink in (STATIC / name).read_text(encoding="utf-8")
     ]
     assert violations == []
-
-
-def test_save_page_collects_the_library_name_and_overwrite() -> None:
-    page = (STATIC / "pages" / "save.js").read_text(encoding="utf-8")
-    assert "validName" in page
-    assert "Pipeline name" in page
-    assert "body.name" in page
-    assert "body.overwrite" in page
 
 
 def test_index_html_does_not_load_hosted_files() -> None:

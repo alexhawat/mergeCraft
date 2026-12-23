@@ -68,3 +68,9 @@ def test_whitelisted_fixtures_are_counted(
 
 def test_same_file_fixture_reads_docs(local_doc: str) -> None:
     assert local_doc
+
+
+def test_static_directory_lookup_alone_is_still_text_only() -> None:
+    from mergecraft.friend.server import static_directory
+
+    _ = (static_directory() / "src/mergecraft/friend/static/index.html").read_text(encoding="utf-8")

@@ -54,6 +54,8 @@ PATH_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
 RATCHETED_CATEGORIES = frozenset({"source-text", "other"})
 _ALLOW_TEXT_ONLY = re.compile(r"#\s*honesty:\s*allow\s+text-only\s+\S+", re.IGNORECASE)
 _EXCLUDED_IMPORT_ROOTS = frozenset({"mergecraft", "scripts", "subprocess", "runpy", "importlib"})
+# Locating the shipped static directory is a path lookup, not product behaviour.
+_NON_PRODUCT_CALL_NAMES = frozenset({"static_directory"})
 
 
 @dataclass(frozen=True)
@@ -142,7 +144,7 @@ def _imported_exclusions(tree: ast.Module) -> tuple[set[str], bool]:
             root = mod.split(".")[0]
             if root in _EXCLUDED_IMPORT_ROOTS:
                 for alias in node.names:
-                    if alias.name != "*":
+                    if alias.name != "*" and alias.name not in _NON_PRODUCT_CALL_NAMES:
                         excluded.add(alias.asname or alias.name)
             if mod == "typer.testing":
                 for alias in node.names:
@@ -233,6 +235,11 @@ def _has_read(functions: list[ast.FunctionDef | ast.AsyncFunctionDef]) -> bool:
     return False
 
 
+def _is_non_product_call(name: str) -> bool:
+    """True when *name* only locates assets, not product behaviour."""
+    return name.rsplit(".", 1)[-1] in _NON_PRODUCT_CALL_NAMES
+
+
 def _uses_excluded(
     functions: list[ast.FunctionDef | ast.AsyncFunctionDef],
     excluded: set[str],
@@ -243,7 +250,11 @@ def _uses_excluded(
             if not isinstance(node, ast.Call):
                 continue
             name = _dotted(node.func)
-            if name is not None and name.split(".")[0] in excluded:
+            if (
+                name is not None
+                and not _is_non_product_call(name)
+                and name.split(".")[0] in excluded
+            ):
                 return True
             if (
                 has_cli_runner
