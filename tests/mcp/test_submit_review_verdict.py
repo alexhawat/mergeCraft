@@ -387,23 +387,16 @@ async def test_model_chain_resets_terminal_submission_on_fallback(
 
     async def run_once(slug: str) -> AgentResult:
         seen_indexes.append(ctx.tool_state.fallback_index)
-        primary = slug.startswith("openai/")
-        submitted_error: bool | None = None
-        if primary:
+        if slug.startswith("openai/"):
             recorded = await _submit(ctx, _valid_payload())
-            submitted_error = recorded.is_error
-            outcome = AgentResult(
+            assert recorded.is_error is False
+            assert ctx.tool_state.fallback_index == 0
+            return AgentResult(
                 success=False,
                 error="provider rate limited",
                 metadata={"retryable": True},
             )
-        else:
-            outcome = AgentResult(success=True, output="review complete")
-        assert not primary or submitted_error is False
-        assert not primary or ctx.tool_state.fallback_index == 0
-        assert primary or ctx.tool_state.fallback_index == 1
-        if primary:
-            return outcome
+        assert ctx.tool_state.fallback_index == 1
         assert ctx.tool_state.terminal_submission is None
         assert ctx.tool_state.terminal_submission_conflict is False
         recorded = await _submit(
@@ -411,7 +404,7 @@ async def test_model_chain_resets_terminal_submission_on_fallback(
             {**_valid_payload(), "summary": "Fallback model recorded the verdict."},
         )
         assert recorded.is_error is False
-        return outcome
+        return AgentResult(success=True, output="review complete")
 
     settings = RepoSettings.model_validate(
         {"models": ["openai/gpt-5.3-codex", "google/gemini-3.1-pro-preview"]}
@@ -504,15 +497,13 @@ async def test_model_chain_does_not_advance_after_incremental_progress(
     )
 
     ctx = _ctx(tmp_path)
+    ctx.tool_state.selected_mode = "IncrementalReview"
     calls: list[str] = []
 
     async def run_once(slug: str) -> AgentResult:
         calls.append(slug)
         if not slug.startswith("openai/"):
             raise AssertionError(f"fallback model {slug} must not run")
-        # A real attempt selects its mode and reports progress inside the
-        # attempt; the chain clears both at the attempt boundary.
-        ctx.tool_state.selected_mode = "IncrementalReview"
         ctx.tool_state.final_summary_written = True
         return AgentResult(success=True, output="no new findings")
 

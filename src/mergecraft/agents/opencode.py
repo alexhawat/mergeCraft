@@ -50,8 +50,6 @@ from mergecraft.agents.shared import (
     agent,
     apply_integrity_gate,
     capture_integrity_baseline,
-    classify_provider_error_kind,
-    provider_error_metadata,
     spawn_agent_cli,
     stderr_tail_for_error,
 )
@@ -60,7 +58,7 @@ from mergecraft.tracing import current_tracer
 from mergecraft.tracing.genai import resolve_capture_policy
 from mergecraft.tracing.http import instrument_httpx
 from mergecraft.utils.process_group import track_process_group, wait_or_kill_process_group
-from mergecraft.utils.provider_failure import is_retryable_cli_failure as is_retryable_cli_failure
+from mergecraft.utils.provider_failure import is_retryable_cli_failure
 from mergecraft.utils.secrets import build_agent_env, filter_env
 
 if TYPE_CHECKING:
@@ -662,43 +660,19 @@ def _run_opencode_cli_streaming(
                 metadata={"retryable": False, "budget_exhausted": True},
                 usage=_priced_stream_usage(accumulator, ctx=ctx),
             )
-        stream_error = (session or {}).get("error", "").strip()
-        status_code = _session_error_status(session)
-        is_retryable_hint = (session or {}).get("error_retryable") == "true"
-        if stream_error:
-            # A recorded ``error`` event fails the turn at any exit code, and its
-            # message plus the CLI's own status decide the kind.
-            kind = classify_provider_error_kind(
-                f"{stream_error}\n{stderr_text}",
-                status_code=status_code,
-                returncode=returncode,
-            )
-            metadata = provider_error_metadata(
-                kind=kind, returncode=returncode, retryable_hint=is_retryable_hint
-            )
-            if kind == "other" and status_code == 404:
-                # The real unknown-model event carries a plain data.message and
-                # statusCode 404 separately. The classifier returns ``other``,
-                # but the error string omits the status, so make the decision
-                # explicit: prose inference must not treat billing words in
-                # the message as retryable failover.
-                metadata = {**metadata, "retryable": False}
-            return AgentResult(
-                success=False,
-                error=f"opencode reported an error: {stream_error}",
-                metadata=metadata,
-                usage=_priced_stream_usage(accumulator, ctx=ctx),
-            )
         if returncode != 0:
-            kind = classify_provider_error_kind(stderr_text, returncode=returncode)
+            stream_error = (session or {}).get("error", "")
+            retryable = is_retryable_cli_failure(
+                returncode=returncode, stderr=f"{stream_error}\n{stderr_text}"
+            )
             # A failed attempt still burns tokens — often the attempt that
             # escalates to the next model — so its usage belongs in the budget band
             # (claude.py and codex.py report it on the same path).
-            failure_error = stderr_tail_for_error(stderr_text)
+            failure_error = (stream_error or "").strip() or stderr_tail_for_error(stderr_text)
             return AgentResult(
                 success=False,
                 error=failure_error or f"opencode failed (exit {returncode})",
-                metadata=provider_error_metadata(kind=kind, returncode=returncode),
+                metadata={"retryable": True} if retryable else {},
                 usage=_priced_stream_usage(accumulator, ctx=ctx),
             )
         return AgentResult(
@@ -719,15 +693,6 @@ def _run_opencode_cli_streaming(
         ),
         ctx,
     )
-
-
-def _session_error_status(session: dict[str, str] | None) -> int | None:
-    """Return the HTTP status an OpenCode ``error`` event reported, if any."""
-    raw = (session or {}).get("error_status", "")
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
-        return None
 
 
 def _priced_stream_usage(
@@ -873,25 +838,12 @@ def _session_event_handler(
             session.setdefault("id", session_id)
         if event.get("type") == "error":
             detail = event.get("error")
-            status: object | None = None
-            retryable: object | None = None
-            if isinstance(detail, dict):
-                data = detail.get("data")
-                if isinstance(data, dict):
-                    # OpenCode 2.x: the message, HTTP status and retry hint live
-                    # under ``error.data``; the wrapper carries only the name.
-                    message = data.get("message") or detail.get("message") or detail
-                    status = data.get("statusCode")
-                    retryable = data.get("isRetryable")
-                else:
-                    message = detail.get("message") or data or detail
-            else:
-                message = detail
+            message = (
+                detail.get("message") or detail.get("data") or detail
+                if isinstance(detail, dict)
+                else detail
+            )
             session["error"] = str(message or event)[:1000]
-            if isinstance(status, int):
-                session["error_status"] = str(status)
-            if isinstance(retryable, bool):
-                session["error_retryable"] = "true" if retryable else "false"
             accumulator.set_stream_error(session["error"])
         _absorb_step_usage(
             accumulator,

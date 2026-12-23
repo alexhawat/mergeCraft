@@ -332,20 +332,20 @@ async def test_failed_cli_finalizes_the_recorded_verdict(
     assert result.usage is not None
     assert result.usage.input_tokens == 90
     assert result.usage.output_tokens == 12
-    accepted = submission_state == "accepted"
-    assert result.terminal_submission_received is accepted
-    assert result.terminal_submission_id == ("sub-before-exit" if accepted else None)
-    assert not accepted or result.diagnostics["attempt_id"] == 1
-    expected_reason = (
-        None
-        if accepted
-        else (
+    if submission_state == "accepted":
+        assert result.terminal_submission_received is True
+        assert result.terminal_submission_id == "sub-before-exit"
+        assert result.diagnostics["attempt_id"] == 1
+        assert _classify_skip_reason(result, chain_index=1) is None
+    else:
+        assert result.terminal_submission_received is False
+        assert result.terminal_submission_id is None
+        expected_reason = (
             FallbackReason.stale_attempt
             if submission_state == "stale"
             else FallbackReason.provider_error
         )
-    )
-    assert _classify_skip_reason(result, chain_index=1) is expected_reason
+        assert _classify_skip_reason(result, chain_index=1) is expected_reason
 
 
 @pytest.mark.parametrize("submission_state", ["accepted", "missing", "stale", "tampered"])
@@ -395,30 +395,29 @@ async def test_http_timeout_finalizes_the_recorded_verdict(
     assert requests == ["/session", "/session/ses_timeout/message"]
     handle.close.assert_called_once_with()
     assert result.success is False
-    tampered = submission_state == "tampered"
-    assert not tampered or "checkout integrity failure" in (result.error or "")
-    assert not tampered or result.terminal_submission_received is False
-    assert not tampered or result.terminal_submission_id is None
-    assert not tampered or _classify_skip_reason(result, chain_index=1) is not None
-    if tampered:
+    if submission_state == "tampered":
+        assert "checkout integrity failure" in (result.error or "")
+        assert result.terminal_submission_received is False
+        assert result.terminal_submission_id is None
+        assert _classify_skip_reason(result, chain_index=1) is not None
         return
     assert result.error == (
         "opencode provider request timed out: timed out reading response\n\n"
         "recent opencode serve output:\nprovider response stalled"
     )
     assert result.metadata["retryable"] is True
-    accepted = submission_state == "accepted"
-    assert result.terminal_submission_received is accepted
-    assert result.terminal_submission_id == ("sub-before-timeout" if accepted else None)
-    assert not accepted or result.diagnostics["attempt_id"] == 1
-    expected_reason = (
-        None
-        if accepted
-        else (
+    if submission_state == "accepted":
+        assert result.terminal_submission_received is True
+        assert result.terminal_submission_id == "sub-before-timeout"
+        assert result.diagnostics["attempt_id"] == 1
+        assert _classify_skip_reason(result, chain_index=1) is None
+    else:
+        assert result.terminal_submission_received is False
+        assert result.terminal_submission_id is None
+        expected_reason = (
             FallbackReason.stale_attempt if submission_state == "stale" else FallbackReason.timeout
         )
-    )
-    assert _classify_skip_reason(result, chain_index=1) is expected_reason
+        assert _classify_skip_reason(result, chain_index=1) is expected_reason
 
 
 def test_a_2x_turn_records_token_usage_from_step_finish(
@@ -764,11 +763,7 @@ def test_a_failed_2x_turn_without_stderr_names_the_exit_code(
 
 
 def test_a_failed_2x_turn_names_its_stream_error(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
-    """2.x reports the failure on stdout; with empty stderr it is the error.
-
-    The message is prefixed with the harness that reported it, so a reader can
-    tell a provider refusal from the driver's own diagnostic.
-    """
+    """2.x reports the failure on stdout; with empty stderr it is the error."""
     stdout = json.dumps(
         {"type": "error", "sessionID": "ses_9", "error": {"message": "model overloaded"}}
     )
@@ -783,4 +778,4 @@ def test_a_failed_2x_turn_names_its_stream_error(tmp_path: Path, monkeypatch: Mo
     )
 
     assert result.success is False
-    assert result.error == "opencode reported an error: model overloaded"
+    assert result.error == "model overloaded"

@@ -1,7 +1,6 @@
 """Codex credential-broker session lifecycle and config wiring (plan 18 W3).
 
 Exports:
-    CODEX_API_KEY_ENV: Env var Codex 0.174 sends as its API-key sign-in.
     CodexBrokeredRun: Prepared broker env + posture with explicit teardown.
     OPENAI_API_KEY_ENV: Env var name for the OpenAI API key.
     active_broker_handle: Running loopback handle when the session is active.
@@ -16,6 +15,7 @@ Exports:
 
 from __future__ import annotations
 
+import os
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -35,7 +35,6 @@ if TYPE_CHECKING:
     from mergecraft.agents.shared import AgentRunContext
 
 OPENAI_API_KEY_ENV = "OPENAI_API_KEY"
-CODEX_API_KEY_ENV = "CODEX_API_KEY"
 
 broker_run_record_fields = _broker_mod.broker_run_record_fields
 resolve_codex_broker_posture = _broker_mod.resolve_codex_broker_posture
@@ -142,23 +141,11 @@ def begin_broker_session(
     openai_api_key: str = "",
     posture: CodexBrokerPosture | None = None,
 ) -> CodexBrokerSession:
-    """Resolve Codex broker posture and start the loopback broker when active.
-
-    The key is the caller's: ``codex._run`` passes what the resolver chose and
-    :func:`prepare_codex_brokered_run` falls back to the resolver itself. This
-    function starts the broker only from the key it is handed, so an ambient
-    ``OPENAI_API_KEY`` the caller did not select cannot stand in for it. An
-    active posture with no key stays inactive.
-
-    A caller that passes neither a posture nor a key resolves the posture from
-    an empty key, and ``security.broker`` may still consider the ambient
-    ``OPENAI_API_KEY`` when it does — that posture then meets the no-key check
-    below and the session stays inactive.
-    """
+    """Resolve Codex broker posture and start the loopback broker when active."""
     resolved = posture or _broker_mod.resolve_codex_broker_posture(openai_api_key=openai_api_key)
     if not resolved.active:
         return CodexBrokerSession(posture=resolved)
-    api_key = openai_api_key.strip()
+    api_key = openai_api_key.strip() or os.environ.get(OPENAI_API_KEY_ENV, "").strip()
     if not api_key:
         inactive = CodexBrokerPosture(
             active=False,
@@ -180,10 +167,9 @@ def broker_provider_base_url(broker_base_url: str) -> str:
 def add_broker_openai_config(config: dict[str, Any], broker_base_url: str) -> None:
     """Route built-in OpenAI through the loopback credential broker (W3 / #594).
 
-    Codex 0.174 reserves ``model_providers.openai``; use top-level
+    Codex 0.149+ reserves ``model_providers.openai``; use top-level
     ``openai_base_url`` instead. The throwaway bearer belongs in
-    ``CODEX_API_KEY``, the variable Codex 0.174 sends as its sign-in (see
-    :func:`mergecraft.agents.codex._build_env`).
+    ``OPENAI_API_KEY`` (see :func:`mergecraft.agents.codex._build_env`).
     """
     config["openai_base_url"] = broker_provider_base_url(broker_base_url)
 
@@ -193,25 +179,11 @@ def prepare_codex_brokered_run(
     *,
     openai_api_key: str = "",
 ) -> CodexBrokeredRun:
-    """Start broker, build env, auth stub, and MCP config (plan 18 W3).
-
-    An explicit *openai_api_key* is used as given; otherwise the resolver's
-    parent credentials (the same mapping ``codex._run`` reads, indexed provider
-    registry first) supply both the key and the subscription payload, so a
-    subscription run stays inactive here exactly as it does in ``_run``. Neither
-    the posture nor the key is read from the process environment by this
-    function; the mapping it falls back to is the allowlisted child environment
-    the resolver built.
-    """
+    """Start broker, build env, auth stub, and MCP config (plan 18 W3)."""
     from mergecraft.agents import codex as codex_module
 
-    credentials = codex_module._resolved_parent_credentials(ctx)
-    resolved_key = openai_api_key.strip() or credentials.get(OPENAI_API_KEY_ENV, "").strip()
-    expected_posture = _broker_mod.resolve_codex_broker_posture(
-        codex_auth_json=credentials.get(codex_module.CODEX_AUTH_ENV, ""),
-        openai_api_key=resolved_key,
-    )
-    session = begin_broker_session(openai_api_key=resolved_key, posture=expected_posture)
+    expected_posture = _broker_mod.resolve_codex_broker_posture(openai_api_key=openai_api_key)
+    session = begin_broker_session(openai_api_key=openai_api_key, posture=expected_posture)
     if expected_posture.active and not session.active:
         reason = session.posture.reason
         msg = f"Codex credential broker inactive: {reason}"
@@ -239,7 +211,6 @@ def prepare_codex_brokered_run(
 
 
 __all__ = [
-    "CODEX_API_KEY_ENV",
     "OPENAI_API_KEY_ENV",
     "CodexBrokerSession",
     "CodexBrokeredRun",
