@@ -888,6 +888,23 @@ def _owners_for_span(
     return sorted(mapping.get(path, set()))
 
 
+def _consumer_candidates(
+    trees: Mapping[str, ast.Module | None], changed: set[str]
+) -> dict[str, set[str]]:
+    """Index possible references once. The full resolver still checks module identity."""
+    candidates: dict[str, set[str]] = {}
+    for path, tree in trees.items():
+        if tree is None or path in changed or not path.endswith(".py"):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    candidates.setdefault(alias.name, set()).add(path)
+            elif isinstance(node, ast.Attribute):
+                candidates.setdefault(node.attr, set()).add(path)
+    return candidates
+
+
 def _unchanged_consumers(
     *,
     changed: Sequence[str],
@@ -898,7 +915,8 @@ def _unchanged_consumers(
     rename_sources: Mapping[str, str],
     line_owners: LineOwners | None,
 ) -> list[dict[str, Any]]:
-    changed_set = set(changed)
+    candidates = _consumer_candidates(head_trees, set(changed))
+    wildcard = candidates.get("*", set())
     entries: list[dict[str, Any]] = []
     for path in sorted(changed):
         if not path.endswith(".py"):
@@ -928,9 +946,7 @@ def _unchanged_consumers(
                 continue
             part = owners[0]
             consumers: list[dict[str, Any]] = []
-            for consumer_path in sorted(head_trees):
-                if consumer_path in changed_set or not consumer_path.endswith(".py"):
-                    continue
+            for consumer_path in sorted(candidates.get(symbol, set()) | wildcard):
                 tree = head_trees.get(consumer_path)
                 if tree is None:
                     continue
