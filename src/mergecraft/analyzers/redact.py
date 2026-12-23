@@ -1026,15 +1026,24 @@ def _split_segments(tokens: list[_ShellToken]) -> list[tuple[list[_ShellToken], 
     return segments
 
 
-def _command_name(text: str) -> str:
-    return text.rsplit("/", 1)[-1]
+def _shell_spelling(text: str) -> str:
+    """Compare shell words after quote removal, retaining raw tokens for edits."""
+    if "'" not in text and '"' not in text and "\\" not in text:
+        return text
+    return "".join(char for _, _, _, chars in _shell_word_components(text) for char, _, _ in chars)
+
+
+def _option_parts(text: str) -> tuple[str, str]:
+    quote = text[0] if len(text) >= 2 and text[0] in "'\"" and text[-1] == text[0] else ""
+    return quote, text[1:-1] if quote else text
 
 
 def _command_candidates(words: list[_ShellToken], names: frozenset[str]) -> list[tuple[int, str]]:
     return [
         (index, name)
         for index, word in enumerate(words)
-        if _ENV_ASSIGNMENT_RE.match(word[1]) is None and (name := _command_name(word[1])) in names
+        if _ENV_ASSIGNMENT_RE.match(spelling := _shell_spelling(word[1])) is None
+        and (name := spelling.rsplit("/", 1)[-1]) in names
     ]
 
 
@@ -1046,8 +1055,7 @@ def _add_flag_edits(
     allow_separate: bool,
 ) -> None:
     for index, (_kind, text, start, end) in enumerate(args):
-        quote = text[0] if len(text) >= 2 and text[0] in "'\"" and text[-1] == text[0] else ""
-        inner = text[1:-1] if quote else text
+        quote, inner = _option_parts(text)
         if inner.startswith("--") or not inner.startswith(flag):
             continue
         if len(inner) > len(flag):
@@ -1069,19 +1077,26 @@ def _add_curl_edits(
     edits: list[tuple[int, int, str]],
 ) -> None:
     for index, (_kind, text, start, end) in enumerate(args):
-        if not text.startswith("-") or text.startswith("--") or len(text) < 2:
+        quote, inner = _option_parts(text)
+        if not inner.startswith("-") or inner.startswith("--") or len(inner) < 2:
             continue
-        body = text[1:]
+        body = inner[1:]
         position = next(
             (idx for idx, char in enumerate(body) if char in "uU"),
             None,
         )
-        if position is None or not all(char.isalpha() for char in body[:position]):
+        if position is None or not all(char.isalnum() for char in body[:position]):
             continue
         flag_length = position + 2
-        if len(text) > flag_length:
-            raw = text[flag_length:]
-            edits.append((start + flag_length, end, _redact_cli_userinfo_value(raw)))
+        if len(inner) > flag_length:
+            raw = inner[flag_length:]
+            edits.append(
+                (
+                    start + len(quote) + flag_length,
+                    end - len(quote),
+                    _redact_cli_userinfo_value(raw),
+                )
+            )
             continue
         if index + 1 < len(args):
             _next_kind, next_text, next_start, next_end = args[index + 1]
@@ -1132,7 +1147,7 @@ def _command_segment_edits(
         return False
     command_index, base = candidates[-1]
     args = words[command_index + 1 :]
-    texts = [token[1] for token in args]
+    texts = [_shell_spelling(token[1]) for token in args]
     if base == "curl":
         _add_curl_edits(args, edits)
         return False
@@ -1147,6 +1162,7 @@ def _command_segment_edits(
 
 
 def _redact_command_line(line: str) -> str:
+    # Only odd backslash runs can contain a newline inside a logical line.
     # Shell continuations disappear before word splitting. Map token offsets
     # back to the original so untouched text retains its physical line breaks.
     original = line
@@ -1196,18 +1212,24 @@ def _redact_command_line(line: str) -> str:
     return "".join(parts)
 
 
+def _logical_lines(text: str) -> Iterable[str]:
+    """Consume escaped pairs before recognizing a backslash-newline."""
+    start = 0
+    for match in re.finditer(r"\\\\|\\\r?\n|\n", text):
+        if match[0] == "\n":
+            yield text[start : match.end()]
+            start = match.end()
+    if start < len(text):
+        yield text[start:]
+
+
 def _redact_command_credentials(text: str) -> str:
     """Redact command-aware password options and piped stdin passwords linearly."""
-    if not text or (
-        "\\\n" not in text and "\\\r\n" not in text and _COMMAND_MENTION_RE.search(text) is None
-    ):
-        return text
     parts: list[str] = []
-    for match in re.finditer(r"(?:\\\r?\n|[^\n])*\n?", text):
-        line = match.group(0)
-        if not line:
-            continue
-        if "\\\n" not in line and "\\\r\n" not in line and _COMMAND_MENTION_RE.search(line) is None:
+    for line in _logical_lines(text):
+        if _COMMAND_MENTION_RE.search(line) is None and not (
+            "-" in line and ("'" in line or '"' in line or "\\" in line)
+        ):
             parts.append(line)
             continue
         if line.endswith("\n"):

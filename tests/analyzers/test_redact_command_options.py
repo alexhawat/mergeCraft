@@ -234,3 +234,33 @@ def test_long_prefix_before_public_user() -> None:
     start = time.monotonic()
     assert "git@host" in redact_secrets("a" * 50000 + " https://git@host")
     assert time.monotonic() - start < 2
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"'mysql' -p{_PW}",
+        f'"/usr/bin/mysql" -p{_PW}',
+        f"docker 'login' -p{_PW}",
+        f"'echo' {_PW} | docker login '--password-stdin'",
+        f'podman "login" "--password-stdin" <<< {_PW}',
+        f"curl '-sualice:{_PW}' {_URL}",
+        f'curl "-4sUalice:{_PW}" {_URL}',
+        f"curl -4su alice:{_PW} {_URL}",
+        f"curl '-6sU' alice:{_PW} {_URL}",
+        f"my'sql' -p{_PW}",
+        f"docker lo'gin' -p{_PW}",
+        f"docker login --password-'stdin' <<< {_PW}",
+    ],
+)
+def test_shell_quoting_and_numeric_bundles(text: str) -> None:
+    _assert_redacted_everywhere(text, _PW)
+
+
+@pytest.mark.parametrize("ending", ["\n", "\r\n"])
+@pytest.mark.parametrize("count", [2, 4])
+def test_escaped_backslash_ends_command(ending: str, count: int) -> None:
+    prefix = "echo " + "\\" * count + ending
+    command = prefix + "mysql -p" + _PW
+    _assert_redacted_everywhere(command, _PW)
+    assert redact_secrets(command).startswith(prefix)
