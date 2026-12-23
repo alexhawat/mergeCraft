@@ -201,11 +201,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The evaluation methodology page and `mergecraft eval detection run --live` help now say live detection is not available in this build, matching the command's refusal.
 - Review coverage flags source files replaced by Git LFS pointers and patchless
   source renames whose content changed or could not be compared. Analyzer
   summaries name missing reports, timeouts and findings on withheld paths.
   Malformed analyzer output no longer counts as a clean scan.
-
 - Detection campaigns can now be settled by the two raters together: a resolution
   that names a rater must list both raters in `agreed_by`, one rater alone is
   refused, and the receipt records `label_status: jointly_adjudicated` with the

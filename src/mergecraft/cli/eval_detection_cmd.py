@@ -145,7 +145,11 @@ def run_cmd(
     line_slack: int = typer.Option(3, "--line-slack", min=0),
     results_dir: Path = typer.Option(Path("evals/results"), "--results-dir"),
     include_holdout: bool = typer.Option(False, "--include-holdout"),
-    live: bool = typer.Option(False, "--live", help="Call a live model (needs keys and --yes)."),
+    live: bool = typer.Option(
+        False,
+        "--live",
+        help="Live detection is not available in this build; --live always refuses.",
+    ),
     assume_yes: bool = typer.Option(False, "--yes"),
     model_pin: str = typer.Option("stub/no-model", "--model-pin"),
     config_pin: str = typer.Option("default/offline-stub", "--config-pin"),
