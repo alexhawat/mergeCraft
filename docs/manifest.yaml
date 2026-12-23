@@ -522,3 +522,9 @@ pages:
     template: contributor
     generator: null
     purpose: "Historical test plan: trust-boundaries."
+
+  - path: docs/test-plans/split-review-rollout.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: "Test plan: split review paired boundary rollout evaluation."
