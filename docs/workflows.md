@@ -790,8 +790,10 @@ usable at most once only when the first in-run attempt ended unfinished, a
 retry fits the remaining ceiling and concurrency, and the part has not finished
 with findings or an objection. The part job completes the first reservation,
 then consumes the retry admission in the same workflow run attempt and runs
-one bounded retry step. A completed objection or finding exits `check-part`
-successfully, so the retry step cannot run. A new workflow attempt cannot
+one bounded retry step. A part that recorded a change request, or a Critical or
+Major finding or draft note, exits `check-part` successfully even when some of
+its lines are unread, so the retry step cannot run and replace that record; the
+unread lines still keep the combined review from approving. A new workflow attempt cannot
 replay the plan's admissions; a full workflow rerun goes through the review
 job again and must fit the remaining ceiling without resetting spend. Runner
 loss or cancellation never releases spent budget; a lease left active keeps

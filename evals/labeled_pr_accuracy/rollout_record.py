@@ -448,7 +448,12 @@ def evaluate_readiness(
     measured_day: date | None = None
     measured_reason: str | None = None
     if measured_at is not None:
-        measured_day = date.fromisoformat(_iso_date(measured_at, field="quality_measured_at"))
+        try:
+            measured_day = date.fromisoformat(_iso_date(measured_at, field="quality_measured_at"))
+        except RolloutValidationError:
+            # A bad recorded date is already a pending reason; a caller's own must fail.
+            if measured_at != recorded_measured_at:
+                raise
     elif quality_verdict["present"] and not quality_verdict["synthetic"]:
         measured_reason = "quality measurement date is missing"
 

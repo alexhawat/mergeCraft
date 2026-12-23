@@ -23,7 +23,7 @@ Commands:
     plan: Write the parts of ``merge-base(base, head)..head`` (needs mergeCraft installed).
     shadow-plan: Record a read-only shadow planning result without a model call.
     record: Store one review run's packet and result.
-    check-part: Exit 1 unless one recorded part read its lines and reached a verdict.
+    check-part: Exit 1 when one recorded part is unfinished and recorded no objection.
     verdict: Combine the recorded parts, publish one review and write the outputs.
     accepted: Say whether the newest split run of a promotion's head approved it.
 
@@ -2645,6 +2645,22 @@ def review_part(plan: dict[str, Any], number: int, record: object) -> tuple[list
     return unfinished, objections
 
 
+def _reviewer_objected(record: object) -> bool:
+    """Say whether the reviewer recorded a reason not to approve, however far it got.
+
+    Reads the raw packet, so a malformed one cannot hide an objection. mergeCraft's own
+    ``decision`` does not count: it is ``failure`` for a run that was merely cut short.
+    """
+    packet = record.get("packet") if isinstance(record, dict) else None
+    if not isinstance(packet, dict):
+        return False
+    if packet.get("agent_terminal_verdict") == "request_changes":
+        return True
+    noted = [packet.get("findings"), packet.get("draft_notes")]
+    rows = [row for notes in noted if isinstance(notes, list) for row in notes]
+    return any(isinstance(row, dict) and row.get("severity") in _BLOCKING for row in rows)
+
+
 def combine(
     plan: dict[str, Any],
     records: dict[int, object],
@@ -4352,16 +4368,25 @@ def _cmd_report_throttle(args: argparse.Namespace) -> int:
 
 
 def _cmd_check_part(args: argparse.Namespace) -> int:
-    """Fail an unfinished part only: one that objects is complete, and must not be rerun."""
+    """Fail only a part that may run again: unfinished, with no objection recorded.
+
+    A rerun replaces the part's record, so it would erase an objection. A part that has one
+    passes here even with lines unread; ``combine`` still finds it unfinished.
+    """
     plan = _load_plan(Path(args.plan), head=args.head)
-    unfinished, objections = review_part(plan, args.part, _load(Path(args.record)))
+    record = _load(Path(args.record))
+    unfinished, objections = review_part(plan, args.part, record)
     for problem in unfinished:
         print(f"::error title=mergecraft split review part {args.part}::{_annotation(problem)}")
     for problem in objections:
         print(f"::warning title=mergecraft split review part {args.part}::{_annotation(problem)}")
     if not unfinished:
         print(f"part {args.part} read all its lines and reached a verdict")
-    return 1 if unfinished else 0
+        return 0
+    if _reviewer_objected(record):
+        print(f"part {args.part} is unfinished but recorded an objection, so it is not retried")
+        return 0
+    return 1
 
 
 def _pull_request_head(repo: str, pull_number: int) -> str | None:

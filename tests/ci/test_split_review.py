@@ -789,6 +789,40 @@ def test_a_part_is_recorded_and_checked_by_the_commands(tmp_path: Path) -> None:
     assert codes == [(0, 0, 1), (0, 0, 1), (0, 1, 1)]
 
 
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({"agent_terminal_verdict": "request_changes"}, 0),
+        ({"findings": [{"severity": "Major"}]}, 0),
+        ({"findings": [{"severity": "Critical", "start_line": "4"}]}, 0),
+        ({"draft_notes": [{"severity": "Major"}]}, 0),
+        ({"agent_terminal_verdict": "request_changes", "trajectory": None}, 0),
+        ({}, 1),
+        ({"findings": [{"severity": "Minor"}]}, 1),
+        ({"agent_terminal_verdict": None, "decision": {"verdict": "failure"}}, 1),
+    ],
+)
+def test_a_part_with_a_recorded_objection_is_not_retried_for_unread_lines(
+    tmp_path: Path, changes: dict[str, Any], code: int
+) -> None:
+    """A retry replaces the part's record, so a clean one would erase the objection."""
+    plan = _plan()
+    (tmp_path / "split-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    record = _record(plan["parts"][0], last=3)
+    record["packet"].update(changes)
+    (tmp_path / "part-1.json").write_text(json.dumps(record), encoding="utf-8")
+    done = _cli(
+        *("check-part", "--plan", "split-plan.json", "--part", "1"),
+        *("--record", "part-1.json", "--head", _HEAD),
+        cwd=tmp_path,
+    )
+    assert done.returncode == code
+    # Either way the part stays unfinished, so the run cannot approve.
+    assert "::error title=mergecraft split review part 1::" in done.stdout
+    assert "read all its lines and reached a verdict" not in done.stdout
+    assert _verdict(plan, {**_records(plan), 1: record})[0] == "neutral"
+
+
 def test_text_from_the_pull_request_is_escaped_in_an_annotation(tmp_path: Path) -> None:
     plan = _plan()
     (tmp_path / "split-plan.json").write_text(json.dumps(plan), encoding="utf-8")
