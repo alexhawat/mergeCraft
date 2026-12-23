@@ -2856,3 +2856,122 @@ def test_integration_input_cli_writes_bounded_serialized_files_and_payload(
     payload = json.loads(payload_path.read_text(encoding="utf-8"))
     assert payload["prompt"] == prompt_bytes.decode("utf-8")
     assert payload["event"]["issue_number"] == 7
+
+
+def _parse_github_output(text: str) -> dict[str, str]:
+    lines = text.splitlines()
+    values: dict[str, str] = {}
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if "<<" in line:
+            name, delimiter = line.split("<<", 1)
+            if not delimiter or not name or line != f"{name}<<{delimiter}":
+                pytest.fail(f"invalid GITHUB_OUTPUT heredoc header: {line!r}")
+            index += 1
+            body: list[str] = []
+            while index < len(lines) and lines[index] != delimiter:
+                body.append(lines[index])
+                index += 1
+            if index >= len(lines):
+                pytest.fail(f"missing heredoc delimiter {delimiter!r}")
+            values[name] = "\n".join(body)
+            index += 1
+        elif "=" in line:
+            name, value = line.split("=", 1)
+            if not name:
+                pytest.fail(f"invalid GITHUB_OUTPUT key line: {line!r}")
+            values[name] = value
+            index += 1
+        else:
+            pytest.fail(f"invalid GITHUB_OUTPUT line: {line!r}")
+    return values
+
+
+def test_workflow_staging_shell_emits_standalone_delimiters_and_valid_json(
+    tmp_path: Path,
+) -> None:
+    import shutil
+
+    plan = _plan()
+    records = _records(plan)
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    shutil.copy(_SCRIPT, repo / "scripts" / "split_review.py")
+    runner_temp = tmp_path / "runner"
+    (runner_temp / "split-plan").mkdir(parents=True)
+    (runner_temp / "split-plan" / "split-plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    (runner_temp / "split-parts").mkdir()
+    for number, record in records.items():
+        (runner_temp / "split-parts" / f"part-{number}.json").write_text(
+            json.dumps(record), encoding="utf-8"
+        )
+    output = tmp_path / "github-output"
+    output.touch()
+    step = _step("split-integration", name="Stage the plan and prepare the integration request")
+    done = subprocess.run(
+        ["bash", "-c", step["run"]],
+        cwd=repo,
+        env={
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "HOME": str(tmp_path / "home"),
+            "RUNNER_TEMP": str(runner_temp),
+            "GITHUB_RUN_ID": "424242",
+            "GITHUB_SHA": _HEAD,
+            "PR_NUMBER": "7",
+            "GITHUB_OUTPUT": str(output),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    raw = output.read_text(encoding="utf-8")
+    assert "}MERGECRAFT_SCHEMA_EOF" not in raw
+    assert "}MERGECRAFT_PAYLOAD_EOF" not in raw
+    parsed = _parse_github_output(raw)
+    assert {"root", "sha256", "schema", "payload"} <= set(parsed)
+    schema = json.loads(parsed["schema"])
+    payload = json.loads(parsed["payload"])
+    root = Path(parsed["root"])
+    request = json.loads((root / "integration-request.json").read_text(encoding="utf-8"))
+    assert schema["properties"]["request_digest"]["const"] == request["request_digest"]
+    assert payload["event"]["issue_number"] == 7
+    assert payload["event"]["is_pr"] is True
+    assert payload["~mergecraft"] is True
+    assert payload["prompt"].startswith("You are the integration reviewer")
+    payload_limit = getattr(split_review, "MAX_INTEGRATION_PAYLOAD_BYTES", None)
+    assert payload_limit is not None
+    assert len(parsed["payload"].encode("utf-8")) <= payload_limit
+    assert "split_review.py" in parsed["sha256"]
+
+
+def test_integration_payload_bound_applies_after_json_wrapping() -> None:
+    limit = getattr(split_review, "MAX_INTEGRATION_PAYLOAD_BYTES", None)
+    assert limit is not None, "MAX_INTEGRATION_PAYLOAD_BYTES is not defined"
+    plan = _plan()
+    records = _records(plan)
+    prepared = _api("integration_input")(plan, records, head=_HEAD)
+    normal = _api("integration_payload")(prepared["prompt"], pr_number=7)
+    assert len(normal.encode("utf-8")) <= limit
+    assert json.loads(normal)["prompt"] == prepared["prompt"]
+    escaped = "\\" * (limit // 2)
+    assert len(escaped) < limit
+    with pytest.raises(split_review.SplitReviewError, match="payload"):
+        _api("integration_payload")(escaped, pr_number=7)
+
+
+@pytest.mark.parametrize("bad_verdict", [[], {}, 7, None, ["approve"]])
+def test_malformed_integration_verdict_types_stay_neutral(bad_verdict: object) -> None:
+    plan = _plan()
+    records = _records(plan)
+    record = _clean_integration(plan, records)
+    payload = json.loads(record["result"])
+    payload["verdict"] = bad_verdict
+    record["result"] = json.dumps(payload)
+    checked = _api("check_integration")(plan, records, record)
+    assert checked.incomplete
+    assert "malformed" in " ".join(checked.incomplete).lower()
+    verdict, reasons = _verdict(plan, records, integration=record)
+    assert verdict == "neutral"
+    assert reasons
