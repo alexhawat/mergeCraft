@@ -561,19 +561,21 @@ def credential_broker(
             if body is None:
                 return
 
-            upstream_path = _normalized_request_path(self.path)
-
             forward_headers = _forward_parent_headers(
                 self.headers.items(),
                 api_key=config.api_key,
             )
 
-            upstream_path = _upstream_request_path(upstream_path)
+            # Keep the configured origin and base path. Only append the validated
+            # model path, matching HTTPX's relative URL handling.
+            base = shared_upstream_client.base_url
+            suffix = httpx.URL(_upstream_request_path(path)).raw_path.lstrip(b"/")
+            upstream_url = base.copy_with(raw_path=base.raw_path + suffix)
             response_committed = False
             try:
                 with shared_upstream_client.stream(
                     method,
-                    upstream_path,
+                    upstream_url,
                     content=body if body else None,
                     headers=forward_headers,
                 ) as upstream_response:
