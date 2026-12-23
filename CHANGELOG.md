@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Split review planning keeps a file section whole when it fits the part size and cuts
+  larger files only between hunks. Deletion-only and mixed hunks stay whole, every hunk has
+  one owner, and the planner rejects a plan whose part ranges leave the filtered diff
+  uncovered or overlap. A hunk larger than a configured sizing limit reports no safe plan
+  rather than splitting the hunk.
+
+- Split review plans and qualifying shadow plans carry a deterministic crossing manifest:
+  required edges between part owners for changed test/source path conventions, changed
+  Python imports parsed from base and head trees as data (including deleted imports),
+  renamed or removed config fields and their changed readers, and changed workflow or
+  `action.yml` inputs and the changed files naming them. Each edge records its stable
+  owner pair, endpoints and question; changed public symbols with unchanged consumers
+  and unsupported files marked `edges: unknown` are recorded for the integration run.
+  Additional reviewer questions stay separate and never remove required edges, and the
+  shadow plan reports import-edge count and parsing cost. Reviewed code is never
+  imported or executed.
+
 - In `review.splitReview.mode: shadow`, trusted same-repository pull requests with more
   than the configured changed-hunk threshold record a versioned, read-only split plan in
   a step summary and a head-bound `mergecraft-split-shadow-plan-<head-sha>` artifact

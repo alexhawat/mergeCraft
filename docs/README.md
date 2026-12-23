@@ -74,6 +74,7 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [30-verification-evals-receipts](test-plans/30-verification-evals-receipts.md) | contributor | Historical test plan: 30-verification-evals-receipts. |
 | [crap-mutation-evidence](test-plans/crap-mutation-evidence.md) | contributor | Historical test plan: crap-mutation-evidence. |
 | [cross-file-deps](test-plans/cross-file-deps.md) | contributor | Historical test plan: cross-file-deps. |
+| [crossing-manifest](test-plans/crossing-manifest.md) | contributor | Test plan: file-preserving split cuts and crossing manifest. |
 | [eval-benchmark-b1-metrics](test-plans/eval-benchmark-b1-metrics.md) | contributor | Historical test plan: eval-benchmark-b1-metrics. |
 | [eval-benchmark-b2-gate](test-plans/eval-benchmark-b2-gate.md) | contributor | Historical test plan: eval-benchmark-b2-gate. |
 | [eval-benchmark-b3-live](test-plans/eval-benchmark-b3-live.md) | contributor | Historical test plan: eval-benchmark-b3-live. |

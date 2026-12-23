@@ -79,15 +79,6 @@ class ProofScan:
     has_perf_proof: bool
 
 
-def default_user_facing_globs() -> tuple[str, ...]:
-    """Default globs for detecting user-facing diffs."""
-    return _DEFAULT_UI_GLOBS + _DEFAULT_CLI_GLOBS + _DEFAULT_API_GLOBS
-
-
-def default_perf_globs() -> tuple[str, ...]:
-    return _DEFAULT_PERF_GLOBS
-
-
 def _normalize_repo_path(path: str) -> str:
     """Normalize a repo-relative path for glob matching."""
     normalized = path.replace("\\", "/")
@@ -98,7 +89,7 @@ def _normalize_repo_path(path: str) -> str:
 
 def _merged_perf_globs(perf_globs: Sequence[str] | None) -> tuple[str, ...]:
     extras = tuple(perf_globs or ())
-    return tuple(dict.fromkeys([*default_perf_globs(), *extras]))
+    return tuple(dict.fromkeys([*_DEFAULT_PERF_GLOBS, *extras]))
 
 
 def _match_paths(paths: Sequence[str], globs: Sequence[str]) -> tuple[str, ...]:
@@ -198,8 +189,6 @@ def verification_gaps_for_user_facing(
 __all__ = [
     "ProofScan",
     "UserFacingChange",
-    "default_perf_globs",
-    "default_user_facing_globs",
     "detect_user_facing_changes",
     "scan_e2e_proof",
     "verification_gaps_for_user_facing",
