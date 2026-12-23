@@ -36,3 +36,51 @@ def test_ci_refuses_missing_exporter(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CI", "true")
     _check_tracing_skip(report)
     assert report.failed
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "Skipped: could not import 'opentelemetry': No module named 'opentelemetry'",
+        (
+            "Skipped: could not import "
+            "'opentelemetry.exporter.otlp.proto.http.trace_exporter': "
+            "No module named 'opentelemetry'"
+        ),
+        "Skipped: could not import 'logfire': No module named 'logfire'",
+    ],
+)
+def test_ci_refuses_bare_tracing_extra_skips(monkeypatch: pytest.MonkeyPatch, reason: str) -> None:
+    from tests.conftest import _check_tracing_skip
+
+    report = pytest.TestReport(
+        nodeid="test_tracing_contract",
+        location=("test_tracing_contract.py", 1, "test_tracing_contract"),
+        keywords={},
+        outcome="skipped",
+        longrepr=("test_tracing_contract.py", 1, reason),
+        when="call",
+    )
+    monkeypatch.setenv("CI", "true")
+    _check_tracing_skip(report)
+    assert report.failed
+
+
+def test_ci_allows_skips_for_other_optional_extras(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tests.conftest import _check_tracing_skip
+
+    report = pytest.TestReport(
+        nodeid="test_langfuse_contract",
+        location=("test_langfuse_contract.py", 1, "test_langfuse_contract"),
+        keywords={},
+        outcome="skipped",
+        longrepr=(
+            "test_langfuse_contract.py",
+            1,
+            "Skipped: could not import 'langfuse': No module named 'langfuse'",
+        ),
+        when="call",
+    )
+    monkeypatch.setenv("CI", "true")
+    _check_tracing_skip(report)
+    assert report.skipped
