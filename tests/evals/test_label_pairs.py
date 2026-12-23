@@ -203,3 +203,181 @@ def test_a_label_set_missing_a_case_is_refused(tmp_path: Path) -> None:
     _write_receipt(campaign, receipt)
     with pytest.raises(ValueError, match="does not cover"):
         _load(campaign)
+
+
+def _disputed_case(campaign: SyntheticCampaign) -> str:
+    resolution = json.loads(campaign.resolution_path.read_text(encoding="utf-8"))
+    return next(case_id for case_id in resolution["cases"] if case_id.endswith("002"))
+
+
+@pytest.mark.xfail(reason="green after W2: one rater alone is refused", strict=True)
+def test_one_rater_alone_cannot_settle_a_disagreement(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    resolution = json.loads(campaign.resolution_path.read_text(encoding="utf-8"))
+    disputed = _disputed_case(campaign)
+    resolution["resolved_by"] = RATER_A
+    resolution["cases"][disputed]["agreed_by"] = [RATER_A]
+    _rewrite_resolution(campaign, resolution)
+    error: str | None = None
+    try:
+        _load(campaign)
+    except ValueError as exc:
+        error = str(exc)
+    assert error is not None
+    assert "both raters" in error
+
+
+@pytest.mark.xfail(
+    reason="green after W2: naming both raters requires both in agreed_by", strict=True
+)
+def test_a_resolver_naming_both_raters_requires_both_in_agreed_by(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    resolution = json.loads(campaign.resolution_path.read_text(encoding="utf-8"))
+    disputed = _disputed_case(campaign)
+    resolution["resolved_by"] = f"{RATER_A} and {RATER_B}"
+    resolution["cases"][disputed]["agreed_by"] = [RATER_A]
+    _rewrite_resolution(campaign, resolution)
+    error: str | None = None
+    try:
+        _load(campaign)
+    except ValueError as exc:
+        error = str(exc)
+    assert error is not None
+    assert "both raters" in error
+
+
+def test_both_raters_in_agreed_by_passes(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    resolution = json.loads(campaign.resolution_path.read_text(encoding="utf-8"))
+    disputed = _disputed_case(campaign)
+    assert resolution["cases"][disputed]["agreed_by"] == [RATER_A, RATER_B]
+    assert _load(campaign).raters == [RATER_A, RATER_B]
+
+
+def test_a_third_person_can_settle_a_disagreement(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    resolution = json.loads(campaign.resolution_path.read_text(encoding="utf-8"))
+    disputed = _disputed_case(campaign)
+    resolution["resolved_by"] = "third-party-reviewer"
+    resolution["cases"][disputed]["agreed_by"] = ["third-party-reviewer"]
+    _rewrite_resolution(campaign, resolution)
+    assert _load(campaign).raters == [RATER_A, RATER_B]
+
+
+@pytest.mark.xfail(reason="green after W2: jointly_adjudicated status", strict=True)
+def test_jointly_adjudicated_status_is_accepted(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    payload = _receipt_payload(campaign)
+    payload["label_status"] = "jointly_adjudicated"
+    _write_receipt(campaign, payload)
+    error: str | None = None
+    try:
+        receipt = _load(campaign)
+    except ValueError as exc:
+        error = str(exc)
+        receipt = None
+    assert error is None, error
+    assert receipt is not None
+    assert receipt.label_status == "jointly_adjudicated"
+
+
+@pytest.mark.xfail(reason="green after W2: campaign case accepts jointly_adjudicated", strict=True)
+def test_a_campaign_case_accepts_jointly_adjudicated(tmp_path: Path) -> None:
+    campaign = _campaign(tmp_path)
+    manifest = json.loads(campaign.manifest_path.read_text(encoding="utf-8"))
+    manifest["cases"][0]["label_status"] = "jointly_adjudicated"
+    campaign.manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    error: str | None = None
+    try:
+        _manifest(campaign)
+    except ValueError as exc:
+        error = str(exc)
+    assert error is None, error
+
+
+@pytest.mark.xfail(reason="green after W2: raw agreement is recorded", strict=True)
+def test_agreement_includes_raw_case_agreement(tmp_path: Path) -> None:
+    from mergecraft.evals.publication import compute_label_agreement
+
+    campaign = _campaign(tmp_path)
+    label_a = json.loads(campaign.label_paths[0].read_text(encoding="utf-8"))
+    label_b = json.loads(campaign.label_paths[1].read_text(encoding="utf-8"))
+    agreement = compute_label_agreement({RATER_A: label_a, RATER_B: label_b}, slack=3)
+    assert agreement.model_dump().get("raw_agreement") == pytest.approx(7 / 8)
+
+
+@pytest.mark.xfail(reason="green after W2: perfect agreement needs no resolution", strict=True)
+def test_perfect_agreement_needs_no_resolution(tmp_path: Path) -> None:
+    from mergecraft.evals.publication import compute_label_agreement
+
+    campaign = _campaign(tmp_path)
+    labels_a = json.loads(campaign.label_paths[0].read_text(encoding="utf-8"))
+    identical = json.loads(json.dumps(labels_a))
+    identical["rater"] = RATER_B
+    campaign.label_paths[1].write_text(json.dumps(identical), encoding="utf-8")
+    payload = _receipt_payload(campaign)
+    payload["label_sets"][RATER_B]["sha256"] = hashlib.sha256(
+        campaign.label_paths[1].read_bytes()
+    ).hexdigest()
+    agreement = compute_label_agreement({RATER_A: labels_a, RATER_B: identical}, slack=3)
+    payload["agreement"] = agreement.model_dump(mode="json")
+    resolution = json.loads(campaign.resolution_path.read_text(encoding="utf-8"))
+    resolution["resolved_by"] = ""
+    resolution["resolved_at"] = ""
+    for case_id, entry in resolution["cases"].items():
+        entry["final"] = dict(labels_a["cases"][case_id])
+        entry["discussion"] = None
+        entry["agreed_by"] = [RATER_A, RATER_B]
+        entry["date"] = None
+    campaign.resolution_path.write_text(json.dumps(resolution), encoding="utf-8")
+    payload["resolution"]["sha256"] = hashlib.sha256(
+        campaign.resolution_path.read_bytes()
+    ).hexdigest()
+    _write_receipt(campaign, payload)
+    error: str | None = None
+    try:
+        _load(campaign)
+    except ValueError as exc:
+        error = str(exc)
+    assert error is None, error
+
+
+@pytest.mark.xfail(reason="green after W2: freeze records joint settlement", strict=True)
+def test_freeze_records_joint_settlement_when_a_rater_resolves(tmp_path: Path) -> None:
+    from evals.adjudication_pair import freeze_receipt
+
+    campaign = _campaign(tmp_path)
+    manifest = _manifest(campaign)
+    receipt = freeze_receipt(
+        manifest_path=campaign.manifest_path,
+        cases_path=campaign.case_list_path,
+        labels_a=campaign.label_paths[0],
+        labels_b=campaign.label_paths[1],
+        resolution_path=campaign.resolution_path,
+        output_path=campaign.root / "receipts" / "frozen-by-raters.json",
+        slack=manifest.scoring_line_slack,
+    )
+    assert receipt.get("label_status") == "jointly_adjudicated"
+    assert receipt.get("raters") == [RATER_A, RATER_B]
+
+
+def test_freeze_records_independent_settlement_for_a_third_person(tmp_path: Path) -> None:
+    from evals.adjudication_pair import freeze_receipt
+
+    campaign = _campaign(tmp_path)
+    resolution = json.loads(campaign.resolution_path.read_text(encoding="utf-8"))
+    disputed = _disputed_case(campaign)
+    resolution["resolved_by"] = "third-party-reviewer"
+    resolution["cases"][disputed]["agreed_by"] = ["third-party-reviewer"]
+    campaign.resolution_path.write_text(json.dumps(resolution), encoding="utf-8")
+    manifest = _manifest(campaign)
+    receipt = freeze_receipt(
+        manifest_path=campaign.manifest_path,
+        cases_path=campaign.case_list_path,
+        labels_a=campaign.label_paths[0],
+        labels_b=campaign.label_paths[1],
+        resolution_path=campaign.resolution_path,
+        output_path=campaign.root / "receipts" / "frozen-third.json",
+        slack=manifest.scoring_line_slack,
+    )
+    assert receipt.get("label_status") == "independently_adjudicated"

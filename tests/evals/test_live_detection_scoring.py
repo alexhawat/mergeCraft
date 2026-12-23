@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
+import pytest
+
 from mergecraft.evals.live_detection.confidence import wilson_interval
 from mergecraft.evals.live_detection.schema import BugLocation, DetectionCaseRecord
 from mergecraft.evals.live_detection.scoring import (
@@ -22,7 +27,7 @@ def _bug_case() -> DetectionCaseRecord:
         merge_sha="a" * 40,
         fix_or_revert_sha="b" * 40,
         locations=[BugLocation(path="src/a.py", start_line=10, end_line=12)],
-        human_confirmed=False,
+        human_confirmed=True,
     )
 
 
@@ -33,7 +38,7 @@ def _clean_case() -> DetectionCaseRecord:
         repo="r/r",
         pr_number=2,
         merge_sha="c" * 40,
-        human_confirmed=False,
+        human_confirmed=True,
     )
 
 
@@ -182,3 +187,158 @@ def test_aggregate_repeats_requires_one_repeat() -> None:
 
     with pytest.raises(ValueError, match="at least one repeat"):
         aggregate_repeats((), line_slack=3, mode="stub", model_pin="m", config_pin="c")
+
+
+@pytest.mark.xfail(reason="green after W3: no defect case has no recall", strict=True)
+def test_no_defect_case_reports_no_data(tmp_path: Path) -> None:
+    from mergecraft.evals.live_detection.results import write_run_results
+
+    suite = score_detection_cases(
+        [_clean_case()], {}, line_slack=3, mode="stub", pipeline_test_only=True
+    )
+    assert suite.recall is None
+    report = aggregate_repeats(
+        (RepeatRunMetrics(1, suite),),
+        line_slack=3,
+        mode="stub",
+        model_pin="stub",
+        config_pin="stub",
+    )
+    assert report.recall is None
+    assert report.recall_wilson_95 is None
+    assert report.clean_fp_rate == 0.0
+    json_path, md_path = write_run_results(report, results_dir=tmp_path / "results")
+    payload = json.loads(json_path.read_text(encoding="utf-8"))
+    assert payload["report"]["recall"] is None
+    assert payload["report"]["recall_wilson_95"] is None
+    assert "recall: no data" in md_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.xfail(reason="green after W3: no clean case has no FP rate", strict=True)
+def test_no_clean_case_reports_no_data(tmp_path: Path) -> None:
+    from mergecraft.evals.live_detection.results import write_run_results
+
+    suite = score_detection_cases(
+        [_bug_case()], {}, line_slack=3, mode="stub", pipeline_test_only=True
+    )
+    assert suite.clean_case_fp_rate is None
+    report = aggregate_repeats(
+        (RepeatRunMetrics(1, suite),),
+        line_slack=3,
+        mode="stub",
+        model_pin="stub",
+        config_pin="stub",
+    )
+    assert report.clean_fp_rate is None
+    assert report.clean_fp_bootstrap_95 is None
+    assert report.recall == 0.0
+    json_path, md_path = write_run_results(report, results_dir=tmp_path / "results")
+    payload = json.loads(json_path.read_text(encoding="utf-8"))
+    assert payload["report"]["clean_fp_rate"] is None
+    assert payload["report"]["clean_fp_bootstrap_95"] is None
+    assert "clean FP rate: no data" in md_path.read_text(encoding="utf-8")
+
+
+@pytest.mark.xfail(reason="green after W3: no cases give null rates and intervals", strict=True)
+def test_no_cases_reports_no_data(tmp_path: Path) -> None:
+    from mergecraft.evals.live_detection.results import write_run_results
+
+    suite = score_detection_cases([], {}, line_slack=3, mode="stub", pipeline_test_only=True)
+    assert suite.recall is None
+    assert suite.precision is None
+    assert suite.f1 is None
+    assert suite.clean_case_fp_rate is None
+    report = aggregate_repeats(
+        (RepeatRunMetrics(1, suite),),
+        line_slack=3,
+        mode="stub",
+        model_pin="stub",
+        config_pin="stub",
+    )
+    assert report.recall is None
+    assert report.recall_wilson_95 is None
+    assert report.clean_fp_rate is None
+    assert report.clean_fp_bootstrap_95 is None
+    json_path, md_path = write_run_results(report, results_dir=tmp_path / "results")
+    payload = json.loads(json_path.read_text(encoding="utf-8"))
+    for key in ("recall", "recall_wilson_95", "clean_fp_rate", "clean_fp_bootstrap_95"):
+        assert payload["report"][key] is None
+    markdown = md_path.read_text(encoding="utf-8")
+    assert "recall: no data" in markdown
+    assert "clean FP rate: no data" in markdown
+
+
+@pytest.mark.xfail(reason="green after W3: unconfirmed cases are not measured", strict=True)
+def test_confirmed_and_unconfirmed_cases_are_counted_apart(tmp_path: Path) -> None:
+    from mergecraft.evals.live_detection.results import write_run_results
+
+    unconfirmed_bug = DetectionCaseRecord(
+        case_id="ld-bug-unconfirmed",
+        kind="bug",
+        repo="r/r",
+        pr_number=3,
+        merge_sha="d" * 40,
+        fix_or_revert_sha="e" * 40,
+        locations=[BugLocation(path="src/a.py", start_line=10, end_line=12)],
+        human_confirmed=False,
+    )
+    suite = score_detection_cases(
+        [_clean_case(), unconfirmed_bug],
+        {},
+        line_slack=3,
+        mode="stub",
+        pipeline_test_only=True,
+    )
+    assert getattr(suite, "confirmed_cases", None) == 1
+    assert getattr(suite, "unconfirmed_cases", None) == 1
+    assert suite.recall is None
+    report = aggregate_repeats(
+        (RepeatRunMetrics(1, suite),),
+        line_slack=3,
+        mode="stub",
+        model_pin="stub",
+        config_pin="stub",
+    )
+    assert getattr(report, "confirmed_cases", None) == 1
+    assert getattr(report, "unconfirmed_cases", None) == 1
+    json_path, md_path = write_run_results(report, results_dir=tmp_path / "results")
+    payload = json.loads(json_path.read_text(encoding="utf-8"))
+    assert payload["report"].get("confirmed_cases") == 1
+    assert payload["report"].get("unconfirmed_cases") == 1
+    markdown = md_path.read_text(encoding="utf-8")
+    assert "1 confirmed" in markdown
+    assert "1 unconfirmed" in markdown
+
+
+@pytest.mark.xfail(reason="green after W3: a run with none confirmed says so first", strict=True)
+def test_a_run_with_no_confirmed_cases_says_so_first(tmp_path: Path) -> None:
+    from mergecraft.evals.live_detection.results import write_run_results
+
+    unconfirmed_clean = DetectionCaseRecord(
+        case_id="ld-clean-unconfirmed",
+        kind="clean",
+        repo="r/r",
+        pr_number=4,
+        merge_sha="f" * 40,
+        human_confirmed=False,
+    )
+    suite = score_detection_cases(
+        [unconfirmed_clean], {}, line_slack=3, mode="stub", pipeline_test_only=True
+    )
+    report = aggregate_repeats(
+        (RepeatRunMetrics(1, suite),),
+        line_slack=3,
+        mode="stub",
+        model_pin="stub",
+        config_pin="stub",
+    )
+    json_path, md_path = write_run_results(report, results_dir=tmp_path / "results")
+    payload = json.loads(json_path.read_text(encoding="utf-8"))
+    assert payload["report"].get("confirmed_cases") == 0
+    assert payload["report"].get("unconfirmed_cases") == 1
+    lines = md_path.read_text(encoding="utf-8").splitlines()
+    content = [line for line in lines if line.strip() and not line.startswith("#")]
+    assert content[0].lower().startswith("no human-confirmed cases")
+    markdown = "\n".join(lines)
+    assert "0 confirmed" in markdown
+    assert "1 unconfirmed" in markdown
