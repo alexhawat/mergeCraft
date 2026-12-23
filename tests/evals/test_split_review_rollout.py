@@ -975,3 +975,96 @@ def test_readiness_rejects_caller_date_override_mismatch() -> None:
     reasons = " ".join(record["reasons"]).lower()
     assert "does not match" in reasons
     assert "future" in reasons
+
+
+def test_unified_diff_parser_handles_additions_deletions_and_multi_hunks() -> None:
+    from evals.labeled_pr_accuracy.rollout_corpus import (
+        RolloutValidationError,
+        _apply_unified_diff,
+    )
+
+    base = "a\nb\nc\nd\ne\nf\ng\n"
+    header = [
+        "diff --git a/f.txt b/f.txt\n",
+        "--- a/f.txt\n",
+        "+++ b/f.txt\n",
+    ]
+    multi = [
+        *header,
+        "@@ -1,3 +1,4 @@\n",
+        " a\n",
+        "-b\n",
+        "+B\n",
+        "+extra\n",
+        " c\n",
+        "@@ -5,3 +6,3 @@\n",
+        " e\n",
+        "-f\n",
+        "+F\n",
+        " g\n",
+    ]
+    assert _apply_unified_diff("case", "f.txt", multi, base) == ("a\nB\nextra\nc\nd\ne\nF\ng\n")
+    addition = [
+        *header,
+        "@@ -1,3 +1,4 @@\n",
+        " one\n",
+        " two\n",
+        " three\n",
+        "+four\n",
+    ]
+    assert _apply_unified_diff("case", "f.txt", addition, "one\ntwo\nthree\n") == (
+        "one\ntwo\nthree\nfour\n"
+    )
+    deletion = [
+        *header,
+        "@@ -1,3 +1,2 @@\n",
+        " one\n",
+        "-two\n",
+        " three\n",
+    ]
+    assert _apply_unified_diff("case", "f.txt", deletion, "one\ntwo\nthree\n") == ("one\nthree\n")
+
+    bad_count = [
+        *header,
+        "@@ -1,4 +1,2 @@\n",
+        " one\n",
+        "-two\n",
+        " three\n",
+    ]
+    with pytest.raises(RolloutValidationError, match=r"line counts|counts do not match"):
+        _apply_unified_diff("case", "f.txt", bad_count, "one\ntwo\nthree\nfour\n")
+
+    out_of_bounds = [
+        *header,
+        "@@ -8,2 +8,2 @@\n",
+        " one\n",
+        "-two\n",
+        "+TWO\n",
+    ]
+    with pytest.raises(RolloutValidationError, match=r"out of bounds"):
+        _apply_unified_diff("case", "f.txt", out_of_bounds, "one\ntwo\nthree\n")
+
+    overlap = [
+        *header,
+        "@@ -1,3 +1,3 @@\n",
+        " one\n",
+        "-two\n",
+        "+TWO\n",
+        " three\n",
+        "@@ -2,2 +2,2 @@\n",
+        "-two\n",
+        "+TWO\n",
+        " three\n",
+    ]
+    with pytest.raises(RolloutValidationError, match=r"overlap|out-of-order"):
+        _apply_unified_diff("case", "f.txt", overlap, "one\ntwo\nthree\n")
+
+    wrong_new_offset = [
+        *header,
+        "@@ -1,2 +5,2 @@\n",
+        " one\n",
+        "-two\n",
+        "+TWO\n",
+    ]
+    with pytest.raises(RolloutValidationError, match=r"new offset"):
+        _apply_unified_diff("case", "f.txt", wrong_new_offset, "one\ntwo\nthree\n")
