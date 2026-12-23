@@ -1,8 +1,8 @@
 """Comment and dispatch runs bind their pull request and reset the approval check.
 
-Characterisation for the §Y6 gap: ``_bind_action_event`` fetches and binds the
-target pull request, then the reset posts ``mergecraft-approval`` in progress on
-the bound head. When the fetch fails the run stays unbound and posts no approval.
+``_bind_action_event`` fetches and binds the target pull request, then the reset
+posts ``mergecraft-approval`` in progress on the bound head. When the fetch fails
+the run stays unbound and posts no approval.
 """
 
 from __future__ import annotations

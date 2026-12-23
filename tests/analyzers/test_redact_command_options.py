@@ -1,8 +1,7 @@
 """Command-aware credential options and URL userinfo are redacted.
 
-§Y7 forms that leaked are RED until the command-aware patterns land; the
-ordinary option forms in D6 stay readable, through a log line and a published
-comment (K-SAFE 1). Values are obviously fake placeholders.
+Each form is redacted through a log line and a published comment; ordinary
+option forms stay readable. Values are obviously fake placeholders.
 """
 
 from __future__ import annotations
@@ -90,6 +89,15 @@ def _assert_readable_everywhere(text: str) -> None:
         (f"printf {_PW} | docker login --password-stdin registry.example.test", _PW),
         (f"printf '%s' {_PW}|docker login --password-stdin registry.example.test", _PW),
         (f"docker login <<<{_PW} --password-stdin registry.example.test", _PW),
+        (f"/usr/bin/mysql -p{_PW} db", _PW),
+        (f"/usr/bin/curl -su alice:{_PW} {_URL}", _PW),
+        (f"./docker login -p{_PW} registry.example.test", _PW),
+        (f"docker --config /x login -p{_PW} registry.example.test", _PW),
+        (f"echo {_PW} | docker --config /x login --password-stdin registry.example.test", _PW),
+        (f"echo {_PW} |& docker login --password-stdin registry.example.test", _PW),
+        (f'docker login "-p{_PW}" registry.example.test', _PW),
+        (f'Authorization: Basic "{_BASIC}"', _BASIC),
+        (f"Authorization: Basic '{_BASIC}'", _BASIC),
     ],
     ids=[
         "curl-su",
@@ -140,6 +148,15 @@ def _assert_readable_everywhere(text: str) -> None:
         "printf-single-arg-piped-login",
         "printf-glued-pipe",
         "herestring-before-stdin-flag",
+        "mysql-path-qualified",
+        "curl-path-qualified",
+        "docker-path-qualified",
+        "docker-global-flag-before-login",
+        "docker-global-flag-piped-login",
+        "echo-pipe-stderr-login",
+        "quoted-option-token",
+        "authorization-basic-double-quoted",
+        "authorization-basic-single-quoted",
     ],
 )
 def test_command_password_forms_are_redacted(text: str, secret: str) -> None:
@@ -181,13 +198,25 @@ def test_ordinary_options_and_git_hosts_stay_readable(text: str) -> None:
 
 def test_repeated_command_words_redact_linearly() -> None:
     command_line = "docker login " * 8000
+    here_string_line = "docker login --password-stdin " + "<<< " * 4000 + "pw"
     kept_url_line = "https://x-access-token@github.com/org/repo " * 3000
 
     started = time.monotonic()
     command_out = redact_secrets(command_line)
+    here_string_out = redact_secrets(here_string_line)
     url_out = redact_secrets(kept_url_line)
     elapsed = time.monotonic() - started
 
     assert command_out == command_line
+    assert "pw" not in here_string_out
     assert url_out == kept_url_line
     assert elapsed < 5.0
+
+
+def test_high_entropy_path_after_kept_url_user_is_redacted() -> None:
+    segment = "AbCdEfGhIjKlMnOpQrStUvWxYz012345"
+
+    out = redact_secrets(f"https://git@github.com/org/{segment}.git")
+
+    assert segment not in out
+    assert out.startswith("https://git@")
