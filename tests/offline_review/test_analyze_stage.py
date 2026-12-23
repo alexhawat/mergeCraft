@@ -111,7 +111,8 @@ async def test_offline_analyze_skips_pipeline_on_dry_run_when_analyzers_enabled(
         dry_run=True,
     )
     assert result.success is True
-    assert result.outcome is RunOutcome.passed
+    assert result.dry_run is True
+    assert result.outcome is None
     assert calls == [], "dry-run must skip run_analyzer_pipeline when analyzers are enabled (#401)"
 
 

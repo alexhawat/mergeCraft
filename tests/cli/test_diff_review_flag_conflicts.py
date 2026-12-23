@@ -198,3 +198,28 @@ def test_agent_preview(tmp_path: Path) -> None:
     assert verdict["dry_run"] is True
     assert verdict["outcome"] is None
     assert verdict["exit_code"] == 0
+
+
+def test_remote_without_default_requests_base(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    bare = tmp_path / "bare.git"
+    _git(repo, "clone", "--bare", str(repo), str(bare))
+    _git(bare, "symbolic-ref", "HEAD", "refs/heads/gone")
+    result = runner.invoke(
+        app, ["review", "--dry-run", "--repo", bare.as_uri(), "--head", "main"], env=_ENV
+    )
+    assert result.exit_code != 0
+    assert "--base" in result.output
+
+
+def test_preview_json_envelope(tmp_path: Path) -> None:
+    import json
+
+    repo = _repo(tmp_path)
+    result = runner.invoke(
+        app, ["--format", "json", "review", "--dry-run", "--unstaged", "--cwd", str(repo)], env=_ENV
+    )
+    assert result.exit_code == 0, result.output
+    envelope = json.loads(result.stdout)
+    assert envelope["dry_run"] is True
+    assert envelope["outcome"] is None
