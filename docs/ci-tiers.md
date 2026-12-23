@@ -279,9 +279,10 @@ On PRs, tier 1 (`Verify (rules py3.14)`) must pass before the expensive jobs sta
 
 ## Promotion evidence
 
-For up to ten minutes the promotion review waits for SARIF from seven CI tools
-and the pass or fail receipt. This lets reviewers use the diagnostic locations
-and the check results together.
+The promotion review waits up to 20 minutes for the required CI checks.
+Once the checks finish, the review can use their pass or fail results and
+fetch available SARIF reports from seven tools to locate diagnostics. If the
+wait times out, review continues without CI context.
 
 On a push to main, the tree lookup also checks each promotion job and its work
 step. The slim build, Action E2E, both image scans and approval mutation gate
