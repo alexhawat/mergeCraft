@@ -7,7 +7,7 @@ the run stays unbound and posts no approval.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
@@ -22,6 +22,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from _pytest.monkeypatch import MonkeyPatch
+
+    from mergecraft.scm.protocol import ScmProvider
 
 _HEAD = "c" * 40
 
@@ -88,7 +90,7 @@ async def _bind_and_reset(
             "shell": "restricted",
             "prompt": prompt,
         },
-        scm=scm,  # type: ignore[arg-type]  # — scripted SCM fake for the binding call
+        scm=cast("ScmProvider", scm),
     )
     await _bind_action_event(ctx, event_name=event_name)
     await _post_approval_reset_at_start(ctx)

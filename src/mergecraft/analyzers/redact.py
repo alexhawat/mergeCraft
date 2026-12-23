@@ -87,7 +87,7 @@ _URL_USERINFO_PASSWORD_SINGLE_QUOTED_PATTERN: Pattern[str] = re.compile(
 # stays readable, and the whole URL stays outside the entropy pass.
 _KEPT_URL_USERS: frozenset[str] = frozenset({"git", "x-access-token"})
 _KEPT_URL_USERINFO_RE: Pattern[str] = re.compile(
-    r"""[A-Za-z][A-Za-z0-9+.-]*://(?:"""
+    r"""(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*://(?:"""
     + "|".join(re.escape(user) for user in sorted(_KEPT_URL_USERS))
     + r""")@"""
 )
@@ -1147,9 +1147,16 @@ def _command_segment_edits(
 
 
 def _redact_command_line(line: str) -> str:
+    # Shell continuations disappear before word splitting. Map token offsets
+    # back to the original so untouched text retains its physical line breaks.
+    original = line
+    offsets: list[int] = []
+    if "\\\n" in line or "\\\r\n" in line:
+        offsets = [m.start() for m in re.finditer(r"\\\r?\n|.", line) if len(m[0]) == 1]
+        line = "".join(original[i] for i in offsets)
     tokens = _shell_tokens(line)
     if not tokens:
-        return line
+        return original
     segments = _split_segments(tokens)
     edits: list[tuple[int, int, str]] = []
     for index, (segment_tokens, before_op) in enumerate(segments):
@@ -1170,30 +1177,37 @@ def _redact_command_line(line: str) -> str:
                 _add_echo_or_printf_edits(prev_base, prev_index, prev_words, edits)
                 break
     if not edits:
-        return line
+        return original
     edits.sort(key=lambda edit: edit[0])
     parts: list[str] = []
     cursor = 0
     for start, end, replacement in edits:
         if start < cursor:
             continue
-        parts.append(line[cursor:start])
+        if offsets:
+            left, right = offsets[start], offsets[end - 1] + 1
+            parts.append(original[offsets[cursor - 1] + 1 if cursor else 0 : left])
+            replacement += "".join(re.findall(r"\\\r?\n", original[left:right]))
+        else:
+            parts.append(line[cursor:start])
         parts.append(replacement)
         cursor = end
-    parts.append(line[cursor:])
+    parts.append(original[offsets[cursor - 1] + 1 :] if offsets and cursor else original[cursor:])
     return "".join(parts)
 
 
 def _redact_command_credentials(text: str) -> str:
     """Redact command-aware password options and piped stdin passwords linearly."""
-    if not text or _COMMAND_MENTION_RE.search(text) is None:
+    if not text or (
+        "\\\n" not in text and "\\\r\n" not in text and _COMMAND_MENTION_RE.search(text) is None
+    ):
         return text
     parts: list[str] = []
-    for match in re.finditer(r"[^\n]*\n?", text):
+    for match in re.finditer(r"(?:\\\r?\n|[^\n])*\n?", text):
         line = match.group(0)
         if not line:
             continue
-        if _COMMAND_MENTION_RE.search(line) is None:
+        if "\\\n" not in line and "\\\r\n" not in line and _COMMAND_MENTION_RE.search(line) is None:
             parts.append(line)
             continue
         if line.endswith("\n"):

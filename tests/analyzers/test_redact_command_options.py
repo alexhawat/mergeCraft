@@ -220,3 +220,17 @@ def test_high_entropy_path_after_kept_url_user_is_redacted() -> None:
 
     assert segment not in out
     assert out.startswith("https://git@")
+
+
+def test_continued_command_password() -> None:
+    for continuation in ("\\\n", "\\\r\n"):
+        text = "mysql -p" + continuation + _PW + "\nnext"
+        _assert_redacted_everywhere(text, _PW)
+        assert redact_secrets(text).count("\n") == 2
+        _assert_redacted_everywhere("my" + continuation + "sql -p" + _PW, _PW)
+
+
+def test_long_prefix_before_public_user() -> None:
+    start = time.monotonic()
+    assert "git@host" in redact_secrets("a" * 50000 + " https://git@host")
+    assert time.monotonic() - start < 2
