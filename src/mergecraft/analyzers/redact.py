@@ -83,6 +83,56 @@ _URL_USERINFO_PASSWORD_SINGLE_QUOTED_PATTERN: Pattern[str] = re.compile(
     r"""(?<=')(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)"""
     r"""(?P<user>(?:\\[\s\S]|[^\s:@/?#'])*+):(?P<password>(?:\\[\s\S]|[^\s@/?#'])++)@"""
 )
+# ``curl -su user:password`` / ``-sSLu`` / ``-U``: bundled short flags ending
+# in ``u`` or ``U`` take the same credential as ``-u``.
+_CURL_BUNDLED_USERINFO_PATTERN: Pattern[str] = re.compile(
+    r"(?<![\w./-])(?P<prefix>curl[ \t]+-[A-Za-z]*?[uU][ \t]*)"
+    rf"(?P<value>(?!-){_SHELL_WORD})"
+)
+# Commands whose ``-p`` is a password option. ``-p`` is a password only for
+# these commands; other commands keep their ``-p`` (``mkdir -p``, ``docker run
+# -p 80:80``, ``cp -p``, ``ssh -p 22``, ``mysql -p`` without a value).
+_COMMAND_PASSWORD_FLAG_PATTERN: Pattern[str] = re.compile(
+    r"(?<![\w./-])"
+    r"(?P<prefix>(?:docker[ \t]+login|podman[ \t]+login|helm[ \t]+registry[ \t]+login"
+    r"|az[ \t]+login|sshpass|mongosh)[ \t]+-p)"
+    r"(?P<sep>[ \t]*)"
+    rf"(?P<value>(?!-){_SHELL_WORD})"
+)
+# MySQL clients take the password glued to ``-p`` only; ``mysql -p`` alone is
+# a prompt, and ``-p database`` is a database name paired with a prompt.
+_MYSQL_PASSWORD_FLAG_PATTERN: Pattern[str] = re.compile(
+    r"(?<![\w./-])(?P<prefix>(?:mysql|mysqldump|mariadb)[ \t]+-p)"
+    r"(?P<sep>)"
+    rf"(?P<value>(?![\s-]){_SHELL_WORD})"
+)
+_REDIS_CLI_PASSWORD_FLAG_PATTERN: Pattern[str] = re.compile(
+    r"(?<![\w./-])(?P<prefix>redis-cli[ \t]+-a)"
+    r"(?P<sep>[ \t]*)"
+    rf"(?P<value>(?!-){_SHELL_WORD})"
+)
+_SMBCLIENT_CREDENTIAL_FLAG_PATTERN: Pattern[str] = re.compile(
+    r"(?<![\w./-])(?P<prefix>smbclient[ \t]+-U)"
+    r"(?P<sep>[ \t]*)"
+    rf"(?P<value>(?!-){_SHELL_WORD})"
+)
+_ECHO_PASSWORD_STDIN_PATTERN: Pattern[str] = re.compile(
+    r"(?<![\w./-])(?P<prefix>echo[ \t]+)"
+    r"(?P<sep>)"
+    rf"(?P<value>(?!-){_SHELL_WORD})"
+    r"(?P<suffix>[ \t]*\|[ \t]*(?:docker|podman)[ \t]+login\b[^\n|;&]*--password-stdin\b)"
+)
+_AUTHORIZATION_BASIC_PATTERN: Pattern[str] = re.compile(
+    r"(?i)(?P<prefix>\b(?:proxy-)?authorization[ \t]*:[ \t]*basic[ \t]+)"
+    r"(?P<value>[^\s'\"<>]+)"
+)
+# A lone user value before ``@`` in a URL is redacted whatever its entropy,
+# except the two user names that git remotes use.
+_LONE_URL_USERINFO_PATTERN: Pattern[str] = re.compile(
+    r"""(?<![A-Za-z0-9+.-])(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)"""
+    r"""(?P<user>[^\s:@/?#"'<>]+)@"""
+    r"""(?P<host>[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)"""
+)
 
 _SECRET_PATTERNS: tuple[Pattern[str], ...] = (
     re.compile(r"\bsk-[A-Za-z0-9_-]{8,}\b"),
@@ -99,10 +149,18 @@ _SECRET_PATTERNS: tuple[Pattern[str], ...] = (
     # Slack incoming webhooks: the whole path after ``/services/`` is the credential.
     re.compile(r"https://hooks\.slack\.com/services/[A-Za-z0-9/_-]+"),
     _CLI_USERINFO_PASSWORD_PATTERN,
+    _CURL_BUNDLED_USERINFO_PATTERN,
     _CLI_PASSWORD_FLAG_PATTERN,
+    _COMMAND_PASSWORD_FLAG_PATTERN,
+    _MYSQL_PASSWORD_FLAG_PATTERN,
+    _REDIS_CLI_PASSWORD_FLAG_PATTERN,
+    _SMBCLIENT_CREDENTIAL_FLAG_PATTERN,
+    _ECHO_PASSWORD_STDIN_PATTERN,
+    _AUTHORIZATION_BASIC_PATTERN,
     _URL_USERINFO_PASSWORD_PATTERN,
     _URL_USERINFO_PASSWORD_DOUBLE_QUOTED_PATTERN,
     _URL_USERINFO_PASSWORD_SINGLE_QUOTED_PATTERN,
+    _LONE_URL_USERINFO_PATTERN,
     _ASSIGNMENT_SECRET_PATTERN,
     _PASSWORD_ASSIGNMENT_PATTERN,
     re.compile(r"Basic [A-Za-z0-9+/=]{16,}"),
@@ -200,6 +258,8 @@ _URI_WITHOUT_PASSWORD_RE = re.compile(
     r"^[A-Za-z][A-Za-z0-9+.-]*://(?:[A-Za-z0-9._~-]+@)?[A-Za-z0-9.-]+"
     r"(?::\d{1,5})?(?:/[\w./~%+-]*)?$"
 )
+_KEPT_URL_USER_TOKEN_RE = re.compile(r"//(?:git|x-access-token)$")
+_URL_SCHEME_END_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:$")
 _URL_SCHEME_ASSIGNMENT_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*=[A-Za-z][A-Za-z0-9+.-]*$")
 _CLI_OPTION_TOKEN_RE = re.compile(r"^--[a-z][a-z0-9-]*=$")
 # macOS per-user temp roots (``/private/var/folders/2p/<hash>/T``): the hash
@@ -719,6 +779,12 @@ def _entropy_redact(text: str) -> str:
             return token
         if _CLI_OPTION_TOKEN_RE.match(token):
             return token
+        if (
+            _KEPT_URL_USER_TOKEN_RE.fullmatch(token) is not None
+            and text.startswith("@", match.end())
+            and _URL_SCHEME_END_RE.search(text, 0, match.start()) is not None
+        ):
+            return token
         if text.startswith("://", match.end()) and _URL_SCHEME_ASSIGNMENT_RE.match(token):
             return token
         if "/" in token:
@@ -886,12 +952,36 @@ def _redact_url_userinfo_password(match: re.Match[str]) -> str:
     return f"{match.group('scheme')}{match.group('user')}:{REDACTION_SENTINEL}@"
 
 
+def _redact_cli_option_value(match: re.Match[str]) -> str:
+    groups = match.groupdict()
+    sep = groups.get("sep") or ""
+    suffix = groups.get("suffix") or ""
+    value = match.group("value")
+    quote = value[0] if len(value) >= 2 and value[0] in "'\"" and value[-1] == value[0] else ""
+    replacement = f"{quote}{REDACTION_SENTINEL}{quote}" if quote else REDACTION_SENTINEL
+    return f"{match.group('prefix')}{sep}{replacement}{suffix}"
+
+
+def _redact_lone_url_userinfo(match: re.Match[str]) -> str:
+    if match.group("user") in {"git", "x-access-token"}:
+        return match.group(0)
+    return f"{match.group('scheme')}{REDACTION_SENTINEL}@{match.group('host')}"
+
+
 _PATTERN_REDACTORS: dict[Pattern[str], Callable[[re.Match[str]], str]] = {
     _CLI_USERINFO_PASSWORD_PATTERN: _redact_cli_userinfo_password,
+    _CURL_BUNDLED_USERINFO_PATTERN: _redact_cli_userinfo_password,
     _CLI_PASSWORD_FLAG_PATTERN: _redact_cli_flag_password,
+    _COMMAND_PASSWORD_FLAG_PATTERN: _redact_cli_option_value,
+    _MYSQL_PASSWORD_FLAG_PATTERN: _redact_cli_option_value,
+    _REDIS_CLI_PASSWORD_FLAG_PATTERN: _redact_cli_option_value,
+    _SMBCLIENT_CREDENTIAL_FLAG_PATTERN: _redact_cli_option_value,
+    _ECHO_PASSWORD_STDIN_PATTERN: _redact_cli_option_value,
+    _AUTHORIZATION_BASIC_PATTERN: _redact_cli_option_value,
     _URL_USERINFO_PASSWORD_PATTERN: _redact_url_userinfo_password,
     _URL_USERINFO_PASSWORD_DOUBLE_QUOTED_PATTERN: _redact_url_userinfo_password,
     _URL_USERINFO_PASSWORD_SINGLE_QUOTED_PATTERN: _redact_url_userinfo_password,
+    _LONE_URL_USERINFO_PATTERN: _redact_lone_url_userinfo,
 }
 
 
