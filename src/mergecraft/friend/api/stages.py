@@ -15,7 +15,13 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
-from mergecraft.config.yaml_unique import DuplicateKeyError, safe_load_unique
+from mergecraft.config.yaml_unique import (
+    MAX_EXPANDED_UNITS,
+    YAML_LIMIT_MESSAGE,
+    DuplicateKeyError,
+    YamlLimitError,
+    safe_load_unique,
+)
 from mergecraft.friend.guard import MAX_BODY_BYTES
 from mergecraft.friend.stages import get_stage, stage_schema
 
@@ -37,13 +43,6 @@ class ParseRequest(BaseModel):
 
     text: str
 
-
-#: A decoded document may expand to at most this many units once aliases are
-#: expanded, where a scalar costs one plus its length. The limit keeps an
-#: anchored document from turning a small text into a huge answer:
-#: ``safe_load_unique`` shares anchored nodes, so the expanded size -- not the
-#: text's -- decides the cost of every later serialisation.
-MAX_EXPANDED_UNITS = 4 * MAX_BODY_BYTES
 
 #: Collections may nest this deep in YAML typed into a text area. Settings
 #: values are a few levels deep; the bound keeps the recursive loader and the
@@ -89,42 +88,6 @@ def nests_too_deep(text: str) -> bool:
     return False
 
 
-def _expanded_units(value: Any, limit: int = MAX_EXPANDED_UNITS) -> int | None:
-    """Return the expanded size of *value*, or ``None`` when it contains a cycle."""
-    memo: dict[int, int] = {}
-    visiting: set[int] = set()
-
-    def count(node: Any) -> int:
-        if isinstance(node, str):
-            return 1 + len(node)
-        if not isinstance(node, (dict, list)):
-            return 1
-        identity = id(node)
-        if identity in visiting:
-            return -1
-        if identity in memo:
-            return memo[identity]
-        visiting.add(identity)
-        total = 1
-        if isinstance(node, dict):
-            children = [item for pair in node.items() for item in pair]
-        else:
-            children = list(node)
-        for child in children:
-            child_total = count(child)
-            if child_total < 0:
-                return -1
-            total += child_total
-            if total > limit:
-                break
-        visiting.discard(identity)
-        memo[identity] = total
-        return total
-
-    total = count(value)
-    return None if total < 0 else total
-
-
 def _error(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
 
@@ -164,13 +127,10 @@ def parse_yaml(body: ParseRequest) -> Any:
         value = safe_load_unique(body.text)
     except DuplicateKeyError:
         return _error(422, "yaml-parse", "a mapping repeats a key")
+    except YamlLimitError:
+        return _error(422, "yaml-parse", YAML_LIMIT_MESSAGE)
     except (yaml.YAMLError, RecursionError):
         return _error(422, "yaml-parse", "the document is not valid YAML")
-    expanded = _expanded_units(value)
-    if expanded is None:
-        return _error(422, "yaml-parse", "the value is not a JSON document")
-    if expanded > MAX_EXPANDED_UNITS:
-        return _error(422, "yaml-parse", "the value is too large")
     try:
         encoded = json.dumps(value, allow_nan=False)
     except (TypeError, ValueError, RecursionError):

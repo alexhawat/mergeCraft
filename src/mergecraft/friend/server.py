@@ -11,6 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from mergecraft.config.yaml_unique import YAML_LIMIT_MESSAGE, YamlLimitError
 from mergecraft.friend.api import ROUTERS
 from mergecraft.friend.guard import FriendGuard
 from mergecraft.friend.safe_files import UnsafePath
@@ -26,6 +27,14 @@ _STATIC_PACKAGE = "mergecraft.friend"
 def unsafe_path_response(_request: Request, exc: Exception) -> JSONResponse:
     """Answer every route with the same refusal for a linked pipeline path."""
     return JSONResponse({"error": {"code": "unsafe-path", "message": str(exc)}}, status_code=409)
+
+
+def yaml_limit_response(_request: Request, _exc: Exception) -> JSONResponse:
+    """Answer an over-limit or self-referencing YAML document with the fixed 422."""
+    return JSONResponse(
+        {"error": {"code": "yaml-limit", "message": YAML_LIMIT_MESSAGE}},
+        status_code=422,
+    )
 
 
 def static_directory() -> Path:
@@ -55,6 +64,7 @@ def create_friend_app(state: FriendState) -> FastAPI:
     ]
     app.state.features = [name for name, _router in routers]
     app.add_exception_handler(UnsafePath, unsafe_path_response)
+    app.add_exception_handler(YamlLimitError, yaml_limit_response)
 
     for _name, router in routers:
         app.include_router(router, prefix="/api")

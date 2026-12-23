@@ -41,6 +41,7 @@ from mergecraft.config.roster_graph import (
     validate_after_graph,
 )
 from mergecraft.config.settings import RepoSettings
+from mergecraft.config.yaml_unique import check_yaml_limits
 from mergecraft.friend.credentials import effective_model_slots, status_for_document
 from mergecraft.friend.layout import layout as build_layout
 from mergecraft.friend.safe_files import (
@@ -474,6 +475,7 @@ def _comment_warnings(before: str, after: str, document: Mapping[str, Any]) -> l
         before_data = yaml.safe_load(before) or {}
     except yaml.YAMLError:
         return []
+    check_yaml_limits(before_data)
     if not isinstance(before_data, Mapping):
         return []
     after_data = dict(document)
