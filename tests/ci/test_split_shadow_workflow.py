@@ -266,6 +266,7 @@ def test_shadow_is_same_repo_pull_request_only_and_needs_no_provider_secret() ->
     assert "secrets." not in json.dumps(shadow)
     assert "HAS_AUTH" not in json.dumps(shadow)
     assert shadow.get("continue-on-error") is True
+    assert shadow.get("timeout-minutes") == 5
     review_if = " ".join(str(job(doc, _REVIEW_JOB).get("if", "")).split())
     assert "!inputs.split_parts" in review_if
     assert "needs.changes.outputs.image_only != 'true'" in review_if

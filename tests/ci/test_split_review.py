@@ -1590,12 +1590,12 @@ def test_manual_split_admission_precedes_credentials_and_carry_download() -> Non
     assert gate < steps.index(_step("split-plan", uses="actions/download-artifact@"))
 
 
-def test_self_review_keeps_explicit_manual_carry() -> None:
+def test_self_review_plans_in_shadow_with_explicit_manual_carry() -> None:
     from mergecraft.analyzers.settings_pin import repo_settings_from_text
 
     path = REPO_ROOT / ".mergecraft/config.yaml"
     policy = repo_settings_from_text(path.read_text(encoding="utf-8")).review.split_review
-    assert policy.mode == "manual"
+    assert policy.mode == "shadow"
     assert policy.carry == "unchangedFiles"
 
 
