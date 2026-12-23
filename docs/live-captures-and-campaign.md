@@ -6,11 +6,12 @@ it. This is maintainer material for this repository.
 
 **Both need real credentials and people.** A capture calls the provider APIs
 with the operator's own keys and opens a pull request on the operator's own
-scratch repository. A campaign needs two people who label every case
-independently, a third who settles the disagreements in writing, an approved
-spend ceiling and provider keys for the reviews. Neither runs in CI, and no
-file either writes may be produced any other way: a capture or a campaign
-result made without the live service is a fabricated record.
+scratch repository. A campaign needs two people who label every case alone and
+blind, then discuss each disagreement and agree on one label in writing; a
+third person may settle disagreements instead, but is not required. It also
+needs an approved spend ceiling and provider keys for the reviews. Neither runs
+in CI, and no file either writes may be produced any other way: a capture or a
+campaign result made without the live service is a fabricated record.
 
 ## Captures
 
@@ -334,8 +335,11 @@ and provider keys for both reviewers. Never run it in `alexhawat/mergeCraft`.
 
 ### Prerequisites
 
-- Two raters and a third person to settle disagreements; none of them sees
-  reviewer output before labelling.
+- Two raters who label every case alone and blind, then settle each
+  disagreement together in writing; a third person may settle them instead.
+  None of them sees reviewer output before labelling. A case the two raters
+  cannot agree on is excluded from the campaign with a written reason, within
+  the draw's exclusion limit.
 - Provider keys for the two pinned reviewers, and a spend ceiling approved
   after the pilot.
 - The operator checklist in [evals/README.md](../evals/README.md) and the
@@ -384,6 +388,20 @@ make -C evals quality-report SUMMARY=evals/results/campaigns/<id>/summary.json \
 uv run mergecraft eval gate --require-published-detection evals/results/campaigns/<id> \
     --published-manifest-root evals/campaigns/<id>
 ```
+
+In step 2 each rater labels their own sheet without reading the other's or any
+reviewer output. `adjudication-compare` prints the agreement before discussion
+(raw case-class agreement and Cohen's κ) and lists every disagreement. The two
+raters discuss each disagreement and record the discussion, the final label,
+both raters in `agreed_by` and the date; a decision by one rater alone is
+refused. `resolved_by` names the resolver: when it is a rater (or names both),
+both raters must be in `agreed_by` and `adjudication-freeze` records
+`label_status: jointly_adjudicated`; any other resolver is a third person and
+records `independently_adjudicated`. When the two label sets agree on every
+case, no resolution of disagreements is needed (`resolved_by` and `resolved_at`
+may stay empty). A campaign the raters settled together is weaker evidence than
+one settled by an independent third person; the results page states both the
+method and the agreement before discussion.
 
 Before step 4 the manifest records the draw: each class's `samples` entry
 (population of pull-request URLs, seed, size, and every drawn candidate

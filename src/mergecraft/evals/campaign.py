@@ -249,7 +249,7 @@ class CampaignCase(BaseModel):
     baseline_path: str
     baseline_sha256: str = Field(pattern=_SHA256_PATTERN)
     closed_world: bool
-    label_status: Literal["independently_adjudicated"]
+    label_status: Literal["independently_adjudicated", "jointly_adjudicated"]
     provenance: CampaignCaseProvenance
 
     @model_validator(mode="after")

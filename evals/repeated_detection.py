@@ -840,7 +840,11 @@ def summarize_campaign(protocol_path: Path, results_dir: Path) -> dict[str, obje
         "bootstrap_seed": BOOTSTRAP_SEED,
         "label_receipt": {
             "raters": label_receipt.raters,
+            "label_status": label_receipt.label_status,
             "case_kappa": label_receipt.agreement.case_kappa if label_receipt.agreement else None,
+            "raw_agreement": (
+                label_receipt.agreement.raw_agreement if label_receipt.agreement else None
+            ),
             "location_agreement": (
                 label_receipt.agreement.location_agreement if label_receipt.agreement else None
             ),

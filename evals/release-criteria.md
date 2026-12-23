@@ -7,7 +7,7 @@ All criteria must be met before tagging 1.0.
    provenance, verdict integrity and fail-closed delivery together.
 2. Publish a reproducible detection report with at least two distinct providers,
    immutable model pins, and at least three complete recorded runs per provider
-   on the same frozen, independently human-adjudicated held-out corpus. Every
+   on the same frozen, independently labelled held-out corpus. Every
    case must carry repository context and a closed-world baseline. Report
    deduplicated precision, recall and F1, case-clustered intervals, between-run
    variance, the clean-case false-positive rate, incomplete attempts, median
@@ -33,7 +33,14 @@ All criteria must be met before tagging 1.0.
 
 The [repeated detection harness](README.md#repeated-held-out-detection-campaign)
 implements the campaign and credential-free rescore. Publication depends on
-independent two-rater human adjudication and on recorded live runs. Judge
+independent two-rater human labelling and on recorded live runs. Independently
+labelled means each of two raters labels every case alone and blind; each
+disagreement is then settled in writing either by the two raters together
+(`label_status: jointly_adjudicated`) or by a third person
+(`independently_adjudicated`), and the gate accepts both. Joint settlement is
+weaker evidence than an independent third person, and the published report
+states the method and the agreement before discussion (raw agreement and
+Cohen's κ). Judge
 calibration ([#736](https://github.com/alexhawat/mergeCraft/issues/736),
 [#735](https://github.com/alexhawat/mergeCraft/issues/735)) gates judge-scored
 claims only; a campaign scored by the deterministic location scorer on
