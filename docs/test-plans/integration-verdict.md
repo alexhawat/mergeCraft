@@ -40,9 +40,16 @@ credential or external message is used.
 
 ## Pending markers
 
-The integration-request, record, check, workflow and run-ceiling tests carry
-non-strict expected-failure markers until the collection implementation lands.
 The combine, publication, recheck and changed-neighbor tests carry non-strict
 expected-failure markers until the final combination implementation lands. A
 trial plan remains neutral through the existing trial guard, and carried or
 clean controls pass as ordinary tests.
+
+## Reconciliation amendments
+
+- The combine-dependent tests now assert that `combine` accepts the
+  integration verdict before exercising their behavior, so they stay red until
+  that implementation lands rather than passing through the old combiner.
+- The shadow planning baseline job and pinned-Action-step counts include the new
+  read-only manual `split-integration` job; the shadow-specific no-extra-call and
+  no-extra-step assertions remain intact.

@@ -1791,7 +1791,6 @@ def _integration_from_payload(
     )
 
 
-@pytest.mark.xfail(reason="green after W2: collect one integration verdict", strict=False)
 def test_integration_request_pins_manifest_head_findings_and_crossing_checks() -> None:
     plan = _plan()
     records = _records(plan)
@@ -1840,7 +1839,6 @@ def test_integration_request_pins_manifest_head_findings_and_crossing_checks() -
     assert set(answers["properties"]["status"]["enum"]) == {"ok", "problem", "cannot_tell"}
 
 
-@pytest.mark.xfail(reason="green after W2: collect one integration verdict", strict=False)
 def test_integration_checks_accept_ok_problem_cannot_tell_and_reject_bad_answers() -> None:
     plan = _plan()
     records = _records(plan)
@@ -2039,7 +2037,6 @@ def test_integration_checks_accept_ok_problem_cannot_tell_and_reject_bad_answers
     assert "malformed" in " ".join(checked.incomplete).lower()
 
 
-@pytest.mark.xfail(reason="green after W2: collect one integration verdict", strict=False)
 def test_integration_record_cli_binds_request_and_keeps_structured_result(
     tmp_path: Path,
 ) -> None:
@@ -2099,7 +2096,6 @@ def test_integration_record_cli_binds_request_and_keeps_structured_result(
     assert "integration" in " ".join(checked.incomplete).lower()
 
 
-@pytest.mark.xfail(reason="green after W2: collect one integration verdict", strict=False)
 def test_integration_job_is_read_only_staged_and_uses_the_pinned_action() -> None:
     doc = load_workflow(_WORKFLOW)
     integration = job(doc, "split-integration")
@@ -2140,7 +2136,6 @@ def test_integration_job_is_read_only_staged_and_uses_the_pinned_action() -> Non
     )
 
 
-@pytest.mark.xfail(reason="green after W2: collect one integration verdict", strict=False)
 def test_integration_prompt_and_schema_are_bounded_and_built_as_data() -> None:
     plan = _plan()
     records = _records(plan)
@@ -2197,7 +2192,7 @@ async def test_the_pinned_action_returns_set_output_without_posting_a_review(
 ) -> None:
     """The offline contract the integration run relies on: Plan mode + set_output."""
     from mergecraft.mcp.output import set_output_tool
-    from mergecraft.mcp.tool_call import record_trajectory
+    from mergecraft.mcp.rpc import dispatch_mcp_rpc
     from tests.support.publication import RecordingReviewGitHub, publication_ctx, run_ctx_for
 
     event = tmp_path / "event.json"
@@ -2234,9 +2229,17 @@ async def test_the_pinned_action_returns_set_output_without_posting_a_review(
         "manifest_id": "b" * 64,
     }
     tool = set_output_tool(ctx, schema)
-    result = await tool.execute(payload)
-    assert result.is_error is False
-    record_trajectory(ctx, "set_output", payload, ok=True, result=result)
+    reply = await dispatch_mcp_rpc(
+        77,
+        "tools/call",
+        {"name": "set_output", "arguments": payload},
+        tools=[tool],
+        by_name={"set_output": tool},
+        tool_ctx=ctx,
+        validators={},
+    )
+    assert "result" in reply
+    assert "error" not in reply
     run = main_mod.RunContext(
         settings=RepoSettings(),
         tool_context=ctx,
@@ -2264,7 +2267,6 @@ async def test_the_pinned_action_returns_set_output_without_posting_a_review(
     assert calls[-1]["ok"] is True
 
 
-@pytest.mark.xfail(reason="green after W2: collect one integration verdict", strict=False)
 def test_manual_split_reserves_the_integration_run_before_workers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2424,6 +2426,9 @@ def test_combine_requires_an_integration_verdict_and_a_matching_request() -> Non
 
 @pytest.mark.xfail(reason="green after W3: combine without overriding objections", strict=False)
 def test_integration_reads_cannot_fill_a_part_read_gap_or_reverse_an_objection() -> None:
+    assert "integration" in inspect.signature(split_review.combine).parameters, (
+        "combine does not yet consume the integration verdict"
+    )
     plan = _plan()
     records = _records(plan)
     part = plan["parts"][0]
@@ -2649,6 +2654,10 @@ def test_verdict_rechecks_the_pull_request_head_before_publication(tmp_path: Pat
 def test_carry_is_invalidated_when_a_required_edge_connects_a_changed_neighbor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    assert "integration" in inspect.signature(split_review.combine).parameters, (
+        "combine does not yet consume the rebuilt plan's integration verdict"
+    )
+
     def git(*args: str) -> str:
         identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
         return subprocess.run(
