@@ -119,7 +119,6 @@ def _assert_refused(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W2: Cursor refuses pull-request runs", strict=True)
 @pytest.mark.parametrize("tier", ["trusted", "untrusted"])
 @pytest.mark.parametrize(
     "shape",
@@ -170,7 +169,6 @@ async def test_cursor_refuses_bound_pull_request_on_every_tier(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W2: Cursor refuses unknown PR binding", strict=True)
 @pytest.mark.parametrize(
     ("event", "raw_payload"),
     [
@@ -197,7 +195,6 @@ async def test_cursor_refuses_when_pull_request_binding_cannot_be_determined(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W2: Cursor refuses unknown trust tier", strict=True)
 @pytest.mark.parametrize("tier", [None, "", "unknown-tier"], ids=["none", "empty", "unknown-word"])
 async def test_cursor_refuses_when_trust_tier_is_unknown(
     tmp_path: Path,
@@ -228,7 +225,6 @@ async def test_cursor_starts_without_a_pull_request(
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="green after W2: Cursor refusal matches refused Gemini", strict=True)
 async def test_cursor_refused_outcome_advances_chain_like_refused_gemini(
     tmp_path: Path,
     monkeypatch: MonkeyPatch,
