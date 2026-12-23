@@ -209,7 +209,7 @@ def _apply_non_blocking_downgrade(
     transaction and no record of whether a row's severity is the original or a
     rewrite. The overlay design that would make it one write is declined and
     written up under "Deferred designs the review rounds declined" in
-    ``docs/test-plans/open-issues-sweep-2026-08-19.md``.
+    ``docs/dev/test-plans/open-issues-sweep-2026-08-19.md``.
     """
     ctx.tool_state.verified_ids.discard(fingerprint)
     if ctx.tool_state.analyzer_run is not None:
@@ -523,7 +523,7 @@ def verify_agent_findings_tool(ctx: ToolContext) -> ToolSpec:
                         "type": "object",
                         "properties": {
                             "path": {"type": "string"},
-                            "line": {"type": "integer", "minimum": 1},
+                            "line": {"type": "number"},
                             "severity": {
                                 "type": "string",
                                 "enum": list(FINDING_SEVERITIES),

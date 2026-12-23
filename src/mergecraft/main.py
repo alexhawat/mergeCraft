@@ -531,11 +531,7 @@ async def _run_review_after_analyze(
     triage_out = await _triage_gate(ctx)
     if triage_out is not None:
         return _skip_without_review_diff(ctx, triage_out)
-    from mergecraft.action.review_policy import (
-        _same_head_skip_gate,
-        _superseded_at_checkout,
-        _superseded_head_gate,
-    )
+    from mergecraft.action.review_policy import _same_head_skip_gate, _superseded_head_gate
 
     superseded = await _superseded_head_gate(ctx)
     if superseded is not None:
@@ -552,9 +548,6 @@ async def _run_review_after_analyze(
         await _resolve_run_risk_grade(ctx)
         dispatch_started = time.perf_counter()
         result = await _dispatch_agent_with_deadline(ctx)
-        superseded_late = _superseded_at_checkout(ctx)
-        if superseded_late is not None:
-            return _skip_without_review_diff(ctx, superseded_late)
         roster = await _run_server_roster_reviewers_if_needed(ctx)
         from mergecraft.utils.llm_review_timing import snapshot_llm_review_timing
 
@@ -649,15 +642,9 @@ _MERGE_GROUP_PROOF_TIMEOUT_S = 120
 
 async def _run_merge_group() -> MainResult:
     """Handle the native queue event with GitHub evidence only."""
-    from mergecraft.agents.gates import decide_approval
     from mergecraft.merge_queue import bind_merge_group, prove_merge_group
     from mergecraft.reapproval import ReapprovalUnavailableError
-    from mergecraft.utils.status_checks import (
-        APPROVAL_CHECK,
-        create_check_run,
-        create_in_progress_check_run,
-        update_check_run,
-    )
+    from mergecraft.utils.status_checks import APPROVAL_CHECK, create_check_run
 
     try:
         group = bind_merge_group(read_github_event(), os.environ)
@@ -670,27 +657,7 @@ async def _run_merge_group() -> MainResult:
     scm = create_github_scm(token, client=GitHubClient(token))
     failure: str | None = None
     summary = ""
-    approvals: list[str] | None = None
-    pending_check_id: int | None = None
     try:
-        try:
-            pending_check_id = await create_in_progress_check_run(
-                scm,
-                owner=group.owner,
-                repo=group.repo,
-                run_id=os.environ.get("GITHUB_RUN_ID"),
-                name=APPROVAL_CHECK,
-                head_sha=group.layer.head,
-                title="Merge group approval pending",
-                summary=f"Verifying the merge group approvals on {group.layer.head}.",
-            )
-        except Exception as error:
-            logger.warning(
-                "status checks: {} reset failed on {} ({})",
-                APPROVAL_CHECK,
-                group.layer.head[:7],
-                type(error).__name__,
-            )
         try:
             approvals = await asyncio.wait_for(
                 prove_merge_group(scm, group, os.environ.get("GITHUB_WORKFLOW_REF")),
@@ -706,35 +673,17 @@ async def _run_merge_group() -> MainResult:
         except Exception as error:
             failure = f"Merge group evidence could not be read ({type(error).__name__})."
         try:
-            conclusion = decide_approval(
-                merge_group_proof=approvals or [],
-                run_succeeded=failure is None,
+            await create_check_run(
+                scm,
+                owner=group.owner,
+                repo=group.repo,
+                run_id=os.environ.get("GITHUB_RUN_ID"),
+                name=APPROVAL_CHECK,
+                head_sha=group.layer.head,
+                conclusion="failure" if failure else "success",
+                title="Merge group approval unavailable" if failure else "Merge group approved",
+                summary=failure or summary,
             )
-            title = "Merge group approval unavailable" if failure else "Merge group approved"
-            final_summary = failure or summary
-            if pending_check_id is not None:
-                await update_check_run(
-                    scm,
-                    owner=group.owner,
-                    repo=group.repo,
-                    check_run_id=pending_check_id,
-                    run_id=os.environ.get("GITHUB_RUN_ID"),
-                    conclusion=conclusion,
-                    title=title,
-                    summary=final_summary,
-                )
-            else:
-                await create_check_run(
-                    scm,
-                    owner=group.owner,
-                    repo=group.repo,
-                    run_id=os.environ.get("GITHUB_RUN_ID"),
-                    name=APPROVAL_CHECK,
-                    head_sha=group.layer.head,
-                    conclusion=conclusion,
-                    title=title,
-                    summary=final_summary,
-                )
         except Exception as error:
             failure = f"Merge group approval could not be posted ({type(error).__name__})."
     finally:
@@ -825,23 +774,18 @@ async def main() -> MainResult:
                 attrs_source=lambda: dict(resolve_correlation_from_env()),
             ) as root_span:
                 try:
-                    from mergecraft.agents.resolution.credentials import (
-                        bound_credential_env_names,
+                    staged = await engine.run(
+                        ctx,
+                        timeouts={"materialize": materialize_remaining},
+                        on_timeout=lambda _name: kill_all_active_process_groups(),
                     )
-                    from mergecraft.utils.secrets import bound_credential_env_scope
-
-                    with bound_credential_env_scope(bound_credential_env_names(ctx.settings)):
-                        staged = await engine.run(
-                            ctx,
-                            timeouts={"materialize": materialize_remaining},
-                            on_timeout=lambda _name: kill_all_active_process_groups(),
+                    result = staged.published_or(
+                        MainResult(
+                            success=False,
+                            error="review engine returned no result",
+                            outcome=RunOutcome.infra_error,
                         )
-                    if staged.output is None:
-                        # The publish stage produced no result. A failure end
-                        # still withdraws any approval this run posted (D4).
-                        result = await _no_result_result(ctx)
-                    else:
-                        result = staged.output
+                    )
                 except Exception as error:
                     result = await _action_failure_result(ctx, error)
                 else:
@@ -924,47 +868,6 @@ async def _emit_packet_after_publish_failure(
     return str(written), None
 
 
-async def _dismiss_approval_best_effort(ctx: RunContext, *, reason: str) -> None:
-    """Withdraw this run's approval under the failure bound; never raises (D4)."""
-    if ctx.tool_context is None:
-        return
-    try:
-        from mergecraft.action.review_verdict import _dismiss_unpassed_approval
-
-        await asyncio.wait_for(
-            _dismiss_unpassed_approval(
-                ctx,
-                reason=reason,
-                review_before_publication=None,
-            ),
-            timeout=_FAILURE_PUBLISH_TIMEOUT_S,
-        )
-    except TimeoutError:
-        logger.warning(
-            "post-failure approval dismissal timed out after {:g}s",
-            _FAILURE_PUBLISH_TIMEOUT_S,
-        )
-    except Exception as dismiss_exc:
-        logger.warning("post-failure approval dismissal failed: {}", dismiss_exc)
-
-
-async def _no_result_result(ctx: RunContext) -> MainResult:
-    """Report a review engine that produced no published result.
-
-    The run cannot prove what it published, so it fails as an infrastructure
-    error. If this run already posted an APPROVE, the failure end still
-    withdraws it (D4); the dismissal is bounded and never raises.
-    """
-    error_message = "review engine returned no result"
-    logger.error("{}", error_message)
-    await _dismiss_approval_best_effort(ctx, reason=error_message)
-    return MainResult(
-        success=False,
-        error=error_message,
-        outcome=RunOutcome.infra_error,
-    )
-
-
 async def _action_failure_result(ctx: RunContext, error: Exception) -> MainResult:
     """Map one Action failure and run best-effort failure publication.
 
@@ -1006,14 +909,6 @@ async def _action_failure_result(ctx: RunContext, error: Exception) -> MainResul
             )
         except Exception as cleanup_exc:
             logger.warning("post-failure learnings/status cleanup failed: {}", cleanup_exc)
-        # A failure after the publish stage began may leave this run's APPROVE on
-        # the pull request with no accepted verdict behind it. Withdraw it under
-        # the same bound as the failure publication.
-        await _dismiss_approval_best_effort(ctx, reason=error_message)
-        if ctx.tool_state is not None:
-            from mergecraft.evidence.run_packet import refresh_packet_trajectory
-
-            refresh_packet_trajectory(packet_path, ctx.tool_state)
     return MainResult(
         success=False,
         error=error_message,

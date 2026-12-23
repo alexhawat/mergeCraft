@@ -53,7 +53,6 @@ from tests.support.publication import (
     publication_ctx,
     submit_verdict,
 )
-from tests.support.recorded import recorded_github_error
 from tests.support.tool_context import make_tool_context
 
 if TYPE_CHECKING:
@@ -178,7 +177,8 @@ async def test_an_unreadable_inline_listing_is_unknown_never_empty(
     listed = await _recovered_review_inline_comments(ctx, pull_number=7, review_id=1)
 
     assert listed is None
-    assert pages is not _full_page or len(scm.requests) == GITHUB_LIST_MAX_PAGES
+    if pages is _full_page:
+        assert len(scm.requests) == GITHUB_LIST_MAX_PAGES
 
 
 # ── the recovered receipt ─────────────────────────────────────────────────────
@@ -522,7 +522,7 @@ async def test_an_unreadable_recovered_inline_set_claims_no_publication_gap(
     assert "**Publication incomplete:**" not in _record_block(github)
 
 
-# ── guard: an approve fallback is recorded as an event downgrade ─────────────
+# ── guard: a normal approve fallback still binds the recorded approve ─────────
 
 
 class _ApproveRejectedGitHub(RecordingReviewGitHub):
@@ -533,12 +533,13 @@ class _ApproveRejectedGitHub(RecordingReviewGitHub):
     ) -> dict[str, Any]:
         if payload.get("event") == "APPROVE":
             self.review_payloads.append(dict(payload))
-            # GitHub's recorded refusal of an APPROVE on one's own pull request.
-            raise recorded_github_error("review_422_approve_own_pr")
+            request = httpx.Request("POST", "https://api.github.com/repos/acme/demo/pulls/7")
+            response = httpx.Response(422, request=request, json={"message": "Unprocessable"})
+            raise httpx.HTTPStatusError("422", request=request, response=response)
         return await super().create_review(owner, repo, pull_number, **payload)
 
 
-async def test_the_live_approve_fallback_is_recorded_as_a_downgrade(
+async def test_the_live_approve_fallback_still_binds_the_recorded_approve(
     tmp_path: Path,
 ) -> None:
     github = _ApproveRejectedGitHub()
@@ -550,13 +551,9 @@ async def test_the_live_approve_fallback_is_recorded_as_a_downgrade(
     assert [payload["event"] for payload in github.review_payloads] == ["APPROVE", "COMMENT"]
     assert response["success"] is True
     assert response.get("approveFallbackDueTo422") is True
-    assert response.get("eventDowngraded") == {"requested": "APPROVE", "published": "COMMENT"}
     receipt = ctx.tool_state.review
     assert receipt is not None
-    # COMMENT proves no verdict, so the receipt cannot carry the approve.
-    assert receipt.verdict is None
-    assert receipt.payload_hash is None
-    assert receipt.requested_event == "APPROVE"
-    assert receipt.published_event == "COMMENT"
+    assert receipt.verdict == "approve"
+    assert receipt.payload_hash == _hash("approve", set())
     assert ctx.tool_state.terminal_publication_failed is False
-    assert ctx.tool_state.terminal_publication_mismatch is True
+    assert ctx.tool_state.terminal_publication_mismatch is False

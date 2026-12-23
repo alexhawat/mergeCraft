@@ -8,19 +8,20 @@ outcomes reuse the `RunOutcome` taxonomy via `exit_code_for_outcome` /
 
 Scripts that branched on exit code `1` for generic CLI failures must follow
 this table instead: usage and operator-input errors exit `2`, and most former
-`1` paths exit `30` (configuration). Code `1` remains only for `opencode doctor --strict`.
+`1` paths exit `30` (configuration). Code `1` remains only for the failed
+verification row below.
 
 ## Success and usage
 
 | Code | Constant | When |
 |------|----------|------|
 | `0` | `CLI_SUCCESS_EXIT_CODE` | Command completed successfully (including `--version`, successful auth writes, empty config validation). |
-| `1` | `CLI_AUDIT_VERIFY_FAILED_EXIT_CODE` | A verification found a problem: `opencode doctor --strict` (a failed check). |
-| `2` | `CLI_USAGE_EXIT_CODE` | Invalid CLI flags or arguments (Typer usage errors, unknown `--scope`, bad `--format`, malformed input, a `--diff` file that is not a unified diff, a revision (`--base`, `--head`, `--range`) that starts with `-`), an unknown id (`agent show`, `eval replay`, `config show`, `config explain`), and root `--format json` on a command with no JSON output. |
+| `1` | `CLI_AUDIT_VERIFY_FAILED_EXIT_CODE` | A verification found a problem: `audit verify` (broken or unreadable chain), `verify-behavior` (blocked or failed), `opencode doctor --strict` (a failed check). |
+| `2` | `CLI_USAGE_EXIT_CODE` | Invalid CLI flags or arguments (Typer usage errors, unknown `--scope`, bad `--format`, malformed input), an unknown id (`agent show`, `lens show`, `analyzers explain`, `memory show`, `eval replay`, `evidence show`, `requirements explain`, `explain`, `config show`, `config explain`), and root `--format json` on a command with no JSON output. |
 
 ## Review outcomes (`mergecraft review`)
 
-These codes apply to `mergecraft review`.
+These codes apply to `mergecraft review` and the hidden `diff-review` alias.
 
 | Code | Constant / helper | `RunOutcome` | When |
 |------|-------------------|--------------|------|
@@ -28,7 +29,7 @@ These codes apply to `mergecraft review`.
 | `10` | `CLI_FINDINGS_EXIT_CODE` | `failed` (findings only) | Non-blocking findings on an otherwise successful review. |
 | `11` | `CLI_BLOCKED_EXIT_CODE` | `failed` (blocked) | Blocking-severity findings — merge gate should fail. |
 | `12` | `CLI_FAILED_EXIT_CODE` | `failed` | Review failed without classified findings. |
-| `20` | `CLI_INCONCLUSIVE_EXIT_CODE` | `inconclusive` | Review could not reach a verdict, including a run whose model chain ended without a usable review (for example, the model selected no mode), or the review could not be published as decided (no reviewed commit was bound to the run, or GitHub changed the review event), or the published review is incomplete (some recorded findings were only demoted into the body, `publicationIncomplete`). |
+| `20` | `CLI_INCONCLUSIVE_EXIT_CODE` | `inconclusive` | Review could not reach a verdict, including a run whose model chain ended without a usable review (for example, the model selected no mode). |
 | `30` | `CLI_CONFIGURATION_EXIT_CODE` | `configuration_error` | Invalid repo config, missing required paths, or other setup errors. |
 | `40` | `CLI_INFRA_EXIT_CODE` | `infra_error` | Provider / credential / runtime infrastructure failure, or a failure to write the findings file. |
 | `50` | `CLI_TIMEOUT_EXIT_CODE` | `timed_out` | Run exceeded its budget or wall-clock timeout. |
@@ -51,12 +52,13 @@ The `eval` examples require a source checkout. Installed packages omit that
 maintainer command and return usage error `2` if it is invoked.
 
 - `mergecraft auth codex --scope everywhere` → `2` (unknown `--scope`)
-- experimental `mergecraft findings export --output-format xml` → `2` (unsupported `--output-format`)
+- `mergecraft findings export --output-format xml` → `2` (unsupported `--output-format`)
+- `mergecraft lens show no-such-lens` → `2` (unknown id)
 - `mergecraft --format json doctor` → `2` (`doctor` has no JSON output)
 - `mergecraft eval gate --bank no-such-dir` → `30` (an explicit bank must exist)
 - `mergecraft eval replay` with a verdict regression → `12` (`CLI_FAILED_EXIT_CODE`)
 - `mergecraft doctor` with a missing dependency → `30` (configuration / environment)
-- experimental `mergecraft config validate` with a YAML schema error → `30`
+- `mergecraft config validate` with a YAML schema error → `30`
 
 ## Implementation notes
 
