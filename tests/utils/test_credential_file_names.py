@@ -215,6 +215,41 @@ def test_tfvars_example_and_sample_names_stay_source(tmp_path: Path, rel: str) -
     assert is_credential_file(rel, root=tmp_path) is False
 
 
+KUBECONFIG_FILES = [
+    "kubeconfig",
+    ".kubeconfig",
+    "kubeconfig.yaml",
+    "kubeconfig.yml",
+    "prod.kubeconfig",
+    "kubeconfig-prod",
+    "kubeconfig.dev",
+    "nested/PROD.KUBECONFIG",
+    "nested/KUBECONFIG-PROD",
+]
+
+KUBECONFIG_SOURCE_FILES = [
+    "kubeconfig.go",
+    "test_kubeconfig.py",
+    "kubeconfig_loader.ts",
+    "docs/kubeconfig.md",
+    "src/kubeconfig.ts",
+    "kubeconfig.py",
+    "kubeconfig.md",
+    "kubeconfig.json.md",
+    "kubeconfig_test.go",
+]
+
+
+@pytest.mark.parametrize("rel", KUBECONFIG_FILES)
+def test_kubeconfig_files_are_credential_files(tmp_path: Path, rel: str) -> None:
+    assert is_credential_file(rel, root=tmp_path) is True
+
+
+@pytest.mark.parametrize("rel", KUBECONFIG_SOURCE_FILES)
+def test_kubeconfig_source_and_document_names_stay_source(tmp_path: Path, rel: str) -> None:
+    assert is_credential_file(rel, root=tmp_path) is False
+
+
 def test_nested_stores(tmp_path: Path) -> None:
     from mergecraft.utils.credential_files import is_credential_file
 

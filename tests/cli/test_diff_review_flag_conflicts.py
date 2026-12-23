@@ -144,15 +144,21 @@ def test_staged_and_unstaged_together_still_reviews_every_uncommitted_change(
 
 
 def test_all_source_pairs_accounted_for() -> None:
-    import inspect
     from itertools import combinations
 
-    from mergecraft.cli.diff_review_cmd import run
+    from typer import _click
+    from typer.core import TyperGroup
+    from typer.main import get_command
 
+    root = get_command(app)
+    assert isinstance(root, TyperGroup)
+    review = root.get_command(_click.Context(root), "review")
+    assert review is not None
     inputs = {
-        p.default.param_decls[0]
-        for p in inspect.signature(run).parameters.values()
-        if getattr(p.default, "rich_help_panel", None) in {"Source", "Diff selection"}
+        str(opts[0])
+        for param in review.params
+        if (opts := getattr(param, "opts", None))
+        and getattr(param, "rich_help_panel", None) in {"Source", "Diff selection"}
     }
     allowed = {
         "--cwd": ("--base", "--head", "--staged", "--unstaged", "--range", "--diff", "--token"),
@@ -223,3 +229,4 @@ def test_preview_json_envelope(tmp_path: Path) -> None:
     envelope = json.loads(result.stdout)
     assert envelope["dry_run"] is True
     assert envelope["outcome"] is None
+    assert envelope["schema_version"] == "1.1.0"
