@@ -2,25 +2,49 @@
 
 Exports:
     CustomCAError: Raised when a CA file is missing or invalid.
+    default_ca_pem: Return the platform default CA certificates as PEM bytes.
     load_custom_ca: Load a PEM CA file and return an ssl.SSLContext.
 """
 
 from __future__ import annotations
 
 import ssl
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from pathlib import Path
 
 __all__ = [
     "CustomCAError",
+    "default_ca_pem",
     "load_custom_ca",
 ]
 
 
 class CustomCAError(Exception):
     """Raised when a CA certificate file is missing or cannot be loaded."""
+
+
+def default_ca_pem() -> bytes:
+    """Return the default trust-store certificates as PEM bytes.
+
+    Reads the compiled-in OpenSSL CA file first (ignoring an ``SSL_CERT_FILE``
+    override), then falls back to serialising the default context's loaded
+    certificates. An empty result is returned only when the platform exposes no
+    default CA material at all.
+    """
+    paths = ssl.get_default_verify_paths()
+    for candidate in (paths.openssl_cafile, paths.cafile):
+        if not candidate:
+            continue
+        try:
+            data = Path(candidate).read_bytes()
+        except OSError:
+            continue
+        if data.strip():
+            return data
+    context = ssl.create_default_context()
+    ders = context.get_ca_certs(binary_form=True)
+    if not ders:
+        return b""
+    return "".join(ssl.DER_cert_to_PEM_cert(der) for der in ders).encode("ascii")
 
 
 def load_custom_ca(ca_path: Path) -> ssl.SSLContext:
@@ -33,16 +57,21 @@ def load_custom_ca(ca_path: Path) -> ssl.SSLContext:
         An ``ssl.SSLContext`` with the CA loaded.
 
     Raises:
-        CustomCAError: When the file is missing or is not a valid CA PEM.
+        CustomCAError: When the file is missing, unreadable or not a valid CA PEM.
     """
-    if not ca_path.is_file():
+    try:
+        is_file = ca_path.is_file()
+    except OSError as exc:
+        msg = f"CA certificate file could not be read: {ca_path} ({exc})"
+        raise CustomCAError(msg) from exc
+    if not is_file:
         msg = f"CA certificate file not found: {ca_path}"
         raise CustomCAError(msg)
 
     ctx = ssl.create_default_context()
     try:
         ctx.load_verify_locations(cafile=str(ca_path))
-    except ssl.SSLError as exc:
+    except (OSError, ssl.SSLError) as exc:
         msg = f"CA PEM could not be loaded as a certificate authority: {exc}"
         raise CustomCAError(msg) from exc
 

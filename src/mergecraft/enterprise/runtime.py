@@ -21,11 +21,13 @@ from __future__ import annotations
 
 import contextlib
 import os
+import stat
+import tempfile
 from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from mergecraft.enterprise.certificates import load_custom_ca
+from mergecraft.enterprise.certificates import CustomCAError, default_ca_pem, load_custom_ca
 from mergecraft.enterprise.controls import EnterpriseSettings
 from mergecraft.enterprise.proxy import ProxyConfig, apply_enterprise_proxy
 from mergecraft.enterprise.residency import (
@@ -37,6 +39,7 @@ from mergecraft.enterprise.telemetry import (
     is_telemetry_export_enabled,
     resolve_telemetry_mode,
 )
+from mergecraft.utils.git_hardening import managed_git_ssl_cainfo, set_git_ssl_cainfo
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -62,6 +65,7 @@ _AGENT_NETWORK_ENV: tuple[str, ...] = (
     "NO_PROXY",
     "SSL_CERT_FILE",
     "REQUESTS_CA_BUNDLE",
+    "GIT_SSL_CAINFO",
     "NODE_EXTRA_CA_CERTS",
 )
 
@@ -76,6 +80,11 @@ _BOUND: ContextVar[EnterpriseSettings | None] = ContextVar(
     default=None,
 )
 
+#: The CA bundle generated for the currently bound enterprise CA, if any.
+_CA_BUNDLE: Path | None = None
+#: The root-owned directory holding the generated bundle, protected from agents.
+_CA_BUNDLE_DIR: Path | None = None
+
 
 def current_enterprise_settings() -> EnterpriseSettings:
     """Return the bound enterprise block, or inert defaults when unbound."""
@@ -83,11 +92,84 @@ def current_enterprise_settings() -> EnterpriseSettings:
     return bound if bound is not None else EnterpriseSettings()
 
 
+def _cleanup_bundle(bundle: Path | None, bundle_dir: Path | None) -> None:
+    """Remove a generated bundle file and its protected directory."""
+    if bundle is not None:
+        with contextlib.suppress(OSError):
+            bundle.unlink(missing_ok=True)
+    if bundle_dir is not None:
+        with contextlib.suppress(OSError):
+            bundle_dir.rmdir()
+
+
+def _remove_ca_bundle() -> None:
+    """Remove the generated CA bundle and its directory, if one exists."""
+    global _CA_BUNDLE, _CA_BUNDLE_DIR
+    bundle = _CA_BUNDLE
+    bundle_dir = _CA_BUNDLE_DIR
+    _CA_BUNDLE = None
+    _CA_BUNDLE_DIR = None
+    _cleanup_bundle(bundle, bundle_dir)
+
+
+def _protected_bundle_parent() -> Path:
+    """Return a root-owned or sticky parent the dropped-UID agent cannot rename in."""
+    if os.name == "posix":
+        candidate = Path("/tmp")
+        try:
+            info = candidate.stat()
+        except OSError:
+            pass
+        else:
+            if stat.S_ISDIR(info.st_mode) and info.st_mode & stat.S_ISVTX:
+                return candidate
+    return Path(tempfile.gettempdir())
+
+
+def _write_ca_bundle(ca_path: Path) -> tuple[Path, Path]:
+    """Write default CAs plus *ca_path* in a root-owned directory outside the agent temp."""
+    try:
+        custom = ca_path.read_bytes()
+    except OSError as exc:
+        msg = f"CA certificate file could not be read: {ca_path}"
+        raise CustomCAError(msg) from exc
+    parts = [part.rstrip(b"\n") for part in (default_ca_pem(), custom) if part.strip()]
+    payload = b"\n".join(parts) + b"\n"
+    bundle_dir = Path(
+        tempfile.mkdtemp(prefix="mergecraft-ca-", dir=str(_protected_bundle_parent()))
+    )
+    try:
+        os.chmod(bundle_dir, 0o755)
+        descriptor, name = tempfile.mkstemp(
+            prefix="ca-",
+            suffix=".pem",
+            dir=str(bundle_dir),
+        )
+        bundle = Path(name)
+        try:
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(bundle, 0o644)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                bundle.unlink(missing_ok=True)
+            raise
+    except BaseException:
+        with contextlib.suppress(OSError):
+            bundle_dir.rmdir()
+        raise
+    return bundle, bundle_dir
+
+
 def reset_enterprise_runtime() -> None:
     """Clear bound enterprise controls (test isolation)."""
     from mergecraft.enterprise.trusted_base import reset_trusted_base_cache
 
     _BOUND.set(None)
+    set_git_ssl_cainfo(None)
+    _remove_ca_bundle()
     reset_trusted_base_cache()
 
 
@@ -115,11 +197,23 @@ def bind_enterprise_from_settings(
     if block.https_proxy:
         apply_enterprise_proxy(ProxyConfig(https_proxy=block.https_proxy, no_proxy=block.no_proxy))
     if block.ca_file:
+        global _CA_BUNDLE, _CA_BUNDLE_DIR
         ca_path = Path(block.ca_file)
         load_custom_ca(ca_path)
-        os.environ["SSL_CERT_FILE"] = str(ca_path)
-        os.environ["REQUESTS_CA_BUNDLE"] = str(ca_path)
+        bundle, bundle_dir = _write_ca_bundle(ca_path)
+        previous = _CA_BUNDLE
+        previous_dir = _CA_BUNDLE_DIR
+        _CA_BUNDLE = bundle
+        _CA_BUNDLE_DIR = bundle_dir
+        from mergecraft.utils.git_setup import register_temp_cleanup
+
+        register_temp_cleanup(_remove_ca_bundle)
+        set_git_ssl_cainfo(str(bundle))
+        os.environ["SSL_CERT_FILE"] = str(bundle)
+        os.environ["REQUESTS_CA_BUNDLE"] = str(bundle)
+        os.environ["GIT_SSL_CAINFO"] = str(bundle)
         os.environ["NODE_EXTRA_CA_CERTS"] = str(ca_path)
+        _cleanup_bundle(previous, previous_dir)
 
 
 @contextlib.contextmanager
@@ -238,6 +332,11 @@ def agent_network_env() -> dict[str, str]:
     """
     exported: dict[str, str] = {}
     for key in _AGENT_NETWORK_ENV:
+        if key == "GIT_SSL_CAINFO":
+            managed = managed_git_ssl_cainfo()
+            if managed:
+                exported[key] = managed
+            continue
         value = os.environ.get(key, "").strip()
         if value:
             exported[key] = value
