@@ -589,7 +589,7 @@ def test_committed_rollout_record_is_pending_with_the_current_binding() -> None:
 def test_rollout_docs_and_eval_readme_describe_the_pending_record() -> None:
     module = _rollout()
     assert module is not None
-    doc = REPO_ROOT / "docs" / "dev" / "split-review-rollout.md"
+    doc = REPO_ROOT / "docs" / "split-review-rollout.md"
     assert doc.is_file()
     text = doc.read_text(encoding="utf-8").lower()
     for term in (
@@ -608,10 +608,10 @@ def test_rollout_docs_and_eval_readme_describe_the_pending_record() -> None:
         "incomplete",
         "operator consent",
     ):
-        assert term in text, f"docs/dev/split-review-rollout.md missing {term!r}"
+        assert term in text, f"docs/split-review-rollout.md missing {term!r}"
     manifest = yaml.safe_load((REPO_ROOT / "docs" / "manifest.yaml").read_text(encoding="utf-8"))
     paths = {row.get("path") for row in manifest.get("pages", []) if isinstance(row, dict)}
-    assert "docs/dev/split-review-rollout.md" in paths
+    assert "docs/split-review-rollout.md" in paths
     readme = (REPO_ROOT / "evals" / "labeled_pr_accuracy" / "README.md").read_text(encoding="utf-8")
     lowered = readme.lower()
     assert "paired boundary" in lowered
