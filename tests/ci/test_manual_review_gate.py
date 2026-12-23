@@ -91,8 +91,9 @@ def test_each_event_that_reaches_the_gate_job_has_one_enforcing_step() -> None:
     shared = "needs.changes.outputs.image_only != 'true' && env.HAS_AUTH == 'true'"
     assert manual == f"github.event_name == 'workflow_dispatch' && {shared}"
     assert automatic == (
-        f"github.event_name == 'pull_request_target' && {shared}"
-        " && steps.split.outputs.accepted != 'true'"
+        "github.event_name == 'pull_request_target' && "
+        "needs.review.outputs.split_selected != 'true' && "
+        f"{shared} && steps.split.outputs.accepted != 'true'"
     )
     on = workflow_on(load_workflow(_WORKFLOW))
     assert isinstance(on, dict)

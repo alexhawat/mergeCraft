@@ -12,15 +12,21 @@ configures a trusted reservation endpoint. With no endpoint configured the ordin
 single-review path is unchanged.
 
 Security properties:
-- Every HTTP endpoint requires a GitHub OIDC token signed by GitHub's issuer.
-- Issuer, audience, repository, workflow reference and event are checked strictly.
-- The run id, run attempt and logical job in the request body must match the signed
-  token claims; callers cannot reserve under another run's identity.
+- Only the plan-reservation endpoint (``POST /v1/split/plans``) authenticates a GitHub
+  Actions OIDC bearer token. Its issuer, audience, repository, workflow reference,
+  event, subject, run id and run attempt are checked strictly; the request body's
+  run id and attempt must match the signed claims.
+- Begin, complete and throttle endpoints never accept OIDC or GitHub credentials.
+  They authenticate opaque, single-use *admission tokens* issued with the reserved
+  plan: random bearer capabilities bound to the reservation, head, purpose, launch,
+  expected workflow attempt and execution attempt. The database stores only their
+  SHA-256 hashes, and each admission can admit one execution and complete only its
+  own reservation.
 - A reservation is written in one ``BEGIN IMMEDIATE`` transaction before execution.
   Concurrent launches serialize on the database; oversubscription is refused.
 - Reservations are never released by cancellation or failure: spend is durable across
   attempts and can only grow. A completed part with findings cannot request a retry.
-- No token, request header or credential is ever logged or persisted.
+- No bearer token, request header or credential value is logged or persisted raw.
 
 Run locally (reference only, loopback by default)::
 
@@ -611,7 +617,6 @@ class ReservationStore:
     ) -> list[dict[str, Any]]:
         """Issue non-transferable single-use admissions bound to this launch attempt."""
         admitted: list[dict[str, Any]] = []
-        next_attempt = str(int(run_attempt) + 1)
         for number in range(1, parts + 1):
             row = conn.execute(
                 "SELECT reservation_id FROM reservations WHERE launch_id = ? AND kind = 'part' "
@@ -667,7 +672,7 @@ class ReservationStore:
                     f"part:{number}:retry",
                     run_id,
                     run_attempt,
-                    next_attempt,
+                    run_attempt,
                     created,
                 ),
             )

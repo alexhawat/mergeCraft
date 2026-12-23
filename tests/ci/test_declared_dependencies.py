@@ -31,6 +31,10 @@ _ALLOWLISTED_RUNTIME: Final[dict[str, str]] = {
     "pydantic-settings": (
         "the settings migration adopts it later; declared ahead of the first import"
     ),
+    "cryptography": (
+        "Fernet authenticated encryption protects split reservation admission "
+        "bundles in scripts/split_review.py; imported lazily outside src/mergecraft"
+    ),
 }
 
 # Top-level import roots that ship only under an optional extra (PyPI name).

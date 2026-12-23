@@ -11,21 +11,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Automatic split review can now run from the trusted base-owned review workflow
   when base `review.splitReview.mode` is `auto` and a trusted HTTPS reservation
-  endpoint is configured. The review job plans, validates and atomically
-  pre-reserves parts, the integration run and bounded per-part retries for the
-  pull request head before any model call, using its existing GitHub Actions
-  OIDC identity and a runnable SQLite-backed reference service
-  (`scripts/split_reservation_service.py`) whose strict issuer, audience,
-  repository, workflow, event and run binding defaults off when absent. Split
-  workers and integration jobs remain read-only, use single-use admissions tied
-  to reservation, head, purpose and attempt without placing secrets in
-  artifacts or prompts, lower concurrency on provider rate limiting, never
-  retry findings, refuse stale admissions or exhausted ceilings across reruns,
-  fall back to the ordinary review before a split starts when service state is
-  missing or uncertain, and fail closed after it starts. The verdict publishes
-  one review and one head-bound `mergecraft-approval` conclusion for automatic
-  splits; manual `split_parts` dispatches and `off`, `manual` and `shadow`
-  modes keep their existing routes and this repository remains in `manual`.
+  endpoint plus the encrypted-admissions repository secret are configured. The
+  review job plans, validates and atomically pre-reserves parts, the integration
+  run and bounded per-part retries for the pull request head before any model
+  call, using its existing GitHub Actions OIDC identity and a runnable
+  SQLite-backed reference service (`scripts/split_reservation_service.py`) whose
+  strict issuer, audience, repository, workflow, event and run binding defaults
+  off when absent. Automatic work uses the pull_request_target event head rather
+  than `GITHUB_SHA`, including part checks, integration input/recording, verdict
+  and approval. Split workers and integration jobs remain read-only with no new
+  permission scopes; encrypted single-use admission bundles are decrypted only
+  in trusted host steps, never appear as plaintext in logs, artifacts, plan files
+  or job outputs, lower concurrency on provider rate limiting while waiting
+  safely on leases, perform one bounded in-run retry for unfinished parts only
+  (never findings or objections), refuse stale admissions or exhausted ceilings
+  across reruns, fall back to the ordinary review before a split starts when
+  service state or the key is missing or uncertain, and fail closed after it
+  starts. The verdict publishes one review and reuses the existing approval gate
+  route without adding a check-run permission; manual `split_parts` dispatches
+  and `off`, `manual` and `shadow` modes keep their existing routes and this
+  repository remains in `manual`.
 
 - Split review adds one read-only integration run after its parts. The run receives the
   trusted crossing manifest, every part's findings, required edges, unchanged consumers

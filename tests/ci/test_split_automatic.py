@@ -24,6 +24,7 @@ _PACKAGE = "2.5.1"
 _HEAD = "a" * 40
 _BASE = "b" * 40
 _CHANGE = "acme/demo#7"
+_KEY = "a" * 32
 
 
 class _Repo:
@@ -241,6 +242,7 @@ def _decide(
     credential: bool = True,
     service_url: str = "https://reserve.example",
     fake: _FakeReservation | None = None,
+    admissions_key: str = _KEY,
 ) -> dict[str, Any]:
     return split_review.build_automatic_plan(
         repo=repo,
@@ -253,6 +255,7 @@ def _decide(
         run_attempt="1",
         credential_present=credential,
         service_url=service_url,
+        admissions_key=admissions_key,
         client=cast("Any", fake or _FakeReservation()),
     )
 
@@ -274,7 +277,10 @@ def test_trusted_auto_above_threshold_reserves_a_fitting_plan_before_execution(
     assert plan["reservation"]["plan_digest"] == split_review.plan_digest(plan)
     assert split_review.reservation_state_problem(plan) is None
     assert len(result["matrix"]) == 2
-    assert len(result["admissions"]) == 5
+    assert isinstance(result["admissions"], str)
+    admitted = split_review.decrypt_admissions(result["admissions"], _KEY)
+    assert len(admitted) == 5
+    assert "SECRET_ADMISSION" not in result["admissions"]
     assert "SECRET_ADMISSION" not in json.dumps(plan)
     assert fake.calls
     assert fake.calls[0]["head_sha"] == head
@@ -409,7 +415,9 @@ def test_service_absent_unavailable_ceiling_and_malformed_responses_fall_back_be
 
 
 def test_auto_prepare_cli_writes_plan_and_safe_outputs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.chdir(tmp_path)
     _repo, base, head = _repo_with_hunks(tmp_path / "repo", hunks=3)
@@ -424,6 +432,7 @@ def test_auto_prepare_cli_writes_plan_and_safe_outputs(
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
     monkeypatch.setenv("SPLIT_RESERVATION_URL", "https://reserve.example")
     monkeypatch.setenv("SPLIT_RESERVATION_AUDIENCE", "aud")
+    monkeypatch.setenv("SPLIT_ADMISSIONS_KEY", _KEY)
     monkeypatch.setenv("SPLIT_REVIEWER_CREDENTIAL_PRESENT", "true")
     fake = _FakeReservation()
 
@@ -457,13 +466,21 @@ def test_auto_prepare_cli_writes_plan_and_safe_outputs(
     text = output.read_text(encoding="utf-8")
     assert "selected=true" in text
     assert "total=2" in text
+    assert "concurrency=2" in text
     assert "admissions=" in text
+    admitted_line = next(line for line in text.splitlines() if line.startswith("admissions="))
+    bundle = admitted_line.split("=", 1)[1]
+    assert bundle.startswith(split_review.ADMISSIONS_BUNDLE_PREFIX)
+    assert len(split_review.decrypt_admissions(bundle, _KEY)) == 5
     plan_text = out.read_text(encoding="utf-8")
     plan = json.loads(plan_text)
     assert plan["automatic"] is True
-    assert "SECRET_ADMISSION" not in plan_text
-    assert "SECRET_ADMISSION" not in summary.read_text(encoding="utf-8")
+    for surface in (text, plan_text, summary.read_text(encoding="utf-8")):
+        assert "SECRET_ADMISSION" not in surface
+        assert "part:1:initial" not in surface
     assert "automatic split review" in summary.read_text(encoding="utf-8")
+    captured = capsys.readouterr()
+    assert "SECRET_ADMISSION" not in captured.out + captured.err
 
 
 def test_auto_prepare_cli_missing_credential_reports_ordinary_fallback_without_plan(
@@ -586,8 +603,8 @@ def test_begin_complete_and_throttle_cli_use_the_reserved_plan(
     monkeypatch.setenv("GITHUB_RUN_ID", "1001")
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
     monkeypatch.setenv(
-        "SPLIT_ADMISSIONS",
-        json.dumps(
+        "SPLIT_ADMISSIONS_ENCRYPTED",
+        split_review.encrypt_admissions(
             [
                 {
                     "purpose": "part:1:initial",
@@ -596,9 +613,11 @@ def test_begin_complete_and_throttle_cli_use_the_reserved_plan(
                     "execution_attempt": 1,
                     "token": "SECRET_ADMISSION_part_1_initial",
                 }
-            ]
+            ],
+            _KEY,
         ),
     )
+    monkeypatch.setenv("SPLIT_ADMISSIONS_KEY", _KEY)
     output = tmp_path / "output"
     output.touch()
     monkeypatch.setenv("GITHUB_OUTPUT", str(output))
@@ -631,6 +650,7 @@ def test_begin_complete_and_throttle_cli_use_the_reserved_plan(
     assert fake.begin_calls[0]["admission_token"] == "SECRET_ADMISSION_part_1_initial"
     assert "reservation_id=res-part-1" in output.read_text(encoding="utf-8")
     assert "SECRET_ADMISSION" not in output.read_text(encoding="utf-8")
+    assert oct(lease.stat().st_mode & 0o777) == "0o600"
 
     record = tmp_path / "record.json"
     record.write_text(
@@ -669,8 +689,8 @@ def test_worker_reservation_steps_fail_closed_without_service_or_plan_state(
     monkeypatch.setenv("GITHUB_RUN_ID", "1001")
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
     monkeypatch.setenv(
-        "SPLIT_ADMISSIONS",
-        json.dumps(
+        "SPLIT_ADMISSIONS_ENCRYPTED",
+        split_review.encrypt_admissions(
             [
                 {
                     "purpose": "part:1:initial",
@@ -679,9 +699,11 @@ def test_worker_reservation_steps_fail_closed_without_service_or_plan_state(
                     "execution_attempt": 1,
                     "token": "SECRET_ADMISSION_part_1_initial",
                 }
-            ]
+            ],
+            _KEY,
         ),
     )
+    monkeypatch.setenv("SPLIT_ADMISSIONS_KEY", _KEY)
     assert (
         split_review.main(
             [
@@ -723,7 +745,7 @@ def test_worker_reservation_steps_fail_closed_without_service_or_plan_state(
     assert split_review.reservation_state_problem(tampered) is not None
 
 
-def test_automatic_verdict_requires_reservation_and_publishes_one_approval_check(
+def test_automatic_verdict_requires_valid_reservation_and_publishes_only_the_review(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from tests.ci import test_split_review as legacy
@@ -734,7 +756,6 @@ def test_automatic_verdict_requires_reservation_and_publishes_one_approval_check
     verdict, reasons = legacy._verdict(plan, records)
     assert verdict == "neutral"
     assert "reservation" in reasons
-
     reserved = _FakeReservation().reserve_plan(
         change_id=legacy._CHANGE,
         head_sha=legacy._HEAD,
@@ -747,32 +768,21 @@ def test_automatic_verdict_requires_reservation_and_publishes_one_approval_check
         run_attempt="1",
         job="review",
     )
+    reserved.pop("admissions")
     reserved["plan_digest"] = split_review.plan_digest(plan)
     plan["reservation"] = reserved
     assert split_review.reservation_state_problem(plan) is None
     assert legacy._verdict(plan, records)[0] == "success"
-
-    calls: list[tuple[list[str], dict[str, Any]]] = []
-
-    class _Done:
-        returncode = 0
-        stdout = ""
-        stderr = ""
-
-    def fake_run(argv: list[str], **kwargs: Any) -> _Done:
-        calls.append((argv, json.loads(kwargs["input"])))
-        return _Done()
-
-    monkeypatch.setattr(split_review.subprocess, "run", fake_run)
-    split_review.publish_approval_check(
-        repo="o/r", head_sha=legacy._HEAD, verdict="success", run_id="1001", run_attempt="1"
-    )
-    assert calls[0][0] == ["gh", "api", "repos/o/r/check-runs", "--input", "-"]
-    payload = calls[0][1]
-    assert payload["name"] == "mergecraft-approval"
-    assert payload["head_sha"] == legacy._HEAD
-    assert payload["conclusion"] == "success"
-    assert payload["external_id"] == "1001:1"
+    # The verdict job publishes only the review; reuse of the existing approval
+    # route means no new checks scope or check-run publication by this job.
+    assert not hasattr(split_review, "publish_approval_check")
+    doc = load_workflow(_WORKFLOW)
+    assert job(doc, "split-verdict")["permissions"] == {
+        "contents": "read",
+        "actions": "read",
+        "pull-requests": "write",
+    }
+    monkeypatch.setattr(split_review.subprocess, "run", lambda *a, **k: None)
 
 
 def test_workflow_auto_route_is_trusted_base_owned_and_selects_one_path() -> None:
@@ -787,6 +797,7 @@ def test_workflow_auto_route_is_trusted_base_owned_and_selects_one_path() -> Non
     assert "github.event.pull_request.head.repo.full_name == github.repository" in condition
     env = auto["env"]
     assert env["SPLIT_RESERVATION_URL"] == "${{ vars.MERGECRAFT_SPLIT_RESERVATION_URL }}"
+    assert env["SPLIT_ADMISSIONS_KEY"] == "${{ secrets.MERGECRAFT_SPLIT_ADMISSIONS_KEY }}"
     assert "secrets.OPENCODE_GO_API_KEY !=" in env["SPLIT_REVIEWER_CREDENTIAL_PRESENT"]
     assert env["SPLIT_ACTION_SHA"] == "${{ env.MERGECRAFT_ACTION_SHA }}"
     script = str(auto["run"])
@@ -844,9 +855,20 @@ def test_workflow_split_jobs_use_reserved_leases_and_verdict_publishes_check() -
     begin = next(step for step in part_steps if step.get("id") == "reserve_part")
     assert "begin-run" in begin["run"]
     assert "needs.review.outputs.split_selected == 'true'" in begin["if"]
-    assert begin["env"]["SPLIT_ADMISSIONS"] == "${{ needs.review.outputs.split_admissions }}"
+    assert (
+        begin["env"]["SPLIT_ADMISSIONS_ENCRYPTED"] == "${{ needs.review.outputs.split_admissions }}"
+    )
+    assert begin["env"]["SPLIT_ADMISSIONS_KEY"] == "${{ secrets.MERGECRAFT_SPLIT_ADMISSIONS_KEY }}"
     assert "ACTIONS_ID_TOKEN" not in json.dumps(begin)
-    assert "secrets." not in json.dumps(begin)
+    retry = next(step for step in part_steps if step.get("id") == "reserve_retry")
+    assert "--retry" in retry["run"]
+    assert "steps.check_part.outcome == 'failure'" in retry["if"]
+    actions = [
+        step
+        for step in part_steps
+        if isinstance(step.get("uses"), str) and step["uses"].startswith("alexhawat/mergeCraft@")
+    ]
+    assert [step["id"] for step in actions] == ["review_part", "review_part_retry"]
     complete = next(step for step in part_steps if step.get("id") == "complete_part")
     assert "complete-run" in complete["run"]
     throttle = next(step for step in part_steps if step.get("id") == "throttle_part")
@@ -867,7 +889,7 @@ def test_workflow_split_jobs_use_reserved_leases_and_verdict_publishes_check() -
         for step in integration_steps
     )
     verdict = job(doc, "split-verdict")
-    assert verdict["permissions"]["checks"] == "write"
+    assert "checks" not in verdict["permissions"]
     assert verdict["permissions"]["pull-requests"] == "write"
     assert "split-plan" in verdict["needs"]
     assert "review" in verdict["needs"]
@@ -878,7 +900,16 @@ def test_workflow_split_jobs_use_reserved_leases_and_verdict_publishes_check() -
         for step in gate["steps"]
         if step.get("name") == "Fail when mergeCraft would not approve"
     )
-    assert "needs.split-verdict.outputs.approval_verdict" in fail_step["env"]["APPROVAL_VERDICT"]
+    assert (
+        fail_step["env"]["APPROVAL_VERDICT"]
+        == "${{ needs.review-backstop.outputs.approval_verdict }}"
+    )
+    split_step = next(
+        step
+        for step in gate["steps"]
+        if step.get("name") == "Fail when the automatic split review would not approve"
+    )
+    assert "needs.split-verdict.outputs.approval_verdict" in split_step["env"]["APPROVAL_VERDICT"]
 
 
 def test_only_the_review_job_requests_oidc_and_admissions_stay_out_of_artifacts() -> None:
@@ -904,11 +935,13 @@ def test_only_the_review_job_requests_oidc_and_admissions_stay_out_of_artifacts(
         for step in steps
         if step.get("id") in {"auto_split", "auto_upload", "auto_upload_report"}
     ]
-    assert all("SPLIT_ADMISSIONS" not in json.dumps(step.get("env") or {}) for step in auto_steps)
+    assert all("split_admissions" not in json.dumps(step.get("env") or {}) for step in auto_steps)
     part_begin = next(
         step for step in job(doc, "split-part")["steps"] if step.get("id") == "reserve_part"
     )
-    assert "secrets." not in json.dumps(part_begin)
+    assert "SPLIT_ADMISSIONS_KEY" in part_begin["env"]
+    assert "SPLIT_ADMISSIONS_ENCRYPTED" in part_begin["env"]
+    assert "SPLIT_ADMISSIONS" not in part_begin["env"]
     assert "ACTIONS_ID_TOKEN" not in json.dumps(part_begin)
 
 
@@ -939,6 +972,10 @@ def test_disabled_manual_and_split_parts_dispatch_keep_the_expected_approval_rou
         for step in gate["steps"]
         if step.get("name") == "Fail when a manual review would not approve"
     )
+    assert manual_step["if"] == (
+        "github.event_name == 'workflow_dispatch' && "
+        "needs.changes.outputs.image_only != 'true' && env.HAS_AUTH == 'true'"
+    )
     assert (
         "inputs.split_parts && needs.split-verdict.outputs.approval_verdict"
         in manual_step["env"]["APPROVAL_VERDICT"]
@@ -950,16 +987,22 @@ def test_disabled_manual_and_split_parts_dispatch_keep_the_expected_approval_rou
     auto_step = next(
         step
         for step in gate["steps"]
+        if step.get("name") == "Fail when the automatic split review would not approve"
+    )
+    assert "needs.split-verdict.outputs.approval_verdict" in auto_step["env"]["APPROVAL_VERDICT"]
+    assert auto_step["env"]["RUN_SHA"] == "${{ github.event.pull_request.head.sha }}"
+    assert "github.event_name == 'pull_request_target'" in auto_step["if"]
+    assert "needs.review.outputs.split_selected == 'true'" in auto_step["if"]
+    ordinary_step = next(
+        step
+        for step in gate["steps"]
         if step.get("name") == "Fail when mergeCraft would not approve"
     )
     assert (
-        "needs.review.outputs.split_selected == 'true' && needs.split-verdict.outputs.approval_verdict"
-        in auto_step["env"]["APPROVAL_VERDICT"]
+        ordinary_step["env"]["APPROVAL_VERDICT"]
+        == "${{ needs.review-backstop.outputs.approval_verdict }}"
     )
-    assert (
-        "needs.review.outputs.split_selected == 'true' && 'split review'"
-        in auto_step["env"]["APPROVAL_RUNG"]
-    )
+    assert "needs.review.outputs.split_selected != 'true'" in ordinary_step["if"]
 
 
 def test_uncertain_admission_receipt_falls_back_to_ordinary_review(
@@ -977,3 +1020,536 @@ def test_uncertain_admission_receipt_falls_back_to_ordinary_review(
 
     result = _decide(tmp_path, base=base, head=head, fake=_NoAdmissions())
     assert (result["selected"], result["code"]) == (False, "invalid_service_response")
+
+
+def test_missing_encryption_key_falls_back_before_any_reservation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _repo, base, head = _repo_with_hunks(tmp_path / "repo", hunks=3)
+    monkeypatch.chdir(_repo.path)
+    fake = _FakeReservation()
+    result = _decide(tmp_path, base=base, head=head, fake=fake, admissions_key="")
+    assert (result["selected"], result["code"]) == (False, "missing_admissions_key")
+    assert fake.calls == []
+    short = _decide(tmp_path, base=base, head=head, fake=fake, admissions_key="too-short")
+    assert (short["selected"], short["code"]) == (False, "missing_admissions_key")
+    assert fake.calls == []
+
+
+def test_admission_bundle_is_authenticated_and_bound_to_the_key() -> None:
+    rows = [
+        {
+            "purpose": "part:1:initial",
+            "kind": "part",
+            "part": 1,
+            "execution_attempt": 1,
+            "token": "SECRET_ADMISSION_ONE",
+        }
+    ]
+    bundle = split_review.encrypt_admissions(rows, _KEY)
+    assert "SECRET_ADMISSION_ONE" not in bundle
+    assert split_review.decrypt_admissions(bundle, _KEY) == rows
+    with pytest.raises(split_review.SplitReviewError, match="authentication"):
+        split_review.decrypt_admissions(bundle, "f" * 32)
+    tampered = bundle[:-4] + ("AAAA" if not bundle.endswith("AAAA") else "BBBB")
+    with pytest.raises(split_review.SplitReviewError):
+        split_review.decrypt_admissions(tampered, _KEY)
+    with pytest.raises(split_review.SplitReviewError, match="key"):
+        split_review.encrypt_admissions(rows, "short")
+    with pytest.raises(split_review.SplitReviewError, match="malformed"):
+        split_review.decrypt_admissions("not-a-bundle", _KEY)
+
+
+def test_begin_run_retry_uses_the_same_in_run_attempt_and_never_reruns_completed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _reserved_plan(tmp_path, monkeypatch)
+    fake = _FakeClient()
+    monkeypatch.setattr(split_review, "_reservation_client_from_env", lambda: fake)
+    monkeypatch.setenv("GITHUB_RUN_ID", "1001")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    monkeypatch.setenv("SPLIT_ADMISSIONS_KEY", _KEY)
+    admitted = [
+        {
+            "purpose": "part:1:initial",
+            "kind": "part",
+            "part": 1,
+            "execution_attempt": 1,
+            "token": "SECRET_ADMISSION_part_1_initial",
+        },
+        {
+            "purpose": "part:1:retry",
+            "kind": "retry",
+            "part": 1,
+            "execution_attempt": 2,
+            "token": "SECRET_ADMISSION_part_1_retry",
+        },
+    ]
+    monkeypatch.setenv(
+        "SPLIT_ADMISSIONS_ENCRYPTED", split_review.encrypt_admissions(admitted, _KEY)
+    )
+    output = tmp_path / "output"
+    output.touch()
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    root = Path.cwd()
+    initial = root / "lease.json"
+    retry = root / "lease-retry.json"
+    base_args = [
+        "begin-run",
+        "--plan",
+        "plan.json",
+        "--kind",
+        "part",
+        "--part",
+        "1",
+        "--job",
+        "split-part",
+        "--wait-seconds",
+        "0",
+    ]
+    assert split_review.main([*base_args, "--out", str(initial)]) == 0
+    assert split_review.main([*base_args, "--retry", "--out", str(retry)]) == 0
+    assert fake.begin_calls[0]["admission_token"] == "SECRET_ADMISSION_part_1_initial"
+    assert fake.begin_calls[0]["execution_attempt"] == 1
+    assert fake.begin_calls[0]["run_attempt"] == "1"
+    assert fake.begin_calls[1]["admission_token"] == "SECRET_ADMISSION_part_1_retry"
+    assert fake.begin_calls[1]["execution_attempt"] == 2
+    assert fake.begin_calls[1]["run_attempt"] == "1"
+    assert "SECRET_ADMISSION" not in output.read_text(encoding="utf-8")
+    # A new workflow attempt cannot replay the plan's admissions.
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    assert split_review.main([*base_args, "--out", str(root / "stale.json")]) == 1
+    assert not (root / "stale.json").exists()
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    # Missing or tampered encryption key fails closed before any admission use.
+    monkeypatch.setenv("SPLIT_ADMISSIONS_KEY", "wrong-key-" + "x" * 30)
+    assert split_review.main([*base_args, "--out", str(root / "wrong.json")]) == 1
+
+
+def test_auto_head_event_sha_and_pr_number_are_used_for_every_auto_step() -> None:
+    doc = load_workflow(_WORKFLOW)
+    review = job(doc, "review")
+    assert review["outputs"]["split_head_sha"] == "${{ github.event.pull_request.head.sha }}"
+    assert review["outputs"]["split_pr_number"] == "${{ github.event.pull_request.number }}"
+    assert review["outputs"]["split_concurrency"] == "${{ steps.auto_split.outputs.concurrency }}"
+    auto = next(step for step in review["steps"] if step.get("id") == "auto_split")
+    assert auto["env"]["SPLIT_HEAD"] == "${{ github.event.pull_request.head.sha }}"
+    part = job(doc, "split-part")
+    for step_id in ("check_part", "check_part_retry"):
+        step = next(step for step in part["steps"] if step.get("id") == step_id)
+        assert step["env"]["HEAD_SHA"] == "${{ needs.review.outputs.split_head_sha || github.sha }}"
+        assert '--head "${HEAD_SHA}"' in step["run"]
+        assert "${GITHUB_SHA}" not in step["run"]
+    integration = job(doc, "split-integration")
+    stage = next(step for step in integration["steps"] if step.get("id") == "integration")
+    assert (
+        stage["env"]["PR_NUMBER"]
+        == "${{ needs.split-plan.outputs.pr_number || needs.review.outputs.split_pr_number }}"
+    )
+    assert stage["env"]["HEAD_SHA"] == "${{ needs.review.outputs.split_head_sha || github.sha }}"
+    assert '--head "${HEAD_SHA}"' in stage["run"]
+    assert "${GITHUB_SHA}" not in stage["run"]
+    record = next(step for step in integration["steps"] if step.get("id") == "record_integration")
+    assert record["env"]["HEAD_SHA"] == "${{ needs.review.outputs.split_head_sha || github.sha }}"
+    assert '--head "${HEAD_SHA}"' in record["run"]
+    assert "${GITHUB_SHA}" not in record["run"]
+    verdict = next(
+        step for step in job(doc, "split-verdict")["steps"] if step.get("id") == "verdict"
+    )
+    assert verdict["env"]["HEAD_SHA"] == "${{ needs.review.outputs.split_head_sha || github.sha }}"
+    assert (
+        verdict["env"]["PR_NUMBER"]
+        == "${{ needs.split-plan.outputs.pr_number || needs.review.outputs.split_pr_number }}"
+    )
+    assert '--head "${HEAD_SHA}"' in verdict["run"]
+    assert "${GITHUB_SHA}" not in verdict["run"]
+    gate = job(doc, "approval-gate")
+    split_step = next(
+        step
+        for step in gate["steps"]
+        if step.get("name") == "Fail when the automatic split review would not approve"
+    )
+    assert "github.event.pull_request.head.sha" in split_step["env"]["RUN_SHA"]
+
+
+def test_permissions_match_the_base_workflow_exactly() -> None:
+    doc = load_workflow(_WORKFLOW)
+    assert doc.get("permissions") == {"contents": "read"}
+    base_permissions: dict[str, Any] = {
+        "changes": None,
+        "image-review": {
+            "actions": "read",
+            "contents": "read",
+            "pull-requests": "write",
+        },
+        "wait-for-ci": {"contents": "read", "checks": "read"},
+        "review": {
+            "contents": "read",
+            "actions": "read",
+            "pull-requests": "write",
+            "issues": "write",
+            "checks": "write",
+            "id-token": "write",
+        },
+        "review-codex": {
+            "contents": "read",
+            "actions": "read",
+            "pull-requests": "write",
+            "issues": "write",
+            "checks": "write",
+            "id-token": "write",
+        },
+        "review-backstop": {
+            "contents": "read",
+            "actions": "read",
+            "pull-requests": "write",
+            "issues": "write",
+            "checks": "write",
+            "id-token": "write",
+        },
+        "review-sonnet": {
+            "contents": "read",
+            "actions": "read",
+            "pull-requests": "write",
+            "issues": "write",
+            "id-token": "write",
+        },
+        "split-plan": {
+            "contents": "read",
+            "actions": "read",
+            "pull-requests": "read",
+        },
+        "split-part": {
+            "contents": "read",
+            "actions": "read",
+            "pull-requests": "read",
+            "issues": "read",
+        },
+        "split-integration": {
+            "contents": "read",
+            "actions": "read",
+            "pull-requests": "read",
+            "issues": "read",
+        },
+        "split-verdict": {
+            "contents": "read",
+            "actions": "read",
+            "pull-requests": "write",
+        },
+        "approval-gate": {
+            "contents": "read",
+            "checks": "read",
+            "actions": "read",
+        },
+    }
+    actual = {
+        name: block.get("permissions")
+        for name, block in doc["jobs"].items()
+        if isinstance(block, dict)
+    }
+    assert actual == base_permissions
+
+
+def test_retry_route_permissions() -> None:  # honesty: allow text-only workflow
+    doc = load_workflow(_WORKFLOW)
+    part_steps = job(doc, "split-part")["steps"]
+    ids = [step.get("id") for step in part_steps if isinstance(step, dict)]
+    assert ids.index("complete_part") < ids.index("reserve_retry")
+    assert ids.index("reserve_retry") < ids.index("review_part_retry")
+    assert ids.index("review_part_retry") < ids.index("check_part_retry")
+    check_first = next(step for step in part_steps if step.get("id") == "check_part")
+    assert check_first.get("continue-on-error") is True
+    reserve_retry = next(step for step in part_steps if step.get("id") == "reserve_retry")
+    assert "steps.check_part.outcome == 'failure'" in reserve_retry["if"]
+    review_retry = next(step for step in part_steps if step.get("id") == "review_part_retry")
+    assert (
+        review_retry["if"] == "always() && !cancelled() && steps.reserve_retry.outcome == 'success'"
+    )
+    complete_first = next(step for step in part_steps if step.get("id") == "complete_part")
+    assert "CHECK_OUTCOME" in complete_first["env"]
+    # The completed-objection branch of check-part exits success, so the retry
+    # condition can never fire for a finished objection or finding.
+    assert job(doc, "split-verdict")["permissions"] == {
+        "contents": "read",
+        "actions": "read",
+        "pull-requests": "write",
+    }
+    assert "publish_approval_check" not in Path(scripts_path()).read_text(encoding="utf-8")
+    gate = job(doc, "approval-gate")
+    ordinary = next(
+        step
+        for step in gate["steps"]
+        if step.get("name") == "Fail when mergeCraft would not approve"
+    )
+    assert "needs.review.outputs.split_selected != 'true'" in ordinary["if"]
+    split_route = next(
+        step
+        for step in gate["steps"]
+        if step.get("name") == "Fail when the automatic split review would not approve"
+    )
+    condition = " ".join(str(split_route["if"]).split())
+    assert "github.event_name == 'pull_request_target'" in condition
+    assert "needs.review.outputs.split_selected == 'true'" in condition
+    assert "needs.split-verdict.outputs.approval_verdict" in split_route["env"]["APPROVAL_VERDICT"]
+
+
+def scripts_path() -> str:
+    return str(Path(__file__).resolve().parents[2] / "scripts" / "split_review.py")
+
+
+def test_worker_waits_for_concurrency_and_encrypted_admissions_stay_host_only() -> None:
+    doc = load_workflow(_WORKFLOW)
+    strategy = job(doc, "split-part")["strategy"]
+    assert "needs.review.outputs.split_concurrency || '4'" in str(strategy["max-parallel"])
+    part_steps = job(doc, "split-part")["steps"]
+    reserve = next(step for step in part_steps if step.get("id") == "reserve_part")
+    assert "--wait-seconds 3300" in reserve["run"]
+    assert "SPLIT_ADMISSIONS_ENCRYPTED" in reserve["env"]
+    assert "SPLIT_ADMISSIONS_KEY" in reserve["env"]
+    action_steps = [
+        step
+        for step in part_steps
+        if isinstance(step.get("uses"), str) and step["uses"].startswith("alexhawat/mergeCraft@")
+    ]
+    action_envs = [json.dumps(action.get("env") or {}) for action in action_steps]
+    assert all("SPLIT_ADMISSIONS" not in env for env in action_envs)
+    assert all("MERGECRAFT_SPLIT_ADMISSIONS_KEY" not in env for env in action_envs)
+    assert all("admission_token" not in json.dumps(action) for action in action_steps)
+    integration = job(doc, "split-integration")["steps"]
+    reserve_integration = next(
+        step for step in integration if step.get("id") == "reserve_integration"
+    )
+    assert "SPLIT_ADMISSIONS_ENCRYPTED" in reserve_integration["env"]
+    assert "SPLIT_ADMISSIONS_KEY" in reserve_integration["env"]
+    assert "--wait-seconds 3300" in reserve_integration["run"]
+    review_step = next(
+        step for step in job(doc, "review")["steps"] if step.get("id") == "auto_split"
+    )
+    assert (
+        review_step["env"]["SPLIT_ADMISSIONS_KEY"]
+        == "${{ secrets.MERGECRAFT_SPLIT_ADMISSIONS_KEY }}"
+    )
+
+
+class _StoreClient:
+    """Offline reservation client wired straight to the real transactional store."""
+
+    def __init__(self, store: Any) -> None:
+        self.store = store
+        self.seen: list[str] = []
+
+    def _wrap(self, fn: Any, **kwargs: Any) -> dict[str, Any]:
+        try:
+            return cast("dict[str, Any]", fn(**kwargs))
+        except Exception as err:
+            code = getattr(err, "code", "error")
+            message = getattr(err, "message", str(err))
+            status = getattr(err, "status", 409)
+            raise split_review.ReservationClientError(
+                str(code), str(message), status=int(status)
+            ) from err
+
+    def reserve_plan(self, **kwargs: Any) -> dict[str, Any]:
+        return self._wrap(
+            self.store.reserve_plan,
+            repository="acme/demo",
+            change_id=kwargs["change_id"],
+            head_sha=kwargs["head_sha"],
+            base_sha=kwargs["base_sha"],
+            plan_digest=kwargs["plan_digest_value"],
+            parts=kwargs["parts"],
+            max_runs=kwargs["max_runs"],
+            concurrency=kwargs["concurrency"],
+            run_id=kwargs["run_id"],
+            run_attempt=kwargs["run_attempt"],
+            job=kwargs["job"],
+        )
+
+    def begin(self, **kwargs: Any) -> dict[str, Any]:
+        self.seen.append(kwargs["admission_token"])
+        return self._wrap(
+            self.store.begin,
+            admission_token=kwargs["admission_token"],
+            change_id=kwargs["change_id"],
+            head_sha=kwargs["head_sha"],
+            plan_digest=kwargs["plan_digest_value"],
+            launch_id=kwargs["launch_id"],
+            kind=kwargs["kind"],
+            part=kwargs["part"],
+            run_id=kwargs["run_id"],
+            run_attempt=kwargs["run_attempt"],
+            job=kwargs["job"],
+            execution_attempt=kwargs["execution_attempt"],
+        )
+
+    def complete(self, **kwargs: Any) -> dict[str, Any]:
+        return self._wrap(
+            self.store.complete,
+            admission_token=kwargs["admission_token"],
+            change_id=kwargs["change_id"],
+            head_sha=kwargs["head_sha"],
+            reservation_id=kwargs["reservation_id"],
+            run_id=kwargs["run_id"],
+            run_attempt=kwargs["run_attempt"],
+            job=kwargs["job"],
+            outcome=kwargs["outcome"],
+        )
+
+    def report_throttle(self, **kwargs: Any) -> dict[str, Any]:
+        return self._wrap(
+            self.store.report_throttle,
+            admission_token=kwargs["admission_token"],
+            change_id=kwargs["change_id"],
+            head_sha=kwargs["head_sha"],
+            launch_id=kwargs["launch_id"],
+            part=kwargs["part"],
+            run_id=kwargs["run_id"],
+            run_attempt=kwargs["run_attempt"],
+            job=kwargs["job"],
+            execution_attempt=kwargs["execution_attempt"],
+        )
+
+
+def test_offline_end_to_end_auto_route_reserves_runs_in_run_retry_and_rejects_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts import split_reservation_service as service
+
+    monkeypatch.chdir(tmp_path)
+    _repo, base, head = _repo_with_hunks(tmp_path / "repo", hunks=3, max_runs=6)
+    monkeypatch.chdir(_repo.path)
+    store = service.ReservationStore(tmp_path / "ledger.sqlite3")
+    client = _StoreClient(store)
+    result = _decide(tmp_path, base=base, head=head, fake=cast("Any", client))
+    assert result["selected"] is True
+    plan = result["plan"]
+    (Path.cwd() / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    monkeypatch.setattr(split_review, "_reservation_client_from_env", lambda: client)
+    monkeypatch.setenv("GITHUB_RUN_ID", "1001")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    monkeypatch.setenv("SPLIT_ADMISSIONS_KEY", _KEY)
+    monkeypatch.setenv("SPLIT_ADMISSIONS_ENCRYPTED", result["admissions"])
+    output = tmp_path / "output"
+    output.touch()
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    lease = Path.cwd() / "lease.json"
+    retry_lease = Path.cwd() / "lease-retry.json"
+    args = [
+        "begin-run",
+        "--plan",
+        "plan.json",
+        "--kind",
+        "part",
+        "--part",
+        "1",
+        "--job",
+        "split-part",
+        "--wait-seconds",
+        "0",
+    ]
+    assert split_review.main([*args, "--out", str(lease)]) == 0
+    assert (
+        split_review.main(["complete-run", "--lease", str(lease), "--outcome", "unfinished"]) == 0
+    )
+    assert split_review.main([*args, "--retry", "--out", str(retry_lease)]) == 0
+    retried = json.loads(retry_lease.read_text(encoding="utf-8"))
+    assert retried["retry"] is True
+    assert retried["execution_attempt"] == 2
+    assert retried["run_attempt"] == "1"
+    assert (
+        split_review.main(["complete-run", "--lease", str(retry_lease), "--outcome", "finished"])
+        == 0
+    )
+    # Initial admission is single-use and a rerun attempt cannot replay the plan.
+    assert split_review.main([*args, "--out", str(Path.cwd() / "again.json")]) == 1
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    assert split_review.main([*args, "--out", str(Path.cwd() / "stale.json")]) == 1
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    # Integration admission works in the same run and is single-use too.
+    assert (
+        split_review.main(
+            [
+                "begin-run",
+                "--plan",
+                "plan.json",
+                "--kind",
+                "integration",
+                "--job",
+                "split-integration",
+                "--wait-seconds",
+                "0",
+                "--out",
+                str(Path.cwd() / "integration-lease.json"),
+            ]
+        )
+        == 0
+    )
+    conn = store._connect()
+    try:
+        # 2 parts + integration reserved up front, plus one retry consumed.
+        assert store._used(conn, "acme/demo", _CHANGE, head) == 4
+    finally:
+        conn.close()
+    output_text = output.read_text(encoding="utf-8")
+    plan_text = (Path.cwd() / "plan.json").read_text(encoding="utf-8")
+    surfaces = [output_text, plan_text]
+    assert all(token not in surface for surface in surfaces for token in client.seen)
+    lease_files = [lease, retry_lease, Path.cwd() / "integration-lease.json"]
+    assert all(oct(path.stat().st_mode & 0o777) == "0o600" for path in lease_files)
+
+
+def test_trusted_split_interpreter_is_installed_before_reviewer_and_retry_respects_cancel() -> None:
+    doc = load_workflow(_WORKFLOW)
+    for job_name in ("split-part", "split-integration"):
+        steps = job(doc, job_name)["steps"]
+        action_index = next(
+            index
+            for index, step in enumerate(steps)
+            if isinstance(step.get("uses"), str)
+            and step["uses"].startswith("alexhawat/mergeCraft@")
+        )
+        setup_uv = next(
+            index
+            for index, step in enumerate(steps)
+            if isinstance(step.get("uses"), str) and step["uses"].startswith("astral-sh/setup-uv@")
+        )
+        runtime = next(step for step in steps if step.get("id") == "reservation_runtime")
+        runtime_index = steps.index(runtime)
+        assert setup_uv < runtime_index < action_index
+        assert runtime["run"].find("mergecraft-split-runtime") > 0
+        assert "$HOME" in runtime["run"] or "${HOME}" in runtime["run"]
+        assert "UV_NO_CONFIG=1" in runtime["run"]
+        assert "cryptography==51.0.1" in runtime["run"]
+        assert "workspace" not in runtime["run"]
+        after_reviewer = steps[action_index + 1 :]
+        assert not any("pip install" in str(step.get("run", "")) for step in after_reviewer)
+        trusted_steps = [
+            step
+            for step in steps
+            if isinstance(step.get("run"), str) and "RESERVATION_PYTHON" in step["run"]
+        ]
+        assert trusted_steps
+        assert all(
+            step["env"]["RESERVATION_PYTHON"] == "${{ steps.reservation_runtime.outputs.python }}"
+            for step in trusted_steps
+        )
+        assert not any("python3 -I" in str(step.get("run", "")) for step in trusted_steps)
+    part_steps = job(doc, "split-part")["steps"]
+    reserve_retry = next(step for step in part_steps if step.get("id") == "reserve_retry")
+    review_retry = next(step for step in part_steps if step.get("id") == "review_part_retry")
+    assert "!cancelled()" in reserve_retry["if"]
+    assert "!cancelled()" in review_retry["if"]
+    assert reserve_retry["env"]["RESERVATION_PYTHON"] == (
+        "${{ steps.reservation_runtime.outputs.python }}"
+    )
+
+
+def test_cryptography_dependency_is_declared_and_locked() -> (
+    None
+):  # honesty: allow text-only dependency contract
+    root = Path(__file__).resolve().parents[2]
+    pyproject = (root / "pyproject.toml").read_text(encoding="utf-8")
+    lock = (root / "uv.lock").read_text(encoding="utf-8")
+    assert '"cryptography>=50.0.0,<52.0"' in pyproject
+    assert '{ name = "cryptography", version = "51.0.1"' in lock

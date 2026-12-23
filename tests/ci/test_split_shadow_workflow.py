@@ -36,7 +36,7 @@ _BASELINE_JOBS = {
     "split-verdict",
     "approval-gate",
 }
-_BASELINE_MERGECRAFT_STEPS = 6
+_BASELINE_MERGECRAFT_STEPS = 7
 _BINDING_MODEL = "opencode-go/deepseek-v4.1-flash"
 _BINDING_HARNESS = "opencode"
 _IMAGE_DIGEST = "sha256:" + "a" * 64

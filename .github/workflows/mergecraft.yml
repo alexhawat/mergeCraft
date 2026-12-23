@@ -455,7 +455,9 @@ jobs:
       split_selected: ${{ steps.auto_split.outputs.selected }}
       split_matrix: ${{ steps.auto_split.outputs.matrix }}
       split_total: ${{ steps.auto_split.outputs.total }}
+      split_concurrency: ${{ steps.auto_split.outputs.concurrency }}
       split_admissions: ${{ steps.auto_split.outputs.admissions }}
+      split_head_sha: ${{ github.event.pull_request.head.sha }}
       split_pr_number: ${{ github.event.pull_request.number }}
       split_base_ref: ${{ github.event.pull_request.base.ref }}
       # The Codex rung's former step condition, evaluated here: Codex runs when
@@ -632,6 +634,7 @@ jobs:
           SPLIT_REVIEWER_CREDENTIAL_PRESENT: ${{ secrets.OPENCODE_GO_API_KEY != '' && 'true' || 'false' }}
           SPLIT_RESERVATION_URL: ${{ vars.MERGECRAFT_SPLIT_RESERVATION_URL }}
           SPLIT_RESERVATION_AUDIENCE: ${{ vars.MERGECRAFT_SPLIT_RESERVATION_AUDIENCE || 'mergecraft-split-reservations' }}
+          SPLIT_ADMISSIONS_KEY: ${{ secrets.MERGECRAFT_SPLIT_ADMISSIONS_KEY }}
           SPLIT_GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -1986,23 +1989,24 @@ jobs:
         (needs.review.result == 'success' && needs.review.outputs.split_selected == 'true')
       )
     strategy:
-      # One failed part must not cancel the others: `gh run rerun --failed` then
-      # repeats only that part.
+      # One failed part must not cancel the others. Automatic launches bound the
+      # matrix to the reserved concurrency; the service lease still waits safely
+      # when provider throttling lowers the effective limit during the run.
       fail-fast: false
-      max-parallel: 4
+      max-parallel: ${{ fromJSON(needs.review.outputs.split_concurrency || '4') }}
       matrix:
         include: ${{ fromJSON(needs.split-plan.outputs.matrix || needs.review.outputs.split_matrix || '[]') }}
     runs-on: ubuntu-latest
-    # > 1× MERGECRAFT_REVIEW_ATTEMPT_TIMEOUT_MINUTES + checkout/setup slack (D8).
-    timeout-minutes: 40
+    # Two attempts (initial + one bounded retry) fit below this ceiling (D8).
+    timeout-minutes: 85
     permissions:
       contents: read
       # Read workflow artifacts (the plan, SARIF evidence).
       actions: read
       # MUST stay read-only, with no id-token: this is what keeps a part from
       # posting its own review, whatever the reviewer tries. The host reservation
-      # step uses only a single-use admission token tied to this reservation,
-      # head, purpose and attempt; no OIDC or GitHub credential enters the job.
+      # steps use only admission tokens tied to this reservation, head, purpose
+      # and attempt; no OIDC or GitHub credential enters the job or Action.
       pull-requests: read
       issues: read
     steps:
@@ -2011,6 +2015,25 @@ jobs:
           fetch-depth: 0
           # MUST stay false — same Duplicate-header reason as the review job.
           persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+          python-version: "3.12"
+      # Trusted isolated interpreter installed before the reviewer can write
+      # anything: outside the workspace and RUNNER_TEMP, with cryptography pinned
+      # from the lockfile. Nothing is installed or read from the workspace after
+      # the reviewer step starts.
+      - name: Install trusted split reservation interpreter
+        id: reservation_runtime
+        run: |
+          set -euo pipefail
+          root="${HOME}/mergecraft-split-runtime"
+          rm -rf "${root}"
+          mkdir -p "${root}"
+          UV_NO_CONFIG=1 uv venv --python 3.12 "${root}/venv"
+          UV_NO_CONFIG=1 uv pip install --python "${root}/venv/bin/python" \
+            --no-cache "cryptography==51.0.1"
+          echo "python=${root}/venv/bin/python" >> "${GITHUB_OUTPUT}"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: mergecraft-split-review-plan
@@ -2036,15 +2059,17 @@ jobs:
         id: reserve_part
         if: needs.review.outputs.split_selected == 'true'
         env:
+          RESERVATION_PYTHON: ${{ steps.reservation_runtime.outputs.python }}
           ROOT: ${{ steps.staged.outputs.root }}
           PART: ${{ matrix.part }}
           SPLIT_RESERVATION_URL: ${{ vars.MERGECRAFT_SPLIT_RESERVATION_URL }}
-          SPLIT_ADMISSIONS: ${{ needs.review.outputs.split_admissions }}
+          SPLIT_ADMISSIONS_ENCRYPTED: ${{ needs.review.outputs.split_admissions }}
+          SPLIT_ADMISSIONS_KEY: ${{ secrets.MERGECRAFT_SPLIT_ADMISSIONS_KEY }}
         run: |
           set -euo pipefail
-          python3 -I "${ROOT}/split_review.py" begin-run \
+          "${RESERVATION_PYTHON}" -I "${ROOT}/split_review.py" begin-run \
             --plan "${ROOT}/split-plan.json" --kind part --part "${PART}" \
-            --job split-part --wait-seconds 900 --out "${ROOT}/lease-${PART}.json"
+            --job split-part --wait-seconds 3300 --out "${ROOT}/lease-${PART}.json"
       # Numbers and the base branch name only: no text from the pull request
       # reaches the prompt. It says what to read, never what to conclude.
       - name: Compose the part's prompt
@@ -2101,8 +2126,11 @@ jobs:
           MERGECRAFT_TRACING_REGION: eu
       - name: Record the part
         id: record
-        if: always() && steps.staged.outcome == 'success'
+        if: >-
+          always() && steps.staged.outcome == 'success' &&
+          (needs.review.outputs.split_selected != 'true' || steps.reserve_part.outcome == 'success')
         env:
+          RESERVATION_PYTHON: ${{ steps.reservation_runtime.outputs.python }}
           PART: ${{ matrix.part }}
           PART_ATTEMPT: ${{ steps.reserve_part.outputs.execution_attempt }}
           ROOT: ${{ steps.staged.outputs.root }}
@@ -2129,7 +2157,7 @@ jobs:
             1|2) ;;
             *) echo "::error title=mergecraft split review::unexpected reservation attempt"; exit 1 ;;
           esac
-          python3 -I "${ROOT}/split_review.py" record \
+          "${RESERVATION_PYTHON}" -I "${ROOT}/split_review.py" record \
             --part "${PART}" --attempt "${attempt}" --packet "${packet}" \
             --out "${ROOT}/part-${PART}.json"
       - name: Report provider throttling to the reservation service
@@ -2138,39 +2166,33 @@ jobs:
           always() && needs.review.outputs.split_selected == 'true' &&
           steps.reserve_part.outcome == 'success' && steps.record.outcome == 'success'
         env:
+          RESERVATION_PYTHON: ${{ steps.reservation_runtime.outputs.python }}
           ROOT: ${{ steps.staged.outputs.root }}
           PART: ${{ matrix.part }}
           SPLIT_RESERVATION_URL: ${{ vars.MERGECRAFT_SPLIT_RESERVATION_URL }}
         run: |
           set -euo pipefail
-          python3 -I "${ROOT}/split_review.py" report-throttle \
+          "${RESERVATION_PYTHON}" -I "${ROOT}/split_review.py" report-throttle \
             --lease "${ROOT}/lease-${PART}.json" --record "${ROOT}/part-${PART}.json"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always() && steps.record.outcome == 'success'
-        with:
-          # Not `mergecraft-evidence-*`: the product reads those as a finished
-          # review of the whole pull request, which a part is not.
-          name: mergecraft-split-review-part-${{ matrix.part }}
-          path: ${{ steps.staged.outputs.root }}/part-${{ matrix.part }}.json
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 14
       - name: Fail unless the part read all its lines and reached a verdict
         id: check_part
         continue-on-error: true
         env:
+          RESERVATION_PYTHON: ${{ steps.reservation_runtime.outputs.python }}
           PART: ${{ matrix.part }}
           ROOT: ${{ steps.staged.outputs.root }}
+          HEAD_SHA: ${{ needs.review.outputs.split_head_sha || github.sha }}
         run: |
           set -euo pipefail
-          python3 -I "${ROOT}/split_review.py" check-part --plan "${ROOT}/split-plan.json" \
-            --head "${GITHUB_SHA}" --part "${PART}" --record "${ROOT}/part-${PART}.json"
+          "${RESERVATION_PYTHON}" -I "${ROOT}/split_review.py" check-part --plan "${ROOT}/split-plan.json" \
+            --head "${HEAD_SHA}" --part "${PART}" --record "${ROOT}/part-${PART}.json"
       - name: Complete the part reservation
         id: complete_part
         if: >-
           always() && needs.review.outputs.split_selected == 'true' &&
           steps.reserve_part.outcome == 'success'
         env:
+          RESERVATION_PYTHON: ${{ steps.reservation_runtime.outputs.python }}
           ROOT: ${{ steps.staged.outputs.root }}
           PART: ${{ matrix.part }}
           CHECK_OUTCOME: ${{ steps.check_part.outcome }}
@@ -2179,11 +2201,153 @@ jobs:
           set -euo pipefail
           outcome="unfinished"
           if [ "${CHECK_OUTCOME:-}" = "success" ]; then outcome="finished"; fi
-          python3 -I "${ROOT}/split_review.py" complete-run \
+          "${RESERVATION_PYTHON}" -I "${ROOT}/split_review.py" complete-run \
             --lease "${ROOT}/lease-${PART}.json" --outcome "${outcome}"
-      - name: Fail the part when its review is unfinished
-        if: always() && steps.check_part.outcome != 'success'
-        run: exit 1
+      - name: Reserve the bounded retry admission
+        id: reserve_retry
+        if: >-
+          always() && !cancelled() && needs.review.outputs.split_selected == 'true' &&
+          steps.reserve_part.outcome == 'success' &&
+          steps.complete_part.outcome == 'success' &&
+          steps.check_part.outcome == 'failure'
+        env:
+          RESERVATION_PYTHON: ${{ steps.reservation_runtime.outputs.python }}
+          ROOT: ${{ steps.staged.outputs.root }}
+          PART: ${{ matrix.part }}
+          SPLIT_RESERVATION_URL: ${{ vars.MERGECRAFT_SPLIT_RESERVATION_URL }}
+          SPLIT_ADMISSIONS_ENCRYPTED: ${{ needs.review.outputs.split_admissions }}
+          SPLIT_ADMISSIONS_KEY: ${{ secrets.MERGECRAFT_SPLIT_ADMISSIONS_KEY }}
+        run: |
+          set -euo pipefail
+          "${RESERVATION_PYTHON}" -I "${ROOT}/split_review.py" begin-run \
+            --plan "${ROOT}/split-plan.json" --kind part --part "${PART}" --retry \
+            --job split-part --wait-seconds 3300 --out "${ROOT}/lease-${PART}-retry.json"
+      - name: mergeCraft PR review (one part retry, OpenCode Go DeepSeek V4.1 Flash)
+        id: review_part_retry
+        if: always() && !cancelled() && steps.reserve_retry.outcome == 'success'
+        # The part always ends red by itself; check-part below decides why.
+        continue-on-error: true
+        # Same mandatory full-SHA pin as the cascade rungs — keep in lockstep.
+        uses: alexhawat/mergeCraft@3f6f303087ab9aba6b68bee4321fa0205c4841bd # env.MERGECRAFT_ACTION_SHA / digest commit / pin 10
+        with:
+          prompt: ${{ steps.prompt.outputs.payload }}
+          timeout: ${{ env.MERGECRAFT_REVIEW_ATTEMPT_TIMEOUT_MINUTES }}m
+          model: opencode-go/deepseek-v4.1-flash
+          model_pin: enabled
+          push: disabled
+          shell: disabled
+          status_checks: disabled
+          review_event: comment
+          token: ${{ github.token }}
+          tracing: "true"
+          tracing-to: logfire
+          logfire-token: ${{ secrets.LOGFIRE_TOKEN }}
+        env:
+          LLM_PROVIDER_9_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
+          TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          MERGECRAFT_JUDGE_MODEL: opencode-go/deepseek-v4.1-flash
+          MERGECRAFT_TRACING_PROJECT: mergecraft-dev
+          MERGECRAFT_TRACING_REGION: eu
+      - name: Record the retried part
+        id: record_retry
+        if: >-
+          always() && steps.staged.outcome == 'success' &&
+          steps.reserve_retry.outcome == 'success'
+        env:
+          RESERVATION_PYTHON: ${{ steps.reservation_runtime.outputs.python }}
+          PART: ${{ matrix.part }}
+          PART_ATTEMPT: ${{ steps.reserve_retry.outputs.execution_attempt }}
+          ROOT: ${{ steps.staged.outputs.root }}
+          STAGED_SHA256: ${{ steps.staged.outputs.sha256 }}
+          PART_OUTCOME: ${{ steps.review_part_retry.outcome }}
+          PART_RESULT: ${{ steps.review_part_retry.outcome == 'failure' && steps.review_part_retry.outputs.result || '' }}
+          EMITTED_PACKET: ${{ steps.review_part_retry.outputs.evidence_packet != '' }}
+        run: |
+          set -euo pipefail
+          (cd "${ROOT}" && printf '%s\n' "${STAGED_SHA256}" | sha256sum --check --strict)
+          packet=""
+          if [ "${EMITTED_PACKET}" = "true" ]; then
+            for candidate in "${RUNNER_TEMP}"/mergecraft/*-merge-evidence-packet.json; do
+              [ -f "${candidate}" ] || continue
+              if [ -z "${packet}" ] || [ "${candidate}" -nt "${packet}" ]; then
+                packet="${candidate}"
+              fi
+            done
+          fi
+          attempt="${PART_ATTEMPT:-2}"
+          if [ "${attempt}" != "2" ]; then
+            echo "::error title=mergecraft split review::unexpected retry reservation attempt"; exit 1
+          fi
+          "${RESERVATION_PYTHON}" -I "${ROOT}/split_review.py" record \
+            --part "${PART}" --attempt 2 --packet "${packet}" \
+            --out "${ROOT}/part-${PART}.json"
+      - name: Report retried provider throttling to the reservation service
+        id: throttle_part_retry
+        if: >-
+          always() && needs.review.outputs.split_selected == 'true' &&
+          steps.reserve_retry.outcome == 'success' && steps.record_retry.outcome == 'success'
+        env:
+          RESERVATION_PYTHON: ${{ steps.reservation_runtime.outputs.python }}
+          ROOT: ${{ steps.staged.outputs.root }}
+          PART: ${{ matrix.part }}
+          SPLIT_RESERVATION_URL: ${{ vars.MERGECRAFT_SPLIT_RESERVATION_URL }}
+        run: |
+          set -euo pipefail
+          "${RESERVATION_PYTHON}" -I "${ROOT}/split_review.py" report-throttle \
+            --lease "${ROOT}/lease-${PART}-retry.json" --record "${ROOT}/part-${PART}.json"
+      - name: Fail unless the retried part read all its lines and reached a verdict
+        id: check_part_retry
+        if: always() && steps.reserve_retry.outcome == 'success'
+        continue-on-error: true
+        env:
+          RESERVATION_PYTHON: ${{ steps.reservation_runtime.outputs.python }}
+          PART: ${{ matrix.part }}
+          ROOT: ${{ steps.staged.outputs.root }}
+          HEAD_SHA: ${{ needs.review.outputs.split_head_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          "${RESERVATION_PYTHON}" -I "${ROOT}/split_review.py" check-part --plan "${ROOT}/split-plan.json" \
+            --head "${HEAD_SHA}" --part "${PART}" --record "${ROOT}/part-${PART}.json"
+      - name: Complete the retry admission
+        id: complete_retry
+        if: >-
+          always() && needs.review.outputs.split_selected == 'true' &&
+          steps.reserve_retry.outcome == 'success'
+        env:
+          RESERVATION_PYTHON: ${{ steps.reservation_runtime.outputs.python }}
+          ROOT: ${{ steps.staged.outputs.root }}
+          PART: ${{ matrix.part }}
+          CHECK_OUTCOME: ${{ steps.check_part_retry.outcome }}
+          SPLIT_RESERVATION_URL: ${{ vars.MERGECRAFT_SPLIT_RESERVATION_URL }}
+        run: |
+          set -euo pipefail
+          outcome="unfinished"
+          if [ "${CHECK_OUTCOME:-}" = "success" ]; then outcome="finished"; fi
+          "${RESERVATION_PYTHON}" -I "${ROOT}/split_review.py" complete-run \
+            --lease "${ROOT}/lease-${PART}-retry.json" --outcome "${outcome}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: >-
+          always() && (steps.record.outcome == 'success' || steps.record_retry.outcome == 'success')
+        with:
+          # Not `mergecraft-evidence-*`: the product reads those as a finished
+          # review of the whole pull request, which a part is not.
+          name: mergecraft-split-review-part-${{ matrix.part }}
+          path: ${{ steps.staged.outputs.root }}/part-${{ matrix.part }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+      - name: Fail the part when its review is unfinished after the bounded retry
+        if: always()
+        env:
+          FIRST_CHECK: ${{ steps.check_part.outcome }}
+          RETRY_RESERVED: ${{ steps.reserve_retry.outcome }}
+          RETRY_CHECK: ${{ steps.check_part_retry.outcome }}
+        run: |
+          set -euo pipefail
+          if [ "${FIRST_CHECK:-}" = "success" ]; then exit 0; fi
+          if [ "${RETRY_RESERVED:-}" != "success" ]; then exit 1; fi
+          if [ "${RETRY_CHECK:-}" = "success" ]; then exit 0; fi
+          exit 1
 
   split-integration:
     name: mergecraft split review (integration)
@@ -2210,6 +2374,25 @@ jobs:
           fetch-depth: 0
           # MUST stay false — same Duplicate-header reason as the review job.
           persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+          python-version: "3.12"
+      # Trusted isolated interpreter installed before the reviewer can write
+      # anything: outside the workspace and RUNNER_TEMP, with cryptography pinned
+      # from the lockfile. Nothing is installed or read from the workspace after
+      # the reviewer step starts.
+      - name: Install trusted split reservation interpreter
+        id: reservation_runtime
+        run: |
+          set -euo pipefail
+          root="${HOME}/mergecraft-split-runtime"
+          rm -rf "${root}"
+          mkdir -p "${root}"
+          UV_NO_CONFIG=1 uv venv --python 3.12 "${root}/venv"
+          UV_NO_CONFIG=1 uv pip install --python "${root}/venv/bin/python" \
+            --no-cache "cryptography==51.0.1"
+          echo "python=${root}/venv/bin/python" >> "${GITHUB_OUTPUT}"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: mergecraft-split-review-plan
@@ -2222,19 +2405,21 @@ jobs:
       - name: Stage the plan and prepare the integration request
         id: integration
         env:
-          PR_NUMBER: ${{ needs.split-plan.outputs.pr_number }}
+          RESERVATION_PYTHON: ${{ steps.reservation_runtime.outputs.python }}
+          PR_NUMBER: ${{ needs.split-plan.outputs.pr_number || needs.review.outputs.split_pr_number }}
+          HEAD_SHA: ${{ needs.review.outputs.split_head_sha || github.sha }}
         run: |
           set -euo pipefail
           root="${HOME}/mergecraft-trusted-${GITHUB_RUN_ID}"
           rm -rf "${root}"
           mkdir -p "${root}"
           cp "${RUNNER_TEMP}/split-plan/split-plan.json" scripts/split_review.py "${root}/"
-          python3 -I "${root}/split_review.py" integration-input \
+          "${RESERVATION_PYTHON}" -I "${root}/split_review.py" integration-input \
             --plan "${root}/split-plan.json" --records "${RUNNER_TEMP}/split-parts" \
-            --head "${GITHUB_SHA}" --out "${root}/integration-request.json" \
+            --head "${HEAD_SHA}" --out "${root}/integration-request.json" \
             --schema-out "${root}/integration-schema.json" \
             --prompt-out "${root}/integration-prompt.txt"
-          python3 -I "${root}/split_review.py" integration-payload \
+          "${RESERVATION_PYTHON}" -I "${root}/split_review.py" integration-payload \
             --prompt "${root}/integration-prompt.txt" --pr "${PR_NUMBER}" \
             --out "${root}/integration-payload.json"
           {
@@ -2257,14 +2442,16 @@ jobs:
         id: reserve_integration
         if: needs.review.outputs.split_selected == 'true'
         env:
+          RESERVATION_PYTHON: ${{ steps.reservation_runtime.outputs.python }}
           ROOT: ${{ steps.integration.outputs.root }}
           SPLIT_RESERVATION_URL: ${{ vars.MERGECRAFT_SPLIT_RESERVATION_URL }}
-          SPLIT_ADMISSIONS: ${{ needs.review.outputs.split_admissions }}
+          SPLIT_ADMISSIONS_ENCRYPTED: ${{ needs.review.outputs.split_admissions }}
+          SPLIT_ADMISSIONS_KEY: ${{ secrets.MERGECRAFT_SPLIT_ADMISSIONS_KEY }}
         run: |
           set -euo pipefail
-          python3 -I "${ROOT}/split_review.py" begin-run \
+          "${RESERVATION_PYTHON}" -I "${ROOT}/split_review.py" begin-run \
             --plan "${ROOT}/split-plan.json" --kind integration \
-            --job split-integration --wait-seconds 900 \
+            --job split-integration --wait-seconds 3300 \
             --out "${ROOT}/integration-lease.json"
       - name: mergeCraft PR integration review (OpenCode Go DeepSeek V4.1 Flash)
         id: review_integration
@@ -2298,8 +2485,10 @@ jobs:
         id: record_integration
         if: always() && steps.integration.outcome == 'success'
         env:
+          RESERVATION_PYTHON: ${{ steps.reservation_runtime.outputs.python }}
           ROOT: ${{ steps.integration.outputs.root }}
           STAGED_SHA256: ${{ steps.integration.outputs.sha256 }}
+          HEAD_SHA: ${{ needs.review.outputs.split_head_sha || github.sha }}
           INTEGRATION_OUTCOME: ${{ steps.review_integration.outcome }}
           INTEGRATION_RESULT: ${{ steps.review_integration.outputs.result }}
           EMITTED_PACKET: ${{ steps.review_integration.outputs.evidence_packet != '' }}
@@ -2315,9 +2504,9 @@ jobs:
               fi
             done
           fi
-          python3 -I "${ROOT}/split_review.py" record-integration \
+          "${RESERVATION_PYTHON}" -I "${ROOT}/split_review.py" record-integration \
             --plan "${ROOT}/split-plan.json" --records "${RUNNER_TEMP}/split-parts" \
-            --head "${GITHUB_SHA}" --packet "${packet}" --out "${ROOT}/integration.json"
+            --head "${HEAD_SHA}" --packet "${packet}" --out "${ROOT}/integration.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always() && steps.integration.outcome == 'success' && steps.record_integration.outcome == 'success'
         with:
@@ -2334,6 +2523,7 @@ jobs:
           always() && needs.review.outputs.split_selected == 'true' &&
           steps.reserve_integration.outcome == 'success'
         env:
+          RESERVATION_PYTHON: ${{ steps.reservation_runtime.outputs.python }}
           ROOT: ${{ steps.integration.outputs.root }}
           RECORD_OUTCOME: ${{ steps.record_integration.outcome }}
           SPLIT_RESERVATION_URL: ${{ vars.MERGECRAFT_SPLIT_RESERVATION_URL }}
@@ -2341,7 +2531,7 @@ jobs:
           set -euo pipefail
           outcome="unfinished"
           if [ "${RECORD_OUTCOME:-}" = "success" ]; then outcome="finished"; fi
-          python3 -I "${ROOT}/split_review.py" complete-run \
+          "${RESERVATION_PYTHON}" -I "${ROOT}/split_review.py" complete-run \
             --lease "${ROOT}/integration-lease.json" --outcome "${outcome}"
 
   split-verdict:
@@ -2361,8 +2551,6 @@ jobs:
       actions: read
       # Publish the one review that carries the findings of all parts.
       pull-requests: write
-      # Publish the single mergecraft-approval conclusion for an automatic split.
-      checks: write
     outputs:
       approval_verdict: ${{ steps.verdict.outputs.approval_verdict }}
       approval_head_sha: ${{ steps.verdict.outputs.approval_head_sha }}
@@ -2380,12 +2568,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ needs.split-plan.outputs.pr_number || needs.review.outputs.split_pr_number }}
+          HEAD_SHA: ${{ needs.review.outputs.split_head_sha || github.sha }}
           PARTS_RESULT: ${{ needs.split-part.result }}
           INTEGRATION_RESULT: ${{ needs.split-integration.result }}
         run: |
           set -euo pipefail
           python3 -I scripts/split_review.py verdict --plan "${RUNNER_TEMP}/split/split-plan.json" \
-            --head "${GITHUB_SHA}" --records "${RUNNER_TEMP}/split" --parts-result "${PARTS_RESULT}" \
+            --head "${HEAD_SHA}" --records "${RUNNER_TEMP}/split" --parts-result "${PARTS_RESULT}" \
             --integration-result "${INTEGRATION_RESULT}" \
             --repo "${GITHUB_REPOSITORY}" --pr "${PR_NUMBER}"
 
@@ -2487,6 +2676,35 @@ jobs:
             exit 1
           fi
           echo "mergecraft approval: manual review verdict=success on ${RUN_SHA} (rung=${rung})."
+      - name: Fail when the automatic split review would not approve
+        # Automatic split verdicts come from the same run's split-verdict job
+        # outputs and are judged against the pull_request_target event head.
+        if: >-
+          github.event_name == 'pull_request_target' &&
+          needs.review.outputs.split_selected == 'true' &&
+          needs.changes.outputs.image_only != 'true' && env.HAS_AUTH == 'true'
+        env:
+          RUN_SHA: ${{ github.event.pull_request.head.sha }}
+          REVIEWED_SHA: ${{ needs.split-verdict.outputs.approval_head_sha }}
+          APPROVAL_VERDICT: ${{ needs.split-verdict.outputs.approval_verdict }}
+          APPROVAL_RUNG: split review
+        run: |
+          set -euo pipefail
+          verdict="${APPROVAL_VERDICT:-}"
+          rung="${APPROVAL_RUNG:-none}"
+          if [ -z "${verdict}" ]; then
+            echo "::error title=mergecraft review incomplete::The automatic split review recorded no approval verdict (rung=${rung}). Failing closed."
+            exit 1
+          fi
+          if [ -z "${RUN_SHA:-}" ] || [ "${REVIEWED_SHA:-}" != "${RUN_SHA}" ]; then
+            echo "::error title=mergecraft review on another commit::The automatic split review covered ${REVIEWED_SHA:-no pull request commit}, but this run was for ${RUN_SHA:-an unknown commit} (rung=${rung}). Failing closed."
+            exit 1
+          fi
+          if [ "${verdict}" != "success" ]; then
+            echo "::error title=mergecraft requested changes::The automatic split review verdict is ${verdict} (rung=${rung}). Failing closed."
+            exit 1
+          fi
+          echo "mergecraft approval: automatic split review verdict=success on ${RUN_SHA} (rung=${rung})."
       # A promotion too large for one review ends without a verdict here. A split review
       # of the same commit may then stand in for it: start one, and re-run this job when
       # it has passed. Believed only for `test` into `main`: a manual run uses its own
@@ -2541,14 +2759,15 @@ jobs:
         # finished.
         if: >-
           github.event_name == 'pull_request_target' &&
+          needs.review.outputs.split_selected != 'true' &&
           needs.changes.outputs.image_only != 'true' && env.HAS_AUTH == 'true' &&
           steps.split.outputs.accepted != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          APPROVAL_VERDICT: ${{ needs.review.outputs.split_selected == 'true' && needs.split-verdict.outputs.approval_verdict || needs.review-backstop.outputs.approval_verdict }}
-          APPROVAL_RUNG: ${{ needs.review.outputs.split_selected == 'true' && 'split review' || needs.review-backstop.outputs.approval_rung }}
+          APPROVAL_VERDICT: ${{ needs.review-backstop.outputs.approval_verdict }}
+          APPROVAL_RUNG: ${{ needs.review-backstop.outputs.approval_rung }}
           # Set by the verdict recorder from the same packet, never from PR
           # content: ignore_paths or review_policy only for explicit neutral
           # no-review packets. The current head/run check must corroborate it.

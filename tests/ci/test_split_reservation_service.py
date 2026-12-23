@@ -457,7 +457,7 @@ def test_completed_findings_are_never_retried_and_retry_is_single_use(
         ).status_code
         == 200
     )
-    retry_finished = _begin(client, plan, kind="part", part=1, retry=True, run_attempt="2")
+    retry_finished = _begin(client, plan, kind="part", part=1, retry=True)
     assert retry_finished.status_code == 409
     assert retry_finished.json()["detail"]["code"] == "retry_forbidden"
 
@@ -473,12 +473,12 @@ def test_completed_findings_are_never_retried_and_retry_is_single_use(
         ).status_code
         == 200
     )
-    retried = _begin(client, plan, kind="part", part=2, retry=True, run_attempt="2")
+    retried = _begin(client, plan, kind="part", part=2, retry=True)
     assert retried.status_code == 200, retried.text
     assert retried.json()["retry"] is True
     assert retried.json()["used_runs"] == plan["used_runs_after"] + 1
     # The retry admission is single-use and there is no third attempt token.
-    replay = _begin(client, plan, kind="part", part=2, retry=True, run_attempt="2")
+    replay = _begin(client, plan, kind="part", part=2, retry=True)
     assert replay.status_code == 409
     assert replay.json()["detail"]["code"] == "admission_used"
     third = _begin(client, plan, kind="part", part=2, retry=True, run_attempt="3")
@@ -501,7 +501,7 @@ def test_retry_refused_when_ceiling_has_no_remaining_allowance(tmp_path: Path, k
         ).status_code
         == 200
     )
-    response = _begin(client, plan, kind="part", part=1, retry=True, run_attempt="2")
+    response = _begin(client, plan, kind="part", part=1, retry=True)
     assert response.status_code == 409
     assert response.json()["detail"]["code"] == "ceiling_exceeded"
 
@@ -829,3 +829,76 @@ def test_record_rate_limit_detection_and_plan_digest_exclude_receipt(
     digest = split_review.plan_digest(plan)
     assert split_review.plan_digest({**plan, "reservation": {"x": 1}}) == digest
     assert urllib.parse.urlsplit("https://service.example").hostname == "service.example"
+
+
+def test_client_begin_waits_on_busy_with_only_the_admission_token() -> None:
+    calls: list[urllib.request.Request] = []
+    sleeps: list[float] = []
+
+    def opener(request: urllib.request.Request, timeout: int = 0) -> Any:
+        del timeout
+        calls.append(request)
+        if len(calls) == 1:
+            payload = json.dumps(
+                {"detail": {"code": "concurrency_busy", "message": "wait"}}
+            ).encode("utf-8")
+            raise urllib.error.HTTPError(
+                request.full_url, 409, "conflict", Message(), io.BytesIO(payload)
+            )
+        return _Response({"admitted": True, "reservation_id": "r-1", "execution_attempt": 1})
+
+    def no_oidc(audience: str) -> str:
+        raise AssertionError(f"worker must not request OIDC for {audience}")
+
+    client = split_review.ReservationClient(
+        "https://service.example",
+        "aud",
+        token_provider=no_oidc,
+        opener=opener,
+        sleep=sleeps.append,
+    )
+    result = client.begin(
+        admission_token="ADMISSION_SECRET",
+        change_id=_CHANGE,
+        head_sha=_HEAD,
+        plan_digest_value=_DIGEST,
+        launch_id="launch-1",
+        kind="part",
+        part=1,
+        run_id="1001",
+        run_attempt="1",
+        job="split-part",
+        execution_attempt=1,
+        wait_seconds=5,
+    )
+    assert result["admitted"] is True
+    assert len(calls) == 2
+    assert sleeps == [2.0]
+    auths = [dict(call.header_items()).get("Authorization") for call in calls]
+    assert auths == ["Bearer ADMISSION_SECRET", "Bearer ADMISSION_SECRET"]
+    assert all("OIDC" not in str(call.full_url) for call in calls)
+
+
+def test_cancellation_keeps_spent_budget_and_active_lease(tmp_path: Path, keys: _Keys) -> None:
+    client, store = _client(tmp_path, keys)
+    plan = _reserve(client, keys, parts=2, maxRuns=3, concurrency=2)
+    first = _begin(client, plan, kind="part", part=1)
+    assert first.status_code == 200
+    # A cancelled job never completes or refunds: the run stays spent and its
+    # active lease keeps occupying concurrency.
+    conn = store._connect()
+    try:
+        assert store._used(conn, _REPO, _CHANGE, _HEAD) == 3
+        assert store._active(conn, _REPO, _CHANGE, _HEAD) == 1
+    finally:
+        conn.close()
+    still_active = _begin(client, plan, kind="part", part=1, retry=True)
+    assert still_active.status_code == 409
+    assert still_active.json()["detail"]["code"] == "part_still_active"
+    over_ceiling = client.post(
+        "/v1/split/plans",
+        json=_plan_body(parts=2, maxRuns=24, runId="9000", runAttempt="1"),
+        headers=_auth(keys, run_id="9000", run_attempt="1"),
+    )
+    assert over_ceiling.status_code == 409
+    assert over_ceiling.json()["detail"]["code"] == "ceiling_exceeded"

@@ -47,6 +47,7 @@ dependencies = [
     "defusedxml>=0.7.0,<0.8",
     "tenacity>=9.2.1,<10.0",
     "pyjwt[crypto]>=2.15.0,<3.0",
+    "cryptography>=50.0.0,<52.0",
     "tree-sitter>=0.27.0,<0.28",
     "tree-sitter-python>=0.25.0,<0.26",
     "typing-extensions>=4.16.0,<5.0",

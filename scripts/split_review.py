@@ -34,6 +34,7 @@ copy on a bare runner.
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import hashlib
 import importlib.util
@@ -89,6 +90,8 @@ RESERVATION_SCHEMA_VERSION: Final = 1
 RESERVATION_PLAN_KIND: Final = "mergecraft-split-reservation-plan"
 DEFAULT_RESERVATION_AUDIENCE: Final = "mergecraft-split-reservations"
 RESERVATION_TIMEOUT_SECONDS: Final = 30
+ADMISSIONS_BUNDLE_PREFIX: Final = "mcsa1."
+ADMISSIONS_MIN_KEY_LENGTH: Final = 32
 SIZING_TABLE_SCHEMA_VERSION: Final = 1
 SIZING_TABLE_KIND: Final = "mergecraft-split-sizing-table"
 SIZING_METHOD: Final = "wilson-one-sided-95"
@@ -3045,40 +3048,6 @@ def publish_review(review: dict[str, Any], *, repo: str, pull_number: int) -> No
     raise SplitReviewError(msg)
 
 
-def publish_approval_check(
-    *, repo: str, head_sha: str, verdict: str, run_id: str, run_attempt: str
-) -> None:
-    """Publish the single mergecraft-approval conclusion for an automatic split."""
-    conclusion = {"success": "success", "failure": "failure", "neutral": "neutral"}[verdict]
-    words = {
-        "success": "split review approved",
-        "failure": "split review requested changes",
-        "neutral": "split review is not complete",
-    }
-    payload = {
-        "name": "mergecraft-approval",
-        "head_sha": head_sha,
-        "status": "completed",
-        "conclusion": conclusion,
-        "external_id": f"{run_id}:{run_attempt}",
-        "output": {
-            "title": f"mergecraft split review: {verdict}",
-            "summary": words[verdict],
-        },
-    }
-    done = subprocess.run(
-        ["gh", "api", f"repos/{repo}/check-runs", "--input", "-"],
-        input=json.dumps(payload),
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    if done.returncode != 0:
-        msg = f"the mergecraft-approval conclusion could not be posted: {done.stderr.strip()[:300]}"
-        raise SplitReviewError(msg)
-
-
 # ── accepting a finished run ─────────────────────────────────────────────────
 
 
@@ -3226,6 +3195,62 @@ def _validate_reservation_url(url: str) -> str:
         msg = "the split reservation service endpoint must be a trusted https origin"
         raise SplitReviewError(msg)
     return f"https://{parsed.hostname.lower()}"
+
+
+def _admissions_key_bytes(admissions_key: str) -> bytes:
+    if not isinstance(admissions_key, str) or len(admissions_key) < ADMISSIONS_MIN_KEY_LENGTH:
+        msg = (
+            "the split admissions key must be configured and at least "
+            f"{ADMISSIONS_MIN_KEY_LENGTH} characters"
+        )
+        raise SplitReviewError(msg)
+    return admissions_key.encode("utf-8")
+
+
+def _fernet(admissions_key: str) -> Any:
+    key = _admissions_key_bytes(admissions_key)
+    try:
+        from cryptography.fernet import Fernet
+    except ImportError as err:
+        msg = "the split admissions cryptography runtime is unavailable"
+        raise SplitReviewError(msg) from err
+    derived = base64.urlsafe_b64encode(
+        hashlib.sha256(b"mergecraft-split-admissions:" + key).digest()
+    )
+    return Fernet(derived)
+
+
+def encrypt_admissions(admissions: list[dict[str, Any]], admissions_key: str) -> str:
+    """Encrypt the admission bundle with Fernet under a host-only key."""
+    fernet = _fernet(admissions_key)
+    raw = _canonical_json(admissions).encode("utf-8")
+    token = fernet.encrypt(raw).decode("ascii")
+    return ADMISSIONS_BUNDLE_PREFIX + token
+
+
+def decrypt_admissions(bundle: str, admissions_key: str) -> list[dict[str, Any]]:
+    """Decrypt and authenticate an admission bundle, refusing malformed state."""
+    fernet = _fernet(admissions_key)
+    if not isinstance(bundle, str) or not bundle.startswith(ADMISSIONS_BUNDLE_PREFIX):
+        msg = "the encrypted split admissions bundle is missing or malformed"
+        raise SplitReviewError(msg)
+    token = bundle.removeprefix(ADMISSIONS_BUNDLE_PREFIX)
+    try:
+        from cryptography.fernet import InvalidToken
+
+        raw = fernet.decrypt(token.encode("ascii"))
+    except (InvalidToken, UnicodeEncodeError, ValueError, TypeError) as err:
+        msg = "the encrypted split admissions bundle failed authentication"
+        raise SplitReviewError(msg) from err
+    try:
+        decoded = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as err:
+        msg = "the encrypted split admissions bundle is malformed"
+        raise SplitReviewError(msg) from err
+    if not isinstance(decoded, list):
+        msg = "the encrypted split admissions bundle is malformed"
+        raise SplitReviewError(msg)
+    return [row for row in decoded if isinstance(row, dict)]
 
 
 class ReservationClientError(SplitReviewError):
@@ -3530,6 +3555,7 @@ def build_automatic_plan(
     run_attempt: str,
     credential_present: bool,
     service_url: str,
+    admissions_key: str = "",
     audience: str = DEFAULT_RESERVATION_AUDIENCE,
     job: str = "review",
     client: ReservationClient | None = None,
@@ -3557,6 +3583,17 @@ def build_automatic_plan(
                 "selected": False,
                 "reason": "the split reservation service endpoint is not configured",
                 "code": "service_absent",
+            }
+        try:
+            _admissions_key_bytes(admissions_key)
+        except SplitReviewError:
+            return {
+                "selected": False,
+                "reason": (
+                    "the split admissions encryption key is not configured "
+                    "or is shorter than the required minimum"
+                ),
+                "code": "missing_admissions_key",
             }
         binding = binding_from_base(base, model=model, action_sha=action_sha)
         resolution = resolve_sizing_row(base=base, binding=binding, policy=policy)
@@ -3633,10 +3670,11 @@ def build_automatic_plan(
             }
             for part in plan["parts"]
         ]
+        encrypted = encrypt_admissions(admissions, admissions_key)
         return {
             "selected": True,
             "plan": plan,
-            "admissions": admissions,
+            "admissions": encrypted,
             "matrix": matrix,
             "total": len(matrix),
             "reason": "",
@@ -3900,6 +3938,7 @@ def _cmd_auto_prepare(args: argparse.Namespace) -> int:
         env.get("SPLIT_REVIEWER_CREDENTIAL_PRESENT", args.credential_present) == "true"
     )
     service_url = env.get("SPLIT_RESERVATION_URL", "")
+    admissions_key = env.get("SPLIT_ADMISSIONS_KEY", "")
     audience = env.get("SPLIT_RESERVATION_AUDIENCE") or DEFAULT_RESERVATION_AUDIENCE
     run_id = env.get("GITHUB_RUN_ID", "")
     run_attempt = env.get("GITHUB_RUN_ATTEMPT", "1")
@@ -3931,6 +3970,7 @@ def _cmd_auto_prepare(args: argparse.Namespace) -> int:
         run_attempt=run_attempt,
         credential_present=credential_present,
         service_url=service_url,
+        admissions_key=admissions_key,
         audience=audience,
         job=args.job,
     )
@@ -3949,11 +3989,13 @@ def _cmd_auto_prepare(args: argparse.Namespace) -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(plan), encoding="utf-8")
     matrix = result["matrix"]
-    admissions_json = _canonical_json(result.get("admissions", []))
+    admissions_json = str(result.get("admissions") or "")
+    concurrency = int(plan["reservation"].get("concurrency") or 1)
     _append(
         "GITHUB_OUTPUT",
         f"selected=true\ntotal={len(matrix)}\nmatrix={json.dumps(matrix)}\n"
-        f"admissions={admissions_json}\nreason=\nreason_code=\n",
+        f"admissions={admissions_json}\nconcurrency={concurrency}\n"
+        "reason=\nreason_code=\n",
     )
     _append(
         "GITHUB_STEP_SUMMARY",
@@ -3995,11 +4037,13 @@ def _cmd_begin_run(args: argparse.Namespace) -> int:
             raise SplitReviewError(msg)
         part = args.part
         job = args.job or "split-part"
-        expected = next((row for row in plan["parts"] if row.get("part") == part), None)
-        if expected is None:
+        if next((row for row in plan["parts"] if row.get("part") == part), None) is None:
             msg = f"the plan has no part {part}"
             raise SplitReviewError(msg)
     elif kind == "integration":
+        if args.retry:
+            msg = "only a part can use a retry admission"
+            raise SplitReviewError(msg)
         job = args.job or "split-integration"
     else:
         msg = "kind must be part or integration"
@@ -4011,36 +4055,38 @@ def _cmd_begin_run(args: argparse.Namespace) -> int:
         raise SplitReviewError(msg)
     plan_run_id = str(reservation.get("run_id") or "")
     plan_run_attempt = str(reservation.get("run_attempt") or "")
-    if plan_run_id != run_id:
-        msg = "reservation belongs to another workflow run"
+    if plan_run_id != run_id or plan_run_attempt != run_attempt:
+        msg = "stale admission: the plan belongs to another workflow run or attempt"
         raise SplitReviewError(msg)
     if kind == "integration":
-        if run_attempt != plan_run_attempt:
-            msg = "stale admission: integration belongs to the original workflow attempt"
-            raise SplitReviewError(msg)
         purpose = "integration:initial"
         execution_attempt = 1
-    elif run_attempt == plan_run_attempt:
-        purpose = f"part:{part}:initial"
-        execution_attempt = 1
-    elif plan_run_attempt.isdigit() and run_attempt == str(int(plan_run_attempt) + 1):
+    elif args.retry:
         purpose = f"part:{part}:retry"
         execution_attempt = 2
     else:
-        msg = "stale admission: this workflow attempt has no part admission"
-        raise SplitReviewError(msg)
-    raw_admissions = os.environ.get("SPLIT_ADMISSIONS", "")
+        purpose = f"part:{part}:initial"
+        execution_attempt = 1
+    bundle = os.environ.get("SPLIT_ADMISSIONS_ENCRYPTED", "")
+    key = os.environ.get("SPLIT_ADMISSIONS_KEY", "")
+    admitted: Any = None
     try:
-        admitted = json.loads(raw_admissions)
-    except ValueError as err:
-        msg = "the single-use admissions are missing or malformed"
-        raise SplitReviewError(msg) from err
+        admitted = decrypt_admissions(bundle, key)
+    except SplitReviewError:
+        admitted = None
     if not isinstance(admitted, list):
-        msg = "the single-use admissions are missing or malformed"
+        msg = "the encrypted single-use admissions are missing, malformed or unreadable"
         raise SplitReviewError(msg)
     token = ""
     for row in admitted:
-        if isinstance(row, Mapping) and row.get("purpose") == purpose:
+        if (
+            isinstance(row, Mapping)
+            and row.get("purpose") == purpose
+            and (
+                kind == "integration"
+                or (isinstance(row.get("part"), int) and row.get("part") == part)
+            )
+        ):
             value = row.get("token")
             if isinstance(value, str) and value:
                 token = value
@@ -4251,19 +4297,6 @@ def _cmd_verdict(args: argparse.Namespace) -> int:
     print(f"combined verdict: {verdict}")
     if verdict != "neutral":
         publish_review(review, repo=args.repo, pull_number=args.pr)
-    if plan.get("automatic") is True:
-        run_id = os.environ.get("GITHUB_RUN_ID", "")
-        run_attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
-        if not run_id.isdigit() or not run_attempt.isdigit():
-            msg = "automatic split verdict requires GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT"
-            raise SplitReviewError(msg)
-        publish_approval_check(
-            repo=args.repo,
-            head_sha=plan["head_sha"],
-            verdict=verdict,
-            run_id=run_id,
-            run_attempt=run_attempt,
-        )
     _append(
         "GITHUB_OUTPUT",
         f"approval_verdict={verdict}\napproval_head_sha={plan['head_sha']}\n",
@@ -4385,6 +4418,7 @@ def _parser() -> argparse.ArgumentParser:
     begin_run.add_argument("--kind", required=True, choices=("part", "integration"))
     begin_run.add_argument("--part", type=int)
     begin_run.add_argument("--job", default="")
+    begin_run.add_argument("--retry", action="store_true")
     begin_run.add_argument("--wait-seconds", type=int, default=0)
     begin_run.add_argument("--out", required=True)
     begin_run.set_defaults(run=_cmd_begin_run)
