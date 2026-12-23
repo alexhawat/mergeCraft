@@ -8,8 +8,9 @@ pins:
 
 (a) every 422 logs the redacted response body at warning level, naming the
     pull number and the attempted event;
-(b) a 422 that neither path can recover from still lands as a bare COMMENT
-    review via the last-resort fallback;
+(b) a 422 that neither path can recover from keeps the requested event: a
+    REQUEST_CHANGES rejection is never silently republished as COMMENT, and the
+    publication fails (the run then reads inconclusive);
 (c) an over-long review body is truncated with a visible marker before
     posting, and the truncation is logged.
 
@@ -97,20 +98,20 @@ class _RejectsEventGitHub(RecordingGitHub):
 
 
 @pytest.mark.asyncio
-async def test_non_comments_422_lands_as_a_comment_review(tmp_path: Path) -> None:
-    """Task 4b — an ``event``-rejection 422 (not a comments-anchor 422) still recovers."""
+async def test_non_comments_422_keeps_the_requested_event(tmp_path: Path) -> None:
+    """Task 4b — an ``event``-rejection 422 never changes the event silently."""
     github = _RejectsEventGitHub(loop_guard=20)
     ctx = _ctx(tmp_path, github)
     payload = {"event": "REQUEST_CHANGES", "body": "Blocking issue found."}
 
-    result, _approve_fallback = await _create_github_review_with_anchor_recovery(
-        ctx, pull_number=7, payload=payload
-    )
+    with pytest.raises(httpx.HTTPStatusError):
+        await _create_github_review_with_anchor_recovery(ctx, pull_number=7, payload=payload)
 
-    assert result["state"] == "COMMENTED"
-    final = github.review_payloads[-1]
-    assert final["event"] == "COMMENT"
-    assert "comments" not in final
+    assert [row["event"] for row in github.review_payloads] == [
+        "REQUEST_CHANGES",
+        "REQUEST_CHANGES",
+    ]
+    assert all("comments" not in row for row in github.review_payloads)
     assert ctx.tool_state.review_comment_fallback_applied is True
 
 

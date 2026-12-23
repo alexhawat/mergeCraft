@@ -25,6 +25,7 @@ from mergecraft.findings.agent_adapter import (
     coerce_agent_finding,
     normalize_agent_findings_via_pipeline,
 )
+from mergecraft.mcp.inline_anchors import valid_finding_line
 from mergecraft.mcp.shared import ToolClass, ToolRefusedError, execute, tool
 from mergecraft.mcp.tool_state import TerminalSubmission, ToolState, primary_repo_state
 from mergecraft.modes._api_only_scope import API_ONLY_SCOPE
@@ -433,8 +434,13 @@ async def validate_review_scope_evidence(
     *,
     diff_path: str,
     head_sha: str,
-) -> None:
-    """Validate diff evidence and PR-head binding before scope is recorded (D4)."""
+) -> str:
+    """Validate diff evidence and PR-head binding before scope is recorded (D4).
+
+    Returns the lower-case API head SHA the evidence was validated against, so a
+    caller that records review scope can bind the run to the exact commit it
+    checked instead of leaving the checkout unbound.
+    """
     path = confine_diff_path(ctx, diff_path)
     if not path.is_file():
         msg = f"diff_path does not exist: {diff_path}"
@@ -454,6 +460,7 @@ async def validate_review_scope_evidence(
     if head_sha.strip().lower() != api_head:
         msg = f"head_sha {head_sha!r} does not match the PR head {api_head!r} from the API"
         raise ValueError(msg)
+    return api_head
 
 
 async def reject_diff_that_does_not_match_the_pr(
@@ -1058,12 +1065,35 @@ def validate_submission(
     return SubmissionValidation(accepted=True, rejection_reason=None)
 
 
+_LINE_FIELD_KEYS: tuple[str, ...] = ("line", "start_line", "end_line")
+
+
+def _line_field_error(index: int, key: str, value: object) -> str:
+    return (
+        f"findings[{index}]: {key} must be an integer >= 1, got {value!r}; "
+        "omit line for a file-level finding"
+    )
+
+
+def _validate_finding_line_fields(item: object, index: int) -> None:
+    """Refuse a present line field that is not an integer >= 1 (D9)."""
+    if not isinstance(item, dict):
+        return
+    for key in _LINE_FIELD_KEYS:
+        if key not in item:
+            continue
+        if valid_finding_line(item[key]) is None:
+            msg = _line_field_error(index, key, item[key])
+            raise ValueError(msg)
+
+
 def _sanitize_submit_findings(raw: list[object]) -> list[Any]:
     """Drop malformed draft rows instead of failing the whole terminal submit."""
     from pydantic import ValidationError
 
     coerced: list[Any] = []
     for index, item in enumerate(raw):
+        _validate_finding_line_fields(item, index)
         if isinstance(item, dict) and item.get("raised_by") is not None:
             msg = (
                 f"findings[{index}]: raised_by is server-stamped and must not "
@@ -1638,7 +1668,9 @@ def submit_review_verdict_tool(ctx: ToolContext) -> ToolSpec:
                         "type": "object",
                         "properties": {
                             "path": {"type": "string"},
-                            "line": {"type": "number"},
+                            "line": {"type": "integer", "minimum": 1},
+                            "start_line": {"type": "integer", "minimum": 1},
+                            "end_line": {"type": "integer", "minimum": 1},
                             "severity": {
                                 "type": "string",
                                 "enum": list(FINDING_SEVERITIES),
@@ -1664,14 +1696,7 @@ def establish_review_scope_tool(ctx: ToolContext) -> ToolSpec:
     async def _run(params: dict[str, Any]) -> dict[str, Any]:
         diff_path = str(params["diff_path"])
         head_sha = str(params["head_sha"])
-        await validate_review_scope_evidence(ctx, diff_path=diff_path, head_sha=head_sha)
-        # Bind the head this route proved. The validator refuses a head that does
-        # not match the pull request's head from the API, so a verdict accepted
-        # after this call is recorded against a real reviewed commit instead of
-        # an unbound ``None`` that only the publisher's clamp would contain.
-        primary = primary_repo_state(ctx.tool_state)
-        if not primary.checkout_sha:
-            primary.checkout_sha = head_sha.strip().lower()
+        api_head = await validate_review_scope_evidence(ctx, diff_path=diff_path, head_sha=head_sha)
         # Only this route takes the diff from the caller. ``get_commit_info``
         # builds its own from the commit API, so there is nothing to authenticate
         # there — re-checking it would demand a single commit cover every file in
@@ -1681,6 +1706,15 @@ def establish_review_scope_tool(ctx: ToolContext) -> ToolSpec:
             await reject_diff_that_does_not_match_the_pr(
                 ctx, diff_path=diff_path, pull_number=int(pull_number)
             )
+        # Bind the head this route proved. The validator refuses a head that does
+        # not match the pull request's head from the API, so a verdict accepted
+        # after this call is recorded against a real reviewed commit instead of
+        # an unbound ``None``. An earlier route's binding is kept: this is the
+        # one binding on this route, and it is what makes publication fail closed
+        # and idempotent (a second publish for the same commit is a no-op).
+        primary = primary_repo_state(ctx.tool_state)
+        if not primary.checkout_sha:
+            primary.checkout_sha = api_head
         register_review_scope(ctx.tool_state, diff_path=diff_path, provenance="local-diff")
         return {
             "diffPath": diff_path,

@@ -29,7 +29,7 @@ These codes apply to `mergecraft review` and the hidden `diff-review` alias.
 | `10` | `CLI_FINDINGS_EXIT_CODE` | `failed` (findings only) | Non-blocking findings on an otherwise successful review. |
 | `11` | `CLI_BLOCKED_EXIT_CODE` | `failed` (blocked) | Blocking-severity findings — merge gate should fail. |
 | `12` | `CLI_FAILED_EXIT_CODE` | `failed` | Review failed without classified findings. |
-| `20` | `CLI_INCONCLUSIVE_EXIT_CODE` | `inconclusive` | Review could not reach a verdict, including a run whose model chain ended without a usable review (for example, the model selected no mode). |
+| `20` | `CLI_INCONCLUSIVE_EXIT_CODE` | `inconclusive` | Review could not reach a verdict, including a run whose model chain ended without a usable review (for example, the model selected no mode), or the review could not be published as decided (no reviewed commit was bound to the run, or GitHub changed the review event). |
 | `30` | `CLI_CONFIGURATION_EXIT_CODE` | `configuration_error` | Invalid repo config, missing required paths, or other setup errors. |
 | `40` | `CLI_INFRA_EXIT_CODE` | `infra_error` | Provider / credential / runtime infrastructure failure, or a failure to write the findings file. |
 | `50` | `CLI_TIMEOUT_EXIT_CODE` | `timed_out` | Run exceeded its budget or wall-clock timeout. |

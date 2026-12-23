@@ -335,6 +335,39 @@ def inline_fingerprints(payload: dict[str, Any]) -> set[str]:
     return found
 
 
+def review_outcome(ctx: ToolContext) -> Any:
+    """Classify this run's outcome through the production publication classifier.
+
+    Reads the run's real terminal-publication state (the receipt, the failed
+    flag, the mismatch flag) and feeds it to ``main_outcome._classify_outcome``
+    exactly as the Action does, so a test asserts the outcome a user would see.
+    """
+    from mergecraft.agents.shared import AgentResult
+    from mergecraft.main_outcome import _classify_outcome
+    from mergecraft.review.terminal_publication import resolve_terminal_publication
+
+    result = AgentResult(success=True, output="ok", terminal_submission_received=True)
+    resolution = resolve_terminal_publication(
+        ctx.tool_state,
+        result=result,
+        verdict_protocol="enforce",
+        mode="Review",
+    )
+    outcome, _reason = _classify_outcome(
+        result=result,
+        setup_reason="",
+        setup_policy="fail",
+        prep_reason=None,
+        mode="Review",
+        verdict_protocol="enforce",
+        terminal_publication_failed=resolution.terminal_publication_failed,
+        terminal_publication_receipt=resolution.terminal_publication_receipt,
+        terminal_publication_mismatch=resolution.terminal_publication_mismatch,
+        terminal_publication_unproven=resolution.terminal_publication_unproven,
+    )
+    return outcome
+
+
 __all__ = [
     "APP_DIFF",
     "HEAD_SHA",
@@ -344,6 +377,7 @@ __all__ = [
     "inline_fingerprints",
     "publication_ctx",
     "record_accepted",
+    "review_outcome",
     "review_thread",
     "run_ctx_for",
     "submission_fingerprints",

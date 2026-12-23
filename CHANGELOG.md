@@ -142,6 +142,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The comments on this repository's advisory Sonnet review job no longer say
   the pinned Action ignores `review_event`.
 
+- A review is published only on the commit it reviewed and once per commit, and an
+  approval from a run that then failed is dismissed. GitHub's validation errors keep the
+  inline comments it accepts and never change the review event silently. Invalid finding
+  lines are refused at submission and published file-level instead of stopping
+  publication. Rate-limited review writes are retried within a bound. Check summaries and
+  inline comments are capped with a visible truncation note.
+
 ### Internal
 
 - Dependabot pull requests no longer wait for a human code-owner review.
