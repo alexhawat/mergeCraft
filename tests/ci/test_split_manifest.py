@@ -803,6 +803,36 @@ def test_renamed_file_keeps_base_import_evidence_and_crossing_edge(
     assert files["new_mod.py"]["edges"] == "known"
 
 
+def test_consumer_index_keeps_aliases_and_skips_unrelated_trees(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = _manifest_module()
+    original = module._symbol_references
+    visited: list[str] = []
+
+    def track(tree: Any, path: str, *args: Any, **kwargs: Any) -> Any:
+        visited.append(path)
+        return original(tree, path, *args, **kwargs)
+
+    monkeypatch.setattr(module, "_symbol_references", track)
+    core = "pkg/core.py"
+    diff, parts = _parts((core, 120), ("pkg/other.py", 120))
+    manifest = _build(
+        parts=parts,
+        diff_text=diff,
+        changed_paths=[core, "pkg/other.py"],
+        base_files={core: "def calculate(a): return a\n"},
+        head_files={
+            core: "def calculate(a): return a + 1\n",
+            "pkg/alias.py": "from .core import calculate as calc\n",
+            "pkg/unrelated.py": "from pkg.core import other\n",
+            "pkg/wrong.py": "from pkg.other import calculate\n",
+        },
+    )
+    assert visited == ["pkg/alias.py", "pkg/wrong.py"]
+    assert manifest["unchanged_consumers"][0]["consumers"] == [{"path": "pkg/alias.py", "line": 1}]
+
+
 def test_unchanged_consumer_matches_common_import_forms() -> None:
     core = "pkg/core.py"
     diff, parts = _parts((core, 120), ("pkg/other.py", 120))
