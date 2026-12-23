@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from typing import Any, cast
 
 import pytest
@@ -77,6 +78,47 @@ def _seeded_findings(case: Any) -> list[dict[str, object]]:
         }
         for finding in case.expected_findings
     ]
+
+
+def _apply_unified_diff(diff: str, base_text: str) -> str:
+    """Apply one file's unified diff to its base text, checking every old line."""
+    base_lines = base_text.splitlines(keepends=True)
+    lines = diff.splitlines(keepends=True)
+    patched = list(base_lines)
+    index = 1
+    while index < len(lines):
+        line = lines[index]
+        if not line.startswith("@@"):
+            index += 1
+            continue
+        hunk = re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
+        if hunk is None:
+            raise ValueError(f"malformed hunk header: {line!r}")
+        old_start = int(hunk.group(1))
+        new_start = int(hunk.group(3))
+        new_count = int(hunk.group(4) or "1")
+        index += 1
+        cursor = old_start - 1
+        out: list[str] = []
+        while index < len(lines) and not lines[index].startswith("@@"):
+            entry = lines[index]
+            index += 1
+            if entry.startswith(" "):
+                if base_lines[cursor] != entry[1:]:
+                    raise ValueError(f"context mismatch at {cursor + 1}")
+                cursor += 1
+                out.append(entry[1:])
+            elif entry.startswith("-"):
+                if base_lines[cursor] != entry[1:]:
+                    raise ValueError(f"removed line mismatch at {cursor + 1}")
+                cursor += 1
+            elif entry.startswith("+"):
+                out.append(entry[1:])
+        if len(out) != new_count:
+            raise ValueError("new hunk line count mismatch")
+        patched[new_start - 1 : new_start - 1 + new_count] = out
+        base_lines = list(patched)
+    return "".join(patched)
 
 
 def _build_observations(
@@ -574,3 +616,162 @@ def test_rollout_docs_and_eval_readme_describe_the_pending_record() -> None:
     lowered = readme.lower()
     assert "paired boundary" in lowered
     assert "rollout" in lowered
+
+
+# ── Corpus distinctness, diff applicability and hardening regressions ───────
+
+
+def test_boundary_corpus_has_no_normalized_seed_clones() -> None:
+    _rollout()
+    corpus = _corpus()
+    normalized_diffs = [re.sub(r"\d+", "#", case.diff) for case in corpus.cases]
+    assert len(set(normalized_diffs)) == len(corpus.cases) == 40
+    normalized_payloads = [
+        re.sub(
+            r"\d+",
+            "#",
+            "\n".join(
+                [
+                    case.diff,
+                    case.seeded_interaction,
+                    *[f"{item.path}\n{item.content}" for item in case.files],
+                ]
+            ),
+        )
+        for case in corpus.cases
+    ]
+    assert len(set(normalized_payloads)) == len(corpus.cases) == 40
+
+
+def test_boundary_case_diffs_apply_to_recorded_base_files() -> None:
+    _rollout()
+    corpus = _corpus()
+    problems: list[str] = []
+    for case in corpus.cases:
+        files = {item.path: item.content for item in case.files}
+        sections = re.split(r"(?m)^diff --git ", case.diff)[1:]
+        changed_paths: list[str] = []
+        for section in sections:
+            lines = section.splitlines(keepends=True)
+            match = re.search(r" b/(\S+)", lines[0])
+            if match is None:
+                problems.append(f"{case.id}: malformed diff header")
+                continue
+            path = match.group(1)
+            changed_paths.append(path)
+            if path not in files:
+                problems.append(f"{case.id}: changed path {path} has no base file content")
+                continue
+            try:
+                after = _apply_unified_diff("diff --git " + section, files[path])
+            except (ValueError, IndexError):
+                problems.append(f"{case.id}: diff does not apply to {path}")
+                continue
+            if after == files[path]:
+                problems.append(f"{case.id}: diff leaves {path} unchanged")
+        if not changed_paths:
+            problems.append(f"{case.id}: has no changed paths")
+    assert not problems, "\n".join(problems)
+
+
+def test_incompatible_migrations_include_unchanged_broken_readers() -> None:
+    _rollout()
+    corpus = _corpus()
+    migration_cases = [
+        case
+        for case in corpus.cases
+        if case.category == "incompatible_migration" and case.unchanged_reader is not None
+    ]
+    assert len(migration_cases) >= 5
+    problems: list[str] = []
+    for case in migration_cases:
+        reader = case.unchanged_reader or ""
+        files = {item.path: item.content for item in case.files}
+        changed_paths = set(re.findall(r"^\+\+\+ b/(\S+)$", case.diff, flags=re.MULTILINE))
+        if reader not in files:
+            problems.append(f"{case.id}: missing unchanged reader context")
+        if reader in changed_paths:
+            problems.append(f"{case.id}: unchanged reader is in the diff")
+        if reader not in case.seeded_interaction:
+            problems.append(f"{case.id}: interaction does not name the unchanged reader")
+    assert not problems, "\n".join(problems)
+
+
+def test_readiness_rejects_bare_forged_criteria_without_observations() -> None:
+    _rollout()
+    corpus = _corpus()
+    live = _live_quality(corpus)
+    forged = copy.deepcopy(live)
+    forged["criteria"] = {
+        "paired_margin_met": True,
+        "boundary_recall_met": True,
+        "zero_incomplete_approvals_met": True,
+        "pass": True,
+    }
+    forged.pop("observations")
+    record = _readiness(forged)
+    assert record["promotion_eligible"] is False
+    assert record["status"] == "pending"
+    reasons = " ".join(record["reasons"]).lower()
+    assert "missing" in reasons
+    assert "observations" in reasons
+
+    failing = copy.deepcopy(live)
+    failing["observations"][0]["findings"] = []
+    record = _readiness(failing)
+    assert record["promotion_eligible"] is False
+    assert record["status"] == "pending"
+    assert "inconsistent" in " ".join(record["reasons"]).lower()
+
+
+def test_readiness_rejects_incomplete_or_retagged_recorded_evidence() -> None:
+    _rollout()
+    corpus = _corpus()
+    live = _live_quality(corpus)
+
+    short = copy.deepcopy(live)
+    short["observations"] = short["observations"][:-1]
+    record = _readiness(short)
+    assert record["status"] == "pending"
+    assert record["promotion_eligible"] is False
+    assert "incomplete" in " ".join(record["reasons"]).lower()
+
+    bad_denominator = copy.deepcopy(live)
+    bad_denominator["paired"]["severe_denominator"] = 0
+    record = _readiness(bad_denominator)
+    assert record["status"] == "pending"
+    assert "inconsistent" in " ".join(record["reasons"]).lower()
+
+    bad_binding = copy.deepcopy(live)
+    bad_binding["binding"]["action_image"] = "sha256:" + "d" * 64
+    record = _readiness(bad_binding)
+    assert record["status"] == "pending"
+    assert "binding" in " ".join(record["reasons"]).lower()
+
+    no_date = copy.deepcopy(live)
+    no_date["measured_at"] = None
+    record = _readiness(no_date)
+    assert record["status"] == "pending"
+    assert "date" in " ".join(record["reasons"]).lower()
+
+    retagged = copy.deepcopy(live)
+    retagged["source"] = "synthetic_fixture"
+    record = _readiness(retagged)
+    assert record["status"] == "pending"
+    assert "synthetic" in " ".join(record["reasons"]).lower()
+
+    synthetic_label = copy.deepcopy(live)
+    synthetic_label["synthetic"] = True
+    record = _readiness(synthetic_label)
+    assert record["status"] == "pending"
+    assert "synthetic" in " ".join(record["reasons"]).lower()
+
+    missing_artifacts = _readiness(live, source_artifacts=[])
+    assert missing_artifacts["status"] == "pending"
+    assert "artifacts" in " ".join(missing_artifacts["reasons"]).lower()
+
+    wrong_counts = copy.deepcopy(live)
+    wrong_counts["changes"] = 39
+    record = _readiness(wrong_counts)
+    assert record["status"] == "pending"
+    assert record["promotion_eligible"] is False
