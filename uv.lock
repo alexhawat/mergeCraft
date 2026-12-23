@@ -1498,6 +1498,8 @@ version = "0.1.0a10.dev0"
 source = { editable = "." }
 dependencies = [
     { name = "anyio" },
+    { name = "cryptography", version = "50.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "cryptography", version = "51.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "defusedxml" },
     { name = "fastapi" },
     { name = "httpcore" },
@@ -1565,6 +1567,7 @@ requires-dist = [
     { name = "ast-grep-cli", marker = "extra == 'dev'", specifier = "==0.51.4" },
     { name = "bandit", extras = ["toml"], marker = "extra == 'dev'", specifier = "==1.9.4" },
     { name = "basedpyright", marker = "extra == 'dev'", specifier = "==1.40.2" },
+    { name = "cryptography", specifier = ">=50.0.0,<52.0" },
     { name = "defusedxml", specifier = ">=0.7.0,<0.8" },
     { name = "fastapi", specifier = ">=0.168.0,<0.169" },
     { name = "httpcore", specifier = ">=1.0.9,<1.1" },

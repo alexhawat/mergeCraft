@@ -1388,16 +1388,28 @@ def test_a_split_run_replaces_the_usual_reviewers_and_never_runs_on_a_pull_reque
     assert "!inputs.split_parts &&" in job(doc, "review")["if"]
     plan_if = job(doc, "split-plan")["if"]
     assert "github.event_name == 'workflow_dispatch' && inputs.split_parts &&" in plan_if
-    assert job(doc, "split-part")["needs"] == "split-plan"
+    # Automatic split runs through the trusted pull_request_target review job;
+    # manual split_parts dispatches keep the split-plan path.
+    part = job(doc, "split-part")
+    assert set(part["needs"]) == {"split-plan", "review"}
+    part_if = " ".join(str(part["if"]).split())
+    assert "github.event_name == 'workflow_dispatch' && inputs.split_parts" in part_if
+    assert "needs.review.outputs.split_selected == 'true'" in part_if
 
 
 def test_a_part_cannot_post_or_approve() -> None:
     doc = load_workflow(_WORKFLOW)
     assert set(job(doc, "split-part")["permissions"].values()) == {"read"}
-    step = _step("split-part", uses="alexhawat/mergeCraft@")
-    assert step["with"]["token"] == "${{ github.token }}"
-    assert step["with"]["status_checks"] == "disabled"
-    assert step["with"]["model_pin"] == "enabled"
+    steps = [
+        step
+        for step in job(doc, "split-part")["steps"]
+        if isinstance(step.get("uses"), str) and step["uses"].startswith("alexhawat/mergeCraft@")
+    ]
+    assert len(steps) == 2
+    for step in steps:
+        assert step["with"]["token"] == "${{ github.token }}"
+        assert step["with"]["status_checks"] == "disabled"
+        assert step["with"]["model_pin"] == "enabled"
     assert "secrets.MERGECRAFT_APP" not in json.dumps(job(doc, "split-part"))
     uploads = _step("split-part", uses="actions/upload-artifact@")
     assert not uploads["with"]["name"].startswith("mergecraft-evidence-")
@@ -1410,12 +1422,21 @@ def test_only_the_verdict_job_can_write_to_the_pull_request() -> None:
         "actions": "read",
         "pull-requests": "write",
     }
-    assert "write" not in job(doc, "split-plan")["permissions"].values()
+    for name in ("split-plan", "split-part", "split-integration"):
+        permissions = job(doc, name)["permissions"]
+        assert "write" not in permissions.values(), f"{name} gained a write scope: {permissions}"
+        assert "id-token" not in permissions, f"{name} must not request OIDC: {permissions}"
 
 
 def test_the_part_steps_use_the_pinned_action() -> None:
     pin = load_workflow(_WORKFLOW)["env"]["MERGECRAFT_ACTION_SHA"]
-    assert _step("split-part", uses="alexhawat/mergeCraft@")["uses"].endswith(f"@{pin}")
+    steps = [
+        step
+        for step in job(load_workflow(_WORKFLOW), "split-part")["steps"]
+        if isinstance(step.get("uses"), str) and step["uses"].startswith("alexhawat/mergeCraft@")
+    ]
+    assert len(steps) == 2
+    assert all(step["uses"].endswith(f"@{pin}") for step in steps)
 
 
 def test_the_gate_judges_the_combined_verdict() -> None:
@@ -2199,7 +2220,7 @@ def test_integration_record_cli_binds_request_and_keeps_structured_result(
 def test_integration_job_is_read_only_staged_and_uses_the_pinned_action() -> None:
     doc = load_workflow(_WORKFLOW)
     integration = job(doc, "split-integration")
-    assert set(integration["needs"]) == {"split-plan", "split-part"}
+    assert set(integration["needs"]) == {"split-plan", "split-part", "review"}
     assert integration["permissions"] == {
         "contents": "read",
         "actions": "read",
@@ -2218,7 +2239,8 @@ def test_integration_job_is_read_only_staged_and_uses_the_pinned_action() -> Non
     assert action["with"]["prompt"] == "${{ steps.integration.outputs.payload }}"
     assert action["with"]["output_schema"] == "${{ steps.integration.outputs.schema }}"
     prepare = _step("split-integration", name="Stage the plan and prepare the integration request")
-    assert "python3 -I" in prepare["run"]
+    assert '"${RESERVATION_PYTHON}" -I' in prepare["run"]
+    assert "RESERVATION_PYTHON" in prepare["env"]
     assert "integration-input" in prepare["run"]
     assert "integration-payload" in prepare["run"]
     record = _step("split-integration", name="Record the integration result")
@@ -2975,8 +2997,10 @@ def test_workflow_staging_shell_emits_standalone_delimiters_and_valid_json(
             "HOME": str(tmp_path / "home"),
             "RUNNER_TEMP": str(runner_temp),
             "GITHUB_RUN_ID": "424242",
-            "GITHUB_SHA": _HEAD,
+            "GITHUB_SHA": _OTHER,
+            "HEAD_SHA": _HEAD,
             "PR_NUMBER": "7",
+            "RESERVATION_PYTHON": "python3",
             "GITHUB_OUTPUT": str(output),
         },
         capture_output=True,
