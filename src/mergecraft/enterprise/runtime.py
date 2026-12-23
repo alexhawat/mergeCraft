@@ -108,13 +108,10 @@ def _write_ca_bundle(ca_path: Path) -> Path:
         raise CustomCAError(msg) from exc
     parts = [part.rstrip(b"\n") for part in (default_ca_pem(), custom) if part.strip()]
     payload = b"\n".join(parts) + b"\n"
-    raw_temp = os.environ.get("MERGECRAFT_TEMP_DIR")
-    if raw_temp:
-        directory = Path(raw_temp)
-    else:
-        from mergecraft.utils.git_setup import create_temp_directory
+    from mergecraft.utils.git_setup import create_temp_directory, created_temp_directory
 
-        directory = Path(create_temp_directory())
+    existing = created_temp_directory()
+    directory = Path(existing) if existing else Path(create_temp_directory())
     directory.mkdir(parents=True, exist_ok=True)
     descriptor, name = tempfile.mkstemp(
         prefix="mergecraft-ca-",
