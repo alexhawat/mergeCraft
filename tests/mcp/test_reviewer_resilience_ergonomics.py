@@ -1,4 +1,4 @@
-"""Plan 13 W1.2 — git tool ergonomics RED contracts (green after W3)."""
+"""Plan 13 W1.2 — git tool ergonomics RED contracts (green after wave W3)."""
 
 from __future__ import annotations
 
@@ -118,17 +118,18 @@ async def test_config_list_refused_or_omits_credential_keys(
 
     result = await git_tool(git_ctx(tmp_path)).execute({"command": "config", "args": ["--list"]})
 
+    assert not result.is_error or recorder.calls == []
     if result.is_error:
-        assert recorder.calls == []
         return
 
     output = json.loads(result.content[0]["text"])["output"]
-    for line in output.splitlines():
-        if "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        assert not _is_denied_config_key(key), f"credential key leaked in --list: {key}={value}"
-        assert "Authorization: Basic deadbeef" not in value
+    entries = [line.partition("=") for line in output.splitlines() if "=" in line]
+    leaks = [
+        (key, value)
+        for key, _, value in entries
+        if _is_denied_config_key(key) or "Authorization: Basic deadbeef" in value
+    ]
+    assert not leaks, f"credential key leaked in --list: {leaks}"
 
 
 _LOWERCASE_EXTRAHEADER_KEY = "http.https://github.com/.extraheader"

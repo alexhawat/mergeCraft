@@ -80,8 +80,7 @@ def test_symlinked_record_file_is_refused(
 
     assert target.read_text(encoding="utf-8") == "untouched\n"
     assert sorted(path.name for path in outside.iterdir()) == ["target"]
-    if linked_name != ".analyzers.lock.staging":
-        assert warnings_sink
+    assert linked_name == ".analyzers.lock.staging" or warnings_sink
 
 
 def test_plain_record_directory_still_round_trips(tmp_path: Path) -> None:
@@ -168,13 +167,10 @@ def test_staging_directory_skips_write_without_changing_record(
 
     assert marker.read_text(encoding="utf-8") == "untouched\n"
     assert list(staging.iterdir()) == [marker]
-    if existing_record:
-        assert lock_path.read_bytes() == before
-        assert read_lock(lock_path) == [_ENTRY]
-    else:
-        assert not lock_path.exists()
-        assert read_lock(lock_path) == []
-        assert lock_digest(lock_path) == "empty"
+    assert not existing_record or lock_path.read_bytes() == before
+    assert read_lock(lock_path) == ([_ENTRY] if existing_record else [])
+    assert existing_record or not lock_path.exists()
+    assert existing_record or lock_digest(lock_path) == "empty"
     assert any("lock record not written" in line for line in warnings_sink)
 
 
@@ -229,8 +225,7 @@ def test_fifo_record_is_refused_without_blocking(
     os.mkfifo(repo / ".mergecraft" / name)
     lock_path = repo / ".mergecraft" / "analyzers.lock"
 
-    if name == "analyzers.lock":
-        assert read_lock(lock_path) == []
+    assert name != "analyzers.lock" or read_lock(lock_path) == []
     write_lock(lock_path, [_ENTRY], merge=True)
 
     assert warnings_sink

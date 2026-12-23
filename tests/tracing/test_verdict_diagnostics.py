@@ -63,7 +63,7 @@ def _attrs_from_helper(diagnostic: Any, *, summary: str) -> dict[str, Any]:
     """
     from mergecraft.mcp.verdict import span_attrs_for_verdict_diagnostic
 
-    raw = span_attrs_for_verdict_diagnostic(diagnostic, summary=summary)
+    raw: Any = span_attrs_for_verdict_diagnostic(diagnostic, summary=summary)
     attrs = raw[0] if isinstance(raw, tuple) else raw
     if not isinstance(attrs, dict):
         msg = (
@@ -88,6 +88,7 @@ def test_each_diagnostic_reaches_the_span() -> None:
     )
     assert {member.name for member in VerdictDiagnostic} == set(_CLOSED_DIAGNOSTICS)
 
+    assert VerdictDiagnostic
     for member in VerdictDiagnostic:
         attrs = _attrs_from_helper(member, summary=f"diagnostic={member.value}")
         assert _diagnostic_on_attrs(attrs, member.value), (

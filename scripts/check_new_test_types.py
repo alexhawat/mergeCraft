@@ -1,8 +1,10 @@
-"""Type-check added test modules while existing test diagnostics are paid down.
+"""Type-check test modules touched since the base while existing diagnostics are paid down.
 
 The base is ``MERGECRAFT_TEST_TYPE_BASE`` when set (pull-request CI passes the
-base commit), else ``origin/main``. Added modules count whether committed,
-staged or untracked, so the local gate covers a test before it is committed.
+base commit), else ``origin/main``. ``MERGECRAFT_TEST_TYPE_SCOPE`` selects
+``added`` (default: added modules only) or ``touched`` (added and modified).
+Modules count whether committed, staged or untracked, so the local gate covers
+a test before it is committed.
 """
 
 from __future__ import annotations
@@ -12,7 +14,10 @@ import subprocess
 import sys
 
 _BASE_ENV = "MERGECRAFT_TEST_TYPE_BASE"
+_SCOPE_ENV = "MERGECRAFT_TEST_TYPE_SCOPE"
 _DEFAULT_BASE = "origin/main"
+_DEFAULT_SCOPE = "added"
+_SCOPES = frozenset({"added", "touched"})
 _TEST_MODULES = "tests/*.py"
 
 
@@ -24,14 +29,15 @@ def _merge_base(base: str) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def _added_test_modules(fork_point: str) -> list[str]:
-    """Return test modules added since ``fork_point``, including untracked ones."""
-    added = subprocess.check_output(
+def _test_modules(fork_point: str, *, scope: str) -> list[str]:
+    """Return test modules added (or touched) since ``fork_point``, including untracked."""
+    diff_filter = "AM" if scope == "touched" else "A"
+    changed = subprocess.check_output(
         [
             "git",
             "diff",
             "--no-renames",
-            "--diff-filter=A",
+            f"--diff-filter={diff_filter}",
             "--name-only",
             "-z",
             fork_point,
@@ -42,12 +48,20 @@ def _added_test_modules(fork_point: str) -> list[str]:
     untracked = subprocess.check_output(
         ["git", "ls-files", "--others", "--exclude-standard", "-z", "--", _TEST_MODULES]
     )
-    names = (added + untracked).split(b"\0")
+    names = (changed + untracked).split(b"\0")
     return sorted({os.fsdecode(name) for name in names if name})
 
 
 def main() -> int:
     base = os.environ.get(_BASE_ENV) or _DEFAULT_BASE
+    scope = os.environ.get(_SCOPE_ENV) or _DEFAULT_SCOPE
+    if scope not in _SCOPES:
+        print(
+            f"check_new_test_types: invalid {_SCOPE_ENV}={scope!r}; "
+            f"expected one of {sorted(_SCOPES)}.",
+            file=sys.stderr,
+        )
+        return 2
     fork_point = _merge_base(base)
     if fork_point is None:
         print(
@@ -56,7 +70,7 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
-    paths = _added_test_modules(fork_point)
+    paths = _test_modules(fork_point, scope=scope)
     if not paths:
         print("No new Python test modules.")
         return 0

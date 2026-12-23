@@ -16,6 +16,8 @@ from mergecraft.config.settings import load_repo_settings
 if TYPE_CHECKING:
     from _pytest.monkeypatch import MonkeyPatch
 
+    from mergecraft.classify.blast_radius import ChangeSet
+
 _DEFAULT_MODELS_YAML = """
 models:
   - anthropic/claude-sonnet
@@ -94,7 +96,7 @@ def _write_config(tmp_path: Path, body: str) -> None:
     (cfg_dir / "config.yaml").write_text(body.strip() + "\n", encoding="utf-8")
 
 
-def _change(*paths: str, **signals: object) -> dict[str, object]:
+def _change(*paths: str, **signals: object) -> ChangeSet:
     return {"changed_paths": list(paths), "diff_stats": signals}
 
 
@@ -105,7 +107,7 @@ def _load_routing_registry(tmp_path: Path) -> Any:
     return load_routing_registry(settings=settings, repo_root=tmp_path)
 
 
-def _classify_change(change: dict[str, object]) -> Any:
+def _classify_change(change: ChangeSet) -> Any:
     from mergecraft.classify.change_classifier import classify_change
 
     return classify_change(change)
@@ -232,7 +234,9 @@ def test_routing_decision_is_recorded_with_its_reason(
     recorded = {entry.lens_id: entry for entry in decision.entries}
 
     assert catalog_ids == set(recorded.keys())
-    for entry in decision.entries:
+    entries = decision.entries
+    assert entries
+    for entry in entries:
         assert entry.reason.strip(), f"{entry.lens_id} must record a routing reason"
         assert entry.selected is (entry.lens_id in decision.selected_lens_ids)
 

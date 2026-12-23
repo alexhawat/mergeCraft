@@ -231,7 +231,9 @@ def test_post_release_refuses_a_missing_released_version(
 
     completed = _run_post_release(root, *args, env=_env_without_craft_versions())
     assert completed.returncode != 0, completed.stdout
-    for rel, original in before.items():
+    items = list(before.items())
+    assert items
+    for rel, original in items:
         assert (root / rel).read_bytes() == original, f"{rel} changed on args={args!r}"
 
 
@@ -249,5 +251,7 @@ def test_post_release_refuses_a_non_canonical_version(tmp_path: Path, released: 
     assert completed.returncode != 0, (
         f"a non-canonical released version ({released!r}) must fail the hook: {completed.stdout}"
     )
-    for rel, original in before.items():
+    items = list(before.items())
+    assert items
+    for rel, original in items:
         assert (root / rel).read_bytes() == original, f"{rel} changed on {released!r}"

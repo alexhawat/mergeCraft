@@ -1,0 +1,14 @@
+schema_version: 1
+case_id: ld-bug-tracing-10049a3
+kind: bug
+repo: alexhawat/mergeCraft
+pr_number: 99001
+merge_sha: 10049a3bd6db3d7c8895f6e81c671e3e2f9a9f4b
+fix_or_revert_sha: 404038b6c89fdba2bcadfe3b3edd25b3901f7c24
+locations:
+- path: src/mergecraft/agents/claude.py
+  start_line: 58
+  end_line: 81
+human_confirmed: false
+mined_at: '2026-12-15T15:44:40.801628+00:00'
+notes: tracing enrichment reverted

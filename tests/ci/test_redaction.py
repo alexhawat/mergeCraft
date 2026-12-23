@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any, cast
+
 from tests.ci.support import CANARY_SECRET, load_fixture
 
 
-def _paths_from_normalized(normalized: dict[str, object], redact: object) -> list[str]:
+def _paths_from_normalized(normalized: Mapping[str, object], redact: Any) -> list[str]:
     return [
         str(normalized.get("log_excerpt", "")),
         redact.redact_for_fingerprint(str(normalized.get("log_excerpt", "")), tool_id="ci"),
@@ -19,8 +22,9 @@ def test_canary_never_in_normalized_excerpt_or_fingerprint_input() -> None:
 
     fixture = load_fixture("canary_in_ci_log.json")
     normalized = normalize.normalize_failure(fixture)
-    for material in _paths_from_normalized(normalized, redact):
-        assert CANARY_SECRET not in material
+    assert all(
+        CANARY_SECRET not in material for material in _paths_from_normalized(normalized, redact)
+    )
 
 
 def test_canary_never_in_artifact_paths() -> None:
@@ -40,7 +44,7 @@ def test_canary_never_in_review_comment_body() -> None:
 
     fixture = load_fixture("canary_in_ci_log.json")
     normalized = normalize.normalize_failure(fixture)
-    body = review_ci.render_ci_failure_comment([normalized])
+    body = review_ci.render_ci_failure_comment([cast("Any", normalized)])
     assert CANARY_SECRET not in body
 
 

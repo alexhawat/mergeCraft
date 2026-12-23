@@ -112,10 +112,7 @@ def test_auto_merge_enabled_warns_only_when_true(
     """Legacy scaffolds used ``false``; only an explicit ``true`` needs a warning."""
     _write_config(tmp_path, body)
     matched = _matching(_warn_messages(tmp_path), ("automergeenabled", "auto_merge_enabled"))
-    if expected_warning:
-        assert len(matched) == 1, matched
-    else:
-        assert matched == [], matched
+    assert len(matched) == int(expected_warning), matched
 
 
 def test_model_index_and_providers_seeded_never_warn(tmp_path: Path) -> None:

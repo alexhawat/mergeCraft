@@ -56,6 +56,7 @@ _AMBIENT_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset(
         "TOKENHUB_API_KEY",
         "GOOGLE_API_KEY",
         "GOOGLE_GENERATIVE_AI_API_KEY",
+        "CODEX_API_KEY",
         "MERGECRAFT_CUSTOM_PROVIDER_API_KEY",
     }
 )

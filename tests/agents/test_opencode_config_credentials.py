@@ -10,7 +10,6 @@ run-temp child the reviewer's permissions deny, not into the evidence directory.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import fnmatch
 import http.server
 import json
@@ -21,11 +20,11 @@ import stat
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.support.waiting import wait_until
 
 from mergecraft.agents import opencode as oc
 from mergecraft.agents.shared import AgentResult, AgentRunContext
@@ -180,14 +179,19 @@ async def test_config_file_sits_where_review_permissions_deny(
     resolved = await asyncio.to_thread(Path(launched["env"]["OPENCODE_CONFIG"]).resolve)
     config_path = resolved.as_posix()
     permission = json.loads(launched["env"]["OPENCODE_CONFIG_CONTENT"])["permission"]
-    verdict = None
-    for pattern, action in permission["external_directory"].items():
-        if fnmatch.fnmatchcase(config_path, pattern.replace("**", "*")):
-            verdict = action
-    assert verdict == "deny"
-    for pattern, action in permission["read"].items():
-        if action == "allow":
-            assert not fnmatch.fnmatchcase(config_path, pattern.replace("**", "*"))
+    external_matches = [
+        action
+        for pattern, action in permission["external_directory"].items()
+        if fnmatch.fnmatchcase(config_path, pattern.replace("**", "*"))
+    ]
+    assert external_matches
+    assert external_matches[-1] == "deny"
+    allowed_reads = [
+        pattern
+        for pattern, action in permission["read"].items()
+        if action == "allow" and fnmatch.fnmatchcase(config_path, pattern.replace("**", "*"))
+    ]
+    assert not allowed_reads
 
 
 # ── the real CLI substitutes the references ──────────────────────────────────
@@ -222,6 +226,7 @@ def test_env_references_resolve_in_the_real_cli(tmp_path: Path) -> None:
     cli = _opencode_2x()
     if cli is None:
         pytest.skip("opencode 2.x CLI not installed")
+    assert cli is not None
     _HeaderLog.seen = []
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _HeaderLog)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -266,15 +271,16 @@ def test_env_references_resolve_in_the_real_cli(tmp_path: Path) -> None:
         start_new_session=True,
     )
     try:
-        # Stop as soon as both endpoints were called: the CLI retries the failing
-        # gateway for a long time otherwise.
-        deadline = time.monotonic() + 90
-        while time.monotonic() < deadline and proc.poll() is None:
-            if routes <= {path.split("?")[0] for path, _ in _HeaderLog.seen}:
-                break
-            time.sleep(0.2)
+        assert wait_until(
+            lambda: (
+                proc.poll() is not None
+                or routes <= {path.split("?")[0] for path, _ in _HeaderLog.seen}
+            ),
+            timeout_s=90,
+            interval_s=0.2,
+        ), "OpenCode CLI never called both endpoints"
     finally:
-        with contextlib.suppress(ProcessLookupError):
+        if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGKILL)
         proc.wait(timeout=10)
         server.shutdown()

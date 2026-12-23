@@ -17,7 +17,7 @@ can drive mergeCraft, and mergeCraft can run on OpenCode.
 | Fixer subagent | `.opencode/agents/mergecraft/fixer.md` | Applies findings; mergecraft re-reviews (review-only preserved) |
 | MCP server | `opencode.jsonc` → `mcp.servers.mergecraft` | Six review-only tools over stdio |
 | Plugin | `.opencode/plugins/mergecraft/index.ts` | Auto-registers MCP, commands, agent, skill; hooks |
-| CLI installer | `mergecraft opencode install` / `doctor` | One-step copy, config patch, and diagnosis |
+| CLI installer | `mergecraft opencode install` / `doctor` (experimental) | One-step copy, config patch, and diagnosis |
 
 If you only want the MCP tools, skip to [MCP only](#mcp-only).
 
@@ -30,9 +30,9 @@ default in the plugin options.
 |--------|---------|-----------|-------|
 | `native` *(default)* | `/mergecraft/review` | The `mergecraft/reviewer` subagent reads the diff and grades it | Nothing beyond OpenCode |
 | `cli` | `/mergecraft/review-cli` | `mergecraft review --agent` (JSONL findings) | mergecraft CLI |
-| `deep` | `/mergecraft/review-deep` | mergecraft analyzers + LLM reviewer + verifier + evidence | mergecraft CLI + a provider |
+| `deep` | `/mergecraft/review-deep` | deterministic analyzers + LLM reviewer + verifier + evidence | mergecraft CLI + a provider |
 | `mcp` | `/mergecraft/review-mcp` | Public MCP `review_change` → `inspect_finding` | mergecraft CLI + MCP server |
-| `quick` | `/mergecraft/review-quick` | Deterministic analyzers only, no LLM call | mergecraft CLI |
+| `quick` | `/mergecraft/review-quick` | Prompt preview only: no analyzers, no LLM call | mergecraft CLI |
 | `thirdparty` | `/mergecraft/review-thirdparty <provider/model>` | Pins a third-party gateway on the `opencode` harness, then `deep` | mergecraft CLI + endpoint |
 
 The default engine is `native` because it costs no mergecraft provider tokens.
@@ -46,11 +46,11 @@ deterministic analyzers, the JEV screen, the verifier, and the evidence packet.
 ```bash
 uv tool install mergecraft-action    # latest published release
 mergecraft init                      # if the repo is not set up yet
-mergecraft opencode install          # commands, agents, plugin, MCP block, harness
+mergecraft opencode install          # experimental: commands, agents, plugin, MCP block, harness
 mergecraft opencode doctor --strict  # verify
 ```
 
-`mergecraft opencode install` copies the assets into `.opencode/`, writes the
+The experimental `mergecraft opencode install` copies the assets into `.opencode/`, writes the
 `mcp.servers.mergecraft` block, and sets `harness: opencode`. Add `--global` to
 install into `~/.config/opencode/` instead of the project.
 
@@ -58,10 +58,10 @@ Then install the skill so future sessions keep the knowledge (OpenCode reads
 `.opencode/skills/`, `.agents/skills/`, and `.claude/skills/`):
 
 ```bash
-git clone --depth 1 https://github.com/alexhawat/mergeCraft /tmp/mergecraft-src
 mkdir -p .opencode/skills
-cp -R /tmp/mergecraft-src/skills/opencode/mergecraft .opencode/skills/mergecraft
-rm -rf /tmp/mergecraft-src
+# Download mergecraft-skill-opencode.tar.gz from the latest release:
+# https://github.com/alexhawat/mergeCraft/releases/latest
+tar -xzf /path/to/mergecraft-skill-opencode.tar.gz -C .opencode/skills
 ```
 
 ### Manual install
@@ -92,6 +92,7 @@ OpenCode V2 nests servers under `mcp.servers` and uses `disabled` (not
 Or from the CLI:
 
 ```bash
+# `mergecraft mcp` is experimental
 opencode mcp add mergecraft -- mergecraft mcp serve --role public --transport stdio
 opencode mcp list
 ```
@@ -103,10 +104,12 @@ The six tools are `review_change`, `get_review`, `inspect_finding`,
 
 Both are OpenCode commands as well as CLI features:
 
-```bash
-mergecraft jev enable          # writes jev.enabled: true, prompts for TYPESAFE_API_KEY
-mergecraft jev status          # config, credential presence, effective values
+Enable JEV by setting `jev.enabled: true` (plus any pack or threshold fields)
+in `.mergecraft/config.yaml` and `TYPESAFE_API_KEY` in the environment or local
+`.env`; the experimental `mergecraft config validate` checks the result.
 
+```bash
+# experimental commands: tracing, config tracing
 mergecraft auth logfire                                # local: writes MERGECRAFT_LOGFIRE_TOKEN + project to .env
 mergecraft tracing logfire enable --scope local        # reads the token from .env
 mergecraft tracing logfire wire-workflow --region eu --apply   # CI: patch the mergecraft workflow

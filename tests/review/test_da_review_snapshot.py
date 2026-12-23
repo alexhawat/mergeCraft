@@ -4,7 +4,7 @@ Wave plan: ``.ignorelocal/waves/open-issues-sweep-2026-08-20d-a-engine-wave-plan
 Authoring wave: **W2**. Implementation: **W6** (xfail markers removed after W6).
 
 CLI (``review``) and Action (``mergecraft.main`` / ``gha``) enter one engine
-over one snapshot. Hidden ``diff-review`` must remain.
+over one snapshot. The former ``diff-review`` alias is removed.
 """
 
 from __future__ import annotations
@@ -14,9 +14,6 @@ import re
 from pathlib import Path
 
 import pytest
-from typer import _click
-from typer.core import TyperGroup
-from typer.main import get_command
 from typer.testing import CliRunner
 
 from mergecraft.cli.app import app
@@ -34,26 +31,12 @@ def _plain(text: str) -> str:
 
 
 def test_review_is_the_documented_command() -> None:
-    """Happy: ``review`` is listed; ``diff-review`` stays hidden (W6 must keep the alias)."""
+    """Happy: ``review`` is listed; the removed ``diff-review`` alias is not."""
     result = runner.invoke(app, ["--help"], env=_DUMB_ENV)
     help_text = _plain(result.stdout + result.stderr)
     assert result.exit_code == CLI_SUCCESS_EXIT_CODE, help_text
     assert "review" in help_text.casefold()
     assert "diff-review" not in help_text
-
-
-def test_hidden_diff_review_alias_remains_invocable() -> None:
-    """Edge: hidden ``diff-review`` still serves ``--help`` (do not delete the alias)."""
-    result = runner.invoke(app, ["diff-review", "--help"], env=_DUMB_ENV)
-    combined = _plain(result.stdout + result.stderr)
-    assert result.exit_code == CLI_SUCCESS_EXIT_CODE, combined
-    root = get_command(app)
-    assert isinstance(root, TyperGroup)
-    with _click.Context(root) as ctx:
-        name, command, _ = root.resolve_command(ctx, ["diff-review"])
-    assert name == "diff-review"
-    assert command is not None
-    assert command.hidden is True
 
 
 def test_review_snapshot_type_exists() -> None:

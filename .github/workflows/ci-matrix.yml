@@ -2,22 +2,20 @@
 # Supported-platform matrix that is deliberately NOT part of the required graph.
 #
 # ci.yml gates merges on Linux with Python 3.11 and 3.14. The package also
-# advertises Python 3.12 and 3.13 and runs on macOS, and the optional `agents` and
-# `harbor` extras ship code that the required unit shards skip (their tests
+# advertises Python 3.12 and 3.13 and runs on macOS, and the optional `agents`
+# extra ships code that the required unit shards skip (its tests
 # `importorskip` the extras). Nothing here is a required check, so none of it
 # lengthens the merge path (#1363); a failure is a signal to read, not a block.
 #
 # Check names (add to the ruleset only if the owner wants them to block):
 #   Compat smoke (py3.12) / Compat smoke (py3.13)
 #   Compat unit (py3.12 1/2) ... Compat unit (py3.13 2/2)
-#   Extras (agents + harbor + langfuse, py3.13)
+#   Extras (agents + langfuse, py3.13)
 #   macOS unit (py3.14)
 name: CI matrix
 
 on:
   pull_request:
-    branches: [main, dep_test]
-  push:
     branches: [main, dep_test]
   schedule:
     - cron: "43 5 * * *"
@@ -36,9 +34,10 @@ jobs:
     with:
       classify-code: true
 
-  # The heavy legs run on main and nightly. A PR gets them only when it touches the
-  # files that decide platform support: this workflow, the toolchain bootstrap, the
-  # Makefile, or the dependency set (and so it proves its own change before merge).
+  # The heavy legs run nightly. A PR gets them only when it touches the files that
+  # decide platform support: this workflow, the toolchain bootstrap, or the
+  # ``requires-python`` line in pyproject.toml (and so it proves its own change).
+  # uv.lock and Makefile changes no longer widen the matrix.
   scope:
     name: Matrix scope
     runs-on: ubuntu-latest
@@ -59,7 +58,8 @@ jobs:
           HEAD_SHA: ${{ github.sha }}
         run: |
           set -uo pipefail
-          pattern='^(\.github/workflows/ci-matrix\.yml|\.github/actions/bootstrap/|Makefile$|pyproject\.toml$|uv\.lock$)'
+          pattern='^(\.github/workflows/ci-matrix\.yml|\.github/actions/bootstrap/)'
+          requires_python='^[+-][[:space:]]*requires-python[[:space:]]*='
           range_file="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/ci-matrix-range.txt"
           full=true
           case "$EVENT" in
@@ -68,7 +68,10 @@ jobs:
               # matrix; only a complete diff may narrow it.
               if git fetch --no-tags origin "$BASE_REF" \
                 && git diff --name-only "origin/${BASE_REF}...HEAD" > "$range_file" 2>/dev/null; then
-                if grep -Eq "$pattern" "$range_file"; then
+                if grep -Eq "$pattern" "$range_file" \
+                  || { grep -qx 'pyproject.toml' "$range_file" \
+                       && git diff -U0 "origin/${BASE_REF}...HEAD" -- pyproject.toml 2>/dev/null \
+                            | grep -Eq "$requires_python"; }; then
                   full=true
                 else
                   full=false
@@ -76,7 +79,7 @@ jobs:
               fi
               ;;
             push)
-              # Same regex as a PR, over the pushed range. A zero or missing
+              # Same rule as a PR, over the pushed range. A zero or missing
               # `before`, an unreachable commit (force push) or a failed diff
               # fails open to the full matrix; only a clean, complete diff may
               # narrow it.
@@ -84,7 +87,10 @@ jobs:
                 && [ "${BEFORE}" != "0000000000000000000000000000000000000000" ] \
                 && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null \
                 && git diff --name-only "$BEFORE" "$HEAD_SHA" > "$range_file" 2>/dev/null; then
-                if grep -Eq "$pattern" "$range_file"; then
+                if grep -Eq "$pattern" "$range_file" \
+                  || { grep -qx 'pyproject.toml' "$range_file" \
+                       && git diff -U0 "$BEFORE" "$HEAD_SHA" -- pyproject.toml 2>/dev/null \
+                            | grep -Eq "$requires_python"; }; then
                   full=true
                 else
                   full=false
@@ -153,11 +159,11 @@ jobs:
           # through pytest's own option variable; everything else gates.
           PYTEST_ADDOPTS="$(scripts/ci_known_failures_addopts.sh .github/matrix-known-failures.txt)" make test
 
-  # agents_sdk and harbor sit at 0% in the required run because their tests skip
-  # when the optional extra is missing. Install both and prove the import first, so
-  # a silent importorskip can never again stand in for a pass.
+  # agents_sdk sits at 0% in the required run because its tests skip when the
+  # optional extra is missing. Install it and prove the import first, so a silent
+  # importorskip can never again stand in for a pass.
   extras:
-    name: Extras (agents + harbor + langfuse, py3.13)
+    name: Extras (agents + langfuse, py3.13)
     needs: changes
     if: needs.changes.outputs.image_only != 'true' && (github.event_name != 'pull_request' || needs.changes.outputs.code == 'true')
     runs-on: ubuntu-latest
@@ -170,13 +176,13 @@ jobs:
         with:
           python-version: "3.13"
         env:
-          MERGECRAFT_UV_EXTRAS: tracing --extra agents --extra harbor --extra langfuse
+          MERGECRAFT_UV_EXTRAS: tracing --extra agents --extra langfuse
       - name: The extras are importable
         run: |
-          .venv-dev/bin/python -c "import agents, harbor, langfuse"
+          .venv-dev/bin/python -c "import agents, langfuse"
       - name: Unit tests for the optional backends
         run: |
-          .venv-dev/bin/python -m pytest tests/agents_sdk tests/harbor tests/evals/test_langfuse_sdk.py -q --tb=short \
+          .venv-dev/bin/python -m pytest tests/agents_sdk tests/evals/test_langfuse_sdk.py -q --tb=short \
             --strict-markers -m "not live and not integration" -rs -p no:randomly \
             | tee "$RUNNER_TEMP/extras.log"
           if grep -q "could not import" "$RUNNER_TEMP/extras.log"; then

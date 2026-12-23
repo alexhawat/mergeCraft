@@ -138,7 +138,7 @@ def test_evidence_packet_output_parses_as_packet_schema(
     JSON itself (heredoc-delimited), per the W5.4 contract text; the packet
     bytes already exist at ``MainResult.evidence_packet_path``.
     """
-    from mergecraft.evidence.packet import MergeEvidencePacket
+    from mergecraft.evidence.packet import AgentMetadata, MergeEvidencePacket
     from mergecraft.main import MainResult
 
     # `schema_version` is a deliberately-required pinned field (D7,
@@ -149,7 +149,7 @@ def test_evidence_packet_output_parses_as_packet_schema(
     packet = MergeEvidencePacket(
         schema_version=PACKET_SCHEMA_VERSION,
         change_id="0123456789abcdef0123456789abcdef01234567",
-        agent={"id": "claude", "version": "1.0", "model": "claude-opus"},
+        agent=AgentMetadata(id="claude", version="1.0", model="claude-opus"),
         files_changed=["a.py"],
         findings=[],
         deterministic_checks=[],
@@ -516,8 +516,9 @@ class TestFixBriefOutput:
         _write_evidence_packet_output(str(packet_path))
 
         assert _read_output_file(out) == {"evidence_packet": packet_json}
-        if kind == "oversize":
-            assert path.is_file(), "a large complete brief remains available as a file"
+        assert kind != "oversize" or path.is_file(), (
+            "a large complete brief remains available as a file"
+        )
 
     def test_missing_packet_cannot_publish_a_leftover_brief(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

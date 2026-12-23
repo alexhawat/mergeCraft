@@ -10,6 +10,6 @@ $ARGUMENTS
 mergecraft review --dry-run
 ```
 
-Report what the run would have reviewed: the changed paths, the analyzers that
-would run, the resolved model chain, and any config problems `--dry-run`
-surfaces. This is the cheap way to debug a review that is misbehaving.
+Report the changed paths, the prompt the reviewer would receive, and any error
+`--dry-run` prints. It runs no analyzers and calls no model, so it gives no
+findings and no verdict.

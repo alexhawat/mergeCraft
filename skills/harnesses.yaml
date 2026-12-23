@@ -18,14 +18,17 @@ install_paths:
     note: Hermes uses ~/.hermes/skills/ or a category-nested project skills/ tree.
 harnesses:
   - id: codex
+    skill_path: skills/shared/mergecraft/SKILL.md
     alt_paths: []
     source: https://learn.chatgpt.com/docs/build-skills
     verified: 2026-08-21
   - id: cursor
+    skill_path: skills/shared/mergecraft/SKILL.md
     alt_paths: [.cursor/skills/mergecraft/]
     source: https://cursor.com/docs/skills
     verified: 2026-08-21
   - id: grok-bot
+    skill_path: skills/shared/mergecraft/SKILL.md
     alt_paths: []
     source: https://docs.x.ai/grok-bot/skills-routines-and-automations
     verified: 2026-09-01
@@ -33,6 +36,7 @@ harnesses:
     alt_paths: [.opencode/skills/mergecraft/, .claude/skills/mergecraft/]
     source: https://opencode.ai/docs/skills
     verified: 2026-08-21
+    release_only: true
     install_section: |
       ## OpenCode install
 
@@ -50,12 +54,13 @@ harnesses:
       Install it in one step:
 
       ```bash
+      # experimental command
       mergecraft opencode install
       ```
 
       The installer copies commands, subagents, and the plugin into ``.opencode/``,
       writes the ``mcp.servers.mergecraft`` block, and sets ``harness: opencode``.
-      ``mergecraft opencode doctor --strict`` verifies the result. Manual
+      The experimental ``mergecraft opencode doctor --strict`` verifies the result. Manual
       alternative:
 
       ```bash
@@ -65,7 +70,9 @@ harnesses:
       cp -R /tmp/mergecraft-src/integrations/opencode/agents   .opencode/
       cp -R /tmp/mergecraft-src/integrations/opencode/plugins  .opencode/
       mkdir -p .opencode/skills
-      cp -R /tmp/mergecraft-src/skills/opencode/mergecraft .opencode/skills/mergecraft
+      # Download mergecraft-skill-opencode.tar.gz from the latest release:
+      # https://github.com/alexhawat/mergeCraft/releases/latest
+      tar -xzf /path/to/mergecraft-skill-opencode.tar.gz -C .opencode/skills
       rm -rf /tmp/mergecraft-src
       ```
 
@@ -75,27 +82,30 @@ harnesses:
       top-level ``mcp`` map with ``enabled``). Or let the CLI write it:
 
       ```bash
-      opencode mcp add mergecraft -- mergecraft mcp serve --role public --transport stdio
+      opencode mcp add mergecraft -- mergecraft mcp serve --role public --transport stdio  # experimental command
       opencode mcp list
       ```
 
       ``/mergecraft/review`` defaults to the native reviewer subagent (no mergecraft
       provider tokens). ``/mergecraft/review-deep`` runs the full engine —
-      deterministic analyzers, JEV screen, verifier, and evidence packet. JEV and
-      Logfire are configured with ``mergecraft jev enable`` and
+      deterministic analyzers, JEV screen, verifier, and evidence packet. JEV is
+      configured in ``.mergecraft/config.yaml`` (``jev.enabled``) and Logfire with
       ``mergecraft auth logfire``; when a Logfire token is present the plugin also
       traces native reviews. See ``docs/opencode.md``.
   - id: gemini-cli
+    skill_path: skills/shared/mergecraft/SKILL.md
     alt_paths: [.gemini/skills/mergecraft/]
     source: https://geminicli.com/docs/cli/skills
     verified: 2026-08-21
   - id: openclaw
+    skill_path: skills/shared/mergecraft/SKILL.md
     alt_paths: []
     source: https://docs.openclaw.ai/tools/skills
     verified: 2026-08-21
   - id: hermes
     source: https://hermes-agent.nousresearch.com/docs/developer-guide/creating-skills
     verified: 2026-08-21
+    release_only: true
     required_environment_variables:
       - ANTHROPIC_API_KEY
       - OPENAI_API_KEY
@@ -108,7 +118,9 @@ harnesses:
       ``skills/`` tree. Install this package with:
 
       ```bash
-      hermes skills install https://github.com/alexhawat/mergeCraft/tree/<ref>/skills/hermes
+      # Download mergecraft-skill-hermes.tar.gz from the latest release:
+      # https://github.com/alexhawat/mergeCraft/releases/latest
+      hermes skills install /path/to/mergecraft-skill-hermes.tar.gz
       ```
 
       mergeCraft has no built-in Nous provider, but Nous Portal is OpenAI-compatible:
@@ -116,9 +128,11 @@ harnesses:
       can run reviews on Nous credentials.
     skip_validate: true
   - id: claude-code
+    skill_path: skills/shared/mergecraft/SKILL.md
     source: https://code.claude.com/docs/en/skills
     verified: 2026-08-21
   - id: copilot
+    skill_path: skills/shared/mergecraft/SKILL.md
     alt_paths: [.github/skills/mergecraft/]
     source: https://docs.github.com/en/copilot/how-tos/copilot-on-github/customize-copilot/customize-cloud-agent/add-skills
     verified: 2026-09-08

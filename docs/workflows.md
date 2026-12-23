@@ -119,7 +119,6 @@ Process exit codes: `0` clean pass; `10` non-blocking findings; `11` blocking se
 `12` review failed (no findings); `20` inconclusive; `30` configuration error; `40` infra error;
 `50` timed out; `2` usage / invalid CLI input. Full table: [`docs/EXIT-CODES.md`](EXIT-CODES.md).
 
-`diff-review` remains a hidden deprecated alias of `review` (one stderr warning per invocation).
 
 **Auth precedence for private clones:** `--token` → `GH_TOKEN` / `GITHUB_TOKEN` →
 `gh auth token` → anonymous (public repos only). Cloned third-party repositories
@@ -162,7 +161,7 @@ permissions:
 jobs:
   review:
     steps:
-      - uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
+      - uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
         with:
           sarif_upload: enabled
 ```
@@ -180,7 +179,7 @@ Every run can emit a per-request span tree — to local JSONL, to
 default:
 
 ```yaml
-- uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
+- uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
   with:
     tracing: enabled
     tracing-to: logfire
@@ -318,14 +317,19 @@ running with secrets in scope rather than treating it as decisive.
 Every change to this repository lands on the long-lived `test` branch first.
 `test` is the only branch that can merge into `main`.
 
-**A pull request into `test` runs the mergeCraft review and one CI tier.**
-`mergecraft.yml` lists `test` in its `pull_request_target` branch list, so the
-pull request gets `mergecraft review` and the `mergecraft-approval` check.
-`ci-test.yml` runs one job, `Verify (test tier)`: `make lint`, `make typecheck`
-and `make test` on the bootstrap action's default Python, with read-only
-permissions and no secret. A new push to the pull request cancels the run for
-the previous head. A documentation-only change is classified the way `ci.yml`
-classifies it, and the job then reports success without running the steps.
+**A pull request into `test` runs the mergeCraft review and the promotion
+gates before promotion.** `mergecraft.yml` lists `test` in its
+`pull_request_target` branch list, so the pull request gets `mergecraft review`
+and the `mergecraft-approval` check. `ci-test.yml` runs three parallel work jobs
+with read-only permissions and no secret: `unit-314` runs `make test` on Python
+3.14, `unit-311` runs `make test` on Python 3.11, and `static` runs
+`make lint`, `make typecheck`, `make evals-check` and `make pyright-new-tests`
+against the pull request's base commit. The job `Verify (test tier)` is their
+aggregate: it needs all three and fails unless each succeeded (or was skipped
+for a documentation-only change). A new push to the pull request cancels the
+run for the previous head. A documentation-only change is classified the way
+`ci.yml` classifies it, and the work jobs then report success without running
+the steps while the aggregate still reports.
 No other workflow with a `pull_request` or `push` trigger selects `test`:
 `ci.yml`, `integration.yml`, `codeql.yml` and `ci-matrix.yml` do not list it,
 and `agents-sdk-smoke.yml` ignores it, so the full matrix still runs once, on
@@ -350,8 +354,12 @@ required from GitHub Actions. A documentation-only pull request still reports
 `Verify (test tier)`, so it can merge. No approving review is required, and the
 branch need not be up to date, so a pull request is not reviewed again each time
 another one merges. `protect-test` has no bypass actor: an administrator cannot
-merge past a failed check or push to `test` directly. Bypass actors are not part
-of the ruleset drift check; read them with
+merge past a failed check or push to `test` directly. The committed
+`.github/rulesets.policy.json` requires `protect-test` and `protect-main` to
+allow merge only and have no bypass actor; the drift check compares the
+expectation's merge methods and, when the API returns them, the live bypass
+actors against that policy, and says "bypass not verifiable with this token"
+otherwise. Read the live bypass actors with
 `gh api repos/<owner>/<repo>/rulesets/<id>`.
 
 **Promotion into `main` is a pull request whose head is `test`.** It runs every
@@ -367,7 +375,10 @@ nothing, holds no permission and receives no secret.
 
 Merge a promotion with a **merge commit**, then bring `test` level with `main`
 through a pull request from `main` into `test`, merged with a merge commit; it
-needs the same two checks as any other. A direct push to `test`, such as
+needs the same two checks as any other. Merge commits are the convention rather
+than a ruleset constant: the committed `.github/rulesets.expected.json` still
+allows `squash` merges on `test` and `rebase` or `squash` on `main`. A direct
+push to `test`, such as
 `git push origin origin/main:test`, is refused because `protect-test` has no
 bypass actor. `require-ci-on-main` is strict, so the next promotion cannot merge
 until `test` contains the tip of `main`.
@@ -384,6 +395,52 @@ Dependabot security updates still open against `main`. Retarget those pull
 requests to `test` so they can pass the merge-source guard on promotion.
 Open dependency staging pull requests from `dep_test` into `test`.
 
+### Promotion credit
+
+The coverage gate asks the reviewer to read every changed hunk. A promotion is the sum
+of pull requests that were each reviewed on their way into `test`, and one run cannot
+read that sum again, so a large promotion ends `inconclusive`. `review.promotionCredit`
+lets the gate count the reviews that already happened. It is **off by default**, and
+only the target branch's configuration can turn it on:
+
+```yaml
+review:
+  promotionCredit:
+    enabled: true
+    headBranches: [test]
+    trustedCheckApps: [your-mergecraft-app]
+```
+
+Add this only after the Action image the workflow pins contains the feature. An older
+image does not know the key, rejects the configuration, and fails every review.
+
+It applies only when the pull request's head is a listed branch of the same
+repository. mergeCraft then walks the first-parent history from the target branch to
+the promotion head. A merge vouches for the files it changed when both hold:
+
+- git rebuilds exactly the merge commit's tree from its two parents, so nothing was
+  edited or resolved by hand in the merge;
+- the newest `mergecraft-approval` check on the merged head, from a listed GitHub App,
+  passed and is stamped for that branch. A merge of commits the target branch already
+  has needs no check.
+
+A file that any other commit touched (a direct push, a squash or rebase merge, a
+resolved conflict, a merge with no passing approval) must still be read. `checkout_pr`
+lists those files for the reviewer and asks it to spend the rest of the review on how
+the separate changes interact. The status line shows both counts, for example
+`Coverage: 12/984 hunks read, 972 credited from 14 reviewed pull request(s)`.
+
+**What it does not do:** the review still runs and must submit a verdict, and a Critical
+or Major finding still fails it. A run that read nothing gets no credit. When the history
+or the checks cannot be read, the clone is shallow, the promotion has more than 200
+merges, or content no review passed was later moved or deleted, nothing is credited and
+the normal gate applies.
+
+**What you accept by turning it on:** a file is trusted because an earlier review passed
+it. A problem that exists only in the combination of two pull requests is found only if
+the reviewer looks for it, not because the gate made it read both files. The
+`github-actions` App is never accepted, because any workflow can publish checks as it.
+
 ## The `dep_test` staging branch
 
 This repository stages dependency updates and mechanical refactors on a
@@ -396,7 +453,8 @@ gets CI but no mergeCraft review.
   ([CI tiers](ci-tiers.md)). A push publishes the `mergecraft-coverage-json`
   artifact that a later `dep_test` pull request's coverage-delta step uses as its
   baseline.
-- `integration.yml`, `codeql.yml` and `ci-matrix.yml`.
+- `integration.yml` and `codeql.yml` (on pull requests and pushes), and
+  `ci-matrix.yml` (on pull requests).
 - Workflows with no branch filter, as for any base: `agents-sdk-smoke.yml`
   (when its paths change), and `bump-action-pin.yml` when a pull request is
   closed (its job is skipped unless the merged head branch is
@@ -486,7 +544,7 @@ mergeCraft posts a COMMENT review plus the `mergecraft-approval` check when
 `prApproveEnabled: true`. See [trust policy](trust-policy.md#approval-and-the-merge-gate)
 and [App setup](authentication.md#reviewer-app-identity). How this
 repository runs its own self-review is in
-[`docs/dev/self-review.md`](dev/self-review.md).
+[`docs/self-review.md`](self-review.md).
 
 GitHub refuses `APPROVE` and `REQUEST_CHANGES` from the account that opened the
 pull request, which happens when the review is published with that person's
@@ -496,6 +554,16 @@ requested, and the `mergecraft-approval` check blocks exactly as it does for a
 published `REQUEST_CHANGES`. A refused approval is posted as a comment and the
 run does not pass. To publish the review event itself, publish with a reviewer
 App or another account's token.
+
+When a run passes and `mergecraft-approval` concludes `success`, mergeCraft
+withdraws its own earlier change-request reviews on the pull request: each
+review whose state is `CHANGES_REQUESTED`, whose body carries the mergeCraft
+marker, and whose author is the same account that published this run's review
+is dismissed with the message `mergeCraft: a later run on <short sha> passed;
+this change request is withdrawn.` A human's review, a review from another
+account, an approval or comment, and this run's own review are never dismissed.
+If GitHub refuses a dismissal (`403` or `422`), the refusal is logged and
+recorded in the run trajectory; the run's outcome and checks do not change.
 
 ## Ignoring paths
 
@@ -513,7 +581,7 @@ on:
       - "host/evals/**/*.jsonl"
       - "CHANGELOG.md"
 # ...
-      - uses: alexhawat/mergeCraft@866beb5aca29b7b556eb48b8728ea7e04081aa8b # v0.1.0a8
+      - uses: alexhawat/mergeCraft@7b8a11383ac8aa9752c6d37978a07aa1a3a80b7a # v0.1.0a9
         with:
           # Leave these out of the diff the reviewer sees on a mixed PR.
           # Newline- or comma-separated globs; `**` crosses directories.
@@ -596,12 +664,285 @@ that App's token only from a workflow whose definition and credentials you
 control independently of queued changes. Protect changes to workflow files
 with independent review when relying on the shared GitHub Actions issuer.
 
+## Manual review of a promotion in this repository
+
+This repository's own `mergecraft.yml` can be started by hand on a branch with an
+open pull request. Set `read_full_diff` to ask the reviewer to read the whole diff:
+
+```bash
+gh workflow run mergecraft.yml --ref test -f read_full_diff=true
+```
+
+The run uses the workflow and `.mergecraft/config.yaml` of the branch it is started
+on, not those of `main`. Start it only on a branch whose changes are protected by
+review, such as `test`: whoever can change the branch can change the gate. The
+`mergecraft review` job passes only when the run's own evidence packet approves the
+exact commit the run was started on. A custom `prompt` replaces the standard
+instructions and is held to the same rule.
+
+### Preparing split review settings
+
+The configuration loader accepts the following settings under `review`.
+Upgrade the pinned reviewer image before adding the block to a repository.
+Older images reject unknown review keys. The settings alone do not install
+split jobs or start reviews.
+
+```yaml
+review:
+  splitReview:
+    mode: "off"
+    threshold:
+      hunks: 400
+    maxParts: 20
+    concurrency: 2
+    maxRuns: 24
+    carry: "off"
+    sizing: .mergecraft/split-sizing.json
+```
+
+The example shows the defaults. The mode accepts `off`, `manual`, `shadow`
+and `auto`. The carry policy accepts `off` or `unchangedFiles`. Quote `off`
+for YAML readers that interpret it as a boolean. The sizing file must be
+relative to the repository root. The threshold is 1–50,000 hunks, the part
+limit is 2–20, concurrency is 1–20 and the per-head run budget is 1–41.
+The loader accepts the shadow planning policy; automatic model execution is
+not started by this repository's workflow yet.
+
+### Splitting a pull request no single review can finish
+
+The workflow reads `review.splitReview` from the pull request’s pinned base
+commit. A missing policy or mode `"off"` rejects split dispatches and skips
+split verdict reuse on promotions. Ordinary review still applies. To keep
+manual splits available, install a compatible Action image and set
+`mode: manual` on each target branch (including `main` for promotions)
+before deploying this workflow. Set `carry: unchangedFiles` to allow
+`split_carry`. After changing policy, start a new run against the updated base.
+
+The modes `manual`, `shadow` and `auto` currently allow explicit requests
+only. Choose between 2 and `maxParts` parts. A `split_only` trial can never
+approve, even when carry leaves only one part.
+
+With `review.splitReview.mode: shadow` on a pull request's pinned base, a
+trusted same-repository pull request with more than `threshold.hunks` changed
+hunks (the default is 400; 400 itself does not qualify) also gets a read-only
+planning result and nothing else changes. The planner reads the base snapshot's
+policy, ignore rules and `runBounds.maxDiffLines`, computes the authoritative
+merge-base diff with the same ignore rules as the Action, and binds a versioned
+result to the pull request, base and head commits, merge base, diff digest and
+counts, resolved configuration, and reviewer binding. The binding records the
+model, the harness resolved from the base model routing, the harness CLI version
+and Action image digest resolved from the pinned `MERGECRAFT_ACTION_SHA` commit
+that split parts run (never from a newer or older base tree), and the coverage
+implementation. An unavailable or mismatched Action pin rejects the binding
+rather than recording a guessed one.
+
+The result lists candidate partitions for measurement at the allowed part
+counts. They are not runnable plans. Every qualifying shadow plan also records the
+deterministic crossing manifest and reports its import edge count and parsing cost
+(files and bytes parsed) in the artifact and step summary; the import-edge rule is
+always evaluated and never silently dropped. A runnable plan is recorded only when a
+valid sizing row matches the exact reviewer binding and a fitting partition
+plus the reserved integration run fits within `review.splitReview.maxRuns`;
+without a valid row there is no runnable plan. Predicted part count, completion
+rate and cost in USD carry units and provenance; missing or invalid measurements
+are recorded as explicit unknown values with the reason, with no invented
+prediction.
+
+For a trusted same-repository pull request, the existing review job records the
+plan and the operator reads a step summary plus a head-bound artifact named
+`mergecraft-split-shadow-plan-<head-sha>` (retained for 14 days). The summary
+separates **Observed** fields (changed hunks against the threshold, added lines,
+diff digest and ignored paths) from **Predicted** fields (part count, completion
+rate and cost with units and provenance), lists candidate partitions as
+measurement only, and shows the runnable plan or why there is none. Both the
+summary and artifact hold planning metadata only: no secret, raw diff text or
+model output. Shadow planning makes no model call, posts no review and adds no
+check; forks, manual dispatches, manual split runs and image-only review routes
+behave as before.
+
+Setup, planning or artifact-upload failures are reported as warnings in the job
+log and step summary without changing the existing review, check or approval
+verdict. Rerun the workflow after correcting the base configuration, the review
+policy or the Actions artifact permission. A denied upload leaves the summary
+but no artifact; a new head is a new plan.
+
+#### Measured part sizing
+
+`scripts/measure_split_sizing.py` reduces recorded split-review part results
+into the committed sizing table named by `review.splitReview.sizing`
+(`.mergecraft/split-sizing.json` by default). It is deterministic and offline:
+it never calls a model or the network, and shadow estimates or candidate plans
+alone supply no observations. Only recorded part evidence counts.
+
+Each part is judged from its evidence packet. A complete read plus a terminal
+verdict counts as completed, including an objection such as `request_changes`
+or a blocking finding. An unfinished review counts against completion. Attempts
+are deduplicated by their evidence identity; a conflicting copy of the same
+identity is rejected rather than merged. Superseded runs, infrastructure
+outcomes such as a provider outage, and historical fallback or advisory runs are
+excluded and counted separately.
+
+Eligible parts are grouped by the exact reviewer identity: model id, harness
+and version, Action image digest and coverage implementation id. For each
+candidate changed-hunk and diff-line limit the reducer uses all eligible parts
+within both bounds. A row is written only when at least 200 parts match the
+bounds and the one-sided 95% Wilson score lower confidence bound of their
+completion rate is at least 0.90. The row records the largest qualifying pair
+of bounds, the sample size, completed count, lower bound, method and
+measurement date. No row is invented for a reviewer without enough evidence.
+
+The committed table is read from the pull request's pinned base commit, never
+from the pull request head. A row is used only when the model id, harness and
+version, Action image digest and coverage implementation all match the
+reviewer binding exactly. The planner tries part counts from 2 through
+`maxParts` against the actual largest changed-hunk and diff-line ranges of each
+candidate cut and reserves one additional integration run inside `maxRuns`; the
+first feasible count wins. If no row matches, the table or row is malformed, or
+no cut fits within `maxParts` and `maxRuns`, the shadow result records an
+explicit no-plan reason and there is no runnable plan. The ordinary single
+review path is unchanged.
+
+When no observed cohort qualifies, `.mergecraft/split-sizing.json` ships as a
+valid table with an empty `rows` list; synthetic fixture rows never enter the
+committed file. To regenerate a measured row after collecting recorded part
+evidence, run the offline reducer with the measurement date and write the
+table:
+
+```bash
+python scripts/measure_split_sizing.py \
+  --input <recorded-evidence-input.json> \
+  --out .mergecraft/split-sizing.json \
+  --date YYYY-MM-DD
+```
+
+Commit the regenerated table to the base branch. A changed binding — a
+different model id, harness or harness version, Action image digest or coverage
+implementation — requires recalibration for that exact binding: existing rows
+do not apply and the reducer must observe at least 200 eligible parts for the
+new binding before a row is written. To recover from a missing, stale or
+malformed table, read the explicit reason in the shadow plan summary, restore
+or regenerate the table at the pinned base and rerun the workflow; until then
+there is no runnable plan and ordinary review still runs.
+
+A promotion with more than about a thousand changed hunks can exhaust every reviewer
+before it has been read once. Set `split_parts` to review it in parts:
+
+```bash
+gh workflow run mergecraft.yml --ref test -f split_parts=12
+```
+
+The run cuts the reviewer's diff into at most that many consecutive line ranges and
+starts one review per range, four at a time, with the OpenCode Go reviewer. It replaces the usual
+reviewers for that run. A file's diff section stays in one part when it fits the part size;
+larger files are cut only between hunks, never inside a hunk. Deletion-only and mixed hunks
+stay whole with their coverage rows, so every hunk has exactly one owner. The planner checks
+the union and pairwise disjointness of the part ranges against the filtered diff, including
+renamed files and files removed by `review.ignorePaths`, and refuses a plan that leaves a
+changed hunk unowned or owned twice. When a single hunk exceeds a configured part size limit
+(`max_part_diff_lines`) it cannot be split, so the planner reports no safe plan instead of
+making a part over the limit.
+
+Each plan also carries a deterministic crossing manifest. It parses the base and head
+trees as data and never imports or executes the reviewed code. Required edges connect
+changed test files to the changed source files they name by path convention, changed
+Python modules to changed modules that import them (including imports present only in
+the base tree), changed settings models under `src/mergecraft/config/` to changed files
+that name a renamed or removed field, and changed workflow or `action.yml` inputs to
+changed files that name them. Every edge names its stable owner pair, both endpoints
+and the question to answer. A file type the planner cannot analyse is recorded with
+`edges: unknown` for the integration run to review against the rest; unknown alone
+never blocks a plan. Changed public symbols whose callers are unchanged are listed so
+the integration run checks those callers. A part may raise further questions as
+findings: they are recorded separately as additional questions and can never remove a
+required edge. To recover from an invalid base config, an over-large hunk or a missing
+sizing row, correct the base policy or limits, or let the pull request take the ordinary
+single-review route; unsupported files stay marked unknown until the integration run
+reviews them. `mergecraft review` passes only when all of these hold:
+
+- every part approved, with no Critical or Major finding;
+- every part reviewed the commit the run was started on, and the same diff;
+- every part read all the changed lines it was given;
+- no changed line is listed as unread by every part.
+
+The pull request gets one review. The parts post nothing: their token cannot write to
+pull requests. When every part is done, the run merges their findings, drops duplicates
+and publishes a single comment review, with an inline comment for each reviewer finding
+on a changed line and the rest in its body. If the parts raised blocking findings, that
+review says so and the check fails.
+
+A part that did not finish reading its lines fails the run, and nothing is published yet.
+`gh run rerun <run-id> --failed` repeats only those parts and then publishes the review.
+A push to the branch makes the result worthless, so start a new run.
+
+The parts are planned with the `review.ignorePaths` of the pull request's base, the same
+rule the Action uses, so a pull request cannot hide its own files from the review.
+
+Everything in such a run comes from the branch it was started on, including the workflow
+file. That gives nobody new power: starting it needs write access to the repository, and
+pull request events never start one.
+
+A diff longer than `runBounds.maxDiffLines` (50,000 lines by default) stops the run before
+any review starts: the Action leaves whole files out of such a diff, so no part could read
+them. Raise the limit or promote less at once.
+
+Add `-f split_only=3` to run part 3 alone as a trial before paying for all of them. Its
+job shows whether a part can finish; `mergecraft review` stays red, because the other
+parts are missing.
+
+Each reviewer sees one part of the diff. It can open any file, but no reviewer reads
+the whole change, so a problem that only shows when two distant parts are compared can
+be missed. Use it for promotions of changes that were each reviewed on the way in, not
+as a replacement for a normal review of a large new change.
+
+#### Counting a split review for the required check
+
+GitHub does not count the checks of a run started by hand for a pull request. The
+automatic review of the promotion also stays red, because it cannot finish the diff. Once
+the split review has passed, re-run the failed `mergecraft review` job of the automatic
+run. It passes when all of these hold:
+
+- the pull request merges this repository's `test` into `main`;
+- the automatic review ended without a verdict or with a neutral one. If it requested
+  changes, the split review does not overrule it;
+- the newest split review of exactly this head approved.
+
+Only `test` is believed: a manual run uses the workflow file of its own branch, and
+`test` takes changes only through reviewed pull requests. The rule is read from `main`.
+
+#### Keeping earlier approvals
+
+By default every run reads the whole diff again, also after a small fix. To review only
+what is new, name an earlier split run of the same pull request:
+
+```bash
+gh workflow run mergecraft.yml --ref test -f split_parts=20 -f split_carry=<run-id>
+```
+
+The earlier run may have failed, but it must have ended. A file keeps its approval only
+when all of these hold:
+
+- its whole section of the diff is the same as in the earlier run;
+- every line of that section was in a part that finished and approved;
+- no part of the earlier run reported a Critical or Major finding against it.
+
+Every other file is reviewed again, in fewer parts of about the same size. The published
+review says how many files kept an approval, from which run and commit, and repeats the
+minor findings made there. A later run can name this run in turn.
+
+This is a trade: an approved file gets no second look, even when a change in another file
+affects it. Leave `split_carry` empty for a full review. Run records are kept for 14 days.
+
 ## Drafts and automatic review frequency
 
 The workflow generated by `mergecraft init` sends `opened`, `synchronize`, and
-`ready_for_review` events to the Action. By default, the Action skips drafts,
-reports neutral checks when status checks are enabled, and reviews a PR when
-it becomes ready. Ready PRs receive a review on every push by default.
+`ready_for_review` events to the Action. On `pull_request` its checkout step
+checks out the pull request's base commit (`ref: ${{ github.event.pull_request.base.sha }}`)
+rather than the merge commit, so no file of the pull request — including its
+`CLAUDE.md`, `AGENTS.md` or `.claude/settings.json` — is on disk when the
+reviewer CLI starts; `workflow_dispatch` keeps the default checkout. By default,
+the Action skips drafts, reports neutral checks when status checks are enabled,
+and reviews a PR when it becomes ready. Ready PRs receive a review on every push
+by default.
 
 Configure the policy in the base branch's `.mergecraft/config.yaml`:
 
@@ -711,6 +1052,7 @@ In the checkout where you intend to make the fix, validate the selected brief
 against the repository, PR, and current commit before giving it to an agent:
 
 ```bash
+# experimental command
 mergecraft findings brief fix-brief.json --format json \
   --expect-change-id owner/repo#42 --expect-head "$(git rev-parse HEAD)"
 mergecraft findings brief fix-brief.json --format markdown \

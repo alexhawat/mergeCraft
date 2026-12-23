@@ -106,17 +106,18 @@ def _output_env(step: dict[str, Any]) -> tuple[str, bool]:
     """
     env_block = step.get("env") or {}
     assert isinstance(env_block, dict)
-    for key, value in env_block.items():
-        if not isinstance(value, str):
-            continue
+    entries = [(str(key), value) for key, value in env_block.items() if isinstance(value, str)]
+    assert entries
+    for key, value in entries:
         if _OWN_VERDICT_OUTPUT.search(value):
-            return str(key), False
+            return key, False
         if _PACKET_VERDICT_EXPRESSION in value:
-            return str(key), False
-        assert "outputs.evidence_packet" not in value, (
-            f"gate env {key} passes the whole evidence packet; extract the verdict "
-            "in the expression instead"
-        )
+            return key, False
+        if "outputs.evidence_packet" in value:
+            raise AssertionError(
+                f"gate env {key} passes the whole evidence packet; extract the verdict "
+                "in the expression instead"
+            )
     raise AssertionError(
         "the gate does not read this run's own output through env: — it must not "
         "derive its verdict from a check-run alone"
@@ -375,10 +376,13 @@ def test_wrong_external_id_is_unattributable_and_blocks(target: GateTarget, tmp_
 def test_empty_output_with_no_check(target: GateTarget, tmp_path: Path) -> None:
     """A missing packet and a missing check: self fails closed, examples notice."""
     returncode = _run_gate(target, tmp_path, verdict="", checks=[])
-    if target.name in _FAIL_OPEN_WHEN_CHECK_ABSENT:
-        assert returncode == 0, f"{target.name}: the documented missing-check notice is fail-open"
-    else:
-        assert returncode != 0, "self review must fail closed with no verdict and no check"
+    fail_open = target.name in _FAIL_OPEN_WHEN_CHECK_ABSENT
+    detail = (
+        f"{target.name}: the documented missing-check notice is fail-open"
+        if fail_open
+        else "self review must fail closed with no verdict and no check"
+    )
+    assert (returncode == 0) == fail_open, detail
 
 
 @pytest.mark.parametrize("target", _TARGET_PARAMS, ids=_TARGET_IDS)

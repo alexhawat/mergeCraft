@@ -81,6 +81,7 @@ def test_server_json_package_arguments_not_under_transport_args() -> None:
 def test_server_json_does_not_advertise_runtime_tool_names() -> None:
     data = json.loads(_SERVER_JSON.read_text(encoding="utf-8"))
     blob = json.dumps(data)
+    assert _RUNTIME_TOOL_SAMPLES
     for name in _RUNTIME_TOOL_SAMPLES:
         assert name not in blob
 

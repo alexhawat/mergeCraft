@@ -158,9 +158,9 @@ def phases(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 
 def _arm(phases: dict[str, Any], ctx: Any, path: str) -> None:
     """Make ``path`` the gate that skips the agent."""
+    assert ctx.settings is not None
     if path == "setup-script":
         phases["setup_failure"] = "setup script exited 1"
-        assert ctx.settings is not None
         ctx.settings.setup_failure_policy = "inconclusive"
     elif path == "triage":
         phases["triage"] = _skip("trivial change: whitespace only")
@@ -192,7 +192,9 @@ async def test_a_skip_path_with_a_declaration_records_an_unverified_receipt(
     evidence = ctx.tool_state.red_green
     assert evidence is not None
     assert evidence.status == "no-receipt"
-    for phrase in _UNVERIFIED:
+    phrases = list(_UNVERIFIED)
+    assert phrases
+    for phrase in phrases:
         assert phrase in evidence.detail
     assert WORKFLOW in evidence.detail
     assert phases["agent_calls"] == 0
@@ -299,7 +301,9 @@ async def test_the_lite_tier_records_the_declared_receipt_as_unverified(
     evidence = ctx.tool_state.red_green
     assert evidence is not None
     assert evidence.status == "no-receipt"
-    for phrase in _UNVERIFIED:
+    phrases = list(_UNVERIFIED)
+    assert phrases
+    for phrase in phrases:
         assert phrase in evidence.detail
     assert phases["agent_calls"] == 0
     assert phases["after_review_calls"] == 0

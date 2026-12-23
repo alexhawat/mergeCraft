@@ -28,6 +28,7 @@ from mergecraft.agents.shared import (
     AgentResult,
     AgentRunContext,
     agent,
+    classify_provider_error_kind,
     mcp_http_server_entry,
     provider_error_metadata,
 )
@@ -62,7 +63,7 @@ from mergecraft.tracing.tracer import (
 )
 from mergecraft.types import MERGECRAFT_MCP_NAME, MERGECRAFT_VERIFIER_MCP_NAME, format_mcp_tool_ref
 from mergecraft.utils.privilege import prepare_workspace_for_agent
-from mergecraft.utils.provider_failure import is_retryable_cli_failure
+from mergecraft.utils.provider_failure import is_retryable_cli_failure as is_retryable_cli_failure
 from mergecraft.utils.secrets import build_agent_env
 
 if TYPE_CHECKING:
@@ -260,6 +261,11 @@ def write_mcp_config(ctx: AgentRunContext) -> str:
     # bug class as codex.py's $CODEX_HOME).
     prepare_workspace_for_agent(str(config_dir))
     return str(config_path)
+
+
+def _claude_isolation_flags() -> list[str]:
+    """Flags that keep Claude Code from loading project settings and extra MCP config."""
+    return ["--setting-sources", "user", "--strict-mcp-config"]
 
 
 def _write_claude_system_prompt(ctx: AgentRunContext, system: str) -> str:
@@ -729,6 +735,9 @@ def _claude_stream_event_handler(
     open_tool_spans: dict[str, Any] = {}
     tool_spans_with_input: set[str] = set()
     seen_tools: set[str] = set()
+    from mergecraft.agents.read_receipts import NativeReads
+
+    native_reads = NativeReads(tool_state)
     read_record_by_tool: dict[str, ToolCallRecord] = {}
     # #858 — Bash calls awaiting their result, by tool_use id.
     pending_execs: dict[str, str] = {}
@@ -827,6 +836,7 @@ def _claude_stream_event_handler(
 
     def _note_tool_result(tool_use_id: str, content: object, is_error: object) -> None:
         """Handle one ``tool_result``, from a ``user`` message or the older top-level event."""
+        native_reads.finish(tool_use_id, content, success=is_error is None or is_error is False)
         _record_claude_exec_result(tool_state, pending_execs, tool_use_id, content, is_error)
         unanswered_tools.discard(tool_use_id)
         span = open_tool_spans.pop(tool_use_id, None)
@@ -1027,6 +1037,8 @@ def _claude_stream_event_handler(
         # HS4 first: the read audit must not depend on the span bookkeeping below.
         for block in blocks:
             if isinstance(block, dict) and block.get("type") == "tool_use":
+                if block.get("name") == "Read" and not event.get("parent_tool_use_id"):
+                    native_reads.request(str(block.get("id") or ""), block.get("input"))
                 _note_read(
                     str(block.get("id") or ""), str(block.get("name") or ""), block.get("input")
                 )
@@ -1136,6 +1148,10 @@ def _claude_stream_event_handler(
         if event_type == "content_block_start":
             content_block = event.get("content_block") or {}
             if isinstance(content_block, dict) and content_block.get("type") == "tool_use":
+                if content_block.get("name") == "Read" and not parent_tool_use_id:
+                    native_reads.request(
+                        str(content_block.get("id") or ""), content_block.get("input")
+                    )
                 _note_tool_use(content_block, _streamed_message_id(event, hint))
             return
 
@@ -1177,12 +1193,13 @@ def _claude_stream_event_handler(
             payload = event.get("result")
             if isinstance(payload, str):
                 accumulator.set_output(payload)
-            # ``is_error: true`` is the provider saying the turn failed, even
-            # when the CLI exits 0. Keep its message as the attempt's stream
-            # error so ``classify`` fails the attempt and the retry decision
-            # sees the real reason.
-            if event.get("is_error") is True:
-                subtype = event.get("subtype")
+            # ``is_error: true`` or an ``error*`` subtype is the provider saying
+            # the turn failed, even when the CLI exits 0 (D4). Keep its message as
+            # the attempt's stream error so ``classify`` fails the attempt and the
+            # retry decision sees the real reason.
+            subtype = event.get("subtype")
+            error_subtype = isinstance(subtype, str) and subtype.strip().lower().startswith("error")
+            if event.get("is_error") is True or error_subtype:
                 message = (
                     payload
                     if isinstance(payload, str) and payload.strip()
@@ -1336,6 +1353,11 @@ def _run_claude_once(
         "--verbose",
         "--output-format",
         "stream-json",
+        # The reviewed checkout is untrusted input: load only the run's own
+        # user settings, never project or local setting sources (CLAUDE.md,
+        # .claude/settings*.json, commands, agents, skills, output styles,
+        # .mcp.json), and accept MCP servers only from --mcp-config below.
+        *_claude_isolation_flags(),
         "--mcp-config",
         mcp_config,
         "--disallowedTools",
@@ -1380,6 +1402,7 @@ def _run_claude_once(
     capture_policy = (
         resolve_capture_policy(ctx.tool_state.trust_tier) if tracer is not None else None
     )
+    ctx.tool_state.driver_reports_reads = True
     read_records: list[ToolCallRecord] = []
     handler, close_all_open_spans = _claude_stream_event_handler(
         tracer=tracer,
@@ -1437,9 +1460,8 @@ def _run_claude_once(
         # is what the retry classifier must read.
         stream_error = accumulator.stream_error
         if stream_error:
-            retryable = is_retryable_cli_failure(
-                returncode=returncode,
-                stderr=f"{stream_error}\n{stderr_text}",
+            kind = classify_provider_error_kind(
+                f"{stream_error}\n{stderr_text}", returncode=returncode
             )
             logger.warning("claude reported an error (exit={}): {}", returncode, stream_error)
             return AgentResult(
@@ -1447,7 +1469,7 @@ def _run_claude_once(
                 output=accumulator.final_output,
                 error=f"claude reported an error: {stream_error}",
                 usage=accumulator.to_usage(),
-                metadata=provider_error_metadata(returncode=returncode, retryable=retryable),
+                metadata=provider_error_metadata(kind=kind, returncode=returncode),
             )
 
         # Parsed events supply canonical output and usage. An empty stream
@@ -1459,7 +1481,7 @@ def _run_claude_once(
                     returncode,
                     stderr_text,
                 )
-                retryable = is_retryable_cli_failure(returncode=returncode, stderr=stderr_text)
+                kind = classify_provider_error_kind(stderr_text, returncode=returncode)
                 return AgentResult(
                     success=False,
                     output=accumulator.final_output,
@@ -1470,7 +1492,7 @@ def _run_claude_once(
                         skip_permissions=skip_permissions,
                     ),
                     usage=accumulator.to_usage(),
-                    metadata={"retryable": True} if retryable else {},
+                    metadata=provider_error_metadata(kind=kind, returncode=returncode),
                 )
             return AgentResult(
                 success=True,
@@ -1512,12 +1534,16 @@ def _run_claude_once(
                 else " (no stderr output)"
             )
             error = f"claude CLI produced no events and exited 0 ({context}){detail}"
-        retryable = is_retryable_cli_failure(returncode=returncode, stderr=stderr_text)
+        if returncode != 0:
+            kind = classify_provider_error_kind(stderr_text, returncode=returncode)
+            metadata = provider_error_metadata(kind=kind, returncode=returncode)
+        else:
+            metadata = {}
         return AgentResult(
             success=False,
             error=error,
             usage=accumulator.to_usage(),
-            metadata={"retryable": True} if retryable else {},
+            metadata=metadata,
         )
 
     return run_cli_attempt(

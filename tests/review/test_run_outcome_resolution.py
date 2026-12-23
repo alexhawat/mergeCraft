@@ -486,12 +486,8 @@ async def test_the_same_inputs_resolve_to_the_same_outcome_online_and_offline(
     )
 
     assert offline_out.outcome is online_out.outcome
-    if case == "clean":
-        assert online_out.outcome is RunOutcome.passed
-    else:
-        assert online_out.outcome is not RunOutcome.passed
-    if case == "missing_output":
-        assert online_out.outcome is RunOutcome.inconclusive
+    assert (online_out.outcome is RunOutcome.passed) is (case == "clean")
+    assert case != "missing_output" or online_out.outcome is RunOutcome.inconclusive
 
 
 @pytest.mark.parametrize("output", [None, "not json", '{"findings": [{"bogus": 1}]}'])

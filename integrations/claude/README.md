@@ -8,7 +8,7 @@ repository, so the files stay where the host reads them. This directory is the p
 | Plugin manifest | [`.claude-plugin/plugin.json`](../../.claude-plugin/plugin.json) | Names the skill and the commands below |
 | Marketplace entry | [`.claude-plugin/marketplace.json`](../../.claude-plugin/marketplace.json) | Lets `/plugin marketplace add` find the plugin |
 | Slash commands | [`commands/`](../../commands) | `mergecraft-review.md`, `mergecraft-setup.md` |
-| Skill | [`skills/claude-code/mergecraft/`](../../skills/claude-code/mergecraft) | **Generated** from the source skill; do not edit by hand |
+| Skill | [`skills/shared/mergecraft/`](../../skills/shared/mergecraft) | **Generated** shared package from the source skill; do not edit by hand |
 
 Regenerate the skill after changing the source skill or `skills/harnesses.yaml`:
 

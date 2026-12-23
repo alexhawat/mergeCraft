@@ -1,23 +1,23 @@
-"""Join corpus case -> diff-review findings -> score_findings -> DetectionMetrics.
+"""Join corpus case -> review findings -> score_findings -> DetectionMetrics.
 
 (#140, B3, RED wave — "the centre of the plan", N5)
 
 ``evals/benchmark.py`` (structural decision replay) and ``evals/scoring.py`` (finding-location
 precision/recall/F1) are two disconnected halves today; ``run_structural_replay()``'s own
 docstring says live provider finding-location metrics are "not populated." B3 is the join:
-corpus case -> ``diff-review --json`` -> findings -> ``score_findings()`` -> ``AggregateScoreReport``
+corpus case -> ``review --json`` -> findings -> ``score_findings()`` -> ``AggregateScoreReport``
 -> a new optional ``detection`` section on ``BenchmarkResultSet``.
 
 None of ``mergecraft.evals.live_run``'s symbols exist yet -- this whole file fails at **collection
 time** via ``ImportError`` today, which is the correct RED signature for this PR specifically
 (unlike B1/B2, where every referenced symbol already existed and RED came from ``AttributeError``/
-``ValidationError`` at call time -- see ``docs/dev/test-plans/eval-benchmark-b1-metrics.md`` and
+``ValidationError`` at call time -- see ``docs/test-plans/eval-benchmark-b1-metrics.md`` and
 ``eval-benchmark-b2-gate.md``). Every other imported symbol below (``BenchmarkResultSet``,
 ``run_structural_replay``, ``has_credentials_for_slug``, ``Case``, ``add_case``,
 ``AggregateScoreReport``) already exists and resolves cleanly -- confirm a red run shows exactly one
 failure reason (the missing module), not a typo against something that already exists.
 
-See ``docs/dev/test-plans/eval-benchmark-b3-live.md`` for the full design-gate resolution this file
+See ``docs/test-plans/eval-benchmark-b3-live.md`` for the full design-gate resolution this file
 pins: why the join needs a dependency-injection seam (``review_fn``) to stay keyless and
 deterministic, the on-disk detection-corpus format this pass invents for B4 to follow, and the two
 distinct skip reasons (no credential vs. no patch-bearing cases) and their precedence.
@@ -60,12 +60,8 @@ from mergecraft.utils.learnings import LearningProvenance
 
 _WHEN = datetime(2026, 8, 15, 12, 0, 0, tzinfo=UTC)
 
-# Verified verbatim against `src/mergecraft/harbor/agent.py:23` (2026-08-15). Not imported from
-# `mergecraft.harbor.agent` -- that module requires the optional `harbor` extra
-# (`pyproject.toml:39`), which is not installed in this checkout (confirmed:
-# `uv run python -c "import harbor"` -> ModuleNotFoundError). See B3.0 design-gate finding 1 in
-# the test-plan doc for why `evals/live_run.py` must not hard-import it either.
-_HARBOR_PATCH_CANDIDATES = ("task.patch", "changes.patch", "diff.patch", "review.patch")
+# The patch filenames a detection case may use, in the order the loader prefers them.
+_PATCH_FILENAMES = ("task.patch", "changes.patch", "diff.patch", "review.patch")
 
 
 # ── bank-case fixtures (structural replay side, unchanged B1/B2 machinery) ──
@@ -132,7 +128,7 @@ def _stub_review_fn(
 ) -> tuple[Any, list[str]]:
     """Return a ``review_fn`` and the list of case ids it was actually invoked for.
 
-    Standing in for a real ``mergecraft diff-review --json`` subprocess call (design-gate
+    Standing in for a real ``mergecraft review --json`` subprocess call (design-gate
     finding 4) -- this is the dependency-injection seam that keeps the RED suite keyless and
     deterministic. A production ``review_fn`` shells out and reads back the ``{"findings": [...]}``
     file ``write_findings_json`` produces; this stub returns canned rows of the same shape.
@@ -401,11 +397,21 @@ def test_discover_detection_cases_on_a_missing_dir_returns_empty(tmp_path: Path)
     assert discover_detection_cases(missing) == []
 
 
-# ── B3.0 finding 1: patch-filename reuse, verbatim, not extended ──
+# ── B3.0 finding 1: patch-filename contract, not extended ──
 
 
-def test_patch_candidates_matches_harbor_agent_verbatim() -> None:
-    assert PATCH_CANDIDATES == _HARBOR_PATCH_CANDIDATES
+@pytest.mark.parametrize("position", range(len(_PATCH_FILENAMES)), ids=_PATCH_FILENAMES)
+def test_detection_case_uses_the_first_known_patch_filename(tmp_path: Path, position: int) -> None:
+    assert PATCH_CANDIDATES == _PATCH_FILENAMES
+    case_dir = tmp_path / "case"
+    case_dir.mkdir()
+    (case_dir / "baseline.json").write_text("{}", encoding="utf-8")
+    for name in _PATCH_FILENAMES[position:]:
+        (case_dir / name).write_text("diff", encoding="utf-8")
+
+    cases = discover_detection_cases(tmp_path)
+
+    assert [case.patch_path.name for case in cases] == [_PATCH_FILENAMES[position]]
 
 
 # ── B3.1 bullet 4: BenchmarkResultSet forward-compat (D3) ──
@@ -928,7 +934,7 @@ def test_default_review_enforces_the_timeout_and_scopes_the_bounds(
     async def hung_review(**_kwargs: Any) -> Any:
         seen["token"] = os.environ.get("MERGECRAFT_TOKEN_BUDGET")
         seen["cost"] = os.environ.get("MERGECRAFT_COST_BUDGET_USD")
-        await asyncio.sleep(30)
+        await asyncio.Event().wait()
 
     monkeypatch.delenv("MERGECRAFT_TOKEN_BUDGET", raising=False)
     monkeypatch.delenv("MERGECRAFT_COST_BUDGET_USD", raising=False)

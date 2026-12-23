@@ -1,4 +1,4 @@
-"""Hatch build hook — stamp git HEAD into ``_build_metadata.py`` for wheels/sdists."""
+"""Hatch build hook — stamp git HEAD and dirty state into ``_build_metadata.py``."""
 
 from __future__ import annotations
 
@@ -18,23 +18,24 @@ only; the source tree keeps ``None`` until a build stamps the git SHA.
 from __future__ import annotations
 
 __commit__: str | None = {commit!r}
+__dirty__: bool = {dirty!r}
 '''
 
 
 class BuildCommitHook(BuildHookInterface):
-    """Stamp ``mergecraft._build_metadata.__commit__`` from ``git rev-parse HEAD``."""
+    """Stamp ``__commit__`` and ``__dirty__`` from the git checkout."""
 
     PLUGIN_NAME = "custom"
 
     def initialize(self, version: str, build_data: dict[str, Any]) -> None:
-        commit = self._git_head_commit()
+        commit, dirty = self._git_state()
         if commit is None:
             return
 
         self._stamp_dir = tempfile.TemporaryDirectory(prefix="mergecraft-build-")
         out_dir = Path(self._stamp_dir.name)
         out_path = out_dir / "_build_metadata.py"
-        out_path.write_text(_METADATA_TEMPLATE.format(commit=commit), encoding="utf-8")
+        out_path.write_text(_METADATA_TEMPLATE.format(commit=commit, dirty=dirty), encoding="utf-8")
 
         force_include = build_data.setdefault("force_include", {})
         if self.target_name == "sdist":
@@ -47,7 +48,7 @@ class BuildCommitHook(BuildHookInterface):
         if hasattr(self, "_stamp_dir"):
             self._stamp_dir.cleanup()
 
-    def _git_head_commit(self) -> str | None:
+    def _git_state(self) -> tuple[str | None, bool]:
         try:
             output = subprocess.check_output(
                 ["git", "rev-parse", "HEAD"],
@@ -56,6 +57,17 @@ class BuildCommitHook(BuildHookInterface):
                 stderr=subprocess.DEVNULL,
             )
         except (OSError, subprocess.CalledProcessError):
-            return None
+            return None, False
         commit = output.strip()
-        return commit or None
+        if not commit:
+            return None, False
+        try:
+            status = subprocess.check_output(
+                ["git", "status", "--porcelain", "--untracked-files=normal"],
+                cwd=self.root,
+                text=True,
+                stderr=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.CalledProcessError):
+            return commit, True
+        return commit, bool(status.strip())

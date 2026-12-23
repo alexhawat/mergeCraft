@@ -117,7 +117,9 @@ def mergecraft_review_steps(doc: dict[str, Any] | None = None) -> list[dict[str,
     """Return mergeCraft action steps across the cascade jobs, in rung order."""
     loaded = doc or load_workflow(_WORKFLOW)
     found: list[dict[str, Any]] = []
-    for name in SELF_REVIEW_JOBS:
+    job_names = list(SELF_REVIEW_JOBS)
+    assert job_names
+    for name in job_names:
         steps = job(loaded, name).get("steps")
         assert isinstance(steps, list), f"{name} job steps must be a list"
         found.extend(step for step in steps if _is_mergecraft_step(step))
@@ -128,7 +130,9 @@ def cascade_job_budgets(doc: dict[str, Any] | None = None) -> dict[str, tuple[in
     """Map each cascade job to ``(timeout-minutes, mergeCraft attempts it runs)``."""
     loaded = doc or load_workflow(_WORKFLOW)
     budgets: dict[str, tuple[int, int]] = {}
-    for name in SELF_REVIEW_JOBS:
+    job_names = list(SELF_REVIEW_JOBS)
+    assert job_names
+    for name in job_names:
         cascade_job = job(loaded, name)
         raw = cascade_job.get("timeout-minutes")
         assert isinstance(raw, int), f"{name} job must declare timeout-minutes"

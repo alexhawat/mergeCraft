@@ -6,7 +6,7 @@ Worktree: `mergecraft-meat-a-spike` @ `wave/meat-a-spike`
 W1 authored the RED suite (commit ``834ce19``); W2 produced the green
 implementation in ``tests/support/meat_harness.py`` and this
 file reconciles the suite per the W1.10 reconciliation plan. Every
-non-strict ``xfail`` marker (``reason="green after W2: …"``)
+non-strict ``xfail`` marker (``reason="green after wave W2: …"``)
 on a contract the harness now satisfies has been removed. The
 ``_HARNESS_AVAILABLE`` guard and the ``_require_harness`` helper are
 gone — the import at the top of this file is the new contract.
@@ -125,7 +125,7 @@ def _write_fake_meat(
     return path
 
 
-# ── W1.8 — collection + module-surface smoke (structural, green after W2) ──
+# ── W1.8 — collection + module-surface smoke (structural, green after wave W2) ──
 
 
 def test_meat_harness_module_is_collectable() -> None:
@@ -536,8 +536,9 @@ def test_no_credential_value_is_logged_or_stored(
         "skip_reason",
     ):
         value = getattr(result, attr, None)
-        if isinstance(value, str):
-            assert _CANARY_VALUE not in value, f"credential value stored on result.{attr}"
+        assert not isinstance(value, str) or _CANARY_VALUE not in value, (
+            f"credential value stored on result.{attr}"
+        )
 
 
 @pytest.mark.parametrize(
@@ -681,14 +682,16 @@ def test_no_network_call_in_unit_tests() -> None:
         )
         if is_integration:
             continue
-        chunks.append(text[_line_to_offset(node.lineno) : _line_to_offset(node.end_lineno + 1)])
+        end_lineno = node.end_lineno if node.end_lineno is not None else node.lineno
+        chunks.append(text[_line_to_offset(node.lineno) : _line_to_offset(end_lineno + 1)])
     text_for_check = "\n".join(chunks)
 
-    forbidden_patterns = (
+    forbidden_patterns = [
         re.compile(r"\bhttpx\."),
         re.compile(r"\brequests\."),
         re.compile(r"\burllib\b"),
-    )
+    ]
+    assert forbidden_patterns
     for pattern in forbidden_patterns:
         matches = pattern.findall(text_for_check)
         assert not matches, f"unit test references network surface {pattern.pattern!r}: {matches}"

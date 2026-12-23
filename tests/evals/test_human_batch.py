@@ -141,13 +141,12 @@ def test_manifest_names_the_nine_and_attributes_every_decision() -> None:
     assert manifest.adjudicator_login == "alexhawat"
     assert {row.case_id for row in manifest.cases} == set(GOLDEN_BATCH_001_CASE_IDS)
     assert len(manifest.cases) == 9
-    for row in manifest.cases:
-        if row.decision == "pending":
-            assert row.decided_by is None
-            assert row.decided_at is None
-        else:
-            assert row.decided_by == manifest.adjudicator_login
-            assert row.decided_at is not None
+    rows = manifest.cases
+    assert rows
+    for row in rows:
+        is_pending = row.decision == "pending"
+        assert row.decided_by == (None if is_pending else manifest.adjudicator_login)
+        assert (row.decided_at is None) == is_pending
 
 
 @pytest.mark.parametrize("case_id", GOLDEN_BATCH_001_CASE_IDS)
@@ -161,16 +160,23 @@ def test_manifest_and_authoring_corpus_agree_across_the_whole_batch() -> None:
     _assert_manifest_corpus_agreement(_load_committed_manifest(), repo_root=_REPO_ROOT)
 
 
+def _corrected_row_mismatches(row: HumanBatchCase) -> list[str]:
+    corrected = row.corrected_fields
+    if corrected is None:
+        return [f"{row.case_id}: corrected_fields is None"]
+    case = _load_authoring_case(row.case_id, repo_root=_REPO_ROOT)
+    return [
+        f"{row.case_id}: {field}"
+        for field, expected in corrected.model_dump(exclude_none=True).items()
+        if getattr(case, field) != expected
+    ]
+
+
 def test_correct_rows_match_their_corrected_corpus_fields() -> None:
     manifest = _load_committed_manifest()
-    for row in manifest.cases:
-        if row.decision != "correct":
-            continue
-        assert row.corrected_fields is not None
-        case = _load_authoring_case(row.case_id, repo_root=_REPO_ROOT)
-        supplied = row.corrected_fields.model_dump(exclude_none=True)
-        for field, expected in supplied.items():
-            assert getattr(case, field) == expected, f"{row.case_id}: {field}"
+    correct_rows = [row for row in manifest.cases if row.decision == "correct"]
+    mismatches = [msg for row in correct_rows for msg in _corrected_row_mismatches(row)]
+    assert not mismatches, "; ".join(mismatches)
 
 
 def test_review_sheet_marks_only_pending_rows_unanswered() -> None:
@@ -180,13 +186,13 @@ def test_review_sheet_marks_only_pending_rows_unanswered() -> None:
     assert len(row_lines) == 9
     lines_by_id = {line.split("|")[1].strip(): line for line in row_lines}
     assert list(lines_by_id) == sorted(GOLDEN_BATCH_001_CASE_IDS)
-    for row in manifest.cases:
+    rows = manifest.cases
+    assert rows
+    for row in rows:
         line = lines_by_id[row.case_id]
-        if row.decision == "pending":
-            assert "UNANSWERED" in line
-        else:
-            assert "UNANSWERED" not in line
-            assert f"{row.decision} by {row.decided_by}" in line
+        is_pending = row.decision == "pending"
+        assert ("UNANSWERED" in line) == is_pending
+        assert is_pending or f"{row.decision} by {row.decided_by}" in line
     assert "Severity" not in sheet
 
 

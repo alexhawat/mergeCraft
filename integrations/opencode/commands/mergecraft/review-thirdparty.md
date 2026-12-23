@@ -14,6 +14,7 @@ the current change. Requested model: $ARGUMENTS
 2. Register the model and select the harness:
 
    ```bash
+   # `mergecraft model` and `mergecraft models` are experimental
    mergecraft model add "<provider>/<model>"
    mergecraft models set '["<provider>/<model>"]'
    ```

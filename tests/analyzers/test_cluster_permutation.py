@@ -40,13 +40,12 @@ def test_cluster_result_is_permutation_invariant() -> None:
         _finding("z-scanner", "Critical"),
     ]
 
-    reference: tuple[str, ...] | None = None
-    for ordering in itertools.permutations(members):
+    orderings = list(itertools.permutations(members))
+    reference = tuple(sorted(finding.severity for finding in cluster_findings(list(orderings[0]))))
+    assert orderings
+    for ordering in orderings:
         result = cluster_findings(list(ordering))
         severities = tuple(sorted(finding.severity for finding in result))
-        if reference is None:
-            reference = severities
-        else:
-            assert severities == reference, (
-                f"ordering {[f.tool for f in ordering]} produced {severities!r} != {reference!r}"
-            )
+        assert severities == reference, (
+            f"ordering {[f.tool for f in ordering]} produced {severities!r} != {reference!r}"
+        )

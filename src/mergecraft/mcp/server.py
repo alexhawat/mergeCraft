@@ -31,6 +31,7 @@ from mergecraft.mcp.dependencies import (
     await_dependency_installation_tool,
     start_dependency_installation_tool,
 )
+from mergecraft.mcp.endpoints import GEMINI_CALLER_HEADER
 from mergecraft.mcp.endpoints import (
     MCP_ENDPOINT as MCP_ENDPOINT,
 )
@@ -97,6 +98,7 @@ from mergecraft.mcp.verification import (
 )
 from mergecraft.mcp.xrepo import checkout_repo_tool, list_repos_tool
 from mergecraft.types import MERGECRAFT_MCP_NAME
+from mergecraft.utils.git_hardening import local_review_git_scope
 from mergecraft.utils.process_group import kill_process_groups
 
 if TYPE_CHECKING:
@@ -247,28 +249,49 @@ def _register_mcp_route(
     return_tool_errors: bool = False,
     time_notice: bool = False,
 ) -> None:
-    """Mount one JSON-RPC MCP endpoint with a fixed tool surface."""
+    """Mount one JSON-RPC MCP endpoint with a fixed tool surface.
+
+    A call that carries ``GEMINI_CALLER_HEADER`` (sent by the Gemini CLI beside
+    its token) is bound as a Gemini call for ``mcp.gemini_tree_guard``; once the
+    run's Gemini refusal is set, every tool call carrying it is refused. The
+    header changes nothing else: route, tools and authentication are the same.
+    """
     by_name = {t.name: t for t in tools}
     validators: dict[str, Validator] = {}
 
-    async def handle_rpc(body: dict[str, Any], *, agent_id: str | None = None) -> dict[str, Any]:
+    async def handle_rpc(
+        body: dict[str, Any], *, agent_id: str | None = None, gemini_caller: bool = False
+    ) -> dict[str, Any]:
+        if not gemini_caller:
+            return await _dispatch(body, agent_id=agent_id)
+        from mergecraft.mcp.gemini_tree_guard import bind_gemini_caller, refused_gemini_call
+
+        refusal = refused_gemini_call(tool_ctx, body)
+        if refusal is not None:
+            return refusal
+        with bind_gemini_caller():
+            return await _dispatch(body, agent_id=agent_id)
+
+    async def _dispatch(body: dict[str, Any], *, agent_id: str | None = None) -> dict[str, Any]:
         req_id = body.get("id")
         method = body.get("method")
         params = body.get("params") or {}
         if not isinstance(params, dict):
             params = {}
-        return await dispatch_mcp_rpc(
-            req_id,
-            method,
-            params,
-            tools=tools,
-            by_name=by_name,
-            tool_ctx=tool_ctx,
-            validators=validators,
-            agent_id=agent_id,
-            return_tool_errors=return_tool_errors,
-            time_notice=time_notice,
-        )
+        local_review = bool(tool_ctx.local_review) if tool_ctx is not None else False
+        with local_review_git_scope(local_review):
+            return await dispatch_mcp_rpc(
+                req_id,
+                method,
+                params,
+                tools=tools,
+                by_name=by_name,
+                tool_ctx=tool_ctx,
+                validators=validators,
+                agent_id=agent_id,
+                return_tool_errors=return_tool_errors,
+                time_notice=time_notice,
+            )
 
     async def mcp_endpoint(request: Request) -> Response:
         # D15 — auth at request edge: every tools/list and tools/call (including
@@ -315,6 +338,8 @@ def _register_mcp_route(
         # The dispatch-issued agent id, forwarded by the agent CLI's MCP
         # client config as a header on every call.
         calling_agent_id = request.headers.get("x-mergecraft-agent-id") or None
+        # Any value marks a Gemini call; the guard then errs towards refusing.
+        gemini_caller = request.headers.get(GEMINI_CALLER_HEADER) is not None
         # A JSON-RPC message with no `id` is a notification. The streamable-HTTP
         # spec requires 202 with an empty body for a notification-only POST;
         # answering one with a response object (`"id": null`) makes a strict
@@ -328,12 +353,14 @@ def _register_mcp_route(
             # mixed batch would otherwise execute the tool and return id=null.
             return JSONResponse(
                 [
-                    await handle_rpc(item, agent_id=calling_agent_id)
+                    await handle_rpc(item, agent_id=calling_agent_id, gemini_caller=gemini_caller)
                     for item in items
                     if not _is_notification(item)
                 ]
             )
-        return JSONResponse(await handle_rpc(body, agent_id=calling_agent_id))
+        return JSONResponse(
+            await handle_rpc(body, agent_id=calling_agent_id, gemini_caller=gemini_caller)
+        )
 
     app.add_api_route(
         path,

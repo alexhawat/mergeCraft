@@ -18,7 +18,7 @@ import os
 import shutil
 import stat
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from loguru import logger
@@ -64,6 +64,7 @@ _PLANTED_SECRETS = {
     "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "planted-oidc-token",
     "ANTHROPIC_API_KEY": "sk-ant-planted",
     "OPENAI_API_KEY": "sk-openai-planted",
+    "CODEX_API_KEY": "sk-codex-planted",
     "GEMINI_API_KEY": "gemini-planted",
     "GOOGLE_API_KEY": "google-planted",
     "CURSOR_API_KEY": "cursor-planted",
@@ -87,19 +88,19 @@ _ACTIVE_PROVIDER_KEY = {
 
 
 def _assert_no_credentials(env: dict[str, str], *, active_key: str | None) -> None:
-    for name in _ALWAYS_FORBIDDEN:
+    always_forbidden = list(_ALWAYS_FORBIDDEN)
+    assert always_forbidden
+    for name in always_forbidden:
         assert name not in env, f"agent env leaks {name}"
-    for name in _PLANTED_SECRETS:
-        if name == active_key:
-            continue
+    forbidden = [name for name in _PLANTED_SECRETS if name != active_key]
+    assert forbidden
+    for name in forbidden:
         assert name not in env, f"agent env leaks non-active provider key {name}"
     allowed_token_shaped = {CODEX_BROKER_BEARER_ENV}
     if active_key is not None:
         allowed_token_shaped.add(active_key)
-    for name in env:
-        assert "TOKEN" not in name or name in allowed_token_shaped, (
-            f"agent env carries unexpected token-shaped variable {name}"
-        )
+    unexpected = [name for name in env if "TOKEN" in name and name not in allowed_token_shaped]
+    assert not unexpected, f"agent env carries unexpected token-shaped variable {unexpected[0]}"
 
 
 @pytest.mark.parametrize("agent_id", ["claude", "codex", "gemini"])
@@ -123,10 +124,10 @@ def test_agent_env_contains_no_credentials(
     _assert_no_credentials(env, active_key=_ACTIVE_PROVIDER_KEY[agent_id])
 
 
-def test_codex_brokered_env_throwaway_in_openai_api_key_allowed(
+def test_codex_brokered_env_throwaway_in_codex_api_key_allowed(
     make_agent_run_ctx, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """W2.1 broker path — throwaway in ``OPENAI_API_KEY`` satisfies the codex active-key guard."""
+    """W2.1 broker path — throwaway in ``CODEX_API_KEY`` is the active codex credential."""
     from tests.agents.support_codex_credential_broker import (
         REAL_OPENAI_API_KEY_FIXTURE,
         brokered_codex_context,
@@ -136,7 +137,7 @@ def test_codex_brokered_env_throwaway_in_openai_api_key_allowed(
     monkeypatch.setenv("OPENAI_API_KEY", REAL_OPENAI_API_KEY_FIXTURE)
     monkeypatch.delenv("CODEX_AUTH_JSON", raising=False)
     for key, value in _PLANTED_SECRETS.items():
-        if key == "OPENAI_API_KEY":
+        if key in {"OPENAI_API_KEY", "CODEX_API_KEY"}:
             continue
         monkeypatch.setenv(key, value)
 
@@ -146,10 +147,12 @@ def test_codex_brokered_env_throwaway_in_openai_api_key_allowed(
         mcp_auth_token="",
     )
     prepared = prepare_codex_brokered_run(ctx)
-    _assert_no_credentials(prepared.agent_env, active_key=_ACTIVE_PROVIDER_KEY["codex"])
-    throwaway = prepared.agent_env.get("OPENAI_API_KEY")
-    assert throwaway, "broker throwaway must be routed through OPENAI_API_KEY for Codex 0.149"
+    _assert_no_credentials(prepared.agent_env, active_key="CODEX_API_KEY")
+    throwaway = prepared.agent_env.get("CODEX_API_KEY")
+    assert throwaway, "broker throwaway must be routed through CODEX_API_KEY for Codex 0.174"
     assert throwaway != REAL_OPENAI_API_KEY_FIXTURE
+    assert "OPENAI_API_KEY" not in prepared.agent_env
+    assert REAL_OPENAI_API_KEY_FIXTURE not in prepared.agent_env.values()
 
 
 def test_opencode_agent_env_contains_no_credentials() -> None:
@@ -260,7 +263,7 @@ async def test_tmpdir_removed_after_agent_failure(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """W2.3 — cleanup happens even when the agent raises (no residue on error)."""
-    agent = FakeAgent(result=RuntimeError("agent exploded"))
+    agent = FakeAgent(result=cast("Any", RuntimeError("agent exploded")))
     rec = await run_main_for_test(
         monkeypatch=monkeypatch, tmp_path=tmp_path, agent=agent, cleanup_tmpdir=False
     )

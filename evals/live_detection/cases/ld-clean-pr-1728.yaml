@@ -1,0 +1,11 @@
+schema_version: 1
+case_id: ld-clean-pr-1728
+kind: clean
+repo: alexhawat/mergeCraft
+pr_number: 1728
+merge_sha: c91027b257384a8996845898be016d4107e1003e
+fix_or_revert_sha: null
+locations: []
+human_confirmed: false
+mined_at: '2026-12-15T15:44:24.771532+00:00'
+notes: 'Friend motion: inspector selection chrome follow-up'

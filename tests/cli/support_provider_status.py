@@ -178,8 +178,8 @@ def validate_status_payload(data: dict[str, Any]) -> None:
 
 
 def assert_no_secret_material(text: str, *, secrets: tuple[str, ...] = ()) -> None:
-    for secret in secrets:
-        assert secret not in text, "status output leaked a credential value"
+    leaked = [secret for secret in secrets if secret in text]
+    assert not leaked, "status output leaked a credential value"
     assert "sk-" not in text
     assert "sha256:" not in text.lower()
     assert "fingerprint" not in text.lower()

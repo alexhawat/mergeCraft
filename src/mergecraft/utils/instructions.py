@@ -9,13 +9,15 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from mergecraft.config.env import LoggingEnv
+from mergecraft.errors import ConfigurationError
 from mergecraft.review_taxonomy import WITHDRAWN_FINDINGS_HEADING
 from mergecraft.types import MERGECRAFT_MCP_NAME, format_mcp_tool_ref
 from mergecraft.utils.fence import Fence, fence_unless_trusted, render_untrusted
-from mergecraft.utils.git_hardening import git_argv
+from mergecraft.utils.git_hardening import git_argv, run_offline_git
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from pathlib import Path
 
     from mergecraft.config.settings import (
         LearningsHeading,
@@ -170,10 +172,36 @@ def _toonish(data: dict[str, Any]) -> str:
         return str(filtered)
 
 
+def _git_status(*, local_review_cwd: Path | None) -> str | None:
+    """Return ``git status --short`` text, or ``None`` when git fails.
+
+    A local review runs on the filtered offline runner in the reviewed
+    repository. The hosted Action keeps the original passive lookup, and both
+    paths map a git failure to ``None``.
+    """
+    try:
+        if local_review_cwd is not None:
+            result = run_offline_git(["status", "--short"], cwd=local_review_cwd)
+            if result.returncode != 0:
+                return None
+            return result.stdout.strip() or "(clean)"
+        return (
+            subprocess.check_output(
+                git_argv(["status", "--short"]),
+                text=True,
+                stderr=subprocess.DEVNULL,
+            ).strip()
+            or "(clean)"
+        )
+    except (OSError, subprocess.SubprocessError, ConfigurationError):
+        return None
+
+
 def _build_runtime_context(
     *,
     payload: dict[str, Any],
     repo: RepoInfo,
+    local_review_cwd: Path | None = None,
 ) -> str:
     skip = {
         "~mergecraft",
@@ -184,18 +212,7 @@ def _build_runtime_context(
         "event",
     }
     payload_rest = {k: v for k, v in payload.items() if k not in skip}
-    git_status: str | None = None
-    try:
-        git_status = (
-            subprocess.check_output(
-                git_argv(["status", "--short"]),
-                text=True,
-                stderr=subprocess.DEVNULL,
-            ).strip()
-            or "(clean)"
-        )
-    except (OSError, subprocess.CalledProcessError):  # fmt: skip
-        git_status = None
+    git_status = _git_status(local_review_cwd=local_review_cwd)
 
     data: dict[str, Any] = {
         **payload_rest,
@@ -431,6 +448,7 @@ def resolve_instructions(
     xrepo_learnings_file_path: str | None = None,
     xrepo_learnings_headings: list[LearningsHeading] | None = None,
     repo_root: Any | None = None,
+    local_review_cwd: Path | None = None,
     trust_tier: str = "untrusted",
     review_mcp_names: list[str] | None = None,
     changed_paths: Sequence[str] = (),
@@ -438,7 +456,12 @@ def resolve_instructions(
     approved_feedback: Sequence[ApprovedFeedback] = (),
     untrusted_paths: UntrustedPaths = (),
 ) -> ResolvedInstructions:
-    """Assemble the full agent prompt from payload + modes + learnings."""
+    """Assemble the full agent prompt from payload + modes + learnings.
+
+    ``untrusted_paths`` is relative to the repository root; it is mapped onto
+    ``repo_root`` (the run's working directory, which may be a subdirectory)
+    before instruction files are matched against it.
+    """
     headings = learnings_headings or []
     xrepo_headings = xrepo_learnings_headings or []
     event = payload.get("event") if isinstance(payload.get("event"), dict) else {}
@@ -459,7 +482,7 @@ def resolve_instructions(
     user_fenced = _fence_user_prompt(user, fence=fence, payload=payload)
     event_title = _build_event_title(event, fence=fence)
     event_metadata = _build_event_metadata(event, fence=fence)
-    runtime = _build_runtime_context(payload=payload, repo=repo)
+    runtime = _build_runtime_context(payload=payload, repo=repo, local_review_cwd=local_review_cwd)
     shell = str(payload.get("shell") or "restricted")
     trigger = str(event.get("trigger") or "unknown")
 
@@ -762,7 +785,12 @@ Trust the tools — do not repeatedly verify after successful operations.
                 review_instruction_settings.instruction_extra_filenames
             )
             path_instructions = review_instruction_settings.path_instructions
+        from pathlib import Path as _Path
+
+        from mergecraft.context.instruction_discovery import listing_relative_to
+
         commit_sha = str(event.get("headSha") or event.get("head_sha") or "")
+        mapped_untrusted = listing_relative_to(untrusted_paths, _Path(repo_root))
         review_context, review_skill_paths, review_skill_ledger = _render_review_context_bundle(
             repo_root,
             trust_tier=trust_tier,
@@ -772,7 +800,7 @@ Trust the tools — do not repeatedly verify after successful operations.
             extra_filenames=instruction_extra_filenames,
             changed_paths=changed_paths,
             path_instructions=path_instructions,
-            untrusted_paths=untrusted_paths,
+            untrusted_paths=mapped_untrusted,
         )
     mcp_note = ""
     if review_mcp_names:

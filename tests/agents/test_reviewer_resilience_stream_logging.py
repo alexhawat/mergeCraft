@@ -7,7 +7,7 @@ import json
 import sys
 import threading
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -19,7 +19,7 @@ def _handler_ids() -> frozenset[int]:
     """Return the process-global Loguru handler identities owned by the suite."""
     from loguru import logger
 
-    return frozenset(logger._core.handlers)
+    return frozenset(cast("Any", logger)._core.handlers)
 
 
 @pytest.fixture(autouse=True)
@@ -104,10 +104,8 @@ def test_concurrent_logger_and_stream_writes_do_not_interleave() -> None:
         log_lines = [line for line in output if line.startswith("LOG-LINE-")]
         assert len(log_lines) == 2000
         assert all(line.endswith("-END") for line in log_lines)
-        for line in output:
-            if line.startswith("{"):
-                parsed = json.loads(line)
-                assert isinstance(parsed, dict)
+        parsed_events = [json.loads(line) for line in output if line.startswith("{")]
+        assert all(isinstance(parsed, dict) for parsed in parsed_events)
     finally:
         logger.complete()
         logger.remove(sink_id)

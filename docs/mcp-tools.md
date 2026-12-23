@@ -91,7 +91,7 @@ Return structured metadata for one finding by MC- short id or fingerprint. Do no
 
 ## `explain_finding`
 
-Explain one finding using the same payload shape as `mergecraft explain`. Do not use for whole-change summaries — call without a finding id on the CLI.
+Explain one finding with its evidence packet and verifier state. Do not use for whole-change summaries.
 
 ### Input schema
 
@@ -149,7 +149,7 @@ Return the read-only gate policy for this serve context. Do not use to change tr
 
 Hand-maintained section appended to [`mcp-tools.md`](mcp-tools.md) by
 `scripts/gen_mcp_server_json.py`. Documents the **in-run reviewer harness**
-served at `mergecraft mcp serve` (role `reviewer`, Bearer on HTTP). Not part of
+served at the experimental `mergecraft mcp serve` (role `reviewer`, Bearer on HTTP). Not part of
 the six-tool **public** profile above.
 
 Install surface: [`docs/mcp.md`](mcp.md) (runtime harness vs public stdio).

@@ -383,8 +383,7 @@ def test_orchestration_bounds_group_and_xdist_workers(
     group_workers, child_jobs = module._bounded_jobs(jobs, splits=4)
 
     assert group_workers <= cpu_count
-    if child_jobs != "0":
-        assert group_workers * int(child_jobs) <= cpu_count
+    assert child_jobs == "0" or group_workers * int(child_jobs) <= cpu_count
 
 
 def test_source_change_during_measurement_leaves_no_manifest(

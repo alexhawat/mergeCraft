@@ -27,12 +27,12 @@ Use this when asked to add AI PR review to another repository.
    CLI binary is still `mergecraft`:
 
    ```bash
-   uv tool install mergecraft-action==0.1.0a8
+   uv tool install mergecraft-action==0.1.0a9
    mergecraft --install-completion   # optional shell completion
    ```
 
    Docs on `main` may describe unreleased behavior. Use the
-   [matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a8/docs)
+   [matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a9/docs)
    for this install; do not assume newer CLI flags or fixes are included.
 
    To run an unreleased commit instead, pin the distribution to the repository:
@@ -70,8 +70,7 @@ Use this when asked to add AI PR review to another repository.
    `workflow_dispatch`. The default `mergecraft init` workflow does **not**
    listen for `@mergecraft review` comments (comment triggers are opt-in; see
    [`docs/workflows.md`](docs/workflows.md)). Local/offline review uses
-   **`mergecraft review`** (not `diff-review`, which is a deprecated alias that
-   emits one stderr warning per invocation).
+   **`mergecraft review`**.
 
 ## Setup with Grok Bot
 
@@ -79,7 +78,7 @@ Use this when a Grok Bot (including the in-account **mergeCraft** bot) is
 asked to add mergeCraft to another repository.
 
 Grok Bot does **not** read `.agents/skills/` in a consumer repo. Install the
-generated skill from [`skills/grok-bot/mergecraft/SKILL.md`](skills/grok-bot/mergecraft/SKILL.md)
+generated skill from [`skills/shared/mergecraft/SKILL.md`](skills/shared/mergecraft/SKILL.md)
 as a Grok Bot user skill (Settings → Plugins → Yours; enable it for the Bot).
 
 Follow the same consumer flow as other agents:
@@ -118,7 +117,7 @@ make ci         # full pre-merge gate
 - **Friend UI:** `src/mergecraft/friend/static/app.css` is normative; its palette, type and
   states are summarised in [`taste/friend/`](taste/friend/README.md). Change the canvas with
   the stylesheet — `make design-tokens-check` fails when the two disagree
-- **MCP:** `mergecraft mcp serve` (HTTP, Bearer-required per-run token on an ephemeral port;
+- **MCP (experimental):** `mergecraft mcp serve` (HTTP, Bearer-required per-run token on an ephemeral port;
   reviewer role at `/mcp/reviewer`) and `mergecraft mcp list` — see [`docs/cli.md`](docs/cli.md)
 
 **Optional local overrides**

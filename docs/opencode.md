@@ -7,7 +7,7 @@ mergeCraft from inside OpenCode, with commands, a read-only reviewer subagent,
 and the public MCP server.
 
 Sources live in [`integrations/opencode/`](../integrations/opencode). Install
-by copying from there; `mergecraft opencode install` automates it.
+by copying from there; the experimental `mergecraft opencode install` automates it.
 
 ## What you can do
 
@@ -19,7 +19,7 @@ by copying from there; `mergecraft opencode install` automates it.
 | Review only staged changes | `/mergecraft/review-staged` |
 | Review a pull request | `/mergecraft/review-pr <n>` |
 | Security-only pass | `/mergecraft/review-security` |
-| Cheap deterministic pass | `/mergecraft/review-quick` |
+| Prompt preview, no model call | `/mergecraft/review-quick` |
 | A third-party gateway model | `/mergecraft/review-thirdparty <provider/model>` |
 | Inspect the prompt without a model call | `/mergecraft/review-dry` |
 | Fix findings and re-review | `/mergecraft/apply-findings` |
@@ -60,7 +60,7 @@ The engine decides who reviews and how much evidence is gathered.
 | `cli` | `mergecraft review --agent`, JSONL findings | CLI | mergecraft provider |
 | `deep` | analyzers → JEV screen → reviewer → verifier → evidence | CLI + provider | mergecraft provider |
 | `mcp` | public MCP `review_change` → `inspect_finding` | CLI + MCP | mergecraft provider |
-| `quick` | deterministic analyzers only | CLI | none |
+| `quick` | prompt preview (no analyzers) | CLI | none |
 | `thirdparty` | pins a gateway on the `opencode` harness, then `deep` | CLI + endpoint | gateway |
 
 `native` is the default because it is free of mergecraft provider cost and works
@@ -72,11 +72,12 @@ The plugin makes the default configurable with the `engine` plugin option, so
 ## Install
 
 Docs on `main` may describe unreleased behavior. Use the
-[matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a8/docs)
+[matching release docs](https://github.com/alexhawat/mergeCraft/tree/v0.1.0a9/docs)
 for the pinned install; newer integration features may require an unreleased source commit.
 
 ```bash
-uv tool install mergecraft-action==0.1.0a8
+# experimental commands: opencode install, opencode doctor
+uv tool install mergecraft-action==0.1.0a9
 mergecraft init                      # if the repo is not set up yet
 mergecraft opencode install          # commands, agents, plugin, MCP block, harness
 mergecraft opencode doctor --strict  # verify
@@ -96,7 +97,9 @@ cp -R /tmp/mergecraft-src/integrations/opencode/commands .opencode/
 cp -R /tmp/mergecraft-src/integrations/opencode/agents   .opencode/
 cp -R /tmp/mergecraft-src/integrations/opencode/plugins  .opencode/
 mkdir -p .opencode/skills
-cp -R /tmp/mergecraft-src/skills/opencode/mergecraft .opencode/skills/mergecraft
+# Download mergecraft-skill-opencode.tar.gz from the latest release:
+# https://github.com/alexhawat/mergeCraft/releases/latest
+tar -xzf /path/to/mergecraft-skill-opencode.tar.gz -C .opencode/skills
 rm -rf /tmp/mergecraft-src
 ```
 
@@ -130,7 +133,7 @@ OpenCode V2 nests servers under `mcp.servers` and uses `disabled` (not `enabled`
 ```
 
 ```bash
-opencode mcp add mergecraft -- mergecraft mcp serve --role public --transport stdio
+opencode mcp add mergecraft -- mergecraft mcp serve --role public --transport stdio  # experimental
 opencode mcp list
 ```
 
@@ -145,12 +148,7 @@ JEV (TypeSafe System One) is the pre-LLM screening gate in
 `src/mergecraft/jev/`. It ranks and annotates units before the generative
 reviewer.
 
-```bash
-mergecraft jev enable     # writes jev.enabled: true, prompts for TYPESAFE_API_KEY
-mergecraft jev status
-mergecraft jev set <key> <value>
-mergecraft jev disable
-```
+Set `jev.enabled: true` and the pack/threshold fields in `.mergecraft/config.yaml` (see [`jev-gate-patterns.md`](jev-gate-patterns.md)); `TYPESAFE_API_KEY` lives in the environment or `.env`.
 
 **Honest scope:** the gate is a shadow ranker today. `predict_jev_action` in
 `jev/policy.py` returns `enforced=False` unconditionally, so `enforce` does not
@@ -161,13 +159,14 @@ on the assumption that JEV blocks a merge. See
 JEV runs inside mergeCraft's own engine, not as an OpenCode provider: the
 TypeSafe SDK is not an OpenAI-compatible endpoint, so JEV is reached through the
 `deep` engine (and the MCP surface), not as a model you select in OpenCode.
-`mergecraft opencode doctor` reports whether the credential is present.
+The experimental `mergecraft opencode doctor` reports whether the credential is present.
 
 ## Logfire
 
 mergeCraft's tracing covers the `cli`, `deep`, and `mcp` engines.
 
 ```bash
+# experimental commands: tracing, config tracing
 mergecraft auth logfire                                      # local .env
 mergecraft tracing logfire enable --scope local              # reads the token from .env
 mergecraft tracing logfire wire-workflow --region us --apply # CI, patch the workflow
@@ -221,7 +220,7 @@ mergeCraft's behalf.
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
-| `/mergecraft/review-deep` says the CLI is missing | mergeCraft not installed | `uv tool install mergecraft-action==0.1.0a8` |
+| `/mergecraft/review-deep` says the CLI is missing | mergeCraft not installed | `uv tool install mergecraft-action==0.1.0a9` |
 | MCP tools absent | server not configured or not connected | `opencode mcp list`; add the `mcp.servers.mergecraft` block |
 | Broken MCP config | V1 shape (`mcp.mergecraft`, `enabled`) | use `mcp.servers.mergecraft` and `disabled` |
 | Reviewer reports no diff | nothing changed | check `git status`; pass a ref to `/mergecraft/review` |

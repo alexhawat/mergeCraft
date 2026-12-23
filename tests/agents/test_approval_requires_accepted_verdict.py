@@ -40,6 +40,7 @@ from mergecraft.analyzers.finding import make_finding
 from mergecraft.config.settings import RepoSettings
 from mergecraft.config.settings_snapshot import capture_run_scope_snapshot
 from mergecraft.evidence.run_packet import resolve_prepared_run_packet
+from mergecraft.mcp.review import create_pull_request_review_tool
 from mergecraft.mcp.verdict import submit_review_verdict_tool
 from mergecraft.review.outcome_resolution import OutcomeInputs, resolve_run_outcome
 from mergecraft.run_outcome import RunOutcome, run_succeeded_for_outcome
@@ -332,6 +333,82 @@ async def test_modeless_accepted_approve_is_adopted_as_review_and_succeeds() -> 
 
 
 @pytest.mark.asyncio
+async def test_modeless_approve_posted_directly_is_adopted_as_review_and_succeeds() -> None:
+    """``create_pull_request_review`` records the same verdict, so it counts the same.
+
+    An agent that skipped ``select_mode`` and posted its approval directly left
+    the run modeless: GitHub showed the review, and the gate reported that no
+    verdict was accepted.
+    """
+    with _run_dir() as tmp:
+        recorder = Recording()
+        ctx = publication_ctx(tmp, github=recorder, trust_tier="trusted")
+        ctx.authority_trust = "trusted"
+        ctx.payload.status_checks = True
+        ctx.tool_state.selected_mode = None
+        result = await create_pull_request_review_tool(ctx).execute(
+            {"approved": True, "body": "No blocking issues."}
+        )
+        assert result.is_error is False, result.content[0]["text"]
+        assert ctx.tool_state.selected_mode == "Review"
+        packet = resolve_prepared_run_packet(ctx, run_succeeded=True)
+        assert packet is not None
+        await report_status_checks(ctx, run_succeeded=True, packet=packet, conclusion="success")
+        assert recorder.approval()["conclusion"] == "success"
+
+
+@pytest.mark.asyncio
+async def test_modeless_request_changes_posted_directly_never_succeeds() -> None:
+    """Adopting the mode lets a direct ``request_changes`` bind, never approve."""
+    with _run_dir() as tmp:
+        recorder = Recording()
+        ctx = publication_ctx(tmp, github=recorder, trust_tier="trusted")
+        ctx.authority_trust = "trusted"
+        ctx.payload.status_checks = True
+        ctx.tool_state.selected_mode = None
+        result = await create_pull_request_review_tool(ctx).execute(
+            {
+                "request_changes": True,
+                "body": "One problem.",
+                "comments": [{"path": "a.py", "line": 1, "side": "RIGHT", "body": "Wrong value."}],
+            }
+        )
+        assert result.is_error is False, result.content[0]["text"]
+        assert ctx.tool_state.selected_mode == "Review"
+        packet = resolve_prepared_run_packet(ctx, run_succeeded=True)
+        assert packet is not None
+        await report_status_checks(ctx, run_succeeded=True, packet=packet, conclusion="success")
+        assert recorder.approval()["conclusion"] != "success"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "params",
+    [
+        pytest.param({"body": "Just a note."}, id="plain-comment"),
+        pytest.param({"request_changes": True, "body": "No findings."}, id="rejected-verdict"),
+    ],
+)
+async def test_a_direct_review_without_an_accepted_verdict_stays_modeless(
+    params: dict[str, Any],
+) -> None:
+    """Only an accepted verdict makes the run a Review; a comment never approves."""
+    with _run_dir() as tmp:
+        recorder = Recording()
+        ctx = publication_ctx(tmp, github=recorder, trust_tier="trusted")
+        ctx.authority_trust = "trusted"
+        ctx.payload.status_checks = True
+        ctx.tool_state.selected_mode = None
+        await create_pull_request_review_tool(ctx).execute(params)
+        assert ctx.tool_state.terminal_submission is None
+        assert ctx.tool_state.selected_mode is None
+        packet = resolve_prepared_run_packet(ctx, run_succeeded=True)
+        assert packet is not None
+        await report_status_checks(ctx, run_succeeded=True, packet=packet, conclusion="success")
+        assert recorder.approval()["conclusion"] == "neutral"
+
+
+@pytest.mark.asyncio
 async def test_request_changes_never_succeeds() -> None:
     """A recorded ``request_changes`` binds the conclusion downward (#619)."""
     with _run_dir() as tmp:
@@ -416,3 +493,62 @@ def test_reapproval_carry_over_still_succeeds(
     assert rec.raised is None, rec.raised
     by_name = {run["name"]: run for run in rec.status_check_runs}
     assert by_name["mergecraft-approval"]["conclusion"] == "success"
+
+
+@pytest.mark.parametrize(
+    ("run", "covered", "total"),
+    [(48425756189, 0, 318), (49133215241, 1, 743), (48285282388, 58, 146)],
+)
+async def test_partial_codex_runs_cannot_pass_even_with_bound_approval(
+    tmp_path: Path, run: int, covered: int, total: int
+) -> None:
+    """Replay the coverage shapes of #1700, #1622 and #1680 through the check publisher."""
+    from tests.support.publication import unified_diff
+
+    from mergecraft.evidence.trajectory import record_driver_read
+
+    recorder = Recording()
+    diff = "".join(unified_diff(f"src/f{i}.py", start=1, count=1) for i in range(total))
+    ctx = publication_ctx(tmp_path, github=recorder, trust_tier="trusted", diff_text=diff)
+    ctx.payload.status_checks = True
+    record_accepted(ctx)
+    ctx.tool_state.selected_mode = "IncrementalReview" if run == 48285282388 else "Review"
+    ctx.tool_state.tool_calls.clear()
+    ctx.tool_state.coverage.authoritative_diff = diff
+    for i in range(covered):
+        record_driver_read(ctx.tool_state, path=f"src/f{i}.py", span=(1, 1))
+    packet = resolve_prepared_run_packet(
+        ctx, run_succeeded=True, extra_findings=[_finding("Minor")]
+    )
+    assert packet is not None
+    assert packet.coverage is not None
+    assert (packet.coverage.hunks_covered, packet.coverage.hunks_total) == (covered, total)
+    await report_status_checks(ctx, run_succeeded=True, packet=packet, conclusion="success")
+    assert recorder.approval()["conclusion"] == "neutral"
+    # The cached re-finalization reaches the same decision.
+    again = resolve_prepared_run_packet(ctx, run_succeeded=True, extra_findings=[_finding("Minor")])
+    assert again is not None
+    assert again.decision is not None
+    assert again.decision.verdict == "neutral"
+
+
+def test_missing_coverage_cannot_approve_a_fresh_review(tmp_path: Path) -> None:
+    from mergecraft.agents.gates import AcceptedVerdict, decide_approval
+
+    ctx = publication_ctx(tmp_path, github=Recording(), trust_tier="trusted")
+    record_accepted(ctx)
+    packet = resolve_prepared_run_packet(
+        ctx, run_succeeded=True, extra_findings=[_finding("Minor")]
+    )
+    assert packet is not None
+    assert packet.decision is not None
+    assert packet.decision.verdict == "success"
+    missing = packet.model_copy(update={"coverage": None})
+    decision = decide_approval(
+        missing,
+        run_succeeded=True,
+        tier="trusted",
+        accepted_verdict=AcceptedVerdict(verdict="approve", commit_sha=HEAD_SHA),
+    )
+    assert decision.verdict == "neutral"
+    assert "coverage" in decision.reason

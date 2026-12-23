@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: MIT
+# Prove the declared runtime dependency floors on Python 3.11 (R68).
+# The job resolves each runtime dependency at its declared >=L lower bound,
+# installs the dev extra at the lock's versions, audits the resolved set and
+# runs the unit suite. Not a required check; a candidate for the operator.
+name: Dependencies (lowest)
+
+on:
+  pull_request:
+    branches: [test, main]
+    paths:
+      - pyproject.toml
+      - uv.lock
+  schedule:
+    # Weekly floor check: catch a lower bound that stopped resolving or gained an advisory.
+    - cron: "43 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deps-lowest-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lowest:
+    name: Lowest dependencies (py3.11)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/bootstrap
+        with:
+          python-version: "3.11"
+        env:
+          MERGECRAFT_UV_EXTRAS: tracing
+      - name: Resolve lowest runtime dependencies, audit and run unit tests
+        run: make test-lowest

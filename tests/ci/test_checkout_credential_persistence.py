@@ -191,21 +191,16 @@ def test_readme_examples_honour_a_dispatch_prompt_they_declare() -> None:
     """
     examples = _readme_workflow_examples()
     assert examples, "no action example found in README"
-    for block in examples:
-        if "workflow_dispatch" not in block:
-            continue
-        assert "inputs:" in block, (
-            "README example advertises workflow_dispatch but declares no prompt "
-            "input; the event-aware example `mergecraft init` generates does"
-        )
-        assert "prompt" in block, (
-            "README example advertises workflow_dispatch but declares no prompt "
-            "input; the event-aware example `mergecraft init` generates does"
-        )
-        assert "github.event.inputs.prompt" in block or "inputs.prompt" in block, (
-            "README example declares a workflow_dispatch prompt input but never "
-            "passes it to the action; a dispatched run would ignore it"
-        )
+    assert all(
+        "inputs:" in block
+        and "prompt" in block
+        and ("github.event.inputs.prompt" in block or "inputs.prompt" in block)
+        for block in examples
+        if "workflow_dispatch" in block
+    ), (
+        "README example advertises workflow_dispatch but does not declare and honour a "
+        "prompt input; the event-aware example `mergecraft init` generates does"
+    )
 
 
 # ── the minimal surfaces consumers copy request read-only contents ─────────

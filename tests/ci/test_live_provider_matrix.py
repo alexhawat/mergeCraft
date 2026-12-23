@@ -95,6 +95,7 @@ def test_check_live_integration_contract_passes() -> None:
 def test_default_credential_slugs_and_github_required_set() -> None:
     """Default sweep plus github matrix leg. Deleting github must fail."""
     assert set(DEFAULT_CREDENTIAL_SLUGS) <= {"anthropic", "openai", "gemini"}
+    assert DEFAULT_CREDENTIAL_SLUGS
     for slug in DEFAULT_CREDENTIAL_SLUGS:
         assert slug in PROVIDER_SECRET_ENV
     assert PROVIDER_SECRET_ENV["github"] == "GITHUB_TOKEN"
@@ -160,13 +161,13 @@ def test_each_matrix_leg_gets_only_its_own_provider_secret() -> None:
         if isinstance(env, dict):
             env_blobs.append(env)
     assert env_blobs, "live job has no step env to pin per-leg secrets"
-    for env in env_blobs:
-        present = names.intersection(str(key) for key in env)
-        # Matrix interpolation may pass a single ${{ secrets[matrix.secret] }}.
-        joined = " ".join(f"{key}={value}" for key, value in env.items())
-        if "matrix." in joined:
-            continue
-        assert len(present) <= 1, f"leg env exports multiple provider secrets: {present}"
+    multi_secret = [
+        sorted(names.intersection(str(key) for key in env))
+        for env in env_blobs
+        if "matrix." not in " ".join(f"{key}={value}" for key, value in env.items())
+        and len(names.intersection(str(key) for key in env)) > 1
+    ]
+    assert not multi_secret, f"leg env exports multiple provider secrets: {multi_secret[0]}"
 
 
 def test_no_skips_when_no_secret_test_exists() -> None:
@@ -193,6 +194,7 @@ def test_live_matrix_contains_only_runnable_legs() -> None:
     assert providers == {"github"}, (
         f"the nightly live matrix must list only the runnable legs; found {sorted(providers)}"
     )
+    assert providers
     for provider in providers:
         assert provider in PROVIDER_SECRET_ENV, (
             f"matrix leg {provider!r} has no PROVIDER_SECRET_ENV entry"
@@ -204,11 +206,14 @@ def test_live_matrix_env_wires_exactly_the_runnable_legs() -> None:
     live = job(load_workflow("integration.yml"), "integration-live")
     matrix = (live.get("strategy") or {}).get("matrix") or {}
     text = read_text(".github/workflows/integration.yml")
-    for provider in matrix.get("provider") or []:
-        secret = PROVIDER_SECRET_ENV[str(provider)]
-        assert f"secrets.{secret}" in text, (
-            f"matrix leg {provider!r} must receive {secret} from the job secrets"
-        )
+    missing = [
+        (provider, PROVIDER_SECRET_ENV[str(provider)])
+        for provider in matrix.get("provider") or []
+        if f"secrets.{PROVIDER_SECRET_ENV[str(provider)]}" not in text
+    ]
+    assert not missing, (
+        f"matrix leg {missing[0][0]!r} must receive {missing[0][1]} from the job secrets"
+    )
     for removed in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"):
         assert f"secrets.{removed}" not in text, (
             f"{removed} is still wired although its matrix leg is gone; remove the leg "

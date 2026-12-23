@@ -100,8 +100,7 @@ Read more: [Terminal verdict vs structural verdict](REVIEW-CHECKS.md#terminal-ve
 false positives — so later reviews do not repeat the same mistake. A run that loads repo settings
 reads the file from the checkout at the start; in the Action that checkout belongs to the job, so
 the file is lost when the job ends unless a maintainer commits `.mergecraft/learnings.md`.
-`mergecraft memory` edits the same file in your local checkout; `mergecraft review` does not read
-or write it.
+`mergecraft review` does not read or write it.
 
 Read more: [Eval bank — learnings](eval-bank.md).
 
@@ -134,7 +133,7 @@ Read more: [Agent roster](agent-roster.md).
 
 A **lens** is a focused review rubric — security, concurrency, API compatibility, data
 integrity and others — that the reviewer applies to the parts of a change it fits.
-`mergecraft lens list` shows the bundled set.
+The bundled lens registry carries the set.
 
 Read more: [REVIEW-CHECKS](REVIEW-CHECKS.md).
 

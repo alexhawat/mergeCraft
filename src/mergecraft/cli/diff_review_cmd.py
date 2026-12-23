@@ -1,4 +1,4 @@
-"""``mergecraft diff-review`` — offline local git/patch review (no GitHub PR posting)."""
+"""``mergecraft review`` — offline local git/patch review (no GitHub PR posting)."""
 
 from __future__ import annotations
 
@@ -20,12 +20,14 @@ from mergecraft.cli.consoles import err_console as console
 from mergecraft.cli.errors import cli_bail, credential_option
 from mergecraft.cli.exits import CLI_USAGE_EXIT_CODE, RunOutcome, cli_exit_code_for_review
 from mergecraft.cli.global_surface import get_cli_globals
+from mergecraft.cli.review_input_policy import validate_review_flag_conflicts
 from mergecraft.cli.review_output import (
     HunkFileFindings,
     OutputFormat,
     dispatch_review_output,
 )
 from mergecraft.config.settings import parse_cli_trust_override
+from mergecraft.errors import ConfigurationError
 from mergecraft.offline_review import (
     OfflineReviewResult,
     parse_offline_review_findings,
@@ -40,8 +42,16 @@ from mergecraft.review.output import finding_json_records
 from mergecraft.review.snapshot import ReviewSnapshot, ReviewStageName, canonical_review_snapshot
 from mergecraft.types import ShellPermission  # noqa: TC001
 from mergecraft.utils.log import configure_logging
-from mergecraft.utils.offline_diff import refuse_non_diff_text, refuse_option_like_revision
-from mergecraft.utils.source_resolve import SourceResolverSpec, _is_remote_source
+from mergecraft.utils.offline_diff import (
+    display_diff_path,
+    refuse_non_diff_text,
+    refuse_option_like_revision,
+)
+from mergecraft.utils.source_resolve import (
+    SourceResolverSpec,
+    _is_remote_source,
+    resolve_review_root,
+)
 
 _PANEL_SOURCE = "Source"
 _PANEL_DIFF = "Diff selection"
@@ -76,7 +86,9 @@ Required vs optional:
 * source — cwd git repo (default), else one of --cwd / --repo / --diff
 * credentials — required for a live review; skip with --dry-run
 * --base / --head / --range / --staged / --unstaged — optional diff selectors
-* --token — only for private --repo clones (else GH_TOKEN, GITHUB_TOKEN, or `gh auth token`)
+* --token — only for private --repo clones; remote fetches use the fixed git
+  environment and ignore saved git credentials (pass --token, set
+  GH_TOKEN/GITHUB_TOKEN, or run `gh auth login`)
 * --shell — optional opt-in that lets analyzers run repo-provided tooling (unsafe
   for untrusted code); default disabled
 
@@ -124,7 +136,7 @@ capture nothing useful — use ``2> review.md`` instead.
 
 
 def _exit_with_message(msg: str, exit_code: int) -> NoReturn:
-    console.print(f"[red]{msg}[/red]")
+    console.print(f"[red]{msg}[/red]", soft_wrap=True)
     raise typer.Exit(exit_code)
 
 
@@ -258,11 +270,6 @@ def _finish_agent_protocol(
     stream.run_finished(exit_code)
 
 
-_DIFF_REVIEW_DEPRECATION = (
-    "warning: `mergecraft diff-review` is deprecated; use `mergecraft review` instead."
-)
-
-
 def run(
     ctx: typer.Context,
     base: str | None = typer.Option(
@@ -280,7 +287,10 @@ def run(
         "--repo",
         help=(
             "Optional review source: local path, owner/repo, or "
-            "https://github.com/owner/repo URL. Omit to use --cwd / the current checkout."
+            "https://github.com/owner/repo URL; omit to use --cwd / the current checkout. "
+            "Remote fetches use the fixed git environment, ignore saved git credentials "
+            "(global/system config and SSH overrides), and need a token from --token, "
+            "GH_TOKEN, GITHUB_TOKEN, or `gh auth token` for a private repository."
         ),
         rich_help_panel=_PANEL_SOURCE,
     ),
@@ -321,8 +331,9 @@ def run(
         None,
         "--token",
         help=(
-            "Use GH_TOKEN or pipe a GitHub token into --token - (wins over GH_TOKEN/GITHUB_TOKEN "
-            "and `gh auth token`). Not needed for a local checkout."
+            "GitHub token for private --repo fetches; pass --token - to read stdin "
+            "(wins over GH_TOKEN, GITHUB_TOKEN and `gh auth token`). Not needed for a local "
+            "checkout; saved git credentials are not used for --repo fetches."
         ),
         rich_help_panel=_PANEL_SOURCE,
     ),
@@ -423,20 +434,6 @@ def run(
             "<evidence-dir>/judge-verdicts.jsonl for offline judge calibration "
             "(kept when the review's temp dir is cleaned up). "
             "Off by default; ordinary reviews write nothing new."
-        ),
-        rich_help_panel=_PANEL_AGENT,
-    ),
-    verification_report: Path | None = typer.Option(
-        None,
-        "--verification-report",
-        exists=True,
-        dir_okay=False,
-        readable=True,
-        help=(
-            "Path to a behaviour-verification report JSON. Fenced before it "
-            "reaches the review prompt. Rendered in its own section, not as a "
-            "code finding. A blocked report is shown; omitting this flag leaves "
-            "the review unchanged."
         ),
         rich_help_panel=_PANEL_AGENT,
     ),
@@ -546,8 +543,7 @@ def run(
         False,
         "--use-cache/--no-use-cache",
         help=(
-            "Read and write the local review result cache for this diff "
-            "(same policy as --resume; distinct from `mergecraft cache`)."
+            "Read and write the local review result cache for this diff (same policy as --resume)."
         ),
         rich_help_panel=_PANEL_OUTPUT,
     ),
@@ -572,8 +568,6 @@ def run(
         rich_help_panel=_PANEL_TRUST,
     ),
 ) -> None:
-    if ctx.info_name == "diff-review":
-        console.print(_DIFF_REVIEW_DEPRECATION)
     from mergecraft.cli.interactive import (
         command_was_invoked_bare,
         is_interactive_session,
@@ -604,6 +598,18 @@ def run(
             json_output = wizard.json_output
         if wizard.prompt is not None:
             prompt = wizard.prompt
+    try:
+        validate_review_flag_conflicts(
+            diff=diff,
+            repo=repo,
+            base=base,
+            head=head,
+            commit_range=commit_range,
+            staged=staged,
+            unstaged=unstaged,
+        )
+    except ValueError as exc:
+        _exit_with_message(str(exc), CLI_USAGE_EXIT_CODE)
     if diff is not None:
         try:
             refuse_non_diff_text(diff.read_text(encoding="utf-8"), source=f"--diff file {diff}")
@@ -633,6 +639,11 @@ def run(
     root = cwd.resolve()
     if repo is not None and not _is_remote_source(repo):
         root = Path(repo.strip()).expanduser().resolve()
+    elif repo is None:
+        try:
+            root = resolve_review_root(root)
+        except ConfigurationError as exc:
+            _exit_with_message(str(exc), cli_exit_code_for_review(RunOutcome.configuration_error))
     source_spec = SourceResolverSpec(
         repo=repo,
         head=head,
@@ -828,7 +839,6 @@ def run(
                     on_finding=_on_finding if agent_mode else None,
                     use_cache=read_cache,
                     engine=engine,
-                    verification_report_path=verification_report,
                     with_coverage=with_coverage,
                     with_mutation=with_mutation,
                 )
@@ -853,8 +863,14 @@ def run(
         if result.jev_skip_reason:
             logger.info("jev skip reason={}", result.jev_skip_reason)
 
-        if result.diff_path:
-            logger.info("» diff path: {}", result.diff_path)
+        if result.diff_path and not get_cli_globals(ctx).quiet:
+            display_path = display_diff_path(result.diff_path, invocation_root=invocation_root)
+            console.print(
+                f"» diff path: {display_path}",
+                markup=False,
+                highlight=False,
+                soft_wrap=True,
+            )
 
         packet_path = result.evidence_packet_path
         if packet_path and Path(packet_path).is_file():
@@ -898,7 +914,7 @@ def run(
                     seen=seen,
                     streamed_short_ids=streamed_short_ids,
                 )
-            _exit_with_message(result.error or "diff-review failed", exit_code)
+            _exit_with_message(result.error or "review failed", exit_code)
 
         if agent_mode and stream is not None:
             _finish_agent_protocol(

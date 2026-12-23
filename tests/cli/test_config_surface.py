@@ -199,7 +199,7 @@ def test_config_set_on_commented_list_config_is_idempotent(
     path = _write_config(tmp_path, "# keep this note\nmodels:\n  - anthropic/claude-sonnet\n")
     monkeypatch.chdir(tmp_path)
 
-    for _ in range(2):
+    for _ in (0, 1):
         result = runner.invoke(
             app,
             ["config", "set", "model", "openai/gpt-5.3-codex"],

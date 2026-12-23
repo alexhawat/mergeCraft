@@ -31,7 +31,10 @@ REPO = Path(__file__).resolve().parents[3]
 CONTRACT = Path(__file__).resolve().parent / "contract" / "my-ci"
 DRIVER = REPO / "tests" / "friend" / "js" / "hosted-e2e.driver.js"
 PULL_NUMBER = 41
-PULL = {"author": "octocat", "labels": ["review"], "paths": [], "bot": False}
+# The `pull` of my-ci's preview reply carries no paths (my-ci spec §9); the page adds
+# `paths: []` when it asks `compute plan`.
+PULL = {"author": "octocat", "labels": ["review"], "bot": False}
+PLAN_PULL = {**PULL, "paths": []}
 EXPECTED_RUN = "run-7"
 
 
@@ -201,7 +204,7 @@ def _play(client: Any, auth: Mapping[str, str]) -> tuple[Session, dict[str, Any]
             "pull": dict(PULL),
         },
     )
-    post("plan", "/api/hosted/plan", {"effective": effective, "pull": dict(PULL)})
+    post("plan", "/api/hosted/plan", {"effective": effective, "pull": dict(PLAN_PULL)})
     session.record("try", {"pull": PULL_NUMBER}, 200, {"run": EXPECTED_RUN})
     session.wildcard("open", {})
     session.wildcard("dirty", {})

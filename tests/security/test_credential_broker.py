@@ -7,22 +7,35 @@ redaction, and parent->upstream Authorization forwarding (#553 option 3 / D1-D4)
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
+import http.client
+import itertools
 import json
+import os
 import secrets
+import shutil
+import subprocess
+import threading
 import time
 from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
 import pytest
 
+from mergecraft.redaction_sentinel import REDACTION_SENTINEL
 from tests.security.support_agent_isolation import (
     CODEX_WIRE_API_SUFFIX,
     EVIL_UPSTREAM_HOST,
     MODEL_PATH,
     NON_MODEL_PATHS,
     REAL_OPENAI_API_KEY_FIXTURE,
+    RESPONSES_PATH,
     UPSTREAM_SLOW_RESPONSE_SECONDS,
+    ChunkedResponseUpstream,
     MockModelUpstream,
     SlowModelUpstream,
     StreamingSSEUpstream,
@@ -43,10 +56,13 @@ if TYPE_CHECKING:
 
 def _start_broker(
     module: Any,
-    upstream: MockModelUpstream | SlowModelUpstream | StreamingSSEUpstream,
+    upstream: MockModelUpstream
+    | SlowModelUpstream
+    | StreamingSSEUpstream
+    | ChunkedResponseUpstream,
     *,
     bind_host: str | None = None,
-) -> Iterator[Any]:
+) -> Any:
     credential_broker = require_broker_symbol(module, "credential_broker")
     config = broker_config_for_upstream(module, upstream)
     kwargs: dict[str, Any] = {}
@@ -568,7 +584,9 @@ def test_broker_does_not_forward_hop_by_hop_headers(
         assert response.status_code == HTTPStatus.OK
     assert upstream.request_header_maps, "upstream must receive proxied request"
     forwarded = upstream.request_header_maps[-1]
-    for header_name, header_value in hop_by_hop_header.items():
+    hop_items = list(hop_by_hop_header.items())
+    assert hop_items
+    for header_name, header_value in hop_items:
         forwarded_value = forwarded.get(header_name)
         assert forwarded_value != header_value, (
             f"agent hop-by-hop value for {header_name!r} must not reach upstream"
@@ -631,17 +649,21 @@ def test_credential_broker_failure_emits_one_status_and_closes_responses(
         run_upstream_hosts=frozenset({"api.openai.com"}),
     )
     start = time.monotonic()
+    expected_prefix = b"HTTP/1.1 502 " if before_headers else b"HTTP/1.1 200 "
+    attempts = range(3)
     with capture_loguru_messages() as logs, module.credential_broker(config) as handle:
-        for _ in range(3):
+        assert attempts
+        for _ in attempts:
             wire = _raw_broker_request(handle)
             assert wire.count(b"HTTP/1.1 ") == 1
+            assert wire.startswith(expected_prefix)
             if before_headers:
-                assert wire.startswith(b"HTTP/1.1 502 ")
-                assert b'"error": "upstream request failed"' in wire
+                body_ok = b'"error": "upstream request failed"' in wire
             else:
-                assert wire.startswith(b"HTTP/1.1 200 ")
-                assert wire.split(b"\r\n\r\n", 1)[1] == b'data: {"delta":"first"}\n\n'
-                assert all(stream.closed for stream in streams)
+                body_ok = wire.split(b"\r\n\r\n", 1)[1] == b'data: {"delta":"first"}\n\n' and all(
+                    stream.closed for stream in streams
+                )
+            assert body_ok, wire
             assert not client.is_closed, "one failed request must not close the shared client"
             assert_credential_absent(wire.decode())
     assert client.is_closed
@@ -700,15 +722,660 @@ def test_credential_broker_client_disconnect_closes_upstream(
     assert_credential_absent("\n".join(logs))
 
 
+_ENCRYPTED_CONTENT_FIXTURE = base64.b64encode(
+    hashlib.sha512(b"mergecraft-codex-encrypted-fixture").digest()
+).decode()
+_LONG_RANDOM_FIXTURE = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v2W3x4Y5z6a7B8c9D0e1"
+_OTHER_RANDOM_TOKEN_FIXTURE = "ghp_" + "abcdefghijklmnop1234567890ABCDEFGHIJ"
+_CONFIGURED_KEY_BYTES = REAL_OPENAI_API_KEY_FIXTURE.encode()
+_SENTINEL_BYTES = REDACTION_SENTINEL.encode()
+
+
+@pytest.mark.parametrize(
+    ("payload", "content_type"),
+    [
+        pytest.param(
+            (
+                'data: {"type":"response.output_item.done","item":{"type":"reasoning",'
+                f'"id":"rs_1","summary":[],"encrypted_content":"{_ENCRYPTED_CONTENT_FIXTURE}"}}'
+                "\n\n"
+            ).encode(),
+            "text/event-stream",
+            id="encrypted-content",
+        ),
+        pytest.param(
+            (
+                f'{{"token":"{_OTHER_RANDOM_TOKEN_FIXTURE}","blob":"{_LONG_RANDOM_FIXTURE}"}}'
+            ).encode(),
+            "application/json",
+            id="long-random-strings",
+        ),
+        pytest.param(
+            b"Ordinary answer with no secret-looking values: ok, done.\n\n",
+            "text/event-stream",
+            id="ordinary-text",
+        ),
+    ],
+)
+def test_broker_passes_codex_response_bytes_through_without_general_redaction(
+    payload: bytes,
+    content_type: str,
+) -> None:
+    """Codex answers lose no bytes except a configured key in a header or chunk."""
+    module = load_broker_module()
+    with (
+        ChunkedResponseUpstream(chunks=(payload,), content_type=content_type) as upstream,
+        _start_broker(module, upstream) as handle,
+        _broker_client(handle) as client,
+    ):
+        response = client.post(
+            RESPONSES_PATH,
+            json={"model": "gpt-stub", "input": "ping", "stream": True},
+            headers=_auth_headers(handle.token),
+        )
+    assert response.status_code == HTTPStatus.OK
+    assert response.content == payload
+
+
+@pytest.mark.parametrize(
+    "key_split_points",
+    [
+        pytest.param((len(_CONFIGURED_KEY_BYTES) // 2,), id="two-chunks"),
+        pytest.param((7, len(_CONFIGURED_KEY_BYTES) - 5), id="three-chunks"),
+        pytest.param(tuple(range(1, len(_CONFIGURED_KEY_BYTES))), id="many-small-chunks"),
+    ],
+)
+def test_broker_removes_only_configured_key_across_body_chunks_and_header(
+    key_split_points: tuple[int, ...],
+) -> None:
+    """The configured key never reaches the client; every other byte survives."""
+    module = load_broker_module()
+    key = _CONFIGURED_KEY_BYTES
+    payload = (
+        b'{"first":"'
+        + key
+        + b'","second":"'
+        + key
+        + b'","random":"'
+        + _LONG_RANDOM_FIXTURE.encode()
+        + b'","ordinary":"keep this text exactly"}'
+    )
+    first_start = payload.index(key)
+    second_start = payload.index(key, first_start + len(key))
+    boundaries = {
+        0,
+        len(payload),
+        *(first_start + point for point in key_split_points),
+        *(second_start + point for point in key_split_points),
+    }
+    ordered = sorted(boundaries)
+    chunks = tuple(payload[start:end] for start, end in itertools.pairwise(ordered))
+    expected_body = payload.replace(key, _SENTINEL_BYTES)
+    echo_header = (
+        f"{REAL_OPENAI_API_KEY_FIXTURE} {_LONG_RANDOM_FIXTURE} {_OTHER_RANDOM_TOKEN_FIXTURE}"
+    )
+    expected_echo = f"{REDACTION_SENTINEL} {_LONG_RANDOM_FIXTURE} {_OTHER_RANDOM_TOKEN_FIXTURE}"
+    with (
+        ChunkedResponseUpstream(
+            chunks=chunks,
+            response_headers={
+                "X-Upstream-Echo": echo_header,
+                "X-Ordinary": "ordinary header text",
+            },
+        ) as upstream,
+        _start_broker(module, upstream) as handle,
+        _broker_client(handle) as client,
+    ):
+        response = client.post(
+            RESPONSES_PATH,
+            json={"model": "gpt-stub", "input": "ping", "stream": True},
+            headers=_auth_headers(handle.token),
+        )
+    assert response.status_code == HTTPStatus.OK
+    assert response.content == expected_body
+    assert _CONFIGURED_KEY_BYTES not in response.content
+    assert response.headers["x-upstream-echo"] == expected_echo
+    assert response.headers["x-ordinary"] == "ordinary header text"
+
+
+def test_broker_forwards_prefix_before_a_split_configured_key_chunk():
+    """A held partial key must not hold back the ordinary bytes before it."""
+    module = load_broker_module()
+    key = _CONFIGURED_KEY_BYTES
+    split = len(key) // 2
+    first_chunk = b"visible-before-key " + key[:split]
+    second_chunk = key[split:] + b" trailing ordinary text"
+    gate = threading.Event()
+    with (
+        ChunkedResponseUpstream(
+            chunks=(first_chunk, second_chunk),
+            chunk_gates=(None, gate),
+            content_type="text/plain",
+        ) as upstream,
+        _start_broker(module, upstream) as handle,
+        httpx.Client(
+            base_url=getattr(handle, "base_url", f"http://{handle.host}:{handle.port}"),
+            timeout=httpx.Timeout(5.0),
+        ) as client,
+        client.stream(
+            "POST",
+            RESPONSES_PATH,
+            json={"model": "gpt-stub", "input": "ping", "stream": True},
+            headers=_auth_headers(handle.token),
+        ) as response,
+    ):
+        assert response.status_code == HTTPStatus.OK
+        pieces = response.iter_bytes()
+        try:
+            first_observed = next(pieces)
+        finally:
+            gate.set()
+        rest_observed = b"".join(pieces)
+    assert first_observed == b"visible-before-key "
+    assert first_observed + rest_observed == (
+        b"visible-before-key " + _SENTINEL_BYTES + b" trailing ordinary text"
+    )
+
+
+def _upgrade_headers(auth_kind: str, token: str, connection: str) -> dict[str, str]:
+    headers = {
+        "Connection": connection,
+        "Upgrade": "websocket",
+        "Sec-WebSocket-Version": "13",
+        "Sec-WebSocket-Key": base64.b64encode(b"mergecraft-nonce").decode(),
+        "openai-beta": "responses_websockets=2026-02-06",
+    }
+    if auth_kind == "valid":
+        headers["Authorization"] = f"Bearer {token}"
+    if auth_kind == "wrong":
+        headers["Authorization"] = "Bearer wrong-broker-token"
+    return headers
+
+
+@pytest.mark.parametrize(
+    ("auth_kind", "connection", "expected_status", "expected_detail"),
+    [
+        pytest.param(
+            "valid",
+            "Upgrade",
+            HTTPStatus.UPGRADE_REQUIRED,
+            "websocket upgrade refused",
+            id="valid-bearer-upgrade-refused",
+        ),
+        pytest.param(
+            "valid",
+            "keep-alive, Upgrade",
+            HTTPStatus.UPGRADE_REQUIRED,
+            "websocket upgrade refused",
+            id="valid-bearer-mixed-connection-refused",
+        ),
+        pytest.param(
+            "missing",
+            "Upgrade",
+            HTTPStatus.UNAUTHORIZED,
+            "missing or invalid bearer token",
+            id="missing-bearer-checked-first",
+        ),
+        pytest.param(
+            "wrong",
+            "Upgrade",
+            HTTPStatus.UNAUTHORIZED,
+            "missing or invalid bearer token",
+            id="wrong-bearer-checked-first",
+        ),
+    ],
+)
+def test_broker_refuses_websocket_upgrade_after_bearer_check_without_upstream_call(
+    auth_kind: str,
+    connection: str,
+    expected_status: HTTPStatus,
+    expected_detail: str,
+) -> None:
+    """A Codex websocket attempt is refused locally so it can fall back to HTTP."""
+    module = load_broker_module()
+    with MockModelUpstream() as upstream, _start_broker(module, upstream) as handle:
+        connection_handle = http.client.HTTPConnection(handle.host, handle.port, timeout=10)
+        try:
+            connection_handle.request(
+                "GET",
+                RESPONSES_PATH,
+                headers=_upgrade_headers(auth_kind, handle.token, connection),
+            )
+            raw_response = connection_handle.getresponse()
+            raw_body = raw_response.read()
+        finally:
+            connection_handle.close()
+        assert raw_response.status == expected_status
+        assert expected_detail in raw_body.decode()
+        assert_credential_absent(raw_body.decode())
+        assert upstream.authorization_headers == []
+
+
+def test_broker_logs_errors_and_full_redaction_keep_redacting_every_secret() -> None:
+    """Only client answers use configured-key removal; logs/errors keep general redaction."""
+    module = load_broker_module()
+    redact = require_broker_symbol(module, "redact_broker_output")
+    encrypted_body = f'{{"encrypted_content":"{_ENCRYPTED_CONTENT_FIXTURE}"}}'
+    assert redact(encrypted_body) == '{"encrypted_content":"<redacted>"}'
+    assert redact(_OTHER_RANDOM_TOKEN_FIXTURE) == REDACTION_SENTINEL
+
+    status, body, content_type = module._error_response(
+        HTTPStatus.BAD_GATEWAY,
+        f"failed {_OTHER_RANDOM_TOKEN_FIXTURE}",
+    )
+    assert status == HTTPStatus.BAD_GATEWAY.value
+    assert content_type == "application/json"
+    assert body.decode() == json.dumps({"error": f"failed {REDACTION_SENTINEL}"})
+
+    with capture_loguru_messages() as logs:
+        module._broker_log(
+            "warning",
+            "upstream failed: {}",
+            _OTHER_RANDOM_TOKEN_FIXTURE,
+        )
+    joined_logs = "\n".join(logs)
+    assert _OTHER_RANDOM_TOKEN_FIXTURE not in joined_logs
+    assert REDACTION_SENTINEL in joined_logs
+
+
 def test_redact_stream_chunk_handles_non_utf8_bytes() -> None:
-    """F9: a non-UTF-8 chunk is decoded as latin-1, redacted, and re-encoded."""
+    """F9: non-UTF-8 bytes pass through; only the configured key is removed."""
     module = load_broker_module()
     redact = module._redact_stream_chunk
     clean = b"\xff\xfe plain \xe9"
-    assert redact(clean) is clean, "a chunk with nothing to redact is returned unchanged"
+    assert redact(clean, REAL_OPENAI_API_KEY_FIXTURE) is clean, (
+        "a chunk with no configured key is returned unchanged"
+    )
 
-    token = "ghp_abcdefghijklmnop1234567890ABCDEFGHIJ"
-    dirty = b"\xff " + token.encode() + b" \xe9"
-    out = redact(dirty)
+    token = _OTHER_RANDOM_TOKEN_FIXTURE
+    key = REAL_OPENAI_API_KEY_FIXTURE
+    dirty = b"\xff " + key.encode() + b" " + token.encode() + b" \xe9"
+    out = redact(dirty, key)
     assert isinstance(out, bytes)
-    assert token.encode() not in out
+    assert key.encode() not in out
+    assert token.encode() in out
+    assert out == b"\xff " + _SENTINEL_BYTES + b" " + token.encode() + b" \xe9"
+
+
+_PINNED_CODEX_CLI_VERSION_OUTPUT = "codex-cli 0.174.0"
+
+
+def _pinned_codex_cli() -> str | None:
+    candidates = (
+        str(Path(__file__).resolve().parents[2] / "docker/agent-clis/node_modules/.bin/codex"),
+        shutil.which("codex") or "",
+    )
+    for candidate in candidates:
+        if not candidate or not Path(candidate).is_file():
+            continue
+        try:
+            completed = subprocess.run(
+                [candidate, "--version"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if (
+            completed.returncode == 0
+            and completed.stdout.strip() == _PINNED_CODEX_CLI_VERSION_OUTPUT
+        ):
+            return candidate
+    return None
+
+
+_PINNED_CODEX_CLI = _pinned_codex_cli()
+
+
+class _CodexResponsesUpstream:
+    """Fake OpenAI Responses upstream validating encrypted reasoning round-trips."""
+
+    def __init__(self) -> None:
+        self._httpd: ThreadingHTTPServer | None = None
+        self._thread: threading.Thread | None = None
+        self._host = "127.0.0.1"
+        self._port = 0
+        self._lock = threading.Lock()
+        self.expected_encrypted: dict[str, str] = {}
+        self.mismatches: list[str] = []
+        self.validated_reasoning_items = 0
+        self.request_count = 0
+        self.post_count = 0
+        self.request_methods: list[str] = []
+        self.request_paths: list[str] = []
+        self.request_item_types: list[list[str]] = []
+        self.authorization_headers: list[str] = []
+
+    @property
+    def base_url(self) -> str:
+        if self._httpd is None:
+            raise RuntimeError("upstream not started")
+        return f"http://{self._host}:{self._port}/v1"
+
+    @property
+    def origin(self) -> str:
+        if self._httpd is None:
+            raise RuntimeError("upstream not started")
+        return f"http://{self._host}:{self._port}"
+
+    def _encrypted_content(self, index: int) -> str:
+        digest = hashlib.sha512(f"mergecraft-codex-encrypted-{index}".encode()).digest()
+        return base64.b64encode(digest).decode()
+
+    def start(self) -> None:
+        upstream = self
+
+        class _Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format: str, *args: object) -> None:
+                return
+
+            def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+                body = json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def _send_sse(self, events: list[dict[str, Any]]) -> None:
+                body = b"".join(
+                    f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode()
+                    for event in events
+                )
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self) -> None:
+                with upstream._lock:
+                    upstream.request_count += 1
+                    upstream.request_methods.append("GET")
+                    upstream.request_paths.append(self.path)
+                    upstream.authorization_headers.append(self.headers.get("Authorization", ""))
+                self._send_json(
+                    HTTPStatus.UNAUTHORIZED,
+                    {
+                        "error": {
+                            "message": "fake upstream rejects plain GET",
+                            "type": "invalid_request_error",
+                        }
+                    },
+                )
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                raw_body = self.rfile.read(length)
+                with upstream._lock:
+                    upstream.request_count += 1
+                    upstream.post_count += 1
+                    post_index = upstream.post_count
+                    upstream.request_methods.append("POST")
+                    upstream.request_paths.append(self.path)
+                    upstream.authorization_headers.append(self.headers.get("Authorization", ""))
+                request_data = json.loads(raw_body)
+                item_types = [str(item.get("type")) for item in request_data.get("input", [])]
+                with upstream._lock:
+                    upstream.request_item_types.append(item_types)
+                mismatches: list[str] = []
+                validated = 0
+                for item in request_data.get("input", []):
+                    if item.get("type") != "reasoning":
+                        continue
+                    if item.get("encrypted_content") is None:
+                        continue
+                    item_id = str(item.get("id"))
+                    if upstream.expected_encrypted.get(item_id) != item.get("encrypted_content"):
+                        mismatches.append(item_id)
+                    else:
+                        validated += 1
+                with upstream._lock:
+                    upstream.mismatches.extend(mismatches)
+                    upstream.validated_reasoning_items += validated
+                if mismatches:
+                    self._send_json(
+                        HTTPStatus.BAD_REQUEST,
+                        {
+                            "error": {
+                                "message": (
+                                    f"The encrypted content for item {mismatches[0]} "
+                                    "could not be verified"
+                                ),
+                                "type": "invalid_request_error",
+                            }
+                        },
+                    )
+                    return
+
+                reasoning_id = f"rs_{post_index}"
+                encrypted = upstream._encrypted_content(post_index)
+                with upstream._lock:
+                    upstream.expected_encrypted[reasoning_id] = encrypted
+                reasoning_item = {
+                    "id": reasoning_id,
+                    "type": "reasoning",
+                    "summary": [],
+                    "encrypted_content": encrypted,
+                }
+                if post_index <= 2:
+                    call_id = f"call_{post_index}"
+                    tool_item = {
+                        "id": f"ctc_{post_index}",
+                        "type": "custom_tool_call",
+                        "status": "completed",
+                        "call_id": call_id,
+                        "name": "exec",
+                        "input": f'text("tool-step-{post_index}")',
+                    }
+                    self._send_sse(
+                        [
+                            {
+                                "type": "response.created",
+                                "response": {
+                                    "id": f"resp_{post_index}",
+                                    "object": "response",
+                                    "status": "in_progress",
+                                    "output": [],
+                                },
+                            },
+                            {
+                                "type": "response.output_item.added",
+                                "output_index": 0,
+                                "item": {
+                                    "id": reasoning_id,
+                                    "type": "reasoning",
+                                    "summary": [],
+                                },
+                            },
+                            {
+                                "type": "response.output_item.done",
+                                "output_index": 0,
+                                "item": reasoning_item,
+                            },
+                            {
+                                "type": "response.output_item.added",
+                                "output_index": 1,
+                                "item": {
+                                    "id": f"ctc_{post_index}",
+                                    "type": "custom_tool_call",
+                                    "status": "in_progress",
+                                    "call_id": call_id,
+                                    "name": "exec",
+                                    "input": "",
+                                },
+                            },
+                            {
+                                "type": "response.output_item.done",
+                                "output_index": 1,
+                                "item": tool_item,
+                            },
+                            {
+                                "type": "response.completed",
+                                "response": {
+                                    "id": f"resp_{post_index}",
+                                    "object": "response",
+                                    "status": "completed",
+                                    "output": [reasoning_item, tool_item],
+                                },
+                            },
+                        ]
+                    )
+                    return
+
+                message_item = {
+                    "id": f"msg_{post_index}",
+                    "type": "message",
+                    "role": "assistant",
+                    "status": "completed",
+                    "content": [
+                        {
+                            "type": "output_text",
+                            "text": "final-answer-ok",
+                            "annotations": [],
+                        }
+                    ],
+                }
+                self._send_sse(
+                    [
+                        {
+                            "type": "response.created",
+                            "response": {
+                                "id": f"resp_{post_index}",
+                                "object": "response",
+                                "status": "in_progress",
+                                "output": [],
+                            },
+                        },
+                        {
+                            "type": "response.output_item.added",
+                            "output_index": 0,
+                            "item": {
+                                "id": reasoning_id,
+                                "type": "reasoning",
+                                "summary": [],
+                            },
+                        },
+                        {
+                            "type": "response.output_item.done",
+                            "output_index": 0,
+                            "item": reasoning_item,
+                        },
+                        {
+                            "type": "response.output_item.added",
+                            "output_index": 1,
+                            "item": {
+                                "id": message_item["id"],
+                                "type": "message",
+                                "role": "assistant",
+                                "status": "in_progress",
+                                "content": [],
+                            },
+                        },
+                        {
+                            "type": "response.output_item.done",
+                            "output_index": 1,
+                            "item": message_item,
+                        },
+                        {
+                            "type": "response.completed",
+                            "response": {
+                                "id": f"resp_{post_index}",
+                                "object": "response",
+                                "status": "completed",
+                                "output": [reasoning_item, message_item],
+                            },
+                        },
+                    ]
+                )
+
+        self._httpd = ThreadingHTTPServer((self._host, 0), _Handler)
+        self._port = self._httpd.server_address[1]
+        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        if self._httpd is not None:
+            self._httpd.shutdown()
+            self._httpd.server_close()
+            self._httpd = None
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+            self._thread = None
+
+    def __enter__(self) -> _CodexResponsesUpstream:
+        self.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.stop()
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(_PINNED_CODEX_CLI is None, reason="pinned Codex CLI 0.174.0 not installed")
+def test_real_pinned_codex_cli_roundtrips_encrypted_content_through_broker(
+    tmp_path: Path,
+) -> None:
+    """Real Codex 0.174: websocket refused locally, then 3 tool-loop HTTP requests."""
+    module = load_broker_module()
+    cli = _PINNED_CODEX_CLI
+    assert cli is not None
+    with _CodexResponsesUpstream() as upstream:
+        config = module.CredentialBrokerConfig(
+            upstream_base_url=upstream.base_url,
+            api_key=REAL_OPENAI_API_KEY_FIXTURE,
+            run_upstream_hosts=frozenset({"127.0.0.1"}),
+        )
+        with module.credential_broker(config) as handle:
+            codex_home = tmp_path / "codex-home"
+            workdir = tmp_path / "work"
+            codex_home.mkdir()
+            workdir.mkdir()
+            (codex_home / "config.toml").write_text(
+                f'openai_base_url = "{codex_provider_base_url(handle)}"\n'
+                'approval_policy = "never"\n'
+                'sandbox_mode = "read-only"\n',
+                encoding="utf-8",
+            )
+            env = {
+                "PATH": os.environ.get("PATH", ""),
+                "HOME": str(codex_home),
+                "CODEX_HOME": str(codex_home),
+                "CODEX_API_KEY": handle.token,
+                "LANG": "C.UTF-8",
+            }
+            completed = subprocess.run(
+                [
+                    cli,
+                    "exec",
+                    "--json",
+                    "--skip-git-repo-check",
+                    "--sandbox",
+                    "read-only",
+                    "-",
+                ],
+                input="do two tool calls and then answer\n",
+                cwd=workdir,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=90,
+                check=False,
+            )
+    combined_output = completed.stdout + completed.stderr
+    assert completed.returncode == 0, combined_output
+    assert "final-answer-ok" in completed.stdout
+    assert REAL_OPENAI_API_KEY_FIXTURE not in combined_output
+    assert upstream.mismatches == []
+    assert upstream.validated_reasoning_items >= 3
+    assert upstream.request_count >= 3
+    assert upstream.request_methods == ["POST"] * upstream.request_count
+    assert all(path.rstrip("/").endswith("/responses") for path in upstream.request_paths)
+    assert any("custom_tool_call" in item_types for item_types in upstream.request_item_types)
+    assert any(
+        "custom_tool_call_output" in item_types for item_types in upstream.request_item_types
+    )

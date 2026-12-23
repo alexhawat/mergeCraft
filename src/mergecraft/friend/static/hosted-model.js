@@ -333,15 +333,19 @@ function isPipeline(value) {
   return Array.isArray(value[0]) ? value.every(isChain) : value.every(isReviewer);
 }
 
+/**
+ * Whether *value* is the `pull` of a `preview` reply: the stored author, labels
+ * and bot flag of the chosen pull request (my-ci spec §9). my-ci stores no list
+ * of changed paths, so the reply carries none; the page adds `paths: []` itself
+ * when it asks `compute plan`.
+ */
 function isPull(value) {
   return (
-    hasExactKeys(value, ["author", "bot", "labels", "paths"]) &&
+    hasExactKeys(value, ["author", "bot", "labels"]) &&
     isText(value.author, 200) &&
     typeof value.bot === "boolean" &&
     Array.isArray(value.labels) &&
-    value.labels.every((label) => isText(label, 200)) &&
-    Array.isArray(value.paths) &&
-    value.paths.every((path) => isText(path, 500))
+    value.labels.every((label) => isText(label, 200))
   );
 }
 

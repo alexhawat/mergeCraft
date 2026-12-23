@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from loguru import logger
 
+from mergecraft.utils.git_hardening import hardened_repo_toplevel
 from mergecraft.utils.secrets import filter_env, is_sensitive_env_name
 from mergecraft.utils.source_resolve import is_registered_git_worktree, resolve_git_common_dir
 
@@ -87,8 +88,12 @@ def build_review_source(
     D10 / #294: when *cwd* is a linked git worktree of the same repo as
     *invocation_root* (same ``git rev-parse --git-common-dir``), the kind is
     ``"local_worktree"`` and :func:`derive_source_trust_tier` maps it to
-    ``"trusted"``.  Clones (``cloned=True``), unrelated repos, and non-git
-    paths fall back to ``"cloned_remote"`` / ``"local_path"`` as before.
+    ``"trusted"``. A review root resolved upward to the repository that contains
+    *invocation_root* is ``"local_cwd"`` and trusted only when the invocation
+    directory's own repository top level equals *cwd*; a different repository
+    nested below the review root stays untrusted. Clones (``cloned=True``),
+    unrelated repos, and non-git paths fall back to
+    ``"cloned_remote"`` / ``"local_path"`` as before.
     """
     resolved_cwd = cwd.resolve()
     resolved_root = invocation_root.resolve()
@@ -104,8 +109,19 @@ def build_review_source(
             path=resolved_cwd,
             invocation_root=resolved_root,
         )
-    # D10 / #294: detect a linked worktree of the same repo.
     cwd_common = resolve_git_common_dir(resolved_cwd)
+    if resolved_root.is_relative_to(resolved_cwd) and cwd_common is not None:
+        # A review root resolved upward to the repository containing the
+        # invocation directory is the operator's own checkout only when the
+        # invocation directory's own repository has the same top level.
+        invocation_toplevel = hardened_repo_toplevel(resolved_root, check_ownership=False)
+        if invocation_toplevel is not None and invocation_toplevel == resolved_cwd:
+            return ReviewSource(
+                kind="local_cwd",
+                path=resolved_cwd,
+                invocation_root=resolved_root,
+            )
+    # D10 / #294: detect a linked worktree of the same repo.
     root_common = resolve_git_common_dir(resolved_root)
     if (
         cwd_common is not None
@@ -149,8 +165,8 @@ def derive_source_trust_tier(
     if source.kind == "cloned_remote":
         return "untrusted"
 
-    # D10 / #294: linked worktrees of the same repo are trusted without --trust.
-    if source.kind == "local_worktree":
+    # D10 / #294: linked worktrees and the operator's own checkout are trusted without --trust.
+    if source.kind in {"local_worktree", "local_cwd"}:
         return "trusted"
 
     try:
@@ -189,6 +205,19 @@ def derive_trust_tier(
 
     resolved_event_name = _event_name() if event_name is None else event_name
     if resolved_event_name == "workflow_dispatch":
+        # A dispatch that names a pull request takes that pull request's tier:
+        # a bound head is judged like a pull_request event (fork floor), an
+        # unbound named pull request is untrusted, and a dispatch naming none
+        # stays trusted.
+        from mergecraft.config.trust_policy import (
+            is_fork_pull_request,
+            unbound_target_pull_number,
+        )
+
+        if isinstance(event.get("pull_request"), dict):
+            return "untrusted" if is_fork_pull_request(event) else "trusted"
+        if unbound_target_pull_number(event) is not None:
+            return "untrusted"
         return "trusted"
     if resolved_event_name == "pull_request_target":
         return "untrusted"

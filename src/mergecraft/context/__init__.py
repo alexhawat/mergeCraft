@@ -1,3 +1,3 @@
-"""Repository context engine — repo map, symbol index, provenance, instruction discovery."""
+"""Repository context engine — repository paths and instruction discovery."""
 
 __all__: list[str] = []

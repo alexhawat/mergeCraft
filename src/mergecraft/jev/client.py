@@ -209,12 +209,18 @@ def _response_from_sdk(response: object) -> SystemOneResponse:
 
 
 def _answer_to_mapping(answer: object) -> dict[str, Any]:
+    """Convert an SDK answer object into mergeCraft's raw mapping form.
+
+    SDK 0.7 answer models are pydantic and ``model_dump()`` includes the
+    wire discriminator (``type``); mergeCraft's strict answer models dispatch
+    on payload keys instead, so the discriminator is dropped at this seam.
+    """
     if isinstance(answer, dict):
-        return {str(key): value for key, value in answer.items()}
+        return {str(key): value for key, value in answer.items() if key != "type"}
     dump = getattr(answer, "model_dump", None)
     dumped = dump() if callable(dump) else None
     if isinstance(dumped, dict):
-        return {str(key): value for key, value in dumped.items()}
+        return {str(key): value for key, value in dumped.items() if key != "type"}
     mapped: dict[str, Any] = {}
     for key in ("noul", "choice", "confidence", "score", "probabilities", "legend"):
         if hasattr(answer, key):

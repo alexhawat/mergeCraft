@@ -1,7 +1,7 @@
 """Tool-call detail enrichment — OB3.1 RED suite (part 4 of 4).
 
 Wave plan: ``.ignorelocal/waves/04-observability-eval-wave-plan.md`` (PR OB3,
-sub-wave OB3.1). Test-plan doc: ``docs/dev/test-plans/04-observability-eval.md``.
+sub-wave OB3.1). Test-plan doc: ``docs/test-plans/04-observability-eval.md``.
 
 Pins the OB3.2 File 3 additions to ``tracing/_tool_attrs.py``:
 
@@ -55,7 +55,9 @@ def test_tool_call_id_correlates_request_and_response(recording_sink: Any) -> No
         enrich_tool_response(response_span, output="contents", call_id="call-42")
 
     assert len(sink.events) == 2
-    for event in sink.events:
+    events = sink.events
+    assert events
+    for event in events:
         assert event.attrs["gen_ai.tool.call.id"] == "call-42", (
             f"the {event.kind} side must carry the correlating call id"
         )

@@ -38,7 +38,7 @@ reporter and maintainers agree no fix is required):
 ## Supported Versions
 
 This project is under active early development; only the latest published
-pre-release (currently `0.1.0a8`) and `main` are supported.
+pre-release (currently `0.1.0a9`) and `main` are supported.
 
 ## Review-only product boundary
 
@@ -46,8 +46,8 @@ mergeCraft is **review-only**. Reviewers may identify, investigate, verify,
 explain, prioritize, and suggest. They must not edit source in the reviewed
 tree, apply fixes, commit, push, or open a code-changing pull request.
 
-Production modes are Review, IncrementalReview, and Plan. `mergecraft
-capabilities` prints this manifest.
+Production modes are Review, IncrementalReview, and Plan. The public MCP
+`get_capabilities` tool returns this manifest.
 
 The separate opt-in `Discuss` Action handles native review-thread mentions in
 a tool-free model call. Its only write is a reply to the existing, bound inline
@@ -62,7 +62,7 @@ there is no mergeCraft-operated service in the path.
 One optional feature sends review content to a second vendor. **Jev** calls
 TypeSafe's hosted System One API (`https://api.typesafe.ai`) with your
 `TYPESAFE_API_KEY`. It is off unless `jev.enabled: true` is set in
-`.mergecraft/config.yaml` (`mergecraft jev enable` writes it) **and**
+`.mergecraft/config.yaml` **and**
 `TYPESAFE_API_KEY` is available. When both hold:
 
 - a local review that is not a dry run (`mergecraft review`, or the
@@ -78,9 +78,7 @@ TypeSafe's hosted System One API (`https://api.typesafe.ai`) with your
   untrusted run the text is fenced as untrusted, but it is still sent. The
   answer is shown as an advisory section of the run record and never changes
   the approval. With `risk.mode: jev` the Action also sends an excerpt of the
-  PR diff before the review starts;
-- `mergecraft verify-behavior` sends each acceptance criterion and the
-  reproduction claim together with the page text it observed.
+  PR diff before the review starts.
 
 mergeCraft keeps only the fields each question pack needs, but it does not
 redact that content, so secrets in the diff go too. Leave `jev.enabled` off
@@ -110,14 +108,18 @@ per call is in
 When Codex runs on `OPENAI_API_KEY` without a usable `CODEX_AUTH_JSON`
 subscription bundle, mergeCraft starts a loopback credential broker in the
 parent process before privilege drop. The Codex subprocess receives a per-run
-throwaway bearer token — not the real API key. A stolen bearer is useless
+throwaway bearer token under `CODEX_API_KEY` (the variable Codex 0.174 sends as
+its API-key sign-in) — not the real API key. A stolen bearer is useless
 outside the container and after the run ends.
 
 **What the broker covers**
 
 - The API-key authentication path only
 - The real `OPENAI_API_KEY` stays in the broker's memory (parent, pre-`setpriv`),
-  not in the agent environment or `$CODEX_HOME/auth.json`
+  never in the agent environment, `$CODEX_HOME/auth.json` or logs
+- Commands Codex starts exclude `CODEX_API_KEY` and `OPENAI_API_KEY` through
+  the written `shell_environment_policy`; `CODEX_API_KEY` is stripped, redacted
+  and checked like `OPENAI_API_KEY`
 - Upstream model calls are allow-listed and proxied via `security/egress.py`
   helpers (`allow_egress`, `pinned_http_transport`)
 
@@ -129,6 +131,8 @@ outside the container and after the run ends.
   broker coverage must clear `CODEX_AUTH_JSON` and configure `OPENAI_API_KEY`
   instead — gaining credential isolation at the cost of per-token API billing
   rather than subscription billing.
+- **Non-brokered API-key runs.** The credential handoff change applies only to
+  the active broker; runs without a broker keep their existing environment.
 - **Outbound egress.** A compromised agent can still reach the internet and
   exfiltrate what it can read (including a private repo tree). This lane makes
   the API credential worthless, not unreachable.

@@ -52,6 +52,8 @@ RETAINED_ATTEMPT_FIELDS = {
     "analyzer_run",
     "attempt_id",
     "author",
+    "approval_check_run_head",
+    "approval_check_run_id",
     "author_association",
     "authority_trust",
     "autopromote_learnings",
@@ -100,6 +102,11 @@ RETAINED_ATTEMPT_FIELDS = {
     "policy_evaluation",
     "pr_number",
     "pr_untrusted_instruction_paths",
+    # Gemini context-file guard: the running CLIs' trees, and a refusal that
+    # must stick for the rest of the run.
+    "gemini_tree_guards",
+    "gemini_tree_refusal",
+    "in_place_operations",
     "prepush_failure_count",
     "previous_plan_body",
     "primary_repo_key",

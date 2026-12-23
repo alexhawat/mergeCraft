@@ -356,6 +356,17 @@ def sink_factory(tracing_settings: Any) -> Any:
     return resolved
 
 
+def flush_sink(sink: object | None) -> None:
+    """Call one sink's ``flush()`` once; a failure is logged, never raised."""
+    flush = getattr(sink, "flush", None)
+    if not callable(flush):
+        return
+    try:
+        flush()
+    except Exception as exc:
+        logger.warning("trace sink {} flush failed: {}", type(sink).__name__, exc)
+
+
 def claim_sink(tracing_settings: Any) -> Any:
     """Claim a sink already resolved for this context, or build one.
 
@@ -399,6 +410,7 @@ __all__ = [
     "NullSink",
     "RedactingSink",
     "claim_sink",
+    "flush_sink",
     "read_jsonl_events",
     "sink_factory",
 ]

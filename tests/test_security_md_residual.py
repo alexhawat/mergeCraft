@@ -67,7 +67,7 @@ def test_run_git_spawns_with_the_hardened_environment(
 
     def _record_spawn(
         argv: list[str], *, env: Mapping[str, str], **kwargs: Any
-    ) -> subprocess.Popen[bytes]:
+    ) -> subprocess.Popen[Any]:
         captured.update(env)
         return original_popen(argv, env=env, **kwargs)
 
@@ -89,6 +89,7 @@ def test_security_md_does_not_claim_stripping_for_any_mcp_tool() -> None:
         "SECURITY.md still claims secrets are stripped before they reach any "
         "shell/MCP tool; W10 must narrow that to agent subprocess + sandboxed shell"
     )
+    assert _OVERCLAIM_PHRASES
     for phrase in _OVERCLAIM_PHRASES:
         assert phrase not in collapsed, (
             f"SECURITY.md still overclaims secret stripping ({phrase!r}); "

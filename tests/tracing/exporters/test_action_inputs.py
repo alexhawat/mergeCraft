@@ -91,10 +91,8 @@ def test_action_tracing_to_input_maps_to_shorthand(
     resolved = resolve_tracing_from_action_inputs()
     assert resolved["enabled"] is True
     assert resolved["sinks"]  # at least one sink
-    if to_value == "local_files":
-        assert resolved["sinks"][0]["type"] == "jsonl_file"
-    else:
-        assert resolved["sinks"][0]["type"] == to_value
+    expected_sink_type = "jsonl_file" if to_value == "local_files" else to_value
+    assert resolved["sinks"][0]["type"] == expected_sink_type
 
 
 def test_action_logfire_token_input_becomes_token_ref(monkeypatch: pytest.MonkeyPatch) -> None:

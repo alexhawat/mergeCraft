@@ -6,7 +6,7 @@ import asyncio
 import base64
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 
@@ -56,7 +56,9 @@ async def test_drafts_default_to_neutral_action_noop(
         "mergecraft": "neutral",
         "mergecraft-approval": "neutral",
     }
-    for item in record.status_check_runs:
+    status_checks = list(record.status_check_runs)
+    assert status_checks
+    for item in status_checks:
         assert item["external_id"] == "501:2"
         assert item["details_url"].endswith("/acme/demo/actions/runs/501")
 
@@ -190,9 +192,8 @@ async def test_native_review_reads_policy_at_base_sha(
     assert bool(record.agent_runs) is runs_agent
     assert seen_refs
     assert set(seen_refs) == {"2" * 40}
-    if base_policy == "lite":
-        assert record.result is not None
-        assert "Draft lite" in (record.result.result or "")
+    result = record.result
+    assert base_policy != "lite" or (result is not None and "Draft lite" in (result.result or ""))
 
 
 async def _run_with_review_history(
@@ -410,7 +411,10 @@ async def test_requested_changes_on_the_same_head_are_reused_as_a_failure(
     ],
 )
 async def test_draft_lite_uses_base_provider_settings_without_full_dispatch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, revision: str, lite_status: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    revision: str,
+    lite_status: Literal["reviewed", "failed", "downgraded", "raises"],
 ) -> None:
     from mergecraft.agents.lite import LiteOutcome
 
@@ -473,10 +477,9 @@ async def test_draft_lite_uses_base_provider_settings_without_full_dispatch(
     assert "start_mcp_http_server" not in record.events
     assert len(calls) == (1 if revision == "bound" else 0)
     assert len(files_reads) == (0 if revision == "head" else 1)
-    if calls:
-        assert calls[0]["settings"].review.fast_path.lite.provider == "base-provider/model"
-        assert calls[0]["decision"].token_cap == 8_000
-        assert "+new" in calls[0]["diff_text"]
+    assert not calls or calls[0]["settings"].review.fast_path.lite.provider == "base-provider/model"
+    assert not calls or calls[0]["decision"].token_cap == 8_000
+    assert not calls or "+new" in calls[0]["diff_text"]
     assert {run["conclusion"] for run in record.status_check_runs} == {"neutral"}
     assert record.result.evidence_packet_path is not None
     packet_path = Path(record.result.evidence_packet_path)

@@ -41,45 +41,46 @@ def main() -> None:
             env=env,
             check=True,
         )
-        code = """import importlib.util, sys
+        code = """import importlib, importlib.util, sys
 from pathlib import Path
 import mergecraft
 assert Path(mergecraft.__file__).is_relative_to(Path(sys.prefix))
 assert importlib.util.find_spec('pytest') is None
-for module in ('mergecraft.cli.eval_cmd', 'mergecraft.analyzers.catalog_docs',
-               'mergecraft.cli.pipeline_cmd', 'mergecraft.orchestrator',
-               'mergecraft.scm.webhooks', 'mergecraft.scm.errors'):
+for module in ('mergecraft.cli.eval_cmd', 'mergecraft.cli.eval_gate_cmd',
+               'mergecraft.analyzers.catalog_docs', 'mergecraft.evals.scoring',
+               'mergecraft.evals.convergence_benchmark', 'mergecraft.findings.precision_corpus'):
     assert importlib.util.find_spec(module) is None, f'wheel ships {module}'
-from mergecraft.evals.convergence_benchmark import replay_convergence
-result, path = replay_convergence(results_dir=Path('results'))
-assert result.convergence is not None and result.convergence.cases_total > 0
-assert path.is_file()
-print('installed wheel convergence passed')
+for module in ('mergecraft.evals.eval_metadata', 'mergecraft.evals.faithfulness',
+               'mergecraft.evals.store', 'mergecraft.data'):
+    importlib.import_module(module)
+print('installed wheel import closure passed')
 """
         subprocess.run([str(python), "-I", "-c", code], cwd=root, env=env, check=True)
         for args in (
             ["--help"],
             ["review", "--help"],
-            ["analyzers", "list"],
+            ["findings", "--help"],
             ["config", "validate"],
             ["--version"],
         ):
             subprocess.run([str(cli), *args], cwd=root, env=env, check=True)
-        for args in (["eval", "--help"], ["pipeline", "--help"], ["analyzers", "docs", "--help"]):
+        for args in (["eval", "--help"], ["pipeline", "--help"], ["analyzers", "--help"]):
             unavailable = subprocess.run(
                 [str(cli), *args], cwd=root, env=env, text=True, capture_output=True, check=False
             )
             assert unavailable.returncode == 2, unavailable.stdout + unavailable.stderr
             assert "No such command" in unavailable.stdout + unavailable.stderr
         result = subprocess.run(
-            [str(cli), "--format", "json", "capabilities"],
+            [str(cli), "--format", "json", "version"],
             cwd=root,
             env=env,
             check=True,
             text=True,
             capture_output=True,
         )
-        assert json.loads(result.stdout)["review_only"] is True
+        payload = json.loads(result.stdout)
+        assert payload["schema_version"], payload
+        assert payload["version"], payload
         print("installed wheel CLI acceptance passed")
 
 

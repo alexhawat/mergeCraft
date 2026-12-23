@@ -22,6 +22,8 @@ from mergecraft.config.settings import RepoSettings, load_repo_settings
         pytest.param("operatorPipeline", "preview.yaml", id="operator-preview"),
         pytest.param("pipeline", "preview.yaml", id="repo-preview"),
         pytest.param("orchestrator", "deterministic", id="preview-orchestrator"),
+        pytest.param("verifyBehavior", {"enabled": False}, id="verify-behavior-kill-switch"),
+        pytest.param("verify_behavior", {"enabled": False}, id="python-verify-behavior-alias"),
     ],
 )
 def test_retired_settings_load_without_surviving_serialization(key: str, value: Any) -> None:
@@ -84,8 +86,7 @@ def test_retired_signed_commits_file_loads_with_nondefault_warning(
         logger.remove(sink)
     warnings = [message for message in messages if key in message]
     assert len(warnings) == int(enabled), warnings
-    if enabled:
-        assert "has no effect" in warnings[0]
+    assert not enabled or "has no effect" in warnings[0]
     assert "signedCommits" not in settings.model_dump(by_alias=True)
     assert "signed_commits" not in settings.model_dump()
     assert not hasattr(settings, "signed_commits")

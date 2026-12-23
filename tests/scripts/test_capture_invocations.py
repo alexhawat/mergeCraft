@@ -189,8 +189,9 @@ def test_the_capture_invocation_matches_the_product(
     )
     script_argv = json.loads(log.read_text(encoding="utf-8").splitlines()[-1])
 
-    # A capture-only flag (Gemini's ``--skip-trust``) is one the product does not
-    # pass; once the product passes it too, it belongs in CAPTURE_INVOCATIONS.
+    # A capture-only flag is one the product does not pass (none today; Gemini's
+    # ``--skip-trust`` was one); once the product passes it too, it belongs in
+    # CAPTURE_INVOCATIONS.
     extra = list(module.CAPTURE_ONLY_FLAGS.get(driver.source, ()))
     assert not set(extra) & set(product_argv), (
         f"the product now passes {extra}; move it into CAPTURE_INVOCATIONS"

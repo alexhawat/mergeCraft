@@ -1,10 +1,10 @@
-"""Batch HK RED — audit.jsonl producer for audit export (#417).
+"""Batch HK RED — audit.jsonl producer (#417).
 
 Pins D10: append-only JSONL with timestamp, event type, decision/outcome,
 run/artifact ids, and redacted context. MCB-21 (BR7): default persistence is
 outside the workspace via ``resolve_audit_log_path``; legacy
-``.mergecraft/audit.jsonl`` is read-only fallback. ``load_audit_events`` /
-``mergecraft audit export`` stay the read path; ``policy-audit.json`` remains
+``.mergecraft/audit.jsonl`` is read-only fallback. ``load_audit_events``
+stays the read path; ``policy-audit.json`` remains
 separate.
 """
 
@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from typer.testing import CliRunner
 
 from mergecraft.enterprise.audit import (
     AUDIT_IDENTIFIER_FIELDS,
@@ -27,10 +26,6 @@ from mergecraft.enterprise.audit import (
     load_audit_events,
     resolve_audit_log_path,
 )
-from mergecraft.policy.lifecycle import write_policy_audit
-
-runner = CliRunner()
-_DUMB_ENV = {"TERM": "dumb", "NO_COLOR": "1"}
 
 _REQUIRED_EVENT_FIELDS = AUDIT_STORED_EVENT_FIELDS
 _IDENTIFIER_FIELDS = AUDIT_IDENTIFIER_FIELDS
@@ -74,14 +69,9 @@ def _audit_jsonl_path(root: Path) -> Path:
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     if not path.is_file():
         return []
-    events: list[dict[str, Any]] = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if not stripped:
-            continue
-        payload = json.loads(stripped)
-        assert isinstance(payload, dict)
-        events.append(payload)
+    lines = [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    events = [json.loads(line) for line in lines]
+    assert all(isinstance(event, dict) for event in events)
     return events
 
 
@@ -104,13 +94,6 @@ def _assert_schema(event: dict[str, Any]) -> None:
 def test_default_audit_rel_points_at_mergecraft_audit_jsonl() -> None:
     """D10: enterprise audit stream lives at ``.mergecraft/audit.jsonl``."""
     assert DEFAULT_AUDIT_REL.as_posix() == ".mergecraft/audit.jsonl"
-
-
-def test_write_policy_audit_does_not_touch_enterprise_audit_jsonl(tmp_path: Path) -> None:
-    """D10: ``policy-audit.json`` is not the enterprise JSONL audit stream."""
-    write_policy_audit(tmp_path, rules=[], decisions=[])
-    assert (tmp_path / "policy-audit.json").is_file()
-    assert not _audit_jsonl_path(tmp_path).exists()
 
 
 # --- W22 producer API -------------------------------------------------------
@@ -218,31 +201,6 @@ def test_load_audit_events_reads_producer_output(tmp_path: Path) -> None:
     assert len(events) == 1
     assert events[0]["event_type"] == "policy_block"
     assert events[0]["run_id"] == "run-policy"
-
-
-def test_audit_export_cli_returns_producer_events(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """HK417h: ``mergecraft audit export`` surfaces JSONL written by the producer."""
-    append = _require_append_audit_event()
-    monkeypatch.chdir(tmp_path)
-    append(
-        {
-            "event_type": "blocking_decision",
-            "outcome": "block",
-            "artifact_id": "artifact-cli",
-            "context": {"reason": "test"},
-        },
-        root=tmp_path,
-    )
-    from mergecraft.cli import audit_cmd
-
-    result = runner.invoke(audit_cmd.app, ["export"], env=_DUMB_ENV)
-    assert result.exit_code == 0, result.stdout + result.stderr
-    payload = json.loads(result.stdout)["events"]
-    assert isinstance(payload, list)
-    assert len(payload) == 1
-    assert payload[0]["artifact_id"] == "artifact-cli"
 
 
 def test_record_blocking_decision_appends_audit_event(tmp_path: Path) -> None:

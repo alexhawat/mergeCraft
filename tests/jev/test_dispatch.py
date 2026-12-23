@@ -162,5 +162,4 @@ async def test_dispatch_residual_units_skip_does_not_fail_the_run(
     assert transport.calls == 0
     if predictions:
         assert_honest_skip(predictions[0], logs, reason="credential_absent")
-    else:
-        assert any("credential_absent" in line for line in logs)
+    assert predictions or any("credential_absent" in line for line in logs)

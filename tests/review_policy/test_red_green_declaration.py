@@ -3,7 +3,7 @@
 ``ciEvidence.redGreen`` names the receipt artifact and the workflow that may
 upload it. On a ``pull_request`` run the run-start settings are the PR head, so
 a fork could declare its own workflow and artifact and upload a "proven"
-receipt. ``resolve_red_green_declaration`` therefore mirrors
+receipt. ``read_red_green_declaration`` therefore mirrors
 ``resolve_fix_labels``:
 
 - an operator-owned run (``pull_request_target``) uses the run-start block;
@@ -12,9 +12,9 @@ receipt. ``resolve_red_green_declaration`` therefore mirrors
 - a base without the block, an unreadable or invalid base config, or an unknown
   base SHA gives ``None`` (``not-declared``), never the head's block.
 
-Seam: ``mergecraft.review_policy.red_green.resolve_red_green_declaration(scm,
+Seam: ``mergecraft.review_policy.red_green.read_red_green_declaration(scm,
 owner, repo, *, event, run_start_ci_evidence, operator_owned)
--> RedGreenReceiptSettings | None``.
+-> tuple[RedGreenReceiptSettings | None, str | None]``; tests take element ``[0]``.
 """
 
 from __future__ import annotations
@@ -76,7 +76,7 @@ async def _resolve(
     import mergecraft.review_policy.red_green as module
 
     run_start = CiEvidenceSettings.model_validate(HEAD_BLOCK if head is None else head)
-    return await module.resolve_red_green_declaration(
+    declaration, _unreadable = await module.read_red_green_declaration(
         scm,
         "acme",
         "demo",
@@ -84,6 +84,7 @@ async def _resolve(
         run_start_ci_evidence=run_start,
         operator_owned=operator_owned,
     )
+    return declaration
 
 
 @pytest.mark.asyncio

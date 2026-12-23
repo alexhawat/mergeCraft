@@ -125,7 +125,7 @@
 # fallback either.
 #
 # === ACTION PIN ===
-# All three review steps use the full commit named by env.MERGECRAFT_ACTION_SHA.
+# Every review step uses the full commit named by env.MERGECRAFT_ACTION_SHA.
 name: mergecraft
 
 on:
@@ -146,6 +146,36 @@ on:
         description: Prompt for the agent (workflow_dispatch only)
         required: false
         type: string
+      read_full_diff:
+        description: >-
+          Ask the reviewer to read the whole pull request diff, also when an earlier
+          review covered part of it. Ignored when a prompt is given.
+        required: false
+        type: boolean
+        default: false
+      split_parts:
+        description: >-
+          Review the pull request in this many parts (2 to 20) and decide on them
+          together, for a diff one review cannot finish. Replaces the usual
+          reviewers for this run. Requires the target base to allow split reviews.
+        required: false
+        type: string
+        default: ""
+      split_only:
+        description: >-
+          With split_parts, review only the part with this number, as a trial. The
+          trial cannot approve the pull request, even if only one part remains.
+        required: false
+        type: string
+        default: ""
+      split_carry:
+        description: >-
+          With split_parts, the ID of an earlier split run of the same pull request.
+          Files that run approved are not reviewed again while their diff is unchanged.
+          Requires unchangedFiles carry on the target base. Leave empty to review everything.
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -155,7 +185,7 @@ env:
   # review job timeout-minutes derive from this — do not shorten per-attempt for
   # retry headroom.
   MERGECRAFT_REVIEW_ATTEMPT_TIMEOUT_MINUTES: "25"
-  # Single Action SHA for all three review rungs (D10 / #532). Bump here only;
+  # Single Action SHA for every review step (D10 / #532). Bump here only;
   # every `uses: alexhawat/mergeCraft@…` below must match — enforced by
   # `make action-pin-check`.
   MERGECRAFT_ACTION_SHA: "3f6f303087ab9aba6b68bee4321fa0205c4841bd"
@@ -167,7 +197,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Skip only an explicit zero. toJSON distinguishes missing counts (including
+  # manual dispatch) from zero. Repeat on the two jobs that use always().
   changes:
+    if: toJSON(github.event.pull_request.changed_files) != '0'
     uses: ./.github/workflows/classify-pr.yml
 
   image-review:
@@ -219,6 +252,8 @@ jobs:
     name: mergecraft wait for CI
     if: >-
       always() && needs.changes.outputs.image_only != 'true' &&
+      toJSON(github.event.pull_request.changed_files) != '0' &&
+      !inputs.split_parts &&
       (github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false) &&
       github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
@@ -371,6 +406,8 @@ jobs:
     # synchronize, while user.login stays dependabot[bot].
     if: >-
       always() && needs.changes.outputs.image_only != 'true' &&
+      toJSON(github.event.pull_request.changed_files) != '0' &&
+      !inputs.split_parts &&
       (github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false) &&
       github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
@@ -492,6 +529,76 @@ jobs:
             git branch -f "${base}" "origin/${base}"
           fi
 
+      # Shadow planning is read-only evidence inside the trusted review job: base
+      # checkout, base settings and the authoritative diff, before any mergeCraft
+      # step can check out the pull request head. It posts no review and no check.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        id: shadow_uv
+        continue-on-error: true
+        if: >-
+          github.event_name == 'pull_request_target' &&
+          github.event.pull_request.head.repo.full_name == github.repository
+      - name: Plan the shadow split review
+        id: shadow_plan
+        continue-on-error: true
+        if: >-
+          github.event_name == 'pull_request_target' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          steps.shadow_uv.outcome == 'success'
+        env:
+          SHADOW_REPO: ${{ github.repository }}
+          SHADOW_PR: ${{ github.event.pull_request.number }}
+          SHADOW_BASE: ${{ github.event.pull_request.base.sha }}
+          SHADOW_HEAD: ${{ github.event.pull_request.head.sha }}
+          SHADOW_MODEL: opencode-go/deepseek-v4.1-flash
+          SHADOW_ACTION_SHA: ${{ env.MERGECRAFT_ACTION_SHA }}
+          SHADOW_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          uv run --frozen --no-dev python scripts/split_review.py shadow-plan \
+            --repo "${SHADOW_REPO}" --pr "${SHADOW_PR}" \
+            --base "${SHADOW_BASE}" --head "${SHADOW_HEAD}" \
+            --action-sha "${SHADOW_ACTION_SHA}" \
+            --model "${SHADOW_MODEL}" \
+            --out "${RUNNER_TEMP}/split-shadow-plan.json"
+      - name: Upload the shadow split plan
+        id: shadow_upload
+        if: ${{ always() && steps.shadow_plan.outputs.written == 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mergecraft-split-shadow-plan-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/split-shadow-plan.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+      - name: Report shadow split plan outcome
+        id: shadow_report
+        if: >-
+          always() &&
+          (steps.shadow_uv.outcome != 'skipped' || steps.shadow_plan.outcome != 'skipped')
+        continue-on-error: true
+        env:
+          UV_OUTCOME: ${{ steps.shadow_uv.outcome }}
+          PLAN_OUTCOME: ${{ steps.shadow_plan.outcome }}
+          PLAN_WRITTEN: ${{ steps.shadow_plan.outputs.written }}
+          UPLOAD_OUTCOME: ${{ steps.shadow_upload.outcome }}
+        run: |
+          set -uo pipefail
+          if [ "${UV_OUTCOME:-}" = "failure" ]; then
+            echo "::warning title=mergecraft split shadow plan::Setup failed (outcome=${UV_OUTCOME}); shadow planning was skipped and the existing review and verdict are unchanged."
+            echo "- Shadow setup failed (${UV_OUTCOME}); the existing review and verdict are unchanged." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          fi
+          if [ "${PLAN_OUTCOME:-}" != "success" ] && [ "${PLAN_OUTCOME:-}" != "skipped" ]; then
+            echo "::warning title=mergecraft split shadow plan::Planning failed (outcome=${PLAN_OUTCOME}); the existing review and verdict are unchanged. See the step log."
+            echo "- Shadow planning failed (${PLAN_OUTCOME}); the existing review and verdict are unchanged." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          fi
+          if [ "${PLAN_WRITTEN:-}" = "true" ] && [ "${UPLOAD_OUTCOME:-}" != "success" ]; then
+            echo "::warning title=mergecraft split shadow plan::Plan artifact upload failed (outcome=${UPLOAD_OUTCOME:-skipped}); the existing review and verdict are unchanged."
+            echo "- Shadow plan artifact upload failed (${UPLOAD_OUTCOME:-skipped}); the existing review and verdict are unchanged." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+          fi
+          exit 0
+
       - name: Skip when provider auth is not configured
         if: env.HAS_AUTH != 'true'
         run: |
@@ -541,6 +648,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number || steps.dispatch_pr.outputs.number }}
           BASE_REF: ${{ github.event.pull_request.base.ref || steps.dispatch_pr.outputs.base_ref }}
           DISPATCH_PROMPT: ${{ inputs.prompt }}
+          READ_FULL_DIFF: ${{ inputs.read_full_diff }}
           CI_FAILED_NAMES: ${{ needs.wait-for-ci.outputs.failed_names }}
           CI_CHECK_SUITE_ID: ${{ needs.wait-for-ci.outputs.check_suite_id }}
         run: |
@@ -572,6 +680,13 @@ jobs:
                 text="${text} CI results are NOT available for this head commit (wait state: ${CI_STATE}), so no lint/typecheck/test signal informs this review. Do not assert that the change passes or fails those gates."
                 ;;
             esac
+            # Manual runs only. The coverage gate measures the whole pull request,
+            # while a re-review is told to read only what changed since the last
+            # one, so a large promotion never reaches full coverage on its own.
+            # This says what to read, never what to conclude.
+            if [ "${READ_FULL_DIFF:-}" = "true" ]; then
+              text="${text} This run must cover the WHOLE pull request. Use the Review mode, not IncrementalReview, and ignore incrementalDiffPath: for this run the review scope is the full diff at diffPath, which replaces any instruction not to re-read the whole PR. Read the diffPath file itself from its first line to its last in consecutive line ranges with your file read tool, several ranges per turn, and keep track of the last line you read. A search, a file list or a summary does not count as reading. Include tests, docs and generated files. Submit your verdict only after the last line. If you cannot finish, say which ranges are unread and do not approve."
+            fi
           fi
           {
             echo "text<<MERGECRAFT_PROMPT_EOF"
@@ -701,7 +816,7 @@ jobs:
             fi
           done
           if [ -z "${src}" ]; then
-            echo "::warning title=mergecraft evidence packet::the rung emitted a packet but no packet file is under $RUNNER_TEMP/mergecraft; nothing to persist"
+            echo "::warning title=mergecraft packet::the rung emitted a packet but no packet file is under $RUNNER_TEMP/mergecraft; nothing to persist"
             exit 0
           fi
           cp "${src}" "$RUNNER_TEMP/packet-opencode-go.json"
@@ -973,7 +1088,7 @@ jobs:
             fi
           done
           if [ -z "${src}" ]; then
-            echo "::warning title=mergecraft evidence packet::the rung emitted a packet but no packet file is under $RUNNER_TEMP/mergecraft; nothing to persist"
+            echo "::warning title=mergecraft packet::the rung emitted a packet but no packet file is under $RUNNER_TEMP/mergecraft; nothing to persist"
             exit 0
           fi
           cp "${src}" "$RUNNER_TEMP/packet-codex.json"
@@ -1118,6 +1233,9 @@ jobs:
       # A closed no-review reason from this run's neutral packet: ignore_paths
       # or review_policy. Every other neutral remains a failed gate.
       approval_reason: ${{ steps.approval_verdict.outputs.approval_reason }}
+      # The commit that packet says was checked out and reviewed. The gate of a
+      # manual run compares it with the commit the run was started on.
+      approval_head_sha: ${{ steps.approval_verdict.outputs.approval_head_sha }}
       approval_ignored_count: ${{ steps.approval_verdict.outputs.approval_ignored_count }}
 
     steps:
@@ -1387,7 +1505,7 @@ jobs:
             fi
           done
           if [ -z "${src}" ]; then
-            echo "::warning title=mergecraft evidence packet::the rung emitted a packet but no packet file is under $RUNNER_TEMP/mergecraft; nothing to persist"
+            echo "::warning title=mergecraft packet::the rung emitted a packet but no packet file is under $RUNNER_TEMP/mergecraft; nothing to persist"
             exit 0
           fi
           cp "${src}" "$RUNNER_TEMP/packet-claude.json"
@@ -1453,9 +1571,10 @@ jobs:
           elif [ -s "${OPENCODE_GO_PACKET_FILE}" ]; then
             packet_file="${OPENCODE_GO_PACKET_FILE}"; rung="opencode-go"
           fi
-          verdict=""; reason=""; ignored_count=""
+          verdict=""; reason=""; ignored_count=""; reviewed_head=""
           if [ -n "${packet_file}" ]; then
             verdict="$(jq -r '.decision.verdict // empty' "${packet_file}" 2>/dev/null || true)"
+            reviewed_head="$(jq -r '.reviewed_head_sha // empty' "${packet_file}" 2>/dev/null || true)"
             # The orchestrator records a `skip` triage tier with the
             # `ignorePaths` recognizer only when every changed file matched the
             # ignore paths resolved from base configuration and no review ran.
@@ -1481,6 +1600,7 @@ jobs:
             echo "approval_rung=${rung}"
             echo "approval_reason=${reason}"
             echo "approval_ignored_count=${ignored_count}"
+            echo "approval_head_sha=${reviewed_head}"
           } >> "${GITHUB_OUTPUT}"
 
 
@@ -1638,21 +1758,351 @@ jobs:
           fi
 
 
+  # === SPLIT REVIEW (manual runs with `split_parts` only) ===
+  # For a diff no single review finishes. `split-plan` cuts the reviewer's own diff
+  # into line ranges, `split-part` runs one full review per range, and
+  # `split-verdict` combines their evidence packets. The approval gate below then
+  # judges the combined verdict exactly as it judges a normal manual run. The rules
+  # are in scripts/split_review.py. The parts hold a token that cannot write to pull
+  # requests, so they post nothing; `split-verdict` publishes one review for all.
+  #
+  # Trust: every script here comes from the commit the run was started on, and so does
+  # this workflow file. Starting a run needs write access, and whoever can push a change
+  # to the script can push the same change to the workflow, so a copy from the base
+  # branch would protect nothing. Pull request events never reach these jobs. What the
+  # staging in `split-part` guards against is the reviewer's container, not the author.
+  split-plan:
+    name: mergecraft split review (plan)
+    needs: changes
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.split_parts &&
+      needs.changes.outputs.image_only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # Read an earlier run's records (`split_carry`).
+      actions: read
+      pull-requests: read
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      total: ${{ steps.plan.outputs.total }}
+      pr_number: ${{ steps.pr.outputs.number }}
+      base_ref: ${{ steps.pr.outputs.base_ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve the pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Passed as env and quoted: a branch name is never expanded into the script.
+          DISPATCH_REPO: ${{ github.repository }}
+          DISPATCH_REF: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          pr_json="$(gh api -X GET "repos/${DISPATCH_REPO}/pulls" \
+                -f head="${DISPATCH_REPO%%/*}:${DISPATCH_REF}" -f state=open \
+                --jq '[.[] | select(.head.repo.id == .base.repo.id) |
+                  {number, baseRefName: .base.ref, baseRefOid: .base.sha, headRefOid: .head.sha}]')"
+          if [ "$(printf '%s' "${pr_json}" | jq 'length')" != "1" ]; then
+            echo "::error title=mergecraft split review::Expected exactly one open pull request from this branch."
+            exit 1
+          fi
+          head="$(printf '%s' "${pr_json}" | jq -r '.[0].headRefOid')"
+          if [ "${head}" != "${GITHUB_SHA}" ]; then
+            echo "::error title=mergecraft split review::The pull request head is ${head}, but this run was started on ${GITHUB_SHA}. Start it again."
+            exit 1
+          fi
+          {
+            echo "number=$(printf '%s' "${pr_json}" | jq -r '.[0].number')"
+            echo "base_sha=$(printf '%s' "${pr_json}" | jq -r '.[0].baseRefOid')"
+            echo "base_ref=$(printf '%s' "${pr_json}" | jq -r '.[0].baseRefName')"
+          } >> "${GITHUB_OUTPUT}"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Check split policy on the pull request base
+        env:
+          BASE_SHA: ${{ steps.pr.outputs.base_sha }}
+          SPLIT_PARTS: ${{ inputs.split_parts }}
+          EARLIER_RUN: ${{ inputs.split_carry }}
+        run: |
+          uv run --frozen --no-dev python scripts/split_review.py admit \
+            --base "${BASE_SHA}" --parts "${SPLIT_PARTS}" --carry-run "${EARLIER_RUN}"
+      - name: Require the split reviewer's credential
+        env:
+          HAS_OPENCODE_GO: ${{ secrets.OPENCODE_GO_API_KEY != '' }}
+        run: |
+          if [ "${HAS_OPENCODE_GO}" != "true" ]; then
+            echo "::error title=mergecraft split review::Set the OPENCODE_GO_API_KEY Actions secret to run a split review."
+            exit 1
+          fi
+      # Off unless a run is named. Only a finished manual run of this workflow on this
+      # branch counts: no pull request event can produce such a run or its artifacts.
+      - name: Check the earlier run
+        id: earlier
+        if: inputs.split_carry != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISPATCH_REPO: ${{ github.repository }}
+          DISPATCH_REF: ${{ github.ref_name }}
+          EARLIER_RUN: ${{ inputs.split_carry }}
+        run: |
+          set -euo pipefail
+          if ! [[ "${EARLIER_RUN}" =~ ^[0-9]+$ ]]; then
+            echo "::error title=mergecraft split review::split_carry must be a run ID, the number in the run's address."
+            exit 1
+          fi
+          run_json="$(gh api "repos/${DISPATCH_REPO}/actions/runs/${EARLIER_RUN}")"
+          head="$(printf '%s' "${run_json}" | jq -r --arg repo "${DISPATCH_REPO}" --arg ref "${DISPATCH_REF}" '
+            select((.path | split("@")[0]) == ".github/workflows/mergecraft.yml"
+              and .event == "workflow_dispatch" and .status == "completed"
+              and .head_branch == $ref and .head_repository.full_name == $repo)
+            | .head_sha')"
+          if [ -z "${head}" ]; then
+            echo "::error title=mergecraft split review::Run ${EARLIER_RUN} is not a finished manual run of this workflow on this branch."
+            exit 1
+          fi
+          echo "head=${head}" >> "${GITHUB_OUTPUT}"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: inputs.split_carry != ''
+        with:
+          pattern: mergecraft-split-review-*
+          path: ${{ runner.temp }}/split-earlier
+          merge-multiple: true
+          run-id: ${{ inputs.split_carry }}
+          github-token: ${{ github.token }}
+      - name: Plan the parts
+        id: plan
+        env:
+          BASE_SHA: ${{ steps.pr.outputs.base_sha }}
+          SPLIT_PARTS: ${{ inputs.split_parts }}
+          SPLIT_ONLY: ${{ inputs.split_only }}
+          CHANGE_ID: ${{ github.repository }}#${{ steps.pr.outputs.number }}
+          EARLIER_RUN: ${{ inputs.split_carry }}
+          EARLIER_HEAD: ${{ steps.earlier.outputs.head }}
+        run: |
+          set -euo pipefail
+          carry=()
+          if [ -n "${EARLIER_RUN}" ]; then
+            carry=(--carry-from "${RUNNER_TEMP}/split-earlier" --carry-run "${EARLIER_RUN}"
+              --carry-head "${EARLIER_HEAD}")
+          fi
+          uv run --frozen --no-dev python scripts/split_review.py plan \
+            --base "${BASE_SHA}" --head "${GITHUB_SHA}" \
+            --parts "${SPLIT_PARTS}" --only "${SPLIT_ONLY}" --out "${RUNNER_TEMP}/split-plan.json" \
+            --change-id "${CHANGE_ID}" "${carry[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: mergecraft-split-review-plan
+          path: ${{ runner.temp }}/split-plan.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
+  split-part:
+    name: mergecraft split review (part ${{ matrix.part }} of ${{ needs.split-plan.outputs.total }})
+    needs: split-plan
+    strategy:
+      # One failed part must not cancel the others: `gh run rerun --failed` then
+      # repeats only that part.
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        include: ${{ fromJSON(needs.split-plan.outputs.matrix) }}
+    runs-on: ubuntu-latest
+    # > 1× MERGECRAFT_REVIEW_ATTEMPT_TIMEOUT_MINUTES + checkout/setup slack (D8).
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      # Read workflow artifacts (the plan, SARIF evidence).
+      actions: read
+      # MUST stay read-only, with no id-token: this is what keeps a part from
+      # posting its own review, whatever the reviewer tries. The combined review is
+      # published by split-verdict.
+      pull-requests: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # MUST stay false — same Duplicate-header reason as the review job.
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mergecraft-split-review-plan
+          path: ${{ runner.temp }}/split-plan
+      # The review step mounts the workspace and $RUNNER_TEMP into its container.
+      # Keep the plan and the script that judges the part where it cannot write, and
+      # re-check both before use (same reason as the review job's trusted scripts).
+      - name: Stage the plan and the checker outside the workspace
+        id: staged
+        run: |
+          set -euo pipefail
+          root="${HOME}/mergecraft-trusted-${GITHUB_RUN_ID}"
+          rm -rf "${root}"
+          mkdir -p "${root}"
+          cp "${RUNNER_TEMP}/split-plan/split-plan.json" scripts/split_review.py "${root}/"
+          {
+            echo "root=${root}"
+            echo "sha256<<MERGECRAFT_TRUSTED_EOF"
+            (cd "${root}" && sha256sum split-plan.json split_review.py)
+            echo "MERGECRAFT_TRUSTED_EOF"
+          } >> "${GITHUB_OUTPUT}"
+      # Numbers and the base branch name only: no text from the pull request
+      # reaches the prompt. It says what to read, never what to conclude.
+      - name: Compose the part's prompt
+        id: prompt
+        env:
+          PR_NUMBER: ${{ needs.split-plan.outputs.pr_number }}
+          BASE_REF: ${{ needs.split-plan.outputs.base_ref }}
+          PART: ${{ matrix.part }}
+          TOTAL: ${{ needs.split-plan.outputs.total }}
+          RANGES: ${{ matrix.lines }}
+        run: |
+          set -euo pipefail
+          text="Review part ${PART} of ${TOTAL} of pull request #${PR_NUMBER}. First call the mergecraft MCP tool mergecraft_checkout_pr (the checkout_pr tool on the mergecraft MCP server — already configured). Do NOT install, request, or wait for any GitHub plugin. For base-side file reads use origin/${BASE_REF}:path, not bare branch names."
+          text="${text} This pull request is too large for one review, so ${TOTAL} separate runs each review one part of the same diff. Your part is these lines of the file at diffPath: ${RANGES}. Use the Review mode, not IncrementalReview, and ignore incrementalDiffPath: this scope replaces any instruction to read the whole diff or only the newest commits."
+          text="${text} Read those lines of the diffPath file itself, first to last, in consecutive ranges of at most 200 lines with your file read tool, several ranges per turn, and keep track of the last line you read. If your first line is inside a file's section, read back to that file's header for context. A search, a file list or a summary does not count as reading. Include tests, docs and generated files. Open another file only to settle a specific question about your part, and submit your verdict as soon as your part is read and those questions are settled: the run has a token budget, and a run that reads on ends without a verdict."
+          text="${text} When you submit your verdict, a pre-flight may list unread ranges from the whole pull request. Read the listed ranges that are in your part, ignore the others because another run reads them, and submit again. Once a submission is accepted, stop: a second, different one voids the whole run."
+          text="${text} Your verdict is about your part. Focus on correctness, security, regressions, missing tests, and maintainability, and report a problem wherever in the repository your part causes it. Request changes for anything that must be fixed before merge. Approve only if you read every line of your part; if you could not, say which ranges are unread and do not approve. CI results are NOT available to this run, so do not assert that the change passes or fails those gates."
+          # The Action's structured prompt. A manual run carries no pull request, and
+          # without one the Action writes no evidence packet. `version` is the payload
+          # version, compatible with every 0.1.x Action.
+          payload="$(jq -cn --arg prompt "${text}" --argjson number "${PR_NUMBER}" \
+            '{"~mergecraft": true, version: "0.1.0", prompt: $prompt, event: {
+              trigger: "workflow_dispatch", issue_number: $number, is_pr: true,
+              authorPermission: "write"}}')"
+          echo "payload=${payload}" >> "${GITHUB_OUTPUT}"
+      - name: mergeCraft PR review (one part, OpenCode Go DeepSeek V4.1 Flash)
+        id: review_part
+        # The part always ends red by itself, because GitHub refuses its review.
+        # `check-part` below decides whether that was the only reason.
+        continue-on-error: true
+        # Same mandatory full-SHA pin as the cascade rungs — keep in lockstep.
+        uses: alexhawat/mergeCraft@3f6f303087ab9aba6b68bee4321fa0205c4841bd # env.MERGECRAFT_ACTION_SHA / digest commit / pin 10
+        with:
+          prompt: ${{ steps.prompt.outputs.payload }}
+          timeout: ${{ env.MERGECRAFT_REVIEW_ATTEMPT_TIMEOUT_MINUTES }}m
+          model: opencode-go/deepseek-v4.1-flash
+          # Run exactly this model; the step carries only its credential.
+          model_pin: enabled
+          push: disabled
+          shell: disabled
+          # A part must not write the mergecraft / mergecraft-approval check-runs.
+          status_checks: disabled
+          review_event: comment
+          token: ${{ github.token }}
+          tracing: "true"
+          tracing-to: logfire
+          logfire-token: ${{ secrets.LOGFIRE_TOKEN }}
+        env:
+          # OpenCode Go is registered in .mergecraft/config.yaml with envIndex 9.
+          LLM_PROVIDER_9_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
+          TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          MERGECRAFT_JUDGE_MODEL: opencode-go/deepseek-v4.1-flash
+          MERGECRAFT_TRACING_PROJECT: mergecraft-dev
+          MERGECRAFT_TRACING_REGION: eu
+      - name: Record the part
+        id: record
+        if: always() && steps.staged.outcome == 'success'
+        env:
+          PART: ${{ matrix.part }}
+          ROOT: ${{ steps.staged.outputs.root }}
+          STAGED_SHA256: ${{ steps.staged.outputs.sha256 }}
+          PART_OUTCOME: ${{ steps.review_part.outcome }}
+          # Only a failed run's short JSON reason. A passing run's output can exceed
+          # the size of one environment variable and is not needed.
+          PART_RESULT: ${{ steps.review_part.outcome == 'failure' && steps.review_part.outputs.result || '' }}
+          EMITTED_PACKET: ${{ steps.review_part.outputs.evidence_packet != '' }}
+        run: |
+          set -euo pipefail
+          (cd "${ROOT}" && printf '%s\n' "${STAGED_SHA256}" | sha256sum --check --strict)
+          packet=""
+          if [ "${EMITTED_PACKET}" = "true" ]; then
+            for candidate in "${RUNNER_TEMP}"/mergecraft/*-merge-evidence-packet.json; do
+              [ -f "${candidate}" ] || continue
+              if [ -z "${packet}" ] || [ "${candidate}" -nt "${packet}" ]; then
+                packet="${candidate}"
+              fi
+            done
+          fi
+          python3 -I "${ROOT}/split_review.py" record \
+            --part "${PART}" --packet "${packet}" --out "${ROOT}/part-${PART}.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always() && steps.record.outcome == 'success'
+        with:
+          # Not `mergecraft-evidence-*`: the product reads those as a finished
+          # review of the whole pull request, which a part is not.
+          name: mergecraft-split-review-part-${{ matrix.part }}
+          path: ${{ steps.staged.outputs.root }}/part-${{ matrix.part }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+      - name: Fail unless the part read all its lines and reached a verdict
+        env:
+          PART: ${{ matrix.part }}
+          ROOT: ${{ steps.staged.outputs.root }}
+        run: |
+          set -euo pipefail
+          python3 -I "${ROOT}/split_review.py" check-part --plan "${ROOT}/split-plan.json" \
+            --head "${GITHUB_SHA}" --part "${PART}" --record "${ROOT}/part-${PART}.json"
+
+  split-verdict:
+    name: mergecraft split review (verdict)
+    needs: [split-plan, split-part]
+    # Runs on a failed part too, so the summary says which one and why.
+    if: ${{ !cancelled() && needs.split-plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      # Publish the one review that carries the findings of all parts.
+      pull-requests: write
+    outputs:
+      approval_verdict: ${{ steps.verdict.outputs.approval_verdict }}
+      approval_head_sha: ${{ steps.verdict.outputs.approval_head_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mergecraft-split-review-*
+          path: ${{ runner.temp }}/split
+          merge-multiple: true
+      - name: Combine the parts and publish one review
+        id: verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ needs.split-plan.outputs.pr_number }}
+          PARTS_RESULT: ${{ needs.split-part.result }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/split_review.py verdict --plan "${RUNNER_TEMP}/split/split-plan.json" \
+            --head "${GITHUB_SHA}" --records "${RUNNER_TEMP}/split" --parts-result "${PARTS_RESULT}" \
+            --repo "${GITHUB_REPOSITORY}" --pr "${PR_NUMBER}"
+
   approval-gate:
     name: mergecraft review
-    needs: [changes, image-review, review, review-codex, review-backstop]
+    needs: [changes, image-review, review, review-codex, review-backstop, split-verdict]
     # Same draft/dispatch/dependabot guard as the attempts job. `always()` keeps
     # the required check reporting when the attempts job errors on a runner fault;
     # a skipped attempts job still skips the gate.
     if: >-
       always() &&
-      (needs.changes.outputs.image_only == 'true' || needs.review-backstop.result != 'skipped') &&
+      (needs.changes.outputs.image_only == 'true' || needs.review-backstop.result != 'skipped' ||
+       inputs.split_parts) &&
       (github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false) &&
       github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       checks: read
+      # Read a finished split review of the same commit.
+      actions: read
     env:
       # Must stay character-for-character identical to the `review` job's
       # HAS_AUTH. GitHub has no way to share one `env` expression across jobs,
@@ -1696,6 +2146,81 @@ jobs:
           fi
           echo "::error title=mergeCraft skipped::${reason} Failing so a required check cannot pass unreviewed (set SKIPPED_REVIEW: pass on the approval-gate job to allow)."
           exit 1
+      - name: Fail when a manual review would not approve
+        # A manual run reports this job on the tip of the branch it was started
+        # on, which is the head of that branch's pull request. GitHub does not count
+        # a manual run for the required check, but a green result is still read as an
+        # approval, by people and by the split review rule below, so it must be one.
+        # The verdict and the reviewed commit come from this run's own evidence
+        # packet, through job outputs no other workflow can write. The
+        # `mergecraft-approval` check is not consulted: the Action does not
+        # complete it on `workflow_dispatch`. Only `success` on this exact commit
+        # passes. A neutral verdict, no verdict, no pull request or a head that
+        # moved during the run all fail closed. A split run skips the usual
+        # reviewers, so its combined verdict is then the only one there is.
+        if: >-
+          github.event_name == 'workflow_dispatch' &&
+          needs.changes.outputs.image_only != 'true' && env.HAS_AUTH == 'true'
+        env:
+          RUN_SHA: ${{ github.sha }}
+          REVIEWED_SHA: ${{ inputs.split_parts && needs.split-verdict.outputs.approval_head_sha || needs.review-backstop.outputs.approval_head_sha }}
+          APPROVAL_VERDICT: ${{ inputs.split_parts && needs.split-verdict.outputs.approval_verdict || needs.review-backstop.outputs.approval_verdict }}
+          APPROVAL_RUNG: ${{ inputs.split_parts && 'split review' || needs.review-backstop.outputs.approval_rung }}
+        run: |
+          set -euo pipefail
+          verdict="${APPROVAL_VERDICT:-}"
+          rung="${APPROVAL_RUNG:-none}"
+          if [ -z "${verdict}" ]; then
+            echo "::error title=mergecraft review incomplete::The manual review recorded no approval verdict (rung=${rung}). Failing closed."
+            exit 1
+          fi
+          if [ -z "${RUN_SHA:-}" ] || [ "${REVIEWED_SHA:-}" != "${RUN_SHA}" ]; then
+            echo "::error title=mergecraft review on another commit::The manual review covered ${REVIEWED_SHA:-no pull request commit}, but this run was started on ${RUN_SHA:-an unknown commit} (rung=${rung}). Failing closed."
+            exit 1
+          fi
+          if [ "${verdict}" != "success" ]; then
+            echo "::error title=mergecraft requested changes::The manual review verdict is ${verdict} (rung=${rung}). Failing closed."
+            exit 1
+          fi
+          echo "mergecraft approval: manual review verdict=success on ${RUN_SHA} (rung=${rung})."
+      # A promotion too large for one review ends without a verdict here. A split review
+      # of the same commit may then stand in for it: start one, and re-run this job when
+      # it has passed. Believed only for `test` into `main`: a manual run uses its own
+      # branch's workflow file, and only `test` takes nothing but reviewed pull requests.
+      # An automatic review that did request changes is never overruled.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: base
+        # The base branch's copy of the script, never the pull request's.
+        if: >-
+          github.event_name == 'pull_request_target' &&
+          github.event.pull_request.base.ref == 'main' &&
+          github.event.pull_request.head.ref == 'test' &&
+          github.event.pull_request.head.repo.full_name == github.repository &&
+          needs.changes.outputs.image_only != 'true' && env.HAS_AUTH == 'true' &&
+          (needs.review-backstop.outputs.approval_verdict == 'neutral' ||
+           needs.review-backstop.outputs.approval_verdict == '')
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.base.outcome == 'success'
+      - name: Check whether the promotion base permits split reviews
+        id: split-policy
+        if: steps.base.outcome == 'success'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          uv run --frozen --no-dev python scripts/split_review.py admit --base "${BASE_SHA}" --promotion
+      - name: Look for an approving split review of this commit
+        id: split
+        if: steps.split-policy.outputs.permitted == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/split_review.py accepted --repo "${GITHUB_REPOSITORY}" \
+            --head-repo "${GITHUB_REPOSITORY}" --branch test --head "${HEAD_SHA}"
       - name: Fail when mergeCraft would not approve
         # The verdict comes from this run's own review job output, which no other
         # workflow can write. A `mergecraft-approval` check-run only corroborates
@@ -1711,7 +2236,8 @@ jobs:
         # finished.
         if: >-
           github.event_name == 'pull_request_target' &&
-          needs.changes.outputs.image_only != 'true' && env.HAS_AUTH == 'true'
+          needs.changes.outputs.image_only != 'true' && env.HAS_AUTH == 'true' &&
+          steps.split.outputs.accepted != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

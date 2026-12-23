@@ -1,7 +1,7 @@
 """Review-wide correlation on every span — OB1.1 RED suite (part 1 of 3).
 
 Wave plan: ``.ignorelocal/waves/04-observability-eval-wave-plan.md`` (PR OB1,
-sub-wave OB1.1). Test-plan doc: ``docs/dev/test-plans/04-observability-eval.md``.
+sub-wave OB1.1). Test-plan doc: ``docs/test-plans/04-observability-eval.md``.
 
 Pins the OB1 contracts against the OB1.2 target API, which does not exist yet:
 
@@ -80,7 +80,9 @@ def test_review_id_lands_on_every_span(
                 pass
 
     assert len(sink.events) == len(kinds)
-    for event in sink.events:
+    _events = sink.events
+    assert _events
+    for event in _events:
         assert event.attrs["review.id"] == as_sink_value("review-ob1-every-span"), (
             f"{event.kind} span closed without the bound review.id"
         )

@@ -1,7 +1,7 @@
 """R5 structural guard — flywheel ingest adds no required PR check (R-D10).
 
 Wave plan: the verification/evals/receipts wave plan (R5). Test-plan doc:
-``docs/dev/test-plans/30-verification-evals-receipts.md``.
+``docs/test-plans/30-verification-evals-receipts.md``.
 
 #738 says ingested cases participate in the **keyless** ``eval replay-bank`` /
 ``eval-gate`` path as structural cases only, and the wave plan pins that the
@@ -45,17 +45,29 @@ def _flywheel_jobs() -> list[tuple[str, str, dict[str, Any]]]:
 
 def test_no_workflow_job_runs_flywheel_ingest_as_a_blocking_check() -> None:
     """R-D10 — if an ingest job exists at all, it is advisory and keyless."""
-    for workflow_name, job_id, job in _flywheel_jobs():
-        assert job.get("continue-on-error") is True, (
-            f"{workflow_name}:{job_id} must not become a required PR check (R-D10)"
-        )
-        env = job.get("env") or {}
-        assert PROVIDER_SECRET_ENV.isdisjoint(set(env)), (
-            f"{workflow_name}:{job_id} must stay keyless"
-        )
-        assert "secrets." not in yaml.safe_dump(job), (
-            f"{workflow_name}:{job_id} must not read repository secrets"
-        )
+    jobs = _flywheel_jobs()
+    not_advisory = [
+        (workflow_name, job_id)
+        for workflow_name, job_id, job in jobs
+        if job.get("continue-on-error") is not True
+    ]
+    assert not not_advisory, (
+        f"{not_advisory[0][0]}:{not_advisory[0][1]} must not become a required PR check (R-D10)"
+    )
+    with_secrets = [
+        (workflow_name, job_id)
+        for workflow_name, job_id, job in jobs
+        if not PROVIDER_SECRET_ENV.isdisjoint(set(job.get("env") or {}))
+    ]
+    assert not with_secrets, f"{with_secrets[0][0]}:{with_secrets[0][1]} must stay keyless"
+    secret_reads = [
+        (workflow_name, job_id)
+        for workflow_name, job_id, job in jobs
+        if "secrets." in yaml.safe_dump(job)
+    ]
+    assert not secret_reads, (
+        f"{secret_reads[0][0]}:{secret_reads[0][1]} must not read repository secrets"
+    )
 
 
 def test_existing_structural_eval_gate_still_replays_the_bank() -> None:

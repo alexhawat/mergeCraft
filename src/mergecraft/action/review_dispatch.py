@@ -632,15 +632,19 @@ async def _run_start_instruction_scope(
 
     The third element is the listing of paths whose instruction content this pull
     request added or changed. It is ``"*"`` when the run cannot prove which files
-    changed (a failed or truncated listing, a missing base/head/number), so every
-    instruction file is evidence rather than instructions on that run.
+    changed (a failed or truncated listing, a missing base/head/number, or an
+    event that names a pull request the run could not bind), so every
+    instruction file is evidence rather than instructions on that run. Only a
+    run that names no pull request at all lists nothing.
     """
-    from mergecraft.config.trust_policy import bound_head_sha
+    from mergecraft.config.trust_policy import bound_head_sha, unbound_target_pull_number
     from mergecraft.review_policy.ignore_paths import _base_review_settings, _event_base_sha
 
     event = ctx.gh_event or {}
     pull = event.get("pull_request")
     if not isinstance(pull, dict):
+        if unbound_target_pull_number(event) is not None:
+            return [], None, "*"
         return [], None, ()
     assert ctx.tool_context is not None
     scm, repo = ctx.tool_context.scm, ctx.tool_context.repo

@@ -130,6 +130,8 @@ async def _dispatch_prompt(
     listing_error: Exception | None = None,
 ) -> str:
     write_checkout_inputs(tmp_path)
+    # A checkout is a repository root; the listing is mapped from there.
+    (tmp_path / ".git").mkdir(exist_ok=True)
     root = _repo(tmp_path)
     for path in root.rglob("*"):
         if path.is_file():

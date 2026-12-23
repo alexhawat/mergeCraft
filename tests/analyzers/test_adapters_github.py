@@ -93,6 +93,7 @@ def test_adapter_invents_no_unplanted_findings_on_untouched_files(
     # absence only over a run that actually happened (#805).
     _fail_if_skipped(result, tool_id)
     reported_paths = {f.path for f in result.findings}
+    assert UNTOUCHED_PATHS
     for untouched in UNTOUCHED_PATHS:
         assert untouched not in reported_paths
 
@@ -266,8 +267,8 @@ def test_managed_provisioning_preserves_final_redacted_failure_cause(
     if transient_outage:
         with pytest.raises(pytest.skip.Exception):
             skip_if_github_release_outage(reason)
-    else:
-        assert skip_if_github_release_outage(reason) is None
+    skipped = None if transient_outage else skip_if_github_release_outage(reason)
+    assert skipped is None
 
 
 def test_managed_provisioning_redacts_and_bounds_failure_cause(

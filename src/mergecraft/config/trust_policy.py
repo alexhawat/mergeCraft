@@ -339,6 +339,8 @@ def _describe_head_status(event_name: str, event: dict[str, Any]) -> str:
     if _is_fork_pull_request(event):
         return f"fork ({_head_repo_label(event)})"
     if event_name == "workflow_dispatch":
+        if isinstance(event.get("pull_request"), dict):
+            return _describe_head_status("pull_request", event)
         repository = event.get("repository")
         default_branch = "main"
         if isinstance(repository, dict):
@@ -633,13 +635,12 @@ def _log_agent_sandbox_decision(decision: AgentSandboxDecision) -> None:
     logger.warning(
         "agent sandbox override refused: head={} event={} configured_tier={} "
         "operator_override_requested=true reason={}. "
-        "Set trust.agentSandbox to {!r} (mergecraft trust set-agent-sandbox {}) "
+        "Set trust.agentSandbox to {!r} in .mergecraft/config.yaml "
         "if this runner should skip Codex's nested sandbox.",
         decision.head_status,
         decision.event_name,
         decision.configured_tier,
         decision.reason,
-        decision.granting_tier,
         decision.granting_tier,
     )
 
@@ -840,7 +841,7 @@ def resolve_trust_policy(
     # ambient ``GITHUB_EVENT_NAME`` while judging ``_same_repo_pull_request_target``
     # from the argument let the two disagree — a ``pull_request_target`` run
     # resolved ``trusted`` at ``selfReview: off`` whenever the ambient value said
-    # ``pull_request``, and ``mergecraft trust show`` reported that posture.
+    # ``pull_request``, and the resolved trust policy reported that posture.
     base_tier = derive_trust_tier(event=event, shell=shell, offline=offline, event_name=event_name)
     execution: ExecutionTrust = base_tier
     authority: AuthorityTrust = base_tier
