@@ -77,7 +77,6 @@ def _message(response: Any) -> str:
 
 
 @pytest.mark.parametrize("payload", BAD_DOCUMENTS)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_get_pipeline_refuses_bad_config(friend_repo: Path, payload: str) -> None:
     config = write_config(friend_repo, payload)
     before = config.read_bytes()
@@ -91,7 +90,6 @@ def test_get_pipeline_refuses_bad_config(friend_repo: Path, payload: str) -> Non
 
 
 @pytest.mark.parametrize("payload", BAD_DOCUMENTS)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_save_pipeline_refuses_bad_config_on_disk(friend_repo: Path, payload: str) -> None:
     config = write_config(friend_repo, payload)
     workflow = friend_repo / ".github" / "workflows" / "mergecraft.yml"
@@ -115,7 +113,6 @@ def test_save_pipeline_refuses_bad_config_on_disk(friend_repo: Path, payload: st
 
 
 @pytest.mark.parametrize("payload", BAD_DOCUMENTS)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_preview_refuses_bad_comment_config(friend_repo: Path, payload: str) -> None:
     config = write_config(friend_repo, payload)
     before = config.read_bytes()
@@ -134,7 +131,6 @@ def test_preview_refuses_bad_comment_config(friend_repo: Path, payload: str) -> 
 
 
 @pytest.mark.parametrize("payload", BAD_DOCUMENTS)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_library_open_refuses_bad_entry(friend_repo: Path, tmp_path: Path, payload: str) -> None:
     library = tmp_path / "library"
     library.mkdir()
@@ -151,7 +147,6 @@ def test_library_open_refuses_bad_entry(friend_repo: Path, tmp_path: Path, paylo
 
 
 @pytest.mark.parametrize("payload", BAD_DOCUMENTS)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_template_apply_refuses_bad_workspace_config(friend_repo: Path, payload: str) -> None:
     config = write_config(friend_repo, payload)
     before = config.read_bytes()
@@ -169,7 +164,6 @@ def test_template_apply_refuses_bad_workspace_config(friend_repo: Path, payload:
 
 
 @pytest.mark.parametrize("payload", BAD_DOCUMENTS)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_repository_status_refuses_bad_repository_config(friend_repo: Path, payload: str) -> None:
     github = FakeGitHub()
     github.add_repo(
@@ -205,7 +199,6 @@ def _preview_files(payload: str) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("payload", BAD_DOCUMENTS)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_clone_save_refuses_bad_generated_config(
     friend_repo: Path, payload: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -228,7 +221,6 @@ def test_clone_save_refuses_bad_generated_config(
 
 
 @pytest.mark.parametrize("payload", BAD_DOCUMENTS)
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_pull_request_save_refuses_bad_generated_config(
     friend_repo: Path, payload: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -255,7 +247,6 @@ def test_pull_request_save_refuses_bad_generated_config(
     assert _message(response) == LIMIT_MESSAGE
 
 
-@pytest.mark.xfail(reason="green after W2", strict=True)
 def test_stage_parse_refuses_self_reference_with_fixed_message(client: Any) -> None:
     response = client.post(
         "/api/stages/parse",
