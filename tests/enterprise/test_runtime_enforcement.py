@@ -81,7 +81,6 @@ def test_apply_enterprise_proxy_sets_http_and_clears_stale_no_proxy(
     assert "no_proxy" not in os.environ
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_bind_custom_ca_exports_ssl_cert_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

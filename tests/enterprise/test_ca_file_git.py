@@ -241,7 +241,6 @@ def _mint_single_ca(path: Path) -> None:
     cert.unlink(missing_ok=True)
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 @pytest.mark.parametrize("chain", ["private", "public-style"])
 def test_git_trusts_a_host_signed_by_the_configured_ca(tmp_path: Path, chain: str) -> None:
     from mergecraft.enterprise.controls import EnterpriseSettings
@@ -271,7 +270,6 @@ def test_git_trusts_a_host_signed_by_the_configured_ca(tmp_path: Path, chain: st
         assert "refs/heads/" in result.stdout
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_hardened_git_env_drops_ambient_git_ssl_cainfo(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -282,7 +280,6 @@ def test_hardened_git_env_drops_ambient_git_ssl_cainfo(
     assert "GIT_SSL_CAINFO" not in hardened_git_env()
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_ca_bundle_lives_in_the_run_temp_dir_and_is_removed_at_the_end(
     tmp_path: Path,
 ) -> None:
@@ -319,7 +316,6 @@ def test_an_unreadable_ca_file_is_a_configuration_error(tmp_path: Path) -> None:
             )
 
 
-@pytest.mark.xfail(reason="green after W5", strict=True)
 def test_a_permission_denied_ca_file_is_a_configuration_error(tmp_path: Path) -> None:
     from mergecraft.enterprise.certificates import CustomCAError
     from mergecraft.enterprise.controls import EnterpriseSettings
