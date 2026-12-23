@@ -16,13 +16,12 @@ import pytest
 from tests.agents.conftest import make_agent_run_context
 
 from mergecraft.agents import cursor as cursor_module
-from mergecraft.agents import gemini
 from mergecraft.agents.resolution.chain import (
     is_failover_eligible,
     is_retryable_failure,
     may_advance_chain,
 )
-from mergecraft.agents.shared import AgentResult
+from mergecraft.agents.shared import AgentResult, refused_result
 from mergecraft.config.settings import RepoSettings
 from mergecraft.mcp.context import PayloadEvent
 
@@ -211,9 +210,25 @@ async def test_cursor_refuses_when_trust_tier_is_unknown(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("event", "prompt"),
+    [
+        (
+            {"trigger": "workflow_dispatch", "is_pr": None, "authorPermission": "write"},
+            "Review the latest branch.",
+        ),
+        (
+            {"trigger": "unknown", "is_pr": None, "authorPermission": "write"},
+            "Review this push.",
+        ),
+    ],
+    ids=["dispatch-without-pr", "push-schedule-native"],
+)
 async def test_cursor_starts_without_a_pull_request(
     tmp_path: Path,
     monkeypatch: MonkeyPatch,
+    event: dict[str, Any],
+    prompt: str,
 ) -> None:
     calls = _install_fake_client(monkeypatch)
     ctx = _resolved_ctx(tmp_path, is_pr=False, tier="trusted")
@@ -222,6 +237,23 @@ async def test_cursor_starts_without_a_pull_request(
 
     assert result.success is True
     assert "create" in calls, "Cursor did not create its cloud agent for a non-PR run"
+
+    calls.clear()
+    raw_ctx = _raw_ctx(
+        tmp_path,
+        event,
+        tier="trusted",
+        raw_payload={
+            "event": event,
+            "prompt": prompt,
+            "shell": "restricted",
+            "push": "restricted",
+        },
+    )
+    raw_result = await cursor_module._run(raw_ctx)
+
+    assert raw_result.success is True
+    assert "create" in calls, "Cursor refused a native Action non-PR event"
 
 
 @pytest.mark.asyncio
@@ -234,7 +266,7 @@ async def test_cursor_refused_outcome_advances_chain_like_refused_gemini(
     _install_fake_client(monkeypatch)
     ctx = _resolved_ctx(tmp_path, is_pr=True, tier="trusted")
     refused_cursor = await cursor_module._run(ctx)
-    refused_gemini = gemini._refused_result("gemini run refused: example")
+    refused_gemini = refused_result("gemini run refused: example")
 
     for refused in (refused_cursor, refused_gemini):
         assert refused.success is False

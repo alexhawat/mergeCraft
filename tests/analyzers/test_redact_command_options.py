@@ -7,6 +7,8 @@ comment (K-SAFE 1). Values are obviously fake placeholders.
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from mergecraft.analyzers.redact import redact_log_message, redact_secrets
@@ -84,6 +86,10 @@ def _assert_readable_everywhere(text: str) -> None:
         (f"echo -n {_PW} | docker login --password-stdin registry.example.test", _PW),
         (f"printf '%s' {_PW} | docker login --password-stdin registry.example.test", _PW),
         (f"docker login --password-stdin registry.example.test <<< {_PW}", _PW),
+        (f"echo {_PW}|docker login --password-stdin registry.example.test", _PW),
+        (f"printf {_PW} | docker login --password-stdin registry.example.test", _PW),
+        (f"printf '%s' {_PW}|docker login --password-stdin registry.example.test", _PW),
+        (f"docker login <<<{_PW} --password-stdin registry.example.test", _PW),
     ],
     ids=[
         "curl-su",
@@ -130,6 +136,10 @@ def _assert_readable_everywhere(text: str) -> None:
         "echo-n-piped-login",
         "printf-piped-login",
         "herestring-login",
+        "echo-piped-login-glued-pipe",
+        "printf-single-arg-piped-login",
+        "printf-glued-pipe",
+        "herestring-before-stdin-flag",
     ],
 )
 def test_command_password_forms_are_redacted(text: str, secret: str) -> None:
@@ -167,3 +177,17 @@ def test_url_user_exception_x_access_token_stays_readable() -> None:
 )
 def test_ordinary_options_and_git_hosts_stay_readable(text: str) -> None:
     _assert_readable_everywhere(text)
+
+
+def test_repeated_command_words_redact_linearly() -> None:
+    command_line = "docker login " * 8000
+    kept_url_line = "https://x-access-token@github.com/org/repo " * 3000
+
+    started = time.monotonic()
+    command_out = redact_secrets(command_line)
+    url_out = redact_secrets(kept_url_line)
+    elapsed = time.monotonic() - started
+
+    assert command_out == command_line
+    assert url_out == kept_url_line
+    assert elapsed < 5.0
