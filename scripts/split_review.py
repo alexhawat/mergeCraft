@@ -2719,12 +2719,20 @@ def _comment_line(row: dict[str, Any], hunks: list[list[Any]]) -> int | None:
     return None
 
 
-def _part_coverage_lines(plan: dict[str, Any], packets: list[dict[str, Any]]) -> list[str]:
+def _part_coverage_lines(
+    plan: dict[str, Any],
+    packets: list[dict[str, Any]],
+    records: Mapping[int, object] | None = None,
+) -> list[str]:
     """Render one coverage row for each planned part from its evidence packet."""
     lines = ["**Coverage by part**", ""]
     for index, part in enumerate(plan["parts"]):
         number = part["part"]
-        packet = packets[index] if index < len(packets) else None
+        if records is not None:
+            record = records.get(number)
+            packet = record.get("packet") if isinstance(record, Mapping) else None
+        else:
+            packet = packets[index] if index < len(packets) else None
         coverage = packet.get("coverage") if isinstance(packet, dict) else None
         if not isinstance(coverage, Mapping):
             lines.append(f"- Part {number}: coverage unavailable")
@@ -2772,7 +2780,8 @@ def _integration_lines(
             )
         elif kind == "unknown_file":
             lines.append(f"- unknown file {_code(check.get('path', ''))} — {label}")
-    questions = plan.get("manifest", {}).get("additional_questions", [])
+    manifest = plan.get("manifest")
+    questions = manifest.get("additional_questions", []) if isinstance(manifest, Mapping) else []
     if questions:
         lines.extend(["", "**Additional questions passed to the integration run**", ""])
         lines.extend(f"- {_plain(_one_line(str(question)))}" for question in questions)
@@ -2874,7 +2883,7 @@ def render_review(
         "",
         "No single reviewer saw the whole change at once.",
     ]
-    body.extend(_part_coverage_lines(plan, packets))
+    body.extend(_part_coverage_lines(plan, packets, records))
     body.append("")
     body.extend(_integration_lines(plan, checked.checks, integration=integration))
     body.append("")
