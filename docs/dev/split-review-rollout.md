@@ -1,0 +1,130 @@
+# Split review rollout evaluation and decision record
+
+**Audience:** contributor / operator · **Scope:** offline evaluation and promotion evidence for automatic split review.
+
+This page describes how the seeded-defect comparison for automatic split review is
+constructed, scored and recorded, and how an operator promotes or rolls it back. The
+committed rollout record is pending: there is no measured sizing row and no recorded
+paired review result for the current reviewer binding yet. Synthetic fixtures exercise
+the evaluator pipeline only; they are never measured deployment results.
+
+## Paired boundary corpus
+
+`evals/labeled_pr_accuracy/cases/rollout_boundary_cases.yaml` extends the synthetic
+labeled PR suite with 40 distinct changes, ten in each required category:
+
+- `stale_caller` — a changed signature with a changed caller that still passes the old
+  arguments;
+- `removed_authorization` — a removed admin guard with the calling route in another
+  part;
+- `incompatible_migration` — a column rename that a changed reader still queries by
+  the old name;
+- `renamed_configuration` — a renamed config key that a changed consumer still reads.
+
+Each case records its seeded finding location, severity, expected interaction and
+`enforced_cut` (part count, seed part, neighbor path and neighbor part). Validation
+rejects fewer than 40 distinct changes, duplicate ids, diffs, or seeded locations, a
+missing category, an anchor outside the added diff lines, and any defect that stays
+inside one part. The enforced cut is computed with the same `scripts/split_review.py`
+planner the workflow uses, so the two files genuinely land in different parts.
+
+## Repeated arms and pairing
+
+`evals/labeled_pr_accuracy/rollout.py` defines three repetitions per change for three
+arms: ordinary single review (where a single run can finish), split without the
+integration run, and the full split. Every change-repetition has a stable pairing id
+(`<change>:rep<n>`). Observation validation rejects a missing arm or repetition,
+duplicate observations, and any head or reviewer binding mismatch. An ordinary single
+review that does not finish is preserved as a documented incomplete outcome with its
+reason, counted in single-run attrition and marked `unpaired_single_incomplete`; it is
+never treated as a miss or as approval. Incomplete results in the split arms are not
+accepted.
+
+Scoring uses the labeled suite's deterministic locality matching. The paired severe
+recall difference is the full split's recall minus the single review's recall over the
+paired observations, with a 95% interval from a deterministic change-cluster bootstrap:
+the 40 independent change clusters are resampled together with their three repetitions,
+never 120 independent repeats. Repeated misses concentrated in one change therefore
+widen the interval instead of being hidden by pseudoreplication.
+
+## Quality criteria
+
+All three conditions must hold, or the quality result is `hold`:
+
+1. the lower bound of the 95% interval for the paired severe recall difference is not
+   below minus five percentage points (the point estimate alone is not enough);
+2. the full split's boundary recall is at least 90%, with its 95% change-cluster
+   interval stated;
+3. zero approvals with incomplete required evidence across every arm.
+
+The report also gives per-arm denominators, single-run attrition, and false positives
+per change across every arm. False positives are reported, not gated, in the first
+round. Missing measurements never turn green. The evaluator is offline and read-only:
+it makes no model call, dispatches no workflow, changes no repository mode, and never
+treats missing data as approval.
+
+## Decision record and stages
+
+`evals/labeled_pr_accuracy/rollout_record.json` is the committed operator decision
+record for the current binding (model `opencode-go/deepseek-v4.1-flash`, `opencode`
+harness 2.5.1, Action image digest `sha256:8701d9a56de7a3b953f5366c2c3faeb77686177cb5f7ed8c0d72a54aacd69efd`,
+coverage implementation `mergecraft-coverage-v1`). It records the exact binding, sizing
+evidence, dates, source artifacts, per-stage eligibility and pass or hold reasons.
+
+The two rollout stages are distinct:
+
+- **Promotions (`test` to `main`)** become eligible for operator approval only after a
+  measured sizing row matches the exact reviewer binding and recorded review results
+  pass all quality criteria with their dates and source artifacts. Missing sizing,
+  synthetic fixture scores, a wrong image digest or a different binding keeps the
+  record `pending`; a failed criterion holds it. Promotion enablement still needs an
+  operator decision.
+- **Ordinary pull requests into `test`** additionally need at least two weeks (14 days)
+  of promotions with zero disputed approvals. The window starts at `promotion_started`,
+  must not predate promotion eligibility (a pre-promotion window is not counted), must
+  not be in the future, and must have complete dates; otherwise the ordinary-PR stage is
+  not eligible. Even when eligible, ordinary test pull requests still require separate
+  operator consent.
+
+An operator approval is still required for both stages; the record never enables
+`auto` by itself. The committed record remains `pending` until actual sizing and review
+results exist, with the missing sizing and quality reasons listed.
+
+## Recovery and rollback
+
+When the record is `pending` or `hold`, read its `reasons` list and the matching
+`stages` entry. Recovery steps:
+
+- **Missing or mismatched sizing row:** collect recorded shadow-plan and manual-split
+  part results for the exact binding, regenerate `.mergecraft/split-sizing.json` with
+  `scripts/measure_split_sizing.py` (at least 200 eligible parts, lower bound at least
+  0.90), commit the table to the base branch and rerun the record with the new table.
+- **Missing or synthetic quality results:** record actual reviews of the 40 paired
+  changes for all three arms and three repetitions, then evaluate them with
+  `source: recorded_live`, their measurement date and source artifacts. Never promote
+  on fixture output.
+- **Failed quality criterion:** fix the split reviewer or integration path, repeat the
+  recorded runs and rebuild the record; do not relax the thresholds.
+- **Incomplete window, pre-promotion or future dates:** supply the real promotion start
+  date after eligibility, record the full two-week window without disputed approvals,
+  and keep operator consent explicit for ordinary PRs.
+- **Wrong image or binding:** recalibrate for the exact model, harness version, Action
+  image digest and coverage implementation; rows for another image do not apply.
+
+Rollback at any stage is one setting: set `review.splitReview.mode: manual` on the
+base branch. The record always reports `rollback: {"setting": "review.splitReview.mode",
+"value": "manual"}`. Rolling back stops automatic split planning and leaves manual
+`split_parts` runs working as before.
+
+## Commands
+
+```bash
+# Run the offline evaluator tests
+uv run pytest tests/evals/test_split_review_rollout.py tests/ci/test_split_review.py -q
+
+# Replay the general labeled PR suite (unchanged pipeline control)
+uv run python -m evals.labeled_pr_accuracy.harness replay
+
+# Inspect the committed pending decision record
+uv run python -c "from evals.labeled_pr_accuracy.rollout import load_rollout_record; print(load_rollout_record()['status'])"
+```

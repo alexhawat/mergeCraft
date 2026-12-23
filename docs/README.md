@@ -41,6 +41,7 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [coverage-baseline](coverage-baseline.md) | contributor | Attributable coverage floor baseline and its provenance. |
 | [coverage-issue](coverage-issue.md) | contributor | Filed coverage-metric defect record for issue #824. |
 | [coverage-shards](coverage-shards.md) | contributor | Plan record for isolated coverage shards and the complete-data gate. |
+| [split-review-rollout](dev/split-review-rollout.md) | contributor | Split review rollout evaluation, pending decision record, stages and recovery. |
 | [distribution](distribution.md) | consumer | How mergeCraft is packaged — PyPI, Docker, and git install paths. |
 | [eval-bank](eval-bank.md) | contributor | Eval bank layout, promotion, and CI gate semantics. |
 | [eval-methodology](eval-methodology.md) | contributor | Eval quality metrics and corpus methodology (#384). Never README; issue 140 owns precision/recall/F1 publication. |
@@ -82,6 +83,7 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [open-issues-sweep-2026-08-19](test-plans/open-issues-sweep-2026-08-19.md) | contributor | Historical test plan: open-issues-sweep-2026-08-19. |
 | [production-readiness](test-plans/production-readiness.md) | contributor | Historical test plan: production-readiness. |
 | [red-green-receipts](test-plans/red-green-receipts.md) | contributor | Historical test plan: red-green-receipts. |
+| [split-review-rollout](test-plans/split-review-rollout.md) | contributor | Test plan: split review paired boundary rollout evaluation. |
 | [tracing](test-plans/tracing.md) | contributor | Historical test plan: tracing. |
 | [trust-boundaries](test-plans/trust-boundaries.md) | contributor | Historical test plan: trust-boundaries. |
 | [troubleshooting](troubleshooting.md) | consumer | Symptom-first fixes for a missing check, empty secrets, skipped fork runs, and non-zero exit codes. |

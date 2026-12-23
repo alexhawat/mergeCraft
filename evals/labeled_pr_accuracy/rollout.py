@@ -12,8 +12,12 @@ stays pending until a measured sizing row and recorded review results exist.
 
 from __future__ import annotations
 
+import json
+import math
+import random
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from datetime import date
 from pathlib import Path
 from typing import Any, Final, Literal, cast
 
@@ -404,7 +408,10 @@ def evaluate_quality(
     measured_at: str | None = None,
 ) -> dict[str, Any]:
     """Validate and score repeated observations of the paired boundary corpus."""
-    del bootstrap_resamples, seed  # interval estimates are added by the decision record
+    if isinstance(bootstrap_resamples, bool) or bootstrap_resamples < 1:
+        raise RolloutValidationError("bootstrap_resamples must be a positive integer")
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise RolloutValidationError("bootstrap seed must be an integer")
     if source not in {QUALITY_SOURCE_SYNTHETIC, QUALITY_SOURCE_RECORDED}:
         msg = f"unknown quality source {source!r}"
         raise RolloutValidationError(msg)
@@ -551,6 +558,70 @@ def evaluate_quality(
         }
 
     incomplete_approvals_total = sum(int(arm["incomplete_approvals"]) for arm in per_arm.values())
+
+    cluster_rows: list[tuple[int, int, int, int, int, int]] = []
+    for case in corpus.cases:
+        single_f = single_t = full_f = full_t = boundary_f = boundary_t = 0
+        for repetition in range(1, REPETITIONS_PER_CHANGE + 1):
+            single_row = rows[(case.id, "single", repetition)]
+            full_score = score_of(case.id, "full_split", repetition)
+            boundary_f += full_score["all_found"]
+            boundary_t += full_score["all_total"]
+            if single_row["outcome"] != "completed":
+                continue
+            single_score = score_of(case.id, "single", repetition)
+            single_f += single_score["severe_found"]
+            single_t += single_score["severe_total"]
+            full_f += full_score["severe_found"]
+            full_t += full_score["severe_total"]
+        cluster_rows.append((single_f, single_t, full_f, full_t, boundary_f, boundary_t))
+
+    rng = random.Random(seed)
+    cluster_count = len(cluster_rows)
+    difference_samples: list[float] = []
+    boundary_samples: list[float] = []
+    for _ in range(bootstrap_resamples):
+        s_found = s_total = f_found = f_total = b_found = b_total = 0
+        for _draw in range(cluster_count):
+            row = cluster_rows[rng.randrange(cluster_count)]
+            s_found += row[0]
+            s_total += row[1]
+            f_found += row[2]
+            f_total += row[3]
+            b_found += row[4]
+            b_total += row[5]
+        if s_total > 0 and f_total > 0:
+            difference_samples.append(f_found / f_total - s_found / s_total)
+        if b_total > 0:
+            boundary_samples.append(b_found / b_total)
+    difference_ci = _percentile_interval(difference_samples)
+    boundary_ci = _percentile_interval(boundary_samples)
+
+    paired_margin_met = (
+        difference_ci is not None and difference_ci[0] >= -SEVERE_RECALL_MARGIN - 1e-12
+    )
+    boundary_value = _recall(boundary_found, boundary_total)
+    boundary_recall_met = (
+        boundary_value is not None and boundary_value >= BOUNDARY_RECALL_MIN - 1e-12
+    )
+    zero_incomplete_approvals_met = incomplete_approvals_total == 0
+    reasons: list[str] = []
+    if not paired_margin_met:
+        if difference_ci is None:
+            reasons.append("paired severe recall interval is unavailable")
+        else:
+            reasons.append(
+                "paired severe recall 95% interval lower bound "
+                f"{difference_ci[0]:.4f} is below -{SEVERE_RECALL_MARGIN:.2f}"
+            )
+    if not boundary_recall_met:
+        shown = "unavailable" if boundary_value is None else f"{boundary_value:.4f}"
+        reasons.append(f"boundary recall {shown} is below {BOUNDARY_RECALL_MIN:.2f}")
+    if not zero_incomplete_approvals_met:
+        reasons.append(
+            f"{incomplete_approvals_total} incomplete approval(s) were recorded across arms"
+        )
+    passed = paired_margin_met and boundary_recall_met and zero_incomplete_approvals_met
     synthetic = source == QUALITY_SOURCE_SYNTHETIC
     return {
         "schemaVersion": SCHEMA_VERSION,
@@ -571,6 +642,7 @@ def evaluate_quality(
             "single_severe_recall": single_recall,
             "full_split_severe_recall": full_recall,
             "severe_recall_difference": difference,
+            "severe_recall_difference_ci95": difference_ci,
             "severe_denominator": full_total,
         },
         "single_attrition": {
@@ -580,11 +652,403 @@ def evaluate_quality(
             "reasons": attrition_reasons,
         },
         "boundary_recall": {
-            "value": _recall(boundary_found, boundary_total),
+            "value": boundary_value,
             "found": boundary_found,
             "denominator": boundary_total,
+            "ci95": boundary_ci,
+            "clusters": cluster_count,
+            "cluster_unit": "change_id",
         },
         "per_arm": per_arm,
         "incomplete_approvals_total": incomplete_approvals_total,
+        "criteria": {
+            "paired_margin_met": paired_margin_met,
+            "boundary_recall_met": boundary_recall_met,
+            "zero_incomplete_approvals_met": zero_incomplete_approvals_met,
+            "pass": passed,
+        },
+        "status": "pass" if passed else "hold",
+        "reasons": [] if passed else reasons,
         "pairing": pairing,
     }
+
+
+def _percentile_interval(samples: list[float]) -> list[float] | None:
+    if not samples:
+        return None
+    ordered = sorted(samples)
+    return [_percentile(ordered, 0.025), _percentile(ordered, 0.975)]
+
+
+def _percentile(ordered: list[float], quantile: float) -> float:
+    position = (len(ordered) - 1) * quantile
+    low = math.floor(position)
+    high = math.ceil(position)
+    if low == high:
+        return ordered[low]
+    fraction = position - low
+    return ordered[low] * (1 - fraction) + ordered[high] * fraction
+
+
+def _iso_date(value: Any, *, field: str) -> str:
+    if not isinstance(value, str) or len(value) != 10:
+        msg = f"{field} must be an ISO YYYY-MM-DD date"
+        raise RolloutValidationError(msg)
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError as err:
+        msg = f"{field} must be an ISO YYYY-MM-DD date"
+        raise RolloutValidationError(msg) from err
+    if parsed.isoformat() != value:
+        msg = f"{field} must be an ISO YYYY-MM-DD date"
+        raise RolloutValidationError(msg)
+    return value
+
+
+def _quality_verdict(
+    quality: Mapping[str, Any] | None,
+    *,
+    binding: dict[str, str],
+) -> dict[str, Any]:
+    if quality is None:
+        return {
+            "present": False,
+            "source": None,
+            "synthetic": None,
+            "criteria_passed": False,
+            "criteria": None,
+            "measured_at": None,
+            "reason": "quality measurements are missing; no recorded review results exist",
+            "pending": True,
+            "hold": False,
+        }
+    if not isinstance(quality, Mapping):
+        msg = "quality measurements must be a mapping"
+        raise RolloutValidationError(msg)
+    source = quality.get("source")
+    synthetic = bool(
+        quality.get("synthetic") is True
+        or quality.get("pipeline_test_only") is True
+        or source != QUALITY_SOURCE_RECORDED
+    )
+    criteria_raw = quality.get("criteria")
+    criteria = (
+        dict(cast("Mapping[str, Any]", criteria_raw)) if isinstance(criteria_raw, Mapping) else None
+    )
+    criteria_passed = bool(criteria is not None and criteria.get("pass") is True)
+    measured_at = quality.get("measured_at")
+    quality_binding = quality.get("binding")
+    binding_matches = isinstance(quality_binding, Mapping) and dict(quality_binding) == binding
+    if synthetic:
+        return {
+            "present": True,
+            "source": source,
+            "synthetic": True,
+            "criteria_passed": criteria_passed,
+            "criteria": criteria,
+            "measured_at": measured_at,
+            "reason": (
+                "quality measurements are synthetic pipeline-test fixtures, not "
+                "recorded review results"
+            ),
+            "pending": True,
+            "hold": False,
+        }
+    if not binding_matches:
+        return {
+            "present": True,
+            "source": source,
+            "synthetic": False,
+            "criteria_passed": criteria_passed,
+            "criteria": criteria,
+            "measured_at": measured_at,
+            "reason": "quality measurements were recorded for another reviewer binding",
+            "pending": True,
+            "hold": False,
+        }
+    if not criteria_passed:
+        quality_reasons = quality.get("reasons")
+        text = (
+            "; ".join(str(item) for item in quality_reasons)
+            if isinstance(quality_reasons, list) and quality_reasons
+            else "quality criteria failed"
+        )
+        return {
+            "present": True,
+            "source": source,
+            "synthetic": False,
+            "criteria_passed": False,
+            "criteria": criteria,
+            "measured_at": measured_at,
+            "reason": f"recorded review results failed the quality criteria: {text}",
+            "pending": False,
+            "hold": True,
+        }
+    return {
+        "present": True,
+        "source": source,
+        "synthetic": False,
+        "criteria_passed": True,
+        "criteria": criteria,
+        "measured_at": measured_at,
+        "reason": None,
+        "pending": False,
+        "hold": False,
+    }
+
+
+def _sizing_verdict(
+    sizing_table: Mapping[str, Any] | None,
+    *,
+    binding: dict[str, str],
+) -> dict[str, Any]:
+    if sizing_table is None:
+        return {
+            "resolved": False,
+            "row": None,
+            "date": None,
+            "reason": "sizing table is missing; no measured sizing row exists for the binding",
+            "pending": True,
+        }
+    try:
+        table = split_review.validate_sizing_table(dict(sizing_table))
+    except ValueError as err:
+        return {
+            "resolved": False,
+            "row": None,
+            "date": None,
+            "reason": f"sizing table is invalid: {err}; no measured sizing row exists",
+            "pending": True,
+        }
+    for raw_row in table["rows"]:
+        row = dict(cast("Mapping[str, Any]", raw_row))
+        if all(row.get(field) == binding[field] for field in _BINDING_FIELDS):
+            return {
+                "resolved": True,
+                "row": row,
+                "date": str(row["date"]),
+                "reason": None,
+                "pending": False,
+            }
+    other_fields_match = any(
+        all(
+            row.get(field) == binding[field] for field in _BINDING_FIELDS if field != "action_image"
+        )
+        for row in table["rows"]
+        if isinstance(row, Mapping)
+    )
+    if other_fields_match:
+        reason = (
+            "no measured sizing row matches the exact reviewer binding "
+            f"(action image {binding['action_image']} differs from the recorded row)"
+        )
+    else:
+        reason = (
+            "no measured sizing row matches the exact reviewer binding "
+            f"(model {binding['model']}, action image {binding['action_image']})"
+        )
+    return {
+        "resolved": False,
+        "row": None,
+        "date": None,
+        "reason": reason,
+        "pending": True,
+    }
+
+
+def _artifact_paths(values: Sequence[str]) -> list[str]:
+    paths: list[str] = []
+    for value in values:
+        if not isinstance(value, str) or not value.strip():
+            msg = "source artifacts must be non-empty strings"
+            raise RolloutValidationError(msg)
+        text = value.strip()
+        if text.startswith("/") or "\\" in text or ".." in Path(text).parts:
+            msg = f"source artifact must be a relative reference, got {value!r}"
+            raise RolloutValidationError(msg)
+        paths.append(text)
+    return paths
+
+
+def evaluate_readiness(
+    *,
+    binding: Mapping[str, str],
+    sizing_table: Mapping[str, Any] | None,
+    quality: Mapping[str, Any] | None,
+    record_date: str,
+    quality_measured_at: str | None = None,
+    promotion_started: str | None = None,
+    disputed_approvals: int = 0,
+    source_artifacts: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Build the operator rollout decision record from measured inputs."""
+    normalized_binding = _normalize_binding(binding, where="record")
+    record_day = date.fromisoformat(_iso_date(record_date, field="record_date"))
+    if isinstance(disputed_approvals, bool) or not isinstance(disputed_approvals, int):
+        raise RolloutValidationError("disputed_approvals must be an integer")
+    if disputed_approvals < 0:
+        raise RolloutValidationError("disputed_approvals cannot be negative")
+    artifacts = _artifact_paths(source_artifacts)
+    sizing = _sizing_verdict(sizing_table, binding=normalized_binding)
+    quality_verdict = _quality_verdict(quality, binding=normalized_binding)
+
+    measured_at = (
+        quality_measured_at
+        if quality_measured_at is not None
+        else cast("str | None", quality_verdict["measured_at"])
+    )
+    measured_day: date | None = None
+    measured_reason: str | None = None
+    if measured_at is not None:
+        measured_day = date.fromisoformat(_iso_date(measured_at, field="quality_measured_at"))
+    elif quality_verdict["present"] and not quality_verdict["synthetic"]:
+        measured_reason = "quality measurement date is missing"
+
+    pending_reasons: list[str] = []
+    hold_reasons: list[str] = []
+    if sizing["pending"]:
+        pending_reasons.append(str(sizing["reason"]))
+    if quality_verdict["pending"]:
+        pending_reasons.append(str(quality_verdict["reason"]))
+    elif quality_verdict["hold"]:
+        hold_reasons.append(str(quality_verdict["reason"]))
+    if measured_reason is not None:
+        pending_reasons.append(measured_reason)
+    if measured_day is not None and measured_day > record_day:
+        pending_reasons.append(
+            f"quality measurement date {measured_at} is in the future relative to {record_date}"
+        )
+    if quality_verdict["present"] and not artifacts:
+        pending_reasons.append("quality source artifacts are missing")
+
+    sizing_day: date | None = None
+    if sizing["date"] is not None:
+        sizing_day = date.fromisoformat(_iso_date(sizing["date"], field="sizing row date"))
+        if sizing_day > record_day:
+            pending_reasons.append(
+                f"sizing row date {sizing['date']} is in the future relative to {record_date}"
+            )
+
+    promotion_eligible = (
+        bool(sizing["resolved"])
+        and bool(quality_verdict["present"])
+        and not bool(quality_verdict["synthetic"])
+        and bool(quality_verdict["criteria_passed"])
+        and not bool(quality_verdict["pending"])
+        and not bool(quality_verdict["hold"])
+        and measured_reason is None
+        and measured_day is not None
+        and measured_day <= record_day
+        and (sizing_day is None or sizing_day <= record_day)
+        and bool(artifacts)
+    )
+    promotion_reasons: list[str] = []
+    if not promotion_eligible:
+        promotion_reasons.extend(
+            pending_reasons or hold_reasons or ["promotion evidence is incomplete"]
+        )
+
+    observed_days: int | None = None
+    pr_reasons: list[str] = []
+    if not promotion_eligible:
+        pr_reasons.extend(promotion_reasons)
+    elif promotion_started is None:
+        pr_reasons.append(
+            "promotion_started date is missing; ordinary test PRs need two weeks "
+            "of promotions first"
+        )
+    else:
+        start_day = date.fromisoformat(_iso_date(promotion_started, field="promotion_started"))
+        if start_day > record_day:
+            pr_reasons.append(
+                f"promotion_started {promotion_started} is in the future relative to {record_date}"
+            )
+        else:
+            observed_days = (record_day - start_day).days
+            earliest_candidates = [day for day in (measured_day, sizing_day) if day is not None]
+            earliest = max(earliest_candidates) if earliest_candidates else record_day
+            if start_day < earliest:
+                pr_reasons.append(
+                    f"promotion_started {promotion_started} is before promotion "
+                    f"eligibility date {earliest.isoformat()}; pre-promotion window "
+                    "is not counted"
+                )
+            elif observed_days < MIN_PROMOTION_DAYS:
+                pr_reasons.append(
+                    f"promotion window has {observed_days} of {MIN_PROMOTION_DAYS} required days"
+                )
+    if disputed_approvals > 0:
+        disputed_reason = (
+            f"{disputed_approvals} disputed approval(s) were recorded during the promotion window"
+        )
+        pr_reasons.append(disputed_reason)
+        hold_reasons.append(disputed_reason)
+    pr_eligible = promotion_eligible and not pr_reasons
+
+    if pending_reasons:
+        status = "pending"
+    elif not promotion_eligible or hold_reasons:
+        status = "hold"
+    else:
+        status = "pass"
+
+    reasons = list(dict.fromkeys([*pending_reasons, *hold_reasons, *pr_reasons]))
+    if status == "pending" and not reasons:
+        reasons.append("rollout record is pending missing evidence")
+    return {
+        "schemaVersion": SCHEMA_VERSION,
+        "kind": RECORD_KIND,
+        "status": status,
+        "promotion_eligible": promotion_eligible,
+        "ordinary_test_prs_require_operator_consent": True,
+        "binding": normalized_binding,
+        "sizing": {
+            "resolved": bool(sizing["resolved"]),
+            "row": sizing["row"],
+            "reason": sizing["reason"],
+        },
+        "quality": {
+            "present": bool(quality_verdict["present"]),
+            "source": quality_verdict["source"],
+            "synthetic": quality_verdict["synthetic"],
+            "criteria_passed": bool(quality_verdict["criteria_passed"]),
+            "criteria": quality_verdict["criteria"],
+            "reason": quality_verdict["reason"],
+        },
+        "dates": {
+            "record_date": record_date,
+            "quality_measured_at": measured_at,
+            "promotion_started": promotion_started,
+            "observation_days": observed_days,
+            "disputed_approvals": disputed_approvals,
+        },
+        "source_artifacts": artifacts,
+        "stages": {
+            "promotions": {
+                "eligible": promotion_eligible,
+                "requires_operator_consent": True,
+                "reasons": promotion_reasons,
+            },
+            "pull_requests": {
+                "eligible": pr_eligible,
+                "requires_operator_consent": True,
+                "observed_days": observed_days,
+                "required_days": MIN_PROMOTION_DAYS,
+                "promotion_started": promotion_started,
+                "disputed_approvals": disputed_approvals,
+                "reasons": pr_reasons,
+            },
+        },
+        "reasons": reasons,
+        "rollback": {"setting": "review.splitReview.mode", "value": "manual"},
+    }
+
+
+def load_rollout_record(path: Path | None = None) -> dict[str, Any]:
+    """Load the committed operator rollout decision record."""
+    target = path or rollout_record_path()
+    raw: Any = json.loads(target.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        msg = f"rollout record at {target} must be a JSON object"
+        raise RolloutValidationError(msg)
+    return cast("dict[str, Any]", raw)
