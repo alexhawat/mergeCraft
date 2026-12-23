@@ -309,6 +309,36 @@ def test_run_maps_live_refusal(monkeypatch: MonkeyPatch, tmp_path: Path) -> None
     assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE
 
 
+def test_live_detection_refusal_is_pinned_in_the_methodology_page(tmp_path: Path) -> None:
+    dump_case_file(_clean_case(), tmp_path / "cases" / "ld-clean-1.yaml")
+    result = _invoke(
+        "eval",
+        "detection",
+        "run",
+        "--cases-dir",
+        str(tmp_path / "cases"),
+        "--results-dir",
+        str(tmp_path / "results"),
+        "--live",
+        "--yes",
+    )
+    refusal = "live mergecraft review integration is not enabled in this build"
+    output = result.stdout + result.stderr
+    assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE
+    assert refusal in output
+    page = (Path(__file__).resolve().parents[2] / "docs" / "eval-methodology.md").read_text(
+        encoding="utf-8"
+    )
+    sentence = (
+        f"Live detection is not available in this build: `--live` always refuses with `{refusal}`."
+    )
+    assert sentence in page
+    help_result = _invoke("eval", "detection", "run", "--help")
+    assert (
+        "Live detection is not available in this build" in help_result.stdout + help_result.stderr
+    )
+
+
 def test_run_success_json(monkeypatch: MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(cmd, "list_detection_cases", lambda *args, **kwargs: [_clean_case()])
     monkeypatch.setattr(cmd, "run_detection_eval", lambda *args, **kwargs: _report())
