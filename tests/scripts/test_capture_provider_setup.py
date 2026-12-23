@@ -10,7 +10,7 @@ run without the headless trust flag. Every key is an obvious placeholder.
 
 from __future__ import annotations
 
-import importlib.util
+import importlib
 import json
 import os
 import stat
@@ -30,19 +30,10 @@ if TYPE_CHECKING:
 
     import pytest
 
-_SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
-
 
 def _script() -> ModuleType:
-    """Load the capture script from its source file."""
-    path = _SCRIPTS / "capture_external_shapes.py"
-    spec = importlib.util.spec_from_file_location("capture_external_shapes", path)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    """Load a fresh copy of the capture script module."""
+    return importlib.reload(importlib.import_module("scripts.capture_external_shapes"))
 
 
 _VALID_KEY = "placeholder-openai-key-valid"
