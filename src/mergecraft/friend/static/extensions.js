@@ -11,9 +11,7 @@
  * `stagePanels` entries: `{stage, load(context)}`.
  */
 
-import { credentialsInspectorSection, credentialsSaveSection } from "./credentials.js";
 import { stagePanelEntries } from "./stages.js";
-import { openApplyTemplate } from "./pages/library.js";
 
 export const toolbar = [
   {
@@ -31,30 +29,12 @@ export const toolbar = [
     },
   },
   {
-    id: "apply-template",
-    label: "Apply template",
-    onClick: (context) => {
-      void openApplyTemplate(context);
-    },
-  },
-  {
     id: "undo",
     label: "Undo",
     disabled: (context) =>
       context.store.index === 0 ? "There is nothing older to restore" : false,
     onClick: (context) => {
       context.undo();
-    },
-  },
-  {
-    id: "redo",
-    label: "Redo",
-    disabled: (context) =>
-      context.store.index >= context.store.history.length - 1
-        ? "There is nothing newer to restore"
-        : false,
-    onClick: (context) => {
-      context.redo();
     },
   },
   {
@@ -67,10 +47,21 @@ export const toolbar = [
     label: "Review and save",
     href: (context) => `#/save/${context.workspaceId}`,
   },
+  {
+    id: "redo",
+    label: "Redo",
+    disabled: (context) =>
+      context.store.index >= context.store.history.length - 1
+        ? "There is nothing newer to restore"
+        : false,
+    onClick: (context) => {
+      context.redo();
+    },
+  },
 ];
 
-export const inspectorSections = [credentialsInspectorSection];
+export const inspectorSections = [];
 
 export const stagePanels = [...stagePanelEntries];
 
-export const saveSections = [credentialsSaveSection];
+export const saveSections = [];

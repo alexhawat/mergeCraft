@@ -9,23 +9,18 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from mergecraft.config.io import config_has_yaml_comments
+from mergecraft.config.io import config_has_yaml_comments, load_config_dict
 from mergecraft.friend.document import (
     DocumentHasErrors,
-    DocumentWriteFailed,
-    NoWorkflowFile,
     StaleDocument,
     WorkspaceNotWritable,
     check,
     file_hashes,
-    load_document,
     preview,
     save,
     view,
 )
-from mergecraft.friend.library import LibraryError
 from mergecraft.friend.operations import BadOperation, OperationRefused, apply
-from mergecraft.friend.safe_files import spool_confined_file
 
 if TYPE_CHECKING:
     from mergecraft.friend.state import FriendState
@@ -71,20 +66,24 @@ def _workspace(request: Request, workspace_id: str) -> Workspace | None:
     return state.workspace(workspace_id)
 
 
-def _direct_put_refused(workspace: Workspace) -> JSONResponse | None:
-    if workspace.kind == "remote":
-        return _error(
-            403,
-            "use-save",
-            "a remote workspace is written through the save route, not this one",
-        )
-    if workspace.kind == "library":
-        return _error(
-            403,
-            "use-save",
-            "a saved pipeline is written through the library save target, not this one",
-        )
-    return None
+def _remote_put_refused(workspace: Workspace) -> JSONResponse | None:
+    if workspace.kind != "remote":
+        return None
+    return _error(
+        403,
+        "use-save",
+        "a remote workspace is written through the save route, not this one",
+    )
+
+
+def _wire_workflow_refused(wire_workflow: bool) -> JSONResponse | None:
+    if not wire_workflow:
+        return None
+    return _error(
+        400,
+        "feature-unavailable",
+        "workflow wiring arrives with a later release",
+    )
 
 
 @router.get("/workspaces/{workspace_id}/pipeline")
@@ -94,25 +93,16 @@ def get_pipeline(request: Request, workspace_id: str) -> Any:
     if workspace is None:
         return _error(404, "unknown-workspace", "unknown workspace")
     try:
-        document = load_document(workspace)
-    except LibraryError as exc:
-        return _error(exc.status, exc.code, exc.message)
+        document = load_config_dict(workspace.config_path)
     except (ValueError, yaml.YAMLError):
         return _error(422, "document", "the configuration could not be read as a mapping")
-    state: FriendState = request.app.state.friend
     return {
         "document": document,
         "hashes": file_hashes(workspace),
-        "commented": _config_has_comments(workspace),
-        "view": view(workspace, document, state=state),
+        "commented": config_has_yaml_comments(workspace.config_path),
+        "view": view(workspace, document),
         "issues": check(workspace, document),
     }
-
-
-def _config_has_comments(workspace: Workspace) -> bool:
-    """Return whether the workspace's configuration carries YAML comments."""
-    with spool_confined_file(workspace.root, workspace.config_relative_path.as_posix()) as path:
-        return config_has_yaml_comments(path)
 
 
 @router.post("/workspaces/{workspace_id}/pipeline/check")
@@ -121,11 +111,7 @@ def check_pipeline(request: Request, workspace_id: str, body: DocumentRequest) -
     workspace = _workspace(request, workspace_id)
     if workspace is None:
         return _error(404, "unknown-workspace", "unknown workspace")
-    state: FriendState = request.app.state.friend
-    return {
-        "view": view(workspace, body.document, state=state),
-        "issues": check(workspace, body.document),
-    }
+    return {"view": view(workspace, body.document), "issues": check(workspace, body.document)}
 
 
 @router.post("/workspaces/{workspace_id}/pipeline/preview")
@@ -134,10 +120,10 @@ def preview_pipeline(request: Request, workspace_id: str, body: PreviewRequest) 
     workspace = _workspace(request, workspace_id)
     if workspace is None:
         return _error(404, "unknown-workspace", "unknown workspace")
-    try:
-        return preview(workspace, body.document, wire_workflow=body.wire_workflow)
-    except NoWorkflowFile:
-        return _error(409, "no-workflow", "this workspace has no workflow file")
+    refused = _wire_workflow_refused(body.wire_workflow)
+    if refused is not None:
+        return refused
+    return preview(workspace, body.document)
 
 
 @router.post("/workspaces/{workspace_id}/pipeline/edit")
@@ -152,10 +138,9 @@ def edit_pipeline(request: Request, workspace_id: str, body: EditRequest) -> Any
         return _error(400, "bad-op", str(exc))
     except OperationRefused as exc:
         return _error(422, "op-refused", str(exc))
-    state: FriendState = request.app.state.friend
     return {
         "document": document,
-        "view": view(workspace, document, state=state),
+        "view": view(workspace, document),
         "issues": check(workspace, document),
     }
 
@@ -166,24 +151,15 @@ def save_pipeline(request: Request, workspace_id: str, body: SaveRequest) -> Any
     workspace = _workspace(request, workspace_id)
     if workspace is None:
         return _error(404, "unknown-workspace", "unknown workspace")
-    refused = _direct_put_refused(workspace)
+    refused = _remote_put_refused(workspace) or _wire_workflow_refused(body.wire_workflow)
     if refused is not None:
         return refused
     try:
-        hashes = save(
-            workspace,
-            body.document,
-            body.hashes,
-            wire_workflow=body.wire_workflow,
-        )
+        hashes = save(workspace, body.document, body.hashes)
     except WorkspaceNotWritable:
         return _error(403, "not-writable", "this workspace is not writable")
     except StaleDocument:
         return _error(409, "stale", "a file changed since the page was opened")
-    except NoWorkflowFile:
-        return _error(409, "no-workflow", "this workspace has no workflow file")
-    except DocumentWriteFailed as exc:
-        return _error(500, "write-failed", str(exc))
     except DocumentHasErrors as exc:
         return JSONResponse(
             {

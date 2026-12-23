@@ -11,11 +11,6 @@
   --code-ground: #1c1917;
   --code-ink: #ece7e1;
   --code-muted: #c9c1b7;
-  --motion-duration-fast: 150ms;
-  --motion-duration-medium: 220ms;
-  --motion-duration-slow: 320ms;
-  --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --motion-ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
   color-scheme: light dark;
 }
 
@@ -33,28 +28,6 @@
     --code-ground: #100f0e;
     --code-ink: #ece7e1;
     --code-muted: #c9c1b8;
-    --motion-duration-fast: 150ms;
-    --motion-duration-medium: 220ms;
-    --motion-duration-slow: 320ms;
-    --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-    --motion-ease-in-out: cubic-bezier(0.45, 0, 0.55, 1);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  :root {
-    --motion-duration-fast: 0ms;
-    --motion-duration-medium: 0ms;
-    --motion-duration-slow: 0ms;
-  }
-
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-delay: 0ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
   }
 }
 
@@ -215,15 +188,9 @@ button:hover {
   cursor: not-allowed;
 }
 
-/* The editor needs the window's width: the graph is about 1100px wide before
-   the inspector, and the reading-width cap on other pages would clip it. */
-main:has(.editor) {
-  max-width: none;
-}
-
 .editor {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
+  grid-template-columns: minmax(0, 1fr) 440px;
   gap: 1rem;
   align-items: start;
 }
@@ -257,21 +224,12 @@ main:has(.editor) {
 
 .edge {
   fill: none;
-  stroke: var(--muted);
-  stroke-width: 1.5;
+  stroke: var(--border);
+  stroke-width: 2;
 }
 
 .edge-after {
   stroke: var(--accent);
-  stroke-width: 2;
-}
-
-.edge-head-flow path {
-  fill: var(--muted);
-}
-
-.edge-head-after path {
-  fill: var(--accent);
 }
 
 .graph-node {
@@ -288,9 +246,6 @@ main:has(.editor) {
   border: 1px solid var(--border);
   border-radius: 0.5rem;
   font: inherit;
-  transition:
-    border-color var(--motion-duration-fast) var(--motion-ease-out),
-    box-shadow var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 .graph-node:hover {
@@ -309,31 +264,6 @@ main:has(.editor) {
 
 .node-title {
   font-weight: 600;
-}
-
-.node-title,
-.node-line {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  /* layout.py gives a card 20px a line: a line keeps its height, and stays under it. */
-  flex-shrink: 0;
-  line-height: 1.4;
-}
-
-/* A link in the toolbar is an action like its neighbours, so it looks like one. */
-a.toolbar-item {
-  display: inline-block;
-  color: var(--surface);
-  background: var(--accent);
-  border-radius: 0.375rem;
-  padding: 0.35rem 0.8rem;
-  text-decoration: none;
-}
-
-a.toolbar-item:hover {
-  filter: brightness(1.08);
 }
 
 .node-line {
@@ -372,30 +302,6 @@ a.toolbar-item:hover {
   gap: 0.75rem;
 }
 
-/* Selection-only chrome: issues and the YAML diff stay full opacity when closed. */
-.inspector-selection {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  transition:
-    opacity var(--motion-duration-medium) var(--motion-ease-out),
-    transform var(--motion-duration-medium) var(--motion-ease-out);
-}
-
-.inspector-pane:not(.inspector-pane--open) .inspector-selection {
-  opacity: 0.72;
-  transform: translateX(6px);
-}
-
-.inspector-pane--open .inspector-selection {
-  opacity: 1;
-  transform: none;
-}
-
-.inspector.motion-swap {
-  animation: motion-rise var(--motion-duration-medium) var(--motion-ease-out);
-}
-
 .field {
   display: flex;
   flex-direction: column;
@@ -406,17 +312,6 @@ a.toolbar-item:hover {
 .field-label {
   font-size: 0.85rem;
   color: var(--muted);
-}
-
-/* A checkbox sits beside its label, not above it. */
-.field-inline {
-  flex-direction: row;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.field[hidden] {
-  display: none;
 }
 
 .inspector input,
@@ -792,248 +687,4 @@ label.target .muted {
 
 .run-exit {
   margin: 8px 0 0;
-}
-
-/* Credential status: the state is written out, never carried by colour alone. */
-
-.credential-line {
-  margin: 4px 0;
-}
-
-.credential-wired,
-.credential-set {
-  color: var(--success);
-}
-
-.credential-missing {
-  color: var(--danger);
-}
-
-.credential-unknown,
-.credential-unchecked {
-  color: var(--muted);
-}
-
-.credential-list {
-  display: grid;
-  gap: 2px;
-  margin-bottom: 8px;
-}
-
-.terminal-command {
-  display: block;
-  background: var(--code-ground);
-  color: var(--code-ink);
-  padding: 6px 8px;
-  border-radius: 4px;
-  overflow-x: auto;
-}
-
-.save-credentials {
-  display: grid;
-  gap: 8px;
-  margin: 12px 0;
-}
-
-/* Saved pipelines: templates and the local library. */
-
-.template-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 12px;
-  margin: 12px 0 24px;
-}
-
-.template-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 12px;
-  display: grid;
-  gap: 8px;
-  align-content: start;
-}
-
-.template-card h2 {
-  font-size: 1rem;
-  margin: 0;
-}
-
-.template-card p {
-  margin: 0;
-}
-
-.shape-sketch {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.shape-node {
-  border: 1px dashed var(--border);
-  border-radius: 4px;
-  color: var(--muted);
-  font-size: 12px;
-  padding: 2px 8px;
-}
-
-.shape-node + .shape-node::before {
-  content: "→ ";
-  color: var(--muted);
-}
-
-.library-table {
-  width: 100%;
-  border-collapse: collapse;
-  margin: 12px 0 24px;
-}
-
-.library-table th,
-.library-table td {
-  border-bottom: 1px solid var(--border);
-  padding: 8px;
-  text-align: left;
-  vertical-align: top;
-}
-
-.library-table .row-actions {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.dialog-list,
-.template-dialog ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 8px;
-}
-
-.dialog-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.confirm-dialog,
-.template-dialog {
-  background: var(--surface);
-  color: var(--ink);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 16px;
-  max-width: 520px;
-  display: grid;
-  gap: 12px;
-}
-
-.library-fields {
-  display: grid;
-  gap: 8px;
-  margin: 12px 0;
-}
-
-.library-fields[hidden] {
-  display: none;
-}
-
-.library-fields .checkbox {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.my-ci-badge {
-  display: inline-block;
-  margin-top: 4px;
-  padding: 1px 6px;
-  border: 1px solid var(--accent);
-  border-radius: 999px;
-  color: var(--accent);
-  font-size: 0.85em;
-}
-
-/* Route changes, streamed output, diff reveal and dialogs. */
-@keyframes motion-rise {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-}
-
-@keyframes page-enter {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-}
-
-@keyframes page-leave {
-  to {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
-}
-
-@keyframes run-line-enter {
-  from {
-    opacity: 0;
-    transform: translateX(-4px);
-  }
-}
-
-@keyframes graph-node-enter {
-  from {
-    opacity: 0;
-    transform: scale(0.98);
-  }
-}
-
-@keyframes dialog-enter {
-  from {
-    opacity: 0;
-    transform: translateY(8px) scale(0.98);
-  }
-}
-
-@keyframes dialog-backdrop {
-  from {
-    opacity: 0;
-  }
-}
-
-.app-swap.page-enter {
-  animation: page-enter var(--motion-duration-medium) var(--motion-ease-out);
-}
-
-.app-swap.page-leave {
-  animation: page-leave var(--motion-duration-fast) var(--motion-ease-out) forwards;
-}
-
-.graph-node-enter {
-  animation: graph-node-enter var(--motion-duration-medium) var(--motion-ease-out);
-}
-
-.diff-block.motion-reveal .diff-line {
-  animation: motion-rise var(--motion-duration-fast) var(--motion-ease-out) backwards;
-}
-
-.run-line-enter {
-  animation: run-line-enter var(--motion-duration-fast) var(--motion-ease-out);
-}
-
-.plan-rows.motion-reveal > li {
-  animation: motion-rise var(--motion-duration-medium) var(--motion-ease-out) backwards;
-}
-
-dialog.motion-dialog[open] {
-  animation: dialog-enter var(--motion-duration-medium) var(--motion-ease-out);
-}
-
-dialog.motion-dialog[open]::backdrop {
-  animation: dialog-backdrop var(--motion-duration-fast) var(--motion-ease-out);
 }

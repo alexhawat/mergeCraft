@@ -29,12 +29,7 @@ def _by_name(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 def test_registry_order() -> None:
     from mergecraft.friend.targets import TARGETS
 
-    assert tuple(target.name for target in TARGETS) == (
-        "pull-request",
-        "commit",
-        "clone",
-        "library",
-    )
+    assert tuple(target.name for target in TARGETS) == ("pull-request", "commit", "clone")
 
 
 def test_github_targets_need_push_access(

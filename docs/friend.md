@@ -1,181 +1,35 @@
-# Local pipeline editor (experimental `mergecraft friend`)
+# Local pipeline editor (`mergecraft friend`)
 
-The experimental `mergecraft friend` starts a small web page on your machine that shows the
+`mergecraft friend` starts a small web page on your machine that shows the
 review pipeline in the current checkout, reports what is wrong with it, and
 saves a corrected configuration through the same writer the CLI uses. It is a
 local, single-user tool: it binds `127.0.0.1` and never reaches another host.
-It can also run as the hosted compute service that a host such as my-ci embeds
-in its own page; that mode serves one Unix socket and nothing else, and is
-described in [Hosted by my-ci](#hosted-by-my-ci).
 
 ## Start and stop
 
 ```bash
-# experimental command
 mergecraft friend
 ```
 
-The experimental command prints one address and opens it in your browser:
+The command prints one address and opens it in your browser:
+
 ```text
 mergecraft friend listening on http://127.0.0.1:<port>/#token=<token>
 ```
 
 The editor stops when you press Ctrl-C in the terminal that started it. Its
 exit codes are `0` on a normal stop, `2` for an unknown option, and `30` when
-`--cwd`, `--repos-dir` or `--library-dir` names something that is not a usable
-directory.
+`--cwd` names a directory that does not exist.
 
 | Option | Meaning |
 |--------|---------|
 | `--port N` | Loopback port. `0` (the default) asks the operating system for a free one. |
 | `--no-open` | Print the address and do not open a browser. |
-| `--cwd DIR` | Checkout to open as the local workspace. Defaults to the current directory; it must be inside a git checkout. |
+| `--cwd DIR` | Checkout to open as the local workspace. Defaults to the git root of the current directory. |
 | `--repos-dir DIR` | A directory whose direct children are local clones. Repeatable. A value that is not a directory exits `30`. |
-| `--library-dir DIR` | Where saved pipelines are kept. Defaults to `~/.config/mergecraft/pipelines`; it does not follow `XDG_CONFIG_HOME`. A value that exists and is not a directory exits `30`. |
 
 There is no `--host` option: the bind address is always the literal loopback
 address. Outside a git checkout the page starts with no workspace and says so.
-
-## Hosted by my-ci
-
-The experimental `mergecraft friend --hosted` runs a second, separate mode for a host: my-ci's
-dashboard embeds the same editor page in a sandboxed frame, proxies its static
-files and forwards a small set of stateless compute calls to this process over a
-Unix socket. The process is given documents and returns documents. It holds no
-repository, no GitHub token, no model key and nothing between requests; my-ci
-owns identity, the repository, the stored settings, every credential and every
-write. It is not a second way to run the laptop editor.
-
-| Option | Meaning |
-|--------|---------|
-| `--hosted` | Serve the compute API on a Unix socket instead of the loopback editor. Requires `--socket`, `--token-file` and `--frame-ancestor`; refuses `--port`, `--cwd`, `--repos-dir` and `--library-dir`; opens no browser and resolves no workspace. |
-| `--socket PATH` | The Unix socket to serve. Its parent directory must exist and be writable; an existing socket there is replaced and any other file is refused. The socket's mode is `0660`. |
-| `--token-file PATH` | Where the process writes a fresh 256-bit token before it listens, with mode `0640`, replacing any previous content. The host's proxy reads it from there. |
-| `--frame-ancestor ORIGIN` | Exactly one `https://host[:port]` or `http://host[:port]` origin allowed to frame the page. A value with a path, a wildcard or more than one origin is refused. |
-| `--print-contract` | With `--hosted` and nothing else, print the editor contract number and exit `0`. |
-
-This release speaks editor contract `2`. A host that speaks another number must
-not use the process, and the experimental `mergecraft friend --hosted --print-contract` prints
-`2` so a build can check it. Contract 2 adds the reviewer shape described under
-[What the page shows](#the-page-inside-the-frame), the `preview` and `try`
-messages, and the `catalog` and `plan` compute routes. A host still pinned to
-contract 1 shows the mismatch notice instead of a half-working editor.
-
-The hosted routes are stateless: `GET /api/hosted/meta` and the `POST` routes
-`check`, `edit`, `view`, `route`, `catalog`, `plan`, `stages/schema`,
-`stages/render` and `stages/parse`. `check` and `edit` parse and write the
-configuration text with the same functions the CLI uses; `view` draws the
-pipeline my-ci computed and labels each agent and key with where it came from;
-`route` splits a list of edits by owner; `catalog` answers the laptop catalog
-plus the model list with its free-tier fact and the starter templates as my-ci
-pipelines; `plan` answers the dispatch levels and the first model per agent,
-read from the effective config alone. Every call is bounded (1 MiB of request,
-512 KiB of config text, 5 seconds of work) and works in a temporary directory
-the process creates for that request.
-
-What the hosted process never does:
-
-- serve anything but the socket named by `--socket`: there is no TCP listener;
-- start a subprocess, open an outbound connection, or read a credential from
-  the environment;
-- read or write a repository, or keep a file between requests;
-- hold the host's token anywhere but the file it wrote and its own memory;
-- accept a request under `/api/` without the bearer token, or a request that is
-  not JSON.
-
-The recorded compute answers both repositories test against live in
-`tests/friend/hosted/contract/`: `contract.json` names the number, `compute/`
-holds one request/answer pair per case, and `my-ci/` holds my-ci's own recorded
-documents, copied byte for byte from the `my-ci` repository
-(`tests/fixtures/editor-contract/my-ci/`, commit `5efdde2`). The contract 2
-documents under `my-ci/` (`load-v2.json`, `pipeline-v2.json`,
-`effective-v2.json` and `preview.json`) are written from the two
-specifications' contract tables, and `my-ci/SOURCE.md` says so: my-ci's own
-contract 2 answers replace them, byte for byte, once its contract 2 has
-shipped. Regenerate the compute answers with `make hosted-contract`; the test
-fails when the files and the running API disagree byte for byte.
-
-### The page inside the frame
-
-`GET /hosted.html` is a second entry page beside the laptop editor's
-`index.html`. It runs only inside the host's frame: it posts a fixed message set
-to its parent window, at the one origin `--frame-ancestor` names, and it never
-makes a network request of its own. The full set is in the design spec §5.2;
-this page uses `ready`, `load`, `compute` (for `check`, `edit`, `view`, `route`,
-`catalog`, `plan` and the stage routes), `effective`, `preview`, `try`,
-`save-my-ci`, `save-base`, `set-key`, `open` and `dirty`, and listens for
-`theme`, `reload` and `closing`. Every reply is checked by shape before use and
-drawn as text; anything from another window, another origin or the wrong shape
-changes nothing. A request with no reply in 20 seconds fails; the two saves,
-`set-key` and `try` wait on a person in the host and do not time out.
-
-What the page shows:
-
-- the pipeline my-ci will run, drawn from the host's `view` answer, with each
-  stage and agent labelled **base config**, **my-ci** or **fixed by my-ci**, the
-  key a slot uses (`key stored`, `key missing: NAME`), and a slot my-ci cannot
-  run with an API key marked as such;
-- the my-ci panel: my-ci's reviewers, each with the models in its chain
-  (label, model and credential name) and, for every reviewer, what it runs
-  after, its lens, its timeout of 60–900 seconds (empty for the default) and
-  whether it is required. Two reviewers that run after the same one, or after
-  nothing, run in parallel; "required" has an effect because my-ci marks
-  reviewers when any is not required. my-ci's review settings are drawn from
-  the stage schema and validated by `stage-parse`, the skip globs come with the
-  sentence that a skipped-only change counts as a pass for "CI waits for a
-  passing review", and the settings my-ci fixes are listed with the reason each
-  one is locked;
-- a catalog of models, lenses and starter templates, once the host answers
-  `compute catalog`: a model is picked from the list (a free-text model stays
-  possible), a lens agent can be added, and a template becomes a my-ci pipeline.
-  Applying a template asks for a credential name for each slot, offers the
-  names my-ci already stores, and enables **Apply** only when every slot has a
-  name; a name that is not stored comes with a **Set key** button. Applying
-  replaces the my-ci pipeline and nothing else;
-- a preview of a chosen open pull request: my-ci's own skip reason above the
-  reviewers it would run, level by level, with the first model of each and the
-  state of its key — without a model call. my-ci stores no list of changed
-  paths, so the panel says that the plan is not narrowed by path. **Run the
-  saved pipeline on this pull request** asks the host to start the review and
-  links the run it names; it is disabled with "save first: my-ci runs the saved
-  pipeline" while the draft has unsaved changes. The page never starts a review
-  itself;
-- the free-tier warning on the review-and-save page when a first-level
-  reviewer's first slot is a model the catalog marks free tier: the diff, the
-  source the reviewer reads and CI excerpts go to that provider's free endpoint
-  first, for private repositories too. The fact comes from the catalog and
-  nothing else, so a model the catalog does not list shows no warning;
-- every other stage's form, with a field my-ci fixes disabled and showing its
-  reason; an edit reaches its owner without a choice: my-ci's own items change
-  the draft and are checked by `effective`, base-config items go through
-  `compute edit`;
-- the **Review and save** page: the changes saved in my-ci and, separately, the
-  changes handed to the host as a pull request. The my-ci group takes effect at
-  the next run or retry (queued runs keep their settings); the base group takes
-  effect after the pull request merges, because my-ci reads the base branch.
-  The page draws its own YAML diff and never sends it; a group with no change is
-  absent; a refused route entry, an error in the base config or a
-  base text that cannot be reproduced blocks the group with the reason;
-- the missing keys, each with a **Set key** button that names the credential;
-  the host collects the value in its own dialog. The page never holds, sees or
-  transports a key value.
-
-What it hides: the Repositories and Library pages, the dry-run page's "run a
-real review" control, the commit and library save targets, and terminal sign-in
-text. A repository my-ci does not run is drawn read-only: no save button, no
-**Set key** and no **Run the saved pipeline** anywhere, with the reason shown;
-editing and the preview stay. A host that answers `preview` or `try` with
-`unknown-type` hides that control for the rest of the session, and a host
-without `compute catalog` keeps the free-text model field, with no lens-agent
-or template entry and no free-tier warning.
-
-The theme class comes from the `ready` reply and `theme` events; `hosted.css`
-re-declares the `app.css` tokens under `theme-light` and `theme-dark`, so a
-host that sets neither follows the operating system. `app.css`, `index.html`,
-`routes.js` and `extensions.js` are unchanged by hosted mode.
-
-The hosted security model is in
-[THREAT-MODEL.md](THREAT-MODEL.md#hosted-editor-experimental-mergecraft-friend---hosted).
 
 ## What the page shows
 
@@ -275,7 +129,6 @@ document with an error cannot be saved.
 | **Open pull request** | One commit on a new branch `mergecraft/friend-<hash of the change>`, then a pull request titled `chore(mergecraft): update review pipeline` | `gh` is signed in, the repository is not archived, and the account has push access |
 | **Commit to the default branch** | The same single commit, then a non-forced update of the default branch | The same, and the branch has no rule that requires a pull request. When the branch rules cannot be read the target is offered with the note "may be refused by branch rules" |
 | **Write to local clone** | `.mergecraft/config.yaml` and the workflow in the clone's working tree. No commit and no push | A clone of the repository is known, or the workspace is the local checkout itself |
-| **Save to the library** | The pipeline's roster keys under a name in the library on this machine | Always. A name that already exists is refused with `409` unless you confirm that it may be replaced |
 
 Before a GitHub save the default branch is read again. If either pipeline file
 changed there since the repository was opened, the save is refused with `409` and
@@ -285,107 +138,6 @@ offered: **Reload** discards the open document and loads the files, and **Keep m
 version open** leaves the document untouched so it can be compared or copied.
 Neither choice writes anything. A clone whose two files differ from the ones
 fetched from GitHub is refused with `409`, naming the file.
-
-The pipeline routes — read, check, edit, preview and save — and every save
-target write both files through one confined writer, and read them the same
-way. A symbolic link on either file's path is refused — a linked `.mergecraft`
-or `.github` directory, a linked `config.yaml` or `mergecraft.yml`, and a link
-that points back inside the repository — with `409` and the workspace-relative
-path; the refusal carries no byte of the link target and writes nothing, inside
-or outside the workspace. Missing `.mergecraft`, `.github` and
-`.github/workflows` directories are created for a save and removed again when it
-fails. Both files are written together or not at all: when the second write
-fails, the first is put back as it was, every temporary file and every directory
-the attempt created is removed, and the overlay the page holds is left as it was.
-The answer is a structured `500` that says both files are unchanged; if putting
-the first file back failed too, the answer says so instead. A clone save whose
-workspace copy could not follow, or a GitHub save whose local copy could not be
-refreshed, answers a structured `500` that says which of the two already
-happened, and the page asks you to reload.
-
-## Credentials
-
-Every model the roster names carries a credential state on the graph card and in
-the inspector:
-
-| State | What it means |
-|-------|---------------|
-| **credential wired** | The workflow passes a secret for the provider, and the repository either has that secret or could not be asked |
-| **needs key: `<provider>`** | The workflow does not wire the provider, or the repository is missing its secret |
-| **not checked** | The workspace has no workflow file, so there is nothing to compare |
-
-The state comes from three sources: the workflow wiring (`mergecraft` review
-steps' `env:`), the repository Actions secrets read with `gh secret list`, and
-the `.env` beside a local workspace. The repository answer is cached for thirty
-seconds and is read again after a key is written. A local `.env` is read from the
-file only; the editor never consults the process environment.
-
-**Review and save** lists each provider's secret as **Secret set**, **Missing on
-GitHub** or **Not checked**. For a provider that signs in with an API key, a
-password field appears, together with a choice to store the key in the repository
-Actions secrets, the local `.env`, or both. The value is read once when the
-primary button is pressed, the field is cleared before the request leaves the
-page, and the server hands the value to `gh secret set` (on standard input) or to
-the same `.env` writer the CLI uses. It is never stored by the editor, shown in a
-response, written to a log line or placed in the page URL. The button reads **Set
-secret and `<target>`** while a key is present; a failed secret write leaves the
-document unsaved and names the secret that failed.
-
-Ticking **Wire the workflow** runs the same wiring `mergecraft workflow sync
---apply` uses, on the previewed copy: the added `env:` line references the same
-secret name the status row reports. The save writes exactly what the preview
-showed. A workspace with no workflow file answers `409` and offers no wiring. A
-provider the configuration does not register comes back as an issue with the
-CLI's message, and nothing is written.
-
-Providers that sign in through a browser, a device code or a cloud chain are not
-handled in the page. Their row shows the exact terminal command, with a copy
-button: `mergecraft provider auth <provider> --scope github` (or `--scope both`
-in a local checkout).
-
-## Library and templates
-
-The **Library** page keeps pipelines you want to reuse. Each pipeline is one
-YAML file in the library directory (`--library-dir`, by default
-`~/.config/mergecraft/pipelines`); the directory is created `0700` on the first
-save and each file is written atomically with mode `0600`. Names match
-`^[a-z0-9][a-z0-9-]{0,62}$`, and a name that would leave the directory is
-refused.
-
-A library entry carries a roster and nothing else: the agents, the model list
-and fallbacks, `allowFallback`, `modelPin`, `review.rosterRequired`, and the
-`label` and `harness` of each provider. It never carries a credential, a trust
-setting, a provider URL, an `envIndex` or a path. A file edited by hand to
-contain anything else is refused when it is read, with the extra keys named.
-
-Four templates start a pipeline:
-
-| Template | Roster |
-|----------|--------|
-| Single reviewer | `reviewer` with one model, `verifier` |
-| Primary and backup model | `reviewer` with a two-model chain, `verifier` |
-| Two reviewers in parallel | `reviewer` and `reviewer2` at the same level, `verifier` |
-| Reviewer and security lens | `reviewer`, then a `security` lens agent after it, `verifier` |
-
-A template's model slugs come from the workspace's first registered provider
-(the catalog's preferred model), or from the model `mergecraft init` scaffolds
-when no provider is registered. When no second model is available, the backup
-entry is dropped and the page says so.
-
-**Apply template** on the pipeline page lists the templates and the saved
-pipelines. Applying replaces only the roster keys of the open document and
-leaves every other key alone; a provider the document already has keeps its
-`envIndex` and its other fields, so the secret names CI reads do not move. A
-provider the pipeline names but the repository does not register is reported
-with the `mergecraft provider add --label <label>` command to run, and no row is
-added. Applying is one history step, so **Undo** restores the previous roster.
-
-On the Library page, **Use template** applies a template to the chosen
-workspace, **Save to library** starts a new saved pipeline from one, **Edit**
-opens a saved pipeline in the same graph, **Apply to a repository** applies it to
-the chosen workspace, **Duplicate** saves a copy under the next free `-copy`
-name, and **Delete** asks for confirmation before removing the file. **New blank
-pipeline** creates an empty entry.
 
 ## Editing stage settings
 
@@ -453,54 +205,6 @@ A real review asks first: it runs with the keys on the machine, calls the model
 provider and may cost money. The confirmation says so, and cancelling starts
 nothing.
 
-## Connecting to my-ci
-
-The experimental `mergecraft friend --my-ci URL` connects the laptop editor to one my-ci
-installation with an agent token. The address must be `https://`, or `http://`
-on `127.0.0.1`, `::1` or `localhost`; it carries no user, password, query,
-fragment or path. The token comes from `MERGECRAFT_MY_CI_TOKEN`, or from a
-prompt without echo when the variable is unset and the terminal is interactive.
-It is held in memory only and removed from the process environment after it is
-read, so a review child or `gh` cannot inherit it. It is never printed, logged,
-written to a file, sent to another host or placed in the address line. Without
-`--my-ci` the variable is not read and the editor is exactly the local one.
-
-Repositories my-ci reviews are marked **runs on my-ci** in the repository list,
-with my-ci's first blocker and the action **Edit my-ci pipeline**. Opening one
-shows the pipeline my-ci will run: the repository's base config changed by
-my-ci's stored reviewers, with my-ci's forced settings locked and their reasons.
-The graph is computed from my-ci's own `effective` answer, so the page never
-re-implements my-ci's rules. The pipeline and save screens are the hosted ones,
-driven over the loopback routes instead of the frame.
-
-Changes to a my-ci setting or a my-ci reviewer are saved through my-ci's agent
-API with one request and a revision check; a stale revision keeps the draft and
-offers a reload. Changes to the base config (a lens, the verifier, a gate, an
-analyzer, policy) go to the laptop's existing Review-and-save page: the page
-opens the repository as a laptop workspace, checks the draft's document there
-and hands it over, and the laptop's pull-request, commit or clone targets apply.
-The two groups are independent, and the save page says when each takes effect.
-
-Keys are shown as stored or missing, from the secret names my-ci returns; no
-value is ever in an answer. A missing key links to my-ci's own tab, where the
-value is entered and stored. A token without `write-config` is discovered only
-at the first refused save: that save keeps the draft, the my-ci group becomes
-read-only for the rest of the process, and the page shows the reason. The editor
-never sends a write to find out a token's scope.
-
-The laptop accepts my-ci's agent contract `1` and contract `2`. Against a my-ci
-that speaks contract `1` it draws and saves contract `1` pipelines only:
-reviewers run in sequence, without a lens, a timeout or a "required" flag, and a
-draft that carries one is refused with the reason rather than written to a my-ci
-that cannot store it. Hosted mode is not widened: it accepts exactly the
-contract number it answers.
-
-If my-ci speaks another contract, cannot be reached, answers `404` because the
-mergeCraft add-on or agent access is off, or refuses the token, the editor works
-as it does without a connection, marks nothing, and the Repositories page shows
-one notice with the reason and what to do. The connection is remembered for the
-life of the process only; the address and the token are not stored between runs.
-
 ## Security model
 
 The server binds the literal `127.0.0.1` and refuses any request whose `Host`
@@ -516,13 +220,6 @@ file, an environment variable, a log line or the process arguments. The page
 takes no filesystem path from the browser: workspaces are named by an id the
 server issued and resolved itself, and repository text is drawn with
 `textContent`, never as HTML.
-
-With `--my-ci`, a second secret, the my-ci agent token, is read once, held as a
-`SecretStr` on the connection and leaves only as the `Authorization` header of a
-request to the one origin given at start. It is removed from the process
-environment before serving and is in no file, log line, response body, printed
-line or child environment; every answer is validated against the contract models
-and drawn as text.
 
 ## What it never does
 
@@ -556,13 +253,5 @@ helpers and the schema-driven forms), `tests/friend/test_runs.py`,
 stops), `tests/friend/test_stages.py` and
 `tests/friend/test_stage_schema_route.py` (the stage table, its summaries and
 the schema route), `tests/friend/test_stage_yaml_routes.py` (YAML render and
-parse), `tests/friend/test_pipeline_keys.py`, `tests/friend/test_library_store.py`
-(the library directory, its modes and its strict reader), `tests/friend/test_templates.py`
-(the four starter templates), `tests/friend/test_apply.py`,
-`tests/friend/test_library_routes.py`, `tests/friend/test_library_target.py`,
-`tests/friend/test_packaging.py`, `tests/friend/test_startup.py`,
-`tests/friend/test_hosted_page.py` (the hosted page's files: no network API of
-their own, the import closure, the headers), `tests/friend/hosted/` (the
-hosted app, the compute API, the recorded answers and
-`test_page_end_to_end.py`, which plays one session against the real app and runs
-the page modules under `node`), and `tests/cli/test_friend_cmd.py`.
+parse), `tests/friend/test_packaging.py`, `tests/friend/test_startup.py`, and
+`tests/cli/test_friend_cmd.py`.

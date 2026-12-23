@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from mergecraft.friend.github import GhCliClient
-from mergecraft.friend.library import default_library_dir
 from mergecraft.friend.runs import RunManager
 
 if TYPE_CHECKING:
@@ -26,73 +25,6 @@ if TYPE_CHECKING:
 
 #: How long one repository's status answer is reused.
 STATUS_TTL_SECONDS = 60.0
-#: How long my-ci's repository list is reused.
-MY_CI_ROWS_TTL_SECONDS = 60.0
-
-
-@dataclass(slots=True)
-class MyCiConnection:
-    """The one my-ci installation this process talks to, and what it has said.
-
-    ``state`` is ``ok``, ``contract-mismatch``, ``not-found``, ``unauthorised``
-    or ``unreachable``. ``writable`` starts ``None``: no write is sent to learn
-    a token's scope, so a ``403`` to a save is what sets it ``False``.
-    """
-
-    origin: str
-    client: Any
-    contract: int | None
-    state: str
-    detail: str | None = None
-    writable: bool | None = None
-    reason: str | None = None
-    _rows: tuple[float, list[dict[str, Any]], bool] | None = None
-
-    @property
-    def contract_one(self) -> bool:
-        """Whether my-ci speaks contract 1, whose shapes this laptop must send it."""
-        return self.contract == 1
-
-    def rows(self) -> list[dict[str, Any]]:
-        """Return my-ci's repository list, reused for :data:`MY_CI_ROWS_TTL_SECONDS`.
-
-        A failed fetch is cached as an empty list for the same window, so one
-        page load makes at most one my-ci attempt instead of one per row.
-        """
-        cached = self._rows
-        if cached is not None and time.monotonic() - cached[0] < MY_CI_ROWS_TTL_SECONDS:
-            return cached[1]
-        from mergecraft.friend.hosted.client import MyCiError
-
-        ok = True
-        try:
-            rows: list[dict[str, Any]] = list(self.client.repos())
-        except MyCiError:
-            rows = []
-            ok = False
-        self._rows = (time.monotonic(), rows, ok)
-        return rows
-
-    def rows_ok(self) -> bool:
-        """Return whether the last repository-list attempt succeeded."""
-        self.rows()
-        return self._rows is not None and self._rows[2]
-
-    def mark(self, repo: str | None) -> dict[str, Any] | None:
-        """Return the ``myCi`` mark for *repo* when my-ci reviews it, else ``None``."""
-        if self.state != "ok" or not repo:
-            return None
-        wanted = repo.lower()
-        for row in self.rows():
-            if str(row.get("repo", "")).lower() != wanted or row.get("review") is not True:
-                continue
-            return {
-                "mode": row.get("mode"),
-                "review": True,
-                "reviewers": row.get("reviewers"),
-                "blockers": list(row.get("blockers") or []),
-            }
-        return None
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -104,9 +36,7 @@ class FriendState:
     workspaces: list[Workspace]
     github: GitHubClient
     clones: dict[str, Workspace]
-    library_dir: Path
     status_cache: dict[str, tuple[float, dict[str, Any]]]
-    my_ci: MyCiConnection | None
     _temporary_root: tempfile.TemporaryDirectory[str] | None
     _remote_seq: int
     runs: RunManager
@@ -120,21 +50,13 @@ class FriendState:
         github: GitHubClient | None = None,
         clones: Mapping[str, Workspace] | None = None,
         runs: RunManager | None = None,
-        library_dir: Path | None = None,
-        my_ci: MyCiConnection | None = None,
     ) -> None:
         object.__setattr__(self, "token", token)
         object.__setattr__(self, "port", port)
         object.__setattr__(self, "workspaces", list(workspaces))
         object.__setattr__(self, "github", github if github is not None else GhCliClient())
         object.__setattr__(self, "clones", dict(clones or {}))
-        object.__setattr__(
-            self,
-            "library_dir",
-            library_dir if library_dir is not None else default_library_dir(),
-        )
         object.__setattr__(self, "status_cache", {})
-        object.__setattr__(self, "my_ci", my_ci)
         object.__setattr__(self, "_temporary_root", None)
         object.__setattr__(self, "_remote_seq", 0)
         object.__setattr__(self, "runs", runs if runs is not None else RunManager())
@@ -199,4 +121,4 @@ class FriendState:
             object.__setattr__(self, "_temporary_root", None)
 
 
-__all__ = ["MY_CI_ROWS_TTL_SECONDS", "STATUS_TTL_SECONDS", "FriendState", "MyCiConnection"]
+__all__ = ["STATUS_TTL_SECONDS", "FriendState"]

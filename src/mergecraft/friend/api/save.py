@@ -10,9 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from mergecraft.cli.init_cmd import config_template, workflow_template
 from mergecraft.config.yaml_unique import safe_load_unique
-from mergecraft.friend.document import DocumentWriteFailed, NoWorkflowFile, check, preview
-from mergecraft.friend.safe_files import PipelineWriteFailed
-from mergecraft.friend.targets import TARGETS, Target, TargetError, TargetOptions, target_named
+from mergecraft.friend.document import check, preview
+from mergecraft.friend.targets import TARGETS, TargetError, TargetOptions, target_named
 from mergecraft.friend.workspaces import GitHubRequestFailed
 
 if TYPE_CHECKING:
@@ -23,7 +22,7 @@ router = APIRouter()
 
 
 class ScaffoldRequest(BaseModel):
-    """Which template to scaffold from: ``default`` or one of the four starter ids."""
+    """Which template to scaffold from (only ``default`` in this plan)."""
 
     template: str = "default"
 
@@ -39,8 +38,6 @@ class SaveTargetRequest(BaseModel):
     target: str
     branch: str | None = None
     title: str | None = None
-    name: str | None = None
-    overwrite: bool = False
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
@@ -62,18 +59,13 @@ def scaffold(request: Request, workspace_id: str, body: ScaffoldRequest) -> Any:
     workspace = _workspace(request, workspace_id)
     if workspace is None:
         return _error(404, "unknown-workspace", "unknown workspace")
+    if body.template != "default":
+        return _error(404, "unknown-template", "only the default template is available")
     if workspace.config_path.is_file():
         return _error(409, "has-config", "this workspace already has a configuration")
     loaded = safe_load_unique(config_template()) or {}
     if not isinstance(loaded, dict):
         return _error(500, "template", "the configuration template is not a mapping")
-    if body.template != "default":
-        from mergecraft.friend.library import apply as apply_pipeline
-        from mergecraft.friend.templates import resolve, template_ids
-
-        if body.template not in template_ids():
-            return _error(404, "unknown-template", f"unknown template {body.template!r}")
-        loaded = apply_pipeline(loaded, resolve(body.template, workspace)["pipeline"])
     workspace.overlay["workflow_text"] = workflow_template()
     return {"document": loaded}
 
@@ -98,26 +90,12 @@ def save_workspace(request: Request, workspace_id: str, body: SaveTargetRequest)
     workspace = _workspace(request, workspace_id)
     if workspace is None:
         return _error(404, "unknown-workspace", "unknown workspace")
+    if body.wire_workflow:
+        return _error(400, "feature-unavailable", "workflow wiring arrives with a later release")
     target = target_named(body.target)
     if target is None:
         return _error(400, "unknown-target", f"unknown save target {body.target!r}")
-    try:
-        return _run_save(request, workspace, body, target)
-    except (DocumentWriteFailed, PipelineWriteFailed) as exc:
-        return _error(500, "write-failed", str(exc))
-    except OSError:
-        # A read or a GitHub call failed for a reason of its own; do not claim the
-        # pipeline files are unchanged when the failure was not a write.
-        return _error(500, "save-failed", "the save could not be completed; reload the page")
 
-
-def _run_save(
-    request: Request,
-    workspace: Workspace,
-    body: SaveTargetRequest,
-    target: Target,
-) -> Any:
-    """Validate the document and hand it to *target*; unsafe paths escape to the route."""
     errors = [item for item in check(workspace, body.document) if item["severity"] == "error"]
     if errors:
         return JSONResponse(
@@ -131,23 +109,7 @@ def _run_save(
             status_code=422,
         )
 
-    try:
-        previewed = preview(workspace, body.document, wire_workflow=body.wire_workflow)
-    except NoWorkflowFile:
-        return _error(409, "no-workflow", "this workspace has no workflow file")
-    wiring_errors = [item for item in previewed["issues"] if item["severity"] == "error"]
-    if wiring_errors:
-        return JSONResponse(
-            {
-                "error": {
-                    "code": "invalid-document",
-                    "message": "the document has errors and cannot be saved",
-                },
-                "issues": wiring_errors,
-            },
-            status_code=422,
-        )
-    files = list(previewed["files"])
+    files = list(preview(workspace, body.document)["files"])
     available, reason = target.probe(workspace, _state(request))
     if not available:
         return _error(409, "target-unavailable", reason or "this target cannot be used")
@@ -157,14 +119,7 @@ def _run_save(
             workspace,
             _state(request),
             files,
-            TargetOptions(
-                branch=body.branch,
-                title=body.title,
-                hashes=dict(body.hashes),
-                name=body.name,
-                overwrite=body.overwrite,
-                document=body.document,
-            ),
+            TargetOptions(branch=body.branch, title=body.title, hashes=dict(body.hashes)),
         )
     except TargetError as exc:
         return _error(exc.status, exc.code, exc.message)
