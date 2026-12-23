@@ -1217,7 +1217,7 @@ def _split_policy(base: str) -> Any:
     return _base_review(base).split_review
 
 
-def require_manual_split(base: str, *, parts: int, carry: bool) -> None:
+def require_manual_split(base: str, *, parts: int, carry: bool) -> Any:
     """Validate an explicit split against the target base before using any earlier run."""
     policy = _split_policy(base)
     if policy.mode == "off":
@@ -1238,6 +1238,7 @@ def require_manual_split(base: str, *, parts: int, carry: bool) -> None:
             f"but review.splitReview.maxRuns is {policy.max_runs}"
         )
         raise SplitReviewError(msg)
+    return policy
 
 
 def _reviewed_diff(*, base: str, merge_base: str, head: str, review: Any = None) -> Any:
@@ -2937,7 +2938,9 @@ def _cmd_admit(args: argparse.Namespace) -> int:
 
 def _cmd_plan(args: argparse.Namespace) -> int:
     base = _git("rev-parse", "--verify", "--end-of-options", f"{args.base}^{{commit}}").strip()
-    require_manual_split(base, parts=args.parts, carry=bool(args.carry_from or args.carry_run))
+    policy = require_manual_split(
+        base, parts=args.parts, carry=bool(args.carry_from or args.carry_run)
+    )
     earlier = None
     if args.carry_from:
         earlier = load_earlier(
@@ -2953,9 +2956,9 @@ def _cmd_plan(args: argparse.Namespace) -> int:
         change_id=args.change_id,
         earlier=earlier,
     )
-    policy = _split_policy(base)
-    plan["max_runs"] = policy.max_runs
-    plan["estimated_runs"] = len(plan["parts"]) + 1
+    if policy is not None:
+        plan["max_runs"] = policy.max_runs
+        plan["estimated_runs"] = len(plan["parts"]) + 1
     if args.only:
         plan["trial"] = True
     Path(args.out).write_text(json.dumps(plan), encoding="utf-8")
