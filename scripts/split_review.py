@@ -245,7 +245,7 @@ def manifest_digest(manifest: Mapping[str, Any]) -> str:
     return hashlib.sha256(_canonical_json(manifest).encode("utf-8")).hexdigest()
 
 
-def _trusted_manifest(plan: Mapping[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
+def _validated_manifest(plan: Mapping[str, Any]) -> tuple[dict[str, Any] | None, str | None]:
     """Validate the plan's trusted manifest before using it as a gate input."""
     manifest = plan.get("manifest")
     if not isinstance(manifest, dict):
@@ -305,7 +305,7 @@ def _trusted_manifest(plan: Mapping[str, Any]) -> tuple[dict[str, Any] | None, s
 
 def integration_request(plan: Mapping[str, Any], records: Mapping[int, object]) -> dict[str, Any]:
     """Return the trusted, request-bound integration input for one plan and its parts."""
-    manifest, problem = _trusted_manifest(plan)
+    manifest, problem = _validated_manifest(plan)
     if problem is not None or manifest is None:
         raise SplitReviewError(problem or "the plan has no trusted crossing manifest")
     head = plan.get("head_sha")
@@ -807,7 +807,7 @@ def check_integration(
     plan: Mapping[str, Any], records: Mapping[int, object], integration: object
 ) -> IntegrationCheck:
     """Validate one recorded integration run against the trusted plan and parts."""
-    manifest, problem = _trusted_manifest(plan)
+    manifest, problem = _validated_manifest(plan)
     if problem is not None or manifest is None:
         return IntegrationCheck(
             [problem or "the plan has no trusted crossing manifest"], [], [], []
