@@ -204,10 +204,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   return the field location and message without repeating submitted input, and a
   launch from a subdirectory opens the git root.
 - A configured enterprise `caFile` now reaches git and the trusted client stack
-  through a generated bundle in the run's temporary directory (the default CAs
-  plus the configured certificate), while `NODE_EXTRA_CA_CERTS` keeps the
-  configured file alone. The bundle is removed with the run directory, and an
-  unreadable CA file is a configuration error.
+  through a generated bundle in a protected root-owned directory outside the
+  agent-writable run directory (the default CAs plus the configured
+  certificate), while `NODE_EXTRA_CA_CERTS` keeps the configured file alone.
+  The bundle is removed with the run, and an unreadable CA file is a
+  configuration error.
 - The automatic retry of a split-review part no longer replaces a record that holds a
   change request, or a Critical or Major finding or draft note, when that part also left
   lines unread. The combined review stays incomplete and cannot approve.

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import stat
 import tempfile
 from contextvars import ContextVar
 from pathlib import Path
@@ -111,8 +112,22 @@ def _remove_ca_bundle() -> None:
     _cleanup_bundle(bundle, bundle_dir)
 
 
+def _protected_bundle_parent() -> Path:
+    """Return a root-owned or sticky parent the dropped-UID agent cannot rename in."""
+    if os.name == "posix":
+        candidate = Path("/tmp")
+        try:
+            info = candidate.stat()
+        except OSError:
+            pass
+        else:
+            if stat.S_ISDIR(info.st_mode) and info.st_mode & stat.S_ISVTX:
+                return candidate
+    return Path(tempfile.gettempdir())
+
+
 def _write_ca_bundle(ca_path: Path) -> tuple[Path, Path]:
-    """Write default CAs plus *ca_path* in a root-owned readable directory under the run temp."""
+    """Write default CAs plus *ca_path* in a root-owned directory outside the agent temp."""
     try:
         custom = ca_path.read_bytes()
     except OSError as exc:
@@ -120,12 +135,9 @@ def _write_ca_bundle(ca_path: Path) -> tuple[Path, Path]:
         raise CustomCAError(msg) from exc
     parts = [part.rstrip(b"\n") for part in (default_ca_pem(), custom) if part.strip()]
     payload = b"\n".join(parts) + b"\n"
-    from mergecraft.utils.git_setup import create_temp_directory, created_temp_directory
-
-    existing = created_temp_directory()
-    run_temp = Path(existing) if existing else Path(create_temp_directory())
-    run_temp.mkdir(parents=True, exist_ok=True)
-    bundle_dir = Path(tempfile.mkdtemp(prefix="mergecraft-ca-", dir=str(run_temp)))
+    bundle_dir = Path(
+        tempfile.mkdtemp(prefix="mergecraft-ca-", dir=str(_protected_bundle_parent()))
+    )
     try:
         os.chmod(bundle_dir, 0o755)
         descriptor, name = tempfile.mkstemp(
@@ -193,6 +205,9 @@ def bind_enterprise_from_settings(
         previous_dir = _CA_BUNDLE_DIR
         _CA_BUNDLE = bundle
         _CA_BUNDLE_DIR = bundle_dir
+        from mergecraft.utils.git_setup import register_temp_cleanup
+
+        register_temp_cleanup(_remove_ca_bundle)
         set_git_ssl_cainfo(str(bundle))
         os.environ["SSL_CERT_FILE"] = str(bundle)
         os.environ["REQUESTS_CA_BUNDLE"] = str(bundle)

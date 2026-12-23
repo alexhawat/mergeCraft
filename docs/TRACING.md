@@ -963,6 +963,7 @@ A trusted `enterprise.caFile` is validated and written into a generated trust
 bundle with the default CAs for Python and git (`SSL_CERT_FILE`,
 `REQUESTS_CA_BUNDLE`, `GIT_SSL_CAINFO`); `NODE_EXTRA_CA_CERTS` keeps the
 configured file alone because Node adds it to its own trust store. The bundle
-lives in the run's temporary directory and is removed with it. Existing Node CA
-and the already-supported uppercase proxy variables are forwarded into the
-restricted agent environment.
+lives in a protected directory the dropped-UID agent can read but cannot
+modify, outside the agent-writable run directory, and is removed with the run.
+Existing Node CA and the already-supported uppercase proxy variables are
+forwarded into the restricted agent environment.
