@@ -643,6 +643,25 @@ def test_boundary_corpus_has_no_normalized_seed_clones() -> None:
     assert len(set(normalized_payloads)) == len(corpus.cases) == 40
 
 
+def test_corpus_rejects_normalized_clone() -> None:  # honesty: allow text-only validation
+    module = _rollout()
+    payload = _corpus_payload()
+    cases = payload.get("cases")
+    assert isinstance(cases, list)
+    clone = copy.deepcopy(cases[0])
+    assert isinstance(clone, dict)
+    clone["id"] = clone["id"] + "-renamed-clone"
+    for key in ("diff", "seeded_interaction"):
+        text = clone[key]
+        clone[key] = text.replace("2", "7").replace("1", "9")
+    for item in clone["files"]:
+        item["content"] = item["content"].replace("2", "7").replace("1", "9")
+    payload["cases"] = [*cases, clone]
+    corpus = module.BoundaryCorpus.model_validate(payload)
+    with pytest.raises(module.RolloutValidationError, match=r"normalized|clone|repeat"):
+        module.validate_boundary_corpus(corpus)
+
+
 def test_boundary_case_diffs_apply_to_recorded_base_files() -> None:
     _rollout()
     corpus = _corpus()
