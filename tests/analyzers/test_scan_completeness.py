@@ -61,6 +61,9 @@ def test_report_shape(parser: str, clean: str, tmp_path: Path) -> None:
     manifest = next((m for m in load_catalog() if m.parser == parser), get_manifest("ruff"))
     parse = get_parser(parser)
     assert parse(clean, manifest=manifest, repo_root=tmp_path) == []
+    if parser in {"mypy_json", "buf_native", "trufflehog_jsonl", "cargo_deny_json", "rustc_json"}:
+        with pytest.raises(ValueError, match=r"."):
+            parse("[]", manifest=manifest, repo_root=tmp_path)
     for raw in ("{}", '{"error":"x"}', "null", "[1]", '{"Results":"x"}', '{"results":{}}'):
         with pytest.raises(ValueError, match=r"."):
             parse(raw, manifest=manifest, repo_root=tmp_path)
@@ -81,6 +84,13 @@ def test_missing_selected_tool_is_named(status: str) -> None:
     ctx: Any = SimpleNamespace(tool_state=SimpleNamespace(analyzer_run=state))
     assert catalog_scan_status(state) == "incomplete"
     assert _catalog_unavailable_banner(ctx) == "analyzers: incomplete (mypy)"
+
+
+def test_invalid_row_cannot_create_empty_path(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="empty finding path"):
+        get_parser("ruff_json")(
+            '[{"message":"missing filename"}]', manifest=get_manifest("ruff"), repo_root=tmp_path
+        )
 
 
 def test_withheld_hit_is_named_without_its_contents(tmp_path: Path) -> None:

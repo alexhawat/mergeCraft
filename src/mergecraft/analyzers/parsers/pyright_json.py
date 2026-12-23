@@ -24,9 +24,6 @@ if TYPE_CHECKING:
 def parse_pyright_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) -> list[Finding]:
     payload = json.loads(raw)
     require_fields(payload, generalDiagnostics=list)
-    if not isinstance(payload, dict):
-        msg = "pyright JSON output must be an object"
-        raise ValueError(msg)
 
     category = taxonomy_category(manifest)
     findings: list[Finding] = []

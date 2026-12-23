@@ -252,7 +252,9 @@ def _run_oasdiff(
                     or plan.reason
                     or f"skipped {manifest.id}: provisioning failed"
                 )
-                return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
+                return AdapterRunResult(
+                    findings=[], skipped=True, skip_reason=reason, could_not_run=True
+                )
         binary = provisioned.argv[0] if provisioned.argv else "oasdiff"
         argv = (binary, "breaking", "--format", "json", str(base_path), str(head_path))
         run = _run_argv(
@@ -326,7 +328,7 @@ def _run_squawk(
     provisioned, provision_failure = _provision_plan(plan, manifest=manifest, repo_root=repo_root)
     if provisioned is None:
         reason = provision_failure or plan.reason or f"skipped {manifest.id}: provisioning failed"
-        return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
+        return AdapterRunResult(findings=[], skipped=True, skip_reason=reason, could_not_run=True)
 
     binary = provisioned.argv[0] if provisioned.argv else "squawk"
     argv = (binary, "--reporter=json", "--assume-in-transaction", *paths)
@@ -418,7 +420,9 @@ def _run_buf(
                     or plan.reason
                     or f"skipped {manifest.id}: provisioning failed"
                 )
-                return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
+                return AdapterRunResult(
+                    findings=[], skipped=True, skip_reason=reason, could_not_run=True
+                )
         binary = provisioned.argv[0] if provisioned.argv else "buf"
         breaking_argv = (
             binary,

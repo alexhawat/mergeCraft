@@ -26,9 +26,6 @@ _ESLINT_SEVERITY: dict[int, str] = {1: "warning", 2: "error"}
 def parse_eslint_json(raw: str, *, manifest: AnalyzerManifest, repo_root: Path) -> list[Finding]:
     payload = json.loads(raw)
     require_rows(payload)
-    if not isinstance(payload, list):
-        msg = "eslint JSON output must be an array"
-        raise ValueError(msg)
 
     category = taxonomy_category(manifest)
     findings: list[Finding] = []

@@ -27,9 +27,6 @@ def parse_shellcheck_json(
     _ = repo_root
     payload = json.loads(raw)
     require_rows(payload)
-    if not isinstance(payload, list):
-        msg = "shellcheck JSON output must be an array"
-        raise ValueError(msg)
 
     category = taxonomy_category(manifest)
     findings: list[Finding] = []

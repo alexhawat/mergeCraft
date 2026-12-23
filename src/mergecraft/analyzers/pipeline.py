@@ -622,6 +622,7 @@ def run_analyzer_pipeline(
                                 id=manifest.id,
                                 status="failed" if result.findings else "passed",
                                 reason=result.pass_reason,
+                                could_not_run=result.could_not_run,
                                 finding_count=findings_count,
                             )
                         )
