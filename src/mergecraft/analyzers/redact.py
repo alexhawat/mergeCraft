@@ -89,10 +89,10 @@ _KEPT_URL_USERS: frozenset[str] = frozenset({"git", "x-access-token"})
 _KEPT_URL_USERINFO_RE: Pattern[str] = re.compile(
     r"""[A-Za-z][A-Za-z0-9+.-]*://(?:"""
     + "|".join(re.escape(user) for user in sorted(_KEPT_URL_USERS))
-    + r""")@[^\s'"<>]+"""
+    + r""")@"""
 )
 _AUTHORIZATION_BASIC_PATTERN: Pattern[str] = re.compile(
-    r"""(?i)(?P<prefix>["']?\b(?:proxy-)?authorization["']?[ \t]*:[ \t]*["']?basic[ \t]+)"""
+    r"""(?i)(?P<prefix>["']?\b(?:proxy-)?authorization["']?[ \t]*:[ \t]*["']?basic[ \t]+["']?)"""
     r"""(?P<value>[^\s'"<>]+)"""
 )
 # A lone user value before ``@`` in a URL is redacted whatever its entropy,
@@ -943,25 +943,24 @@ _PATTERN_REDACTORS: dict[Pattern[str], Callable[[re.Match[str]], str]] = {
 }
 
 _ShellToken = tuple[str, str, int, int]
-_CONTROL_OPERATORS: frozenset[str] = frozenset({";", "&", "&&", "||", "|", "(", ")"})
-_COMMAND_NAMES: frozenset[str] = frozenset(
-    {
-        "curl",
-        "mysql",
-        "mysqldump",
-        "mariadb",
-        "docker",
-        "podman",
-        "helm",
-        "az",
-        "sshpass",
-        "redis-cli",
-        "mongosh",
-        "smbclient",
-    }
-)
+_CONTROL_OPERATORS: frozenset[str] = frozenset({";", "&", "&&", "||", "|", "|&", "(", ")"})
+# command -> (required subcommand tokens, password flag, value may be separated)
+_COMMAND_RULES: dict[str, tuple[tuple[str, ...], str, bool]] = {
+    "docker": (("login",), "-p", True),
+    "podman": (("login",), "-p", True),
+    "helm": (("registry", "login"), "-p", True),
+    "az": (("login",), "-p", True),
+    "sshpass": ((), "-p", True),
+    "mongosh": ((), "-p", True),
+    "mysql": ((), "-p", False),
+    "mysqldump": ((), "-p", False),
+    "mariadb": ((), "-p", False),
+    "redis-cli": ((), "-a", True),
+    "smbclient": ((), "-U", True),
+}
+_COMMAND_NAMES: frozenset[str] = frozenset({"curl", *_COMMAND_RULES})
 _COMMAND_MENTION_RE: Pattern[str] = re.compile(
-    r"(?<![\w./-])(?:" + "|".join(sorted(_COMMAND_NAMES)) + r")\b"
+    r"(?<![\w.-])(?:" + "|".join(sorted(_COMMAND_NAMES)) + r")\b"
 )
 _ENV_ASSIGNMENT_RE: Pattern[str] = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
@@ -1039,31 +1038,30 @@ def _command_candidates(words: list[_ShellToken], names: frozenset[str]) -> list
     ]
 
 
-def _redacted_option_value(raw: str, *, userinfo: bool) -> str:
-    return _redact_cli_userinfo_value(raw) if userinfo else _redact_option_token(raw)
-
-
 def _add_flag_edits(
     args: list[_ShellToken],
     edits: list[tuple[int, int, str]],
     *,
     flag: str,
     allow_separate: bool,
-    userinfo: bool = False,
 ) -> None:
     for index, (_kind, text, start, end) in enumerate(args):
-        if text.startswith("--") or not text.startswith("-"):
+        quote = text[0] if len(text) >= 2 and text[0] in "'\"" and text[-1] == text[0] else ""
+        inner = text[1:-1] if quote else text
+        if inner.startswith("--") or not inner.startswith(flag):
             continue
-        if text.startswith(flag) and len(text) > len(flag):
-            raw = text[len(flag) :]
-            edits.append((start + len(flag), end, _redacted_option_value(raw, userinfo=userinfo)))
+        if len(inner) > len(flag):
+            raw = inner[len(flag) :]
+            value_start = start + len(quote) + len(flag)
+            value_end = end - len(quote)
+            edits.append((value_start, value_end, _redact_option_token(raw)))
             continue
-        if text != flag or not allow_separate or index + 1 >= len(args):
+        if not allow_separate or index + 1 >= len(args):
             continue
         _next_kind, next_text, next_start, next_end = args[index + 1]
         if next_text.startswith("-"):
             continue
-        edits.append((next_start, next_end, _redacted_option_value(next_text, userinfo=userinfo)))
+        edits.append((next_start, next_end, _redact_option_token(next_text)))
 
 
 def _add_curl_edits(
@@ -1115,6 +1113,15 @@ def _add_echo_or_printf_edits(
         edits.append((start, end, _redact_option_token(text)))
 
 
+def _has_subcommand(texts: list[str], required: tuple[str, ...]) -> bool:
+    if not required:
+        return True
+    width = len(required)
+    return any(
+        tuple(texts[index : index + width]) == required for index in range(len(texts) - width + 1)
+    )
+
+
 def _command_segment_edits(
     tokens: list[_ShellToken],
     edits: list[tuple[int, int, str]],
@@ -1124,32 +1131,19 @@ def _command_segment_edits(
     if not candidates:
         return False
     command_index, base = candidates[-1]
-    password_stdin = False
     args = words[command_index + 1 :]
     texts = [token[1] for token in args]
     if base == "curl":
         _add_curl_edits(args, edits)
-    elif base in {"docker", "podman"}:
-        if texts and texts[0] == "login":
-            _add_flag_edits(args, edits, flag="-p", allow_separate=True)
-            password_stdin = "--password-stdin" in texts[1:]
-    elif base == "helm":
-        if len(texts) >= 2 and texts[0] == "registry" and texts[1] == "login":
-            _add_flag_edits(args, edits, flag="-p", allow_separate=True)
-            password_stdin = "--password-stdin" in texts[1:]
-    elif base == "az":
-        if texts and texts[0] == "login":
-            _add_flag_edits(args, edits, flag="-p", allow_separate=True)
-            password_stdin = "--password-stdin" in texts[1:]
-    elif base in {"sshpass", "mongosh"}:
-        _add_flag_edits(args, edits, flag="-p", allow_separate=True)
-    elif base in {"mysql", "mysqldump", "mariadb"}:
-        _add_flag_edits(args, edits, flag="-p", allow_separate=False)
-    elif base == "redis-cli":
-        _add_flag_edits(args, edits, flag="-a", allow_separate=True)
-    elif base == "smbclient":
-        _add_flag_edits(args, edits, flag="-U", allow_separate=True)
-    return password_stdin
+        return False
+    rule = _COMMAND_RULES.get(base)
+    if rule is None:
+        return False
+    required, flag, allow_separate = rule
+    if not _has_subcommand(texts, required):
+        return False
+    _add_flag_edits(args, edits, flag=flag, allow_separate=allow_separate)
+    return base in {"docker", "podman"} and "--password-stdin" in texts
 
 
 def _redact_command_line(line: str) -> str:
@@ -1162,14 +1156,12 @@ def _redact_command_line(line: str) -> str:
         password_stdin = _command_segment_edits(segment_tokens, edits)
         if not password_stdin:
             continue
-        for token_index, token in enumerate(segment_tokens):
-            if token[0] != "op" or token[1] != "<<<":
-                continue
-            for later in segment_tokens[token_index + 1 :]:
+        for token_index, token in enumerate(segment_tokens[:-1]):
+            if token[0] == "op" and token[1] == "<<<":
+                later = segment_tokens[token_index + 1]
                 if later[0] == "word":
                     edits.append((later[2], later[3], _redact_option_token(later[1])))
-                    break
-        if index > 0 and before_op == "|":
+        if index > 0 and before_op in {"|", "|&"}:
             prev_tokens, _prev_op = segments[index - 1]
             prev_words = [token for token in prev_tokens if token[0] == "word"]
             for prev_index, prev_base in reversed(
