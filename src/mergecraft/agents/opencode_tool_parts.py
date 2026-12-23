@@ -51,7 +51,14 @@ def _record_opencode_bash(tool_state: ToolState | None, part: object) -> None:
         else None,
         output=str(state.get("output") or ""),
         failed=state.get("status") == "error",
+        output_cut=_metadata_truncated(metadata),
     )
+
+
+def _metadata_truncated(metadata: object) -> bool:
+    """Return whether a part's metadata says its output was cut (2.x nests its own)."""
+    nested = metadata.get("metadata") if isinstance(metadata, dict) else None
+    return any(isinstance(m, dict) and bool(m.get("truncated")) for m in (metadata, nested))
 
 
 def _opencode_read_span(state: Mapping[str, object]) -> tuple[int, int] | None:
@@ -62,10 +69,7 @@ def _opencode_read_span(state: Mapping[str, object]) -> tuple[int, int] | None:
     header = _OPENCODE_READ_HEADER_RE.match(output) if isinstance(output, str) else None
     if header is not None:
         return int(header.group("start")), int(header.group("end"))
-    metadata = state.get("metadata")
-    # 2.x nests the tool's own metadata one level down.
-    nested = metadata.get("metadata") if isinstance(metadata, dict) else None
-    truncated = any(isinstance(m, dict) and m.get("truncated") for m in (metadata, nested))
+    truncated = _metadata_truncated(state.get("metadata"))
     tool_input = state.get("input")
     ranged = isinstance(tool_input, dict) and (
         tool_input.get("offset") is not None or tool_input.get("limit") is not None

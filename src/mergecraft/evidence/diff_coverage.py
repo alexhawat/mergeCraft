@@ -75,6 +75,8 @@ _COMPOUND_SHELL_SYNTAX: Final[tuple[str, ...]] = ("|", ">", "<", ";", "&&", "||"
 # tracker cannot name, and ``cat-file -t|-s|-e`` prints no content at all, so
 # only ``show`` earns whole-file credit.
 _WHOLE_FILE_GIT_SUBCOMMANDS: Final[frozenset[str]] = frozenset({"show"})
+# Options of a whole-file reader that keep one output line per file line.
+_LINE_KEEPING_OPTIONS: Final[frozenset[str]] = frozenset({"-n", "--number", "-p", "--plain"})
 # ``nl`` options that take a value, so the operand parser does not read it as a path.
 _NL_VALUE_OPTIONS: Final[frozenset[str]] = frozenset(
     {
@@ -527,6 +529,34 @@ def _read_paths(command: str | None) -> list[str]:
     return operands
 
 
+def cut_output_span(call: ToolCallRecord, command: str) -> tuple[int, int | None] | None:
+    """Return the file span a call printed line by line, when its output was cut.
+
+    ``(start, None)`` runs to the end of the file. ``None`` means an output line
+    cannot be mapped onto a line of one file: several files or ranges, an option
+    that adds or drops lines, or a command that prints a subset.
+    """
+    if call.tool == "git":
+        return (1, None) if len(call.paths) == 1 and _git_whole_file_read(call) else None
+    if call.tool != "shell":
+        return None
+    span = command_line_span(command)
+    argv = shlex.split(command) if span != (0, 0) else []
+    if not argv:
+        return None
+    tool = argv[0].rsplit("/", maxsplit=1)[-1]
+    if span is None and tool != "nl":
+        options = {token for token in argv[1:] if token.startswith("-")}
+        if options - _LINE_KEEPING_OPTIONS or len(argv) - 1 - len(options) != 1:
+            return None
+        return (1, None)
+    if len(_read_paths(command)) != 1:
+        return None
+    if tool == "sed" and sum(token in {"-e", "--expression"} for token in argv) > 1:
+        return None
+    return (1, None) if span is None else span
+
+
 def _normalize_path(value: str) -> str:
     """Normalize a path for comparison without requiring it to exist."""
     return value.replace("\\", "/").rstrip("/")
@@ -564,7 +594,8 @@ def _diff_read_range(
     named = any(_normalize_path(item) == target for item in candidates)
     if not named and (not call.command or target not in call.command):
         return None
-    span = command_line_span(call.command)
+    # A row carries its own span when the output of the read was cut.
+    span = call.diff_read if call.diff_read is not None else command_line_span(call.command)
     if span is None:
         return LineRange(1, max(total_diff_lines, 1))
     start, end = span

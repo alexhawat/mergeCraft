@@ -13,7 +13,11 @@ from typing import TYPE_CHECKING, Final, Literal
 
 from loguru import logger
 
-from mergecraft.analyzers.adapters import AdapterRunResult
+from mergecraft.analyzers.adapters import (
+    AdapterRunResult,
+    AnalyzerTimedOutError,
+    timed_out_result,
+)
 from mergecraft.analyzers.execution import (
     finalize_plan,
     provision_resolved_plan,
@@ -332,6 +336,8 @@ def _run_osv_scan(
         return sandbox_skip_findings(sandbox), sandbox.skip_reason, None
 
     outcome = run_plan(finalized, sandbox_context=sandbox.context)
+    if outcome.status == "timed_out":
+        raise AnalyzerTimedOutError(outcome.output)
     if not outcome.ran:
         return [], outcome.output, None
 
@@ -381,6 +387,8 @@ def _run_trivy_and_parse(
     last_error: ValueError | None = None
     for attempt in range(1, _TRIVY_MAX_ATTEMPTS + 1):
         outcome = run_plan(finalized, sandbox_context=sandbox_context)
+        if outcome.status == "timed_out":
+            raise AnalyzerTimedOutError(outcome.output)
         if not outcome.ran:
             return [], "", outcome.output
 
@@ -585,18 +593,33 @@ def _scan_side(
             )
             if err and not fs_findings:
                 return [], err, None
-            config_findings, _ = _run_trivy_config(
-                manifest=manifest,
-                repo_root=snapshot,
-                iac_files=_iac_files(files),
-                tier=tier,
-                allow_repo_binaries=allow_repo_binaries,
-            )
+            try:
+                config_findings, _ = _run_trivy_config(
+                    manifest=manifest,
+                    repo_root=snapshot,
+                    iac_files=_iac_files(files),
+                    tier=tier,
+                    allow_repo_binaries=allow_repo_binaries,
+                )
+            except AnalyzerTimedOutError as exc:
+                raise AnalyzerTimedOutError(str(exc), fs_findings) from exc
             return fs_findings + config_findings, None, None
         msg = f"unsupported differential tool: {tool_id}"
         raise ValueError(msg)
     finally:
         shutil.rmtree(snapshot, ignore_errors=True)
+
+
+def _timed_out_scan(
+    tool_id: str, error: AnalyzerTimedOutError, head_findings: list[Finding]
+) -> AdapterRunResult:
+    """Report a scan with a side that timed out, keeping what the head side showed."""
+    return replace(
+        timed_out_result(tool_id, str(error)),
+        findings=[
+            item.model_copy(update={"introduced_by_pr": "unknown"}) for item in head_findings
+        ],
+    )
 
 
 def run_differential_scan(
@@ -625,14 +648,17 @@ def run_differential_scan(
         # skip duplicate network scans that can flake under parallel xdist.
         return AdapterRunResult(findings=[])
 
-    head_findings, head_err, head_pass_reason = _scan_side(
-        tool_id,
-        manifest=manifest,
-        repo_root=repo_root,
-        files=head_files,
-        tier=tier,
-        allow_repo_binaries=allow_repo_binaries,
-    )
+    try:
+        head_findings, head_err, head_pass_reason = _scan_side(
+            tool_id,
+            manifest=manifest,
+            repo_root=repo_root,
+            files=head_files,
+            tier=tier,
+            allow_repo_binaries=allow_repo_binaries,
+        )
+    except AnalyzerTimedOutError as exc:
+        return _timed_out_scan(tool_id, exc, exc.findings)
     if head_err:
         if head_findings:
             return AdapterRunResult(
@@ -643,14 +669,17 @@ def run_differential_scan(
         logger.info("{}", head_err)
         return AdapterRunResult(findings=[], skipped=True, skip_reason=head_err)
 
-    base_findings, base_err, _ = _scan_side(
-        tool_id,
-        manifest=manifest,
-        repo_root=repo_root,
-        files=base_files,
-        tier=tier,
-        allow_repo_binaries=allow_repo_binaries,
-    )
+    try:
+        base_findings, base_err, _ = _scan_side(
+            tool_id,
+            manifest=manifest,
+            repo_root=repo_root,
+            files=base_files,
+            tier=tier,
+            allow_repo_binaries=allow_repo_binaries,
+        )
+    except AnalyzerTimedOutError as exc:
+        return _timed_out_scan(tool_id, exc, head_findings)
     if base_err and not base_findings and not head_findings:
         return AdapterRunResult(
             findings=base_findings,
