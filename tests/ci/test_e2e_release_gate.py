@@ -222,59 +222,72 @@ def test_release_graph_executes_required_e2e_for_allowed_events(event: str, ref:
     assert not _condition(job(load_workflow("e2e.yml"), "e2e-nightly")["if"], context)
 
 
-def _graph_outcome(
-    *, failed_job: str, failure: str, event: str, ref: str, e2e_result: str | None = None
-) -> dict[str, str]:
-    """Simulate Actions' implicit success gate across the real `needs` DAG."""
-    ci = load_workflow("ci-cd.yml")
-    base_context: dict[str, object] = {
+_RELEASE_JOBS: tuple[str, ...] = (
+    "verify",
+    "e2e-gate",
+    "build-images",
+    "sbom-scan",
+    "sign-attest",
+    "verify-images",
+    "publish-canonical",
+    "promote",
+)
+_PUBLISHING_JOBS = _RELEASE_JOBS[3:]
+
+
+def _event_context(event: str, ref: str) -> dict[str, object]:
+    """The `github` values Actions supplies; `workflow_run` follows a green push to main."""
+    after_ci = event == "workflow_run"
+    return {
         "github.event_name": event,
         "github.ref": ref,
-        "github.event.workflow_run.event": "",
-        "github.event.workflow_run.head_branch": "",
-        "github.event.workflow_run.conclusion": "",
+        "github.event.workflow_run.event": "push" if after_ci else "",
+        "github.event.workflow_run.head_branch": "main" if after_ci else "",
+        "github.event.workflow_run.conclusion": "success" if after_ci else "",
         "cancelled": False,
     }
+
+
+def _job_runs(name: str, context: dict[str, object], results: dict[str, str]) -> bool:
+    """Decide whether Actions starts *name*, given the results of every earlier job.
+
+    A condition without a status function gets an implicit `success()`, which is
+    false when any ancestor was skipped, not only a direct need.
+    """
+    ci = load_workflow("ci-cd.yml")
+    expression = str(job(ci, name).get("if") or "")
+    assert "always(" not in expression, (  # honesty: allow DAG invariant
+        "publishing cannot bypass failed dependencies"
+    )
+    ancestors: set[str] = set()
+    pending = as_list(job(ci, name).get("needs"))
+    direct = set(pending)
+    while pending:
+        parent = pending.pop()
+        if parent not in ancestors:
+            ancestors.add(parent)
+            pending.extend(as_list(job(ci, parent).get("needs")))
+    # Only a direct need is readable through the `needs` context.
+    scope = {**context, **{f"needs.{parent}.result": results[parent] for parent in direct}}
+    eligible = _condition(expression, scope) if expression else True
+    if any(marker in expression for marker in ("success(", "failure(", "cancelled(")):
+        return eligible
+    return eligible and all(results[parent] == "success" for parent in ancestors)
+
+
+def _graph_outcome(*, failed_job: str, failure: str, event: str, ref: str) -> dict[str, str]:
+    """Simulate the release jobs across the real `needs` DAG."""
+    context = _event_context(event, ref)
     results: dict[str, str] = {}
-    for name in (
-        "verify",
-        "e2e-gate",
-        "build-images",
-        "sbom-scan",
-        "sign-attest",
-        "verify-images",
-        "publish-canonical",
-        "promote",
-    ):
-        spec = job(ci, name)
+    for name in _RELEASE_JOBS:
         if name == failed_job:
             results[name] = failure
-            continue
-        assert "always(" not in str(spec.get("if", "")), (  # honesty: allow DAG invariant
-            "publishing cannot bypass failed dependencies"
-        )
-        context = {
-            **base_context,
-            "needs.verify.result": results.get("verify", "success"),
-            "needs.e2e-gate.result": (
-                e2e_result
-                if name == "build-images" and e2e_result is not None
-                else results.get("e2e-gate", "success")
-            ),
-        }
-        success = all(results[parent] == "success" for parent in as_list(spec.get("needs")))
-        expression = str(spec["if"]) if spec.get("if") else ""
-        eligible = _condition(expression, context) if expression else True
-        # A status-check function replaces Actions' implicit `success()`.
-        has_status_check = any(
-            marker in expression for marker in ("always(", "success(", "failure(", "cancelled(")
-        )
-        results[name] = (
-            "success" if (eligible if has_status_check else success and eligible) else "skipped"
-        )
+        else:
+            results[name] = "success" if _job_runs(name, context, results) else "skipped"
     return results
 
 
+@pytest.mark.parametrize("event", ["push", "workflow_run", "workflow_dispatch"])
 @pytest.mark.parametrize("failure", ["failure", "cancelled", "skipped"])
 @pytest.mark.parametrize(
     "failed_job",
@@ -288,28 +301,71 @@ def _graph_outcome(
     ],
 )
 def test_release_graph_never_promotes_after_unsuccessful_prerequisite(
-    failure: str, failed_job: str
+    failure: str, failed_job: str, event: str
 ) -> None:
     results = _graph_outcome(
         failed_job=failed_job,
         failure=failure,
-        event="push",
+        event=event,
         ref="refs/heads/main",
     )
-    assert results["promote"] == "skipped"
+    later = _RELEASE_JOBS[_RELEASE_JOBS.index(failed_job) + 1 :]
+    assert {results[name] for name in later if name != "e2e-gate"} == {"skipped"}
 
 
-def test_a_skipped_e2e_gate_on_a_branch_push_still_reaches_promotion() -> None:
-    """D5: a branch push reuses ci.yml's Action E2E; the release gate is skipped."""
-    results = _graph_outcome(
-        failed_job="(none)",
-        failure="skipped",
-        event="push",
-        ref="refs/heads/main",
-        e2e_result="skipped",
-    )
-    assert results["build-images"] == "success"
-    assert results["promote"] == "success"
+@pytest.mark.parametrize(
+    ("event", "ref"),
+    [
+        ("workflow_run", "refs/heads/main"),
+        ("push", "refs/heads/pre-0.0.1"),
+        ("push", "refs/heads/release/1.0"),
+    ],
+)
+def test_a_skipped_e2e_gate_still_scans_signs_verifies_and_promotes(event: str, ref: str) -> None:
+    """D5: these runs reuse ci.yml's Action E2E, so the release gate is skipped."""
+    results = _graph_outcome(failed_job="(none)", failure="skipped", event=event, ref=ref)
+    assert results.pop("e2e-gate") == "skipped"
+    assert set(results.values()) == {"success"}, results
+
+
+@pytest.mark.parametrize("name", _PUBLISHING_JOBS)
+def test_each_publishing_job_requires_every_direct_need_to_succeed(name: str) -> None:
+    context = _event_context("workflow_run", "refs/heads/main")
+    passed = {**dict.fromkeys(_RELEASE_JOBS, "success"), "e2e-gate": "skipped"}
+    assert _job_runs(name, context, passed)
+    assert not _job_runs(name, {**context, "cancelled": True}, passed)
+    needs = as_list(job(load_workflow("ci-cd.yml"), name).get("needs"))
+    assert needs
+    ran_anyway = [
+        (need, result)
+        for need in needs
+        for result in ("failure", "cancelled", "skipped")
+        if _job_runs(name, context, {**passed, need: result})
+    ]
+    assert ran_anyway == []
+
+
+def test_promote_keeps_its_ref_allowlist() -> None:
+    passed = dict.fromkeys(_RELEASE_JOBS, "success")
+    allowed = {
+        ref
+        for ref in (
+            "refs/heads/main",
+            "refs/heads/pre-0.0.1",
+            "refs/heads/release/1.0",
+            "refs/tags/v1.0",
+            "refs/heads/feature",
+            "refs/heads/test",
+            "refs/tags/nightly",
+        )
+        if _job_runs("promote", _event_context("workflow_dispatch", ref), passed)
+    }
+    assert allowed == {
+        "refs/heads/main",
+        "refs/heads/pre-0.0.1",
+        "refs/heads/release/1.0",
+        "refs/tags/v1.0",
+    }
 
 
 @pytest.mark.parametrize("failed_job", ["verify", "e2e-gate"])

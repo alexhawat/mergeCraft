@@ -197,6 +197,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A merge to `main` publishes its images again. The automatic CI/CD run built them but skipped
+  the scan, signing, verification and promotion and still ended green, so `:latest` and
+  `:analyzers` moved only after a manual run. They now move after each merge to `main` whose
+  checks pass.
+
 - Review diffs, in the Action, in split review plans and in `mergecraft review`, contain the
   text of every readable changed file, also when Git prints the file as binary, and every
   submodule change. Source that has no readable text is reported as not reviewed.
