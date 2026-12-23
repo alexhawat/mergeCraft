@@ -375,10 +375,9 @@ nothing, holds no permission and receives no secret.
 
 Merge a promotion with a **merge commit**, then bring `test` level with `main`
 through a pull request from `main` into `test`, merged with a merge commit; it
-needs the same two checks as any other. Merge commits are the convention rather
-than a ruleset constant: the committed `.github/rulesets.expected.json` still
-allows `squash` merges on `test` and `rebase` or `squash` on `main`. A direct
-push to `test`, such as
+needs the same two checks as any other. Both `test` and `main` take merge commits
+only, enforced by the ruleset (`protect-test` and `protect-main`). A direct push
+to `test`, such as
 `git push origin origin/main:test`, is refused because `protect-test` has no
 bypass actor. `require-ci-on-main` is strict, so the next promotion cannot merge
 until `test` contains the tip of `main`.

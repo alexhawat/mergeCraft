@@ -311,15 +311,13 @@ changed.
 The live rulesets still need these changes by the repository operator (an
 agent never edits a live ruleset):
 
-1. Set the allowed merge methods of `protect-test` and `protect-main` to
-   `merge` only.
-2. Remove `protect-main`'s `always` admin bypass (`bypass_mode: always`). An
+1. Remove `protect-main`'s `always` admin bypass (`bypass_mode: always`). An
    emergency bypass is added for the emergency and removed after it.
-3. Run `uv run python scripts/check_ruleset_drift.py --write` and commit
+2. Run `uv run python scripts/check_ruleset_drift.py --write` and commit
    `.github/rulesets.expected.json` in a pull request.
-4. Attach the admin-token `gh api repos/alexhawat/mergeCraft/rulesets/<id>`
+3. Attach the admin-token `gh api repos/alexhawat/mergeCraft/rulesets/<id>`
    output of both rulesets to that pull request as evidence.
-5. Remove the stale Dependabot update job for `/meat_python_plus` in the
+4. Remove the stale Dependabot update job for `/meat_python_plus` in the
    repository's Dependabot settings.
 
 `protect-dep-test` is the operator's choice and is not in the policy. The
@@ -392,7 +390,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/): `feat:`, `fix:
 
 ### Bisecting `main`
 
-Pull requests normally land on `main` as merge commits, sometimes squashed.
+Pull requests land on `main` as merge commits; some older ones were squashed.
 CI gates the pull request as a whole, not each commit on its branch, so a plain
 `git bisect` can stop on a commit from inside a branch that fails for reasons
 unrelated to the bug you are hunting. Bisect along `main`'s first-parent line
