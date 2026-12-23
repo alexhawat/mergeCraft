@@ -41,7 +41,6 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [coverage-baseline](coverage-baseline.md) | contributor | Attributable coverage floor baseline and its provenance. |
 | [coverage-issue](coverage-issue.md) | contributor | Filed coverage-metric defect record for issue #824. |
 | [coverage-shards](coverage-shards.md) | contributor | Plan record for isolated coverage shards and the complete-data gate. |
-| [split-review-rollout](dev/split-review-rollout.md) | contributor | Split review rollout evaluation, pending decision record, stages and recovery. |
 | [distribution](distribution.md) | consumer | How mergeCraft is packaged — PyPI, Docker, and git install paths. |
 | [eval-bank](eval-bank.md) | contributor | Eval bank layout, promotion, and CI gate semantics. |
 | [eval-methodology](eval-methodology.md) | contributor | Eval quality metrics and corpus methodology (#384). Never README; issue 140 owns precision/recall/F1 publication. |
@@ -68,6 +67,7 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [release-process](release-process.md) | contributor | Release candidates, soak periods, changelog, and per-release migration notes. |
 | [revert-proof-receipts](revert-proof-receipts.md) | consumer | Revert-proof receipts that flag changed tests still passing when production is reverted — format, bounds, and a CI sketch. |
 | [self-review](self-review.md) | contributor | How this repository reviews its own PRs - Action pin guards, App tokens, approval lifecycle, and Codex login write-back. |
+| [split-review-rollout](split-review-rollout.md) | contributor | Split review rollout evaluation, pending decision record, stages and recovery. |
 | [supply-chain](supply-chain.md) | contributor | Supply-chain and SBOM posture for releases and the Action image. |
 | [support-matrix](support-matrix.md) | consumer | Generated six-axis support matrix — OS, SCM, languages, analyzers, providers, models. |
 | [test-honesty](test-honesty.md) | contributor | Test-suite honesty rules, baseline entries, and the pruning workflow. |

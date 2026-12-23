@@ -529,7 +529,7 @@ pages:
     generator: null
     purpose: "Test plan: split review paired boundary rollout evaluation."
 
-  - path: docs/dev/split-review-rollout.md
+  - path: docs/split-review-rollout.md
     audience: contributor
     template: contributor
     generator: null
