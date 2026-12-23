@@ -705,8 +705,9 @@ and `auto`. The carry policy accepts `off` or `unchangedFiles`. Quote `off`
 for YAML readers that interpret it as a boolean. The sizing file must be
 relative to the repository root. The threshold is 1–50,000 hunks, the part
 limit is 2–20, concurrency is 1–20 and the per-head run budget is 1–41.
-The loader accepts the shadow planning policy; automatic model execution is
-not started by this repository's workflow yet.
+Setting `auto` enables the automatic split route described below; nothing runs
+automatically unless the base policy also has a trusted reservation endpoint
+configured.
 
 ### Splitting a pull request no single review can finish
 
@@ -718,9 +719,105 @@ manual splits available, install a compatible Action image and set
 before deploying this workflow. Set `carry: unchangedFiles` to allow
 `split_carry`. After changing policy, start a new run against the updated base.
 
-The modes `manual`, `shadow` and `auto` currently allow explicit requests
-only. Choose between 2 and `maxParts` parts. A `split_only` trial can never
+The modes `manual`, `shadow` and `auto` allow explicit requests. In `auto` an
+eligible pull request can also take the automatic route below. Choose between
+2 and `maxParts` parts for an explicit request. A `split_only` trial can never
 approve, even when carry leaves only one part.
+
+#### Automatic split route and reservations
+
+With `review.splitReview.mode: auto` on the pull request's pinned base, the
+trusted `pull_request_target` review job first decides whether to run an
+automatic split, entirely from base-owned workflow and code and from the pinned
+base policy, sizing table and ignore rules. The pull request head remains data.
+A same-repository, non-fork pull request above `threshold.hunks`, with the
+reviewer credential configured and an exact valid sizing row that yields a
+plan fitting `maxParts`, `maxRuns` and `concurrency`, takes the split route
+only after the review job has durably reserved its cost. A fork, missing
+credential, missing row, below-threshold diff, infeasible budget, absent
+endpoint or unavailable/uncertain reservation service selects the ordinary
+single-review route before any split part starts. Nothing in the head-side
+settings, diff content or reviewer output can change the route or widen its
+requirements.
+
+Reservation is opt-in and default off. Configure the repository variable
+`MERGECRAFT_SPLIT_RESERVATION_URL` to a trusted HTTPS origin (443 only, no
+userinfo, path, query or fragment), configure the repository secret
+`MERGECRAFT_SPLIT_ADMISSIONS_KEY` with at least 32 characters, and optionally
+`MERGECRAFT_SPLIT_RESERVATION_AUDIENCE` (default
+`mergecraft-split-reservations`). A missing or short admissions key fails
+closed to the ordinary review before any reservation is requested. The
+repository ships a runnable reference service,
+`scripts/split_reservation_service.py`, backed by SQLite transactions:
+
+```bash
+python scripts/split_reservation_service.py serve \
+  --db /var/lib/mergecraft/split-reservations.sqlite3 \
+  --repository alexhawat/mergeCraft \
+  --audience mergecraft-split-reservations \
+  --workflow-ref alexhawat/mergeCraft/.github/workflows/mergecraft.yml@refs/heads/main
+```
+
+No deployment is included. Only the existing review job's OIDC identity token
+authenticates the plan reservation; the service verifies its RS256 signature
+via GitHub's JWKS and requires the exact issuer, audience, repository, workflow
+reference and `pull_request_target` event, and matches the token's run id and
+attempt to the reservation request. Split worker and integration jobs do not
+request OIDC and gain no permission or credential. The review job receives
+limited single-use opaque admission bearer tokens tied to the reservation,
+head, purpose, part and execution attempt; the service stores only their
+hashes and accepts no OIDC or GitHub credentials on the begin, complete or
+throttle endpoints. The admissions bundle is encrypted with Fernet from the
+explicitly declared `cryptography` dependency under
+`MERGECRAFT_SPLIT_ADMISSIONS_KEY` (a missing, short, malformed or tampered
+bundle is refused) before it crosses the job-output boundary. Split jobs install
+a trusted isolated interpreter under the runner home, outside the workspace and
+`RUNNER_TEMP`, with that pinned dependency before the reviewer step runs; after
+the reviewer starts they run only the staged trusted script through that
+interpreter, with no new pip install or workspace code execution. The key and
+plaintext tokens are scoped only to trusted host steps; they never enter logs,
+artifacts, plan files, model environments or pull request content. An admission can admit exactly one
+execution and complete only the reservation it was issued for; a stale, reused,
+mismatched or unknown admission is refused. Completion claims always require
+the matching admission token.
+
+The plan is reserved atomically before any model call: the initial parts and
+the integration run count immediately against the per-head ceiling, and a
+second launch for the same head only fits when the remaining ceiling pays for
+it. Ceilings persist across workflow attempts and reruns; a later launch cannot
+raise the stored ceiling or concurrency. One retry admission is held per part,
+usable at most once only when the first in-run attempt ended unfinished, a
+retry fits the remaining ceiling and concurrency, and the part has not finished
+with findings or an objection. The part job completes the first reservation,
+then consumes the retry admission in the same workflow run attempt and runs
+one bounded retry step. A part that recorded a change request, or a Critical or
+Major finding or draft note, exits `check-part` successfully even when some of
+its lines are unread, so the retry step cannot run and replace that record; the
+unread lines still keep the combined review from approving. A new workflow attempt cannot
+replay the plan's admissions; a full workflow rerun goes through the review
+job again and must fit the remaining ceiling without resetting spend. Runner
+loss or cancellation never releases spent budget; a lease left active keeps
+the concurrency slot occupied, so remaining work waits safely or fails closed
+instead of overrunning the ceiling. Automatic matrix concurrency starts at the
+reserved limit and waits on the service lease if throttling lowers it mid-run.
+
+Automatic work always uses the pull_request_target event head, never
+`GITHUB_SHA` (which is the base/default-branch commit for that event): planning,
+part checks, integration input and recording, verdict publication and the
+approval gate all compare the same event head; manual `split_parts` dispatches
+keep their own dispatch SHA. Integration payloads use the pull request number
+from the automatic review output when no manual plan output exists. The verdict
+job reports actual runs including an in-run retry and the reserved count in the
+single published review, verifies the head again immediately before
+publication (neutral when it moved), and keeps a missing or malformed
+reservation state neutral. It reuses the existing approval route: the required
+`mergecraft review` gate reads the split verdict outputs on both manual and
+automatic split routes, with no new job permission or check-run publication by
+the verdict job. Manual `split_parts` dispatches, `off`, `manual` and `shadow`
+modes keep their existing routing: manual dispatches still use `split-plan`
+and the manual approval-gate path, `off` still refuses explicit splits,
+`shadow` remains planning-only, and forks still use the ordinary single
+review.
 
 With `review.splitReview.mode: shadow` on a pull request's pinned base, a
 trusted same-repository pull request with more than `threshold.hunks` changed
@@ -891,7 +988,9 @@ fill a part's read gap.
 
 The integration run is reserved before the parts start: `review.splitReview.maxRuns`
 must fit the requested parts plus that one integration run, or the split is refused.
-A `split_only` trial skips the integration run and can never approve. The combined
+On the automatic route the reservation service atomically enforces that ceiling,
+concurrency and retry allowance as described above. A `split_only` trial skips the
+integration run and can never approve. The combined
 verdict is also `neutral` whenever the current integration job is missing, skipped,
 cancelled or failed, even if an older artifact for the same head and manifest is
 present; only the current job's `success` together with matching, complete evidence
@@ -899,8 +998,15 @@ can approve.
 
 To recover from an incomplete split verdict, read the step summary's unresolved
 checks and the reasons printed with the verdict. A part that failed or left lines unread
-is retried with `gh run rerun <run-id> --failed`, which runs the integration step after
-the parts succeed. A missing, failed, stale, malformed, contradictory or `cannot_tell`
+gets one bounded in-run retry on the automatic route through its single-use retry
+admission when the remaining ceiling and concurrency allow it; if it is still
+unfinished or the retry admission is exhausted, stale or refused, the run fails closed.
+Do not retry a completed part or its findings. A full new workflow run is required after
+a stale/failed automatic attempt; it reserves a fresh attempt within the same per-head
+ceiling rather than resetting spend. On a provider rate-limit response the automatic
+route lowers the effective concurrency for the rest of the head's run instead of
+oversubscribing, and waiting parts continue safely when a lease frees. A missing, failed,
+stale, malformed, contradictory or `cannot_tell`
 integration result is never approval: correct the cause (including a missing provider
 credential or an over-large request) and start a new run. A moved pull request head or a
 push to the branch also needs a new run. Do not approve around an unresolved check.

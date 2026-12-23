@@ -250,6 +250,11 @@ jobs:
   sbom-scan:
     name: SBOM + vulnerability scan (${{ matrix.image }})
     needs: build-images
+    # `e2e-gate` is skipped on runs that reuse ci.yml's result, and the implicit
+    # `success()` is false when any ancestor was skipped. So this job and every
+    # later one names a status function and requires each direct need instead.
+    if: >-
+      !cancelled() && needs.build-images.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -326,6 +331,9 @@ jobs:
   sign-attest:
     name: Sign and attest digests
     needs: [build-images, sbom-scan]
+    if: >-
+      !cancelled() && needs.build-images.result == 'success' &&
+      needs.sbom-scan.result == 'success'
     runs-on: ubuntu-latest
     # Sigstore/rekor occasionally times out; retries below absorb transient outages.
     timeout-minutes: 25
@@ -478,6 +486,9 @@ jobs:
   verify-images:
     name: Verify signed image provenance
     needs: [build-images, sign-attest]
+    if: >-
+      !cancelled() && needs.build-images.result == 'success' &&
+      needs.sign-attest.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -508,6 +519,9 @@ jobs:
   publish-canonical:
     name: Publish verified source tags
     needs: [build-images, verify-images]
+    if: >-
+      !cancelled() && needs.build-images.result == 'success' &&
+      needs.verify-images.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
@@ -543,7 +557,12 @@ jobs:
   promote:
     name: Promote digests to mutable tags
     needs: [build-images, sign-attest, verify-images, publish-canonical]
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/pre-0.0.1' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/tags/v')
+    if: >-
+      !cancelled() && needs.build-images.result == 'success' &&
+      needs.sign-attest.result == 'success' &&
+      needs.verify-images.result == 'success' &&
+      needs.publish-canonical.result == 'success' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/pre-0.0.1' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Queue pending promotions in arrival order. A slower, older build can

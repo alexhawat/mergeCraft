@@ -23,7 +23,7 @@ Commands:
     plan: Write the parts of ``merge-base(base, head)..head`` (needs mergeCraft installed).
     shadow-plan: Record a read-only shadow planning result without a model call.
     record: Store one review run's packet and result.
-    check-part: Exit 1 unless one recorded part read its lines and reached a verdict.
+    check-part: Exit 1 when one recorded part is unfinished and recorded no objection.
     verdict: Combine the recorded parts, publish one review and write the outputs.
     accepted: Say whether the newest split run of a promotion's head approved it.
 
@@ -34,6 +34,8 @@ copy on a bare runner.
 from __future__ import annotations
 
 import argparse
+import base64
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -42,6 +44,10 @@ import os
 import re
 import subprocess
 import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -80,6 +86,12 @@ _APPROVING_JOBS: Final = (
 )
 SHADOW_PLAN_SCHEMA_VERSION: Final = 1
 SHADOW_PLAN_KIND: Final = "mergecraft-split-shadow-plan"
+RESERVATION_SCHEMA_VERSION: Final = 1
+RESERVATION_PLAN_KIND: Final = "mergecraft-split-reservation-plan"
+DEFAULT_RESERVATION_AUDIENCE: Final = "mergecraft-split-reservations"
+RESERVATION_TIMEOUT_SECONDS: Final = 30
+ADMISSIONS_BUNDLE_PREFIX: Final = "mcsa1."
+ADMISSIONS_MIN_KEY_LENGTH: Final = 32
 SIZING_TABLE_SCHEMA_VERSION: Final = 1
 SIZING_TABLE_KIND: Final = "mergecraft-split-sizing-table"
 SIZING_METHOD: Final = "wilson-one-sided-95"
@@ -1501,6 +1513,7 @@ def build_plan(
     parts: int,
     change_id: str = "",
     earlier: dict[str, Any] | None = None,
+    settings_override: Any | None = None,
 ) -> dict[str, Any]:
     """Plan the review of ``head`` against ``base`` from the checked-out repository.
 
@@ -1519,7 +1532,11 @@ def build_plan(
         msg = f"expected one merge base for {base} and {head}, found {len(merge_bases)}"
         raise SplitReviewError(msg)
     root = Path(_git("rev-parse", "--show-toplevel").strip())
-    settings = load_repo_settings(root=root, load_learnings_files=False)
+    settings = (
+        settings_override
+        if settings_override is not None
+        else load_repo_settings(root=root, load_learnings_files=False)
+    )
     filtered = _reviewed_diff(base=base, merge_base=merge_bases[0], head=head)
     # checkout_pr then drops whole files from a diff over the line limit. No part could
     # read those, so such a run can never approve: say so before paying for it.
@@ -2628,6 +2645,22 @@ def review_part(plan: dict[str, Any], number: int, record: object) -> tuple[list
     return unfinished, objections
 
 
+def _reviewer_objected(record: object) -> bool:
+    """Say whether the reviewer recorded a reason not to approve, however far it got.
+
+    Reads the raw packet, so a malformed one cannot hide an objection. mergeCraft's own
+    ``decision`` does not count: it is ``failure`` for a run that was merely cut short.
+    """
+    packet = record.get("packet") if isinstance(record, dict) else None
+    if not isinstance(packet, dict):
+        return False
+    if packet.get("agent_terminal_verdict") == "request_changes":
+        return True
+    noted = [packet.get("findings"), packet.get("draft_notes")]
+    rows = [row for notes in noted if isinstance(notes, list) for row in notes]
+    return any(isinstance(row, dict) and row.get("severity") in _BLOCKING for row in rows)
+
+
 def combine(
     plan: dict[str, Any],
     records: dict[int, object],
@@ -2646,6 +2679,8 @@ def combine(
     if plan.get("trial"):
         # Carry or a small diff can leave just one part, even in a trial.
         return "neutral", ["split_only is a trial and cannot approve a pull request"]
+    if problem := reservation_state_problem(plan):
+        return "neutral", [problem]
     numbers = [part["part"] for part in plan["parts"]]
     if not numbers or numbers != list(range(1, len(numbers) + 1)):
         return "neutral", ["the plan's parts are not numbered 1..n"]
@@ -2836,7 +2871,11 @@ def _integration_lines(
 
 
 def _recorded_cost_lines(
-    plan: dict[str, Any], packets: list[dict[str, Any]], integration: object
+    plan: dict[str, Any],
+    packets: list[dict[str, Any]],
+    integration: object,
+    *,
+    records: Mapping[int, object] | None = None,
 ) -> list[str]:
     """Render actual run count against the ceiling and recorded cost when known."""
     tried = [*packets]
@@ -2844,11 +2883,21 @@ def _recorded_cost_lines(
         tried.append(integration["packet"])
     max_runs = plan.get("max_runs")
     used = len(plan["parts"]) + (1 if isinstance(integration, Mapping) else 0)
-    parts_label = (
-        f"{len(plan['parts'])} parts + 1 integration"
-        if isinstance(integration, Mapping)
-        else f"{len(plan['parts'])} parts"
-    )
+    retries = 0
+    if records is not None:
+        for record in records.values():
+            if isinstance(record, Mapping):
+                attempt = record.get("attempt", 1)
+                if isinstance(attempt, int) and not isinstance(attempt, bool) and attempt > 1:
+                    retries += attempt - 1
+    used += retries
+    parts_label = f"{len(plan['parts'])} parts"
+    if retries:
+        parts_label += f" + {retries} retry"
+        if retries != 1:
+            parts_label += "s"
+    if isinstance(integration, Mapping):
+        parts_label += " + 1 integration"
     if isinstance(max_runs, int) and not isinstance(max_runs, bool):
         run_line = f"- Runs: {used} of {max_runs} ceiling ({parts_label})"
     else:
@@ -2871,7 +2920,16 @@ def _recorded_cost_lines(
     else:
         availability = "available" if known == len(tried) else "partial"
         cost_line = f"- Recorded cost: ${total:.2f} USD ({availability})"
-    return ["**Run budget and cost**", "", run_line, cost_line]
+    lines = ["**Run budget and cost**", "", run_line, cost_line]
+    reservation = plan.get("reservation")
+    if isinstance(reservation, Mapping) and plan.get("automatic") is True:
+        reserved = reservation.get("used_runs_after")
+        launch = reservation.get("launch_id")
+        if isinstance(reserved, int) and isinstance(launch, str):
+            lines.append(
+                f"- Reservation: launch `{launch}` reserved {reserved} of {max_runs} run(s)"
+            )
+    return lines
 
 
 def render_review(
@@ -2919,7 +2977,7 @@ def render_review(
     body.append("")
     body.extend(_integration_lines(plan, checked.checks, integration=integration))
     body.append("")
-    body.extend(_recorded_cost_lines(plan, packets, integration))
+    body.extend(_recorded_cost_lines(plan, packets, integration, records=records))
     body.extend(_carried_lines(plan))
     if plan.get("ignored_paths"):
         ignored = ", ".join(_code(path) for path in plan["ignored_paths"][:20])
@@ -3074,6 +3132,612 @@ def accepted_run(*, repo: str, head_repo: str, branch: str, head: str) -> tuple[
         msg = f"GitHub's answer has an unexpected shape ({type(err).__name__})"
         raise SplitReviewError(msg) from err
     return None, "no split review of this commit was started"
+
+
+def plan_digest(plan: Mapping[str, Any]) -> str:
+    """Return the canonical digest of an automatic split plan without its receipt."""
+    core = {key: value for key, value in plan.items() if key != "reservation"}
+    return hashlib.sha256(_canonical_json(core).encode("utf-8")).hexdigest()
+
+
+def reservation_state_problem(plan: Mapping[str, Any]) -> str | None:
+    """Return why automatic split reservation state is missing or unusable."""
+    if plan.get("automatic") is not True:
+        return None
+    reservation = plan.get("reservation")
+    if not isinstance(reservation, Mapping):
+        return "the automatic split has no durable service reservation state"
+    if reservation.get("schema_version") != RESERVATION_SCHEMA_VERSION:
+        return "the automatic split reservation state has an unknown schema"
+    if reservation.get("kind") != RESERVATION_PLAN_KIND:
+        return "the automatic split reservation state has the wrong kind"
+    if reservation.get("head_sha") != plan.get("head_sha"):
+        return "the automatic split reservation names another head"
+    if reservation.get("change_id") != plan.get("change_id"):
+        return "the automatic split reservation names another pull request"
+    if reservation.get("plan_digest") != plan_digest(plan):
+        return "the automatic split plan changed after its reservation"
+    parts = plan.get("parts")
+    if not isinstance(parts, list):
+        return "the automatic split plan has no parts"
+    max_runs = plan.get("max_runs")
+    if (
+        isinstance(max_runs, bool)
+        or not isinstance(max_runs, int)
+        or reservation.get("max_runs") != max_runs
+    ):
+        return "the automatic split reservation ceiling does not match the plan"
+    if reservation.get("parts") != len(parts):
+        return "the automatic split reservation part count does not match the plan"
+    rows = reservation.get("reservations")
+    if not isinstance(rows, list) or len(rows) != len(parts) + 1:
+        return "the automatic split reservation rows are incomplete"
+    seen: set[str] = set()
+    part_numbers: set[int] = set()
+    integrations = 0
+    for row in rows:
+        if not isinstance(row, Mapping):
+            return "the automatic split reservation row is malformed"
+        rid = row.get("reservation_id")
+        if not isinstance(rid, str) or not rid or rid in seen:
+            return "the automatic split reservation ids are missing or duplicated"
+        seen.add(rid)
+        if row.get("state") not in {"planned", "active", "completed"}:
+            return "the automatic split reservation row has an invalid state"
+        kind = row.get("kind")
+        if kind == "part":
+            number = row.get("part")
+            if isinstance(number, bool) or not isinstance(number, int):
+                return "the automatic split reservation part is malformed"
+            part_numbers.add(number)
+        elif kind == "integration":
+            integrations += 1
+        else:
+            return "the automatic split reservation kind is unknown"
+    if part_numbers != {part.get("part") for part in parts if isinstance(part, Mapping)}:
+        return "the automatic split reservation does not cover every part"
+    if integrations != 1:
+        return "the automatic split reservation does not cover exactly one integration run"
+    used = reservation.get("used_runs_after")
+    if isinstance(used, bool) or not isinstance(used, int) or used > max_runs:
+        return "the automatic split reservation exceeds its run ceiling"
+    return None
+
+
+def _validate_reservation_url(url: str) -> str:
+    """Return a trusted HTTPS reservation origin or refuse it."""
+    if not isinstance(url, str) or not url or len(url) > 500:
+        msg = "the split reservation service endpoint is not configured"
+        raise SplitReviewError(msg)
+    parsed = urllib.parse.urlsplit(url)
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or parsed.port not in (None, 443)
+        or parsed.path not in ("", "/")
+    ):
+        msg = "the split reservation service endpoint must be a trusted https origin"
+        raise SplitReviewError(msg)
+    return f"https://{parsed.hostname.lower()}"
+
+
+def _admissions_key_bytes(admissions_key: str) -> bytes:
+    if not isinstance(admissions_key, str) or len(admissions_key) < ADMISSIONS_MIN_KEY_LENGTH:
+        msg = (
+            "the split admissions key must be configured and at least "
+            f"{ADMISSIONS_MIN_KEY_LENGTH} characters"
+        )
+        raise SplitReviewError(msg)
+    return admissions_key.encode("utf-8")
+
+
+def _fernet(admissions_key: str) -> Any:
+    key = _admissions_key_bytes(admissions_key)
+    try:
+        from cryptography.fernet import Fernet
+    except ImportError as err:
+        msg = "the split admissions cryptography runtime is unavailable"
+        raise SplitReviewError(msg) from err
+    derived = base64.urlsafe_b64encode(
+        hashlib.sha256(b"mergecraft-split-admissions:" + key).digest()
+    )
+    return Fernet(derived)
+
+
+def encrypt_admissions(admissions: list[dict[str, Any]], admissions_key: str) -> str:
+    """Encrypt the admission bundle with Fernet under a host-only key."""
+    fernet = _fernet(admissions_key)
+    raw = _canonical_json(admissions).encode("utf-8")
+    token = fernet.encrypt(raw).decode("ascii")
+    return ADMISSIONS_BUNDLE_PREFIX + token
+
+
+def decrypt_admissions(bundle: str, admissions_key: str) -> list[dict[str, Any]]:
+    """Decrypt and authenticate an admission bundle, refusing malformed state."""
+    fernet = _fernet(admissions_key)
+    if not isinstance(bundle, str) or not bundle.startswith(ADMISSIONS_BUNDLE_PREFIX):
+        msg = "the encrypted split admissions bundle is missing or malformed"
+        raise SplitReviewError(msg)
+    token = bundle.removeprefix(ADMISSIONS_BUNDLE_PREFIX)
+    try:
+        from cryptography.fernet import InvalidToken
+
+        raw = fernet.decrypt(token.encode("ascii"))
+    except (InvalidToken, UnicodeEncodeError, ValueError, TypeError) as err:
+        msg = "the encrypted split admissions bundle failed authentication"
+        raise SplitReviewError(msg) from err
+    try:
+        decoded = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as err:
+        msg = "the encrypted split admissions bundle is malformed"
+        raise SplitReviewError(msg) from err
+    if not isinstance(decoded, list):
+        msg = "the encrypted split admissions bundle is malformed"
+        raise SplitReviewError(msg)
+    return [row for row in decoded if isinstance(row, dict)]
+
+
+class ReservationClientError(SplitReviewError):
+    """The reservation service refused or could not answer a request."""
+
+    def __init__(self, code: str, message: str, *, status: int = 0) -> None:
+        super().__init__(message)
+        self.code = code
+        self.status = status
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> None:
+        del req, fp, code, msg, headers, newurl
+        return
+
+
+def _github_oidc_token(
+    audience: str,
+    *,
+    opener: Callable[..., Any] | None = None,
+    timeout: int = RESERVATION_TIMEOUT_SECONDS,
+) -> str:
+    """Fetch a short-lived GitHub Actions OIDC token for the service audience."""
+    request_url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL", "")
+    request_token = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "")
+    if not request_url or not request_token:
+        msg = "GitHub OIDC token request is unavailable"
+        raise ReservationClientError("oidc_unavailable", msg)
+    separator = "&" if "?" in request_url else "?"
+    url = f"{request_url}{separator}{urllib.parse.urlencode({'audience': audience})}"
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {request_token}",
+            "Accept": "application/json",
+            "User-Agent": "mergecraft-split-reservation-client",
+        },
+        method="GET",
+    )
+    fetch = opener or urllib.request.build_opener(_NoRedirect()).open
+    try:
+        with fetch(request, timeout=timeout) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except (OSError, ValueError, urllib.error.URLError) as err:
+        msg = "GitHub OIDC token could not be obtained"
+        raise ReservationClientError("oidc_unavailable", msg) from err
+    token = data.get("value") if isinstance(data, Mapping) else None
+    if not isinstance(token, str) or not token.strip():
+        msg = "GitHub OIDC token response was empty"
+        raise ReservationClientError("oidc_unavailable", msg)
+    return token.strip()
+
+
+class ReservationClient:
+    """Minimal HTTPS client for the split reservation service."""
+
+    def __init__(
+        self,
+        url: str,
+        audience: str = DEFAULT_RESERVATION_AUDIENCE,
+        *,
+        token_provider: Callable[[str], str] | None = None,
+        opener: Callable[..., Any] | None = None,
+        timeout: int = RESERVATION_TIMEOUT_SECONDS,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self.url = _validate_reservation_url(url)
+        self.audience = audience
+        self._token_provider = token_provider or _github_oidc_token
+        self._opener = opener or urllib.request.build_opener(_NoRedirect()).open
+        self._timeout = timeout
+        self._sleep = sleep
+
+    def request(self, path: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+        token = self._token_provider(self.audience)
+        return self.request_with_bearer(path, payload, token)
+
+    def request_with_bearer(
+        self, path: str, payload: Mapping[str, Any], token: str
+    ) -> dict[str, Any]:
+        if not path.startswith("/v1/split/"):
+            msg = "unknown reservation service path"
+            raise ReservationClientError("invalid_request", msg)
+        request = urllib.request.Request(
+            f"{self.url}{path}",
+            data=json.dumps(payload, separators=(",", ":")).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": "mergecraft-split-reservation-client",
+            },
+            method="POST",
+        )
+        try:
+            with self._opener(request, timeout=self._timeout) as response:
+                body = response.read().decode("utf-8")
+        except urllib.error.HTTPError as err:
+            code = f"http_{err.code}"
+            detail = ""
+            try:
+                parsed = json.loads(err.read().decode("utf-8"))
+                if isinstance(parsed, Mapping):
+                    value = parsed.get("detail")
+                    if isinstance(value, Mapping):
+                        code = str(value.get("code") or code)
+                        detail = str(value.get("message") or "")
+            except (OSError, ValueError):
+                detail = ""
+            msg = detail or f"reservation service returned HTTP {err.code}"
+            raise ReservationClientError(code, msg, status=err.code) from err
+        except (OSError, urllib.error.URLError) as err:
+            msg = "reservation service is unavailable or its state is uncertain"
+            raise ReservationClientError("service_unavailable", msg) from err
+        try:
+            parsed = json.loads(body)
+        except ValueError as err:
+            msg = "reservation service returned malformed JSON"
+            raise ReservationClientError("invalid_response", msg) from err
+        if not isinstance(parsed, dict):
+            msg = "reservation service returned a non-object response"
+            raise ReservationClientError("invalid_response", msg)
+        return parsed
+
+    def reserve_plan(
+        self,
+        *,
+        change_id: str,
+        head_sha: str,
+        base_sha: str,
+        plan_digest_value: str,
+        parts: int,
+        max_runs: int,
+        concurrency: int,
+        run_id: str,
+        run_attempt: str,
+        job: str = "review",
+    ) -> dict[str, Any]:
+        return self.request(
+            "/v1/split/plans",
+            {
+                "change_id": change_id,
+                "head_sha": head_sha,
+                "base_sha": base_sha,
+                "plan_digest": plan_digest_value,
+                "parts": parts,
+                "maxRuns": max_runs,
+                "concurrency": concurrency,
+                "runId": run_id,
+                "runAttempt": run_attempt,
+                "job": job,
+            },
+        )
+
+    def begin(
+        self,
+        *,
+        admission_token: str,
+        change_id: str,
+        head_sha: str,
+        plan_digest_value: str,
+        launch_id: str,
+        kind: str,
+        part: int | None,
+        run_id: str,
+        run_attempt: str,
+        job: str,
+        execution_attempt: int = 1,
+        wait_seconds: int = 0,
+    ) -> dict[str, Any]:
+        payload = {
+            "change_id": change_id,
+            "head_sha": head_sha,
+            "plan_digest": plan_digest_value,
+            "launchId": launch_id,
+            "kind": kind,
+            "part": part,
+            "runId": run_id,
+            "runAttempt": run_attempt,
+            "job": job,
+            "executionAttempt": execution_attempt,
+        }
+        deadline = time.monotonic() + max(0, wait_seconds)
+        while True:
+            try:
+                return self.request_with_bearer("/v1/split/begin", payload, admission_token)
+            except ReservationClientError as err:
+                if err.code != "concurrency_busy" or time.monotonic() >= deadline:
+                    raise
+                self._sleep(2.0)
+
+    def complete(
+        self,
+        *,
+        admission_token: str,
+        change_id: str,
+        head_sha: str,
+        reservation_id: str,
+        run_id: str,
+        run_attempt: str,
+        job: str,
+        outcome: str,
+    ) -> dict[str, Any]:
+        return self.request_with_bearer(
+            "/v1/split/complete",
+            {
+                "change_id": change_id,
+                "head_sha": head_sha,
+                "reservationId": reservation_id,
+                "runId": run_id,
+                "runAttempt": run_attempt,
+                "job": job,
+                "outcome": outcome,
+            },
+            admission_token,
+        )
+
+    def report_throttle(
+        self,
+        *,
+        admission_token: str,
+        change_id: str,
+        head_sha: str,
+        launch_id: str,
+        part: int | None,
+        run_id: str,
+        run_attempt: str,
+        job: str,
+        execution_attempt: int = 1,
+    ) -> dict[str, Any]:
+        return self.request_with_bearer(
+            "/v1/split/throttle",
+            {
+                "change_id": change_id,
+                "head_sha": head_sha,
+                "launchId": launch_id,
+                "part": part,
+                "runId": run_id,
+                "runAttempt": run_attempt,
+                "job": job,
+                "executionAttempt": execution_attempt,
+            },
+            admission_token,
+        )
+
+
+def _reservation_response_problem(
+    plan: Mapping[str, Any], response: Mapping[str, Any]
+) -> str | None:
+    if response.get("kind") != RESERVATION_PLAN_KIND:
+        return "the reservation service returned an unknown receipt kind"
+    if response.get("head_sha") != plan.get("head_sha"):
+        return "the reservation service returned another head"
+    if response.get("change_id") != plan.get("change_id"):
+        return "the reservation service returned another pull request"
+    if response.get("parts") != len(plan.get("parts") or []):
+        return "the reservation service returned another part count"
+    rows = response.get("reservations")
+    if not isinstance(rows, list) or len(rows) != len(plan.get("parts") or []) + 1:
+        return "the reservation service returned incomplete reserved runs"
+    admissions = response.get("admissions")
+    if not isinstance(admissions, list) or len(admissions) != 2 * len(plan.get("parts") or []) + 1:
+        return "the reservation service issued no single-use admissions"
+    purposes: set[str] = set()
+    for admission in admissions:
+        if (
+            not isinstance(admission, Mapping)
+            or not isinstance(admission.get("purpose"), str)
+            or not isinstance(admission.get("token"), str)
+            or not admission["token"]
+        ):
+            return "the reservation service returned a malformed admission"
+        purposes.add(str(admission["purpose"]))
+    expected = {
+        *[f"part:{number}:initial" for number in range(1, len(plan.get("parts") or []) + 1)],
+        *[f"part:{number}:retry" for number in range(1, len(plan.get("parts") or []) + 1)],
+        "integration:initial",
+    }
+    if purposes != expected:
+        return "the reservation service returned incomplete admissions"
+    return None
+
+
+def build_automatic_plan(
+    *,
+    repo: str,
+    pr: int,
+    base: str,
+    head: str,
+    action_sha: str,
+    model: str,
+    run_id: str,
+    run_attempt: str,
+    credential_present: bool,
+    service_url: str,
+    admissions_key: str = "",
+    audience: str = DEFAULT_RESERVATION_AUDIENCE,
+    job: str = "review",
+    client: ReservationClient | None = None,
+) -> dict[str, Any]:
+    """Decide whether an automatic split runs, and reserve it before any execution."""
+    try:
+        if not repo or "/" not in repo:
+            raise SplitReviewError("automatic split requires a repository")
+        if isinstance(pr, bool) or not isinstance(pr, int) or pr < 1:
+            raise SplitReviewError("automatic split requires a pull request number")
+        if not _SHA.fullmatch(base) or not _SHA.fullmatch(head):
+            raise SplitReviewError("automatic split requires pinned base and head commits")
+        settings = _base_settings(base)
+        policy = settings.review.split_review
+        if policy.mode != "auto":
+            return {"selected": False, "reason": "mode is not auto", "code": "mode_not_auto"}
+        if not credential_present:
+            return {
+                "selected": False,
+                "reason": "the split reviewer credential is not configured",
+                "code": "missing_credential",
+            }
+        if client is None and not service_url:
+            return {
+                "selected": False,
+                "reason": "the split reservation service endpoint is not configured",
+                "code": "service_absent",
+            }
+        try:
+            _admissions_key_bytes(admissions_key)
+        except SplitReviewError:
+            return {
+                "selected": False,
+                "reason": (
+                    "the split admissions encryption key is not configured "
+                    "or is shorter than the required minimum"
+                ),
+                "code": "missing_admissions_key",
+            }
+        binding = binding_from_base(base, model=model, action_sha=action_sha)
+        resolution = resolve_sizing_row(base=base, binding=binding, policy=policy)
+        if resolution.result is None:
+            return {
+                "selected": False,
+                "reason": resolution.reason or "no valid sizing row matches the reviewer binding",
+                "code": "missing_sizing_row",
+            }
+        shadow = build_shadow_plan(
+            repo=repo,
+            pr=pr,
+            base=base,
+            head=head,
+            binding=binding,
+            sizing=resolution.result,
+            sizing_reason=resolution.reason,
+        )
+        if shadow.get("status") != "planned" or not isinstance(shadow.get("runnable_plan"), dict):
+            return {
+                "selected": False,
+                "reason": "; ".join(str(reason) for reason in shadow.get("reasons", []))
+                or f"no runnable plan ({shadow.get('status')})",
+                "code": "no_runnable_plan",
+            }
+        runnable = shadow["runnable_plan"]
+        parts = int(runnable["part_count"])
+        change_id = f"{repo}#{pr}"
+        plan = build_plan(
+            base=base,
+            head=head,
+            parts=parts,
+            change_id=change_id,
+            settings_override=settings,
+        )
+        plan["max_runs"] = policy.max_runs
+        plan["estimated_runs"] = len(plan["parts"]) + 1
+        plan["concurrency"] = policy.concurrency
+        plan["automatic"] = True
+        digest = plan_digest(plan)
+        reservation_client = client or ReservationClient(service_url, audience)
+        try:
+            response = reservation_client.reserve_plan(
+                change_id=change_id,
+                head_sha=head,
+                base_sha=base,
+                plan_digest_value=digest,
+                parts=len(plan["parts"]),
+                max_runs=policy.max_runs,
+                concurrency=policy.concurrency,
+                run_id=run_id,
+                run_attempt=run_attempt,
+                job=job,
+            )
+        except ReservationClientError as err:
+            code = "ceiling_exceeded" if err.code == "ceiling_exceeded" else "service_unavailable"
+            return {
+                "selected": False,
+                "reason": f"the automatic split was not reserved: {_one_line(str(err))}",
+                "code": code,
+            }
+        problem = _reservation_response_problem(plan, response)
+        if problem is not None:
+            return {"selected": False, "reason": problem, "code": "invalid_service_response"}
+        admissions = response["admissions"]
+        receipt = {key: value for key, value in response.items() if key != "admissions"}
+        plan["reservation"] = {**receipt, "plan_digest": digest}
+        if problem := reservation_state_problem(plan):
+            return {"selected": False, "reason": problem, "code": "invalid_service_response"}
+        matrix = [
+            {
+                "part": part["part"],
+                "lines": ", ".join(f"{first}-{last}" for first, last in part["ranges"]),
+            }
+            for part in plan["parts"]
+        ]
+        encrypted = encrypt_admissions(admissions, admissions_key)
+        return {
+            "selected": True,
+            "plan": plan,
+            "admissions": encrypted,
+            "matrix": matrix,
+            "total": len(matrix),
+            "reason": "",
+            "code": "",
+        }
+    except SplitReviewError as err:
+        return {
+            "selected": False,
+            "reason": _one_line(str(err)),
+            "code": "planning_error",
+        }
+
+
+def record_rate_limited(record: object) -> bool:
+    """Return whether a part record reports provider rate limiting or HTTP 429."""
+    if not isinstance(record, Mapping):
+        return False
+    result = record.get("result")
+    text = result if isinstance(result, str) else ""
+    lowered = text.lower()
+    if any(
+        marker in lowered
+        for marker in ("429", "rate limit", "rate-limit", "too many requests", "throttl")
+    ):
+        return True
+    packet = record.get("packet")
+    if isinstance(packet, Mapping):
+        metrics = packet.get("run_metrics")
+        if isinstance(metrics, Mapping):
+            diag = str(metrics.get("agent_diagnostic") or "").lower()
+            if any(
+                marker in diag for marker in ("429", "rate limit", "too many requests", "throttl")
+            ):
+                return True
+    return False
 
 
 # ── command line ─────────────────────────────────────────────────────────────
@@ -3286,6 +3950,7 @@ def _cmd_shadow_plan(args: argparse.Namespace) -> int:
 def _cmd_record(args: argparse.Namespace) -> int:
     record = {
         "part": args.part,
+        "attempt": args.attempt,
         "outcome": os.environ.get("PART_OUTCOME", ""),
         "result": os.environ.get("PART_RESULT", ""),
         "packet": _load(Path(args.packet)) if args.packet else None,
@@ -3294,17 +3959,434 @@ def _cmd_record(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_auto_prepare(args: argparse.Namespace) -> int:
+    """Decide the automatic split path and reserve it before any run starts."""
+    env = os.environ
+    credential_present = (
+        env.get("SPLIT_REVIEWER_CREDENTIAL_PRESENT", args.credential_present) == "true"
+    )
+    service_url = env.get("SPLIT_RESERVATION_URL", "")
+    admissions_key = env.get("SPLIT_ADMISSIONS_KEY", "")
+    audience = env.get("SPLIT_RESERVATION_AUDIENCE") or DEFAULT_RESERVATION_AUDIENCE
+    run_id = env.get("GITHUB_RUN_ID", "")
+    run_attempt = env.get("GITHUB_RUN_ATTEMPT", "1")
+    token = env.get("SPLIT_GITHUB_TOKEN", "")
+    out_path = Path(args.out)
+    missing_commit = False
+    for commit, pr in ((args.base, args.pr), (args.head, args.pr), (args.action_sha, None)):
+        if not _ensure_commit(commit, pr=pr, token=token):
+            missing_commit = True
+            break
+    if missing_commit:
+        if out_path.exists():
+            out_path.unlink()
+        _append(
+            "GITHUB_OUTPUT",
+            "selected=false\nreason_code=missing_commit\n"
+            "reason=a pinned commit is not available in the checkout\n",
+        )
+        print("automatic split not selected (missing_commit): pinned commit unavailable")
+        return 0
+    result = build_automatic_plan(
+        repo=args.repo,
+        pr=args.pr,
+        base=args.base,
+        head=args.head,
+        action_sha=args.action_sha,
+        model=args.model,
+        run_id=run_id,
+        run_attempt=run_attempt,
+        credential_present=credential_present,
+        service_url=service_url,
+        admissions_key=admissions_key,
+        audience=audience,
+        job=args.job,
+    )
+    if not result["selected"]:
+        if out_path.exists():
+            out_path.unlink()
+        reason = _one_line(str(result.get("reason") or "automatic split was not selected"))
+        code = str(result.get("code") or "not_selected")
+        _append(
+            "GITHUB_OUTPUT",
+            f"selected=false\nreason={_annotation(reason)}\nreason_code={code}\n",
+        )
+        print(f"automatic split not selected ({code}): {reason}")
+        return 0
+    plan = result["plan"]
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(plan), encoding="utf-8")
+    matrix = result["matrix"]
+    admissions_json = str(result.get("admissions") or "")
+    concurrency = int(plan["reservation"].get("concurrency") or 1)
+    _append(
+        "GITHUB_OUTPUT",
+        f"selected=true\ntotal={len(matrix)}\nmatrix={json.dumps(matrix)}\n"
+        f"admissions={admissions_json}\nconcurrency={concurrency}\n"
+        "reason=\nreason_code=\n",
+    )
+    _append(
+        "GITHUB_STEP_SUMMARY",
+        "### mergeCraft automatic split review\n\n"
+        f"Reserved {len(plan['parts'])} part(s) plus the integration run for "
+        f"`{plan['head_sha']}` before any model call.\n",
+    )
+    print(
+        f"automatic split selected: {len(plan['parts'])} parts, launch "
+        f"{plan['reservation']['launch_id']} reserved "
+        f"{plan['reservation']['used_runs_after']}/{plan['reservation']['max_runs']} runs"
+    )
+    return 0
+
+
+def _reservation_client_from_env() -> ReservationClient:
+    url = os.environ.get("SPLIT_RESERVATION_URL", "")
+    if not url:
+        msg = "the split reservation service endpoint is not configured"
+        raise ReservationClientError("service_absent", msg)
+    audience = os.environ.get("SPLIT_RESERVATION_AUDIENCE") or DEFAULT_RESERVATION_AUDIENCE
+    return ReservationClient(url, audience)
+
+
+def _repository_from_change_id(change_id: object) -> str:
+    if isinstance(change_id, str) and "#" in change_id:
+        return change_id.rsplit("#", 1)[0]
+    return ""
+
+
+def _validated_begin_admission(
+    response: object,
+    *,
+    plan: Mapping[str, Any],
+    reservation: Mapping[str, Any],
+    kind: str,
+    part: int | None,
+    execution_attempt: int,
+    run_id: str,
+    run_attempt: str,
+    job: str,
+) -> dict[str, Any]:
+    """Return a begin response only when its explicit grant matches every request id."""
+    if not isinstance(response, Mapping):
+        msg = "the reservation service returned a malformed admission response"
+        raise SplitReviewError(msg)
+    expected_kind = "retry" if execution_attempt == 2 else kind
+    expected_retry = execution_attempt == 2
+    reservation_id = response.get("reservation_id")
+    change_id = plan.get("change_id")
+    if (
+        response.get("schema_version") != RESERVATION_SCHEMA_VERSION
+        or response.get("kind") != "mergecraft-split-reservation-admission"
+        or response.get("admitted") is not True
+        or response.get("state") != "active"
+        or not isinstance(reservation_id, str)
+        or not reservation_id.strip()
+        or response.get("repository") != _repository_from_change_id(change_id)
+        or response.get("change_id") != change_id
+        or response.get("plan_digest") != reservation.get("plan_digest")
+        or response.get("head_sha") != plan.get("head_sha")
+        or response.get("launch_id") != reservation.get("launch_id")
+        or response.get("reservation_kind") != expected_kind
+        or response.get("part") != part
+        or response.get("retry") is not expected_retry
+        or response.get("execution_attempt") != execution_attempt
+        or response.get("run_id") != run_id
+        or response.get("run_attempt") != run_attempt
+        or response.get("job") != job
+    ):
+        msg = "the reservation service returned an admission that does not match the active reservation"
+        raise SplitReviewError(msg)
+    return dict(response)
+
+
+def _validated_completion_response(
+    response: object, *, lease: Mapping[str, Any], outcome: str
+) -> dict[str, Any]:
+    """Return a completion response only when it completed the matching lease."""
+    if not isinstance(response, Mapping):
+        msg = "the reservation service returned a malformed completion response"
+        raise SplitReviewError(msg)
+    if (
+        response.get("schema_version") != RESERVATION_SCHEMA_VERSION
+        or response.get("kind") != "mergecraft-split-reservation-completion"
+        or response.get("repository") != _repository_from_change_id(lease.get("change_id"))
+        or response.get("change_id") != lease.get("change_id")
+        or response.get("head_sha") != lease.get("head_sha")
+        or response.get("launch_id") != lease.get("launch_id")
+        or response.get("plan_digest") != lease.get("plan_digest")
+        or response.get("state") != "completed"
+        or response.get("outcome") != outcome
+        or response.get("reservation_id") != lease.get("reservation_id")
+        or response.get("run_id") != lease.get("run_id")
+        or response.get("run_attempt") != lease.get("run_attempt")
+        or response.get("job") != lease.get("job")
+    ):
+        msg = "the reservation service returned a completion that does not match the active lease"
+        raise SplitReviewError(msg)
+    return dict(response)
+
+
+def _validated_throttle_response(response: object, *, lease: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a throttle response only when it matches the active lease identifiers."""
+    if not isinstance(response, Mapping):
+        msg = "the reservation service returned a malformed throttle response"
+        raise SplitReviewError(msg)
+    effective = response.get("effective_concurrency")
+    previous = response.get("previous_concurrency")
+    part = lease.get("part")
+    execution_attempt = lease.get("execution_attempt", 1)
+    if (
+        response.get("schema_version") != RESERVATION_SCHEMA_VERSION
+        or response.get("kind") != "mergecraft-split-reservation-throttle"
+        or response.get("repository") != _repository_from_change_id(lease.get("change_id"))
+        or response.get("change_id") != lease.get("change_id")
+        or response.get("head_sha") != lease.get("head_sha")
+        or response.get("launch_id") != lease.get("launch_id")
+        or response.get("part") != part
+        or response.get("run_id") != lease.get("run_id")
+        or response.get("run_attempt") != lease.get("run_attempt")
+        or response.get("job") != lease.get("job")
+        or response.get("execution_attempt") != execution_attempt
+        or not isinstance(response.get("changed"), bool)
+        or not isinstance(response.get("idempotent"), bool)
+        or isinstance(effective, bool)
+        or not isinstance(effective, int)
+        or isinstance(previous, bool)
+        or not isinstance(previous, int)
+        or effective < 1
+        or previous < effective
+        or response.get("changed") is not (effective != previous)
+    ):
+        msg = "the reservation service returned a throttle response that does not match the active lease"
+        raise SplitReviewError(msg)
+    return dict(response)
+
+
+def _cmd_begin_run(args: argparse.Namespace) -> int:
+    """Consume one single-use admission token before execution."""
+    plan = _load(Path(args.plan))
+    if not isinstance(plan, dict) or plan.get("automatic") is not True:
+        msg = "the plan is not an automatic reserved split plan"
+        raise SplitReviewError(msg)
+    if problem := reservation_state_problem(plan):
+        raise SplitReviewError(problem)
+    reservation = plan["reservation"]
+    kind = args.kind
+    part: int | None = None
+    if kind == "part":
+        if args.part is None:
+            msg = "part admission requires --part"
+            raise SplitReviewError(msg)
+        part = args.part
+        job = args.job or "split-part"
+        if next((row for row in plan["parts"] if row.get("part") == part), None) is None:
+            msg = f"the plan has no part {part}"
+            raise SplitReviewError(msg)
+    elif kind == "integration":
+        if args.retry:
+            msg = "only a part can use a retry admission"
+            raise SplitReviewError(msg)
+        job = args.job or "split-integration"
+    else:
+        msg = "kind must be part or integration"
+        raise SplitReviewError(msg)
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    run_attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
+    if not run_id.isdigit() or not run_attempt.isdigit():
+        msg = "GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT must be present for reservations"
+        raise SplitReviewError(msg)
+    plan_run_id = str(reservation.get("run_id") or "")
+    plan_run_attempt = str(reservation.get("run_attempt") or "")
+    if plan_run_id != run_id or plan_run_attempt != run_attempt:
+        msg = "stale admission: the plan belongs to another workflow run or attempt"
+        raise SplitReviewError(msg)
+    if kind == "integration":
+        purpose = "integration:initial"
+        execution_attempt = 1
+    elif args.retry:
+        purpose = f"part:{part}:retry"
+        execution_attempt = 2
+    else:
+        purpose = f"part:{part}:initial"
+        execution_attempt = 1
+    bundle = os.environ.get("SPLIT_ADMISSIONS_ENCRYPTED", "")
+    key = os.environ.get("SPLIT_ADMISSIONS_KEY", "")
+    admitted: Any = None
+    try:
+        admitted = decrypt_admissions(bundle, key)
+    except SplitReviewError:
+        admitted = None
+    if not isinstance(admitted, list):
+        msg = "the encrypted single-use admissions are missing, malformed or unreadable"
+        raise SplitReviewError(msg)
+    token = ""
+    for row in admitted:
+        if (
+            isinstance(row, Mapping)
+            and row.get("purpose") == purpose
+            and (
+                kind == "integration"
+                or (isinstance(row.get("part"), int) and row.get("part") == part)
+            )
+        ):
+            value = row.get("token")
+            if isinstance(value, str) and value:
+                token = value
+                break
+    if not token:
+        msg = "no single-use admission matches this part attempt"
+        raise SplitReviewError(msg)
+    client = _reservation_client_from_env()
+    raw_admission = client.begin(
+        admission_token=token,
+        change_id=str(plan["change_id"]),
+        head_sha=str(plan["head_sha"]),
+        plan_digest_value=str(reservation["plan_digest"]),
+        launch_id=str(reservation["launch_id"]),
+        kind=kind,
+        part=part,
+        run_id=run_id,
+        run_attempt=run_attempt,
+        job=job,
+        execution_attempt=execution_attempt,
+        wait_seconds=args.wait_seconds,
+    )
+    admission = _validated_begin_admission(
+        raw_admission,
+        plan=plan,
+        reservation=reservation,
+        kind=kind,
+        part=part,
+        execution_attempt=execution_attempt,
+        run_id=run_id,
+        run_attempt=run_attempt,
+        job=job,
+    )
+    lease = {
+        "change_id": plan["change_id"],
+        "head_sha": plan["head_sha"],
+        "plan_digest": reservation["plan_digest"],
+        "launch_id": reservation["launch_id"],
+        "reservation_id": admission.get("reservation_id"),
+        "reservation_kind": kind,
+        "part": part,
+        "retry": bool(admission.get("retry")),
+        "execution_attempt": admission.get("execution_attempt", execution_attempt),
+        "run_id": run_id,
+        "run_attempt": run_attempt,
+        "job": job,
+        "admission_token": token,
+        "admission": admission,
+    }
+    lease_path = Path(args.out)
+    lease_path.write_text(json.dumps(lease), encoding="utf-8")
+    with contextlib.suppress(OSError):
+        lease_path.chmod(0o600)
+    _append(
+        "GITHUB_OUTPUT",
+        f"reservation_id={lease['reservation_id']}\nretry={str(lease['retry']).lower()}\n"
+        f"execution_attempt={lease['execution_attempt']}\n",
+    )
+    print(
+        f"reserved {kind}{'' if part is None else f' {part}'} for {plan['head_sha']}: "
+        f"{lease['reservation_id']} (retry={str(lease['retry']).lower()})"
+    )
+    return 0
+
+
+def _lease_from_file(path: str) -> dict[str, Any]:
+    lease = _load(Path(path))
+    if not isinstance(lease, dict):
+        msg = "no usable reservation lease was recorded"
+        raise SplitReviewError(msg)
+    required = ("change_id", "head_sha", "reservation_id", "run_id", "run_attempt", "job")
+    if any(not isinstance(lease.get(field), str) or not lease[field] for field in required):
+        msg = "the reservation lease is incomplete"
+        raise SplitReviewError(msg)
+    return lease
+
+
+def _cmd_complete_run(args: argparse.Namespace) -> int:
+    lease = _lease_from_file(args.lease)
+    client = _reservation_client_from_env()
+    token = lease.get("admission_token")
+    if not isinstance(token, str) or not token:
+        msg = "the reservation lease has no admission token"
+        raise SplitReviewError(msg)
+    raw_result = client.complete(
+        admission_token=token,
+        change_id=str(lease["change_id"]),
+        head_sha=str(lease["head_sha"]),
+        reservation_id=str(lease["reservation_id"]),
+        run_id=str(lease["run_id"]),
+        run_attempt=str(lease["run_attempt"]),
+        job=str(lease["job"]),
+        outcome=args.outcome,
+    )
+    result = _validated_completion_response(raw_result, lease=lease, outcome=args.outcome)
+    _append(
+        "GITHUB_OUTPUT",
+        f"completed={str(bool(result.get('state') == 'completed')).lower()}\n",
+    )
+    print(f"reservation {lease['reservation_id']} completed ({args.outcome})")
+    return 0
+
+
+def _cmd_report_throttle(args: argparse.Namespace) -> int:
+    lease = _lease_from_file(args.lease)
+    record = _load(Path(args.record))
+    if not record_rate_limited(record):
+        _append("GITHUB_OUTPUT", "throttled=false\n")
+        print("part did not report provider throttling")
+        return 0
+    client = _reservation_client_from_env()
+    token = lease.get("admission_token")
+    if not isinstance(token, str) or not token:
+        msg = "the reservation lease has no admission token"
+        raise SplitReviewError(msg)
+    raw_result = client.report_throttle(
+        admission_token=token,
+        change_id=str(lease["change_id"]),
+        head_sha=str(lease["head_sha"]),
+        launch_id=str(lease.get("launch_id") or ""),
+        part=lease.get("part") if isinstance(lease.get("part"), int) else None,
+        run_id=str(lease["run_id"]),
+        run_attempt=str(lease["run_attempt"]),
+        job=str(lease["job"]),
+        execution_attempt=int(lease.get("execution_attempt") or 1),
+    )
+    result = _validated_throttle_response(raw_result, lease=lease)
+    _append(
+        "GITHUB_OUTPUT",
+        f"throttled=true\neffective_concurrency={result.get('effective_concurrency')}\n",
+    )
+    print(
+        "provider throttling lowered effective concurrency to "
+        f"{result.get('effective_concurrency')}"
+    )
+    return 0
+
+
 def _cmd_check_part(args: argparse.Namespace) -> int:
-    """Fail an unfinished part only: one that objects is complete, and must not be rerun."""
+    """Fail only a part that may run again: unfinished, with no objection recorded.
+
+    A rerun replaces the part's record, so it would erase an objection. A part that has one
+    passes here even with lines unread; ``combine`` still finds it unfinished.
+    """
     plan = _load_plan(Path(args.plan), head=args.head)
-    unfinished, objections = review_part(plan, args.part, _load(Path(args.record)))
+    record = _load(Path(args.record))
+    unfinished, objections = review_part(plan, args.part, record)
     for problem in unfinished:
         print(f"::error title=mergecraft split review part {args.part}::{_annotation(problem)}")
     for problem in objections:
         print(f"::warning title=mergecraft split review part {args.part}::{_annotation(problem)}")
     if not unfinished:
         print(f"part {args.part} read all its lines and reached a verdict")
-    return 1 if unfinished else 0
+        return 0
+    if _reviewer_objected(record):
+        print(f"part {args.part} is unfinished but recorded an objection, so it is not retried")
+        return 0
+    return 1
 
 
 def _pull_request_head(repo: str, pull_number: int) -> str | None:
@@ -3480,9 +4562,38 @@ def _parser() -> argparse.ArgumentParser:
     shadow.set_defaults(run=_cmd_shadow_plan)
     record = commands.add_parser("record")
     record.add_argument("--part", required=True, type=int)
+    record.add_argument("--attempt", default=1, type=int, choices=(1, 2))
     record.add_argument("--packet", default="")
     record.add_argument("--out", required=True)
     record.set_defaults(run=_cmd_record)
+    auto_prepare = commands.add_parser("auto-prepare")
+    auto_prepare.add_argument("--repo", required=True)
+    auto_prepare.add_argument("--pr", required=True, type=int)
+    auto_prepare.add_argument("--base", required=True)
+    auto_prepare.add_argument("--head", required=True)
+    auto_prepare.add_argument("--action-sha", required=True)
+    auto_prepare.add_argument("--model", required=True)
+    auto_prepare.add_argument("--job", default="review")
+    auto_prepare.add_argument("--credential-present", default="true")
+    auto_prepare.add_argument("--out", required=True)
+    auto_prepare.set_defaults(run=_cmd_auto_prepare)
+    begin_run = commands.add_parser("begin-run")
+    begin_run.add_argument("--plan", required=True)
+    begin_run.add_argument("--kind", required=True, choices=("part", "integration"))
+    begin_run.add_argument("--part", type=int)
+    begin_run.add_argument("--job", default="")
+    begin_run.add_argument("--retry", action="store_true")
+    begin_run.add_argument("--wait-seconds", type=int, default=0)
+    begin_run.add_argument("--out", required=True)
+    begin_run.set_defaults(run=_cmd_begin_run)
+    complete_run = commands.add_parser("complete-run")
+    complete_run.add_argument("--lease", required=True)
+    complete_run.add_argument("--outcome", required=True, choices=("finished", "unfinished"))
+    complete_run.set_defaults(run=_cmd_complete_run)
+    throttle = commands.add_parser("report-throttle")
+    throttle.add_argument("--lease", required=True)
+    throttle.add_argument("--record", required=True)
+    throttle.set_defaults(run=_cmd_report_throttle)
     check = commands.add_parser("check-part")
     check.add_argument("--plan", required=True)
     check.add_argument("--head", required=True)
