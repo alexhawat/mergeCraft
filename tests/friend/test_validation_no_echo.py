@@ -80,7 +80,6 @@ def _my_ci_client(friend_repo: Path) -> Any:
 
 
 @pytest.mark.parametrize(("method", "path"), LOCAL_BODY_ROUTES)
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_local_body_routes_never_echo_submitted_input(
     friend_repo: Path, method: str, path: str
 ) -> None:
@@ -135,7 +134,6 @@ def test_hosted_body_routes_never_echo_submitted_input(
     _assert_no_echo(response)
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_a_malformed_credential_body_never_echoes_the_key(friend_repo: Path) -> None:
     write_config(friend_repo, CONFIG_YAML)
     write_workflow(friend_repo)
@@ -152,7 +150,6 @@ def test_a_malformed_credential_body_never_echoes_the_key(friend_repo: Path) -> 
     assert "body.value" in response.json()["error"]["message"]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_validation_errors_carry_location_without_ctx(friend_repo: Path) -> None:
     write_config(friend_repo, CONFIG_YAML)
     write_workflow(friend_repo)

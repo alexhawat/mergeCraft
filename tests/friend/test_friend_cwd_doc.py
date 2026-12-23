@@ -11,8 +11,6 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import pytest
-
 if TYPE_CHECKING:
     from _pytest.monkeypatch import MonkeyPatch
 
@@ -30,7 +28,6 @@ def _cwd_row() -> str:
     return rows[0]
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_local_workspace_root_is_the_git_root(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     """From a subdirectory, the workspace root is the git work-tree root."""
     repo = tmp_path / "repo"
@@ -46,7 +43,6 @@ def test_local_workspace_root_is_the_git_root(tmp_path: Path, monkeypatch: Monke
     assert workspace.label == repo.resolve().name
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_friend_cwd_doc_matches_the_code() -> None:
     """The --cwd row says the git root is opened, not that it stays in the subdirectory."""
     row = _cwd_row().lower()

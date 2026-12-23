@@ -12,8 +12,6 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import pytest
-
 from tests.friend.conftest import PORT, TOKEN, write_config, write_workflow
 
 if TYPE_CHECKING:
@@ -58,7 +56,6 @@ def _auth() -> dict[str, str]:
     return {"Authorization": f"Bearer {TOKEN}"}
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_subdirectory_launch_uses_the_git_root(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     repo, subdir = _repo_with_subdir(tmp_path)
     monkeypatch.chdir(subdir)
@@ -71,7 +68,6 @@ def test_subdirectory_launch_uses_the_git_root(tmp_path: Path, monkeypatch: Monk
     assert workspace.label == repo.resolve().name
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_subdirectory_launch_reads_the_root_document(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
@@ -88,7 +84,6 @@ def test_subdirectory_launch_reads_the_root_document(
     assert workspace.config_path == repo.resolve() / ".mergecraft" / "config.yaml"
 
 
-@pytest.mark.xfail(reason="green after W3", strict=True)
 def test_subdirectory_launch_saves_through_the_root_guards(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
