@@ -29,33 +29,10 @@ _RETRYABLE_CLI_NEEDLES: Final[tuple[str, ...]] = (
     "rate_limit",
     "too many requests",
     "overloaded",
+    "429",
     "usage limit",
     "quota",
     "insufficient_quota",
-    # Provider outages and transport failures (#1328): the next model, often on
-    # another vendor, is unaffected, which is the case the chain exists for.
-    "internal server error",
-    "service unavailable",
-    "bad gateway",
-    "gateway timeout",
-    "connection error",
-    "connection reset",
-    "connection refused",
-    "econnreset",
-    "econnrefused",
-    "etimedout",
-    "stream disconnected",
-)
-
-# An HTTP status in provider prose. Anchored to a status-like word so a bare
-# number elsewhere in the text (``PR #1429``, a line number, an id) never reads
-# as a rate limit or an outage (#1328).
-_RETRYABLE_STATUS_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:http(?:/\d(?:\.\d)?)?|status(?:[ _-]?code)?|api[ _-]?error|error(?:[ _-]?code)?)"
-    r"\s*[:=]?\s*\(?(?:429|5\d\d)\b"
-    r"|\b(?:429|5\d\d)\s+(?:too many requests|internal server error|service unavailable"
-    r"|bad gateway|gateway timeout|overloaded)",
-    re.IGNORECASE,
 )
 
 # Billing *class* markers only — a generic HTTP 404 is retryable without them
@@ -138,10 +115,6 @@ def classify_provider_failure(
         return ProviderFailureClass.PERMANENT
     if any(needle in lowered for needle in _RETRYABLE_CLI_NEEDLES):
         return ProviderFailureClass.RETRYABLE
-    if status_code == 429 or (status_code is not None and 500 <= status_code <= 599):
-        return ProviderFailureClass.RETRYABLE
-    if _RETRYABLE_STATUS_RE.search(haystack):
-        return ProviderFailureClass.RETRYABLE
     return ProviderFailureClass.PERMANENT
 
 
@@ -156,7 +129,7 @@ def is_retryable_cli_failure(
         return True
     payload = try_load_json_object(stderr)
     if status_code is None:
-        status_code = structured_status_code(payload)
+        status_code = _status_code_from_payload(payload)
     kind = classify_provider_failure(stderr, status_code=status_code, payload=payload)
     return kind in _RETRYABLE_FAILURE_CLASSES
 
@@ -195,8 +168,7 @@ def _message_from_payload(payload: dict[str, Any] | None) -> str:
     return message if isinstance(message, str) else ""
 
 
-def structured_status_code(payload: dict[str, Any] | None) -> int | None:
-    """Return the HTTP ``statusCode`` a provider's JSON error carries, if any."""
+def _status_code_from_payload(payload: dict[str, Any] | None) -> int | None:
     if payload is None:
         return None
     for candidate in (payload, payload.get("data")):
@@ -216,7 +188,7 @@ def _is_http_404(
 ) -> bool:
     if status_code == 404:
         return True
-    if structured_status_code(payload) == 404:
+    if _status_code_from_payload(payload) == 404:
         return True
     return _HTTP_404_RE.search(stderr) is not None
 

@@ -18,9 +18,6 @@ import httpx
 import pytest
 from tests.agents.conftest import make_agent_run_context
 
-import mergecraft.agents.opencode_config as opencode_config
-import mergecraft.agents.opencode_serve as opencode_serve
-from mergecraft.agents import cli_runner
 from mergecraft.agents import opencode as oc
 from mergecraft.agents.openai_compatible_gateways import (
     CUSTOM_PROVIDER_API_KEY_ENV,
@@ -268,14 +265,14 @@ def test_only_the_first_slash_splits_the_model_slug() -> None:
 
 
 # ---------------------------------------------------------------------------
-# build_custom_provider — unconfigured environment
+# _custom_provider_ids / build_custom_provider — unconfigured environment
 # ---------------------------------------------------------------------------
 
 
-def test_no_provider_blocks_without_a_resolvable_gateway() -> None:
-    """An unconfigured environment emits no provider configuration."""
-    assert oc.build_custom_provider(None) is None
-    assert oc.build_custom_provider("nous/deepseek-v4") is None
+def test_no_provider_ids_without_a_resolvable_gateway() -> None:
+    """An unconfigured environment registers no ``enabled_providers``."""
+    assert oc._custom_provider_ids(None) == []
+    assert oc._custom_provider_ids("nous/deepseek-v4") == []
 
 
 def test_custom_provider_is_none_without_a_model() -> None:
@@ -298,7 +295,6 @@ def test_security_config_without_a_model_omits_model_and_provider_keys(tmp_path:
     assert "provider" not in config
     assert config["permission"]["bash"] == "deny"
     assert config["permission"]["webfetch"] == "deny"
-    assert config["permission"]["websearch"] == "deny"
 
 
 def test_unprefixed_model_registers_no_enabled_providers(tmp_path: Path) -> None:
@@ -360,8 +356,8 @@ def test_build_agent_overrides_merge_into_an_existing_build_agent(
         ),
     )
     monkeypatch.setattr(
-        opencode_config,
-        "provider_config_for_model",
+        oc,
+        "_provider_config_for_model",
         lambda _model: _config(extra_options={"temperature": 0.25, "top_p": 0.8}),
     )
     ctx = make_agent_run_context(tmp_path, resolved_model="gw/model-a")
@@ -385,8 +381,8 @@ def test_build_agent_overrides_create_the_build_agent_when_absent(
         lambda ctx, harness, **kwargs: _render_result({}),
     )
     monkeypatch.setattr(
-        opencode_config,
-        "provider_config_for_model",
+        oc,
+        "_provider_config_for_model",
         lambda _model: _config(extra_options={"temperature": 0.25}),
     )
     ctx = make_agent_run_context(tmp_path, resolved_model="gw/model-a")
@@ -513,9 +509,9 @@ class _FakeClock:
 def killed_pids(monkeypatch: MonkeyPatch) -> list[int]:
     """Capture ``kill_process_group`` targets instead of signalling real pids."""
     killed: list[int] = []
-    monkeypatch.setattr(opencode_serve, "kill_process_group", lambda pid: killed.append(pid))
-    monkeypatch.setattr(opencode_serve, "register_process_group", lambda _pid: None)
-    monkeypatch.setattr(opencode_serve, "unregister_process_group", lambda _pid: None)
+    monkeypatch.setattr(oc, "kill_process_group", lambda pid: killed.append(pid))
+    monkeypatch.setattr(oc, "register_process_group", lambda _pid: None)
+    monkeypatch.setattr(oc, "unregister_process_group", lambda _pid: None)
     return killed
 
 
@@ -582,7 +578,7 @@ def test_boot_reports_the_child_stderr_when_serve_exits_early(
         stderr=b"EACCES: permission denied, mkdir '/github/home/.local'",
     )
     _patch_popen(monkeypatch, proc)
-    monkeypatch.setattr(opencode_serve, "time", _FakeClock())
+    monkeypatch.setattr(oc, "time", _FakeClock())
 
     with pytest.raises(RuntimeError) as excinfo:
         oc._boot_opencode_server(cli="opencode", env={}, cwd=".")
@@ -599,7 +595,7 @@ def test_boot_kills_the_group_when_no_listening_url_is_printed(
     """A serve process that never announces a URL is torn down, not leaked."""
     proc = _FakeServeProc(stdout_lines=[b"starting up\n", b"still starting\n"])
     _patch_popen(monkeypatch, proc)
-    monkeypatch.setattr(opencode_serve, "time", _FakeClock())
+    monkeypatch.setattr(oc, "time", _FakeClock())
 
     with pytest.raises(RuntimeError) as excinfo:
         oc._boot_opencode_server(cli="opencode", env={}, cwd=".")
@@ -616,7 +612,7 @@ def test_boot_returns_a_handle_on_the_announced_url_without_a_trailing_slash(
         stdout_lines=[b"boot\n", b"opencode server listening on http://127.0.0.1:41235/\n"]
     )
     captured = _patch_popen(monkeypatch, proc)
-    monkeypatch.setattr(opencode_serve, "time", _FakeClock())
+    monkeypatch.setattr(oc, "time", _FakeClock())
 
     handle = oc._boot_opencode_server(cli="/usr/bin/opencode", env={}, cwd=".")
 
@@ -670,7 +666,6 @@ def _route(monkeypatch: MonkeyPatch, routes: dict[str, _StubResponse]) -> type[_
     client = type("_Client", (_RoutedClient,), {"routes": routes, "calls": []})
     monkeypatch.setattr(httpx, "AsyncClient", client)
     monkeypatch.setattr(oc, "instrument_httpx", lambda _client, tracer=None: None)
-    monkeypatch.setattr(opencode_serve, "instrument_httpx", lambda _client, tracer=None: None)
     return client
 
 
@@ -780,7 +775,7 @@ async def test_model_is_forwarded_in_the_prompt_payload(monkeypatch: MonkeyPatch
             return await super().post(url, **kwargs)
 
     monkeypatch.setattr(httpx, "AsyncClient", _Recorder)
-    monkeypatch.setattr(opencode_serve, "instrument_httpx", lambda _client, tracer=None: None)
+    monkeypatch.setattr(oc, "instrument_httpx", lambda _client, tracer=None: None)
 
     await oc._prompt_session_http(
         base_url="http://127.0.0.1:1",
@@ -836,7 +831,7 @@ def test_cli_streaming_returns_a_failed_result_when_the_binary_is_missing(
         msg = "no such file: opencode"
         raise FileNotFoundError(msg)
 
-    monkeypatch.setattr(cli_runner, "spawn_agent_cli", _boom)
+    monkeypatch.setattr(oc, "spawn_agent_cli", _boom)
     ctx = make_agent_run_context(tmp_path, resolved_model=None)
 
     result = oc._run_opencode_cli_streaming(cmd=["opencode"], ctx=ctx, env={})
@@ -849,19 +844,19 @@ def test_cli_streaming_reports_a_timeout_as_a_clean_failed_result(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
     """``TimeoutExpired`` becomes a named failure rather than a traceback."""
-    monkeypatch.setattr(cli_runner, "spawn_agent_cli", _spawn(_FakeCliProc()))
+    monkeypatch.setattr(oc, "spawn_agent_cli", _spawn(_FakeCliProc()))
 
     def _timeout(process: Any, *, timeout: float | None) -> int:
         del process, timeout
         raise subprocess.TimeoutExpired(cmd="opencode", timeout=1)
 
-    monkeypatch.setattr(cli_runner, "wait_or_kill_process_group", _timeout)
+    monkeypatch.setattr(oc, "wait_or_kill_process_group", _timeout)
     ctx = make_agent_run_context(tmp_path, resolved_model=None)
 
     result = oc._run_opencode_cli_streaming(cmd=["opencode"], ctx=ctx, env={})
 
     assert result.success is False
-    assert result.error == "opencode CLI timed out"
+    assert result.error == "opencode run timed out"
 
 
 def test_cli_streaming_marks_rate_limited_failures_retryable(
@@ -869,7 +864,7 @@ def test_cli_streaming_marks_rate_limited_failures_retryable(
 ) -> None:
     """An overload message on stderr sets ``metadata['retryable']`` for the chain."""
     monkeypatch.setattr(
-        cli_runner,
+        oc,
         "spawn_agent_cli",
         _spawn(_FakeCliProc(stderr="provider overloaded, retry later\n", returncode=1)),
     )
@@ -886,9 +881,7 @@ def test_cli_streaming_falls_back_to_a_generic_message_with_empty_stderr(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
     """No stderr at all → the generic "opencode failed" marker."""
-    monkeypatch.setattr(
-        cli_runner, "spawn_agent_cli", _spawn(_FakeCliProc(stderr="", returncode=2))
-    )
+    monkeypatch.setattr(oc, "spawn_agent_cli", _spawn(_FakeCliProc(stderr="", returncode=2)))
     ctx = make_agent_run_context(tmp_path, resolved_model=None)
 
     result = oc._run_opencode_cli_streaming(cmd=["opencode"], ctx=ctx, env={})
@@ -902,9 +895,7 @@ def test_cli_streaming_names_the_exit_code_for_whitespace_only_stderr(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
     """Whitespace-only stderr strips to empty, so the exit code carries the signal."""
-    monkeypatch.setattr(
-        cli_runner, "spawn_agent_cli", _spawn(_FakeCliProc(stderr="  \n ", returncode=3))
-    )
+    monkeypatch.setattr(oc, "spawn_agent_cli", _spawn(_FakeCliProc(stderr="  \n ", returncode=3)))
     ctx = make_agent_run_context(tmp_path, resolved_model=None)
 
     result = oc._run_opencode_cli_streaming(cmd=["opencode"], ctx=ctx, env={})
@@ -917,9 +908,7 @@ def test_cli_streaming_success_with_no_events_reports_none_output(
     tmp_path: Path, monkeypatch: MonkeyPatch
 ) -> None:
     """An empty stream on a clean exit is ``output=None``, not ``""``."""
-    monkeypatch.setattr(
-        cli_runner, "spawn_agent_cli", _spawn(_FakeCliProc(stdout="\n\n", returncode=0))
-    )
+    monkeypatch.setattr(oc, "spawn_agent_cli", _spawn(_FakeCliProc(stdout="\n\n", returncode=0)))
     ctx = make_agent_run_context(tmp_path, resolved_model=None)
 
     result = oc._run_opencode_cli_streaming(cmd=["opencode"], ctx=ctx, env={})
@@ -943,19 +932,11 @@ async def test_cli_fallback_prepends_the_system_prompt_and_passes_the_model(
 
     captured: dict[str, Any] = {}
 
-    def _fake_streaming(
-        *, cmd: list[str], ctx: Any, env: dict[str, str], **_kw: Any
-    ) -> AgentResult:
+    def _fake_streaming(*, cmd: list[str], ctx: Any, env: dict[str, str]) -> AgentResult:
         captured["cmd"] = cmd
         return AgentResult(success=True, output="ok")
 
     monkeypatch.setattr(oc, "_run_opencode_cli_streaming", _fake_streaming)
-
-    async def _no_retry(_ctx: Any, *, initial: AgentResult, resume: Any) -> AgentResult:
-        return initial
-
-    # The fallback now runs the post-run retry loop; this case pins argv only.
-    monkeypatch.setattr(oc, "run_post_run_retry_loop", _no_retry)
     ctx = replace(
         make_agent_run_context(tmp_path, resolved_model="nous/deepseek-v4"),
         instructions=ResolvedInstructions(system="SYSTEM", user="USER"),
@@ -965,8 +946,7 @@ async def test_cli_fallback_prepends_the_system_prompt_and_passes_the_model(
 
     cmd = captured["cmd"]
     assert cmd[:4] == ["/usr/bin/opencode", "run", "--format", "json"]
-    # Flags precede the positional prompt (#1329).
-    assert cmd[-1] == "SYSTEM\n\nUSER"
+    assert cmd[4] == "SYSTEM\n\nUSER"
     assert cmd[cmd.index("--model") + 1] == "nous/deepseek-v4"
     assert result.output == "ok"
 
@@ -979,9 +959,7 @@ async def test_cli_fallback_omits_the_model_flag_when_none_is_resolved(
 
     captured: dict[str, Any] = {}
 
-    def _fake_streaming(
-        *, cmd: list[str], ctx: Any, env: dict[str, str], **_kw: Any
-    ) -> AgentResult:
+    def _fake_streaming(*, cmd: list[str], ctx: Any, env: dict[str, str]) -> AgentResult:
         captured["cmd"] = cmd
         return AgentResult(success=True)
 
@@ -1051,8 +1029,8 @@ async def test_run_reports_a_session_creation_failure(
     proc = _FakeServeProc()
     handle = oc._ServerHandle(base_url="http://127.0.0.1:5", proc=proc)  # type: ignore[arg-type]
     monkeypatch.setattr(oc, "_boot_opencode_server", lambda **kwargs: handle)
-    monkeypatch.setattr(opencode_serve, "kill_process_group", lambda _pid: None)
-    monkeypatch.setattr(opencode_serve, "unregister_process_group", lambda _pid: None)
+    monkeypatch.setattr(oc, "kill_process_group", lambda _pid: None)
+    monkeypatch.setattr(oc, "unregister_process_group", lambda _pid: None)
     _route(monkeypatch, {"/session": _StubResponse(status_code=503, text="server busy")})
     ctx = make_agent_run_context(tmp_path, resolved_model=None)
 
@@ -1070,8 +1048,8 @@ async def test_run_rejects_a_session_response_without_an_id(
     proc = _FakeServeProc()
     handle = oc._ServerHandle(base_url="http://127.0.0.1:5", proc=proc)  # type: ignore[arg-type]
     monkeypatch.setattr(oc, "_boot_opencode_server", lambda **kwargs: handle)
-    monkeypatch.setattr(opencode_serve, "kill_process_group", lambda _pid: None)
-    monkeypatch.setattr(opencode_serve, "unregister_process_group", lambda _pid: None)
+    monkeypatch.setattr(oc, "kill_process_group", lambda _pid: None)
+    monkeypatch.setattr(oc, "unregister_process_group", lambda _pid: None)
     _route(monkeypatch, {"/session": _StubResponse(status_code=200, body={"title": "mergecraft"})})
     ctx = make_agent_run_context(tmp_path, resolved_model=None)
 
@@ -1089,8 +1067,8 @@ async def test_run_converts_a_provider_timeout_into_a_clean_failed_attempt(
     proc = _FakeServeProc()
     handle = oc._ServerHandle(base_url="http://127.0.0.1:5", proc=proc)  # type: ignore[arg-type]
     monkeypatch.setattr(oc, "_boot_opencode_server", lambda **kwargs: handle)
-    monkeypatch.setattr(opencode_serve, "kill_process_group", lambda _pid: None)
-    monkeypatch.setattr(opencode_serve, "unregister_process_group", lambda _pid: None)
+    monkeypatch.setattr(oc, "kill_process_group", lambda _pid: None)
+    monkeypatch.setattr(oc, "unregister_process_group", lambda _pid: None)
     _route(
         monkeypatch,
         {
@@ -1133,8 +1111,8 @@ async def test_run_converts_an_initial_prompt_timeout_into_a_failed_attempt(
     handle = oc._ServerHandle(base_url="http://127.0.0.1:5", proc=proc)  # type: ignore[arg-type]
     handle._recent.append("serve: upstream stalled")
     monkeypatch.setattr(oc, "_boot_opencode_server", lambda **kwargs: handle)
-    monkeypatch.setattr(opencode_serve, "kill_process_group", lambda _pid: None)
-    monkeypatch.setattr(opencode_serve, "unregister_process_group", lambda _pid: None)
+    monkeypatch.setattr(oc, "kill_process_group", lambda _pid: None)
+    monkeypatch.setattr(oc, "unregister_process_group", lambda _pid: None)
     _route(monkeypatch, {"/session": _StubResponse(status_code=200, body={"id": "sess-1"})})
 
     calls: list[str] = []

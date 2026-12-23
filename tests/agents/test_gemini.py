@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
+import importlib
 import json
-import threading
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from tests.agents.conftest import make_agent_run_context
-
-from mergecraft.agents import cli_runner
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -19,9 +17,7 @@ if TYPE_CHECKING:
 
 def _load_gemini_module():
     try:
-        from mergecraft.agents import gemini
-
-        return gemini
+        return importlib.import_module("mergecraft.agents.gemini")
     except ImportError as exc:
         pytest.fail(f"mergecraft.agents.gemini not implemented: {exc}")
 
@@ -34,7 +30,6 @@ class _FakeGeminiProcess:
         self._stderr_text = stderr
         self.stdout: list[str] = stdout.splitlines(keepends=True) or [""]
         self.stderr: Any = self
-        self.stdin: Any = None
         self.returncode = returncode
 
     def read(self) -> str:
@@ -66,23 +61,11 @@ def test_gemini_harness_invokes_cli_and_parses_agent_result(
         },
     }
 
-    fed: list[str] = []
-    wrote = threading.Event()
-
-    class _Stdin:
-        def write(self, text: str) -> None:
-            fed.append(text)
-            wrote.set()
-
-        def close(self) -> None: ...
-
     def _fake_popen(cmd: list[str], **kwargs: object) -> object:
         captured.append(list(cmd))
-        proc = _FakeGeminiProcess(stdout=json.dumps(payload), stderr="", returncode=0)
-        proc.stdin = _Stdin()
-        return proc
+        return _FakeGeminiProcess(stdout=json.dumps(payload), stderr="", returncode=0)
 
-    monkeypatch.setattr(cli_runner.subprocess, "Popen", _fake_popen)
+    monkeypatch.setattr(gemini_module.subprocess, "Popen", _fake_popen)
 
     ctx = make_agent_run_context(tmp_path, resolved_model="google/gemini-3.1-pro-preview")
     mcp_config = str(tmp_path / "mcp.json")
@@ -98,10 +81,7 @@ def test_gemini_harness_invokes_cli_and_parses_agent_result(
     assert captured, "expected gemini harness to invoke subprocess.Popen"
     cmd = captured[0]
     assert cmd[0] == "/usr/bin/gemini"
-    # The prompt rides on stdin; ``-p`` only carries the trailer (#1329).
-    assert cmd[cmd.index("-p") + 1] == gemini_module.GEMINI_STDIN_PROMPT_TRAILER
-    assert wrote.wait(5), "gemini harness never wrote the prompt to stdin"
-    prompt_arg = "".join(fed)
+    prompt_arg = cmd[cmd.index("-p") + 1]
     assert "review this diff" in prompt_arg
     assert "mergecraft-reviewer" in prompt_arg
 

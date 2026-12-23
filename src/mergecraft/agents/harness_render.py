@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from mergecraft.mcp.context import ToolContext
     from mergecraft.mcp.tool_state import ToolState
 
-HarnessName = Literal["agents-sdk", "claude", "opencode", "codex", "gemini", "cursor"]
+HarnessName = Literal["claude", "opencode", "codex", "gemini", "cursor"]
 
 _REVIEWER_DESCRIPTION = (
     "Read-only review subagent for lens-based code review. "
@@ -239,17 +239,11 @@ def _harness_dispatched_model(binding: AgentBinding, settings: Any) -> str:
         return chain[0]
 
 
-def _claude_harness_model(
-    binding: AgentBinding, settings: Any, *, resolved_model: str | None = None
-) -> str:
-    from mergecraft.agents.claude import claude_subagent_model
-
+def _claude_harness_model(binding: AgentBinding, settings: Any) -> str:
     if binding.role is AgentRole.verifier:
-        return pinned_judge_model("claude", resolved_model=resolved_model) or (
-            claude_subagent_model(resolved_model)
-        )
+        return pinned_judge_model("claude") or "claude-sonnet-5"
     if binding.role in (AgentRole.reviewer, AgentRole.recall):
-        return claude_subagent_model(resolved_model)
+        return "claude-sonnet-5"
     return _strip_provider_prefix(_harness_dispatched_model(binding, settings))
 
 
@@ -273,7 +267,6 @@ def _claude_agent_entry(
     *,
     settings: Any,
     denied_tools: Sequence[str],
-    resolved_model: str | None = None,
 ) -> dict[str, Any]:
     entry: dict[str, Any] = {
         "description": _role_description(binding),
@@ -281,7 +274,7 @@ def _claude_agent_entry(
             binding.prompt_id,
             version=binding.prompt_version,
         ),
-        "model": _claude_harness_model(binding, settings, resolved_model=resolved_model),
+        "model": _claude_harness_model(binding, settings),
     }
     denied = [format_mcp_tool_ref("claude", name) for name in denied_tools]
     if denied:
@@ -309,7 +302,6 @@ def _render_claude(
             binding,
             settings=settings,
             denied_tools=denied,
-            resolved_model=getattr(ctx, "resolved_model", None),
         )
         selected_ids.append(binding.agent_id)
     return HarnessRenderResult(
@@ -450,17 +442,6 @@ def render_agents(
         tool_state=tool_state,
     )
 
-    if harness_name == "agents-sdk":
-        payload = {
-            binding.agent_id: {
-                "role": binding.role.value,
-                "instructions": resolve_prompt_text(
-                    binding.prompt_id, version=binding.prompt_version
-                ),
-            }
-            for binding in bindings
-        }
-        return HarnessRenderResult(harness_name, payload, tuple(payload))
     if harness_name == "claude":
         return _render_claude(bindings, ctx=ctx, settings=settings)
     if harness_name == "opencode":
@@ -523,30 +504,6 @@ def _requested_model_head(ctx: AgentRunContext) -> str | None:
     return raw.strip() or None
 
 
-def _reviewer_batches_without_bound(
-    registry: Registry,
-    batches: tuple[tuple[str, ...], ...],
-) -> tuple[tuple[str, ...], ...]:
-    """Drop bound reviewers from the batches the harness is told to dispatch.
-
-    A bound reviewer's key is written by the server for its attempt, so the
-    primary harness must not launch it; an empty level disappears entirely.
-    """
-    from mergecraft.agents.registry import AgentRole
-
-    bound = {
-        binding.agent_id
-        for binding in registry.resolve_roles(AgentRole.reviewer)
-        if binding.credential_env
-    }
-    if not bound:
-        return batches
-    filtered = tuple(
-        tuple(agent_id for agent_id in batch if agent_id not in bound) for batch in batches
-    )
-    return tuple(batch for batch in filtered if batch)
-
-
 def render_for_run(
     ctx: AgentRunContext,
     harness: HarnessName,
@@ -565,7 +522,7 @@ def render_for_run(
     registry = load_registry(
         settings=settings, repo_root=root, model_head=_requested_model_head(ctx)
     )
-    batches = _reviewer_batches_without_bound(registry, reviewer_dispatch_batches(registry))
+    batches = reviewer_dispatch_batches(registry)
     dispatch_instructions = format_reviewer_dispatch_instructions(batches)
     roster = (
         tuple(selected)

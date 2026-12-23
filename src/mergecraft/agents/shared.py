@@ -2,31 +2,25 @@
 
 from __future__ import annotations
 
-import asyncio
 import os
-import re
 import subprocess
 import threading
 from collections import deque
 from collections.abc import Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, Protocol
-from uuid import uuid4
+from typing import TYPE_CHECKING, Any, Final, NamedTuple, Protocol
 
 from loguru import logger
 
 from mergecraft.agents.activity_watchdog import DEFAULT_IDLE_TIMEOUT_S
-from mergecraft.errors import ConfigurationError
 from mergecraft.mcp.endpoints import mcp_role_url as _mcp_role_url
-from mergecraft.utils.run_bounds import StreamCharges
+from mergecraft.utils.git_hardening import git_argv
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
 
     from mergecraft.mcp.tool_state import ToolState
-    from mergecraft.security.review_integrity import TreeBaseline
     from mergecraft.types import AgentId
 
 # AR-D3 — the concurrent stderr drain keeps at most this many lines (tail-kept,
@@ -121,18 +115,8 @@ def spawn_agent_cli(
     *,
     env: dict[str, str],
     cwd: str | None = None,
-    stdin_text: str | None = None,
-    errors: str | None = None,
 ) -> subprocess.Popen[str]:
     """Wrap argv with privilege drop and open a session-leader agent process.
-
-    ``stdin_text``, when given, is written to the child's stdin from a daemon
-    thread and stdin is then closed. Drivers send the prompt this way rather
-    than as one argv string, which ``execve`` rejects (``E2BIG``) past the
-    128 KiB per-argument limit on Linux (#1329).
-
-    ``errors`` selects the text decoder policy when a backend emits arbitrary
-    diagnostic bytes; ``None`` preserves Python's default strict decoding.
 
     Shared by Claude/Codex/Gemini/OpenCode so wrap + pipes + ``start_new_session``
     stay one place (W9 / Final CQ). Callers own streaming and
@@ -187,17 +171,12 @@ def spawn_agent_cli(
         wrapped_cmd,
         cwd=cwd if cwd is not None else os.getcwd(),
         env=resolved_env,
-        stdin=subprocess.PIPE if stdin_text is not None else None,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
-        errors=errors,
         bufsize=1,
         start_new_session=True,
     )
-    stdin_stream = getattr(process, "stdin", None)
-    if stdin_text is not None and stdin_stream is not None:
-        _start_stdin_feed(stdin_stream, stdin_text)
     if scope is not None and not scope.add(process):
         from mergecraft.utils.process_group import kill_process_group
 
@@ -205,32 +184,6 @@ def spawn_agent_cli(
         msg = "agent run was cancelled; refusing to spawn another agent CLI"
         raise RuntimeError(msg)
     return process
-
-
-def _start_stdin_feed(stream: Any, text: str) -> threading.Thread:
-    """Write ``text`` to a child's stdin on a daemon thread, then close it.
-
-    A thread, not an inline write: a prompt larger than the pipe buffer blocks
-    the writer until the child reads it, and the child may first fill stdout,
-    which only the driver's read loop drains.
-    """
-
-    def _feed() -> None:
-        try:
-            stream.write(text)
-        except (BrokenPipeError, OSError, ValueError) as exc:
-            # The child exited (or was killed) before reading all of it; its
-            # exit status and stderr carry the real failure.
-            logger.debug("agent stdin feed stopped early: {}", exc)
-        finally:
-            try:
-                stream.close()
-            except (BrokenPipeError, OSError, ValueError):
-                pass
-
-    thread = threading.Thread(target=_feed, name="agent-stdin-feed", daemon=True)
-    thread.start()
-    return thread
 
 
 @dataclass(slots=True)
@@ -308,23 +261,35 @@ def start_stderr_drain(stream: Any, *, max_lines: int = STDERR_DRAIN_MAX_LINES) 
     return StderrDrain(_thread=thread, _lines=lines, _lock=lock)
 
 
-STDERR_ERROR_TAIL_LINES: Final[int] = 20
-"""Lines of child stderr a failed attempt's ``AgentResult.error`` carries."""
+def get_git_status(cwd: str | None = None) -> str:
+    try:
+        return subprocess.check_output(
+            git_argv(["status", "--porcelain"]),
+            cwd=cwd,
+            text=True,
+            timeout=10,
+        ).strip()
+    except Exception:
+        return ""
 
 
-def stderr_tail_for_error(text: str, *, lines: int = STDERR_ERROR_TAIL_LINES) -> str:
-    """Return the redacted last ``lines`` non-blank lines of a child's stderr.
+def build_commit_prompt(status: str) -> str:
+    return "\n".join(
+        [
+            "UNCOMMITTED CHANGES — the working tree is dirty. push all changes to a "
+            "pull request (new or existing). `git status` must be clean before you finish.",
+            "",
+            "```",
+            status,
+            "```",
+        ]
+    )
 
-    The one shape every driver puts into ``AgentResult.error`` (#1328): the run
-    record and check summary carry that text, and stderr can echo the
-    credential that failed, so the kept lines are redacted. The cut is by whole
-    lines, so it never splits a credential, and only the kept tail is
-    redacted: a flooding child must not make the failure path slow.
-    """
-    from mergecraft.analyzers.redact import redact_secrets
 
-    kept = [line for line in (text or "").splitlines() if line.strip()][-lines:]
-    return redact_secrets("\n".join(kept))
+@dataclass(slots=True)
+class StopHookFailure:
+    exit_code: int
+    output: str
 
 
 @dataclass(slots=True)
@@ -334,13 +299,20 @@ class SummaryStale:
 
 @dataclass(slots=True)
 class PostRunIssues:
+    stop_hook: StopHookFailure | None = None
+    dirty_tree: str | None = None
     summary_stale: SummaryStale | None = None
     unsubmitted_review: str | None = None  # "Review" | "IncrementalReview"
     retryable: bool = True
 
 
 def has_post_run_issues(issues: PostRunIssues) -> bool:
-    return issues.summary_stale is not None or issues.unsubmitted_review is not None
+    return (
+        issues.stop_hook is not None
+        or issues.dirty_tree is not None
+        or issues.summary_stale is not None
+        or issues.unsubmitted_review is not None
+    )
 
 
 @dataclass(slots=True)
@@ -355,8 +327,6 @@ class AgentUsage:
 
 
 INFRA_REASON_KEY: Final[str] = "infra_reason"
-UNUSABLE_WINNER_KEY: Final[str] = "unusable_winner"
-"""Metadata key naming the fallback reason an attempt was unusable at the chain tail."""
 """``AgentResult.metadata`` key a driver sets when a failure is the reviewer's
 infrastructure rather than the review (an expired credential, say). The run
 classifies such a failure as ``RunOutcome.infra_error`` instead of ``failed``."""
@@ -367,129 +337,6 @@ FAILOVER_ELIGIBLE_KEY: Final[str] = "failover_eligible"
 against the same login*). An expired subscription login is the case it exists
 for (#1009): no retry of that login can succeed, but the next vendor's
 credential is independent of it, so the cascade must still fail over."""
-
-
-ProviderErrorKind = Literal["auth", "rate_limit", "quota", "server", "other"]
-
-#: One table for every CLI's provider-error prose. Order is precedence: a
-#: message carrying both a rate-limit status and a quota word is a rate limit
-#: (``429 RESOURCE_EXHAUSTED: quota exceeded``), and auth wording wins over a
-#: generic server phrase. Patterns are plain prose or status-like context, never
-#: a bare number, so an issue number or a line number is not a provider error.
-_PROVIDER_ERROR_PATTERNS: Final[dict[ProviderErrorKind, tuple[re.Pattern[str], ...]]] = {
-    "auth": (
-        re.compile(
-            r"invalid api key|api key (?:is )?not valid|missing api key|invalid x-api-key"
-            r"|authentication[_ ]failed|authentication_failed|unauthenticated|unauthorized"
-            r"|not authorized|expired (?:login|credential|token)|credential expired"
-        ),
-    ),
-    "rate_limit": (
-        re.compile(
-            r"rate[ _-]?limit|too many requests|resource[_ ]exhausted|overloaded"
-            r"|over capacity|slow down"
-            r"|(?:http(?:/\d(?:\.\d)?)?|status(?:[ _-]?code)?|api[ _-]?error|error(?:[ _-]?code)?)"
-            r"\s*[:=]?\s*\(?429\b"
-        ),
-    ),
-    "quota": (
-        re.compile(
-            r"quota|usage limit|insufficient_quota|credit balance|credits? exhausted"
-            r"|exceeded your (?:current )?(?:quota|usage)"
-            r"|\b(?:credits?|balance|billing)\b"
-        ),
-    ),
-    "server": (
-        re.compile(
-            r"internal server error|service unavailable|bad gateway|gateway timeout"
-            r"|server error|connection error|connection reset|connection refused"
-            r"|econnreset|econnrefused|etimedout|stream disconnected"
-            r"|(?:http(?:/\d(?:\.\d)?)?|status(?:[ _-]?code)?|api[ _-]?error|error(?:[ _-]?code)?)"
-            r"\s*[:=]?\s*\(?5\d\d\b"
-        ),
-    ),
-    "other": (),
-}
-
-#: Context that marks a provider refusal as an HTTP 404 (plain prose or a
-#: structured payload's ``statusCode``). Used only with the legacy billing
-#: class, so a billing 404 keeps its retryable failover decision.
-_HTTP_404_CONTEXT: Final[re.Pattern[str]] = re.compile(
-    r"\bhttp(?:/\d(?:\.\d)?)?(?:[ =:]+)404\b"
-    r"|\bstatus(?:[ _-]?code)?\"?\s*[:=]\s*\(?404\b"
-    r"|\bstatus(?:[ _-]?code)?\s+404\b"
-    r"|\b404\s+not found\b",
-    re.IGNORECASE,
-)
-
-
-def classify_provider_error_kind(
-    message: str, *, status_code: int | None = None, returncode: int | None = None
-) -> ProviderErrorKind:
-    """Map one provider error message, optional HTTP status and exit code to its kind (D2).
-
-    Without ``status_code``, the ``statusCode`` of a JSON error in ``message`` is used:
-    the prose patterns below do not read a quoted JSON key.
-    """
-    from mergecraft.utils.json_load import try_load_json_object
-    from mergecraft.utils.provider_failure import (
-        ProviderFailureClass,
-        classify_provider_failure,
-        structured_status_code,
-    )
-
-    if status_code is None:
-        status_code = structured_status_code(try_load_json_object(message))
-    if status_code == 401:
-        return "auth"
-    if status_code == 429 or returncode in {429, 498}:
-        return "rate_limit"
-    if status_code == 404:
-        # OpenCode passes the structured error's status separately and a plain
-        # unwrapped message. A non-unknown-model 404 stays retryable (#466).
-        return "other" if "does not exist" in message.casefold() else "server"
-    if status_code is not None and 500 <= status_code <= 599:
-        return "server"
-    # #466 — a parsed, non-unknown-model HTTP 404 is retryable failover. The
-    # legacy classifier owns that distinction (unknown-model 404 stays other).
-    legacy = classify_provider_failure(message, status_code=status_code)
-    if legacy is ProviderFailureClass.UNKNOWN_MODEL:
-        return "other"
-    if legacy is ProviderFailureClass.HTTP_404:
-        return "server"
-    if legacy is ProviderFailureClass.BILLING and _HTTP_404_CONTEXT.search(message):
-        return "server"
-    lowered = message.casefold()
-    for kind in ("auth", "rate_limit", "quota", "server"):
-        if any(pattern.search(lowered) for pattern in _PROVIDER_ERROR_PATTERNS[kind]):
-            return kind
-    return "other"
-
-
-def provider_error_metadata(
-    *, kind: ProviderErrorKind, returncode: int, retryable_hint: bool = False
-) -> dict[str, Any]:
-    """Metadata for a failed provider attempt, decided by error kind (D3).
-
-    ``auth`` is not retryable and is failover-eligible at any exit code; a
-    fresh credential for the next vendor is independent of this one. Rate
-    limits and server/transport failures are retryable. Quota exhaustion is
-    failover-eligible, not retried against the same login. ``other`` keeps the
-    previous exit-code rule: an exit-zero provider error is failover-eligible,
-    a non-zero one is not.
-    """
-    if kind == "auth":
-        return {"retryable": False, FAILOVER_ELIGIBLE_KEY: True}
-    if kind in {"rate_limit", "server"}:
-        return {"retryable": True}
-    if kind == "quota":
-        return {"retryable": False, FAILOVER_ELIGIBLE_KEY: True}
-    if retryable_hint:
-        return {"retryable": True}
-    metadata: dict[str, Any] = {}
-    if returncode == 0:
-        metadata[FAILOVER_ELIGIBLE_KEY] = True
-    return metadata
 
 
 @dataclass(slots=True)
@@ -526,7 +373,6 @@ class ResolvedInstructions:
 
 @dataclass(slots=True)
 class AgentRunContext:
-    codex_home_id: str = field(default_factory=lambda: uuid4().hex, init=False)
     payload: Any
     mcp_server_url: str
     tmpdir: str
@@ -539,10 +385,6 @@ class AgentRunContext:
     verifier_denied_tools: Sequence[str] = ()
     # Slice 6 — no-output watchdog interval for this attempt. ``0`` disables it.
     idle_timeout_s: float = DEFAULT_IDLE_TIMEOUT_S
-    budget_tracker: Any | None = None
-    # This dispatch's own streamed total. ``replace`` copies the reference, so
-    # every dispatch must replace it with a fresh one.
-    stream_charges: StreamCharges = field(default_factory=StreamCharges)
 
 
 def mcp_auth_headers(ctx: AgentRunContext) -> dict[str, str]:
@@ -611,10 +453,6 @@ class AgentImpl:
     _run: Callable[[AgentRunContext], Awaitable[AgentResult]]
     _build_env: Callable[[AgentRunContext], dict[str, str]] | None = field(default=None, repr=False)
     _module_file: str | None = field(default=None, repr=False)
-    # #1329 — hash the checkout around the run and fail it closed when the
-    # tree changed. Set for the local CLI harnesses; OpenCode gates its own
-    # attempts, and a cloud harness never touches the local checkout.
-    integrity_gate: bool = field(default=False, repr=False)
 
     async def install(self, token: str | None = None) -> str:
         return await self._install(token)
@@ -635,49 +473,15 @@ class AgentImpl:
                 error="kill_switch",
                 diagnostics={"reason": "kill_switch"},
             )
-        gated, baseline = (
-            await asyncio.to_thread(_gate_baseline_for_run, ctx)
-            if self.integrity_gate
-            else (False, None)
-        )
-        if gated and baseline is None:
-            # An unhashable checkout leaves the read-only guarantee unverified;
-            # the attempt fails closed, as OpenCode's own gate does.
-            return AgentResult(
-                success=False,
-                error=(
-                    "checkout integrity failure: the review baseline could not be "
-                    "captured, so the read-only check cannot run"
-                ),
-            )
         # Every CLI this run spawns joins its own scope; closing it on the way
         # out (return, raise or cancel) kills any child still alive (#1326).
         scope = AgentProcessScope()
         token = _PROCESS_SCOPE.set(scope)
         try:
             result = await self._run(ctx)
-        except Exception as exc:
-            if _is_run_abort(exc):
-                raise
-            # #1328 — a driver crash (a dead serve process, a non-JSON reply,
-            # an OS error at spawn) is this attempt's failure, not the run's:
-            # it goes to the chain as a retryable crash so the next model runs.
-            logger.warning("agent {} raised {}: {}", self.name, type(exc).__name__, exc)
-            result = AgentResult(
-                success=False,
-                error=f"{self.name} driver crashed: {type(exc).__name__}: {exc}",
-                metadata={"retryable": True, "crash": True},
-            )
-            # A crash after the reviewer submitted keeps that verdict: the
-            # chain classifier reads it from the terminal-submission fields.
-            from mergecraft.agents.post_run import finalize_agent_result
-
-            result = await finalize_agent_result(ctx, result)
         finally:
             _PROCESS_SCOPE.reset(token)
             scope.close()
-        if baseline is not None:
-            result = await asyncio.to_thread(apply_integrity_gate, result, baseline)
         if budget is not None and result.usage is not None:
             record_provider_usage(
                 budget,
@@ -700,82 +504,6 @@ class AgentImpl:
         return self._module_file
 
 
-def capture_integrity_baseline(ctx: AgentRunContext) -> TreeBaseline | None:
-    """Hash the checkout before a read-only review and pin it on the tool state.
-
-    mergeCraft's own tools that legitimately rewrite the tree re-pin the
-    baseline at their boundary (``security.review_integrity.TreeBaseline``).
-    An unreadable tree logs an error and returns ``None``.
-    """
-    from mergecraft.mcp.tool_state import primary_repo_state
-    from mergecraft.security.review_integrity import TreeBaseline
-
-    checkout = Path(primary_repo_state(ctx.tool_state).dir or os.getcwd()).resolve()
-    try:
-        baseline = TreeBaseline.capture(checkout)
-    except OSError as exc:
-        logger.error("review integrity baseline failed for {}: {}", checkout, exc)
-        return None
-    ctx.tool_state.review_tree_baseline = baseline
-    return baseline
-
-
-def apply_integrity_gate(result: AgentResult, baseline: TreeBaseline | None) -> AgentResult:
-    """Fail the attempt closed when the checkout changed during the review."""
-    if baseline is None:
-        return result
-    try:
-        baseline.verify()
-    except RuntimeError as exc:
-        metadata = dict(result.metadata)
-        metadata["retryable"] = False
-        return AgentResult(
-            success=False,
-            error=str(exc),
-            usage=result.usage,
-            metadata=metadata,
-        )
-    return result
-
-
-def _gate_baseline_for_run(ctx: AgentRunContext) -> tuple[bool, TreeBaseline | None]:
-    """Return ``(gated, baseline)`` for a CLI run.
-
-    ``gated`` is false only when the gate deliberately does not apply; a gated
-    run whose baseline is ``None`` could not hash the checkout and fails closed.
-
-    The run writes its own config (MCP config, system prompt, Codex home) under
-    ``ctx.tmpdir``. When that directory sits inside the checkout, every review
-    would fail on mergeCraft's own files, so the gate is skipped there with a
-    warning; in Actions the tmpdir is ``RUNNER_TEMP``, outside the checkout.
-    """
-    from mergecraft.mcp.tool_state import primary_repo_state
-
-    checkout = Path(primary_repo_state(ctx.tool_state).dir or os.getcwd()).resolve()
-    tmpdir = Path(ctx.tmpdir).resolve()
-    if tmpdir == checkout or checkout in tmpdir.parents:
-        logger.warning(
-            "review integrity gate skipped: the run tmpdir {} is inside the checkout {}",
-            tmpdir,
-            checkout,
-        )
-        return False, None
-    return True, capture_integrity_baseline(ctx)
-
-
-def _is_run_abort(exc: Exception) -> bool:
-    """Return whether ``exc`` must end the run rather than fail one attempt.
-
-    A configuration error (privilege drop refused, say) fails the same way on
-    every chain entry, and the chain's own policy and budget errors are
-    decisions about the whole run; all three keep propagating.
-    """
-    from mergecraft.errors import ModelFallbackPolicyError
-    from mergecraft.utils.run_bounds import BudgetExhausted
-
-    return isinstance(exc, ModelFallbackPolicyError | BudgetExhausted | ConfigurationError)
-
-
 def agent(
     *,
     name: AgentId,
@@ -783,7 +511,6 @@ def agent(
     run: Callable[[AgentRunContext], Awaitable[AgentResult]],
     build_env: Callable[[AgentRunContext], dict[str, str]] | None = None,
     module_file: str | None = None,
-    integrity_gate: bool = False,
 ) -> AgentImpl:
     return AgentImpl(
         name=name,
@@ -791,7 +518,6 @@ def agent(
         _run=run,
         _build_env=build_env,
         _module_file=module_file,
-        integrity_gate=integrity_gate,
     )
 
 
