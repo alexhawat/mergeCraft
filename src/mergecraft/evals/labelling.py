@@ -45,6 +45,7 @@ from mergecraft.evals.scoring import DEFAULT_LINE_SLACK, load_baseline_issues
 _SHA256_PATTERN = r"^[0-9a-f]{64}$"
 _COMMIT_PATTERN = r"^[0-9a-f]{40}$"
 _LOCATION_RE = re.compile(r"(?P<path>[^:\s][^:]*):(?P<line>[0-9]+)\Z")
+LabelStatus = Literal["independently_adjudicated", "jointly_adjudicated", "unanimous"]
 
 
 class DetectionLabelCasePin(BaseModel):
@@ -169,7 +170,7 @@ class DetectionLabelReceipt(BaseModel):
     synthetic: bool = False
     corpus_commit: str = Field(pattern=_COMMIT_PATTERN)
     case_hashes: dict[str, DetectionLabelCasePin]
-    label_status: Literal["independently_adjudicated", "jointly_adjudicated"]
+    label_status: LabelStatus
     adjudicated_at: AwareDatetime | None = None
     # 1.0.0 only.
     adjudicator_login: str | None = None
@@ -208,14 +209,21 @@ def _mentions_rater(value: Any, rater: str) -> bool:
 
 
 def label_status_for_resolver(
-    resolved_by: Any, raters: tuple[str, str] | list[str]
-) -> Literal["jointly_adjudicated", "independently_adjudicated"]:
+    resolved_by: Any,
+    raters: tuple[str, str] | list[str],
+    *,
+    unanimous: bool = False,
+) -> LabelStatus:
     """Return the label status a settlement by ``resolved_by`` earns.
 
-    When ``resolved_by`` names one of the two raters (or both), the raters
-    settled the disagreement themselves: ``jointly_adjudicated``. Any other
-    resolver is a third person: ``independently_adjudicated``.
+    When the two label sets agree on every case there was no disagreement to
+    settle: ``unanimous``. Otherwise, when ``resolved_by`` names one of the two
+    raters (or both), the raters settled the disagreement themselves:
+    ``jointly_adjudicated``. Any other resolver is a third person:
+    ``independently_adjudicated``.
     """
+    if unanimous:
+        return "unanimous"
     jointly = any(_mentions_rater(resolved_by, rater) for rater in raters)
     return "jointly_adjudicated" if jointly else "independently_adjudicated"
 
@@ -552,7 +560,12 @@ def load_label_receipt(
         label_sets[receipt.raters[0]].cases[case_id] == label_sets[receipt.raters[1]].cases[case_id]
         for case_id in receipt.case_hashes
     )
-    if not all_agreed:
+    if all_agreed:
+        if receipt.label_status != "unanimous":
+            raise ValueError(
+                "label receipt label_status must be unanimous when the raters agreed on every case"
+            )
+    else:
         if not str(resolved_by or "").strip():
             raise ValueError("the written resolution must name who resolved the disagreements")
         if not str(resolution.get("resolved_at") or "").strip():
@@ -649,6 +662,7 @@ __all__ = [
     "LabelSetCase",
     "LabelSetInput",
     "LabelSetPin",
+    "LabelStatus",
     "canonical_sha256",
     "compute_label_agreement",
     "label_status_for_resolver",

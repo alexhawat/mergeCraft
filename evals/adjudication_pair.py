@@ -156,8 +156,13 @@ def freeze_receipt(
         {first_set.rater: first, second_set.rater: second}, slack=slack
     )
     resolution = _load_json(resolution_path)
+    unanimous = all(
+        first_set.cases[case_id] == second_set.cases[case_id] for case_id in first_set.cases
+    )
     label_status = label_status_for_resolver(
-        resolution.get("resolved_by"), [first_set.rater, second_set.rater]
+        resolution.get("resolved_by"),
+        [first_set.rater, second_set.rater],
+        unanimous=unanimous,
     )
     root = manifest_path.parent.resolve()
 

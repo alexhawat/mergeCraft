@@ -37,10 +37,11 @@ independent two-rater human labelling and on recorded live runs. Independently
 labelled means each of two raters labels every case alone and blind; each
 disagreement is then settled in writing either by the two raters together
 (`label_status: jointly_adjudicated`) or by a third person
-(`independently_adjudicated`), and the gate accepts both. Joint settlement is
-weaker evidence than an independent third person, and the published report
-states the method and the agreement before discussion (raw agreement and
-Cohen's κ). Judge
+(`independently_adjudicated`); when both label sets agree on every case the
+receipt records `label_status: unanimous`. The gate accepts all three. Joint
+settlement is weaker evidence than an independent third person, and the
+published report states the method (or that there were no disagreements) and
+the agreement before discussion (raw agreement and Cohen's κ). Judge
 calibration ([#736](https://github.com/alexhawat/mergeCraft/issues/736),
 [#735](https://github.com/alexhawat/mergeCraft/issues/735)) gates judge-scored
 claims only; a campaign scored by the deterministic location scorer on

@@ -399,9 +399,10 @@ both raters must be in `agreed_by` and `adjudication-freeze` records
 `label_status: jointly_adjudicated`; any other resolver is a third person and
 records `independently_adjudicated`. When the two label sets agree on every
 case, no resolution of disagreements is needed (`resolved_by` and `resolved_at`
-may stay empty). A campaign the raters settled together is weaker evidence than
-one settled by an independent third person; the results page states both the
-method and the agreement before discussion.
+may stay empty) and `adjudication-freeze` records `label_status: unanimous`.
+A campaign the raters settled together is weaker evidence than one settled by
+an independent third person; the results page states the method (or that there
+were no disagreements) and the agreement before discussion.
 
 Before step 4 the manifest records the draw: each class's `samples` entry
 (population of pull-request URLs, seed, size, and every drawn candidate

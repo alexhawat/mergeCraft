@@ -41,6 +41,8 @@ def _is_synthetic(summary: Mapping[str, Any], cases: Mapping[str, Any]) -> bool:
 
 
 def _settlement(label_status: Any) -> str:
+    if label_status == "unanimous":
+        return "no disagreements to settle; both raters labelled independently and agreed"
     if label_status == "jointly_adjudicated":
         return (
             "settled by the two raters together; joint settlement is weaker evidence "

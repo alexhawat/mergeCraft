@@ -195,12 +195,14 @@ is one of the raters (or names both), `agreed_by` must list both raters; one
 rater deciding alone is refused. A third person may settle a disagreement
 instead — set `resolved_by` to that person and record them in `agreed_by`.
 When both label sets agree on every case, no resolution of disagreements is
-needed and `resolved_by`/`resolved_at` may stay empty. A disagreement the two
-raters cannot settle excludes the case from the campaign with a written reason,
-within the draw's exclusion limit (`labelling-impossible`). Freeze the receipt
-last — it pins both label files and the resolution, and records
-`label_status: jointly_adjudicated` when the raters settled their disagreements
-together or `independently_adjudicated` when a third person did:
+needed, `resolved_by`/`resolved_at` may stay empty, and the receipt records
+`label_status: unanimous`. A disagreement the two raters cannot settle excludes
+the case from the campaign with a written reason, within the draw's exclusion
+limit (`labelling-impossible`). Freeze the receipt last — it pins both label
+files and the resolution, and records `label_status: jointly_adjudicated` when
+the raters settled their disagreements together, `independently_adjudicated`
+when a third person did, or `unanimous` when the two label sets agree on every
+case:
 
 ```bash
 make --no-print-directory -C evals adjudication-freeze \
