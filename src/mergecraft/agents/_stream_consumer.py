@@ -124,6 +124,10 @@ class StreamSpanAccumulator:
         if text and self.stream_error is None:
             self.stream_error = text
 
+    def clear_stream_error(self) -> None:
+        """Forget a reported error the provider itself recovered from."""
+        self.stream_error = None
+
     def absorb_usage(self, usage_payload: Mapping[str, Any] | None) -> None:
         """Fold one event's ``usage`` mapping into the accumulator totals."""
         if not isinstance(usage_payload, dict):

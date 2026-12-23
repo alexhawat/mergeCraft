@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Split review adds one read-only integration run after its parts. The run receives the
+  trusted crossing manifest, every part's findings, required edges, unchanged consumers
+  and files marked `edges: unknown`, and must return structured `ok`, `problem` (with a
+  typed finding) or `cannot_tell` answers through `set_output` in Plan mode without
+  posting a review. Integration evidence is bound to the pull request, head, manifest
+  and request digest; missing, stale, malformed, foreign, duplicate, partial,
+  contradictory or fallback evidence leaves the combined verdict `neutral`. Blocking
+  problems and `request_changes` fail the combined verdict, while integration reads never
+  count as part coverage. The per-head run ceiling reserves the integration run, a
+  carried approval whose required edge reaches a changed file is reviewed again, and the
+  single published review now lists per-part coverage, carry provenance, every edge and
+  answer, unresolved checks, run count against the ceiling and recorded cost when known.
+
 - Split review planning keeps a file section whole when it fits the part size and cuts
   larger files only between hunks. Deletion-only and mixed hunks stay whole, every hunk has
   one owner, and the planner rejects a plan whose part ranges leave the filtered diff
@@ -144,6 +157,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The pre-cut command and package code is archived privately in `alexhawat/mergeCraft-archive` (tag `pre-cli-cut-2026-12-18`, commit `400c3338`) for later import.
 
 ### Fixed
+
+- Review diffs, in the Action, in split review plans and in `mergecraft review`, contain the
+  text of every readable changed file, also when Git prints the file as binary, and every
+  submodule change. Source that has no readable text is reported as not reviewed.
+
+- Changed-line coverage counts only the lines a read returned. Output that was cut, a failed
+  read and a background command no longer count as reading the whole file, for the MCP
+  tools and for Claude Code, Codex and OpenCode. A reviewer that printed a large file in
+  one command now has to read it in ranges that fit.
+
+- An analyzer stopped at its time limit is reported as a tool error, so the scan is
+  incomplete instead of clean.
+
+- A Codex review that recovers from a dropped connection no longer fails.
 
 - The mergeCraft skill's install text names the shared package and the OpenCode and Hermes release
   assets instead of per-harness directories that no longer exist, and `make agent-packages-check`

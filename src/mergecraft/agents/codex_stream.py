@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from loguru import logger
 
@@ -88,6 +88,12 @@ def _sole_open_llm_span(open_pairs: dict[str, ProviderLLMPair | None]) -> Any:
     return live[0] if len(live) == 1 else None
 
 
+# Codex shows its model at most 10,000 tokens of a command's output, counted as four
+# bytes each, and cuts the middle; ``aggregated_output`` still carries all of it. Read
+# from the source of the pinned CLI (0.179.0: ``unified_exec`` and its model catalog).
+_CODEX_MODEL_OUTPUT_BYTES: Final[int] = 40_000
+
+
 def _record_command_execution(
     tool_state: ToolState | None,
     item: dict[str, Any],
@@ -142,6 +148,7 @@ def _record_command_execution(
         output=output_text,
         failed=status == "failed",
         declined=status == "declined",
+        output_cut=len(output_text.encode("utf-8", "replace")) > _CODEX_MODEL_OUTPUT_BYTES,
     )
 
 
@@ -176,7 +183,7 @@ def codex_stream_event_handler(
         output messages on the open ``llm.call`` span (O5, OB3).
       - ``turn.completed``: replace the accumulator's usage with the
         authoritative final usage and close the thread's ``llm.call``
-        span.
+        span. An earlier ``error`` the turn recovered from is cleared.
 
     ``item.completed`` with ``item.type == "command_execution"`` is also recorded
     on ``tool_state``'s trajectory (#858) when one is supplied: a command Codex ran
@@ -191,6 +198,7 @@ def codex_stream_event_handler(
     open_tool_spans: dict[str, dict[str, Any]] = {}
     open_pairs: dict[str, ProviderLLMPair | None] = {}
     open_pair_bookkeeping: dict[str, dict[str, Any]] = {}
+    turn_failed = False
 
     def close_tool_span(tool_id: str, output: Any, *, failed: bool) -> None:
         entry = open_tool_spans.pop(tool_id, None)
@@ -213,6 +221,7 @@ def codex_stream_event_handler(
         accumulator: StreamSpanAccumulator,
         event: dict[str, Any],
     ) -> None:
+        nonlocal turn_failed
         event_type = str(event.get("type") or "")
 
         if not event_type:
@@ -235,6 +244,7 @@ def codex_stream_event_handler(
         # PR #443 reported "Reading additional input from stdin..." for a quota
         # exhaustion (#445).
         if event_type in {"error", "turn.failed"}:
+            turn_failed = turn_failed or event_type == "turn.failed"
             payload = event.get("error")
             message = (
                 payload.get("message")
@@ -417,6 +427,12 @@ def codex_stream_event_handler(
             return
 
         if event_type == "turn.completed":
+            # Codex also sends ``error`` for a fault it retries itself
+            # ("Reconnecting... 1/5"). A turn that then completes recovered from
+            # it; a turn that did not ends in ``turn.failed``, which stays final.
+            if accumulator.stream_error is not None and not turn_failed:
+                logger.warning("codex recovered from a stream error: {}", accumulator.stream_error)
+                accumulator.clear_stream_error()
             usage = event.get("usage") if isinstance(event.get("usage"), dict) else None
             if usage is not None:
                 accumulator.replace_usage(usage)

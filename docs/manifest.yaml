@@ -487,6 +487,12 @@ pages:
     generator: null
     purpose: "Historical test plan: eval-benchmark-b3-live."
 
+  - path: docs/test-plans/integration-verdict.md
+    audience: contributor
+    template: contributor
+    generator: null
+    purpose: "Test plan: one integration verdict for split review."
+
   - path: docs/test-plans/open-issues-sweep-2026-08-19.md
     audience: contributor
     template: contributor

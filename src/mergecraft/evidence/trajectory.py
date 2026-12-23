@@ -1207,6 +1207,28 @@ def _driver_read_operand(state: ToolState, path: str) -> str:
     return path
 
 
+def _shown_read_span(row: ToolCallRecord, command: str, shown: tuple[int, int]) -> tuple[int, int]:
+    """Return the file lines a read whose output was cut still showed.
+
+    ``shown`` counts lines of the command's output. They map onto file lines only
+    when the command prints one file, or one range of it, line by line; for any
+    other command the lines cannot be named and the read earns nothing.
+    """
+    from mergecraft.evidence.diff_coverage import cut_output_span
+
+    first, last = shown
+    if last < first:
+        return UNKNOWN_READ_SPAN
+    span = cut_output_span(row, command)
+    if span is None:
+        return UNKNOWN_READ_SPAN
+    start, end = span
+    low, high = start + first - 1, start + last - 1
+    if end is not None:
+        high = min(high, end)
+    return (low, high) if low <= high else UNKNOWN_READ_SPAN
+
+
 def record_tool_call(
     state: ToolState,
     *,
@@ -1219,6 +1241,7 @@ def record_tool_call(
     publication_incomplete: list[str] | None = None,
     duration_ms: int | None = None,
     failure_class: FailureClass | None = None,
+    shown_lines: tuple[int, int] | None = None,
 ) -> ToolCallRecord:
     """Append one mediated tool call to the run's trajectory (D8).
 
@@ -1240,6 +1263,10 @@ def record_tool_call(
     already knows it from typed signals stamps it (:func:`record_driver_exec`),
     and the publish step passes ``"declined"`` when it does not publish a
     recorded verdict.
+
+    ``shown_lines`` is set when the caller received only part of the output: the
+    1-based output lines it did receive, ``(1, 0)`` for none. The read is then
+    credited with those lines alone.
     """
     command_raw = str((arguments or {}).get("command") or "") or None
     error_text = _truncate(redact_secrets(error), _MAX_ERROR_CHARS) if error else None
@@ -1272,6 +1299,9 @@ def record_tool_call(
             publication_incomplete=sorted(publication_incomplete or []),
         )
     )
+    if shown_lines is not None and row.intent == "read":
+        span = _shown_read_span(row, command_raw or "", shown_lines)
+        row = row.model_copy(update={"diff_read": span})
     state.tool_calls.append(row)
     return row
 
@@ -1430,6 +1460,7 @@ def record_driver_exec(
     failed: bool | None = None,
     timed_out: bool = False,
     declined: bool = False,
+    output_cut: bool = False,
 ) -> ToolCallRecord | None:
     """Record one driver-native exec call on the run's trajectory (#858).
 
@@ -1450,6 +1481,9 @@ def record_driver_exec(
     named ``failure_class`` so ``ignored-tool-error`` and
     ``stale-assumption-after-failure`` can see it. With no signal at all
     ``outcome_ok`` stays ``None``; none is invented.
+
+    ``output_cut`` says the driver showed its model only part of the output, without
+    naming which lines, so the read earns no line credit.
 
     **Total.** This is evidence, not control flow: a non-state ``state``, a
     non-text ``command``, or any failure inside the recorder returns ``None``
@@ -1493,6 +1527,8 @@ def record_driver_exec(
             outcome_ok=outcome_ok,
             error=error,
             failure_class=failure_class,
+            # A read that failed may have printed only its error.
+            shown_lines=(1, 0) if output_cut or exit_code else None,
         )
     except Exception as exc:  # an audit trail never breaks a tool call
         logger.debug("trajectory: failed to record driver exec — {}", exc)

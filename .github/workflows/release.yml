@@ -50,7 +50,7 @@ jobs:
       - name: Prepare release (Craft)
         id: craft
         # Pin: getsentry/craft@v2 → 2.30.1; dependabot owns bumps.
-        uses: getsentry/craft@354e856e32aa8e93553639cd4cc532cdaa03a6cb # v3.18.1
+        uses: getsentry/craft@ba9fb340eadd3a14fb05f73167fef9d35e28ca66 # v3.22.0
         with:
           version: ${{ inputs.version }}
           force: ${{ inputs.force && 'true' || 'false' }}
@@ -259,7 +259,7 @@ jobs:
       # The App token lets the merge-back PR trigger its required review and CI.
       - name: Mint the App token
         id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.MERGECRAFT_APP_ID }}
           private-key: ${{ secrets.MERGECRAFT_APP_PRIVATE_KEY }}

@@ -223,7 +223,7 @@ jobs:
       - name: Mint a scoped reviewer token
         id: reviewer
         if: env.HAS_APP == 'true'
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.MERGECRAFT_APP_ID }}
           private-key: ${{ secrets.MERGECRAFT_APP_PRIVATE_KEY }}
@@ -734,7 +734,7 @@ jobs:
         if: env.HAS_APP == 'true' && env.HAS_OPENCODE_GO == 'true'
         id: app_token_opencode_go
         continue-on-error: true
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.MERGECRAFT_APP_ID }}
           private-key: ${{ secrets.MERGECRAFT_APP_PRIVATE_KEY }}
@@ -1003,7 +1003,7 @@ jobs:
         if: env.HAS_APP == 'true' && env.HAS_CODEX == 'true'
         id: app_token_codex
         continue-on-error: true
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.MERGECRAFT_APP_ID }}
           private-key: ${{ secrets.MERGECRAFT_APP_PRIVATE_KEY }}
@@ -1120,7 +1120,7 @@ jobs:
           steps.mergecraft_codex.outcome != 'skipped'
         id: app_token_codex_writeback
         continue-on-error: true
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.MERGECRAFT_APP_ID }}
           private-key: ${{ secrets.MERGECRAFT_APP_PRIVATE_KEY }}
@@ -1420,7 +1420,7 @@ jobs:
           )
         id: app_token_claude
         continue-on-error: true
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.MERGECRAFT_APP_ID }}
           private-key: ${{ secrets.MERGECRAFT_APP_PRIVATE_KEY }}
@@ -2049,9 +2049,137 @@ jobs:
           python3 -I "${ROOT}/split_review.py" check-part --plan "${ROOT}/split-plan.json" \
             --head "${GITHUB_SHA}" --part "${PART}" --record "${ROOT}/part-${PART}.json"
 
+  split-integration:
+    name: mergecraft split review (integration)
+    needs: [split-plan, split-part]
+    if: >-
+      !cancelled() && needs.split-plan.result == 'success' &&
+      needs.split-part.result == 'success' && !inputs.split_only
+    runs-on: ubuntu-latest
+    # > 1× MERGECRAFT_REVIEW_ATTEMPT_TIMEOUT_MINUTES + checkout/setup slack (D8).
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      # Read workflow artifacts (the plan and part records).
+      actions: read
+      # Read pull request metadata and files; never write a review.
+      pull-requests: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # MUST stay false — same Duplicate-header reason as the review job.
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mergecraft-split-review-plan
+          path: ${{ runner.temp }}/split-plan
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mergecraft-split-review-part-*
+          path: ${{ runner.temp }}/split-parts
+          merge-multiple: true
+      - name: Stage the plan and prepare the integration request
+        id: integration
+        env:
+          PR_NUMBER: ${{ needs.split-plan.outputs.pr_number }}
+        run: |
+          set -euo pipefail
+          root="${HOME}/mergecraft-trusted-${GITHUB_RUN_ID}"
+          rm -rf "${root}"
+          mkdir -p "${root}"
+          cp "${RUNNER_TEMP}/split-plan/split-plan.json" scripts/split_review.py "${root}/"
+          python3 -I "${root}/split_review.py" integration-input \
+            --plan "${root}/split-plan.json" --records "${RUNNER_TEMP}/split-parts" \
+            --head "${GITHUB_SHA}" --out "${root}/integration-request.json" \
+            --schema-out "${root}/integration-schema.json" \
+            --prompt-out "${root}/integration-prompt.txt"
+          python3 -I "${root}/split_review.py" integration-payload \
+            --prompt "${root}/integration-prompt.txt" --pr "${PR_NUMBER}" \
+            --out "${root}/integration-payload.json"
+          {
+            echo "root=${root}"
+            echo "sha256<<MERGECRAFT_TRUSTED_EOF"
+            (cd "${root}" && sha256sum split-plan.json split_review.py \
+              integration-request.json integration-schema.json \
+              integration-prompt.txt integration-payload.json)
+            echo "MERGECRAFT_TRUSTED_EOF"
+            echo "schema<<MERGECRAFT_SCHEMA_EOF"
+            cat "${root}/integration-schema.json"
+            printf '\n'
+            echo "MERGECRAFT_SCHEMA_EOF"
+            echo "payload<<MERGECRAFT_PAYLOAD_EOF"
+            cat "${root}/integration-payload.json"
+            printf '\n'
+            echo "MERGECRAFT_PAYLOAD_EOF"
+          } >> "${GITHUB_OUTPUT}"
+      - name: mergeCraft PR integration review (OpenCode Go DeepSeek V4.1 Flash)
+        id: review_integration
+        continue-on-error: true
+        # Same mandatory full-SHA pin as the cascade rungs — keep in lockstep.
+        uses: alexhawat/mergeCraft@3f6f303087ab9aba6b68bee4321fa0205c4841bd # env.MERGECRAFT_ACTION_SHA / digest commit / pin 10
+        with:
+          prompt: ${{ steps.integration.outputs.payload }}
+          timeout: ${{ env.MERGECRAFT_REVIEW_ATTEMPT_TIMEOUT_MINUTES }}m
+          model: opencode-go/deepseek-v4.1-flash
+          # Run exactly this model; the step carries only its credential.
+          model_pin: enabled
+          push: disabled
+          shell: disabled
+          # The integration run is read-only and never posts a check or review.
+          status_checks: disabled
+          review_event: comment
+          output_schema: ${{ steps.integration.outputs.schema }}
+          token: ${{ github.token }}
+          tracing: "true"
+          tracing-to: logfire
+          logfire-token: ${{ secrets.LOGFIRE_TOKEN }}
+        env:
+          # OpenCode Go is registered in .mergecraft/config.yaml with envIndex 9.
+          LLM_PROVIDER_9_API_KEY: ${{ secrets.OPENCODE_GO_API_KEY }}
+          TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          MERGECRAFT_JUDGE_MODEL: opencode-go/deepseek-v4.1-flash
+          MERGECRAFT_TRACING_PROJECT: mergecraft-dev
+          MERGECRAFT_TRACING_REGION: eu
+      - name: Record the integration result
+        id: record_integration
+        if: always() && steps.integration.outcome == 'success'
+        env:
+          ROOT: ${{ steps.integration.outputs.root }}
+          STAGED_SHA256: ${{ steps.integration.outputs.sha256 }}
+          INTEGRATION_OUTCOME: ${{ steps.review_integration.outcome }}
+          INTEGRATION_RESULT: ${{ steps.review_integration.outputs.result }}
+          EMITTED_PACKET: ${{ steps.review_integration.outputs.evidence_packet != '' }}
+        run: |
+          set -euo pipefail
+          (cd "${ROOT}" && printf '%s\n' "${STAGED_SHA256}" | sha256sum --check --strict)
+          packet=""
+          if [ "${EMITTED_PACKET}" = "true" ]; then
+            for candidate in "${RUNNER_TEMP}"/mergecraft/*-merge-evidence-packet.json; do
+              [ -f "${candidate}" ] || continue
+              if [ -z "${packet}" ] || [ "${candidate}" -nt "${packet}" ]; then
+                packet="${candidate}"
+              fi
+            done
+          fi
+          python3 -I "${ROOT}/split_review.py" record-integration \
+            --plan "${ROOT}/split-plan.json" --records "${RUNNER_TEMP}/split-parts" \
+            --head "${GITHUB_SHA}" --packet "${packet}" --out "${ROOT}/integration.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always() && steps.integration.outcome == 'success' && steps.record_integration.outcome == 'success'
+        with:
+          # Not `mergecraft-evidence-*`: the product reads those as a finished
+          # review of the whole pull request, which this record is not.
+          name: mergecraft-split-review-integration
+          path: ${{ steps.integration.outputs.root }}/integration.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+
   split-verdict:
     name: mergecraft split review (verdict)
-    needs: [split-plan, split-part]
+    needs: [split-plan, split-part, split-integration]
     # Runs on a failed part too, so the summary says which one and why.
     if: ${{ !cancelled() && needs.split-plan.result == 'success' }}
     runs-on: ubuntu-latest
@@ -2079,10 +2207,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ needs.split-plan.outputs.pr_number }}
           PARTS_RESULT: ${{ needs.split-part.result }}
+          INTEGRATION_RESULT: ${{ needs.split-integration.result }}
         run: |
           set -euo pipefail
           python3 -I scripts/split_review.py verdict --plan "${RUNNER_TEMP}/split/split-plan.json" \
             --head "${GITHUB_SHA}" --records "${RUNNER_TEMP}/split" --parts-result "${PARTS_RESULT}" \
+            --integration-result "${INTEGRATION_RESULT}" \
             --repo "${GITHUB_REPOSITORY}" --pr "${PR_NUMBER}"
 
   approval-gate:

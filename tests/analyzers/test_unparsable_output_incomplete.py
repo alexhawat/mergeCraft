@@ -220,3 +220,93 @@ def test_nonzero_exit_keeps_nonzero_exit_result(
     reason = result.skip_reason or ""
     assert "analyzer exited 2" in reason
     assert "failed to parse" not in reason
+
+
+def test_a_timed_out_analyzer_makes_the_scan_incomplete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run stopped at its time limit gave no verdict, so the scan is not clean."""
+    _stub_adapter_chain(monkeypatch, tmp_path, output_text="[]")
+    monkeypatch.setattr(
+        adapters,
+        "run_plan",
+        lambda _plan, **_kwargs: AnalyzerOutcome(
+            name=_TOOL_ID, command="ruff", status="timed_out", output="timed out after 1s"
+        ),
+    )
+    result = run_adapter(
+        tool_id=_TOOL_ID, repo_root=tmp_path, changed_files=["src/app.py"], tier="trusted"
+    )
+
+    state = _pipeline_state(tmp_path, monkeypatch, result)
+
+    row = next(row for row in state.analyzers if row.id == _TOOL_ID)
+    assert row.status == "tool-error"
+    assert "timed out after 1s" in (row.reason or "")
+    assert str(pipeline.catalog_scan_status(state)) == "incomplete"
+
+
+@pytest.mark.parametrize("tool_id", ["squawk", "oasdiff", "buf"])
+def test_a_timed_out_contract_analyzer_is_a_tool_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool_id: str
+) -> None:
+    """The contract adapters run their own commands; a timeout there counts the same."""
+    from mergecraft.analyzers import contracts, execution
+
+    name = {"squawk": "migrations/1.sql", "oasdiff": "openapi.yaml", "buf": "api.proto"}[tool_id]
+    path = tmp_path / name
+    path.parent.mkdir(exist_ok=True)
+    path.write_text("x\n", encoding="utf-8")
+    plan = AnalyzerPlan(manifest_id=tool_id, mode="repo-native", argv=(tool_id,))
+
+    class _Sandbox:
+        can_run = True
+        skip_reason = None
+        context = None
+
+    monkeypatch.setattr(contracts, "_scope_changed_files", lambda _m, files: list(files))
+    monkeypatch.setattr(contracts, "_resolve_base_file", lambda *_a, **_k: path)
+    monkeypatch.setattr(contracts, "resolve_analyzer", lambda **_k: plan)
+    monkeypatch.setattr(contracts, "_provision_plan", lambda *_a, **_k: (plan, None))
+    monkeypatch.setattr(execution, "finalize_plan", lambda p, **_k: p)
+    monkeypatch.setattr(execution, "plan_sandbox", lambda **_k: _Sandbox())
+    monkeypatch.setattr(
+        execution,
+        "run_plan",
+        lambda _plan, **_k: AnalyzerOutcome(
+            name=tool_id, command=tool_id, status="timed_out", output="timed out after 1s"
+        ),
+    )
+
+    result = contracts.run_differential_adapter(
+        tool_id=tool_id, repo_root=tmp_path, changed_files=[name], base_ref="main"
+    )
+
+    assert result.tool_error is True
+    assert "timed out after 1s" in (result.skip_reason or "")
+
+
+def test_a_timed_out_ruff_format_check_is_a_tool_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second ruff command counts too, and does not invent an unformatted file."""
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/app.py").write_text("x = 1\n", encoding="utf-8")
+    _stub_adapter_chain(monkeypatch, tmp_path, output_text="[]")
+    lint = adapters.run_plan
+
+    def run(plan: AnalyzerPlan, **kwargs: Any) -> AnalyzerOutcome:
+        if plan.manifest_id != "ruff-format":
+            return lint(plan, **kwargs)
+        return AnalyzerOutcome(
+            name="ruff", command="ruff", status="timed_out", output="timed out after 1s"
+        )
+
+    monkeypatch.setattr(adapters, "run_plan", run)
+
+    result = run_adapter(
+        tool_id="ruff", repo_root=tmp_path, changed_files=["src/app.py"], tier="trusted"
+    )
+
+    assert result.tool_error is True
+    assert result.findings == []

@@ -229,6 +229,23 @@ def _is_git_command(command: str) -> bool:
     return False
 
 
+def _shown_lines(printed: str) -> tuple[int, int] | None:
+    """Return the 1-based lines of ``printed`` that :func:`_cap_output` returns whole.
+
+    ``None`` when nothing is cut. ``(1, 0)`` when no complete line survives. Lines
+    are counted before the output is stripped, so they match the command's own.
+    """
+    output = printed.strip()
+    if len(output) <= MAX_OUTPUT_CHARS:
+        return None
+    lead = printed[: len(printed) - len(printed.lstrip())].count("\n")
+    last = lead + output.count("\n") + 1
+    tail = output[-MAX_OUTPUT_CHARS:]
+    cut_at_line_start = output[-MAX_OUTPUT_CHARS - 1] == "\n"
+    whole = tail.count("\n") + (1 if cut_at_line_start else 0)
+    return (last - whole + 1, last) if whole else (1, 0)
+
+
 def _cap_output(output: str, tmpdir: str) -> str:
     if len(output) <= MAX_OUTPUT_CHARS:
         return output
@@ -236,7 +253,8 @@ def _cap_output(output: str, tmpdir: str) -> str:
     Path(full_path).write_text(output, encoding="utf-8")
     elided = len(output) - MAX_OUTPUT_CHARS
     return (
-        f"... [{elided} chars truncated; full output saved to {full_path}] ...\n"
+        f"... [{elided} chars truncated; full output saved to {full_path}; only the lines "
+        "below count as read, so read the rest in smaller ranges] ...\n"
         f"{output[-MAX_OUTPUT_CHARS:]}"
     )
 
@@ -571,7 +589,9 @@ def shell_tool(ctx: ToolContext) -> ToolSpec:
         )
         stdout = (stdout_b or b"").decode("utf-8", errors="replace")
         stderr = (stderr_b or b"").decode("utf-8", errors="replace")
-        output = f"{stdout}\n{stderr}".strip() if stderr else stdout.strip()
+        printed = f"{stdout}\n{stderr}" if stderr else stdout
+        output = printed.strip()
+        shown_lines = _shown_lines(printed)
         if timed_out:
             output = (
                 f"{output}\n[timed out after {timeout_ms}ms]"
@@ -579,11 +599,14 @@ def shell_tool(ctx: ToolContext) -> ToolSpec:
                 else f"[timed out after {timeout_ms}ms]"
             )
         exit_code = returncode if returncode is not None else (124 if timed_out else -1)
-        return {
+        result: dict[str, Any] = {
             "output": _cap_output(output, tmpdir),
             "exit_code": exit_code,
             "timed_out": timed_out,
         }
+        if shown_lines is not None:
+            result["shownLines"] = list(shown_lines)
+        return result
 
     return tool(
         name="shell",

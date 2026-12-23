@@ -148,6 +148,13 @@ _CLAUDE_STREAMING_API_EVENTS: frozenset[str] = frozenset(
 )
 
 
+# What Claude Code returns in place of a ``Bash`` output too large to show whole: a
+# preview of a saved file, or the text with its middle dropped.
+_CLAUDE_CUT_OUTPUT_RE: re.Pattern[str] = re.compile(
+    r"\A\s*<persisted-output>|^\.\.\. \[\d+ (?:lines|characters) truncated\] \.\.\.$", re.M
+)
+
+
 def _claude_result_text(content: object) -> str:
     """Flatten a ``tool_result`` ``content`` (text, or a list of text blocks) to a string."""
     if isinstance(content, str):
@@ -186,6 +193,7 @@ def _record_claude_exec_result(
         output=text,
         failed=bool(is_error),
         timed_out=bool(is_error) and text.lstrip().lower().startswith("command timed out"),
+        output_cut=_CLAUDE_CUT_OUTPUT_RE.search(text) is not None,
     )
 
 

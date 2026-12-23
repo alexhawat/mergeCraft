@@ -21,7 +21,8 @@ from loguru import logger
 from mergecraft.analyzers.impact import resolve_ast_grep_binary, write_impact
 from mergecraft.analyzers.trust import analyzers_enabled
 from mergecraft.config.trust_policy import is_fork_pull_request
-from mergecraft.diff import changed_paths_in_diff
+from mergecraft.diff import changed_paths_in_diff, review_diff
+from mergecraft.diff.hidden_text import is_source_path
 from mergecraft.mcp.checkout_state import invalidate_checkout_review_state
 from mergecraft.mcp.gemini_tree_guard import (
     gemini_reads_only,
@@ -889,6 +890,8 @@ _PULL_FILES_PAGE_SIZE = 100
 # A PR larger than this is beyond what a review can meaningfully cover; stop
 # paging rather than loop unbounded against a paginating API.
 _PULL_FILES_MAX_PAGES = 30
+# Git's id of a file with no content: an empty file has no patch to send.
+_EMPTY_BLOB_SHA = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
 
 
 async def pull_request_path_expectations(
@@ -985,7 +988,8 @@ async def _diff_from_pull_files(ctx: ToolContext, *, pull_number: int) -> _Files
     * ``truncated`` — the page cap was reached, so later files were never seen.
 
     A file with no ``patch`` **and** no line changes is a binary (or empty)
-    header, written as today and not flagged.
+    header, written as today and not flagged, unless it names a source file whose
+    content changed: then the lines exist and were not sent.
     """
     listing = await list_pull_files(
         ctx.scm,
@@ -1016,6 +1020,8 @@ async def _diff_from_pull_files(ctx: ToolContext, *, pull_number: int) -> _Files
             # GitHub omits ``patch`` for binary files *and* for text diffs
             # too large to inline; the line counts tell them apart.
             unreviewable.append(filename)
+        elif _hides_source_change(f):
+            unreviewable.append(filename)
     if truncated:
         logger.warning(
             "api-only diff: stopped after {} pages of pull files for #{}; "
@@ -1024,6 +1030,15 @@ async def _diff_from_pull_files(ctx: ToolContext, *, pull_number: int) -> _Files
             pull_number,
         )
     return _FilesApiDiff("".join(parts), unreviewable_paths=unreviewable, truncated=truncated)
+
+
+def _hides_source_change(file: Mapping[str, Any]) -> bool:
+    """Return whether an entry with no ``patch`` and no counts still changed source."""
+    return (
+        str(file.get("status") or "") in {"added", "modified", "changed"}
+        and str(file.get("sha") or _EMPTY_BLOB_SHA) != _EMPTY_BLOB_SHA
+        and is_source_path(str(file.get("filename") or ""))
+    )
 
 
 def _line_change_count(file: Mapping[str, Any]) -> int:
@@ -1121,6 +1136,16 @@ def _fetch_head_with_retry(
     return False, last_err
 
 
+def _git_review_diff(args: list[str], *, cwd: str) -> tuple[str, list[str]]:
+    """Return the diff of ``args`` with hidden text restored, and what stays unreadable.
+
+    The reviewed tree's ``.gitattributes`` can make Git print a changed file without
+    its lines, so every section Git calls binary is rendered again as text.
+    """
+    text, unreadable = review_diff(args, lambda command: _run_git(command, cwd=cwd))
+    return text, list(unreadable)
+
+
 def _write_incremental_diff(
     *,
     cwd: str,
@@ -1162,7 +1187,8 @@ def _write_incremental_diff(
                 ),
             )
     try:
-        diff = _run_git(["diff", "--merge-base", prior_sha, "HEAD"], cwd=cwd)
+        # A file that stays unreadable is recorded with the full diff.
+        diff, _ = _git_review_diff(["--merge-base", prior_sha, "HEAD"], cwd=cwd)
     except RuntimeError as err:
         logger.info("incremental diff: range diff soft-failed: {}", err)
         return IncrementalDiffResult(
@@ -1739,11 +1765,11 @@ def checkout_pr_tool(ctx: ToolContext) -> ToolSpec:
                 if re.fullmatch(r"[0-9a-f]{40}", merge_base):
                     state.reviewed_merge_base = merge_base
             diff_args = (
-                ["diff", state.reviewed_merge_base, checkout_sha]
+                [state.reviewed_merge_base, checkout_sha]
                 if state.reviewed_merge_base
-                else ["diff", "--merge-base", f"origin/{base_ref}", "HEAD"]
+                else ["--merge-base", f"origin/{base_ref}", "HEAD"]
             )
-            diff = await run_blocking(_run_git, diff_args, cwd=cwd)
+            diff, unreviewable = await run_blocking(_git_review_diff, diff_args, cwd=cwd)
         except Exception as err:
             state.reviewed_merge_base = None
             diff_failure = str(err).splitlines()[0] if str(err) else "git diff failed"

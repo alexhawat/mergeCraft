@@ -177,7 +177,12 @@ reading another file covers nothing, and neither does a command whose printed
 lines cannot be told from the command line — `tail`, `grep`, `rg`, `awk`, `git diff`/
 `git log`/`git grep` and any pipeline. A whole-file read (`cat`, `bat`, `less`, `more`,
 `nl`, `git show HEAD:<path>`) or an explicit span (`sed -n 'A,Bp'`, `head -n N`) covers
-the lines it returned.
+the lines it returned. When the output was cut, only the lines that came back count: the
+end of a long `shell` output, the start of a `git show` preview, and none where the
+harness does not say which lines it kept. A read that failed or ran in the background
+covers nothing. A changed file Git prints as binary is shown as text when it is
+readable, whatever `.gitattributes` says; source that still has no readable text is
+listed as unreviewable.
 Absence of read evidence counts as uncovered, not unknown. Files GitHub sent line counts for but no patch (`no_inline_patch`)
 and files beyond the files-API page cap (`diff_truncated`) are listed and can
 never be cleared, because there are no lines to hand back; generated, minified

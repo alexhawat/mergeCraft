@@ -45,7 +45,8 @@ class AdapterRunResult:
 
     ``tool_error`` marks a run that executed but exited non-zero without a
     single parsed diagnostic (a crash, a config error, an unreadable file), or
-    that exited cleanly with output whose parser raised any exception. It
+    that exited cleanly with output whose parser raised any exception, or that
+    was stopped at its time limit. It
     is always ``skipped`` too, so every caller that only knows "skipped" keeps
     treating it as "no evidence"; the pipeline reports it as ``tool-error``.
     """
@@ -88,6 +89,45 @@ def nonzero_exit_result(
         findings=findings,
         version_note=version_note,
         config_note=config_note,
+    )
+
+
+class AnalyzerTimedOutError(Exception):
+    """A run was stopped at its time limit, after reporting *findings*."""
+
+    def __init__(self, detail: str, findings: list[Finding] | None = None) -> None:
+        super().__init__(detail)
+        self.findings: list[Finding] = findings or []
+
+
+def timed_out_reason(tool_id: str, detail: str) -> str:
+    """The reason of a run that was stopped before it could report."""
+    return (
+        f"tool-error {tool_id}: analyzer {detail or 'timed out'}; "
+        "the run is not evidence of a clean result"
+    )
+
+
+def timed_out_result(
+    tool_id: str,
+    detail: str,
+    *,
+    version_note: str | None = None,
+    config_note: str | None = None,
+) -> AdapterRunResult:
+    """Return the typed result for a run stopped at its time limit.
+
+    It started and gave no verdict, so it is a tool error, never a clean scan.
+    """
+    reason = timed_out_reason(tool_id, detail)
+    logger.warning("{}", reason)
+    return AdapterRunResult(
+        findings=[],
+        skipped=True,
+        skip_reason=reason,
+        version_note=version_note,
+        config_note=config_note,
+        tool_error=True,
     )
 
 
@@ -401,6 +441,8 @@ def _run_ruff_format_check(
         tier=tier,
     )
     outcome = run_plan(format_plan, sandbox_context=sandbox_context)
+    if outcome.status == "timed_out":
+        raise AnalyzerTimedOutError(outcome.output)
     # "Did not run here" is a skip, never a finding (see run_analyzers' contract
     # in mcp/analyzers.py): a sandbox refusal or a repo ruff too old for
     # `format --check` must not be reported as an unformatted file.
@@ -656,6 +698,11 @@ def run_adapter(
         reason = outcome.output or f"skipped {tool_id}: analyzer did not run"
         return AdapterRunResult(findings=[], skipped=True, skip_reason=reason)
 
+    if outcome.status == "timed_out":
+        return timed_out_result(
+            tool_id, outcome.output, version_note=plan.version_note, config_note=config_note
+        )
+
     if tool_id == "jscpd":
         report = scratch_dir / "jscpd-report.json"
         if report.is_file():
@@ -749,17 +796,25 @@ def run_adapter(
         )
 
     if tool_id == "ruff":
-        findings = [
-            *findings,
-            *_run_ruff_format_check(
-                plan,
-                manifest=manifest,
-                repo_root=repo_root,
-                scoped_files=scoped_files,
-                tier=tier,
-                sandbox_context=sandbox_context,
-            ),
-        ]
+        try:
+            findings = [
+                *findings,
+                *_run_ruff_format_check(
+                    plan,
+                    manifest=manifest,
+                    repo_root=repo_root,
+                    scoped_files=scoped_files,
+                    tier=tier,
+                    sandbox_context=sandbox_context,
+                ),
+            ]
+        except AnalyzerTimedOutError as exc:
+            return replace(
+                timed_out_result(
+                    tool_id, str(exc), version_note=plan.version_note, config_note=config_note
+                ),
+                findings=_normalize_paths(findings, repo_root=repo_root),
+            )
 
     if tool_id == "trufflehog":
         findings = _finalize_trufflehog_findings(findings, repo_root=repo_root)
@@ -778,7 +833,10 @@ def run_adapter(
 
 __all__ = [
     "AdapterRunResult",
+    "AnalyzerTimedOutError",
     "nonzero_exit_result",
     "run_adapter",
+    "timed_out_reason",
+    "timed_out_result",
     "tool_error_result",
 ]

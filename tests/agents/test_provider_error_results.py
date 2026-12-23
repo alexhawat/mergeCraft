@@ -477,6 +477,47 @@ def test_codex_turn_failed_at_exit_zero_fails(tmp_path: Path) -> None:
     assert may_advance_chain(result) is True
 
 
+_CODEX_RETRY_NOTICE = {"type": "error", "message": "Reconnecting... 1/5"}
+
+
+def test_codex_recovering_from_a_dropped_stream_succeeds(tmp_path: Path) -> None:
+    """Codex reports a retry as ``error``; ``turn.completed`` says the retry worked."""
+    result = _run_codex(
+        tmp_path,
+        [
+            {"type": "thread.started", "thread_id": "t1"},
+            _CODEX_RETRY_NOTICE,
+            {"type": "message.completed", "message": {"content": "verdict"}},
+            {"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}},
+        ],
+        0,
+    )
+
+    assert result.error is None
+    assert result.success is True
+    assert result.output == "verdict"
+
+
+@pytest.mark.parametrize(
+    ("events", "code"),
+    [
+        ([_CODEX_RETRY_NOTICE], 0),
+        ([_CODEX_RETRY_NOTICE, {"type": "turn.failed", "error": {"message": "gave up"}}], 0),
+        ([{"type": "turn.failed", "error": {"message": "x"}}, {"type": "turn.completed"}], 0),
+        ([{"type": "turn.completed"}, _CODEX_RETRY_NOTICE], 0),
+        ([_CODEX_RETRY_NOTICE, {"type": "turn.completed"}], 1),
+    ],
+    ids=["never-completed", "gave-up", "failed-turn-is-final", "error-after-turn", "exit-1"],
+)
+def test_codex_stays_failed_without_a_completed_recovery(
+    tmp_path: Path, events: list[dict[str, Any]], code: int
+) -> None:
+    result = _run_codex(tmp_path, events, code)
+
+    assert result.success is False
+    assert result.error
+
+
 def test_claude_error_subtype_with_is_error_false_fails(tmp_path: Path) -> None:
     """D4: a ``result`` whose subtype starts with ``error`` fails whatever ``is_error`` says."""
     cli = _write_json_cli(
