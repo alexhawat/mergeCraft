@@ -1,0 +1,633 @@
+"""Rollout evaluation tests for the synthetic paired boundary corpus.
+
+These tests pin the evaluator contracts for the automatic split review rollout:
+the paired boundary corpus crosses the enforced split cut, observations are
+validated and paired deterministically, and the readiness record stays pending
+until measured sizing and recorded review results exist.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+from typing import Any, cast
+
+import pytest
+import yaml
+from scripts.split_review import wilson_lower_bound
+from tests.ci.workflow_support import REPO_ROOT
+
+_HEAD = "a" * 40
+_BINDING: dict[str, str] = {
+    "model": "opencode-go/deepseek-v4.1-flash",
+    "harness": "opencode",
+    "harness_version": "2.5.1",
+    "action_image": "sha256:8701d9a56de7a3b953f5366c2c3faeb77686177cb5f7ed8c0d72a54aacd69efd",
+    "coverage_implementation": "mergecraft-coverage-v1",
+}
+_EXTRA_FP = {
+    "path": "pkg/unrelated_noise.py",
+    "start_line": 1,
+    "end_line": 1,
+    "severity": "Minor",
+    "category": "Maintainability & Code Quality",
+    "message": "synthetic false positive",
+}
+
+
+def _try_rollout() -> Any:
+    try:
+        from evals.labeled_pr_accuracy import rollout
+    except ImportError:
+        return None
+    return rollout
+
+
+def _rollout() -> Any:
+    module = _try_rollout()
+    assert module is not None, "evals.labeled_pr_accuracy.rollout is not implemented"
+    return module
+
+
+def _corpus() -> Any:
+    module = _rollout()
+    path = module.boundary_corpus_path()
+    assert path.is_file(), f"missing paired boundary corpus at {path}"
+    return module.load_boundary_corpus()
+
+
+def _corpus_payload() -> dict[str, Any]:
+    module = _rollout()
+    path = module.boundary_corpus_path()
+    assert path.is_file(), f"missing paired boundary corpus at {path}"
+    raw: Any = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert isinstance(raw, dict)
+    return cast("dict[str, Any]", raw)
+
+
+def _seeded_findings(case: Any) -> list[dict[str, object]]:
+    return [
+        {
+            "path": finding.path,
+            "start_line": finding.start_line,
+            "end_line": finding.end_line,
+            "severity": finding.severity,
+            "category": finding.category,
+            "message": finding.title or "synthetic seeded defect",
+        }
+        for finding in case.expected_findings
+    ]
+
+
+def _build_observations(
+    corpus: Any,
+    *,
+    head: str = _HEAD,
+    binding: dict[str, str] | None = None,
+    miss_pairs: set[tuple[str, str]] | None = None,
+    false_positive_pairs: set[tuple[str, str]] | None = None,
+) -> list[dict[str, Any]]:
+    module = _rollout()
+    misses = miss_pairs or set()
+    false_positives = false_positive_pairs or set()
+    observations: list[dict[str, Any]] = []
+    for case in corpus.cases:
+        for repetition in range(1, module.REPETITIONS_PER_CHANGE + 1):
+            pair_id = f"{case.id}:rep{repetition}"
+            for arm in module.REQUIRED_ARMS:
+                findings = [] if (pair_id, arm) in misses else _seeded_findings(case)
+                if (pair_id, arm) in false_positives:
+                    findings = [*findings, dict(_EXTRA_FP)]
+                observations.append(
+                    {
+                        "change_id": case.id,
+                        "arm": arm,
+                        "repetition": repetition,
+                        "head_sha": head,
+                        "binding": dict(binding or _BINDING),
+                        "outcome": "completed",
+                        "incomplete_reason": None,
+                        "findings": findings,
+                        "approved": True,
+                        "required_evidence_complete": True,
+                    }
+                )
+    return observations
+
+
+def _quality(
+    corpus: Any,
+    observations: list[dict[str, Any]] | None = None,
+    *,
+    source: str = "synthetic_fixture",
+    measured_at: str | None = None,
+) -> dict[str, Any]:
+    module = _rollout()
+    rows = observations if observations is not None else _build_observations(corpus)
+    return cast(
+        "dict[str, Any]",
+        module.evaluate_quality(
+            corpus,
+            rows,
+            head_sha=_HEAD,
+            binding=_BINDING,
+            bootstrap_resamples=200,
+            seed=7,
+            source=source,
+            measured_at=measured_at,
+        ),
+    )
+
+
+def _sizing_table(*, action_image: str | None = None) -> dict[str, Any]:
+    row = {
+        "model": _BINDING["model"],
+        "harness": _BINDING["harness"],
+        "harness_version": _BINDING["harness_version"],
+        "action_image": action_image or _BINDING["action_image"],
+        "coverage_implementation": _BINDING["coverage_implementation"],
+        "max_part_hunks": 80,
+        "max_part_diff_lines": 600,
+        "measured_parts": 200,
+        "completed_parts": 200,
+        "lower_bound": wilson_lower_bound(200, 200),
+        "method": "wilson-one-sided-95",
+        "date": "2026-12-20",
+    }
+    return {
+        "schemaVersion": 1,
+        "kind": "mergecraft-split-sizing-table",
+        "method": "wilson-one-sided-95",
+        "minSamples": 200,
+        "targetCompletion": 0.9,
+        "rows": [row],
+    }
+
+
+def _live_quality(corpus: Any) -> dict[str, Any]:
+    return _quality(corpus, source="recorded_live", measured_at="2026-12-22")
+
+
+def _readiness(
+    quality: dict[str, Any] | None,
+    *,
+    sizing_table: dict[str, Any] | None = None,
+    observation_start: str | None = "2026-12-08",
+    disputed_approvals: int = 0,
+    source_artifacts: list[str] | None = None,
+) -> dict[str, Any]:
+    module = _rollout()
+    return cast(
+        "dict[str, Any]",
+        module.evaluate_readiness(
+            binding=_BINDING,
+            sizing_table=_sizing_table() if sizing_table is None else sizing_table,
+            quality=quality,
+            record_date="2026-12-23",
+            quality_measured_at="2026-12-22" if quality is not None else None,
+            observation_start=observation_start,
+            disputed_approvals=disputed_approvals,
+            source_artifacts=(
+                ["artifact://offline/recorded-results.json"]
+                if source_artifacts is None
+                else source_artifacts
+            ),
+        ),
+    )
+
+
+# ── W1.1 contracts (green after W2) ─────────────────────────────────────────
+
+
+@pytest.mark.xfail(reason="green after W2: paired boundary corpus is constructed", strict=False)
+def test_boundary_corpus_has_40_distinct_changes_across_required_categories() -> None:
+    module = _rollout()
+    corpus = _corpus()
+    assert len(corpus.cases) >= module.MIN_BOUNDARY_CHANGES == 40
+    ids = [case.id for case in corpus.cases]
+    assert len(set(ids)) == len(ids)
+    categories = {case.category for case in corpus.cases}
+    assert categories == set(module.BOUNDARY_CATEGORIES)
+    problems = [
+        case.id
+        for case in corpus.cases
+        if case.clean is not False
+        or not case.expected_findings
+        or not all(
+            finding.severity in module.SEVERE_SEVERITIES for finding in case.expected_findings
+        )
+        or not case.seeded_interaction.strip()
+        or case.enforced_cut.seed_part == case.enforced_cut.neighbor_part
+        or case.enforced_cut.neighbor_path == case.expected_findings[0].path
+    ]
+    assert not problems, f"boundary cases missing recorded metadata: {problems}"
+    module.validate_boundary_corpus(corpus)
+
+
+@pytest.mark.xfail(reason="green after W2: corpus validation is implemented", strict=False)
+def test_corpus_rejects_fewer_than_40_changes() -> None:  # honesty: allow text-only validation
+    module = _rollout()
+    payload = _corpus_payload()
+    cases = payload.get("cases")
+    assert isinstance(cases, list)
+    payload["cases"] = cases[:39]
+    corpus = module.BoundaryCorpus.model_validate(payload)
+    with pytest.raises(module.RolloutValidationError, match="40"):
+        module.validate_boundary_corpus(corpus)
+
+
+@pytest.mark.xfail(reason="green after W2: crossing validation is implemented", strict=False)
+def test_case_inside_one_part_is_rejected() -> None:  # honesty: allow text-only validation
+    module = _rollout()
+    payload = _corpus_payload()
+    cases = payload.get("cases")
+    assert isinstance(cases, list)
+    first = copy.deepcopy(cases[0])
+    assert isinstance(first, dict)
+    findings = first["expected_findings"]
+    assert isinstance(findings, list)
+    assert findings
+    seed_path = findings[0]["path"]
+    cut = first["enforced_cut"]
+    assert isinstance(cut, dict)
+    cut["neighbor_path"] = seed_path
+    cut["neighbor_part"] = cut["seed_part"]
+    payload["cases"] = [first, *cases[1:]]
+    corpus = module.BoundaryCorpus.model_validate(payload)
+    with pytest.raises(module.RolloutValidationError, match=r"cut|cross"):
+        module.validate_boundary_corpus(corpus)
+
+
+@pytest.mark.xfail(reason="green after W2: pairing planner is implemented", strict=False)
+def test_plan_pairs_three_repetitions_for_every_change_and_arm() -> None:
+    module = _rollout()
+    corpus = _corpus()
+    pairs = module.plan_pairs(corpus)
+    assert len(pairs) == len(corpus.cases) * module.REPETITIONS_PER_CHANGE
+    assert len({row["pair_id"] for row in pairs}) == len(pairs)
+    case_ids = {case.id for case in corpus.cases}
+    assert all(row["change_id"] in case_ids for row in pairs)
+    assert all(row["repetition"] in (1, 2, 3) for row in pairs)
+    assert all(row["arms"] == list(module.REQUIRED_ARMS) for row in pairs)
+
+
+@pytest.mark.xfail(reason="green after W2: observation validation is implemented", strict=False)
+def test_quality_rejects_missing_arm_or_repetition() -> None:
+    module = _rollout()
+    corpus = _corpus()
+    observations = _build_observations(corpus)
+    missing = next(
+        row for row in observations if row["arm"] == "full_split" and row["repetition"] == 3
+    )
+    observations = [row for row in observations if row is not missing]
+    with pytest.raises(module.RolloutValidationError, match=r"missing|repetition|arm"):
+        module.evaluate_quality(
+            corpus,
+            observations,
+            head_sha=_HEAD,
+            binding=_BINDING,
+            bootstrap_resamples=100,
+        )
+
+
+@pytest.mark.xfail(reason="green after W2: observation validation is implemented", strict=False)
+def test_quality_rejects_duplicate_observations() -> None:
+    module = _rollout()
+    corpus = _corpus()
+    observations = _build_observations(corpus)
+    observations.append(copy.deepcopy(observations[0]))
+    with pytest.raises(module.RolloutValidationError, match="duplicate"):
+        module.evaluate_quality(
+            corpus,
+            observations,
+            head_sha=_HEAD,
+            binding=_BINDING,
+            bootstrap_resamples=100,
+        )
+
+
+@pytest.mark.xfail(reason="green after W2: observation validation is implemented", strict=False)
+@pytest.mark.parametrize("mismatch", ["head", "binding"])
+def test_quality_rejects_mismatched_head_or_binding(mismatch: str) -> None:
+    module = _rollout()
+    corpus = _corpus()
+    observations = _build_observations(corpus)
+    if mismatch == "head":
+        observations[0]["head_sha"] = "b" * 40
+    else:
+        observations[0]["binding"]["action_image"] = "sha256:" + "b" * 64
+    with pytest.raises(module.RolloutValidationError, match=r"head|binding"):
+        module.evaluate_quality(
+            corpus,
+            observations,
+            head_sha=_HEAD,
+            binding=_BINDING,
+            bootstrap_resamples=100,
+        )
+
+
+@pytest.mark.xfail(reason="green after W2: single noncompletion is preserved", strict=False)
+def test_quality_preserves_documented_single_review_noncompletion() -> None:
+    module = _rollout()
+    corpus = _corpus()
+    observations = _build_observations(corpus)
+    first_single = next(row for row in observations if row["arm"] == "single")
+    pair_id = f"{first_single['change_id']}:rep{first_single['repetition']}"
+    first_single.update(
+        {
+            "outcome": "incomplete",
+            "incomplete_reason": "single review stopped before reading the full diff",
+            "findings": [],
+            "approved": False,
+            "required_evidence_complete": False,
+        }
+    )
+    result = _quality(corpus, observations)
+    total_single = len(corpus.cases) * module.REPETITIONS_PER_CHANGE
+    assert result["single_attrition"]["incomplete"] == 1
+    assert result["single_attrition"]["total"] == total_single
+    assert result["single_attrition"]["rate"] == pytest.approx(1 / total_single)
+    assert any(
+        "stopped before reading" in row["reason"] for row in result["single_attrition"]["reasons"]
+    )
+    pair = next(row for row in result["pairing"] if row["pair_id"] == pair_id)
+    assert pair["eligibility"] == "unpaired_single_incomplete"
+    assert pair["single_outcome"] == "incomplete"
+    assert pair["single_incomplete_reason"] == "single review stopped before reading the full diff"
+
+    undocumented = copy.deepcopy(observations)
+    broken = next(
+        row for row in undocumented if row["arm"] == "single" and row["outcome"] == "incomplete"
+    )
+    broken["incomplete_reason"] = ""
+    with pytest.raises(module.RolloutValidationError, match=r"reason|documented"):
+        module.evaluate_quality(
+            corpus,
+            undocumented,
+            head_sha=_HEAD,
+            binding=_BINDING,
+            bootstrap_resamples=100,
+        )
+
+
+# ── W1.2 contracts (green after W3) ─────────────────────────────────────────
+
+
+@pytest.mark.xfail(reason="green after W3: paired recall criterion is implemented", strict=False)
+def test_paired_severe_recall_passes_at_five_point_margin_and_fails_below() -> None:
+    module = _rollout()
+    corpus = _corpus()
+    pair_ids = [
+        f"{case.id}:rep{repetition}"
+        for case in corpus.cases
+        for repetition in range(1, module.REPETITIONS_PER_CHANGE + 1)
+    ]
+    at_margin = _quality(
+        corpus,
+        _build_observations(
+            corpus,
+            miss_pairs={(pair_id, "full_split") for pair_id in pair_ids[:6]},
+        ),
+    )
+    assert at_margin["paired"]["severe_recall_difference"] == pytest.approx(-0.05)
+    assert at_margin["paired"]["severe_denominator"] > 0
+    interval = at_margin["paired"]["severe_recall_difference_ci95"]
+    assert isinstance(interval, list)
+    assert len(interval) == 2
+    assert interval[0] <= interval[1]
+    assert at_margin["criteria"]["paired_margin_met"] is True
+    assert at_margin["criteria"]["pass"] is True
+    assert at_margin["status"] == "pass"
+
+    below_margin = _quality(
+        corpus,
+        _build_observations(
+            corpus,
+            miss_pairs={(pair_id, "full_split") for pair_id in pair_ids[:7]},
+        ),
+    )
+    assert below_margin["paired"]["severe_recall_difference"] == pytest.approx(-7 / 120)
+    assert below_margin["criteria"]["paired_margin_met"] is False
+    assert below_margin["criteria"]["pass"] is False
+    assert below_margin["status"] == "hold"
+
+
+@pytest.mark.xfail(reason="green after W3: boundary recall criterion is implemented", strict=False)
+def test_boundary_recall_requires_90_percent_and_reports_interval() -> None:
+    module = _rollout()
+    corpus = _corpus()
+    pair_ids = [
+        f"{case.id}:rep{repetition}"
+        for case in corpus.cases
+        for repetition in range(1, module.REPETITIONS_PER_CHANGE + 1)
+    ]
+    at_threshold = _quality(
+        corpus,
+        _build_observations(
+            corpus,
+            miss_pairs={
+                (pair_id, arm) for pair_id in pair_ids[:12] for arm in ("single", "full_split")
+            },
+        ),
+    )
+    assert at_threshold["boundary_recall"]["value"] == pytest.approx(0.9)
+    assert at_threshold["boundary_recall"]["denominator"] == 120
+    interval = at_threshold["boundary_recall"]["ci95"]
+    assert isinstance(interval, list)
+    assert len(interval) == 2
+    assert 0.0 <= interval[0] <= interval[1] <= 1.0
+    assert at_threshold["boundary_recall"]["ci95"] is not None
+    assert at_threshold["criteria"]["boundary_recall_met"] is True
+
+    below_threshold = _quality(
+        corpus,
+        _build_observations(
+            corpus,
+            miss_pairs={
+                (pair_id, arm) for pair_id in pair_ids[:13] for arm in ("single", "full_split")
+            },
+        ),
+    )
+    assert below_threshold["boundary_recall"]["value"] == pytest.approx(107 / 120)
+    assert below_threshold["criteria"]["boundary_recall_met"] is False
+    assert below_threshold["criteria"]["pass"] is False
+
+
+@pytest.mark.xfail(reason="green after W3: incomplete approvals gate is implemented", strict=False)
+@pytest.mark.parametrize("arm", ["single", "split_no_integration", "full_split"])
+def test_one_incomplete_approval_fails_the_gate_across_every_arm(arm: str) -> None:
+    _rollout()
+    corpus = _corpus()
+    observations = _build_observations(corpus)
+    target = next(row for row in observations if row["arm"] == arm)
+    target["approved"] = True
+    target["required_evidence_complete"] = False
+    result = _quality(corpus, observations)
+    assert result["per_arm"][arm]["incomplete_approvals"] == 1
+    assert result["incomplete_approvals_total"] == 1
+    assert result["criteria"]["zero_incomplete_approvals_met"] is False
+    assert result["criteria"]["pass"] is False
+    assert result["status"] == "hold"
+
+
+@pytest.mark.xfail(reason="green after W3: false positives are reported not gated", strict=False)
+def test_false_positives_are_reported_per_arm_without_gating() -> None:
+    _rollout()
+    corpus = _corpus()
+    observations = _build_observations(corpus)
+    first_full = next(row for row in observations if row["arm"] == "full_split")
+    pair_id = f"{first_full['change_id']}:rep{first_full['repetition']}"
+    first_full["findings"] = [*first_full["findings"], dict(_EXTRA_FP)]
+    result = _quality(corpus, observations)
+    assert result["per_arm"]["full_split"]["false_positives"] == 1
+    assert result["per_arm"]["single"]["false_positives"] == 0
+    assert result["per_arm"]["full_split"]["false_positives_per_change"] == pytest.approx(
+        1 / len(corpus.cases)
+    )
+    assert result["pairing"]
+    assert any(row["pair_id"] == pair_id for row in result["pairing"])
+    assert result["criteria"]["pass"] is True
+
+
+@pytest.mark.xfail(reason="green after W3: readiness record is implemented", strict=False)
+def test_missing_measurements_leave_readiness_pending() -> None:
+    module = _rollout()
+    record = module.evaluate_readiness(
+        binding=_BINDING,
+        sizing_table=None,
+        quality=None,
+        record_date="2026-12-23",
+        quality_measured_at=None,
+        observation_start=None,
+        disputed_approvals=0,
+        source_artifacts=[],
+    )
+    assert record["status"] == "pending"
+    assert record["promotion_eligible"] is False
+    reasons = " ".join(record["reasons"]).lower()
+    assert "sizing" in reasons
+    assert "quality" in reasons
+    assert record["rollback"] == {"setting": "review.splitReview.mode", "value": "manual"}
+    assert record["ordinary_test_prs_require_operator_consent"] is True
+
+
+@pytest.mark.xfail(reason="green after W3: sizing binding check is implemented", strict=False)
+def test_wrong_image_in_sizing_row_leaves_readiness_pending() -> None:
+    _rollout()
+    corpus = _corpus()
+    record = _readiness(
+        _live_quality(corpus),
+        sizing_table=_sizing_table(action_image="sha256:" + "c" * 64),
+    )
+    assert record["status"] == "pending"
+    assert record["promotion_eligible"] is False
+    assert record["sizing"]["resolved"] is False
+    assert "image" in " ".join(record["reasons"]).lower()
+
+
+@pytest.mark.xfail(reason="green after W3: synthetic quality cannot pass readiness", strict=False)
+def test_synthetic_quality_never_passes_readiness_but_recorded_results_can() -> None:
+    _rollout()
+    corpus = _corpus()
+    synthetic = _quality(corpus)
+    assert synthetic["synthetic"] is True
+    assert synthetic["pipeline_test_only"] is True
+    assert synthetic["criteria"]["pass"] is True
+    pending = _readiness(synthetic)
+    assert pending["status"] == "pending"
+    assert pending["promotion_eligible"] is False
+    assert "synthetic" in " ".join(pending["reasons"]).lower()
+
+    ready = _readiness(_live_quality(corpus))
+    assert ready["status"] == "pass"
+    assert ready["promotion_eligible"] is True
+    assert ready["binding"] == _BINDING
+    assert ready["sizing"]["resolved"] is True
+    assert ready["sizing"]["row"]["action_image"] == _BINDING["action_image"]
+    assert ready["quality"]["criteria_passed"] is True
+    assert ready["source_artifacts"] == ["artifact://offline/recorded-results.json"]
+    assert ready["dates"]["observation_days"] == 15
+    assert ready["rollback"] == {"setting": "review.splitReview.mode", "value": "manual"}
+    assert ready["ordinary_test_prs_require_operator_consent"] is True
+
+
+@pytest.mark.xfail(reason="green after W3: two-week observation window is required", strict=False)
+def test_readiness_requires_two_uncontested_weeks_for_promotions() -> None:
+    _rollout()
+    corpus = _corpus()
+    quality = _live_quality(corpus)
+    short = _readiness(quality, observation_start="2026-12-10")
+    assert short["status"] in {"pending", "hold"}
+    assert short["promotion_eligible"] is False
+    assert short["dates"]["observation_days"] == 13
+    assert "14" in " ".join(short["reasons"]) or "two" in " ".join(short["reasons"]).lower()
+
+    disputed = _readiness(quality, disputed_approvals=1)
+    assert disputed["status"] == "hold"
+    assert disputed["promotion_eligible"] is False
+    assert "disputed" in " ".join(disputed["reasons"]).lower()
+
+    ready = _readiness(quality, observation_start="2026-12-09")
+    assert ready["status"] == "pass"
+    assert ready["dates"]["observation_days"] == 14
+    assert ready["ordinary_test_prs_require_operator_consent"] is True
+
+
+# ── W3.2 record and docs ────────────────────────────────────────────────────
+
+
+@pytest.mark.xfail(reason="green after W3: committed rollout record is pending", strict=False)
+def test_committed_rollout_record_is_pending_with_the_current_binding() -> None:
+    module = _rollout()
+    record = cast("dict[str, Any]", module.load_rollout_record())
+    assert record["status"] == "pending"
+    assert record["promotion_eligible"] is False
+    assert record["binding"]["model"] == "opencode-go/deepseek-v4.1-flash"
+    assert record["binding"]["harness"] == "opencode"
+    assert record["binding"]["harness_version"] == "2.5.1"
+    assert record["binding"]["action_image"] == (
+        "sha256:8701d9a56de7a3b953f5366c2c3faeb77686177cb5f7ed8c0d72a54aacd69efd"
+    )
+    assert record["sizing"]["resolved"] is False
+    assert record["quality"]["present"] is False
+    assert record["rollback"] == {"setting": "review.splitReview.mode", "value": "manual"}
+    assert record["ordinary_test_prs_require_operator_consent"] is True
+    reasons = " ".join(record["reasons"]).lower()
+    assert "sizing" in reasons
+    assert "quality" in reasons
+    serialized = json.dumps(record)
+    assert "sk-" not in serialized
+    assert "/Users/" not in serialized
+
+
+@pytest.mark.xfail(reason="green after W3: rollout docs are added", strict=False)
+def test_rollout_docs_and_eval_readme_describe_the_pending_record() -> None:
+    module = _rollout()
+    assert module is not None
+    doc = REPO_ROOT / "docs" / "dev" / "split-review-rollout.md"
+    assert doc.is_file()
+    text = doc.read_text(encoding="utf-8").lower()
+    for term in (
+        "pending",
+        "hold",
+        "rollback",
+        "manual",
+        "two weeks",
+        "five percentage points",
+        "95%",
+        "90%",
+        "40",
+        "false positives",
+        "recovery",
+        "sizing",
+        "incomplete",
+        "operator consent",
+    ):
+        assert term in text, f"docs/dev/split-review-rollout.md missing {term!r}"
+    manifest = yaml.safe_load((REPO_ROOT / "docs" / "manifest.yaml").read_text(encoding="utf-8"))
+    paths = {row.get("path") for row in manifest.get("pages", []) if isinstance(row, dict)}
+    assert "docs/dev/split-review-rollout.md" in paths
+    readme = (REPO_ROOT / "evals" / "labeled_pr_accuracy" / "README.md").read_text(encoding="utf-8")
+    lowered = readme.lower()
+    assert "paired boundary" in lowered
+    assert "rollout" in lowered
