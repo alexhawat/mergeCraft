@@ -550,6 +550,7 @@ jobs:
           github.event.pull_request.head.repo.full_name == github.repository
       - name: Plan the shadow split review
         id: shadow_plan
+        timeout-minutes: 5
         continue-on-error: true
         if: >-
           github.event_name == 'pull_request_target' &&
