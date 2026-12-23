@@ -1388,7 +1388,13 @@ def test_a_split_run_replaces_the_usual_reviewers_and_never_runs_on_a_pull_reque
     assert "!inputs.split_parts &&" in job(doc, "review")["if"]
     plan_if = job(doc, "split-plan")["if"]
     assert "github.event_name == 'workflow_dispatch' && inputs.split_parts &&" in plan_if
-    assert job(doc, "split-part")["needs"] == "split-plan"
+    # Automatic split runs through the trusted pull_request_target review job;
+    # manual split_parts dispatches keep the split-plan path.
+    part = job(doc, "split-part")
+    assert set(part["needs"]) == {"split-plan", "review"}
+    part_if = " ".join(str(part["if"]).split())
+    assert "github.event_name == 'workflow_dispatch' && inputs.split_parts" in part_if
+    assert "needs.review.outputs.split_selected == 'true'" in part_if
 
 
 def test_a_part_cannot_post_or_approve() -> None:
@@ -1409,8 +1415,12 @@ def test_only_the_verdict_job_can_write_to_the_pull_request() -> None:
         "contents": "read",
         "actions": "read",
         "pull-requests": "write",
+        "checks": "write",
     }
-    assert "write" not in job(doc, "split-plan")["permissions"].values()
+    for name in ("split-plan", "split-part", "split-integration"):
+        permissions = job(doc, name)["permissions"]
+        assert "write" not in permissions.values(), f"{name} gained a write scope: {permissions}"
+        assert "id-token" not in permissions, f"{name} must not request OIDC: {permissions}"
 
 
 def test_the_part_steps_use_the_pinned_action() -> None:
@@ -2142,7 +2152,7 @@ def test_integration_record_cli_binds_request_and_keeps_structured_result(
 def test_integration_job_is_read_only_staged_and_uses_the_pinned_action() -> None:
     doc = load_workflow(_WORKFLOW)
     integration = job(doc, "split-integration")
-    assert set(integration["needs"]) == {"split-plan", "split-part"}
+    assert set(integration["needs"]) == {"split-plan", "split-part", "review"}
     assert integration["permissions"] == {
         "contents": "read",
         "actions": "read",
