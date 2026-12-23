@@ -241,6 +241,31 @@ def _mint_single_ca(path: Path) -> None:
     cert.unlink(missing_ok=True)
 
 
+def _sticky_root_directory(path: Path) -> bool:
+    info = path.stat()
+    return bool(info.st_mode & stat.S_ISVTX) and info.st_uid == 0
+
+
+def _group_or_other_writable(path: Path) -> bool:
+    return bool(path.stat().st_mode & (stat.S_IWGRP | stat.S_IWOTH))
+
+
+def _assert_protected_parent_chain(bundle: Path) -> None:
+    """The bundle's directory and every non-sticky ancestor reject agent writes."""
+    bundle_dir = bundle.parent
+    info = bundle_dir.stat()
+    assert info.st_uid == os.geteuid()
+    assert stat.S_IMODE(info.st_mode) == 0o755
+    assert not info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+    ancestors = [
+        ancestor
+        for ancestor in bundle_dir.parents
+        if ancestor != Path(ancestor.anchor) and not _sticky_root_directory(ancestor)
+    ]
+    offenders = [str(ancestor) for ancestor in ancestors if _group_or_other_writable(ancestor)]
+    assert offenders == []
+
+
 @pytest.mark.parametrize("chain", ["private", "public-style"])
 def test_git_trusts_a_host_signed_by_the_configured_ca(tmp_path: Path, chain: str) -> None:
     from mergecraft.enterprise.controls import EnterpriseSettings
@@ -251,6 +276,8 @@ def test_git_trusts_a_host_signed_by_the_configured_ca(tmp_path: Path, chain: st
     with _isolated_ca_env(), _git_tls_server(tmp_path, chain) as (url, ca_cert):
         default_count = len(ssl.create_default_context().get_ca_certs())
         run_temp = Path(create_temp_directory())
+        # Simulate the Action's dropped-UID agent-owned temp directory.
+        run_temp.chmod(0o777)
         bind_enterprise_from_settings(EnterpriseSettings.model_validate({"caFile": str(ca_cert)}))
 
         ssl_cert = Path(os.environ.get("SSL_CERT_FILE", ""))
@@ -260,7 +287,8 @@ def test_git_trusts_a_host_signed_by_the_configured_ca(tmp_path: Path, chain: st
         assert os.environ.get("REQUESTS_CA_BUNDLE") == bundle
         assert os.environ.get("NODE_EXTRA_CA_CERTS") == str(ca_cert)
         assert ssl_cert != ca_cert
-        assert run_temp in ssl_cert.resolve().parents
+        assert run_temp not in ssl_cert.resolve().parents
+        _assert_protected_parent_chain(ssl_cert)
         assert ssl_cert.stat().st_mode & stat.S_IROTH
         loaded = ssl.create_default_context(cafile=bundle)
         assert len(loaded.get_ca_certs()) > default_count
@@ -291,14 +319,16 @@ def test_ca_bundle_lives_in_the_run_temp_dir_and_is_removed_at_the_end(
         ca_path = tmp_path / "ca.pem"
         _mint_single_ca(ca_path)
         run_temp = Path(create_temp_directory())
+        # Simulate the Action's dropped-UID agent-owned temp directory.
+        run_temp.chmod(0o777)
         bind_enterprise_from_settings(EnterpriseSettings.model_validate({"caFile": str(ca_path)}))
         bundle = Path(os.environ.get("SSL_CERT_FILE", ""))
         assert bundle.exists(), "the generated bundle must exist while the run is bound"
         assert bundle != ca_path
-        assert run_temp in bundle.resolve().parents
+        assert run_temp not in bundle.resolve().parents
         bundle_dir = bundle.parent
         assert bundle_dir != run_temp, "the bundle needs its own protected directory"
-        assert run_temp in bundle_dir.resolve().parents
+        _assert_protected_parent_chain(bundle)
         directory_stat = bundle_dir.stat()
         assert stat.S_IMODE(directory_stat.st_mode) == 0o755
         assert not directory_stat.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
