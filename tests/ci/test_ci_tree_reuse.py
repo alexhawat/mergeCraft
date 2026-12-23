@@ -289,8 +289,16 @@ def test_individual_promotion_job_proof() -> None:
 
 
 def test_published_images_keep_independent_verification() -> None:
-    release = (REPO_ROOT / ".github/workflows/ci-cd.yml").read_text()
-    assert "ci_tree_reuse" not in release
-    assert "reuse-promotion" not in release
-    assert "cosign" in release
-    assert "trivy" in release
+    from tests.ci.workflow_support import job, load_workflow
+
+    release = load_workflow("ci-cd.yml")
+    for key in ("sbom-scan", "sign-attest", "verify-images"):
+        spec = job(release, key)
+        assert "ci_tree_reuse" not in str(spec)
+        assert "reuse-promotion" not in str(spec)
+        assert "tree_reuse" not in str(spec.get("if"))
+    assert "sbom-scan" in job(release, "sign-attest")["needs"]
+    assert "sign-attest" in job(release, "verify-images")["needs"]
+    assert any(
+        "trivy-action" in step.get("uses", "") for step in job(release, "sbom-scan")["steps"]
+    )
