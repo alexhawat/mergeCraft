@@ -78,6 +78,7 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [eval-benchmark-b1-metrics](test-plans/eval-benchmark-b1-metrics.md) | contributor | Historical test plan: eval-benchmark-b1-metrics. |
 | [eval-benchmark-b2-gate](test-plans/eval-benchmark-b2-gate.md) | contributor | Historical test plan: eval-benchmark-b2-gate. |
 | [eval-benchmark-b3-live](test-plans/eval-benchmark-b3-live.md) | contributor | Historical test plan: eval-benchmark-b3-live. |
+| [integration-verdict](test-plans/integration-verdict.md) | contributor | Test plan: one integration verdict for split review. |
 | [open-issues-sweep-2026-08-19](test-plans/open-issues-sweep-2026-08-19.md) | contributor | Historical test plan: open-issues-sweep-2026-08-19. |
 | [production-readiness](test-plans/production-readiness.md) | contributor | Historical test plan: production-readiness. |
 | [red-green-receipts](test-plans/red-green-receipts.md) | contributor | Historical test plan: red-green-receipts. |
