@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Literal
 
 from loguru import logger
 
-from mergecraft.utils.git_hardening import git_argv
+from mergecraft.utils.git_hardening import git_argv, managed_git_ssl_cainfo
 
 if TYPE_CHECKING:
     from mergecraft.mcp.tool_state import ToolState
@@ -496,6 +496,10 @@ def git_env_for_token(token: str, *, remote_url: str = "") -> dict[str, str]:
     """
     env = os.environ.copy()
     _strip_untrusted_git_env(env)
+    env.pop("GIT_SSL_CAINFO", None)
+    managed_ca = managed_git_ssl_cainfo()
+    if managed_ca is not None:
+        env["GIT_SSL_CAINFO"] = managed_ca
     env["GIT_TERMINAL_PROMPT"] = "0"
     if not token:
         return env

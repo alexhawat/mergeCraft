@@ -21,11 +21,12 @@ from __future__ import annotations
 
 import contextlib
 import os
+import tempfile
 from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from mergecraft.enterprise.certificates import load_custom_ca
+from mergecraft.enterprise.certificates import CustomCAError, default_ca_pem, load_custom_ca
 from mergecraft.enterprise.controls import EnterpriseSettings
 from mergecraft.enterprise.proxy import ProxyConfig, apply_enterprise_proxy
 from mergecraft.enterprise.residency import (
@@ -37,6 +38,7 @@ from mergecraft.enterprise.telemetry import (
     is_telemetry_export_enabled,
     resolve_telemetry_mode,
 )
+from mergecraft.utils.git_hardening import managed_git_ssl_cainfo, set_git_ssl_cainfo
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -62,6 +64,7 @@ _AGENT_NETWORK_ENV: tuple[str, ...] = (
     "NO_PROXY",
     "SSL_CERT_FILE",
     "REQUESTS_CA_BUNDLE",
+    "GIT_SSL_CAINFO",
     "NODE_EXTRA_CA_CERTS",
 )
 
@@ -76,6 +79,9 @@ _BOUND: ContextVar[EnterpriseSettings | None] = ContextVar(
     default=None,
 )
 
+#: The CA bundle generated for the currently bound enterprise CA, if any.
+_CA_BUNDLE: Path | None = None
+
 
 def current_enterprise_settings() -> EnterpriseSettings:
     """Return the bound enterprise block, or inert defaults when unbound."""
@@ -83,11 +89,59 @@ def current_enterprise_settings() -> EnterpriseSettings:
     return bound if bound is not None else EnterpriseSettings()
 
 
+def _remove_ca_bundle() -> None:
+    """Remove the generated CA bundle, if one exists."""
+    global _CA_BUNDLE
+    bundle = _CA_BUNDLE
+    _CA_BUNDLE = None
+    if bundle is not None:
+        with contextlib.suppress(OSError):
+            bundle.unlink(missing_ok=True)
+
+
+def _write_ca_bundle(ca_path: Path) -> Path:
+    """Write default CAs plus *ca_path* to a world-readable file in the run temp dir."""
+    try:
+        custom = ca_path.read_bytes()
+    except OSError as exc:
+        msg = f"CA certificate file could not be read: {ca_path}"
+        raise CustomCAError(msg) from exc
+    parts = [part.rstrip(b"\n") for part in (default_ca_pem(), custom) if part.strip()]
+    payload = b"\n".join(parts) + b"\n"
+    raw_temp = os.environ.get("MERGECRAFT_TEMP_DIR")
+    if raw_temp:
+        directory = Path(raw_temp)
+    else:
+        from mergecraft.utils.git_setup import create_temp_directory
+
+        directory = Path(create_temp_directory())
+    directory.mkdir(parents=True, exist_ok=True)
+    descriptor, name = tempfile.mkstemp(
+        prefix="mergecraft-ca-",
+        suffix=".pem",
+        dir=str(directory),
+    )
+    bundle = Path(name)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(bundle, 0o644)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            bundle.unlink(missing_ok=True)
+        raise
+    return bundle
+
+
 def reset_enterprise_runtime() -> None:
     """Clear bound enterprise controls (test isolation)."""
     from mergecraft.enterprise.trusted_base import reset_trusted_base_cache
 
     _BOUND.set(None)
+    set_git_ssl_cainfo(None)
+    _remove_ca_bundle()
     reset_trusted_base_cache()
 
 
@@ -115,11 +169,20 @@ def bind_enterprise_from_settings(
     if block.https_proxy:
         apply_enterprise_proxy(ProxyConfig(https_proxy=block.https_proxy, no_proxy=block.no_proxy))
     if block.ca_file:
+        global _CA_BUNDLE
         ca_path = Path(block.ca_file)
         load_custom_ca(ca_path)
-        os.environ["SSL_CERT_FILE"] = str(ca_path)
-        os.environ["REQUESTS_CA_BUNDLE"] = str(ca_path)
+        bundle = _write_ca_bundle(ca_path)
+        previous = _CA_BUNDLE
+        _CA_BUNDLE = bundle
+        set_git_ssl_cainfo(str(bundle))
+        os.environ["SSL_CERT_FILE"] = str(bundle)
+        os.environ["REQUESTS_CA_BUNDLE"] = str(bundle)
+        os.environ["GIT_SSL_CAINFO"] = str(bundle)
         os.environ["NODE_EXTRA_CA_CERTS"] = str(ca_path)
+        if previous is not None and previous != bundle:
+            with contextlib.suppress(OSError):
+                previous.unlink(missing_ok=True)
 
 
 @contextlib.contextmanager
@@ -238,6 +301,11 @@ def agent_network_env() -> dict[str, str]:
     """
     exported: dict[str, str] = {}
     for key in _AGENT_NETWORK_ENV:
+        if key == "GIT_SSL_CAINFO":
+            managed = managed_git_ssl_cainfo()
+            if managed:
+                exported[key] = managed
+            continue
         value = os.environ.get(key, "").strip()
         if value:
             exported[key] = value
