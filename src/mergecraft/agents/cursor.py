@@ -77,9 +77,6 @@ def _pull_request_refusal(ctx: AgentRunContext) -> str | None:
     return None
 
 
-_refused_result = refused_result
-
-
 def _strip_provider_prefix(specifier: str) -> str:
     slash = specifier.find("/")
     return specifier[slash + 1 :] if slash > 0 else specifier
@@ -333,7 +330,7 @@ async def _install(_token: str | None = None) -> str:
 async def _run(ctx: AgentRunContext) -> AgentResult:
     refusal = _pull_request_refusal(ctx)
     if refusal is not None:
-        return _refused_result(refusal)
+        return refused_result(refusal)
 
     from mergecraft.agents.harness_render import merge_manifest_metadata, render_for_run
 

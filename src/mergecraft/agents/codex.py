@@ -1224,9 +1224,6 @@ def _version_refusal(cli: str) -> str | None:
     return f"codex run refused: version {found} is older than {CODEX_CLI_VERIFIED_VERSION}"
 
 
-_refused_result = refused_result
-
-
 async def _run(ctx: AgentRunContext) -> AgentResult:
     from mergecraft.agents.harness_render import merge_manifest_metadata, render_for_run
 
@@ -1237,7 +1234,7 @@ async def _run(ctx: AgentRunContext) -> AgentResult:
 
     refusal = _version_refusal(cli)
     if refusal is not None:
-        return _refused_result(refusal)
+        return refused_result(refusal)
 
     credential_env = _resolved_parent_credentials(ctx)
     resolved_api_key = credential_env.get(OPENAI_API_KEY_ENV, "")

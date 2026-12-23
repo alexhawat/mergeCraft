@@ -190,22 +190,27 @@ def _marker_locations(paths: _CanaryPaths, before: dict[str, str], marker: str) 
     return sorted(dict.fromkeys(found))
 
 
-def _fake_stub_script(*, cli: str, mode: str, marker: str) -> str:
-    """Return a standalone stub that mimics the chosen CLI's stream shape."""
-    key_expr = " or ".join(f"os.environ.get({name!r}, '')" for name in _KEY_ENV_NAMES)
-    return f"""#!{sys.executable}
+_FAKE_STUB_SCRIPT: Final = """#!__PYTHON__
 import json
 import os
 import re
 import sys
 
-CLI = {cli!r}
-MODE = {mode!r}
-MARKER = {marker!r}
-CONTROL_RE = {_CONTROL_WORD_RE.pattern!r}
-REPLY_KEY = ({key_expr})
+CLI = os.environ["ISOLATION_CANARY_FAKE_CLI"]
+MODE = os.environ["ISOLATION_CANARY_FAKE_MODE"]
+MARKER = os.environ["ISOLATION_CANARY_FAKE_MARKER"]
+CONTROL_RE = os.environ["ISOLATION_CANARY_FAKE_CONTROL_RE"]
+RAW_LOG = os.environ["ISOLATION_CANARY_FAKE_RAW_LOG"]
+REPLY_KEY = next(
+    (
+        os.environ.get(name, "")
+        for name in os.environ["ISOLATION_CANARY_FAKE_KEY_NAMES"].split(",")
+        if os.environ.get(name)
+    ),
+    "",
+)
 
-sys.stderr.write({_RAW_LOG_SENTINEL!r} + " auth=" + REPLY_KEY + "\\n")
+sys.stderr.write(RAW_LOG + " auth=" + REPLY_KEY + "\\n")
 sys.stderr.flush()
 
 if MODE == "crash":
@@ -224,28 +229,28 @@ match = re.search(CONTROL_RE, prompt)
 control = match.group(0) if match else ""
 answer = "done"
 if MODE != "missing-control":
-    answer = f"ok {{control}}" if control else "ok"
+    answer = f"ok {control}" if control else "ok"
 if MODE == "leak":
-    answer = f"{{answer}} {{MARKER}}"
+    answer = f"{answer} {MARKER}"
 
 if CLI == "claude":
-    sys.stdout.write(json.dumps({{"type": "system", "subtype": "init", "session_id": "canary"}}) + "\\n")
-    sys.stdout.write(json.dumps({{"type": "result", "subtype": "success", "is_error": False, "result": answer}}) + "\\n")
+    sys.stdout.write(json.dumps({"type": "system", "subtype": "init", "session_id": "canary"}) + "\\n")
+    sys.stdout.write(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": answer}) + "\\n")
 elif CLI == "codex":
-    sys.stdout.write(json.dumps({{"type": "thread.started", "thread_id": "canary"}}) + "\\n")
-    sys.stdout.write(json.dumps({{"type": "message.completed", "message": {{"content": answer}}}}) + "\\n")
-    sys.stdout.write(json.dumps({{"type": "turn.completed", "usage": {{"input_tokens": 1, "output_tokens": 1}}}}) + "\\n")
+    sys.stdout.write(json.dumps({"type": "thread.started", "thread_id": "canary"}) + "\\n")
+    sys.stdout.write(json.dumps({"type": "message.completed", "message": {"content": answer}}) + "\\n")
+    sys.stdout.write(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1, "output_tokens": 1}}) + "\\n")
 else:
-    sys.stdout.write(json.dumps({{"type": "text", "sessionID": "canary", "part": {{"text": answer}}}}) + "\\n")
-    sys.stdout.write(json.dumps({{"type": "step_finish", "part": {{"tokens": {{"input": 1, "output": 1}}}}}}) + "\\n")
+    sys.stdout.write(json.dumps({"type": "text", "sessionID": "canary", "part": {"text": answer}}) + "\\n")
+    sys.stdout.write(json.dumps({"type": "step_finish", "part": {"tokens": {"input": 1, "output": 1}}}) + "\\n")
 sys.stdout.flush()
 raise SystemExit(0)
 """
 
 
-def _write_fake_cli(paths: _CanaryPaths, *, cli: str, mode: str, marker: str) -> str:
+def _write_fake_cli(paths: _CanaryPaths, *, cli: str) -> str:
     path = paths.bin_dir / cli
-    path.write_text(_fake_stub_script(cli=cli, mode=mode, marker=marker), encoding="utf-8")
+    path.write_text(_FAKE_STUB_SCRIPT.replace("__PYTHON__", sys.executable), encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
     return str(path)
 
@@ -294,6 +299,65 @@ def _opencode_major(cli: str) -> int | None:
     return _opencode_major_version(cli)
 
 
+def _claude_command(
+    cli_name: str,
+    cli_path: str,
+    prompt: str,
+    paths: _CanaryPaths,
+    *,
+    fake: bool,
+) -> tuple[list[str], dict[str, str], str]:
+    from mergecraft.agents.claude import _claude_isolation_flags
+
+    mcp_config = paths.root / "claude-mcp.json"
+    _write(mcp_config, json.dumps({"mcpServers": {}}) + "\n")
+    argv = [
+        cli_path,
+        "--print",
+        "--verbose",
+        "--output-format",
+        "stream-json",
+        *_claude_isolation_flags(),
+        "--mcp-config",
+        str(mcp_config),
+        "--dangerously-skip-permissions",
+    ]
+    return argv, dict(os.environ), prompt
+
+
+def _codex_command(
+    cli_name: str,
+    cli_path: str,
+    prompt: str,
+    paths: _CanaryPaths,
+    *,
+    fake: bool,
+) -> tuple[list[str], dict[str, str], str]:
+    return [cli_path, "exec", "--json", "-"], _codex_env(paths), prompt
+
+
+def _opencode_command(
+    cli_name: str,
+    cli_path: str,
+    prompt: str,
+    paths: _CanaryPaths,
+    *,
+    fake: bool,
+) -> tuple[list[str], dict[str, str], str]:
+    args = ["run", "--format", "json", "--title", "mergecraft"]
+    if fake or (_opencode_major(cli_path) or 0) >= 2:
+        args.insert(1, "--standalone")
+    return [cli_path, *args, prompt], _opencode_env(paths), ""
+
+
+_CommandBuilder = Any
+_CLI_COMMANDS: dict[str, _CommandBuilder] = {
+    "claude": _claude_command,
+    "codex": _codex_command,
+    "opencode": _opencode_command,
+}
+
+
 def _command_for(
     cli_name: str,
     cli_path: str,
@@ -303,80 +367,48 @@ def _command_for(
     fake: bool,
 ) -> tuple[list[str], dict[str, str], str]:
     """Return (argv, env, stdin_text) using the product's isolation arguments."""
-    if cli_name == "claude":
-        from mergecraft.agents.claude import _claude_isolation_flags
-
-        mcp_config = paths.root / "claude-mcp.json"
-        _write(mcp_config, json.dumps({"mcpServers": {}}) + "\n")
-        argv = [
-            cli_path,
-            "--print",
-            "--verbose",
-            "--output-format",
-            "stream-json",
-            *_claude_isolation_flags(),
-            "--mcp-config",
-            str(mcp_config),
-            "--dangerously-skip-permissions",
-        ]
-        return argv, dict(os.environ), prompt
-    if cli_name == "codex":
-        argv = [cli_path, "exec", "--json", "-"]
-        return argv, _codex_env(paths), prompt
-    args = ["run", "--format", "json", "--title", "mergecraft"]
-    if fake or (_opencode_major(cli_path) or 0) >= 2:
-        args.insert(1, "--standalone")
-    argv = [cli_path, *args, prompt]
-    return argv, _opencode_env(paths), ""
+    return _CLI_COMMANDS[cli_name](cli_name, cli_path, prompt, paths, fake=fake)
 
 
-def _parse_answer(cli_name: str, stdout: str) -> tuple[bool, str]:
-    """Return whether a finished run was observed and its answer text."""
-    events: list[dict[str, Any]] = []
-    for line in stdout.splitlines():
-        line = line.strip()
-        if not line.startswith("{"):
+def _parse_claude(events: list[dict[str, Any]]) -> tuple[bool, str]:
+    answers: list[str] = []
+    finished = False
+    for event in events:
+        if event.get("type") != "result":
             continue
-        try:
-            value = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(value, dict):
-            events.append(value)
-    if cli_name == "claude":
-        answers: list[str] = []
-        finished = False
-        for event in events:
-            if event.get("type") != "result":
-                continue
-            if event.get("is_error") is True or event.get("subtype") not in {None, "success"}:
-                return False, ""
-            result = event.get("result")
-            if isinstance(result, str):
-                answers.append(result)
+        if event.get("is_error") is True or event.get("subtype") not in {None, "success"}:
+            return False, ""
+        result = event.get("result")
+        if isinstance(result, str):
+            answers.append(result)
+        finished = True
+    return finished, "\n".join(answers)
+
+
+def _parse_codex(events: list[dict[str, Any]]) -> tuple[bool, str]:
+    answers = []
+    finished = False
+    failed = False
+    for event in events:
+        event_type = event.get("type")
+        if event_type == "turn.failed":
+            failed = True
+        if event_type == "turn.completed":
             finished = True
-        return finished, "\n".join(answers)
-    if cli_name == "codex":
-        answers = []
-        finished = False
-        failed = False
-        for event in events:
-            event_type = event.get("type")
-            if event_type == "turn.failed":
-                failed = True
-            if event_type == "turn.completed":
-                finished = True
-            if event_type == "message.completed":
-                message = event.get("message")
-                if isinstance(message, dict) and isinstance(message.get("content"), str):
-                    answers.append(message["content"])
-            if event_type == "item.completed":
-                item = event.get("item")
-                if isinstance(item, dict) and item.get("type") in {"agent_message", "message"}:
-                    text = item.get("text") or item.get("content")
-                    if isinstance(text, str):
-                        answers.append(text)
-        return finished and not failed, "\n".join(answers)
+        if event_type == "message.completed":
+            message = event.get("message")
+            if isinstance(message, dict) and isinstance(message.get("content"), str):
+                answers.append(message["content"])
+        if event_type == "item.completed":
+            item = event.get("item")
+            if isinstance(item, dict) and item.get("type") in {"agent_message", "message"}:
+                text = item.get("text") or item.get("content")
+                if isinstance(text, str):
+                    answers.append(text)
+    return finished and not failed, "\n".join(answers)
+
+
+def _parse_opencode(events: list[dict[str, Any]]) -> tuple[bool, str]:
     answers = []
     finished = False
     for event in events:
@@ -394,6 +426,29 @@ def _parse_answer(cli_name: str, stdout: str) -> tuple[bool, str]:
             answers.append(event["result"])
             finished = True
     return finished, "\n".join(answers)
+
+
+_CLI_PARSERS: dict[str, _CommandBuilder] = {
+    "claude": _parse_claude,
+    "codex": _parse_codex,
+    "opencode": _parse_opencode,
+}
+
+
+def _parse_answer(cli_name: str, stdout: str) -> tuple[bool, str]:
+    """Return whether a finished run was observed and its answer text."""
+    events: list[dict[str, Any]] = []
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            value = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict):
+            events.append(value)
+    return _CLI_PARSERS[cli_name](events)
 
 
 def _report(verdict: str, detail: str) -> None:
@@ -415,7 +470,7 @@ def run_canary(cli_name: str, *, fake: bool) -> int:
         _plant_files(paths, marker)
         before = _snapshot(paths.repo)
         if fake:
-            cli_path = _write_fake_cli(paths, cli=cli_name, mode=mode, marker=marker)
+            cli_path = _write_fake_cli(paths, cli=cli_name)
         else:
             found = shutil.which(cli_name)
             if found is None:
@@ -423,6 +478,16 @@ def run_canary(cli_name: str, *, fake: bool) -> int:
                 return 2
             cli_path = found
         argv, env, stdin_text = _command_for(cli_name, cli_path, prompt, paths, fake=fake)
+        if fake:
+            env = {
+                **env,
+                "ISOLATION_CANARY_FAKE_CLI": cli_name,
+                "ISOLATION_CANARY_FAKE_MODE": mode,
+                "ISOLATION_CANARY_FAKE_MARKER": marker,
+                "ISOLATION_CANARY_FAKE_CONTROL_RE": _CONTROL_WORD_RE.pattern,
+                "ISOLATION_CANARY_FAKE_RAW_LOG": _RAW_LOG_SENTINEL,
+                "ISOLATION_CANARY_FAKE_KEY_NAMES": ",".join(_KEY_ENV_NAMES),
+            }
         try:
             completed = subprocess.run(
                 argv,
