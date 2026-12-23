@@ -246,10 +246,9 @@ def test_quality_preserves_documented_single_review_noncompletion() -> None:
         )
 
 
-# ── W1.2 contracts (green after W3) ─────────────────────────────────────────
+# ── Quality criteria and readiness record contracts ────────────────────────
 
 
-@pytest.mark.xfail(reason="green after W3: paired recall criterion is implemented", strict=False)
 def test_paired_recall_criterion_uses_the_cluster_interval_at_the_margin() -> None:
     _rollout()
     corpus = _corpus()
@@ -298,7 +297,6 @@ def test_paired_recall_criterion_uses_the_cluster_interval_at_the_margin() -> No
     assert below["status"] == "hold"
 
 
-@pytest.mark.xfail(reason="green after W3: repeated cases resample by change", strict=False)
 def test_cluster_interval_accounts_for_repeated_cases() -> None:
     _rollout()
     corpus = _corpus()
@@ -322,7 +320,6 @@ def test_cluster_interval_accounts_for_repeated_cases() -> None:
     assert (concentrated_ci[1] - concentrated_ci[0]) > (spread_ci[1] - spread_ci[0])
 
 
-@pytest.mark.xfail(reason="green after W3: boundary recall criterion is implemented", strict=False)
 def test_boundary_recall_requires_90_percent_and_reports_interval() -> None:
     module = _rollout()
     corpus = _corpus()
@@ -363,7 +360,6 @@ def test_boundary_recall_requires_90_percent_and_reports_interval() -> None:
     assert below_threshold["criteria"]["pass"] is False
 
 
-@pytest.mark.xfail(reason="green after W3: incomplete approvals gate is implemented", strict=False)
 @pytest.mark.parametrize("arm", ["single", "split_no_integration", "full_split"])
 def test_one_incomplete_approval_fails_the_gate_across_every_arm(arm: str) -> None:
     _rollout()
@@ -380,7 +376,6 @@ def test_one_incomplete_approval_fails_the_gate_across_every_arm(arm: str) -> No
     assert result["status"] == "hold"
 
 
-@pytest.mark.xfail(reason="green after W3: false positives are reported not gated", strict=False)
 def test_false_positives_are_reported_per_arm_without_gating() -> None:
     _rollout()
     corpus = _corpus()
@@ -399,7 +394,6 @@ def test_false_positives_are_reported_per_arm_without_gating() -> None:
     assert result["criteria"]["pass"] is True
 
 
-@pytest.mark.xfail(reason="green after W3: readiness record is implemented", strict=False)
 def test_missing_measurements_leave_readiness_pending() -> None:
     module = _rollout()
     record = module.evaluate_readiness(
@@ -425,7 +419,6 @@ def test_missing_measurements_leave_readiness_pending() -> None:
     assert record["ordinary_test_prs_require_operator_consent"] is True
 
 
-@pytest.mark.xfail(reason="green after W3: sizing binding check is implemented", strict=False)
 def test_wrong_image_in_sizing_row_leaves_readiness_pending() -> None:
     _rollout()
     corpus = _corpus()
@@ -440,7 +433,6 @@ def test_wrong_image_in_sizing_row_leaves_readiness_pending() -> None:
     assert "image" in " ".join(record["reasons"]).lower()
 
 
-@pytest.mark.xfail(reason="green after W3: synthetic quality cannot pass readiness", strict=False)
 def test_synthetic_quality_never_passes_readiness_but_recorded_results_can() -> None:
     _rollout()
     corpus = _corpus()
@@ -472,7 +464,6 @@ def test_synthetic_quality_never_passes_readiness_but_recorded_results_can() -> 
     assert ready["ordinary_test_prs_require_operator_consent"] is True
 
 
-@pytest.mark.xfail(reason="green after W3: promotion and PR stages are distinct", strict=False)
 def test_promotion_and_ordinary_pr_stages_are_distinct_with_a_clean_window() -> None:
     _rollout()
     corpus = _corpus()
@@ -527,7 +518,6 @@ def test_promotion_and_ordinary_pr_stages_are_distinct_with_a_clean_window() -> 
 # ── W3.2 record and docs ────────────────────────────────────────────────────
 
 
-@pytest.mark.xfail(reason="green after W3: committed rollout record is pending", strict=False)
 def test_committed_rollout_record_is_pending_with_the_current_binding() -> None:
     module = _rollout()
     record = cast("dict[str, Any]", module.load_rollout_record())
@@ -554,7 +544,6 @@ def test_committed_rollout_record_is_pending_with_the_current_binding() -> None:
     assert "/Users/" not in serialized
 
 
-@pytest.mark.xfail(reason="green after W3: rollout docs are added", strict=False)
 def test_rollout_docs_and_eval_readme_describe_the_pending_record() -> None:
     module = _rollout()
     assert module is not None
