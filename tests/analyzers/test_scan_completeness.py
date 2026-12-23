@@ -21,7 +21,7 @@ _EMPTY = {
     "cargo_audit_json": '{"vulnerabilities":{"list":[]},"warnings":{}}',
     "cargo_deny_json": "",
     "buf_native": "",
-    "ember_template_lint_json": "[]",
+    "ember_template_lint_json": "{}",
     "jscpd_json": '{"duplicates":[]}',
     "knip_json": '{"files":[],"issues":[]}',
     "mypy_json": "",
@@ -64,7 +64,10 @@ def test_report_shape(parser: str, clean: str, tmp_path: Path) -> None:
     if parser in {"mypy_json", "buf_native", "trufflehog_jsonl", "cargo_deny_json", "rustc_json"}:
         with pytest.raises(ValueError, match=r"."):
             parse("[]", manifest=manifest, repo_root=tmp_path)
-    for raw in ("{}", '{"error":"x"}', "null", "[1]", '{"Results":"x"}', '{"results":{}}'):
+    bad_shapes = ("{}", '{"error":"x"}', "null", "[1]", '{"Results":"x"}', '{"results":{}}')
+    if parser == "ember_template_lint_json":
+        bad_shapes = tuple(raw for raw in bad_shapes if raw != "{}")
+    for raw in bad_shapes:
         with pytest.raises(ValueError, match=r"."):
             parse(raw, manifest=manifest, repo_root=tmp_path)
 
@@ -99,7 +102,7 @@ def test_withheld_hit_is_named_without_its_contents(tmp_path: Path) -> None:
 
     parse = get_parser("ruff_json")
     findings = parse(
-        '[{"filename":"ignored.py","message":"private contents","code":"E401"},{"filename":"other.py","code":"E402"}]',
+        '[{"filename":"ignored.py","message":"private contents","code":"E401"},{"filename":"other.py","message":"other","code":"E402"}]',
         manifest=get_manifest("ruff"),
         repo_root=tmp_path,
     )
