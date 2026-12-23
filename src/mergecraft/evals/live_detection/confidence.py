@@ -19,10 +19,10 @@ def wilson_interval(
     n: int,
     *,
     alpha: float = 0.05,
-) -> tuple[float, float]:
+) -> tuple[float, float] | None:
     """Wilson score interval for a binomial proportion at ``1 - alpha``."""
     if n <= 0:
-        return (0.0, 0.0)
+        return None
     z = NormalDist().inv_cdf(1 - alpha / 2)
     phat = successes / n
     denom = 1 + z * z / n
@@ -39,10 +39,12 @@ def bootstrap_rate_ci(
     n_resamples: int = BOOTSTRAP_SAMPLES,
     seed: int = BOOTSTRAP_SEED,
     alpha: float = 0.05,
-) -> tuple[float, float]:
+) -> tuple[float, float] | None:
     """Percentile bootstrap CI for the mean of boolean indicators (e.g. clean FP)."""
+    if not indicators:
+        return None
     if len(indicators) < 2:
-        rate = sum(1 for x in indicators if x) / len(indicators) if indicators else 0.0
+        rate = sum(1 for x in indicators if x) / len(indicators)
         return (rate, rate)
     rng = random.Random(seed)
     n = len(indicators)

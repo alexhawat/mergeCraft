@@ -318,7 +318,6 @@
       "src/mergecraft/evals/live_detection/compare.py:variable:baseline_clean_fp",
       "src/mergecraft/evals/live_detection/compare.py:variable:candidate_clean_fp",
       "src/mergecraft/evals/live_detection/compare.py:variable:candidate_recall",
-      "src/mergecraft/evals/live_detection/schema.py:variable:human_confirmed",
       "src/mergecraft/evals/live_detection/scoring.py:variable:recall_run_stdev",
       "src/mergecraft/evals/live_detection/scoring.py:variable:total_cases",
       "src/mergecraft/evals/release.py:variable:recall_run_stdev",
