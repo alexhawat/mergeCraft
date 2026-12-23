@@ -29,7 +29,6 @@ def _recorded() -> TerminalSubmission:
     )
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 @pytest.mark.parametrize("with_env", [True, False], ids=["with-env", "without-env"])
 def test_a_terminal_verdict_writes_no_audit_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_env: bool
@@ -50,7 +49,6 @@ def test_a_terminal_verdict_writes_no_audit_file(
     assert list(tmp_path.rglob("audit.jsonl")) == []
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_an_existing_legacy_audit_file_is_never_touched(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -71,12 +69,10 @@ def test_an_existing_legacy_audit_file_is_never_touched(
     assert not (tmp_path / "audit-root").exists()
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_the_audit_module_is_removed() -> None:
     assert importlib.util.find_spec("mergecraft.enterprise.audit") is None
 
 
-@pytest.mark.xfail(reason="green after W4", strict=True)
 def test_audit_root_is_no_longer_a_paths_setting() -> None:
     from mergecraft.config.env import PathsEnv
     from mergecraft.enterprise import __all__ as enterprise_exports

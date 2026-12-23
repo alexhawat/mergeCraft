@@ -197,7 +197,6 @@ IN_SCOPE: Final[tuple[InScope, ...]] = (
     InScope("MERGECRAFT_TEMP_PARENT", "PS8", "PathsEnv"),
     InScope("MERGECRAFT_STICKY_ONLY_NEUTRAL", "PS8", None),
     # Operational knobs: the remaining packages.
-    InScope("MERGECRAFT_AUDIT_ROOT", "PS9", "PathsEnv"),
     InScope("MERGECRAFT_EVIDENCE_DIR", "PS9", "PathsEnv"),
     InScope("MERGECRAFT_KEEP_TMP", "PS9", "PathsEnv"),
     InScope("MERGECRAFT_ANALYZERS", "PS9", "RunInputsEnv"),
@@ -518,12 +517,6 @@ ALLOWED_READS: Final[tuple[AllowedRead, ...]] = (
         "MERGECRAFT_PROVIDER_EXTRA_OPTIONS",
         "descriptor",
         "the provider descriptor labels it; the per-provider JSON read is on the model",
-    ),
-    AllowedRead(
-        "src/mergecraft/enterprise/audit.py",
-        "MERGECRAFT_AUDIT_ROOT",
-        "descriptor",
-        "the constant labels the directory variable; the path read is on the model",
     ),
     AllowedRead(
         "src/mergecraft/evidence/run_packet.py",
