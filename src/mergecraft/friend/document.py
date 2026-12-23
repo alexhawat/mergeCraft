@@ -41,7 +41,7 @@ from mergecraft.config.roster_graph import (
     validate_after_graph,
 )
 from mergecraft.config.settings import RepoSettings
-from mergecraft.config.yaml_unique import check_yaml_limits
+from mergecraft.config.yaml_unique import YamlLimitError, check_yaml_limits
 from mergecraft.friend.credentials import effective_model_slots, status_for_document
 from mergecraft.friend.layout import layout as build_layout
 from mergecraft.friend.safe_files import (
@@ -209,6 +209,8 @@ def preview(
     before_config = read_confined_text(workspace.root, relative)
     try:
         after_config = _render_config(before_config, document)
+    except YamlLimitError:
+        raise
     except (ValueError, yaml.YAMLError):
         after_config = before_config
     before_workflow = read_confined_text(
@@ -463,6 +465,8 @@ def _writer_issues(workspace: Workspace, document: Mapping[str, Any]) -> list[di
     before = data.decode("utf-8")
     try:
         after = _render_config(before, document)
+    except YamlLimitError:
+        raise
     except yaml.YAMLError as exc:
         return [issue("error", "document", "", str(exc))]
     except ValueError as exc:

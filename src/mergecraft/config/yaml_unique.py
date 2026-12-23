@@ -18,7 +18,7 @@ MAX_EXPANDED_UNITS = 4 * 1024 * 1024
 YAML_LIMIT_MESSAGE = "the document is too large or references itself"
 
 
-class YamlLimitError(Exception):
+class YamlLimitError(ValueError):
     """Raised when a YAML document passes the expansion limit or references itself."""
 
     def __init__(self, message: str = YAML_LIMIT_MESSAGE) -> None:
