@@ -16,6 +16,13 @@ PYTEST ?= $(UV) run pytest
 MERGECRAFT_PYTEST_JOBS ?= auto
 UV_PROJECT_ENVIRONMENT ?= $(CURDIR)/.venv-dev
 export UV_PROJECT_ENVIRONMENT
+# Python 3.14 defaults warnings.catch_warnings() to process-global filters, which
+# are not concurrent-safe. Unit tests create FastAPI apps from parallel threads,
+# and FastAPI temporarily ignores UnsupportedFieldAttributeWarning with a context
+# manager; thread isolated warning contexts keep pytest's error filter intact
+# everywhere else without hiding the warning.
+PYTHON_CONTEXT_AWARE_WARNINGS ?= 1
+export PYTHON_CONTEXT_AWARE_WARNINGS
 MUTATION_ESCAPE_THRESHOLD_PCT ?= 30
 PYTEST_XDIST := $(if $(filter 0,$(MERGECRAFT_PYTEST_JOBS)),,$(if $(MERGECRAFT_PYTEST_JOBS),-n $(MERGECRAFT_PYTEST_JOBS),))
 BANDIT ?= $(UV) run bandit
