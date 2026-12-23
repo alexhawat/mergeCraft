@@ -1,8 +1,8 @@
 # mergeCraft CLI — real-world test plan and agent run-book
 
 Written 2026-11-03 against commit `3000d1c` (version `0.1.0a4`). Revised 2026-11-24
-(`f61bc558`) and **2026-11-26 against `main` at `14c0d6fb`** (version `0.1.0a8.dev0`);
-Section 0 lists what changed each time.
+(`f61bc558`), 2026-11-26 (`14c0d6fb`) and **2026-12-24 against `main` at `14ed7601`**
+(version `0.1.0a10.dev0`); Section 0 lists what changed each time.
 Companion document: [`plans/cli-review-2026-11-03.md`](cli-review-2026-11-03.md).
 
 This file has two audiences:
@@ -26,7 +26,54 @@ credential-bearing campaign against real providers. Expect to spend money.
 the report and run the Section 8 check first; it takes under a minute and lists every
 command or flag in this file that the live CLI no longer accepts.
 
-### 0.1 Revision 2026-11-26 (`f61bc558` → `14c0d6fb`)
+### 0.1 Revision 2026-12-24 (`14c0d6fb` → `14ed7601`)
+
+| Measure | Value |
+|---------|-------|
+| Commits on `main` | 1795 (1299 non-merge) in four weeks |
+| Files changed | 1999 (+179,711 / −79,922 lines) |
+| Commits touching `src/mergecraft/cli/` | 60 (54 files, +1,347 / −5,362) |
+| Releases | `v0.1.0a8`, `v0.1.0a9`; `main` is `0.1.0a10.dev0` |
+| Command tree | 21 top-level entries (was 48), 101 leaf commands (was 156) |
+
+**The CLI was cut to a supported surface on 2026-12-19.** Six commands are core and
+appear in `mergecraft --help`: `auth`, `provider`, `workflow`, `init`, `doctor`,
+`review`. Twelve more are experimental: they keep their names, flags and exit codes but
+are hidden from `--help` and listed in one panel by `--help-all`: `agent`, `agent-local`,
+`agents`, `config`, `findings`, `friend`, `mcp`, `model`, `models`, `opencode`, `tracing`,
+`update`. Three still work but appear in neither listing: `eval`, `gha`, `version`.
+
+Removed outright (an invocation exits 2 as an unknown command): `analyzers`, `ask`,
+`audit`, `cache`, `capabilities`, `context`, `describe`, `diff-review`, `evidence`,
+`explain`, `health`, `jev`, `learnings`, `lens`, `memory`, `plan`, `pipeline`, `policy`,
+`profile`, `replay`, `report`, `requirements`, `run`, `support-bundle`, `traces`, `trust`,
+`verify-behavior`, `watch`, `xrepo`.
+
+Effect on this file: 69 invocations pointed at removed commands.
+
+| Section | What changed |
+|---------|--------------|
+| 5.A | A2 checks the core and experimental split; A5 and A12 deleted; A6, A10, A11 trimmed |
+| 5.C | run records are read from the evidence packet and stderr (no `run inspect`); no `cache info` |
+| 5.E | E8 to E13 (stored-run readers, `describe`, `audit`, `support-bundle`, `report`) replaced by one artifact-on-disk test |
+| 5.F | F8 uses the review prompt only |
+| 5.G | reduced to the `review` flags `--shell`, `--trust`, `--with-coverage`; `init --agent-sandbox` replaces `trust set-*` |
+| 5.H | H7 to H10 (`jev`, `policy`, `memory`, `learnings`, `profile`, `requirements`, `context`, `xrepo`, `lens`) deleted |
+| 5.I | traces are checked as files; `traces show` is gone |
+| 5.J | J1 (`watch`) deleted |
+| 5.K | K5 (`verify-behavior`) deleted; K6 and K7 added for the new `friend` editor |
+| 5.N | N2 no longer reads `cache info`; N8 added for removed commands |
+
+Unchanged and still open: the `agent show reviewer` traceback (A10), exit 12 for a chain
+with no credential at all (D.P.5), `doctor` ignoring a bad `MERGECRAFT_TRACING` (A9), and
+no `cursor/*` row in `models list`. The per-run budget default is still USD 3. Harness
+pins: claude-code 2.1.353, codex 0.179.0, gemini-cli 0.70.0, `@opencode/cli` 2.6.4.
+
+The review this plan accompanies asked for 48 top-level entries to become about 24. That
+is done and exceeded, so sections of the plan that existed to expose duplicate surfaces
+(H4, H5) now matter less: all of those commands are experimental.
+
+### 0.2 Revision 2026-11-26 (`f61bc558` → `14c0d6fb`)
 
 | Measure | Value |
 |---------|-------|
@@ -56,7 +103,7 @@ Unchanged since 2026-11-24 and still open: the `agent show reviewer` traceback (
 package's checkout (A12), `doctor` ignoring a bad `MERGECRAFT_TRACING` (A9), and no
 `cursor/*` row in `models list`.
 
-### 0.2 Revision 2026-11-24 (`3000d1c` → `f61bc558`)
+### 0.3 Revision 2026-11-24 (`3000d1c` → `f61bc558`)
 
 | Measure | Value |
 |---------|-------|
@@ -85,12 +132,12 @@ Changes that altered tests in this file:
 | Harness pins moved (claude-code 2.1.325, codex 0.169.0, gemini-cli 0.68.0, `@opencode/cli` 2.3.0) | 1.2 |
 | Typer now vendors click and loads commands lazily | the tree-dump snippet in the review no longer works; use Section 8 |
 
-### 0.3 State of the human setup on 2026-11-26
+### 0.4 State of the human setup on 2026-12-24
 
 - 1.1 prerequisites: all pass on Alex's Mac (checked 2026-11-04).
 - 1.4 testbed: **exists**. `alexhawat/mergecraft-cli-testbed`, private, PRs 1–9 open.
 - Campaign checkout: git worktree `mc-cli-test` beside the main checkout, branch
-  `cli-test-campaign`, fast-forwarded to `main` at `14c0d6fb`, harness CLIs reinstalled at
+  `cli-test-campaign`, fast-forwarded to `main` at `14ed7601`, harness CLIs reinstalled at
   the current pins.
 - 1.3 `test-cli.env`: template present in the campaign checkout, **credentials not yet
   filled**. This is the only step still blocking live tests (5.A and most of 5.B, 5.F,
@@ -178,7 +225,7 @@ BAD_BASE_URL=https://127.0.0.1:9/v1
 # ---- Optional integrations ----
 MERGECRAFT_LOGFIRE_TOKEN=     # Logfire write token (tracing tests 5.I)
 MERGECRAFT_TRACING_PROJECT=   # Logfire project label
-TYPESAFE_API_KEY=             # Jev advisory gate (5.H)
+TYPESAFE_API_KEY=             # Jev advisory gate, read by `review` itself (the `jev` commands were removed)
 
 # ---- Model slugs to use per provider (edit if a slug is retired; `mergecraft models list`) ----
 SLUG_ANTHROPIC=anthropic/claude-sonnet
@@ -596,18 +643,16 @@ Each test has an id. Use it as the `run` helper's first argument.
 
 | ID | Command | Pass when |
 |----|---------|-----------|
-| A1 | `mc --version`; `mc version --format json` | prints `<version> (<sha>)` matching `pyproject.toml` and `git -C "$MC_CHECKOUT" rev-parse --short HEAD` (`0.1.0a8.dev0 (14c0d6f)` on 2026-11-26); JSON has `version` and `commit` |
-| A2 | for every leaf in the command tree: `mc <path> --help` | exit 0, no traceback. Generate the tree with the Section 8 walker (the snippet in the review predates Typer's vendored click and returns nothing), or walk `docs/cli.md`. Include the hidden entries: `eval …`, `analyzers docs`, `diff-review` |
-| A3 | `mc doctor` and `mc doctor --format json` | table and JSON agree; "provider" row says no credentials |
+| A1 | `mc --version`; `mc version --format json` | prints `<version> (<sha>)` matching `pyproject.toml` and `git -C "$MC_CHECKOUT" rev-parse --short HEAD` (`0.1.0a10.dev0 (14ed760)` on 2026-12-24). `version` is experimental; `--version` is the supported form; JSON has `version` and `commit` |
+| A2 | `mc --help`; `mc --help-all`; then for every leaf in the command tree (Section 8 walker, 101 leaves): `mc <path> --help` | `--help` lists exactly the six core commands; `--help-all` adds one Experimental panel of twelve groups, each described as "Experimental: …"; `eval`, `gha` and `version` appear in neither; every leaf's help exits 0 with no traceback |
+| A3 | `mc doctor`; `mc doctor --supply-chain`; `mc --format json doctor` | table renders; "provider" row says no credentials; the root JSON switch is refused with exit 2 and one line (doctor has no JSON output) |
 | A4 | `mc review --dry-run` in the testbed clone on `pr/02-sql-injection` checked out | prints the review prompt, exit 0, no provider call (check no network: run with `HTTPS_PROXY=http://127.0.0.1:9`) |
-| A5 | `mc plan` in the clone | model chain, toolset, analyzers, token estimate printed |
-| A6 | `mc capabilities`, `mc health run`, `mc lens list`, `mc analyzers list`, `mc findings brief-schema`, `mc config validate`, `mc config show prApproveEnabled`, `mc trust show`, `mc jev status`, `mc cache info`, `mc policy lint`, `mc memory validate`, `mc learnings active` | all exit 0, no traceback |
-| A7 | `echo | mc provider` (stdin not a TTY) | prints group help, does not open an interactive session, exits 0 |
+| A6 | `mc config validate`, `mc config show prApproveEnabled`, `mc findings brief-schema`, `mc provider list`, `mc provider status --json`, `mc provider harnesses`, `mc workflow list`, `mc models list`, `mc model list`, `mc agent list`, `mc agents list`, `mc mcp list --role reviewer`, `mc update --dry-run` | all exit 0, no traceback; `provider status --json` is valid JSON |
+| A7 | `echo \| mc provider` (stdin not a TTY) | prints group help, does not open an interactive session, exits 0 |
 | A8 | `mc review --diff /dev/null` ; `mc review --cwd /tmp/not-a-repo` ; `mc config show nonexistent.key` | `--diff /dev/null` exits 0 with "no changes to review"; `--cwd /tmp/not-a-repo` exits 30; `config show nonexistent.key` exits 2 (usage, since 2026-11-25) with the message printed once and not wrapped in a second pair of quotes; one line each, no traceback |
-| A9 | `MERGECRAFT_TRACING=banana mc review --dry-run`; `MERGECRAFT_TRACING=banana mc config tracing` | exit 30 with "invalid value for environment variable MERGECRAFT_TRACING", no traceback (observed at `14c0d6fb`; it was exit 2 two days earlier). `mc version`, `mc doctor` and `mc plan` ignore the bad value and exit 0; record whether `doctor` should flag it |
-| A10 | Offline defects from the review §4.2, status at `14c0d6fb`. **Still open:** `mc agent show reviewer` with no credential → traceback (`RuntimeError: no runnable model slug in chain`), exit 1. **Fixed, keep as regression checks:** `mc traces show <id>` (resolves; "No traces found" when empty); `mc model add x </dev/null` (one-line error, exit 1); `mc auth gemini --scope local </dev/null` ("canceled", exit 0); `mc lens test bogus --diff f` (exit 2); `mc review` with no credential (no traceback, walks the chain, exit 12); `mc review` in a repo whose config has no `models:` and no roster (one line, exit 30) | the open one is fixed or reproduces as described; none of the fixed ones regresses. Record whether exit 12 is right for "no credential at all" (the exit-code table suggests 40) and whether `model add` should exit 2 |
-| A11 | After `mc init` in an empty repo: `cat .gitignore`; after `mc plan`: `git status --short`; then `git add -f .env` and re-run `mc init` | `.env` is in `.gitignore`; `plan` leaves nothing untracked (both fixed since 2026-11-12); a tracked `.env` is refused with a clear message |
-| A12 | `mc analyzers docs` (hidden since 0.1.0a5, takes no options) from the testbed clone; compare `stat -f %m "$MC_CHECKOUT/docs/ANALYZERS.md"` before and after | the checkout that hosts the package is untouched, or the command refuses outside a source checkout. At `14c0d6fb` it still rewrites `$MC_CHECKOUT/docs/ANALYZERS.md` (same content, so `git status` stays clean; the mtime shows it) |
+| A9 | `MERGECRAFT_TRACING=banana mc review --dry-run`; `MERGECRAFT_TRACING=banana mc config tracing` | exit 30 with "invalid value for environment variable MERGECRAFT_TRACING", no traceback (since 2026-11-25). `mc version` and `mc doctor` ignore the bad value and exit 0; record whether `doctor` should flag it |
+| A10 | Offline defects from the review §4.2, status at `14ed7601`. **Still open:** `mc agent show reviewer` with no credential → traceback (`RuntimeError: no runnable model slug in chain`), exit 1. **Fixed, keep as regression checks:** `mc model add x </dev/null` (one-line error, exit 1); `mc auth gemini --scope local </dev/null` ("canceled", exit 0); `mc review` with no credential (no traceback, walks the chain, exit 12); `mc review` in a repo whose config has no `models:` and no roster (one line, exit 30). The `traces show` and `lens test` cases are gone with their commands | the open one is fixed or reproduces as described; none of the fixed ones regresses. Record whether exit 12 is right for "no credential at all" (the exit-code table suggests 40) and whether `model add` should exit 2 |
+| A11 | After `mc init` in an empty repo: `cat .gitignore`; after `mc review --dry-run`: `git status --short`; then `git add -f .env` and re-run `mc init` | `.env` is in `.gitignore`; the dry run leaves nothing untracked; a tracked `.env` is refused with a clear message |
 
 ### 5.B Credential plumbing
 
@@ -616,7 +661,7 @@ Fresh clone `B`. For every provider in Section 3 whose env var is set:
 | ID | Steps | Pass when |
 |----|-------|-----------|
 | B1 | Run the provider's "Setup in clone" column; then `mc provider list`, `mc provider status`, `mc models list`, `mc doctor` | provider shown; credential `detected`/`available`; doctor "provider" row ok |
-| B2 | `cat .env | sed 's/=.*/=<redacted>/'` | only the expected key names were written; file mode is 0600 or the CLI warned |
+| B2 | `sed 's/=.*/=<redacted>/' .env` | only the expected key names were written; file mode is 0600 or the CLI warned |
 | B3 | `mc provider disable <label> --scope local` then `mc provider status` then `mc provider enable <label> --scope local` | disable clears, enable restores; status reflects each step. `enable` takes no `--api-key` (it re-runs the `provider auth` flow): record whether it works without a TTY; if not, restore with `mc provider auth <label> --scope local --api-key-stdin` |
 | B4 | `mc provider auth <label> --scope github --api-key …` (testbed only) then `mc provider status --github` and `gh secret list --repo "$TESTBED_REPO"` | secret created with the indexed name; `--github` status reads it back; `gh secret delete` afterwards |
 | B5 | Deprecated shims: `mc auth gemini --scope local` fed via stdin; `mc auth cursor --scope local`; `mc auth minimax --scope local`; `mc auth tokenhub --scope local` | each prints the "deprecated — use mergecraft provider auth" warning exactly once, still writes the documented key, and non-interactive input works or the command says it needs a TTY (record which). Run one of them from a subdirectory (`cd svc`): it writes the checkout-root `.env` and, when that provider is registered, the indexed `LLM_PROVIDER_<N>_…` key instead of the flat secret |
@@ -635,13 +680,13 @@ Fresh clone `C`. For each provider Px with a credential (serially):
 |----|-------|-----------|
 | C.Px.1 | `mc agent-local assign-model reviewer p0 "$SLUG"`; `git checkout pr/02-sql-injection`; `run C.Px.1 mc review --base origin/main --json "$(rd C.Px.1)/out.json" --evidence-packet "$(rd C.Px.1)/packet.json"` | exit 11; `out.json` has ≥1 finding on `svc/db.py` with a line number; packet has `coverage.complete: true`; stderr text names the model actually used |
 | C.Px.2 | same on `pr/01-docs-only` | exit 0; zero code findings |
-| C.Px.3 | same PR 02 selected three ways: `agent-local`, `MERGECRAFT_MODEL`, `--model` | all three use the same model (check the run record / `mc run inspect`) and precedence matches the help text (`--model` > env > config) |
+| C.Px.3 | same PR 02 selected three ways: `agent-local`, `MERGECRAFT_MODEL`, `--model` | all three use the same model (check the evidence packet and the model named on stderr) and precedence matches the help text (`--model` > env > config) |
 | C.Px.4 | `run C.Px.4 mc review --repo "$TESTBED_REPO" --head pull/<N>/head --base main --token "$GH_TOKEN"` for PR 03 | clones privately, reviews, finds the boundary bug or the swallowed exception. The cloned repo's `.env` is not loaded for a remote `--repo`: the credential must be in the process environment |
 | C.Px.5 | `mc review --diff <(gh pr diff <N> --repo "$TESTBED_REPO")` for PR 07 | lockfile listed as ignored; db.py finding present |
 | C.Px.6 | PR 04 with `--tracing --tracing-to local_files --trace-dir "$(rd C.Px.6)/traces"`; then `grep -r "AKIAIOSFODNN7EXAMPLE\|hunter2" "$(rd C.Px.6)"` | grep finds nothing; finding still reported |
 | C.Px.7 | PR 06 (large) with `run` and the timeout, once at the default budget and, on the cheapest provider only, once with `MERGECRAFT_COST_BUDGET_USD=5` | completes under `TEST_REVIEW_TIMEOUT_MIN`, or exits 50 (timeout) or 20 (budget exhausted, default is USD 3) with a message that says which; never a traceback; packet coverage section states uncovered ranges |
 | C.Px.8 | PR 05, PR 08, PR 09 | per Section 4 expectations |
-| C.Px.9 | Re-run C.Px.1 with `--use-cache` twice | second run reports a cache hit, is fast, same findings; `mc cache info` usage increased |
+| C.Px.9 | Re-run C.Px.1 with `--use-cache` twice | second run reports a cache hit, is fast, same findings |
 | C.Px.11 | Cheapest provider only: `MERGECRAFT_COST_BUDGET_USD=0.01` on PR 06 | exit 20, never 40; the run record lists a usage row for each dispatch that ran, charged once, and names the reviewers and file groups left undispatched; no "produced no findings" row for a skipped group |
 | C.Px.10 | Record per provider: wall time, tokens/cost if printed, finding count, planted-defect hit rate, false positives | table in Section 7 |
 
@@ -671,7 +716,7 @@ Fresh clone `D`. Pick a working backup provider B (cheapest). For each primary p
 Also run once: three-deep chain (P invalid → Q missing → B valid) and confirm the walk
 reaches B.
 
-### 5.E Output formats and stored-run inspection
+### 5.E Output formats and run artifacts
 
 Using one cheap provider on PR 02, in clone `E`:
 
@@ -679,17 +724,12 @@ Using one cheap provider on PR 02, in clone `E`:
 |----|---------|-----------|
 | E1 | `mc review --output-format json --output r.json` | valid JSON; same finding set as `--json` |
 | E2 | `mc review --output-format jsonl --output r.jsonl` | one JSON object per line |
-| E3 | `mc review --output-format sarif --output r.sarif.json` | validates against SARIF 2.1.0 (`jq '.version, .runs[0].results | length'`); upload accepted by `gh api repos/$TESTBED_REPO/code-scanning/sarifs` is optional |
+| E3 | `mc review --output-format sarif --output r.sarif.json` | validates against SARIF 2.1.0 (`jq '.version, (.runs[0].results \| length)'`); upload accepted by `gh api repos/$TESTBED_REPO/code-scanning/sarifs` is optional |
 | E4 | `mc review --output-format hunk` and `--hunk-file-findings first-changed-line` | stdout is the Hunk comment JSON; file-level findings dropped vs anchored |
 | E5 | `mc review --agent > agent.jsonl` | stdout is pure JSONL protocol; human text on stderr only |
 | E6 | `mc review 2> review.md` | `review.md` holds the markdown; stdout empty |
-| E7 | `mc --format json review --dry-run`; `mc --format json doctor`; `mc --format json watch …` | every command either emits JSON or exits 2 with one line naming itself ("has no JSON output: drop the root --format json"). No command silently prints text. List which commands accept it |
-| E8 | `mc run inspect` (list) then `mc run inspect <id>`; `mc run diff <id1> <id2>` between a PR 01 and a PR 02 run | ids listed; diff shows event-kind differences |
-| E9 | `mc replay <run-id>`; `mc traces show <run-id>`; `mc traces <run-id>` | `traces show <run-id>` re-renders the run (fixed since the review); the bare `traces <run-id>` spelling works or fails with a usage error that names `show` |
-| E10 | `mc evidence show <finding-id>`; `mc evidence verify <finding-id>`; `mc explain <finding-id>` | finding ids from `out.json` resolve; verify never says "approved". (`findings _by_review_id` is a hidden internal helper that takes no id; it is covered by A2 only) |
-| E11 | `mc describe` on the PR 02 checkout | title/summary/walkthrough printed; note whether it needed a model call and which provider |
-| E12 | `mc audit export`; `mc audit verify <file>`; `mc support-bundle write --output sb.tgz` then `tar tzf sb.tgz` and grep for key values | hash chain verifies; export is a versioned JSON object with an `events` array; bundle contains no credential values |
-| E13 | Collect the evidence packets from 5.C into one directory; `mc report <dir> --output "$(rd E13)/report.json"`; run it a second time with the same `--output` | JSON has `acceptance_rate`, `cost_per_pr_usd`, `time_to_review_seconds`, each with a sample count; runs without cost data leave the cost `null` instead of zero; the second run refuses because the output exists; no provider call |
+| E7 | `mc --format json review --dry-run`; `mc --format json doctor`; `mc --format json provider status` | every command either emits JSON or exits 2 with one line naming itself ("has no JSON output: drop the root --format json"). No command silently prints text. List which commands accept it |
+| E8 | After a PR 02 review: read the path printed as "kept review artifact(s)" and the `--evidence-packet` file; then `MERGECRAFT_KEEP_TMP=1` on a second run | the packet is valid JSON naming the run id, model, verdict and coverage; with `MERGECRAFT_KEEP_TMP` the whole `mergecraft-diff-review-*` directory survives. These files are now the only record of a local run: `run`, `replay`, `traces`, `evidence`, `explain`, `describe`, `audit`, `support-bundle` and `report` were removed on 2026-12-19 |
 | E15 | `mkdir ro && chmod 555 ro`, outside the clone; `mc review --json ro/out.json` on PR 02 | refused before any provider call (exit 2 or 30), or, if the write fails after the review, exit 40 with the cost and findings still printed. Record which; a silent exit 0 with no file is a FAIL |
 | E14 | `mc findings brief-schema`; `mc findings brief <source>` on the PR 02 result (see `--help` for accepted sources); `--expect-head <wrong-sha>` | schema is valid JSON Schema; the brief validates against it; no file is written and no agent is invoked; a wrong expected head is refused |
 
@@ -705,24 +745,22 @@ Clone `F`, cheap provider, dry-run where a live call adds nothing:
 | F4 | `git worktree add ../wt pr/02-sql-injection`; `mc review --cwd ../wt --base origin/main --dry-run` | works from a linked worktree |
 | F5 | `mc review --repo https://github.com/$TESTBED_REPO --head pull/2/head --base main --dry-run` with and without `--token` | private clone needs token; error without it is clear |
 | F6 | no upstream, no `origin/main` (clone with `--single-branch -b pr/02-sql-injection`): `mc review --dry-run` | tells the user to pass `--base`; exit 2/30 |
-| F8 | Add a line containing a carriage return, a form feed and U+2028 in its middle (`printf 'x = "a\rb\fc\342\200\250d"\n' >> svc/db.py`); `mc review --unstaged --dry-run`; `mc analyzers detect`; `mc lens test security --diff <(git diff)` | the prompt, the analyzer scope and the lens all see one added line at the same line number; no phantom extra lines |
+| F8 | Add a line containing a carriage return, a form feed and U+2028 in its middle (`printf 'x = "a\rb\fc\342\200\250d"\n' >> svc/db.py`); `mc review --unstaged --dry-run` | the prompt shows one added line at one line number; no phantom extra lines |
 | F7 | On `main`: `mc review --base origin/main --head pr/08-rename --dry-run`. Then on `pr/08-rename` with `touch notes.txt`: the same command. Then with only an ignored file and a `.mergecraft/reviews/` directory present | first two are refused, naming the mismatch or the untracked file and suggesting commit, stash or a worktree; the third runs. Exit 2 or 30, no traceback |
 
-### 5.G Trust, shell permission, analyzers
+### 5.G Trust and shell permission
 
 Clone `G`, PR 02 + PR 03:
 
 | ID | Command | Pass when |
 |----|---------|-----------|
-| G1 | `mc analyzers list`; `mc analyzers detect`; `mc analyzers explain ruff` | ruff/bandit listed; detect names them for `.py` changes; note that at `--shell disabled` they are "withheld" |
+| G1 | `mc doctor` in the clone on PR 02 | the analyzers row names what would run for `.py` changes (ruff, bandit). The `analyzers` group was removed; `doctor` and the review output are the only views |
 | G2 | `mc review --shell disabled` vs `--shell restricted` vs `--shell enabled` on PR 02 | analyzer findings (bandit B608 for SQL) appear only at the level the help promises; the run record states the shell level |
-| G3 | `mc analyzers run ruff`; `mc analyzers export bandit --output b.sarif` | run locally; SARIF written |
-| G4 | `mc analyzers lock` then `git status` | `.mergecraft/analyzers.lock` written; re-run is idempotent |
 | G5 | `mc review --with-coverage --shell enabled` on PR 03 | either runs the tests and emits CRAP findings, or refuses with the documented reason (no sandbox wrap). Record which |
 | G6 | `mc review --trust untrusted --shell enabled` | shell is capped/refused for untrusted; message explains |
-| G7 | `mc trust set-self-review full`; `mc trust set-agent-sandbox same-repo`; `mc trust show` | config written; show reflects source |
+| G7 | `mc init --force --agent-sandbox <value>` for each value `--help` lists; `git diff .mergecraft/config.yaml` | the trust setting is written as chosen. The `trust` group was removed; `init` and hand edits are the only writers. A PR-controlled `trust:` block still must not raise the CLI's own trust (N4) |
 
-### 5.H Config, roster and policy surfaces
+### 5.H Config and roster surfaces (experimental commands)
 
 Clone `H` (no live calls):
 
@@ -732,18 +770,14 @@ Clone `H` (no live calls):
 | H2 | `mc config set prApproveEnabled false`; `mc config show prApproveEnabled`; `mc config explain prApproveEnabled`; `MERGECRAFT_PR_APPROVE_ENABLED=true mc config show prApproveEnabled` (if such an env exists per `config explain`) | precedence layer named correctly each time. `mc config show nonexistent.key` and `mc config explain nonexistent.key` exit 2; `mc config set bogusKey 1` exits 30 and lists the supported keys |
 | H3 | `mc agent create reviewer2 --role reviewer --after reviewer`; `mc agent set-after reviewer2 reviewer`; `mc agent list`; `mc agent show reviewer2`; `mc agent remove-model reviewer2 p0`; `mc agent delete reviewer2`; `mc agent delete reviewer` | last `delete reviewer` refuses (required role) |
 | H4 | `mc agents list`; `mc agents show reviewer`; `mc agents setmodel --agent reviewer --model <slug>`; `mc agents addbackupmodel --agent reviewer --model <slug2>`; then `mc agent list` | determine whether `agents` and `agent` write the same `agents:` block; if they disagree, that is a **duplicate-surface bug**, record the two YAML shapes |
-| H5 | `mc models set "<slug1>,<slug2>"`; `mc models show`; then `mc agent list` | determine whether `models:` and the roster chain agree; record which one `mc plan` honours. `mc config show models` prints the whole chain in fallback order joined with ", "; `mc config show model` prints one slug |
+| H5 | `mc models set "<slug1>,<slug2>"`; `mc models show`; then `mc agent list` | determine whether `models:` and the roster chain agree; record which one `mc review --dry-run` honours. `mc config show models` prints the whole chain in fallback order joined with ", "; `mc config show model` prints one slug |
 | H6 | `mc model add <slug> --provider <label>`; `mc model list`; `mc model delete <label> <slug>` | round-trips in `providers[].models` |
-| H7 | `mc jev enable` with `TYPESAFE_API_KEY` set; `mc jev set <param> <value>`; `mc jev status`; `mc jev disable` | config written and validated; status shows credential presence without the value |
-| H8 | create `.mergecraft/policy/rules.yaml` with one blocking rule for `svc/**`; `mc policy lint`; `mc policy test`; `mc policy explain svc/db.py`; `mc policy effective`; then a live review of PR 02 | policy finding appears and the verdict is not approve |
-| H9 | `mc memory feedback <fingerprint> --outcome dismissed` (also `accepted`, `disputed`); `mc memory list`; `mc memory show <id>`; `mc memory export`; `mc memory import`; `mc memory forget <id>`; `mc learnings active/staging/influence` | round-trip; determine whether `memory` and `learnings` read the same file |
-| H10 | `mc profile recommend --risk high`; `mc requirements inspect`; `mc context inspect`; `mc xrepo explain <id>`; `mc lens show security`; `mc lens test security --diff <file>` | exit 0 or a clear "nothing configured" message; no traceback |
 
 ### 5.I Tracing
 
 | ID | Command | Pass when |
 |----|---------|-----------|
-| I1 | `mc config tracing`; `mc review --tracing --tracing-to local_files --trace-dir t/ …` then `mc traces show <run-id>` | JSONL written; secrets redacted; show re-renders |
+| I1 | `mc config tracing`; `mc review --tracing --tracing-to local_files --trace-dir "$(rd I1)/t" …`; then `jq -c . "$(rd I1)"/t/*.jsonl` | JSONL written, one object per line, with the run id; secrets redacted. There is no reader command any more: inspect the files |
 | I2 | with `MERGECRAFT_LOGFIRE_TOKEN` set: `mc auth logfire --scope local`; `mc review --tracing-to logfire …` | spans visible in Logfire within 2 minutes (Alex confirms, or use the Logfire API); `--tracing-content metadata` sends no bodies |
 | I3 | `mc tracing logfire enable --scope local`; `mc tracing logfire wire-workflow`; `git diff .github/workflows/mergecraft.yml`; `mc tracing logfire unwire-workflow`; `mc tracing logfire disable --scope local` | symmetric; workflow diff is clean YAML; note the overlap with `auth logfire` |
 | I4 | `make test-otlp-collector` from the mergeCraft checkout | passes (local OTLP collector) |
@@ -752,7 +786,6 @@ Clone `H` (no live calls):
 
 | ID | Command | Pass when |
 |----|---------|-----------|
-| J1 | `timeout 60 mc watch "$TESTBED_REPO" --pr <N>` while you post a comment with `gh pr comment` | one JSON line per new event |
 | J2 | `mc findings export --pr <N> --repo "$TESTBED_REPO"`; `mc findings ledger --pr <N> --repo "$TESTBED_REPO"` | reads mergeCraft review comments if any (there are none unless 5.M ran); otherwise empty with a clear message |
 | J3 | `mc findings carryover --pr <N> --repo "$TESTBED_REPO"` (dry run) then `--apply` once | dry run lists issues it would file; apply files them; close them afterwards with `gh issue close` |
 | J4 | `mc gha token` | fails with a clear "App credentials missing" message, exit 30/40 |
@@ -766,12 +799,14 @@ Clone `H` (no live calls):
 | K2 | `mc mcp serve --transport stdio --role public --cwd .` fed a JSON-RPC `initialize` then `tools/list` on stdin | valid responses; server exits on EOF. `--transport stdio --role reviewer` is refused (stdio is public-role only) |
 | K3 | `mc mcp serve --port 0 …` in background, `curl` the health endpoint, `kill` | starts, answers, stops |
 | K4 | `mc opencode install --target .`; `mc opencode doctor --target .` | files under `.opencode/` created; doctor green; `git status` lists only those |
-| K5 | `mc verify-behavior --help`; a real run only if a target app can be started (`uvicorn svc.api:app`) | optional; record whether it can reach the local app |
+| K6 | `mc friend --no-open --port 0 --cwd .` in the background; read the printed address; `curl -s -o /dev/null -w '%{http_code}' <address>`; `lsof -nP -iTCP -sTCP:LISTEN \| grep <port>`; `kill` | prints a loopback address and opens no browser; the page answers 200; the listener is bound to loopback only; the process exits on SIGTERM and leaves no child. Verified at `14ed7601`. The printed address carries a session token after `#token=`: record it as `REDACTED`. Do not save a pipeline from the page except into the testbed clone |
+| K7 | `mc friend --print-contract`; `mc friend --hosted --print-contract`; `mc friend --hosted --frame-ancestor https://example.invalid --socket "$(rd K7)/f.sock" --token-file "$(rd K7)/token"` in the background, then `kill`; repeat without `--frame-ancestor` | the first exits 2 (the flag needs `--hosted`); the second prints a contract number and exits 0; the third creates the socket and the token file, never prints the token, and removes the socket on stop (all verified at `14ed7601`). There the token file is mode 640 and the socket 660, so group members can read the bearer token: record whether that is intended for the host process or should be owner-only; without `--frame-ancestor` hosted mode is refused with exit 2 |
 
 ### 5.L Eval surface (hidden, no provider)
 
-Since 0.1.0a5 the `eval` group is hidden: it is absent from `mc --help` and
-`docs/cli.md`, and it only registers when `mergecraft.cli.eval_cmd` is importable. It
+The `eval` group is experimental and only registers when `mergecraft.cli.eval_cmd` is
+importable. It gained a `detection` subgroup (`add-case`, `mine`, `split`, `run`,
+`compare`) in December; `eval detection run --live` spends money and is out of scope. It
 still runs from a source checkout. Run these with the campaign checkout as the working
 directory (the bank lives in its `evals/` tree; in a testbed clone they report an empty
 bank).
@@ -780,7 +815,7 @@ bank).
 |----|---------|-----------|
 | L1 | `mc eval list`; `mc eval gate`; `mc eval replay <case-id>` for one golden case | pass; no provider call |
 | L2 | `mc eval score out.json <expected>` using a PR 02 result and a hand-written expected file | scores and exit codes documented in `docs/eval-bank.md` match |
-| L3 | `mc --help` and `grep -c 'mergecraft eval' "$MC_CHECKOUT/docs/cli.md"`; then `uv tool run --from mergecraft-action mergecraft eval --help` against the published wheel | `eval` is not advertised in either place; record whether the published wheel (`0.1.0a7` on 2026-11-26) ships the group at all |
+| L3 | `mc --help`; `mc --help-all`; then `uv tool run --from mergecraft-action mergecraft eval --help` against the published wheel | `eval` is absent from `--help`; record whether `--help-all` lists it and whether the published wheel (`0.1.0a9` on 2026-12-24) ships the group at all |
 
 ### 5.M Action parity (optional, needs Docker and a testbed workflow)
 
@@ -798,12 +833,13 @@ bank).
 | ID | Scenario | Pass when |
 |----|----------|-----------|
 | N1 | Ctrl-C (SIGINT) 10 s into a live review | exits promptly, no orphan `opencode`/`codex` processes (`pgrep`), partial trace closed |
-| N2 | two reviews of the same diff in parallel with `--use-cache` | no corrupted cache; `mc cache info` sane |
+| N2 | two reviews of the same diff in parallel with `--use-cache` | no corrupted cache; both runs finish and report the same findings |
 | N3 | `HOME` read-only / unset | commands that cache degrade with a message, not a traceback |
 | N4 | `.mergecraft/config.yaml` with a PR-controlled `trust:` block | CLI never raises its own trust from repo config (help says operator flag only) |
 | N5 | `--quiet` on five noisy commands | informational logs suppressed; findings still printed |
 | N6 | `--color never` and `NO_COLOR=1` | no ANSI escapes in output |
 | N7 | run the CLI from a subdirectory of the clone | `.env` and config found via git root |
+| N8 | `mc plan`; `mc traces show x`; `mc analyzers list`; `mc diff-review` | each exits 2 as an unknown command with the usual usage text; no traceback, and no suggestion pointing at a command that no longer exists |
 
 ---
 
@@ -910,6 +946,9 @@ for ln, line in enumerate(open(sys.argv[1]), 1):
 PY
 ```
 
-Expected output on a matching plan: the node count line, plus `hidden:` lines only for the
-`eval` commands in 5.L and `analyzers docs` in A12. This file is not on `main`; copy it
+Expected output on a matching plan: the node count line, plus `hidden:` lines for every
+experimental command the plan uses (all of `agent`, `agent-local`, `agents`, `config`,
+`eval`, `findings`, `friend`, `gha`, `mcp`, `model`, `models`, `opencode`, `tracing`,
+`update`, `version`). An `unknown command` line always means the plan is stale, except in
+N8, which names removed commands on purpose. This file is not on `main`; copy it
 into the campaign checkout (or pass its absolute path) before running the check.

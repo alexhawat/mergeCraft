@@ -522,3 +522,35 @@ What moved is behaviour, mostly exit codes and the provider registry:
 - Budget exhaustion stops paid dispatch and maps to inconclusive; exit 40 also covers a
   findings file that cannot be written.
 - A chain with no credential at all still exits 12.
+
+### Re-check on 2026-12-24
+
+`main` at `14ed7601` (version `0.1.0a10.dev0`; `v0.1.0a8` and `v0.1.0a9` released): 1795
+more commits, 60 of them in `src/mergecraft/cli/`, which lost about 4,000 lines net.
+
+**The simplification this review asked for has happened, and gone further.** Section 5.5
+proposed 24 top-level entries. On 2026-12-19 the CLI was cut to 21, of which six are core
+and shown by `--help` (`auth`, `provider`, `workflow`, `init`, `doctor`, `review`), twelve
+are experimental and shown only by `--help-all`, and three (`eval`, `gha`, `version`) work
+but are listed nowhere. Leaf commands went from 156 to 101.
+
+That changes the top-ten table above:
+
+| # | Fix | Status now |
+|---|-----|------------|
+| 1 | Tracebacks | `agent show reviewer` with no credential still raises; the `lens test` and `traces show` cases went away with their commands |
+| 2 | Side effects | Closed: `analyzers docs` and `plan` no longer exist; `init` still gitignores `.env` |
+| 3 | One roster view | Not done, but `agent`, `agents`, `agent-local`, `model` and `models` are all experimental now |
+| 4 | Delete shims | Partly: `ask` and `diff-review` are gone; `agents set/setmodel/addbackupmodel`, `workflow agents setmodel`, `workflow provider harnesses` and `provider enable` remain |
+| 5 | Mark deprecated; hide `auth <vendor>` | Not done: `auth` is one of the six core commands |
+| 6 to 8 | Help tokens, `.env.example`, `update` | Done earlier; unchanged |
+| 9 | One JSON switch | Unchanged: honoured or refused per command |
+| 10 | Merge duplicate families | Overtaken: `learnings`, `memory`, `replay`, `traces` and `run` were removed instead of merged; `auth logfire` and `agent-local` remain |
+
+New surface since the review: `friend`, an experimental local editor for review pipelines
+with a loopback page and a hosted mode on a unix socket. In hosted mode the bearer-token
+file is created with mode 640 and the socket with 660; worth confirming that group access
+is intended.
+
+Still open from earlier re-checks: a chain with no credential at all exits 12, and
+`doctor` ignores a bad `MERGECRAFT_TRACING`.
