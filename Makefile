@@ -196,7 +196,7 @@ pyright-tests: ## Report Pyright diagnostics across the complete test tree
 pyright-tests-ratchet: ## Enforce the pyright tests baseline (PYRIGHT_TESTS_RATCHET_ARGS=--prune lowers entries only)
 	$(UV) run python scripts/check_test_ratchets.py --pyright $(PYRIGHT_TESTS_RATCHET_ARGS)
 
-pyright-new-tests: ## Gate Python test modules added/touched since MERGECRAFT_TEST_TYPE_BASE (default origin/main; MERGECRAFT_TEST_TYPE_SCOPE=added|touched)
+pyright-new-tests: ## Gate Python test modules added/touched since MERGECRAFT_TEST_TYPE_BASE (default origin/main; MERGECRAFT_TEST_TYPE_SCOPE=touched|added)
 	$(UV) run python scripts/check_new_test_types.py
 
 catalog-check: ## Manifest fixture/doc/severity gate (C5/C6)
