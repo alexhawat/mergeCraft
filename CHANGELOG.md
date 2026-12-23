@@ -56,6 +56,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--prune` only lowers its baseline; `make pyright-tests-ratchet` enforces the pyright test
   baseline; and `MERGECRAFT_TEST_TYPE_SCOPE=touched` makes `make pyright-new-tests` cover
   modified test modules as well as added ones.
+- `make pyright-new-tests` now checks modified test modules by default, with
+  `MERGECRAFT_TEST_TYPE_SCOPE=added` narrowing it back to newly added modules. The ratcheted
+  text-only test baseline was lowered from 378 to 279 by routing the remaining
+  source-reading tests through their product entry points.
 - A wheel built from a tree with a tracked change or an untracked, not-ignored file records
   `__dirty__ = True`; `mergecraft --version` prints `(<short-sha>, dirty)`, `version --format json`
   reports `"dirty"`, and the release workflow refuses a dirty or unstamped wheel. The wheel ships
