@@ -205,6 +205,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and excludes more new credential files. Dry runs report no verdict outcome.
   Doctor reports invalid settings and broken workflows without printing rejected values.
 
+- The evaluation methodology page and `mergecraft eval detection run --live` help now say live detection is not available in this build, matching the command's refusal.
 - Detection campaigns can now be settled by the two raters together: a resolution
   that names a rater must list both raters in `agreed_by`, one rater alone is
   refused, and the receipt records `label_status: jointly_adjudicated` with the
