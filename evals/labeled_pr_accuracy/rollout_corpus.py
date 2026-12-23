@@ -182,8 +182,10 @@ def _case_part_owners(case: BoundaryCase) -> dict[str, set[int]]:
 
 def _apply_unified_diff(case_id: str, path: str, lines: list[str], base_text: str) -> str:
     base_lines = base_text.splitlines(keepends=True)
-    patched = list(base_lines)
     index = 1
+    hunks = 0
+    cursor = 0
+    output: list[str] = []
     while index < len(lines):
         line = lines[index]
         if not line.startswith("@@"):
@@ -194,11 +196,37 @@ def _apply_unified_diff(case_id: str, path: str, lines: list[str], base_text: st
             msg = f"{case_id}: malformed hunk header applying {path}"
             raise RolloutValidationError(msg)
         old_start = int(hunk.group(1))
+        old_count = int(hunk.group(2) or "1")
         new_start = int(hunk.group(3))
         new_count = int(hunk.group(4) or "1")
+        if old_count < 0 or new_count < 0:
+            msg = f"{case_id}: negative hunk line count applying {path}"
+            raise RolloutValidationError(msg)
+        if old_count > 0 and old_start < 1:
+            msg = f"{case_id}: hunk old start is out of bounds applying {path}"
+            raise RolloutValidationError(msg)
+        if new_count > 0 and new_start < 1:
+            msg = f"{case_id}: hunk new start is out of bounds applying {path}"
+            raise RolloutValidationError(msg)
+        old_index = old_start - 1 if old_count > 0 else old_start
+        if old_index < cursor:
+            msg = f"{case_id}: overlapping or out-of-order hunks applying {path}"
+            raise RolloutValidationError(msg)
+        if old_index > len(base_lines) or old_index + old_count > len(base_lines):
+            msg = f"{case_id}: hunk old range is out of bounds applying {path}"
+            raise RolloutValidationError(msg)
+        expected_new_index = len(output) + (old_index - cursor)
+        if new_start - 1 != expected_new_index and not (
+            new_count == 0 and new_start == expected_new_index
+        ):
+            msg = f"{case_id}: hunk new offset does not match output applying {path}"
+            raise RolloutValidationError(msg)
+        output.extend(base_lines[cursor:old_index])
+        cursor = old_index
         index += 1
-        cursor = old_start - 1
-        out: list[str] = []
+        hunk_output: list[str] = []
+        old_seen = 0
+        new_seen = 0
         while index < len(lines) and not lines[index].startswith("@@"):
             entry = lines[index]
             index += 1
@@ -212,7 +240,9 @@ def _apply_unified_diff(case_id: str, path: str, lines: list[str], base_text: st
                     )
                     raise RolloutValidationError(msg)
                 cursor += 1
-                out.append(entry[1:])
+                old_seen += 1
+                new_seen += 1
+                hunk_output.append(entry[1:])
             elif entry.startswith("-"):
                 if cursor >= len(base_lines) or base_lines[cursor] != entry[1:]:
                     msg = (
@@ -221,16 +251,26 @@ def _apply_unified_diff(case_id: str, path: str, lines: list[str], base_text: st
                     )
                     raise RolloutValidationError(msg)
                 cursor += 1
+                old_seen += 1
             elif entry.startswith("+"):
-                out.append(entry[1:])
-        if len(out) != new_count:
+                new_seen += 1
+                hunk_output.append(entry[1:])
+            else:
+                msg = f"{case_id}: malformed hunk body line applying {path}"
+                raise RolloutValidationError(msg)
+        if old_seen != old_count or new_seen != new_count:
             msg = (
-                f"{case_id}: diff does not apply to recorded base file {path} (line count mismatch)"
+                f"{case_id}: hunk line counts do not match header applying {path} "
+                f"(old {old_seen}/{old_count}, new {new_seen}/{new_count})"
             )
             raise RolloutValidationError(msg)
-        patched[new_start - 1 : new_start - 1 + new_count] = out
-        base_lines = list(patched)
-    return "".join(patched)
+        output.extend(hunk_output)
+        hunks += 1
+    if hunks == 0:
+        msg = f"{case_id}: diff has no hunks applying {path}"
+        raise RolloutValidationError(msg)
+    output.extend(base_lines[cursor:])
+    return "".join(output)
 
 
 def _validate_case_diff(case: BoundaryCase) -> None:
@@ -247,6 +287,9 @@ def _validate_case_diff(case: BoundaryCase) -> None:
             msg = f"{case.id}: diff header does not name a changed path"
             raise RolloutValidationError(msg)
         path = match.group(1)
+        if not path or path.startswith("/") or "\\" in path or ".." in Path(path).parts:
+            msg = f"{case.id}: diff path {path!r} is not a safe repository-relative path"
+            raise RolloutValidationError(msg)
         changed_paths.add(path)
         if path not in files:
             msg = f"{case.id}: changed path {path!r} has no recorded base file content"
