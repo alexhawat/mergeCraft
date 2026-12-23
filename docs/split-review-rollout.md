@@ -88,7 +88,9 @@ The two rollout stages are distinct:
   and rejects a bare `criteria.pass`, forged or inconsistent reports, missing fields
   or any synthetic label. Missing sizing, synthetic fixture scores, a wrong image
   digest or a different binding keeps the record `pending`; a failed recomputed
-  criterion holds it. Promotion enablement still needs an operator decision.
+  criterion holds it. A caller-supplied measurement date must match the recorded
+  quality report date; a mismatch stays pending instead of moving the promotion window.
+  Promotion enablement still needs an operator decision.
 - **Ordinary pull requests into `test`** additionally need at least two weeks (14 days)
   of promotions with zero disputed approvals. The window starts at `promotion_started`,
   must not predate promotion eligibility (a pre-promotion window is not counted), must

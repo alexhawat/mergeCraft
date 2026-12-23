@@ -180,8 +180,89 @@ def _case_part_owners(case: BoundaryCase) -> dict[str, set[int]]:
     return owners
 
 
+def _apply_unified_diff(case_id: str, path: str, lines: list[str], base_text: str) -> str:
+    base_lines = base_text.splitlines(keepends=True)
+    patched = list(base_lines)
+    index = 1
+    while index < len(lines):
+        line = lines[index]
+        if not line.startswith("@@"):
+            index += 1
+            continue
+        hunk = re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
+        if hunk is None:
+            msg = f"{case_id}: malformed hunk header applying {path}"
+            raise RolloutValidationError(msg)
+        old_start = int(hunk.group(1))
+        new_start = int(hunk.group(3))
+        new_count = int(hunk.group(4) or "1")
+        index += 1
+        cursor = old_start - 1
+        out: list[str] = []
+        while index < len(lines) and not lines[index].startswith("@@"):
+            entry = lines[index]
+            index += 1
+            if entry.startswith("\\"):
+                continue
+            if entry.startswith(" "):
+                if cursor >= len(base_lines) or base_lines[cursor] != entry[1:]:
+                    msg = (
+                        f"{case_id}: diff does not apply to recorded base file {path} "
+                        f"(context mismatch at line {cursor + 1})"
+                    )
+                    raise RolloutValidationError(msg)
+                cursor += 1
+                out.append(entry[1:])
+            elif entry.startswith("-"):
+                if cursor >= len(base_lines) or base_lines[cursor] != entry[1:]:
+                    msg = (
+                        f"{case_id}: diff does not apply to recorded base file {path} "
+                        f"(removed line mismatch at line {cursor + 1})"
+                    )
+                    raise RolloutValidationError(msg)
+                cursor += 1
+            elif entry.startswith("+"):
+                out.append(entry[1:])
+        if len(out) != new_count:
+            msg = (
+                f"{case_id}: diff does not apply to recorded base file {path} (line count mismatch)"
+            )
+            raise RolloutValidationError(msg)
+        patched[new_start - 1 : new_start - 1 + new_count] = out
+        base_lines = list(patched)
+    return "".join(patched)
+
+
+def _validate_case_diff(case: BoundaryCase) -> None:
+    files = {item.path: item.content for item in case.files}
+    sections = re.split(r"(?m)^diff --git ", case.diff)[1:]
+    if not sections:
+        msg = f"{case.id}: diff has no changed file sections"
+        raise RolloutValidationError(msg)
+    changed_paths: set[str] = set()
+    for section in sections:
+        lines = section.splitlines(keepends=True)
+        match = re.search(r" b/(\S+)", lines[0])
+        if match is None:
+            msg = f"{case.id}: diff header does not name a changed path"
+            raise RolloutValidationError(msg)
+        path = match.group(1)
+        changed_paths.add(path)
+        if path not in files:
+            msg = f"{case.id}: changed path {path!r} has no recorded base file content"
+            raise RolloutValidationError(msg)
+        patched = _apply_unified_diff(case.id, path, lines, files[path])
+        if patched == files[path]:
+            msg = f"{case.id}: diff leaves changed path {path!r} unchanged"
+            raise RolloutValidationError(msg)
+    if case.unchanged_reader is not None and case.unchanged_reader in changed_paths:
+        msg = f"{case.id}: unchanged reader {case.unchanged_reader!r} is changed in the diff"
+        raise RolloutValidationError(msg)
+
+
 def validate_boundary_case(case: BoundaryCase) -> None:
     """Reject a case whose seeded defect does not cross the enforced cut."""
+    _validate_case_diff(case)
     try:
         validate_case_anchors(case)
     except ValueError as err:

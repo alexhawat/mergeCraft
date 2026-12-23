@@ -428,11 +428,23 @@ def evaluate_readiness(
     sizing = _sizing_verdict(sizing_table, binding=normalized_binding)
     quality_verdict = _quality_verdict(quality, binding=normalized_binding)
 
-    measured_at = (
-        quality_measured_at
-        if quality_measured_at is not None
-        else cast("str | None", quality_verdict["measured_at"])
-    )
+    recorded_measured_at = cast("str | None", quality_verdict["measured_at"])
+    date_mismatch_reason: str | None = None
+    if quality_verdict["present"]:
+        measured_at = recorded_measured_at
+        if (
+            quality_measured_at is not None
+            and recorded_measured_at is not None
+            and quality_measured_at != recorded_measured_at
+        ):
+            date_mismatch_reason = (
+                f"quality_measured_at {quality_measured_at} does not match recorded "
+                f"quality measurement date {recorded_measured_at}"
+            )
+    else:
+        measured_at = (
+            quality_measured_at if quality_measured_at is not None else recorded_measured_at
+        )
     measured_day: date | None = None
     measured_reason: str | None = None
     if measured_at is not None:
@@ -450,6 +462,8 @@ def evaluate_readiness(
         hold_reasons.append(str(quality_verdict["reason"]))
     if measured_reason is not None:
         pending_reasons.append(measured_reason)
+    if date_mismatch_reason is not None:
+        pending_reasons.append(date_mismatch_reason)
     if measured_day is not None and measured_day > record_day:
         pending_reasons.append(
             f"quality measurement date {measured_at} is in the future relative to {record_date}"
@@ -473,6 +487,7 @@ def evaluate_readiness(
         and not bool(quality_verdict["pending"])
         and not bool(quality_verdict["hold"])
         and measured_reason is None
+        and date_mismatch_reason is None
         and measured_day is not None
         and measured_day <= record_day
         and (sizing_day is None or sizing_day <= record_day)
