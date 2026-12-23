@@ -29,6 +29,53 @@ def _committed(root: Path, body: str) -> Path:
     return path
 
 
+def _bomb() -> str:
+    names = "abcdefghijklmnopqrstuvwxyz"
+    lines = ['a: &a ["anchorword","anchorword","anchorword","anchorword","anchorword"]']
+    for index in range(1, 11):
+        name = names[index]
+        previous = names[index - 1]
+        lines.append(f"{name}: &{name} [" + ",".join([f"*{previous}"] * 3) + "]")
+    return "\n".join(lines) + "\n"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param(_bomb(), id="expanding-aliases"),
+        pytest.param("a: &a [*a]\n", id="self-reference"),
+    ],
+)
+def test_bomb_config_fails_closed_as_configuration_error(tmp_path: Path, body: str) -> None:
+    from mergecraft.main import _classify_error_outcome
+    from mergecraft.run_outcome import RunOutcome
+
+    path = _committed(tmp_path, body)
+    with pytest.raises(ConfigParseError, match=r"config parse error") as caught:
+        load_repo_settings(root=tmp_path, load_learnings_files=False)
+    assert _classify_error_outcome(caught.value) == RunOutcome.configuration_error
+    assert str(path) in str(caught.value)
+    with pytest.raises(ConfigParseError, match=r"config parse error"):
+        load_repo_settings(path=path, load_learnings_files=False)
+    with pytest.raises(ConfigParseError, match=r"config parse error"):
+        load_layered_config_dict(root=tmp_path)
+
+
+def test_bomb_env_config_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    bad = tmp_path / "env.yaml"
+    bad.write_text(_bomb(), encoding="utf-8")
+    monkeypatch.setenv("MERGECRAFT_CONFIG", str(bad))
+    with pytest.raises(ConfigParseError, match=r"config parse error"):
+        load_layered_config_dict(root=tmp_path)
+
+
+def test_bomb_local_overlay_fails_closed(tmp_path: Path) -> None:
+    _committed(tmp_path, "shell: disabled\n")
+    (tmp_path / ".mergecraft" / "config.local.yaml").write_text(_bomb(), encoding="utf-8")
+    with pytest.raises(ConfigParseError, match=r"config parse error"):
+        load_layered_config_dict(root=tmp_path)
+
+
 def test_syntax_error_after_strict_setting_does_not_widen(tmp_path: Path) -> None:
     _committed(tmp_path, "shell: disabled\nanalyzers: [oops\n")
     with pytest.raises(ConfigParseError, match="config parse error") as ei:

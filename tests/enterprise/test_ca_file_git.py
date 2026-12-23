@@ -296,10 +296,18 @@ def test_ca_bundle_lives_in_the_run_temp_dir_and_is_removed_at_the_end(
         assert bundle.exists(), "the generated bundle must exist while the run is bound"
         assert bundle != ca_path
         assert run_temp in bundle.resolve().parents
+        bundle_dir = bundle.parent
+        assert bundle_dir != run_temp, "the bundle needs its own protected directory"
+        assert run_temp in bundle_dir.resolve().parents
+        directory_stat = bundle_dir.stat()
+        assert stat.S_IMODE(directory_stat.st_mode) == 0o755
+        assert not directory_stat.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+        assert directory_stat.st_uid == os.geteuid()
 
         cleanup_temp_directory()
 
         assert not bundle.exists(), "the generated bundle must be removed at the end"
+        assert not bundle_dir.exists(), "the protected bundle directory must be removed too"
         assert not run_temp.exists()
 
 
