@@ -264,3 +264,26 @@ def test_escaped_backslash_ends_command(ending: str, count: int) -> None:
     command = prefix + "mysql -p" + _PW
     _assert_redacted_everywhere(command, _PW)
     assert redact_secrets(command).startswith(prefix)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"mysql '-p'{_PW}",
+        f"mysql \\-p{_PW}",
+        f"mysql -'p'{_PW}",
+        f"mysql -\\p{_PW}",
+        f"docker login '-'p {_PW}",
+        f"curl '-sSu'alice:{_PW} {_URL}",
+        f"curl -'4s'Ualice:{_PW} {_URL}",
+        f"curl \\-sU alice:{_PW} {_URL}",
+        f"curl -s\\ualice:{_PW} {_URL}",
+    ],
+)
+def test_shell_flag_spelling(text: str) -> None:
+    _assert_redacted_everywhere(text, _PW)
+
+
+def test_mixed_quote_flags_keep_source_prefix_and_close_active_quote() -> None:
+    prefix = "curl '-sSu'alice:'"
+    assert redact_secrets(prefix + _PW + "'tail") == prefix + REDACTION_SENTINEL + "'"

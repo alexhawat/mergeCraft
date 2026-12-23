@@ -1033,9 +1033,19 @@ def _shell_spelling(text: str) -> str:
     return "".join(char for _, _, _, chars in _shell_word_components(text) for char, _, _ in chars)
 
 
-def _option_parts(text: str) -> tuple[str, str]:
-    quote = text[0] if len(text) >= 2 and text[0] in "'\"" and text[-1] == text[0] else ""
-    return quote, text[1:-1] if quote else text
+def _add_password_suffix(
+    token: _ShellToken, offset: int, edits: list[tuple[int, int, str]]
+) -> None:
+    """Map a password offset in the decoded word to the original source."""
+    _, text, start, end = token
+    for kind, _, _, chars in _shell_word_components(text):
+        if offset < len(chars):
+            # Replace through the end of the word, including any joined pieces.
+            # Close the quote that was active when the password began.
+            closing = "" if kind == "u" else kind
+            edits.append((start + chars[offset][1], end, REDACTION_SENTINEL + closing))
+            return
+        offset -= len(chars)
 
 
 def _command_candidates(words: list[_ShellToken], names: frozenset[str]) -> list[tuple[int, str]]:
@@ -1054,55 +1064,37 @@ def _add_flag_edits(
     flag: str,
     allow_separate: bool,
 ) -> None:
-    for index, (_kind, text, start, end) in enumerate(args):
-        quote, inner = _option_parts(text)
-        if inner.startswith("--") or not inner.startswith(flag):
+    for index, token in enumerate(args):
+        spelling = _shell_spelling(token[1])
+        if not spelling.startswith(flag):
             continue
-        if len(inner) > len(flag):
-            raw = inner[len(flag) :]
-            value_start = start + len(quote) + len(flag)
-            value_end = end - len(quote)
-            edits.append((value_start, value_end, _redact_option_token(raw)))
-            continue
-        if not allow_separate or index + 1 >= len(args):
-            continue
-        _next_kind, next_text, next_start, next_end = args[index + 1]
-        if next_text.startswith("-"):
-            continue
-        edits.append((next_start, next_end, _redact_option_token(next_text)))
+        if len(spelling) > len(flag):
+            _add_password_suffix(token, len(flag), edits)
+        elif allow_separate and index + 1 < len(args):
+            following = args[index + 1]
+            if not following[1].startswith("-"):
+                _add_password_suffix(following, 0, edits)
 
 
 def _add_curl_edits(
     args: list[_ShellToken],
     edits: list[tuple[int, int, str]],
 ) -> None:
-    for index, (_kind, text, start, end) in enumerate(args):
-        quote, inner = _option_parts(text)
-        if not inner.startswith("-") or inner.startswith("--") or len(inner) < 2:
+    for index, token in enumerate(args):
+        spelling = _shell_spelling(token[1])
+        bundle = re.match(r"-[a-zA-Z0-9]*?[uU]", spelling)
+        if bundle is None:
             continue
-        body = inner[1:]
-        position = next(
-            (idx for idx, char in enumerate(body) if char in "uU"),
-            None,
-        )
-        if position is None or not all(char.isalnum() for char in body[:position]):
-            continue
-        flag_length = position + 2
-        if len(inner) > flag_length:
-            raw = inner[flag_length:]
-            edits.append(
-                (
-                    start + len(quote) + flag_length,
-                    end - len(quote),
-                    _redact_cli_userinfo_value(raw),
-                )
-            )
-            continue
-        if index + 1 < len(args):
-            _next_kind, next_text, next_start, next_end = args[index + 1]
-            if next_text.startswith("-"):
+        value_start = bundle.end()
+        if value_start == len(spelling):
+            if index + 1 >= len(args):
                 continue
-            edits.append((next_start, next_end, _redact_cli_userinfo_value(next_text)))
+            token = args[index + 1]
+            spelling = _shell_spelling(token[1])
+            value_start = 0
+        colon = spelling.find(":", value_start)
+        if colon >= 0:
+            _add_password_suffix(token, colon + 1, edits)
 
 
 def _add_echo_or_printf_edits(
