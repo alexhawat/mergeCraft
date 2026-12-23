@@ -165,8 +165,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
         env:
-          # Tracing extra only on the test job: exporter unit tests need logfire/otel
-          # installed, but static/toolchain jobs must not pay the sync cost (D14 / TH8).
+          # make setup installs the tracing extra for every job; keep this explicit
+          # for the exporter unit tests (D14 / TH8).
           MERGECRAFT_UV_EXTRAS: tracing
       - name: Restore test durations cache
         id: test_durations
