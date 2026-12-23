@@ -38,12 +38,10 @@ credential or external message is used.
   drives the real finalize path in Plan mode to prove `set_output` reaches
   `MainResult.result` with zero review posts and a matching packet.
 
-## Pending markers
+## Reconciliation
 
-The combine, publication, recheck and changed-neighbor tests carry non-strict
-expected-failure markers until the final combination implementation lands. A
-trial plan remains neutral through the existing trial guard, and carried or
-clean controls pass as ordinary tests.
+All integration-verdict and combine/publication tests now run as ordinary
+passing tests; no expected-failure or skip markers remain for the plan.
 
 ## Reconciliation amendments
 
@@ -53,3 +51,6 @@ clean controls pass as ordinary tests.
 - The shadow planning baseline job and pinned-Action-step counts include the new
   read-only manual `split-integration` job; the shadow-specific no-extra-call and
   no-extra-step assertions remain intact.
+- The head-moved test now asserts only that no review is posted and the verdict
+  output is `neutral`; the human-readable reason stays in the step log and
+  summary, keeping the gate's exact two-line output contract unchanged.

@@ -2301,7 +2301,6 @@ def test_manual_split_reserves_the_integration_run_before_workers(
 # ── combine, reuse and publication with the integration verdict ──────────────
 
 
-@pytest.mark.xfail(reason="green after W3: combine without overriding objections", strict=False)
 @pytest.mark.parametrize(
     ("case", "expected"),
     [
@@ -2410,7 +2409,6 @@ def test_combine_returns_neutral_for_missing_stale_or_bad_integration(
     assert expected in reasons.lower()
 
 
-@pytest.mark.xfail(reason="green after W3: combine without overriding objections", strict=False)
 def test_combine_requires_an_integration_verdict_and_a_matching_request() -> None:
     plan = _plan()
     records = _records(plan)
@@ -2424,7 +2422,6 @@ def test_combine_requires_an_integration_verdict_and_a_matching_request() -> Non
     assert "another request" in reasons.lower()
 
 
-@pytest.mark.xfail(reason="green after W3: combine without overriding objections", strict=False)
 def test_integration_reads_cannot_fill_a_part_read_gap_or_reverse_an_objection() -> None:
     assert "integration" in inspect.signature(split_review.combine).parameters, (
         "combine does not yet consume the integration verdict"
@@ -2463,7 +2460,6 @@ def test_integration_reads_cannot_fill_a_part_read_gap_or_reverse_an_objection()
     assert "requested changes" in reasons
 
 
-@pytest.mark.xfail(reason="green after W3: combine without overriding objections", strict=False)
 def test_integration_blocking_problem_fails_and_a_minor_problem_does_not() -> None:
     plan = _plan()
     records = _records(plan)
@@ -2523,7 +2519,6 @@ def test_clean_and_carried_controls_are_accepted_with_clean_crossing_answers() -
     assert _verdict(plan, generated) == ("success", "")
 
 
-@pytest.mark.xfail(reason="green after W3: combine without overriding objections", strict=False)
 def test_duplicate_integration_and_part_findings_merge_and_keep_blockers() -> None:
     plan = _plan()
     records = _records(plan)
@@ -2563,7 +2558,6 @@ def test_duplicate_integration_and_part_findings_merge_and_keep_blockers() -> No
     assert "2 finding(s), 2 of them commented inline" in review["body"]
 
 
-@pytest.mark.xfail(reason="green after W3: combine without overriding objections", strict=False)
 def test_published_review_lists_coverage_carry_edges_answers_runs_and_cost(
     tmp_path: Path,
 ) -> None:
@@ -2610,7 +2604,6 @@ def test_published_review_lists_coverage_carry_edges_answers_runs_and_cost(
     assert "Reviewer question: does mix.py still match c.py?" in body
 
 
-@pytest.mark.xfail(reason="green after W3: combine without overriding objections", strict=False)
 def test_unresolved_checks_and_missing_answers_are_listed_in_the_review() -> None:
     plan = _plan()
     records = _records(plan)
@@ -2638,19 +2631,13 @@ def test_unresolved_checks_and_missing_answers_are_listed_in_the_review() -> Non
     assert "logo.bin" in body
 
 
-@pytest.mark.xfail(reason="green after W3: combine without overriding objections", strict=False)
 def test_verdict_rechecks_the_pull_request_head_before_publication(tmp_path: Path) -> None:
     records = _records(_plan())
     code, output, posted = _run_verdict(tmp_path, records, current_head=_OTHER)
     assert (code, posted) == (1, [])
     assert "approval_verdict=neutral" in output
-    assert "moved" in output.lower()
 
 
-@pytest.mark.xfail(
-    reason="green after W3: changed neighbor invalidates carry and rebuilds ownership",
-    strict=False,
-)
 def test_carry_is_invalidated_when_a_required_edge_connects_a_changed_neighbor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
