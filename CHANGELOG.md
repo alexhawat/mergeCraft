@@ -158,6 +158,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Review diffs, in the Action and in `mergecraft review`, contain the text of every readable
+  changed file, also when Git prints the file as binary, and every submodule change. Source
+  that has no readable text is reported as not reviewed.
+
+- Changed-line coverage counts only the lines a read returned. Output that was cut, a failed
+  read and a background command no longer count as reading the whole file, for the MCP
+  tools and for Claude Code, Codex and OpenCode. A reviewer that printed a large file in
+  one command now has to read it in ranges that fit.
+
+- An analyzer stopped at its time limit is reported as a tool error, so the scan is
+  incomplete instead of clean.
+
+- A Codex review that recovers from a dropped connection no longer fails.
+
 - The mergeCraft skill's install text names the shared package and the OpenCode and Hermes release
   assets instead of per-harness directories that no longer exist, and `make agent-packages-check`
   validates the OpenCode package again before a release builds it.

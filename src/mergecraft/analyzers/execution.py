@@ -510,6 +510,7 @@ class ArgvRun:
     ``raw`` is the persisted parse surface: ``""`` when the tool wrote nothing,
     ``None`` when it never ran (then ``reason`` says why). It is never the
     human-readable display string, which carries version-note prose.
+    ``tool_error`` marks a run that started and was stopped before it reported.
     """
 
     raw: str | None
@@ -517,6 +518,7 @@ class ArgvRun:
     findings: list[Finding] = field(default_factory=list)
     exit_code: int | None = None
     pass_reason: str | None = None
+    tool_error: bool = False
 
 
 def run_argv(
@@ -599,7 +601,11 @@ def run_argv_result(
         return ArgvRun(raw=None, reason=outcome.output)
     if outcome.exit_code is None:
         # Ran but never finished (timeout): there is no report to read.
-        return ArgvRun(raw=None, reason=outcome.output or f"skipped {manifest.id}")
+        from mergecraft.analyzers.adapters import timed_out_reason
+
+        return ArgvRun(
+            raw=None, reason=timed_out_reason(manifest.id, outcome.output), tool_error=True
+        )
 
     # Only the persisted output is a parse surface; ``outcome.output`` is the
     # display string and carries ``plan.version_note`` prose on managed runs.

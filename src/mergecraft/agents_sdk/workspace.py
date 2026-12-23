@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from agents import FunctionTool, function_tool
 from mergecraft.agents.shared import payload_shell_mode
+from mergecraft.analyzers.run import MAX_OUTPUT_CHARS
 from mergecraft.analyzers.sandbox import plan_sandbox
 from mergecraft.evidence.trajectory import record_driver_exec, record_driver_read, record_tool_call
 from mergecraft.mcp.tool_state import primary_repo_state
@@ -90,6 +91,7 @@ def workspace_tools(ctx: AgentRunContext, *, primary: bool) -> list[FunctionTool
             failed=not outcome.passed,
             output=outcome.output,
             timed_out=outcome.status == "timed_out",
+            output_cut=len(outcome.output) > MAX_OUTPUT_CHARS,
         )
         return f"{outcome.status}: {outcome.output}"
 

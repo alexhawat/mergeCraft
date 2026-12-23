@@ -426,17 +426,34 @@ def _bounded_preview(text: str, *, max_lines: int, saved_to: str) -> tuple[str, 
     return preview, len(lines), truncated
 
 
+def _shown_whole_lines(text: str, preview_lines: int) -> int:
+    """Count the leading lines of ``text``, as Git counts them, the preview holds whole."""
+    pieces = text.splitlines(keepends=True)[:preview_lines]
+    whole = 0
+    for piece in pieces:
+        if len(piece.rstrip("\r\n")) > _GIT_SHOW_PREVIEW_CHARS:
+            break
+        whole += piece.count("\n")
+    return whole
+
+
 def _git_show_result(output_path: str) -> dict[str, Any]:
-    text = Path(output_path).read_text(encoding="utf-8")
+    # Keep carriage returns: Git counts lines by "\n" alone.
+    text = Path(output_path).read_bytes().decode("utf-8")
     preview, total, truncated = _bounded_preview(
         text, max_lines=_GIT_SHOW_PREVIEW_LINES, saved_to=output_path
     )
-    return {
+    result: dict[str, Any] = {
         "output": preview,
         "outputPath": output_path,
         "totalLines": total,
         "truncated": truncated,
     }
+    if truncated:
+        # The preview's last line names the cut; every line before it is content.
+        shown = preview.rsplit("\n... [truncated: ", maxsplit=1)[0]
+        result["shownLines"] = [1, _shown_whole_lines(text, shown.count("\n") + 1)]
+    return result
 
 
 # Grep context the tool passes through. Past this, grep is being used to read

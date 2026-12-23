@@ -121,7 +121,17 @@ def _result_payload(result: Any) -> Any:
     """
     if not isinstance(result, ToolResult):
         return result
-    if result.is_error or not result.content:
+    payload = _result_json(result)
+    if payload is None:
+        return None
+    return {key: payload[key] for key in _OUTCOME_KEYS if key in payload}
+
+
+def _result_json(result: Any) -> dict[str, Any] | None:
+    """Return the JSON object a successful tool result carries, if any."""
+    if isinstance(result, dict):
+        return result
+    if not isinstance(result, ToolResult) or result.is_error or not result.content:
         return None
     text = result.content[0].get("text")
     if not isinstance(text, str):
@@ -130,9 +140,28 @@ def _result_payload(result: Any) -> Any:
         payload = json.loads(text)
     except ValueError:
         return None
-    if not isinstance(payload, dict):
+    return payload if isinstance(payload, dict) else None
+
+
+def _result_shown_lines(result: Any) -> tuple[int, int] | None:
+    """Return the output lines a cut result still shows; ``None`` when it is whole.
+
+    A command started in the background returns a handle and none of its output, and
+    a command that failed may have printed only its error.
+    """
+    payload = _result_json(result)
+    if payload is None:
         return None
-    return {key: payload[key] for key in _OUTCOME_KEYS if key in payload}
+    if payload.get("exit_code") or ("handle" in payload and "output" not in payload):
+        return (1, 0)
+    shown = payload.get("shownLines")
+    if (
+        isinstance(shown, (list, tuple))
+        and len(shown) == 2
+        and all(isinstance(line, int) for line in shown)
+    ):
+        return (shown[0], shown[1])
+    return None
 
 
 def record_trajectory(
@@ -170,6 +199,7 @@ def record_trajectory(
             error=error,
             duration_ms=duration_ms,
             failure_class=failure_class,
+            shown_lines=_result_shown_lines(result) if ok else None,
         )
     except Exception as exc:  # an audit trail never breaks a tool call
         logger.debug("trajectory: failed to record {} — {}", name, exc)
