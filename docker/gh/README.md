@@ -1,10 +1,13 @@
 # GitHub CLI runtime
 
 Both Action images build GitHub CLI v2.105.0 from upstream commit
-`e1219499a578b69e3437adaa31cd60614e23c802`. Its module lock includes
-`golang.org/x/net v0.62.0` and `golang.org/x/mod v0.42.0`. Both builds
-verify the source archive checksum and use the digest-pinned Go builder
-with `-mod=readonly` and `GOTOOLCHAIN=local`.
+`e1219499a578b69e3437adaa31cd60614e23c802`.
+Both builds verify the source archive checksum and use the digest-pinned
+Go builder with `GOTOOLCHAIN=local`. Before compiling, `go mod edit` upgrades
+the upstream `golang.org/x/net` pin from v0.62.0 to v0.64.0 and sets
+`golang.org/x/crypto` to the required v0.60.0. The builders append the
+checksums from `docker/gh.sum` to `go.sum` and compile with `-mod=readonly`.
+This backport addresses CVE-2026-97044 and CVE-2026-97047 in x/net.
 
 The runtime also pins npm 11.19.1's tarball independently of Node 22. Node's
 bundled npm 10 and even npm 10.9.9 retain other vulnerable bundled libraries.
