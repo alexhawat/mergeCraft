@@ -22,6 +22,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   single published review now lists per-part coverage, carry provenance, every edge and
   answer, unresolved checks, run count against the ceiling and recorded cost when known.
 
+- Split review rollout evaluation adds a synthetic paired boundary corpus of 40
+  distinct changes across stale callers, removed authorization, incompatible
+  migrations and renamed configuration (including unchanged readers broken by a
+  migration), each crossing the enforced split cut and recording its seeded location,
+  severity, interaction and cut. The offline evaluator
+  validates three repetitions across single review, split without integration and full
+  split, preserves documented single-review noncompletion, scores repeated cases with a
+  deterministic 95% change-cluster bootstrap, and holds readiness on the paired five-point
+  criterion, 90% boundary recall and zero incomplete approvals while reporting false
+  positives without gating them. The committed operator record stays pending with the
+  exact reviewer binding until a measured sizing row and recorded review results exist;
+  recorded evidence must carry complete 40 x 3 x 3 observations and is recomputed
+  rather than trusting a bare pass field, promotions become eligible for operator
+  approval first, ordinary test pull requests need two undisputed weeks plus separate
+  consent, and rollback is `mode: manual`.
+
 - Split review planning keeps a file section whole when it fits the part size and cuts
   larger files only between hunks. Deletion-only and mixed hunks stay whole, every hunk has
   one owner, and the planner rejects a plan whose part ranges leave the filtered diff
