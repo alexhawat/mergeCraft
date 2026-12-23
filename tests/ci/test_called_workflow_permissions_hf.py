@@ -18,8 +18,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from tests.ci.workflow_support import REPO_ROOT, job, load_workflow
 
 _CHECKER_SCRIPT = REPO_ROOT / "scripts" / "check_called_workflow_permissions.py"
@@ -47,13 +45,6 @@ def _install_hf_fixtures(tmp_path: Path) -> Path:
     for src in sorted(_FIXTURES_DIR.glob("*.yml")):
         shutil.copyfile(src, workflows / src.name)
     return workflows
-
-
-def _load_fixture_workflow(name: str) -> dict[str, Any]:
-    path = _FIXTURES_DIR / name
-    loaded = yaml.safe_load(path.read_text(encoding="utf-8"))
-    assert isinstance(loaded, dict), f"{name} did not parse as a mapping"
-    return loaded
 
 
 class TestScanCalledWorkflowPermissions:

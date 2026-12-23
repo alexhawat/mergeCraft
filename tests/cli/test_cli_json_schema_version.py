@@ -22,7 +22,9 @@ pin at ``tests/cli/test_da_protocol_negotiation.py`` is left untouched.
 from __future__ import annotations
 
 import ast
+import importlib.util
 import json
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -34,43 +36,10 @@ if TYPE_CHECKING:
     from _pytest.monkeypatch import MonkeyPatch
 
 _SRC_ROOT = Path(__file__).resolve().parents[2] / "src" / "mergecraft"
-_GLOBAL_SURFACE_PATH = _SRC_ROOT / "cli" / "global_surface.py"
 _REVIEW_ROOT = _SRC_ROOT / "review"
 
 _EXPECTED_VERSION = "1.0.0"
 _BUMPED_SENTINEL = "9.9.9"
-
-
-def _module_assignments(tree: ast.Module) -> dict[str, ast.expr]:
-    """Map module-level assigned names to their value expression (``None`` skipped)."""
-    assignments: dict[str, ast.expr] = {}
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name):
-                    assignments[target.id] = node.value
-        elif (
-            isinstance(node, ast.AnnAssign)
-            and isinstance(node.target, ast.Name)
-            and node.value is not None
-        ):
-            assignments[node.target.id] = node.value
-    return assignments
-
-
-def _imported_bindings(tree: ast.Module) -> dict[str, str]:
-    """Map each local import binding to ``<module>:<original name>``."""
-    bindings: dict[str, str] = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom):
-            module = node.module or ""
-            for alias in node.names:
-                bindings[alias.asname or alias.name] = f"{module}:{alias.name}"
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                local = alias.asname or alias.name.split(".")[0]
-                bindings[local] = f"{alias.name}:"
-    return bindings
 
 
 def _imports_cli(path: Path) -> list[str]:
@@ -92,6 +61,26 @@ def _imports_cli(path: Path) -> list[str]:
 
 
 # ── R6.1 — the constant is defined in cli/, not aliased from review/ ──────────
+
+
+def test_fresh_global_surface_keeps_its_own_schema_version(
+    monkeypatch: MonkeyPatch,
+) -> None:
+    """R6: a fresh import defines its own version even when review's value is bumped."""
+    monkeypatch.setattr(snapshot_mod, "REVIEW_SCHEMA_VERSION", _BUMPED_SENTINEL)
+    module_name = "_fresh_global_surface_for_schema_version_test"
+    spec = importlib.util.spec_from_file_location(
+        module_name, _SRC_ROOT / "cli" / "global_surface.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    try:
+        spec.loader.exec_module(module)
+        assert module.CLI_JSON_SCHEMA_VERSION == _EXPECTED_VERSION
+    finally:
+        sys.modules.pop(module_name, None)
 
 
 # ── R6.2 — the two constants are independent ─────────────────────────────────
