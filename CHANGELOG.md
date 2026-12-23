@@ -120,6 +120,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `test` and `main` accept merge commits only: the committed ruleset expectation for
+  `protect-test` and `protect-main` now allows `merge` alone, which is what
+  `.github/rulesets.policy.json` already required, so the ruleset drift check stops failing
+  on the merge methods. `protect-dep-test` still allows squash merges.
 - Manual splits and promotion reuse require opt-in on the target base. Trial reviews cannot approve, even when only one part remains.
 
 - `review.coverage.onIncomplete: warn` no longer lets an incompletely read change be approved. The

@@ -445,7 +445,7 @@ def test_the_integration_branch_requires_the_review_and_the_test_tier() -> None:
     ]
     assert TEST_TIER_CONTEXT in tier_names, f"{TEST_TIER_WORKFLOW} no longer emits the context"
     assert rules["pull_request"]["required_approving_review_count"] == 0
-    assert rules["pull_request"]["allowed_merge_methods"] == ["merge", "squash"]
+    assert rules["pull_request"]["allowed_merge_methods"] == ["merge"]
     # A pull request into test is reviewed once; it is not re-reviewed each time
     # another one merges, so the up-to-date policy stays off.
     assert rules["required_status_checks"]["strict_required_status_checks_policy"] is False
