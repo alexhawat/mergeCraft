@@ -36,6 +36,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are reported without changing the existing review, check or verdict, and shadow
   planning makes no model call.
 
+- Split-review part sizing is measured from recorded part evidence with the
+  deterministic offline `scripts/measure_split_sizing.py` reducer and the
+  committed `.mergecraft/split-sizing.json` table. Rows are keyed to the exact
+  reviewer binding, require at least 200 eligible parts with a one-sided 95%
+  Wilson lower bound of at least 0.90, and count completed objections while
+  counting unfinished reviews against completion and excluding superseded,
+  infrastructure, fallback and advisory runs. The shadow planner reads the
+  pinned base table, requires exact reviewer identity and both changed-hunk and
+  diff-line bounds, chooses the first feasible part count with an integration
+  slot reserved, or records an explicit no-plan reason. No synthetic production
+  row is shipped when no cohort qualifies; the committed table starts empty and
+  operators regenerate measured rows with the offline reducer.
+
 - The configuration loader accepts a bounded `review.splitReview` policy. Its mode defaults to `off`.
 
 - `review.promotionCredit` (off by default): on a pull request that promotes an
@@ -61,6 +74,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   run still ends as it would have, but `mergecraft-approval` concludes `neutral` and an `approve`
   verdict is published as a comment instead of an APPROVE review until every changed hunk is read.
 - Process documents and historical test plans no longer live in the tracked tree. Process documents are archived privately and the remaining contributor records moved under `docs/`.
+- `.test_durations` and `llms-full.txt` no longer live in the tracked tree: the weekly test-durations workflow validates and saves an untracked shard cache on `main`, release builds attach `llms-full.txt` and harness-specific skill packages, and seven identical harness skills share `skills/shared/mergecraft/SKILL.md`.
+- `make hygiene-check` in `ci-static` keeps orphan documents, duplicate skills, process artefacts and oversized files out of the repository, including on docs-only pull requests.
 - The supported command surface is the 21-command operator cut list; every kept experimental command now says "experimental" wherever a consumer doc or shipped skill names it, and the removed commands' docs, generated rows, and tests are gone.
 - Test honesty ratchets now only fall: `scripts/lint_test_honesty.py` rejects
   `pytest.raises(Exception)` / `BaseException` (including tuple and alias spellings), treats a
@@ -125,6 +140,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The mergeCraft skill's install text names the shared package and the OpenCode and Hermes release
+  assets instead of per-harness directories that no longer exist, and `make agent-packages-check`
+  validates the OpenCode package again before a release builds it.
+- An OpenCode review no longer stops when the model asks to search the web. The review
+  configuration now denies web search up front, so the request is refused at once instead of
+  waiting for an answer a CI run cannot give, which failed the attempt or held it until the job
+  timed out.
 - A change with nothing to read line by line (a rename, a mode change, a binary file) can no longer
   be approved after the reviewer read only some unrelated file. It needs a read of the diff or of a
   changed file.

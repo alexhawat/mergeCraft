@@ -110,6 +110,9 @@ def _render_index(pages: list[dict[str, Any]]) -> str:
             "- [.github/CONTRIBUTING.md](../.github/CONTRIBUTING.md)",
             "- [docs/REVIEW-CHECKS.md](REVIEW-CHECKS.md)",
             "- [Landing README](../README.md)",
+            "- [llms-full.txt (latest release)]"
+            "(https://github.com/alexhawat/mergeCraft/releases/latest)"
+            " — concatenated LLM bundle of core consumer and contributor docs.",
             "",
         ]
     )

@@ -97,7 +97,9 @@ cp -R /tmp/mergecraft-src/integrations/opencode/commands .opencode/
 cp -R /tmp/mergecraft-src/integrations/opencode/agents   .opencode/
 cp -R /tmp/mergecraft-src/integrations/opencode/plugins  .opencode/
 mkdir -p .opencode/skills
-cp -R /tmp/mergecraft-src/skills/opencode/mergecraft .opencode/skills/mergecraft
+# Download mergecraft-skill-opencode.tar.gz from the latest release:
+# https://github.com/alexhawat/mergeCraft/releases/latest
+tar -xzf /path/to/mergecraft-skill-opencode.tar.gz -C .opencode/skills
 rm -rf /tmp/mergecraft-src
 ```
 

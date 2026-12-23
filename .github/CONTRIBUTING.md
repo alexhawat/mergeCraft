@@ -477,8 +477,9 @@ lists which workflows run for it.
   between assets and code. A host that dictates where its files live keeps them
   there (`.claude-plugin/` and `commands/` at the repository root for Claude Code,
   `.github/skills/` for Copilot) and its `integrations/<host>/README.md` points at
-  them. Generated Agent Skills packages live in `skills/<harness>/` and are never
-  edited by hand. See [`integrations/README.md`](../integrations/README.md) for where a
+  them. The generated Agent Skills package is `skills/shared/mergecraft/SKILL.md` and is
+  never edited by hand; OpenCode and Hermes packages are built only as release assets
+  (`mergecraft-skill-<harness>.tar.gz`). See [`integrations/README.md`](../integrations/README.md) for where a
   new integration goes.
 
 ## Notes

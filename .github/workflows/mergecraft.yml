@@ -188,7 +188,7 @@ env:
   # Single Action SHA for every review step (D10 / #532). Bump here only;
   # every `uses: alexhawat/mergeCraft@…` below must match — enforced by
   # `make action-pin-check`.
-  MERGECRAFT_ACTION_SHA: "a6c6abab44ef9037ecfdeb3804b6a4d3ffe430e8"
+  MERGECRAFT_ACTION_SHA: "3f6f303087ab9aba6b68bee4321fa0205c4841bd"
 
 concurrency:
   # pull_request_target resolves github.ref to the default branch; key on PR number
@@ -751,7 +751,7 @@ jobs:
         id: mergecraft_opencode_go
         continue-on-error: true
         # Match env.MERGECRAFT_ACTION_SHA (make action-pin-check). See CHANGELOG.md for history.
-        uses: alexhawat/mergeCraft@a6c6abab44ef9037ecfdeb3804b6a4d3ffe430e8
+        uses: alexhawat/mergeCraft@3f6f303087ab9aba6b68bee4321fa0205c4841bd
 
         with:
           prompt: ${{ steps.prompt.outputs.text }}
@@ -1020,7 +1020,7 @@ jobs:
         id: mergecraft_codex
         continue-on-error: true
         # Match env.MERGECRAFT_ACTION_SHA (make action-pin-check). See CHANGELOG.md for history.
-        uses: alexhawat/mergeCraft@a6c6abab44ef9037ecfdeb3804b6a4d3ffe430e8
+        uses: alexhawat/mergeCraft@3f6f303087ab9aba6b68bee4321fa0205c4841bd
 
         with:
           prompt: ${{ needs.review.outputs.prompt }}
@@ -1448,7 +1448,7 @@ jobs:
         id: mergecraft_claude
         continue-on-error: true
         # Match env.MERGECRAFT_ACTION_SHA (make action-pin-check). See CHANGELOG.md for history.
-        uses: alexhawat/mergeCraft@a6c6abab44ef9037ecfdeb3804b6a4d3ffe430e8
+        uses: alexhawat/mergeCraft@3f6f303087ab9aba6b68bee4321fa0205c4841bd
 
         with:
           prompt: ${{ needs.review.outputs.prompt }}
@@ -1717,7 +1717,7 @@ jobs:
         # Advisory: a failed Sonnet review must not fail the workflow run.
         continue-on-error: true
         # Same mandatory full-SHA pin as the cascade rungs — keep in lockstep.
-        uses: alexhawat/mergeCraft@a6c6abab44ef9037ecfdeb3804b6a4d3ffe430e8 # env.MERGECRAFT_ACTION_SHA / digest commit / pin 10
+        uses: alexhawat/mergeCraft@3f6f303087ab9aba6b68bee4321fa0205c4841bd # env.MERGECRAFT_ACTION_SHA / digest commit / pin 10
         with:
           # The same composed prompt the cascade used (PR number, base ref, CI
           # outcome) — repo-controlled values only.
@@ -1981,7 +1981,7 @@ jobs:
         # `check-part` below decides whether that was the only reason.
         continue-on-error: true
         # Same mandatory full-SHA pin as the cascade rungs — keep in lockstep.
-        uses: alexhawat/mergeCraft@a6c6abab44ef9037ecfdeb3804b6a4d3ffe430e8 # env.MERGECRAFT_ACTION_SHA / digest commit / pin 10
+        uses: alexhawat/mergeCraft@3f6f303087ab9aba6b68bee4321fa0205c4841bd # env.MERGECRAFT_ACTION_SHA / digest commit / pin 10
         with:
           prompt: ${{ steps.prompt.outputs.payload }}
           timeout: ${{ env.MERGECRAFT_REVIEW_ATTEMPT_TIMEOUT_MINUTES }}m

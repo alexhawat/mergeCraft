@@ -7,58 +7,6 @@ description: Set up, run, and troubleshoot mergeCraft — the BYOK AI PR review 
   mcp serve, or debug a failing mergeCraft workflow.
 compatibility: Requires uv; gh CLI optional
 ---
-## OpenCode install
-
-OpenCode reads skills from ``.opencode/skills/``, ``.agents/skills/``, and
-``.claude/skills/``. It also supports commands (``.opencode/commands/``),
-subagents (``.opencode/agents/``), and plugins (``.opencode/plugins/``).
-
-mergeCraft ships a first-class OpenCode integration under
-``integrations/opencode/``: slash commands (``/mergecraft/review`` and its
-engine variants), a read-only ``mergecraft/reviewer`` subagent, a
-``mergecraft/fixer`` subagent for the review-only loop, and a plugin that
-registers the public MCP server, the commands, the agent, and the skill
-automatically.
-
-Install it in one step:
-
-```bash
-# experimental command
-mergecraft opencode install
-```
-
-The installer copies commands, subagents, and the plugin into ``.opencode/``,
-writes the ``mcp.servers.mergecraft`` block, and sets ``harness: opencode``.
-The experimental ``mergecraft opencode doctor --strict`` verifies the result. Manual
-alternative:
-
-```bash
-git clone --depth 1 https://github.com/alexhawat/mergeCraft /tmp/mergecraft-src
-mkdir -p .opencode
-cp -R /tmp/mergecraft-src/integrations/opencode/commands .opencode/
-cp -R /tmp/mergecraft-src/integrations/opencode/agents   .opencode/
-cp -R /tmp/mergecraft-src/integrations/opencode/plugins  .opencode/
-mkdir -p .opencode/skills
-cp -R /tmp/mergecraft-src/skills/opencode/mergecraft .opencode/skills/mergecraft
-rm -rf /tmp/mergecraft-src
-```
-
-Then add the ``mcp.servers.mergecraft`` block from
-``integrations/opencode/opencode.jsonc`` to your ``opencode.jsonc``. OpenCode
-V2 nests servers under ``mcp.servers`` and uses ``disabled`` (not the V1
-top-level ``mcp`` map with ``enabled``). Or let the CLI write it:
-
-```bash
-opencode mcp add mergecraft -- mergecraft mcp serve --role public --transport stdio  # experimental command
-opencode mcp list
-```
-
-``/mergecraft/review`` defaults to the native reviewer subagent (no mergecraft
-provider tokens). ``/mergecraft/review-deep`` runs the full engine —
-deterministic analyzers, JEV screen, verifier, and evidence packet. JEV is
-configured in ``.mergecraft/config.yaml`` (``jev.enabled``) and Logfire with
-``mergecraft auth logfire``; when a Logfire token is present the plugin also
-traces native reviews. See ``docs/opencode.md``.
 # mergeCraft
 
 mergeCraft is an AI-powered PR reviewer: a GitHub Action plus a Python CLI
@@ -119,7 +67,9 @@ a read-only verifier; typed findings drive inline comments and the
 
 ## Standalone installation links
 
-Install the generated `skills/<harness>/mergecraft/SKILL.md` package. The raw
+Install the generated `skills/shared/mergecraft/SKILL.md` package. OpenCode and
+Hermes have their own packages, attached to each release as
+`mergecraft-skill-<harness>.tar.gz`. The raw
 `skills/mergecraft/SKILL.md` is a generator template; replace a copied template
 with the generated package to repair relative links. Documentation links use the
 `v0.1.0a9` release tag, the release this checklist installs. Release

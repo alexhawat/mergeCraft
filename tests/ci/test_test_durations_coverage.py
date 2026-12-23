@@ -1,15 +1,13 @@
-"""``.test_durations`` stays committable and its coverage check is correct (#1364).
+"""The durations checker's id-coverage and marker rules stay correct (#1364).
 
-The full collection-based coverage check (at least 95% of unit-lane ids have a
-timing) takes about 35 s, so it runs once in the static tier via
-``make test-durations-check`` (part of ``make ci-static``) rather than here, where
-every test shard would repeat it. These tests are cheap and stay in the unit lane.
+Since the durations file is an untracked CI cache, the full collection-based
+95% check runs in ``test-durations.yml``; these cheap unit tests cover the pure
+helpers the checker and workflow rely on.
 """
 
 from __future__ import annotations
 
 import importlib.util
-import json
 from typing import Any
 
 from tests.ci.workflow_support import REPO_ROOT
@@ -23,11 +21,6 @@ def _script() -> Any:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-def test_committed_durations_embed_no_security_scanner_suppression_marker() -> None:
-    ids = sorted(json.loads((REPO_ROOT / ".test_durations").read_text(encoding="utf-8")))
-    assert _script().unsafe_ids(ids) == []
 
 
 def test_unsafe_ids_flags_scanner_markers() -> None:

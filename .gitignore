@@ -74,6 +74,10 @@ scripts/node_modules/
 # Regenerable verifier/tool output (never source of truth)
 /evidence/
 
+# Regenerated CI shard cache and release-built LLM bundle (not tracked; D18/D19)
+.test_durations
+llms-full.txt
+
 # Ephemeral local convergence replay artifacts (not baselines)
 evals/results/structural-replay-convergence-*.json
 
@@ -94,6 +98,7 @@ evals/results/structural-replay-convergence-*.json
 # content under .mergecraft/ stays tracked via the negations below.
 /.mergecraft/*
 !/.mergecraft/config.yaml
+!/.mergecraft/split-sizing.json
 !/.mergecraft/approved-feedback.json
 !/.mergecraft/learnings.md
 !/.mergecraft/xrepo-learnings.md

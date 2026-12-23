@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Guard: ``.test_durations`` must cover collected test ids and stay committable.
+"""Guard: the regenerated ``.test_durations`` cache must cover collected test ids.
 
 Least-duration sharding treats a case with no recorded duration as average, so a
 stale file silently unbalances the CI shards. This collects the unit lane's
 selection (nothing executes) and fails when under 95% of ids have a timing, or
 when any recorded id carries a security-scanner suppression marker (those ids
 would trip the repo's own self-silencing analyzer; give such parametrized cases
-explicit short ``ids=``).
+explicit short ``ids=``). ``test-durations.yml`` runs it on the regenerated
+cache before saving it.
 
 Module: scripts.check_test_durations
 Depends: json, subprocess, mergecraft.analyzers
@@ -14,7 +15,7 @@ Depends: json, subprocess, mergecraft.analyzers
 Exports:
     unsafe_ids — ids that embed a security-scanner suppression marker.
     coverage — fraction of ids with a recorded duration.
-    main — CLI entry (``make test-durations-check``).
+    main — CLI entry (``make test-durations-check`` or ``test-durations.yml``).
 """
 
 from __future__ import annotations
@@ -85,7 +86,7 @@ def main() -> int:
     ratio = coverage(ids, known)
     print(f".test_durations covers {len(ids & known)}/{len(ids)} collected ids ({ratio:.1%})")
     if ratio < MIN_COVERAGE:
-        print("Run `make test-durations` and commit the file.")
+        print("The regenerated `.test_durations` cache does not meet the 95% coverage rule.")
         return 1
     return 0
 
