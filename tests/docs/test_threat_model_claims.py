@@ -103,7 +103,7 @@ def test_enforcing_functions_have_a_product_caller() -> None:
 def test_named_tests_exist() -> None:
     refs = _TEST.findall(_controls_table())
     assert refs, "controls table names no tests"
-    for path, name in refs:
+    for path, _name in refs:
         test_file = REPO_ROOT / path
         assert test_file.is_file(), f"{path} does not exist"
         assert test_file.stat().st_size > 0
