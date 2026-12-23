@@ -88,7 +88,7 @@ tracing = [
 dev = [
     "pytest==9.2.0",
     "pytest-asyncio==1.5.0",
-    "ruff==0.17.7",
+    "ruff==0.17.8",
     "pytest-xdist==3.9.0",
     "mypy==2.5.0",
     "pre-commit==4.7.0",
