@@ -9,9 +9,9 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
-from mergecraft.enterprise.audit import DEFAULT_AUDIT_REL
-
 # D10: explicit line — not a broad ``/.mergecraft/*`` blanket for consumer repos.
+# D5: the writer/module are removed, but init keeps ignoring the legacy path.
+DEFAULT_AUDIT_REL = Path(".mergecraft") / "audit.jsonl"
 AUDIT_JSONL_GITIGNORE_LINE = DEFAULT_AUDIT_REL.as_posix()
 
 
