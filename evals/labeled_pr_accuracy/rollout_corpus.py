@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final, cast
@@ -24,6 +25,7 @@ def _split_review() -> Any:
         if spec is None or spec.loader is None:
             raise RolloutValidationError("cannot load scripts/split_review.py")
         module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
         spec.loader.exec_module(module)
         _SPLIT_REVIEW = module
     return _SPLIT_REVIEW
