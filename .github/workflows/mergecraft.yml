@@ -2107,9 +2107,11 @@ jobs:
             echo "MERGECRAFT_TRUSTED_EOF"
             echo "schema<<MERGECRAFT_SCHEMA_EOF"
             cat "${root}/integration-schema.json"
+            printf '\n'
             echo "MERGECRAFT_SCHEMA_EOF"
             echo "payload<<MERGECRAFT_PAYLOAD_EOF"
             cat "${root}/integration-payload.json"
+            printf '\n'
             echo "MERGECRAFT_PAYLOAD_EOF"
           } >> "${GITHUB_OUTPUT}"
       - name: mergeCraft PR integration review (OpenCode Go DeepSeek V4.1 Flash)

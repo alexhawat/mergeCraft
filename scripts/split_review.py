@@ -133,6 +133,7 @@ INTEGRATION_MANIFEST_KIND: Final = "mergecraft-split-manifest"
 MAX_INTEGRATION_RESULT_BYTES: Final = 100_000
 MAX_INTEGRATION_PROMPT_BYTES: Final = 200_000
 MAX_INTEGRATION_SCHEMA_BYTES: Final = 60_000
+MAX_INTEGRATION_PAYLOAD_BYTES: Final = 100_000
 _INTEGRATION_STATUSES: Final = ("ok", "problem", "cannot_tell")
 _INTEGRATION_RESULT_KEYS: Final = frozenset(
     {
@@ -498,7 +499,7 @@ def integration_payload(prompt: str, *, pr_number: int) -> str:
     if not isinstance(prompt, str) or not prompt:
         msg = "integration payload requires a prompt"
         raise SplitReviewError(msg)
-    return _canonical_json(
+    encoded = _canonical_json(
         {
             "~mergecraft": True,
             "version": "0.1.0",
@@ -511,6 +512,14 @@ def integration_payload(prompt: str, *, pr_number: int) -> str:
             },
         }
     )
+    payload_bytes = len(encoded.encode("utf-8"))
+    if payload_bytes > MAX_INTEGRATION_PAYLOAD_BYTES:
+        msg = (
+            f"the integration Action payload is too large ({payload_bytes} bytes, "
+            f"limit {MAX_INTEGRATION_PAYLOAD_BYTES})"
+        )
+        raise SplitReviewError(msg)
+    return encoded
 
 
 def integration_record(
@@ -632,7 +641,7 @@ def _check_expected_answers(
     if payload.get("request_digest") != request.get("request_digest"):
         incomplete.append("the integration result does not echo the trusted request digest")
     verdict = payload.get("verdict")
-    if verdict not in {"approve", "request_changes"}:
+    if not isinstance(verdict, str) or verdict not in ("approve", "request_changes"):
         incomplete.append("the integration result is malformed: verdict is unknown")
     elif verdict == "request_changes":
         objections.append("the integration run requested changes")

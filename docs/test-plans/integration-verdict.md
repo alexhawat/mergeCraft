@@ -28,6 +28,9 @@ credential or external message is used.
 | A promotion accepts only the newest split run whose plan, integration, verdict and approval gate jobs all succeeded | `tests/ci/test_split_review.py::test_both_the_verdict_and_the_gate_must_have_passed` | `split_review.accepted_run` | Missing, failed or skipped integration job rejects the run alongside verdict/gate cases |
 | The current integration job result is required independently of the downloaded artifact, including same manifest/head with changed part findings | `tests/ci/test_split_review.py::test_verdict_requires_the_current_integration_job_to_have_succeeded`, `test_verdict_rejects_stale_integration_artifact_after_part_findings_change` | `python -I scripts/split_review.py verdict` subprocess with fake `gh` | Failure/skipped/cancelled/empty job result returns neutral with no review even with a clean artifact; stale artifact after findings change returns neutral with no review |
 | Serialized integration files and Action payload stay within byte ceilings and echo the request digest | `tests/ci/test_split_review.py::test_integration_input_cli_writes_bounded_serialized_files_and_payload` | `python -I scripts/split_review.py integration-input` / `integration-payload` | Written schema/prompt byte lengths equal validated bounds and parse back; request digest is schema const; payload event carries PR number and prompt |
+| The real integration staging shell writes standalone GITHUB_OUTPUT delimiters with valid schema and payload JSON | `tests/ci/test_split_review.py::test_workflow_staging_shell_emits_standalone_delimiters_and_valid_json` | Actual workflow staging step `run` shell through bash with synthetic plan/part artifacts | Exact heredoc header/delimiter lines, parsed schema/payload JSON, request digest const, PR event, sha256 listing and payload byte bound |
+| The JSON-wrapped Action payload is bounded below 100000 bytes even when escaping inflates a shorter prompt | `tests/ci/test_split_review.py::test_integration_payload_bound_applies_after_json_wrapping` | `split_review.integration_payload` | Normal prepared prompt fits; escaped prompt within raw limit but over wrapped payload limit raises a payload-size error |
+| Non-string malformed integration verdict values stay neutral without raising | `tests/ci/test_split_review.py::test_malformed_integration_verdict_types_stay_neutral` | `split_review.check_integration`, `combine` | List/dict/int/None verdict values record a malformed reason and neutral verdict |
 
 ## Amendments
 
@@ -48,6 +51,12 @@ credential or external message is used.
   writes canonical serialized schema/prompt files whose actual byte sizes match the
   checked ceilings, and tests cover same manifest/head staleness after part findings
   change.
+- Pre-push verification fix: the integration staging shell emits an explicit newline
+  before each heredoc delimiter so compact single-line schema and payload JSON stay
+  valid GITHUB_OUTPUT values; a regression executes the real workflow shell and
+  parses the delimiters. The JSON-wrapped Action payload is capped at 100000 bytes
+  after escaping, and malformed non-string integration verdict values are rejected
+  as neutral instead of raising.
 
 ## Reconciliation
 
