@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 from urllib.parse import urlparse
 
@@ -51,6 +52,30 @@ _TERMINAL_STATUSES = frozenset(
 _POLL_INTERVAL_S = 5.0
 _DEFAULT_CLOUD_MODEL = "composer-2"
 _TRUST_TIERS = frozenset({"trusted", "untrusted"})
+_PULL_REQUEST_MENTION_RE = re.compile(r"pull request\s*#\s*\d+", re.IGNORECASE)
+
+
+def _known_non_pr_action_event(ctx: AgentRunContext) -> bool:
+    """True for native Action events that carry no pull-request binding."""
+    payload = ctx.payload
+    event = payload.get("event") if isinstance(payload, dict) else getattr(payload, "event", None)
+    if not isinstance(event, dict):
+        return False
+    trigger = event.get("trigger")
+    known_non_pr = trigger == "workflow_dispatch" or (
+        trigger == "unknown" and event.get("authorPermission") == "write"
+    )
+    if not known_non_pr:
+        return False
+    texts: list[str] = []
+    if isinstance(payload, dict):
+        prompt = payload.get("prompt")
+        if isinstance(prompt, str):
+            texts.append(prompt)
+    inputs = event.get("inputs")
+    if isinstance(inputs, dict):
+        texts.extend(item for item in inputs.values() if isinstance(item, str))
+    return all(_PULL_REQUEST_MENTION_RE.search(text) is None for text in texts)
 
 
 def _pull_request_refusal(ctx: AgentRunContext) -> str | None:
@@ -69,7 +94,7 @@ def _pull_request_refusal(ctx: AgentRunContext) -> str | None:
     is_pr = payload_event_is_pr(ctx)
     if is_pr is True:
         return "cursor run refused: Cursor Cloud does not review pull requests"
-    if is_pr is None:
+    if is_pr is None and not _known_non_pr_action_event(ctx):
         return (
             "cursor run refused: whether this run is bound to a pull request could not be "
             "determined"

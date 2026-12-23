@@ -839,6 +839,11 @@ def codex_isolation_config() -> TomlTable:
     }
 
 
+def render_codex_config(config: TomlTable) -> str:
+    """Render a Codex config table to TOML text with a trailing newline."""
+    return "\n".join(_render_toml(config)) + "\n"
+
+
 def _add_read_only_mcp_network_profile(config: TomlTable) -> None:
     profile = CODEX_REVIEW_PERMISSION_PROFILE
     config["default_permissions"] = profile
@@ -911,7 +916,7 @@ def write_mcp_config(
         _add_mcp_server_table(config, ctx)
 
     config_path = codex_home / "config.toml"
-    config_path.write_text("\n".join(_render_toml(config)) + "\n", encoding="utf-8")
+    config_path.write_text(render_codex_config(config), encoding="utf-8")
     return str(config_path)
 
 

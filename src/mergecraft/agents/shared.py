@@ -592,10 +592,14 @@ def payload_shell_mode(ctx: AgentRunContext) -> str:
     return str(shell or "restricted")
 
 
+def _event_payload(ctx: AgentRunContext) -> Any:
+    payload = ctx.payload
+    return payload.get("event") if isinstance(payload, dict) else getattr(payload, "event", None)
+
+
 def payload_event_branch(ctx: AgentRunContext) -> str | None:
     """Read PR head branch from dict or dataclass event payloads."""
-    payload = ctx.payload
-    event = payload.get("event") if isinstance(payload, dict) else getattr(payload, "event", None)
+    event = _event_payload(ctx)
     if isinstance(event, dict):
         branch = event.get("branch")
     elif event is not None:
@@ -607,42 +611,15 @@ def payload_event_branch(ctx: AgentRunContext) -> str | None:
     return None
 
 
-_PULL_REQUEST_MENTION_RE: re.Pattern[str] = re.compile(r"pull request\s*#\s*\d+", re.IGNORECASE)
-
-
-def _event_payload(ctx: AgentRunContext) -> Any:
-    payload = ctx.payload
-    return payload.get("event") if isinstance(payload, dict) else getattr(payload, "event", None)
-
-
 def payload_event_is_pr(ctx: AgentRunContext) -> bool | None:
-    """Return whether the payload event is a pull request, or ``None`` if unknown."""
-    payload = ctx.payload
+    """Return the payload event's explicit ``is_pr`` flag, or ``None`` if absent."""
     event = _event_payload(ctx)
     if isinstance(event, dict):
         value = event.get("is_pr")
-        if isinstance(value, bool):
-            return value
-        trigger = event.get("trigger")
-        known_non_pr = trigger == "workflow_dispatch" or (
-            trigger == "unknown" and event.get("authorPermission") == "write"
-        )
-        if known_non_pr:
-            texts: list[str] = []
-            if isinstance(payload, dict):
-                prompt = payload.get("prompt")
-                if isinstance(prompt, str):
-                    texts.append(prompt)
-            inputs = event.get("inputs")
-            if isinstance(inputs, dict):
-                texts.extend(item for item in inputs.values() if isinstance(item, str))
-            if any(_PULL_REQUEST_MENTION_RE.search(text) is not None for text in texts):
-                return None
-            return False
+    elif event is None:
         return None
-    if event is None:
-        return None
-    value = getattr(event, "is_pr", None)
+    else:
+        value = getattr(event, "is_pr", None)
     return value if isinstance(value, bool) else None
 
 

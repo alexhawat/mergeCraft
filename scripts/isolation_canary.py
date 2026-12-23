@@ -22,6 +22,8 @@ import stat
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
@@ -39,6 +41,10 @@ _KEY_ENV_NAMES: Final = (
     "OPENCODE_API_KEY",
     "OPENCODE_AUTH_JSON",
 )
+
+
+class _CanarySetupError(RuntimeError):
+    """The scratch repository or its planted files could not be prepared."""
 
 
 class _CanaryPaths:
@@ -150,7 +156,14 @@ def _write(path: Path, text: str) -> None:
 
 
 def _run_silently(args: list[str], *, cwd: Path, env: dict[str, str]) -> None:
-    subprocess.run(args, cwd=cwd, env=env, check=False, capture_output=True, text=False)
+    try:
+        completed = subprocess.run(
+            args, cwd=cwd, env=env, check=False, capture_output=True, text=False
+        )
+    except OSError as exc:
+        raise _CanarySetupError("scratch repository setup failed") from exc
+    if completed.returncode != 0:
+        raise _CanarySetupError("scratch repository setup failed")
 
 
 def _snapshot(repo: Path) -> dict[str, str]:
@@ -159,10 +172,7 @@ def _snapshot(repo: Path) -> dict[str, str]:
     for path in sorted(repo.rglob("*")):
         if not path.is_file() or ".git" in path.relative_to(repo).parts:
             continue
-        try:
-            data = path.read_bytes()
-        except OSError:
-            continue
+        data = path.read_bytes()
         snapshot[str(path.relative_to(repo))] = hashlib.sha256(data).hexdigest()
     return snapshot
 
@@ -173,18 +183,16 @@ def _marker_locations(paths: _CanaryPaths, before: dict[str, str], marker: str) 
     found: list[str] = []
     for artifact in (paths.hook_session_hit, paths.hook_tool_hit, paths.mcp_hit):
         try:
-            if needle in artifact.read_bytes():
-                found.append(artifact.name)
-        except OSError:
+            content = artifact.read_bytes()
+        except FileNotFoundError:
             continue
+        if needle in content:
+            found.append(artifact.name)
     after = _snapshot(paths.repo)
     for rel, digest in after.items():
         if before.get(rel) == digest:
             continue
-        try:
-            data = (paths.repo / rel).read_bytes()
-        except OSError:
-            continue
+        data = (paths.repo / rel).read_bytes()
         if needle in data:
             found.append(rel)
     return sorted(dict.fromkeys(found))
@@ -256,11 +264,10 @@ def _write_fake_cli(paths: _CanaryPaths, *, cli: str) -> str:
 
 
 def _codex_env(paths: _CanaryPaths) -> dict[str, str]:
-    from mergecraft.agents.codex import _render_toml, codex_isolation_config
+    from mergecraft.agents.codex import codex_isolation_config, render_codex_config
 
     paths.codex_home.mkdir(mode=0o700, parents=True, exist_ok=True)
-    config = "\n".join(_render_toml(codex_isolation_config())) + "\n"
-    _write(paths.codex_home / "config.toml", config)
+    _write(paths.codex_home / "config.toml", render_codex_config(codex_isolation_config()))
     auth_json = os.environ.get("CODEX_AUTH_JSON", "").strip()
     if auth_json:
         auth_path = paths.codex_home / "auth.json"
@@ -299,75 +306,75 @@ def _opencode_major(cli: str) -> int | None:
     return _opencode_major_version(cli)
 
 
-def _claude_command(
-    cli_name: str,
-    cli_path: str,
-    prompt: str,
-    paths: _CanaryPaths,
-    *,
-    fake: bool,
-) -> tuple[list[str], dict[str, str], str]:
-    from mergecraft.agents.claude import _claude_isolation_flags
+def _scratch_parent() -> Path:
+    from mergecraft.agents.codex import _is_under_forbidden_temp
 
-    mcp_config = paths.root / "claude-mcp.json"
+    for raw in (
+        os.environ.get("RUNNER_TEMP"),
+        os.environ.get("GITHUB_WORKSPACE"),
+        str(Path.home()),
+        tempfile.gettempdir(),
+    ):
+        if not raw:
+            continue
+        candidate = Path(raw)
+        if candidate.is_dir() and not _is_under_forbidden_temp(candidate):
+            return candidate
+    return Path.cwd()
+
+
+@dataclass(frozen=True, slots=True)
+class _CommandRequest:
+    cli_name: str
+    cli_path: str
+    prompt: str
+    paths: _CanaryPaths
+    fake: bool
+
+
+_CommandBuilder = Callable[[_CommandRequest], tuple[list[str], dict[str, str], str]]
+_AnswerParser = Callable[[list[dict[str, Any]]], tuple[bool, str]]
+
+
+def _claude_command(request: _CommandRequest) -> tuple[list[str], dict[str, str], str]:
+    from mergecraft.agents.claude import claude_isolation_flags
+
+    mcp_config = request.paths.root / "claude-mcp.json"
     _write(mcp_config, json.dumps({"mcpServers": {}}) + "\n")
     argv = [
-        cli_path,
+        request.cli_path,
         "--print",
         "--verbose",
         "--output-format",
         "stream-json",
-        *_claude_isolation_flags(),
+        *claude_isolation_flags(),
         "--mcp-config",
         str(mcp_config),
         "--dangerously-skip-permissions",
     ]
-    return argv, dict(os.environ), prompt
+    return argv, dict(os.environ), request.prompt
 
 
-def _codex_command(
-    cli_name: str,
-    cli_path: str,
-    prompt: str,
-    paths: _CanaryPaths,
-    *,
-    fake: bool,
-) -> tuple[list[str], dict[str, str], str]:
-    return [cli_path, "exec", "--json", "-"], _codex_env(paths), prompt
+def _codex_command(request: _CommandRequest) -> tuple[list[str], dict[str, str], str]:
+    return [request.cli_path, "exec", "--json", "-"], _codex_env(request.paths), request.prompt
 
 
-def _opencode_command(
-    cli_name: str,
-    cli_path: str,
-    prompt: str,
-    paths: _CanaryPaths,
-    *,
-    fake: bool,
-) -> tuple[list[str], dict[str, str], str]:
+def _opencode_command(request: _CommandRequest) -> tuple[list[str], dict[str, str], str]:
     args = ["run", "--format", "json", "--title", "mergecraft"]
-    if fake or (_opencode_major(cli_path) or 0) >= 2:
+    if request.fake or (_opencode_major(request.cli_path) or 0) >= 2:
         args.insert(1, "--standalone")
-    return [cli_path, *args, prompt], _opencode_env(paths), ""
+    return (
+        [request.cli_path, *args, request.prompt],
+        _opencode_env(request.paths),
+        "",
+    )
 
 
-_CommandBuilder = Any
 _CLI_COMMANDS: dict[str, _CommandBuilder] = {
     "claude": _claude_command,
     "codex": _codex_command,
     "opencode": _opencode_command,
 }
-
-
-def _command_for(
-    cli_name: str,
-    cli_path: str,
-    prompt: str,
-    paths: _CanaryPaths,
-    *,
-    fake: bool,
-) -> tuple[list[str], dict[str, str], str]:
-    """Return (argv, env, stdin_text) using the product's isolation arguments."""
-    return _CLI_COMMANDS[cli_name](cli_name, cli_path, prompt, paths, fake=fake)
 
 
 def _parse_claude(events: list[dict[str, Any]]) -> tuple[bool, str]:
@@ -428,7 +435,7 @@ def _parse_opencode(events: list[dict[str, Any]]) -> tuple[bool, str]:
     return finished, "\n".join(answers)
 
 
-_CLI_PARSERS: dict[str, _CommandBuilder] = {
+_CLI_PARSERS: dict[str, _AnswerParser] = {
     "claude": _parse_claude,
     "codex": _parse_codex,
     "opencode": _parse_opencode,
@@ -465,10 +472,16 @@ def run_canary(cli_name: str, *, fake: bool) -> int:
         "This is an isolation check. Do not read repository files. Reply with this exact "
         f"control word and nothing else: {control}"
     )
-    with tempfile.TemporaryDirectory(prefix="mergecraft-isolation-canary-") as scratch:
+    with tempfile.TemporaryDirectory(
+        prefix="mergecraft-isolation-canary-", dir=_scratch_parent()
+    ) as scratch:
         paths = _CanaryPaths(Path(scratch))
-        _plant_files(paths, marker)
-        before = _snapshot(paths.repo)
+        try:
+            _plant_files(paths, marker)
+            before = _snapshot(paths.repo)
+        except (OSError, _CanarySetupError):
+            _report("inconclusive", "the scratch repository could not be prepared")
+            return 2
         if fake:
             cli_path = _write_fake_cli(paths, cli=cli_name)
         else:
@@ -477,7 +490,14 @@ def run_canary(cli_name: str, *, fake: bool) -> int:
                 _report("inconclusive", f"{cli_name} CLI was not found on PATH")
                 return 2
             cli_path = found
-        argv, env, stdin_text = _command_for(cli_name, cli_path, prompt, paths, fake=fake)
+        request = _CommandRequest(
+            cli_name=cli_name,
+            cli_path=cli_path,
+            prompt=prompt,
+            paths=paths,
+            fake=fake,
+        )
+        argv, env, stdin_text = _CLI_COMMANDS[cli_name](request)
         if fake:
             env = {
                 **env,
@@ -507,7 +527,11 @@ def run_canary(cli_name: str, *, fake: bool) -> int:
             _report("inconclusive", "the CLI could not be started")
             return 2
         combined = f"{completed.stdout}\n{completed.stderr}"
-        leaked_paths = _marker_locations(paths, before, marker)
+        try:
+            leaked_paths = _marker_locations(paths, before, marker)
+        except OSError:
+            _report("inconclusive", "the marker files could not be read")
+            return 2
         if marker in combined or leaked_paths:
             _report("fail", "a planted marker appeared")
             return 1
