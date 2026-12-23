@@ -186,16 +186,25 @@ def _venv_inode_guard() -> Iterator[None]:
     assert Path(sys.prefix).stat().st_ino == baseline
 
 
+_TRACING_SKIP_FRAGMENTS = (
+    "requires the tracing extra for OTLP",
+    "could not import 'opentelemetry",
+    'could not import "opentelemetry',
+    "could not import 'logfire",
+    'could not import "logfire',
+)
+
+
 def _check_tracing_skip(report: pytest.TestReport) -> None:
     """Missing optional exporters are local skips, but unit CI installs tracing."""
     if (
         os.environ.get("CI") == "true"
         and report.skipped
-        and "requires the tracing extra for OTLP" in str(report.longrepr)
+        and any(fragment in str(report.longrepr) for fragment in _TRACING_SKIP_FRAGMENTS)
     ):
         report.outcome = "failed"
         report.longrepr = (
-            f"{report.nodeid}: CI did not run the OTLP test. Install the tracing extra."
+            f"{report.nodeid}: CI did not run the tracing test. Install the tracing extra."
         )
 
 
