@@ -968,11 +968,18 @@ class ReservationStore:
         repository = str(head["repository"])
         change_id = str(head["change_id"])
         head_sha = str(head["head_sha"])
+        launch = conn.execute(
+            "SELECT plan_digest FROM launches WHERE launch_id = ?", (row["launch_id"],)
+        ).fetchone()
+        assert launch is not None
         return {
             "schema_version": SCHEMA_VERSION,
             "kind": "mergecraft-split-reservation-admission",
             "admitted": True,
             "idempotent": idempotent,
+            "repository": repository,
+            "change_id": change_id,
+            "plan_digest": str(launch["plan_digest"]),
             "reservation_id": str(row["reservation_id"]),
             "launch_id": str(row["launch_id"]),
             "head_sha": head_sha,
@@ -980,6 +987,9 @@ class ReservationStore:
             "part": row["part"],
             "retry": str(row["kind"]) == "retry",
             "execution_attempt": int(row["execution_attempt"]),
+            "run_id": str(row["run_id"]),
+            "run_attempt": str(row["run_attempt"]),
+            "job": str(row["job"]),
             "state": str(row["state"]),
             "max_runs": int(head["max_runs"]),
             "effective_concurrency": int(head["effective_concurrency"]),
@@ -1056,7 +1066,15 @@ class ReservationStore:
             response = {
                 "schema_version": SCHEMA_VERSION,
                 "kind": "mergecraft-split-reservation-completion",
+                "repository": repository,
+                "change_id": change_id,
+                "head_sha": head_sha,
+                "launch_id": str(admission["launch_id"]),
+                "plan_digest": str(admission["plan_digest"]),
                 "reservation_id": reservation_id,
+                "run_id": run_id,
+                "run_attempt": run_attempt,
+                "job": job,
                 "state": "completed",
                 "outcome": outcome,
                 "active_leases": self._active(conn, repository, change_id, head_sha),
@@ -1142,6 +1160,15 @@ class ReservationStore:
             response = {
                 "schema_version": SCHEMA_VERSION,
                 "kind": "mergecraft-split-reservation-throttle",
+                "repository": repository,
+                "change_id": change_id,
+                "head_sha": head_sha,
+                "launch_id": launch_id,
+                "part": part,
+                "run_id": run_id,
+                "run_attempt": run_attempt,
+                "job": job,
+                "execution_attempt": execution_attempt,
                 "changed": before != after,
                 "effective_concurrency": after,
                 "previous_concurrency": before,

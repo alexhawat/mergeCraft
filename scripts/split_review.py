@@ -4020,6 +4020,120 @@ def _reservation_client_from_env() -> ReservationClient:
     return ReservationClient(url, audience)
 
 
+def _repository_from_change_id(change_id: object) -> str:
+    if isinstance(change_id, str) and "#" in change_id:
+        return change_id.rsplit("#", 1)[0]
+    return ""
+
+
+def _validated_begin_admission(
+    response: object,
+    *,
+    plan: Mapping[str, Any],
+    reservation: Mapping[str, Any],
+    kind: str,
+    part: int | None,
+    execution_attempt: int,
+    run_id: str,
+    run_attempt: str,
+    job: str,
+) -> dict[str, Any]:
+    """Return a begin response only when its explicit grant matches every request id."""
+    if not isinstance(response, Mapping):
+        msg = "the reservation service returned a malformed admission response"
+        raise SplitReviewError(msg)
+    expected_kind = "retry" if execution_attempt == 2 else kind
+    expected_retry = execution_attempt == 2
+    reservation_id = response.get("reservation_id")
+    change_id = plan.get("change_id")
+    if (
+        response.get("schema_version") != RESERVATION_SCHEMA_VERSION
+        or response.get("kind") != "mergecraft-split-reservation-admission"
+        or response.get("admitted") is not True
+        or response.get("state") != "active"
+        or not isinstance(reservation_id, str)
+        or not reservation_id.strip()
+        or response.get("repository") != _repository_from_change_id(change_id)
+        or response.get("change_id") != change_id
+        or response.get("plan_digest") != reservation.get("plan_digest")
+        or response.get("head_sha") != plan.get("head_sha")
+        or response.get("launch_id") != reservation.get("launch_id")
+        or response.get("reservation_kind") != expected_kind
+        or response.get("part") != part
+        or response.get("retry") is not expected_retry
+        or response.get("execution_attempt") != execution_attempt
+        or response.get("run_id") != run_id
+        or response.get("run_attempt") != run_attempt
+        or response.get("job") != job
+    ):
+        msg = "the reservation service returned an admission that does not match the active reservation"
+        raise SplitReviewError(msg)
+    return dict(response)
+
+
+def _validated_completion_response(
+    response: object, *, lease: Mapping[str, Any], outcome: str
+) -> dict[str, Any]:
+    """Return a completion response only when it completed the matching lease."""
+    if not isinstance(response, Mapping):
+        msg = "the reservation service returned a malformed completion response"
+        raise SplitReviewError(msg)
+    if (
+        response.get("schema_version") != RESERVATION_SCHEMA_VERSION
+        or response.get("kind") != "mergecraft-split-reservation-completion"
+        or response.get("repository") != _repository_from_change_id(lease.get("change_id"))
+        or response.get("change_id") != lease.get("change_id")
+        or response.get("head_sha") != lease.get("head_sha")
+        or response.get("launch_id") != lease.get("launch_id")
+        or response.get("plan_digest") != lease.get("plan_digest")
+        or response.get("state") != "completed"
+        or response.get("outcome") != outcome
+        or response.get("reservation_id") != lease.get("reservation_id")
+        or response.get("run_id") != lease.get("run_id")
+        or response.get("run_attempt") != lease.get("run_attempt")
+        or response.get("job") != lease.get("job")
+    ):
+        msg = "the reservation service returned a completion that does not match the active lease"
+        raise SplitReviewError(msg)
+    return dict(response)
+
+
+def _validated_throttle_response(response: object, *, lease: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a throttle response only when it matches the active lease identifiers."""
+    if not isinstance(response, Mapping):
+        msg = "the reservation service returned a malformed throttle response"
+        raise SplitReviewError(msg)
+    effective = response.get("effective_concurrency")
+    previous = response.get("previous_concurrency")
+    part = lease.get("part")
+    execution_attempt = lease.get("execution_attempt", 1)
+    if (
+        response.get("schema_version") != RESERVATION_SCHEMA_VERSION
+        or response.get("kind") != "mergecraft-split-reservation-throttle"
+        or response.get("repository") != _repository_from_change_id(lease.get("change_id"))
+        or response.get("change_id") != lease.get("change_id")
+        or response.get("head_sha") != lease.get("head_sha")
+        or response.get("launch_id") != lease.get("launch_id")
+        or response.get("part") != part
+        or response.get("run_id") != lease.get("run_id")
+        or response.get("run_attempt") != lease.get("run_attempt")
+        or response.get("job") != lease.get("job")
+        or response.get("execution_attempt") != execution_attempt
+        or not isinstance(response.get("changed"), bool)
+        or not isinstance(response.get("idempotent"), bool)
+        or isinstance(effective, bool)
+        or not isinstance(effective, int)
+        or isinstance(previous, bool)
+        or not isinstance(previous, int)
+        or effective < 1
+        or previous < effective
+        or response.get("changed") is not (effective != previous)
+    ):
+        msg = "the reservation service returned a throttle response that does not match the active lease"
+        raise SplitReviewError(msg)
+    return dict(response)
+
+
 def _cmd_begin_run(args: argparse.Namespace) -> int:
     """Consume one single-use admission token before execution."""
     plan = _load(Path(args.plan))
@@ -4095,7 +4209,7 @@ def _cmd_begin_run(args: argparse.Namespace) -> int:
         msg = "no single-use admission matches this part attempt"
         raise SplitReviewError(msg)
     client = _reservation_client_from_env()
-    admission = client.begin(
+    raw_admission = client.begin(
         admission_token=token,
         change_id=str(plan["change_id"]),
         head_sha=str(plan["head_sha"]),
@@ -4108,6 +4222,17 @@ def _cmd_begin_run(args: argparse.Namespace) -> int:
         job=job,
         execution_attempt=execution_attempt,
         wait_seconds=args.wait_seconds,
+    )
+    admission = _validated_begin_admission(
+        raw_admission,
+        plan=plan,
+        reservation=reservation,
+        kind=kind,
+        part=part,
+        execution_attempt=execution_attempt,
+        run_id=run_id,
+        run_attempt=run_attempt,
+        job=job,
     )
     lease = {
         "change_id": plan["change_id"],
@@ -4160,7 +4285,7 @@ def _cmd_complete_run(args: argparse.Namespace) -> int:
     if not isinstance(token, str) or not token:
         msg = "the reservation lease has no admission token"
         raise SplitReviewError(msg)
-    result = client.complete(
+    raw_result = client.complete(
         admission_token=token,
         change_id=str(lease["change_id"]),
         head_sha=str(lease["head_sha"]),
@@ -4170,6 +4295,7 @@ def _cmd_complete_run(args: argparse.Namespace) -> int:
         job=str(lease["job"]),
         outcome=args.outcome,
     )
+    result = _validated_completion_response(raw_result, lease=lease, outcome=args.outcome)
     _append(
         "GITHUB_OUTPUT",
         f"completed={str(bool(result.get('state') == 'completed')).lower()}\n",
@@ -4190,7 +4316,7 @@ def _cmd_report_throttle(args: argparse.Namespace) -> int:
     if not isinstance(token, str) or not token:
         msg = "the reservation lease has no admission token"
         raise SplitReviewError(msg)
-    result = client.report_throttle(
+    raw_result = client.report_throttle(
         admission_token=token,
         change_id=str(lease["change_id"]),
         head_sha=str(lease["head_sha"]),
@@ -4201,6 +4327,7 @@ def _cmd_report_throttle(args: argparse.Namespace) -> int:
         job=str(lease["job"]),
         execution_attempt=int(lease.get("execution_attempt") or 1),
     )
+    result = _validated_throttle_response(raw_result, lease=lease)
     _append(
         "GITHUB_OUTPUT",
         f"throttled=true\neffective_concurrency={result.get('effective_concurrency')}\n",

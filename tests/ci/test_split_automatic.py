@@ -555,8 +555,11 @@ def test_auto_prepare_cli_missing_commit_is_ordinary_fallback(
 
 
 class _FakeClient:
-    def __init__(self, *, fail: str | None = None) -> None:
+    def __init__(self, *, fail: str | None = None, plan: dict[str, Any] | None = None) -> None:
         self.fail = fail
+        reservation = (plan or {}).get("reservation") or {}
+        self.launch_id = str(reservation.get("launch_id") or "")
+        self.plan_digest = str(reservation.get("plan_digest") or "")
         self.begin_calls: list[dict[str, Any]] = []
         self.complete_calls: list[dict[str, Any]] = []
         self.throttle_calls: list[dict[str, Any]] = []
@@ -566,21 +569,75 @@ class _FakeClient:
         if self.fail is not None:
             raise split_review.ReservationClientError(self.fail, "service unavailable")
         retry = int(kwargs.get("execution_attempt", 1)) == 2
+        part = kwargs.get("part")
+        change_id = str(kwargs["change_id"])
         return {
+            "schema_version": 1,
+            "kind": "mergecraft-split-reservation-admission",
             "admitted": True,
-            "reservation_id": "res-part-1",
+            "idempotent": False,
+            "repository": change_id.rsplit("#", 1)[0],
+            "change_id": change_id,
+            "plan_digest": kwargs["plan_digest_value"],
+            "reservation_id": "res-part-1" if part == 1 else f"res-{part}",
+            "launch_id": kwargs["launch_id"],
+            "head_sha": kwargs["head_sha"],
+            "reservation_kind": "retry" if retry else kwargs["kind"],
+            "part": part,
             "retry": retry,
             "execution_attempt": 2 if retry else 1,
+            "run_id": kwargs["run_id"],
+            "run_attempt": kwargs["run_attempt"],
+            "job": kwargs["job"],
             "state": "active",
+            "max_runs": 6,
+            "effective_concurrency": 2,
+            "active_leases": 1,
+            "used_runs": 3,
         }
 
     def complete(self, **kwargs: Any) -> dict[str, Any]:
         self.complete_calls.append(kwargs)
-        return {"state": "completed"}
+        change_id = str(kwargs["change_id"])
+        return {
+            "schema_version": 1,
+            "kind": "mergecraft-split-reservation-completion",
+            "repository": change_id.rsplit("#", 1)[0],
+            "change_id": change_id,
+            "head_sha": kwargs["head_sha"],
+            "launch_id": self.launch_id,
+            "plan_digest": self.plan_digest,
+            "reservation_id": kwargs["reservation_id"],
+            "run_id": kwargs["run_id"],
+            "run_attempt": kwargs["run_attempt"],
+            "job": kwargs["job"],
+            "state": "completed",
+            "outcome": kwargs["outcome"],
+            "active_leases": 0,
+            "effective_concurrency": 2,
+            "used_runs": 3,
+        }
 
     def report_throttle(self, **kwargs: Any) -> dict[str, Any]:
         self.throttle_calls.append(kwargs)
-        return {"effective_concurrency": 1, "changed": True}
+        change_id = str(kwargs["change_id"])
+        return {
+            "schema_version": 1,
+            "kind": "mergecraft-split-reservation-throttle",
+            "repository": change_id.rsplit("#", 1)[0],
+            "change_id": change_id,
+            "head_sha": kwargs["head_sha"],
+            "launch_id": kwargs["launch_id"],
+            "part": kwargs["part"],
+            "run_id": kwargs["run_id"],
+            "run_attempt": kwargs["run_attempt"],
+            "job": kwargs["job"],
+            "execution_attempt": kwargs["execution_attempt"],
+            "changed": True,
+            "effective_concurrency": 1,
+            "previous_concurrency": 2,
+            "idempotent": False,
+        }
 
 
 def _reserved_plan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
@@ -598,7 +655,7 @@ def test_begin_complete_and_throttle_cli_use_the_reserved_plan(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     plan = _reserved_plan(tmp_path, monkeypatch)
-    fake = _FakeClient()
+    fake = _FakeClient(plan=plan)
     monkeypatch.setattr(split_review, "_reservation_client_from_env", lambda: fake)
     monkeypatch.setenv("GITHUB_RUN_ID", "1001")
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
@@ -1064,8 +1121,8 @@ def test_admission_bundle_is_authenticated_and_bound_to_the_key() -> None:
 def test_begin_run_retry_uses_the_same_in_run_attempt_and_never_reruns_completed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _reserved_plan(tmp_path, monkeypatch)
-    fake = _FakeClient()
+    plan = _reserved_plan(tmp_path, monkeypatch)
+    fake = _FakeClient(plan=plan)
     monkeypatch.setattr(split_review, "_reservation_client_from_env", lambda: fake)
     monkeypatch.setenv("GITHUB_RUN_ID", "1001")
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
@@ -1553,3 +1610,334 @@ def test_cryptography_dependency_is_declared_and_locked() -> (
     lock = (root / "uv.lock").read_text(encoding="utf-8")
     assert '"cryptography>=50.0.0,<52.0"' in pyproject
     assert '{ name = "cryptography", version = "51.0.1"' in lock
+
+
+class _MutatedClient(_FakeClient):
+    def __init__(
+        self,
+        *,
+        plan: dict[str, Any] | None = None,
+        begin_override: object = None,
+        complete_override: object = None,
+        throttle_override: object = None,
+        replace_begin: bool = False,
+        replace_complete: bool = False,
+        replace_throttle: bool = False,
+    ) -> None:
+        super().__init__(plan=plan)
+        self.begin_override = begin_override
+        self.complete_override = complete_override
+        self.throttle_override = throttle_override
+        self.replace_begin = replace_begin
+        self.replace_complete = replace_complete
+        self.replace_throttle = replace_throttle
+
+    def begin(self, **kwargs: Any) -> Any:
+        response = super().begin(**kwargs)
+        if self.replace_begin:
+            return self.begin_override
+        if isinstance(self.begin_override, dict):
+            response.update(self.begin_override)
+        return response
+
+    def complete(self, **kwargs: Any) -> Any:
+        response = super().complete(**kwargs)
+        if self.replace_complete:
+            return self.complete_override
+        if isinstance(self.complete_override, dict):
+            response.update(self.complete_override)
+        return response
+
+    def report_throttle(self, **kwargs: Any) -> Any:
+        response = super().report_throttle(**kwargs)
+        if self.replace_throttle:
+            return self.throttle_override
+        if isinstance(self.throttle_override, dict):
+            response.update(self.throttle_override)
+        return response
+
+
+def _begin_cli_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, plan: dict[str, Any], *, attempt: str = "1"
+) -> dict[str, str]:
+    monkeypatch.setenv("GITHUB_RUN_ID", "1001")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", attempt)
+    monkeypatch.setenv("SPLIT_ADMISSIONS_KEY", _KEY)
+    admissions = [
+        {
+            "purpose": "part:1:initial",
+            "kind": "part",
+            "part": 1,
+            "execution_attempt": 1,
+            "token": "SECRET_ADMISSION_part_1_initial",
+        },
+        {
+            "purpose": "part:1:retry",
+            "kind": "retry",
+            "part": 1,
+            "execution_attempt": 2,
+            "token": "SECRET_ADMISSION_part_1_retry",
+        },
+    ]
+    monkeypatch.setenv(
+        "SPLIT_ADMISSIONS_ENCRYPTED", split_review.encrypt_admissions(admissions, _KEY)
+    )
+    output = tmp_path / "output"
+    output.touch()
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    return {
+        "plan": json.dumps(plan),
+        "output": str(output),
+    }
+
+
+@pytest.mark.parametrize(
+    ("replace", "override"),
+    [
+        (True, None),
+        (True, {}),
+        (True, {"admitted": False}),
+        (False, {"state": "planned"}),
+        (False, {"reservation_id": ""}),
+        (False, {"head_sha": "b" * 40}),
+        (False, {"launch_id": "wrong-launch"}),
+        (False, {"reservation_kind": "retry"}),
+        (False, {"part": 2}),
+        (False, {"retry": True}),
+        (False, {"execution_attempt": 2}),
+        (False, {"kind": "wrong-kind"}),
+        (False, {"schema_version": 99}),
+        (False, {"repository": "other/repo"}),
+        (False, {"change_id": "acme/demo#999"}),
+        (False, {"plan_digest": "d" * 64}),
+        (False, {"run_id": "9999"}),
+        (False, {"run_attempt": "2"}),
+        (False, {"job": "split-integration"}),
+    ],
+    ids=[
+        "none",
+        "empty-object",
+        "not-admitted",
+        "not-active",
+        "empty-reservation-id",
+        "wrong-head",
+        "wrong-launch",
+        "wrong-kind-field",
+        "wrong-part",
+        "wrong-retry",
+        "wrong-attempt",
+        "wrong-response-kind",
+        "wrong-schema",
+        "wrong-repository",
+        "wrong-change-id",
+        "wrong-plan-digest",
+        "wrong-run-id",
+        "wrong-run-attempt",
+        "wrong-job",
+    ],
+)
+def test_malformed_begin_response_never_writes_lease_or_starts_execution(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    replace: bool,
+    override: object,
+) -> None:
+    plan = _reserved_plan(tmp_path, monkeypatch)
+    _begin_cli_env(tmp_path, monkeypatch, plan)
+    client = _MutatedClient(plan=plan, begin_override=override, replace_begin=replace)
+    monkeypatch.setattr(split_review, "_reservation_client_from_env", lambda: client)
+    lease = Path.cwd() / "malformed-lease.json"
+    assert (
+        split_review.main(
+            [
+                "begin-run",
+                "--plan",
+                "plan.json",
+                "--kind",
+                "part",
+                "--part",
+                "1",
+                "--job",
+                "split-part",
+                "--wait-seconds",
+                "0",
+                "--out",
+                str(lease),
+            ]
+        )
+        == 1
+    )
+    assert not lease.exists()
+
+
+@pytest.mark.parametrize(
+    ("replace", "override"),
+    [
+        (True, None),
+        (True, {}),
+        (False, {"state": "active"}),
+        (False, {"outcome": "finished"}),
+        (False, {"reservation_id": "another-reservation"}),
+        (False, {"kind": "wrong-kind"}),
+        (False, {"schema_version": 99}),
+        (False, {"repository": "other/repo"}),
+        (False, {"change_id": "acme/demo#999"}),
+        (False, {"head_sha": "b" * 40}),
+        (False, {"launch_id": "wrong-launch"}),
+        (False, {"plan_digest": "d" * 64}),
+        (False, {"run_id": "9999"}),
+        (False, {"run_attempt": "2"}),
+        (False, {"job": "split-integration"}),
+    ],
+    ids=[
+        "none",
+        "empty-object",
+        "not-completed",
+        "wrong-outcome",
+        "wrong-reservation",
+        "wrong-kind",
+        "wrong-schema",
+        "wrong-repository",
+        "wrong-change-id",
+        "wrong-head",
+        "wrong-launch",
+        "wrong-plan-digest",
+        "wrong-run-id",
+        "wrong-run-attempt",
+        "wrong-job",
+    ],
+)
+def test_malformed_complete_response_fails_closed_before_retry_gate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    replace: bool,
+    override: object,
+) -> None:
+    plan = _reserved_plan(tmp_path, monkeypatch)
+    env = _begin_cli_env(tmp_path, monkeypatch, plan)
+    good = _FakeClient(plan=plan)
+    monkeypatch.setattr(split_review, "_reservation_client_from_env", lambda: good)
+    lease = Path.cwd() / "lease.json"
+    assert (
+        split_review.main(
+            [
+                "begin-run",
+                "--plan",
+                "plan.json",
+                "--kind",
+                "part",
+                "--part",
+                "1",
+                "--job",
+                "split-part",
+                "--wait-seconds",
+                "0",
+                "--out",
+                str(lease),
+            ]
+        )
+        == 0
+    )
+    output = Path(env["output"])
+    before = output.read_text(encoding="utf-8")
+    bad = _MutatedClient(plan=plan, complete_override=override, replace_complete=replace)
+    monkeypatch.setattr(split_review, "_reservation_client_from_env", lambda: bad)
+    assert (
+        split_review.main(["complete-run", "--lease", str(lease), "--outcome", "unfinished"]) == 1
+    )
+    assert "completed=" not in output.read_text(encoding="utf-8")[len(before) :]
+
+
+@pytest.mark.parametrize(
+    ("replace", "override"),
+    [
+        (True, None),
+        (True, {}),
+        (False, {"changed": "yes"}),
+        (False, {"effective_concurrency": 0}),
+        (False, {"previous_concurrency": 0}),
+        (False, {"changed": False}),
+        (False, {"idempotent": "no"}),
+        (False, {"repository": "other/repo"}),
+        (False, {"change_id": "acme/demo#999"}),
+        (False, {"head_sha": "b" * 40}),
+        (False, {"launch_id": "wrong-launch"}),
+        (False, {"part": 2}),
+        (False, {"run_id": "9999"}),
+        (False, {"run_attempt": "2"}),
+        (False, {"job": "split-integration"}),
+        (False, {"execution_attempt": 2}),
+    ],
+    ids=[
+        "none",
+        "empty-object",
+        "changed-not-bool",
+        "effective-zero",
+        "previous-zero",
+        "changed-mismatch",
+        "idempotent-not-bool",
+        "wrong-repository",
+        "wrong-change-id",
+        "wrong-head",
+        "wrong-launch",
+        "wrong-part",
+        "wrong-run-id",
+        "wrong-run-attempt",
+        "wrong-job",
+        "wrong-attempt",
+    ],
+)
+def test_malformed_throttle_response_fails_closed_without_writing_success(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    replace: bool,
+    override: object,
+) -> None:
+    plan = _reserved_plan(tmp_path, monkeypatch)
+    env = _begin_cli_env(tmp_path, monkeypatch, plan)
+    good = _FakeClient(plan=plan)
+    monkeypatch.setattr(split_review, "_reservation_client_from_env", lambda: good)
+    lease = Path.cwd() / "lease.json"
+    assert (
+        split_review.main(
+            [
+                "begin-run",
+                "--plan",
+                "plan.json",
+                "--kind",
+                "part",
+                "--part",
+                "1",
+                "--job",
+                "split-part",
+                "--wait-seconds",
+                "0",
+                "--out",
+                str(lease),
+            ]
+        )
+        == 0
+    )
+    record = Path.cwd() / "record.json"
+    record.write_text(
+        json.dumps(
+            {
+                "part": 1,
+                "result": json.dumps(
+                    {"outcome": "failed", "error": {"message": "HTTP 429 rate limit"}}
+                ),
+            }
+        ),
+        encoding="utf-8",
+    )
+    output = Path(env["output"])
+    before = output.read_text(encoding="utf-8")
+    capsys.readouterr()
+    bad = _MutatedClient(plan=plan, throttle_override=override, replace_throttle=replace)
+    monkeypatch.setattr(split_review, "_reservation_client_from_env", lambda: bad)
+    assert (
+        split_review.main(["report-throttle", "--lease", str(lease), "--record", str(record)]) == 1
+    )
+    assert "throttled=true" not in output.read_text(encoding="utf-8")[len(before) :]
+    assert "::error title=mergecraft split review::" in capsys.readouterr().err

@@ -16,7 +16,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from email.message import Message
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import jwt
 import pytest
@@ -94,7 +94,7 @@ def _verifier(keys: _Keys) -> service.OidcVerifier:
 
 def _client(tmp_path: Path, keys: _Keys) -> tuple[TestClient, service.ReservationStore]:
     app = service.create_app(tmp_path / "ledger.sqlite3", _verifier(keys))
-    return TestClient(app), app.state.store  # type: ignore[no-any-return]
+    return TestClient(app), cast("service.ReservationStore", app.state.store)
 
 
 def _auth(keys: _Keys, **overrides: Any) -> dict[str, str]:
@@ -636,7 +636,7 @@ def test_missing_wrong_or_stale_admissions_fail_closed(tmp_path: Path, keys: _Ke
     "url",
     [
         "http://service.example",
-        "https://user:pass@service.example",
+        "https://u:pa@service.example",
         "https://service.example?x=1",
         "https://service.example#frag",
         "https://service.example/prefix",
