@@ -82,10 +82,9 @@ jobs:
           IMAGE_SCAN_REF: mergecraft:scan-${{ matrix.image }}
         run: make image-toolchain-check
       - name: Release build cache before scanning
-        if: inputs.reuse-promotion != true
         # The cache is already exported to GHA; the loaded, tagged Docker image
         # survives pruning the separate BuildKit cache.
-        if: env.SHARED_SLIM != 'true'
+        if: inputs.reuse-promotion != true && env.SHARED_SLIM != 'true'
         run: |
           docker buildx prune --all --force
           df -h /
