@@ -332,7 +332,7 @@ def _classify_error_outcome(error: BaseException) -> RunOutcome:
     """
     from pydantic import ValidationError
 
-    from mergecraft.config.yaml_unique import ConfigParseError
+    from mergecraft.config.yaml_unique import ConfigParseError, YamlLimitError
     from mergecraft.utils.run_bounds import BudgetExhausted, budget_exhaustion_outcome
 
     if isinstance(error, BudgetExhausted):
@@ -344,6 +344,7 @@ def _classify_error_outcome(error: BaseException) -> RunOutcome:
         (
             _ConfigurationError,
             ConfigParseError,
+            YamlLimitError,
             ModelFallbackPolicyError,
             WorkspacePathError,
             ValidationError,

@@ -14,9 +14,11 @@ from typing import TYPE_CHECKING, Literal
 
 from loguru import logger
 
-from mergecraft.utils.git_hardening import git_argv
+from mergecraft.utils.git_hardening import git_argv, managed_git_ssl_cainfo
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from mergecraft.mcp.tool_state import ToolState
     from mergecraft.types import ShellPermission
     from mergecraft.utils.github import GitHubClient
@@ -37,6 +39,13 @@ _temp_dir: str | None = None
 _atexit_registered = False
 _cleanup_at_exit: dict[str, tuple[str, ...]] = {}
 _cleanup_registered = False
+_temp_cleanup_callbacks: list[Callable[[], None]] = []
+
+
+def register_temp_cleanup(callback: Callable[[], None]) -> None:
+    """Run *callback* once when the run temporary directory is cleaned up."""
+    if callback not in _temp_cleanup_callbacks:
+        _temp_cleanup_callbacks.append(callback)
 
 
 def _is_under_forbidden_temp(path: Path) -> bool:
@@ -169,6 +178,13 @@ def cleanup_temp_directory() -> None:
     path and never a secret, and no failure raises or skips later work.
     """
     global _temp_dir
+    callbacks = list(_temp_cleanup_callbacks)
+    _temp_cleanup_callbacks.clear()
+    for callback in callbacks:
+        try:
+            callback()
+        except Exception as exc:
+            logger.warning("» temp cleanup callback failed: {}", _describe_exc(exc))
     target = _temp_dir or os.environ.get("MERGECRAFT_TEMP_DIR")
     if not target:
         return
@@ -496,6 +512,10 @@ def git_env_for_token(token: str, *, remote_url: str = "") -> dict[str, str]:
     """
     env = os.environ.copy()
     _strip_untrusted_git_env(env)
+    env.pop("GIT_SSL_CAINFO", None)
+    managed_ca = managed_git_ssl_cainfo()
+    if managed_ca is not None:
+        env["GIT_SSL_CAINFO"] = managed_ca
     env["GIT_TERMINAL_PROMPT"] = "0"
     if not token:
         return env
@@ -752,6 +772,7 @@ __all__ = [
     "git_auth_header_value",
     "git_env_for_token",
     "register_created_path",
+    "register_temp_cleanup",
     "reviewer_askpass_credentials_dir",
     "reviewer_denied_relative_paths",
     "scrub_clone_credentials",

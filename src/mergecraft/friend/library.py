@@ -19,7 +19,11 @@ from typing import Any
 
 import yaml
 
-from mergecraft.config.yaml_unique import DuplicateKeyError, safe_load_unique
+from mergecraft.config.yaml_unique import (
+    DuplicateKeyError,
+    YamlLimitError,
+    safe_load_unique,
+)
 
 #: The name pattern spec §2 fixes for a library entry.
 NAME_PATTERN = r"^[a-z0-9][a-z0-9-]{0,62}$"
@@ -194,7 +198,7 @@ def list_entries(*, directory: Path) -> list[dict[str, Any]]:
             continue
         try:
             pipeline = load(path.stem, directory=library_directory)
-        except LibraryError:
+        except (LibraryError, YamlLimitError):
             continue
         modified = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC).isoformat()
         rows.append({"name": path.stem, "modified": modified, "pipeline": pipeline})

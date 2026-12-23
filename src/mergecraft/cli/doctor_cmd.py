@@ -35,7 +35,7 @@ from mergecraft.config.runtime_provider_registry import (
     lookup_registry_entry,
 )
 from mergecraft.config.settings import RepoSettings
-from mergecraft.config.yaml_unique import ConfigParseError, safe_load_unique
+from mergecraft.config.yaml_unique import ConfigParseError, YamlLimitError, safe_load_unique
 from mergecraft.evidence.run_manifest import runtime_tool_stamp
 from mergecraft.mcp.ports import port_available, read_env_port
 from mergecraft.models import MODEL_ALIASES, is_auto_tier, resolve_display_alias
@@ -154,7 +154,13 @@ def _config_probe(cwd: Path) -> ProbeResult:
     for path in sources.files:
         try:
             loaded = safe_load_unique(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, ConfigParseError, yaml.YAMLError) as exc:
+        except (
+            OSError,
+            UnicodeDecodeError,
+            ConfigParseError,
+            yaml.YAMLError,
+            YamlLimitError,
+        ) as exc:
             detail = f"config parse error: {path} ({type(exc).__name__})"
             return ProbeResult("config", "fail", detail, hard_failure=True)
         if loaded is None:

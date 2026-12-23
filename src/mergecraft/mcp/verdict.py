@@ -1492,14 +1492,10 @@ def after_terminal_submission_recorded(
 ) -> None:
     """Run post-record hooks for a newly persisted terminal submission.
 
-    Idempotent replays (same payload hash) skip enterprise audit so the JSONL
-    stream does not accumulate duplicate ``terminal_verdict`` rows.
+    The enterprise audit log was removed, so no file is written; the hook stays
+    for callers that already invoke it after recording a verdict.
     """
-    if replayed:
-        return
-    from mergecraft.enterprise.audit import maybe_audit_blocking_terminal_submission
-
-    maybe_audit_blocking_terminal_submission(ctx, recorded)
+    del ctx, recorded, replayed
 
 
 def adopt_review_mode_for_accepted_verdict(ctx: ToolContext, tool_name: str) -> None:
