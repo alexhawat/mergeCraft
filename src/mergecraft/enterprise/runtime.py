@@ -81,6 +81,8 @@ _BOUND: ContextVar[EnterpriseSettings | None] = ContextVar(
 
 #: The CA bundle generated for the currently bound enterprise CA, if any.
 _CA_BUNDLE: Path | None = None
+#: The root-owned directory holding the generated bundle, protected from agents.
+_CA_BUNDLE_DIR: Path | None = None
 
 
 def current_enterprise_settings() -> EnterpriseSettings:
@@ -89,18 +91,28 @@ def current_enterprise_settings() -> EnterpriseSettings:
     return bound if bound is not None else EnterpriseSettings()
 
 
-def _remove_ca_bundle() -> None:
-    """Remove the generated CA bundle, if one exists."""
-    global _CA_BUNDLE
-    bundle = _CA_BUNDLE
-    _CA_BUNDLE = None
+def _cleanup_bundle(bundle: Path | None, bundle_dir: Path | None) -> None:
+    """Remove a generated bundle file and its protected directory."""
     if bundle is not None:
         with contextlib.suppress(OSError):
             bundle.unlink(missing_ok=True)
+    if bundle_dir is not None:
+        with contextlib.suppress(OSError):
+            bundle_dir.rmdir()
 
 
-def _write_ca_bundle(ca_path: Path) -> Path:
-    """Write default CAs plus *ca_path* to a world-readable file in the run temp dir."""
+def _remove_ca_bundle() -> None:
+    """Remove the generated CA bundle and its directory, if one exists."""
+    global _CA_BUNDLE, _CA_BUNDLE_DIR
+    bundle = _CA_BUNDLE
+    bundle_dir = _CA_BUNDLE_DIR
+    _CA_BUNDLE = None
+    _CA_BUNDLE_DIR = None
+    _cleanup_bundle(bundle, bundle_dir)
+
+
+def _write_ca_bundle(ca_path: Path) -> tuple[Path, Path]:
+    """Write default CAs plus *ca_path* in a root-owned readable directory under the run temp."""
     try:
         custom = ca_path.read_bytes()
     except OSError as exc:
@@ -111,25 +123,32 @@ def _write_ca_bundle(ca_path: Path) -> Path:
     from mergecraft.utils.git_setup import create_temp_directory, created_temp_directory
 
     existing = created_temp_directory()
-    directory = Path(existing) if existing else Path(create_temp_directory())
-    directory.mkdir(parents=True, exist_ok=True)
-    descriptor, name = tempfile.mkstemp(
-        prefix="mergecraft-ca-",
-        suffix=".pem",
-        dir=str(directory),
-    )
-    bundle = Path(name)
+    run_temp = Path(existing) if existing else Path(create_temp_directory())
+    run_temp.mkdir(parents=True, exist_ok=True)
+    bundle_dir = Path(tempfile.mkdtemp(prefix="mergecraft-ca-", dir=str(run_temp)))
     try:
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(payload)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.chmod(bundle, 0o644)
+        os.chmod(bundle_dir, 0o755)
+        descriptor, name = tempfile.mkstemp(
+            prefix="ca-",
+            suffix=".pem",
+            dir=str(bundle_dir),
+        )
+        bundle = Path(name)
+        try:
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.chmod(bundle, 0o644)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                bundle.unlink(missing_ok=True)
+            raise
     except BaseException:
         with contextlib.suppress(OSError):
-            bundle.unlink(missing_ok=True)
+            bundle_dir.rmdir()
         raise
-    return bundle
+    return bundle, bundle_dir
 
 
 def reset_enterprise_runtime() -> None:
@@ -166,20 +185,20 @@ def bind_enterprise_from_settings(
     if block.https_proxy:
         apply_enterprise_proxy(ProxyConfig(https_proxy=block.https_proxy, no_proxy=block.no_proxy))
     if block.ca_file:
-        global _CA_BUNDLE
+        global _CA_BUNDLE, _CA_BUNDLE_DIR
         ca_path = Path(block.ca_file)
         load_custom_ca(ca_path)
-        bundle = _write_ca_bundle(ca_path)
+        bundle, bundle_dir = _write_ca_bundle(ca_path)
         previous = _CA_BUNDLE
+        previous_dir = _CA_BUNDLE_DIR
         _CA_BUNDLE = bundle
+        _CA_BUNDLE_DIR = bundle_dir
         set_git_ssl_cainfo(str(bundle))
         os.environ["SSL_CERT_FILE"] = str(bundle)
         os.environ["REQUESTS_CA_BUNDLE"] = str(bundle)
         os.environ["GIT_SSL_CAINFO"] = str(bundle)
         os.environ["NODE_EXTRA_CA_CERTS"] = str(ca_path)
-        if previous is not None and previous != bundle:
-            with contextlib.suppress(OSError):
-                previous.unlink(missing_ok=True)
+        _cleanup_bundle(previous, previous_dir)
 
 
 @contextlib.contextmanager
