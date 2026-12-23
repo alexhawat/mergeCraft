@@ -1768,6 +1768,63 @@ def test_plan_coverage_problems_check_union_disjointness_rename_and_ignored_path
     assert checker(filtered.text, overlapping)
 
 
+def test_the_plan_counts_the_lines_the_checkout_shows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reviewed tree can't make the plan and the reviewer's diff disagree."""
+    from mergecraft.mcp.checkout import _git_review_diff
+
+    def git(*args: str) -> str:
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+        return subprocess.run(
+            ["git", *identity, *args], cwd=tmp_path, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    git("init", "-q", "-b", "base")
+    (tmp_path / "lib").mkdir()
+    (tmp_path / ".gitattributes").write_text("*.py binary\n", encoding="utf-8")
+    (tmp_path / ".gitmodules").write_text(
+        '[submodule "lib"]\n\tpath = lib\n\turl = ./lib\n\tignore = all\n', encoding="utf-8"
+    )
+    git("add", ".gitattributes", ".gitmodules")
+    git("update-index", "--add", "--cacheinfo", f"160000,{'1' * 40},lib")
+    git("commit", "-qm", "base")
+    git("switch", "-qc", "head")
+    (tmp_path / "app.py").write_text("one = 1\ntwo = 2\n", encoding="utf-8")
+    (tmp_path / "notes.txt").write_text("note\n", encoding="utf-8")
+    git("add", "app.py", "notes.txt")
+    git("update-index", "--cacheinfo", f"160000,{'2' * 40},lib")
+    git("commit", "-qm", "head")
+    monkeypatch.chdir(tmp_path)
+
+    plan = split_review.build_plan(base="base", head="HEAD", parts=2)
+    planned = split_review._reviewed_diff(
+        base=git("rev-parse", "base"), merge_base=plan["merge_base"], head=plan["head_sha"]
+    )
+
+    shown, unreadable = _git_review_diff(["--merge-base", "base", "HEAD"], cwd=str(tmp_path))
+    assert planned.text == shown
+    assert "+two = 2\n" in shown
+    assert unreadable == []
+    assert {row[0] for part in plan["parts"] for row in part["rows"]} == {
+        "app.py",
+        "lib",
+        "notes.txt",
+    }
+
+
+def test_a_failed_plan_diff_is_a_split_review_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(split_review.SplitReviewError, match="git diff failed"):
+        split_review._reviewed_diff(
+            base="missing", merge_base="missing", head="missing", review=RepoSettings().review
+        )
+
+
 # ── integration verdict: request, answers and record ─────────────────────────
 
 

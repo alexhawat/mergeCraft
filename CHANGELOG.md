@@ -158,9 +158,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Review diffs, in the Action and in `mergecraft review`, contain the text of every readable
-  changed file, also when Git prints the file as binary, and every submodule change. Source
-  that has no readable text is reported as not reviewed.
+- Review diffs, in the Action, in split review plans and in `mergecraft review`, contain the
+  text of every readable changed file, also when Git prints the file as binary, and every
+  submodule change. Source that has no readable text is reported as not reviewed.
 
 - Changed-line coverage counts only the lines a read returned. Output that was cut, a failed
   read and a background command no longer count as reading the whole file, for the MCP
