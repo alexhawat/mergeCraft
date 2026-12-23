@@ -248,9 +248,15 @@ def _recomputed_error(
     """Recompute every stated number from the per-case records; name the first that differs."""
     if summary.bootstrap_samples != BOOTSTRAP_SAMPLES or summary.bootstrap_seed != BOOTSTRAP_SEED:
         return "published detection summary bootstrap does not match the recomputed one"
+    if summary.label_receipt.get("label_status") != label_receipt.label_status:
+        return (
+            "published detection summary label_receipt.label_status does not match the "
+            "recomputed value"
+        )
     if label_receipt.agreement is not None:
         stated_agreement = {
-            key: summary.label_receipt.get(key) for key in ("case_kappa", "location_agreement")
+            key: summary.label_receipt.get(key)
+            for key in ("case_kappa", "location_agreement", "raw_agreement")
         }
         drift = metrics_mismatch(
             stated_agreement,

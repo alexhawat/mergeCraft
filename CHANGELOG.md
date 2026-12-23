@@ -201,6 +201,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Detection campaigns can now be settled by the two raters together: a resolution
+  that names a rater must list both raters in `agreed_by`, one rater alone is
+  refused, and the receipt records `label_status: jointly_adjudicated` with the
+  raw agreement and Cohen's κ in the published report. Identical label sets
+  need no resolution and record `label_status: unanimous` instead of claiming a
+  third person settled them. The gate accepts `jointly_adjudicated`,
+  `independently_adjudicated` and `unanimous` campaigns, and the campaign
+  runbook no longer requires a third person.
+- Live detection evaluation reports `null` rates and intervals and prints
+  "no data" when there are no clean or defect-bearing cases to measure, and it
+  counts human-confirmed cases as measured while showing unconfirmed cases
+  separately. The comparison gate refuses missing rates instead of treating
+  them as zero.
 - The automatic retry of a split-review part no longer replaces a record that holds a
   change request, or a Critical or Major finding or draft note, when that part also left
   lines unread. The combined review stays incomplete and cannot approve.
