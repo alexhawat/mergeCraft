@@ -1,0 +1,8 @@
+{
+  "kind": "mergecraft-split-sizing-table",
+  "method": "wilson-one-sided-95",
+  "minSamples": 200,
+  "rows": [],
+  "schemaVersion": 1,
+  "targetCompletion": 0.9
+}

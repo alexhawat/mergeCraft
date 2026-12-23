@@ -98,6 +98,7 @@ evals/results/structural-replay-convergence-*.json
 # content under .mergecraft/ stays tracked via the negations below.
 /.mergecraft/*
 !/.mergecraft/config.yaml
+!/.mergecraft/split-sizing.json
 !/.mergecraft/approved-feedback.json
 !/.mergecraft/learnings.md
 !/.mergecraft/xrepo-learnings.md
