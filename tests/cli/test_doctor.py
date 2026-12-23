@@ -223,3 +223,35 @@ def test_doctor_fails_closed_when_rendered_output_would_leak_a_secret(
     assert secret not in output, "the credential value was echoed"
     assert "OPENAI_API_KEY" in diagnostic, diagnostic
     assert "mergecraft doctor" not in output, f"the doctor table was printed: {output!r}"
+
+
+def test_rejected_setting_value_hidden(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    from mergecraft.cli.doctor_cmd import CLI_CONFIGURATION_EXIT_CODE
+
+    _init_git_repo(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    config = tmp_path / ".mergecraft/config.yaml"
+    config.parent.mkdir(exist_ok=True)
+    for key in ("bogus_key", "models"):
+        config.write_text(f"{key}: canary_value_456\n")
+        result = runner.invoke(app, ["doctor"])
+        assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE, result.output
+        assert key in result.output
+        assert "canary_value_456" not in result.output
+        assert "not evaluated" in result.output
+
+
+def test_broken_workflow_fails(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    from mergecraft.cli.doctor_cmd import (
+        CLI_CONFIGURATION_EXIT_CODE,
+        DEFAULT_WORKFLOW_RELATIVE_PATH,
+    )
+
+    _init_git_repo(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    workflow = tmp_path / DEFAULT_WORKFLOW_RELATIVE_PATH
+    workflow.parent.mkdir(parents=True, exist_ok=True)
+    workflow.write_text("jobs: [")
+    result = runner.invoke(app, ["doctor"])
+    assert result.exit_code == CLI_CONFIGURATION_EXIT_CODE, result.output
+    assert "workflow auth" in result.output

@@ -48,6 +48,7 @@ def emit_review_json_stdout(
     review_id: str,
     findings: Sequence[Finding],
     output_text: str | None,
+    dry_run: bool = False,
     llm_review_timing: dict[str, object] | None = None,
 ) -> None:
     """Emit the review JSON envelope on stdout (root ``--format json``)."""
@@ -59,6 +60,8 @@ def emit_review_json_stdout(
         "findings": records,
         "output": output_text,
     }
+    if dry_run:
+        payload.update(dry_run=True, outcome=None)
     if llm_review_timing is not None:
         payload["llm_review_timing"] = llm_review_timing
     emit_cli_json(payload)
@@ -111,6 +114,7 @@ def dispatch_review_output(
                 review_id=review_id,
                 findings=findings,
                 output_text=text or None,
+                dry_run=result.dry_run,
                 llm_review_timing=result.llm_review_timing,
             )
         target = json_output or output

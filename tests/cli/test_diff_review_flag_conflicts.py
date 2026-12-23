@@ -25,6 +25,14 @@ _ENV = {"NO_COLOR": "1", "TERM": "dumb"}
 
 #: Each conflict as (left token list, right token list), using placeholders for paths.
 PAIRS: list[tuple[list[str], list[str]]] = [
+    (["--base", "main"], ["--staged"]),
+    (["--base", "main"], ["--unstaged"]),
+    (["--head", "HEAD"], ["--staged"]),
+    (["--head", "HEAD"], ["--unstaged"]),
+    (["--diff", "{diff}"], ["--token", "dummy"]),
+    (["--repo", "file://{repo}"], ["--staged"]),
+    (["--repo", "file://{repo}"], ["--unstaged"]),
+    (["--repo", "{repo}"], ["--cwd", "{repo}"]),
     (["--range", "main..HEAD"], ["--staged"]),
     (["--range", "main..HEAD"], ["--unstaged"]),
     (["--range", "main..HEAD"], ["--base", "main"]),
@@ -133,3 +141,60 @@ def test_staged_and_unstaged_together_still_reviews_every_uncommitted_change(
     assert "cannot be used together" not in output
     assert "- a.py" in output
     assert "- b.py" in output
+
+
+def test_all_source_pairs_accounted_for() -> None:
+    import inspect
+    from itertools import combinations
+
+    from mergecraft.cli.diff_review_cmd import run
+
+    inputs = {
+        p.default.param_decls[0]
+        for p in inspect.signature(run).parameters.values()
+        if getattr(p.default, "rich_help_panel", None) in {"Source", "Diff selection"}
+    }
+    allowed = {
+        "--cwd": ("--base", "--head", "--staged", "--unstaged", "--range", "--diff", "--token"),
+        "--token": ("--base", "--head", "--staged", "--unstaged", "--range", "--repo"),
+        "--repo": ("--base", "--head", "--range"),
+        "--base": ("--head",),
+        "--staged": ("--unstaged",),
+    }
+    pairs = {frozenset((a, b)) for a, others in allowed.items() for b in others}
+    pairs.update(frozenset((left[0], right[0])) for left, right in PAIRS)
+    assert pairs == {frozenset(pair) for pair in combinations(inputs, 2)}
+
+
+@pytest.mark.parametrize("remote", [True, False])
+def test_head_uses_trunk(tmp_path: Path, remote: bool) -> None:
+    repo = _repo(tmp_path)
+    _git(repo, "branch", "-m", "trunk")
+    bare = tmp_path / "bare.git"
+    _git(repo, "clone", "--bare", str(repo), str(bare))
+    _git(repo, "remote", "add", "origin", str(bare))
+    _git(repo, "fetch", "origin")
+    _git(repo, "remote", "set-head", "origin", "trunk")
+    _git(repo, "checkout", "-b", "topic")
+    _git(repo, "commit", "-am", "topic")
+    _git(repo, "push", "origin", "topic")
+    args = ["--repo", bare.as_uri()] if remote else ["--cwd", str(repo)]
+    result = runner.invoke(app, ["review", "--dry-run", "--head", "topic", *args], env=_ENV)
+    assert result.exit_code == 0, result.output
+    assert "no review ran" in result.output.lower()
+
+
+def test_agent_preview(tmp_path: Path) -> None:
+    import json
+
+    repo = _repo(tmp_path)
+    result = runner.invoke(
+        app, ["review", "--dry-run", "--unstaged", "--agent", "--cwd", str(repo)], env=_ENV
+    )
+    assert result.exit_code == 0, result.output
+    verdict = next(
+        row for row in map(json.loads, result.stdout.splitlines()) if row["event"] == "verdict"
+    )
+    assert verdict["dry_run"] is True
+    assert verdict["outcome"] is None
+    assert verdict["exit_code"] == 0

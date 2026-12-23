@@ -870,10 +870,15 @@ class _OfflineDiffReviewRun:
                     )
             return OfflineReviewResult(
                 success=True,
-                output="no changes to review (empty diff).",
+                output="Dry run: no review ran (empty diff)."
+                if self.dry_run
+                else "no changes to review (empty diff).",
+                dry_run=self.dry_run,
                 diff_path=str(self.materialization.path),
                 empty_diff=True,
-                outcome=outcome_with_scope_reduction(RunOutcome.passed, self.scope_reduction),
+                outcome=None
+                if self.dry_run
+                else outcome_with_scope_reduction(RunOutcome.passed, self.scope_reduction),
                 scope_reduction=self.scope_reduction,
             )
 
@@ -900,10 +905,11 @@ class _OfflineDiffReviewRun:
         if self.dry_run:
             return OfflineReviewResult(
                 success=True,
-                output=prompt,
+                output="Dry run: no review ran.\n" + prompt,
+                dry_run=True,
                 diff_path=str(self.materialization.path),
                 empty_diff=False,
-                outcome=outcome_with_scope_reduction(RunOutcome.passed, self.scope_reduction),
+                outcome=None,
                 scope_reduction=self.scope_reduction,
             )
 

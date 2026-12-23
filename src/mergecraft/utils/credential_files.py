@@ -45,6 +45,15 @@ _LOCAL_CONFIG_REL = ".mergecraft/config.local.yaml"
 #: Basenames that are credential stores wherever they live.
 _CREDENTIAL_NAMES: frozenset[str] = frozenset(
     {
+        ".htpasswd",
+        "credentials",
+        "application_default_credentials.json",
+        "auth.json",
+        "token.json",
+        ".s3cfg",
+        ".boto",
+        ".vault-token",
+        ".terraformrc",
         ".netrc",
         "_netrc",
         ".npmrc",
@@ -70,6 +79,11 @@ _CREDENTIAL_NAMES: frozenset[str] = frozenset(
 
 #: Key and keystore suffixes.
 _CREDENTIAL_SUFFIXES: tuple[str, ...] = (
+    ".env",
+    ".p8",
+    ".ppk",
+    ".pkcs12",
+    ".ovpn",
     ".pem",
     ".key",
     ".p12",
@@ -89,6 +103,9 @@ _CREDENTIAL_SUFFIXES: tuple[str, ...] = (
 #: ``(directory, basename)`` pairs that are credentials only inside that directory.
 _DIRECTORY_FILES: frozenset[tuple[str, str]] = frozenset(
     {
+        (".cargo", "credentials.toml"),
+        (".m2", "settings.xml"),
+        (".azure", "accesstokens.json"),
         (".docker", "config.json"),
         (".aws", "credentials"),
         (".kube", "config"),
@@ -102,7 +119,9 @@ _SSH_PUBLIC_NAMES: frozenset[str] = frozenset({"known_hosts"})
 _PRIVATE_KEY_PREFIXES: tuple[str, ...] = ("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519")
 
 #: Data suffixes that make ``secrets[.<anything>].<suffix>`` a credential store.
-_SECRETS_DATA_SUFFIXES: frozenset[str] = frozenset({"yaml", "yml", "json", "toml", "env"})
+_SECRETS_DATA_SUFFIXES: frozenset[str] = frozenset(
+    {"yaml", "yml", "json", "toml", "ini", "properties", "env"}
+)
 
 
 def _normalized(part: str) -> str:
@@ -128,7 +147,11 @@ def _named_as_credential_store(path: PurePosixPath) -> bool:
         return True
     if ".ssh" in (_normalized(part) for part in path.parts[:-1]):
         return not name.endswith(".pub") and name not in _SSH_PUBLIC_NAMES
-    if name.startswith("service-account") and name.endswith(".json"):
+    if parent == "gh" and name == "hosts.yml" and _normalized(path.parent.parent.name) == ".config":
+        return True
+    if "kubeconfig" in name and not name.endswith((".pub", ".sample", ".template", ".example")):
+        return True
+    if name.startswith(("service-account", "client_secret")) and name.endswith(".json"):
         return True
     parts = name.split(".")
     return len(parts) > 1 and parts[0] == "secrets" and parts[-1] in _SECRETS_DATA_SUFFIXES

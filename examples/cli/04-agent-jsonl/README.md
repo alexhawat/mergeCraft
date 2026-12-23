@@ -1,7 +1,7 @@
 # Example 04 — agent JSONL for orchestrators
 
 `mergecraft review --agent` streams one JSON object per line on stdout. Each
-event stamps `protocol_version` (currently `1`). Human-readable logs belong on
+event stamps `protocol_version` (version `2` for previews, `1` for reviews). Human-readable logs belong on
 stderr — never redirect stdout away from the JSONL stream.
 
 This example ships a tiny consumer (`read_agent_jsonl.py`) that parses the
@@ -27,7 +27,7 @@ mergecraft review --diff patch.diff --agent --dry-run
 
 | Code | Meaning |
 | --- | --- |
-| `0` | pass |
+| `0` | pass or successful preview (check `dry_run`) |
 | `10` | findings |
 | `11` | blocked |
 | `12` | failed |

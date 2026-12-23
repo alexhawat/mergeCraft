@@ -54,6 +54,9 @@ def _with_submodules(args: list[str]) -> list[str]:
 def detect_default_base(cwd: Path, *, git_dir: Path | None = None) -> str:
     """Pick a sensible merge-base ref for offline review."""
     _ = git_dir  # reserved for worktree callers; git discovers metadata from ``cwd``.
+    default = _run_git(["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], cwd=cwd)
+    if default.returncode == 0 and default.stdout.strip():
+        return default.stdout.strip()
     # Prefer upstream of current branch when set.
     upstream = _run_git(
         ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],

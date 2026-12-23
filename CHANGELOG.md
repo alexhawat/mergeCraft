@@ -201,6 +201,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Review rejects ignored input flags, uses the default branch for head comparisons,
+  and excludes more new credential files. Dry runs report no verdict outcome.
+  Doctor reports invalid settings and broken workflows without printing rejected values.
+
 - Detection campaigns can now be settled by the two raters together: a resolution
   that names a rater must list both raters in `agreed_by`, one rater alone is
   refused, and the receipt records `label_status: jointly_adjudicated` with the
