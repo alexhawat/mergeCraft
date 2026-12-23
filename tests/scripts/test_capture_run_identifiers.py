@@ -13,14 +13,34 @@ Every identifier below is invented for this test.
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import sys
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
-from tests.scripts.test_capture_external_shapes import _capture, _env, _fake_cli, _script
+from tests.scripts.test_capture_external_shapes import _capture, _env, _fake_cli
 from tests.scripts.test_capture_sanitiser import _sanitiser
+
+if TYPE_CHECKING:
+    from types import ModuleType
+
+_SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+
+
+def _script() -> ModuleType:
+    """Load the capture script from its source file."""
+    path = _SCRIPTS / "capture_external_shapes.py"
+    spec = importlib.util.spec_from_file_location("capture_external_shapes", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
 
 _SESSION = "3f2a9c4e-8b1d-4e7a-9c55-0d1e2f3a4b5c"
 _EVENTS = (

@@ -14,7 +14,10 @@ Every value below is an invented placeholder with the form of the real one.
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import sys
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -24,14 +27,51 @@ from tests.scripts.test_capture_external_shapes import (
     _env,
     _FakeGitHub,
     _refusal,
-    _run_against,
-    _script,
 )
 from tests.scripts.test_capture_provider_setup import _setup, _write_fake
 from tests.scripts.test_capture_sanitiser import _sanitiser
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from types import ModuleType
+
+
+_SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+
+
+def _script() -> ModuleType:
+    """Load the capture script from its source file."""
+    path = _SCRIPTS / "capture_external_shapes.py"
+    spec = importlib.util.spec_from_file_location("capture_external_shapes", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _run_against(
+    fake: _FakeGitHub,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scenario: str,
+) -> tuple[int, Path]:
+    module = _script()
+    monkeypatch.setattr(
+        module,
+        "_make_client",
+        lambda token: httpx.Client(
+            base_url="https://api.github.com", transport=httpx.MockTransport(fake.handler)
+        ),
+    )
+    monkeypatch.setenv("GH_TOKEN", "public-parser-fixture")
+    _env(tmp_path / "bin", monkeypatch, tmp_path)
+    out = tmp_path / "recorded"
+    code = module.main(
+        ["--github-repo", "octo-scratch/sandbox-repo", "--scenarios", scenario, "--out", str(out)]
+    )
+    return code, out
+
 
 _BOT_LOGIN = "capture-helper[bot]"
 _BOT_SLUG = "capture-helper"

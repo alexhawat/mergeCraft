@@ -10,18 +10,35 @@ project identifiers the new streams carry, each with a placeholder and count.
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import sys
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from tests.scripts.test_capture_external_shapes import _env, _fake_cli, _script
+from tests.scripts.test_capture_external_shapes import _env, _fake_cli
 from tests.scripts.test_capture_sanitiser import _sanitiser
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from types import ModuleType
 
     from _pytest.capture import CaptureFixture
     from _pytest.monkeypatch import MonkeyPatch
+
+_SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+
+
+def _script() -> ModuleType:
+    """Load the capture script from its source file."""
+    path = _SCRIPTS / "capture_external_shapes.py"
+    spec = importlib.util.spec_from_file_location("capture_external_shapes", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def test_dry_run_lists_error_exit0_with_a_model_provocation_for_every_provider(

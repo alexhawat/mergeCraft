@@ -6,8 +6,15 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-STATIC = Path(__file__).resolve().parents[2] / "src" / "mergecraft" / "friend" / "static"
-VENDOR = STATIC / "vendor" / "motion.mini.mjs"
+from mergecraft.friend.server import static_directory
+
+
+def _static() -> Path:
+    """Return the static directory the product serves."""
+    return static_directory()
+
+
+VENDOR = _static() / "vendor" / "motion.mini.mjs"
 
 
 def test_vendored_motion_bundle_is_present_and_served(friend_repo: Path) -> None:
@@ -33,15 +40,15 @@ def test_vendored_motion_bundle_is_present_and_served(friend_repo: Path) -> None
 
 
 def test_app_css_defines_reduced_motion_override() -> None:
-    css = (STATIC / "app.css").read_text(encoding="utf-8")
+    css = (_static() / "app.css").read_text(encoding="utf-8")
     assert "prefers-reduced-motion: reduce" in css
     assert "--motion-duration-fast: 0ms" in css
     assert "animation-delay: 0ms !important" in css
 
 
 def test_pipeline_scopes_inspector_closed_motion_to_selection() -> None:
-    source = (STATIC / "pages/pipeline.js").read_text(encoding="utf-8")
-    css = (STATIC / "app.css").read_text(encoding="utf-8")
+    source = (_static() / "pages/pipeline.js").read_text(encoding="utf-8")
+    css = (_static() / "app.css").read_text(encoding="utf-8")
     assert "inspector-selection" in source
     assert "selectionPane" in source
     assert "inspector-pane:not(.inspector-pane--open) .inspector-selection" in css
@@ -50,13 +57,13 @@ def test_pipeline_scopes_inspector_closed_motion_to_selection() -> None:
 
 
 def test_motion_module_reexports_timing_tokens() -> None:
-    source = (STATIC / "motion.js").read_text(encoding="utf-8")
+    source = (_static() / "motion.js").read_text(encoding="utf-8")
     assert "./vendor/motion.mini.mjs" in source
     assert "prefers-reduced-motion" in source
 
 
 def test_hosted_save_gates_plan_row_delay_on_motion_allowed() -> None:
-    source = (STATIC / "pages/hosted-save.js").read_text(encoding="utf-8")
+    source = (_static() / "pages/hosted-save.js").read_text(encoding="utf-8")
     assert "motionAllowed" in source
     assert "animationDelay" in source
     assert "if (motionAllowed() && siblings < 16)" in source

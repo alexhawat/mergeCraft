@@ -6,22 +6,17 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import pytest
 from tests.agents.conftest import attach_honoured_sandbox_decision, make_agent_run_context
 
 from mergecraft.agents import cli_runner
+from mergecraft.agents import codex as codex_module
 
 if TYPE_CHECKING:
     from _pytest.monkeypatch import MonkeyPatch
 
 
 def _load_codex_module():
-    try:
-        from mergecraft.agents import codex
-
-        return codex
-    except ImportError as exc:
-        pytest.fail(f"mergecraft.agents.codex not implemented: {exc}")
+    return codex_module
 
 
 class _FakeCodexProcess:

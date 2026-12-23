@@ -22,13 +22,25 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from tests.scripts.test_capture_external_shapes import _env, _fake_cli, _script
+from tests.scripts.test_capture_external_shapes import _env, _fake_cli
 
 if TYPE_CHECKING:
     from types import ModuleType
 
 _SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 _REWRITTEN = "POST https://api.github.com/repos/octo-scratch/sandbox-repo/pulls/1/reviews"
+
+
+def _script() -> ModuleType:
+    """Load the capture script from its source file."""
+    path = _SCRIPTS / "capture_external_shapes.py"
+    spec = importlib.util.spec_from_file_location("capture_external_shapes", path)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 def _sanitiser() -> ModuleType:
