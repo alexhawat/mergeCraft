@@ -130,15 +130,16 @@ def test_jsonl_parser_empty_document_is_clean(tool_id: str, parser_id: str, raw:
 
 
 @pytest.mark.parametrize(("tool_id", "parser_id"), _TEXT_TOOLS)
-@pytest.mark.parametrize("raw", ["", "   ", "not-json", "{", "[", "[]", "{}"])
-def test_text_parser_empty_or_unmatched_does_not_crash(
-    tool_id: str, parser_id: str, raw: str
-) -> None:
-    if raw.strip():
-        with pytest.raises(ValueError, match="vulture"):
-            _parse(parser_id, raw, tool_id=tool_id)
-    else:
-        assert _parse(parser_id, raw, tool_id=tool_id) == []
+@pytest.mark.parametrize("raw", ["", "   "])
+def test_text_parser_empty_is_clean(tool_id: str, parser_id: str, raw: str) -> None:
+    assert _parse(parser_id, raw, tool_id=tool_id) == []
+
+
+@pytest.mark.parametrize(("tool_id", "parser_id"), _TEXT_TOOLS)
+@pytest.mark.parametrize("raw", ["not-json", "{", "[", "[]", "{}"])
+def test_text_parser_rejects_unmatched_output(tool_id: str, parser_id: str, raw: str) -> None:
+    with pytest.raises(ValueError, match="vulture"):
+        _parse(parser_id, raw, tool_id=tool_id)
 
 
 def test_tsc_command_keeps_no_emit() -> None:
