@@ -32,8 +32,9 @@ _SKILL_FILES = tuple(
     sorted(str(path.relative_to(REPO_ROOT)) for path in (REPO_ROOT).glob(_SKILL_GLOB))
 )
 
-# The ten shipped skills, plus the docs that carry the same claim.
-_DOCS = (*_SKILL_FILES, "AGENTS-mergecraft.md", "README.md", "llms-full.txt")
+# The shipped skills, plus the docs that carry the same claim. The generated
+# llms-full bundle is no longer tracked; its sources are checked directly.
+_DOCS = (*_SKILL_FILES, "AGENTS-mergecraft.md", "README.md")
 
 # "comment" / "commenting" / "commented" offered within a clause of the marker.
 _COMMENT_TRIGGER_RE = re.compile(
@@ -49,9 +50,10 @@ _NEGATION_RE = re.compile(
 )
 
 
-def test_the_ten_shipped_skills_were_found() -> None:
+def test_the_shipped_skills_were_found() -> None:
     """Guard the parametrisation: a moved glob must fail loudly, not vanish."""
-    assert len(_SKILL_FILES) == 10, _SKILL_FILES
+    assert "skills/mergecraft/SKILL.md" in _SKILL_FILES, _SKILL_FILES
+    assert len(_SKILL_FILES) >= 2, _SKILL_FILES
 
 
 def _sentences(text: str) -> list[str]:

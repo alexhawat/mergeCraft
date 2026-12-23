@@ -88,8 +88,9 @@ reachable base the check runs its in-tree checks only and says so.
   raises an entry. The same ratchet gates the static job in both CI tiers
   (`ci.yml` and `ci-test.yml`), with no `continue-on-error` escape hatch.
 
-`make pyright-new-tests` gates every test module added since the base, and with
-`MERGECRAFT_TEST_TYPE_SCOPE=touched` it also gates modified test modules.
+`make pyright-new-tests` gates every test module added or modified since the
+base (the default); `MERGECRAFT_TEST_TYPE_SCOPE=added` narrows it to added
+modules only.
 
 ## Suppressions
 

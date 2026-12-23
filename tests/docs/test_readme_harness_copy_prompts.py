@@ -50,7 +50,10 @@ def _generated_harness_package_paths(manifest: dict[str, Any]) -> set[str]:
             continue
         if row.get("fallback") == "agents-md":
             continue
-        paths.add(f"skills/{harness_id}/mergecraft/")
+        if row.get("release_only"):
+            paths.add(f"mergecraft-skill-{harness_id}.tar.gz")
+            continue
+        paths.add(str(row.get("skill_path") or f"skills/{harness_id}/mergecraft/"))
     return paths
 
 

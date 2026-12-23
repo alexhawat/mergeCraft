@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Split review planning keeps a file section whole when it fits the part size and cuts
+  larger files only between hunks. Deletion-only and mixed hunks stay whole, every hunk has
+  one owner, and the planner rejects a plan whose part ranges leave the filtered diff
+  uncovered or overlap. A hunk larger than a configured sizing limit reports no safe plan
+  rather than splitting the hunk.
+
+- Split review plans and qualifying shadow plans carry a deterministic crossing manifest:
+  required edges between part owners for changed test/source path conventions, changed
+  Python imports parsed from base and head trees as data (including deleted imports),
+  renamed or removed config fields and their changed readers, and changed workflow or
+  `action.yml` inputs and the changed files naming them. Each edge records its stable
+  owner pair, endpoints and question; changed public symbols with unchanged consumers
+  and unsupported files marked `edges: unknown` are recorded for the integration run.
+  Additional reviewer questions stay separate and never remove required edges, and the
+  shadow plan reports import-edge count and parsing cost. Reviewed code is never
+  imported or executed.
+
 - In `review.splitReview.mode: shadow`, trusted same-repository pull requests with more
   than the configured changed-hunk threshold record a versioned, read-only split plan in
   a step summary and a head-bound `mergecraft-split-shadow-plan-<head-sha>` artifact
@@ -18,6 +35,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   valid sizing row and fit within `maxRuns`. Setup, planning and artifact-upload failures
   are reported without changing the existing review, check or verdict, and shadow
   planning makes no model call.
+
+- Split-review part sizing is measured from recorded part evidence with the
+  deterministic offline `scripts/measure_split_sizing.py` reducer and the
+  committed `.mergecraft/split-sizing.json` table. Rows are keyed to the exact
+  reviewer binding, require at least 200 eligible parts with a one-sided 95%
+  Wilson lower bound of at least 0.90, and count completed objections while
+  counting unfinished reviews against completion and excluding superseded,
+  infrastructure, fallback and advisory runs. The shadow planner reads the
+  pinned base table, requires exact reviewer identity and both changed-hunk and
+  diff-line bounds, chooses the first feasible part count with an integration
+  slot reserved, or records an explicit no-plan reason. No synthetic production
+  row is shipped when no cohort qualifies; the committed table starts empty and
+  operators regenerate measured rows with the offline reducer.
 
 - The configuration loader accepts a bounded `review.splitReview` policy. Its mode defaults to `off`.
 
@@ -44,6 +74,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   run still ends as it would have, but `mergecraft-approval` concludes `neutral` and an `approve`
   verdict is published as a comment instead of an APPROVE review until every changed hunk is read.
 - Process documents and historical test plans no longer live in the tracked tree. Process documents are archived privately and the remaining contributor records moved under `docs/`.
+- `.test_durations` and `llms-full.txt` no longer live in the tracked tree: the weekly test-durations workflow validates and saves an untracked shard cache on `main`, release builds attach `llms-full.txt` and harness-specific skill packages, and seven identical harness skills share `skills/shared/mergecraft/SKILL.md`.
+- `make hygiene-check` in `ci-static` keeps orphan documents, duplicate skills, process artefacts and oversized files out of the repository, including on docs-only pull requests.
 - The supported command surface is the 21-command operator cut list; every kept experimental command now says "experimental" wherever a consumer doc or shipped skill names it, and the removed commands' docs, generated rows, and tests are gone.
 - Test honesty ratchets now only fall: `scripts/lint_test_honesty.py` rejects
   `pytest.raises(Exception)` / `BaseException` (including tuple and alias spellings), treats a
@@ -54,6 +86,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `--prune` only lowers its baseline; `make pyright-tests-ratchet` enforces the pyright test
   baseline; and `MERGECRAFT_TEST_TYPE_SCOPE=touched` makes `make pyright-new-tests` cover
   modified test modules as well as added ones.
+- `make pyright-new-tests` now checks modified test modules by default, with
+  `MERGECRAFT_TEST_TYPE_SCOPE=added` narrowing it back to newly added modules. The ratcheted
+  text-only test baseline was lowered from 378 to 295 by replacing source-reading checks with
+  runtime checks against the production code they cover and removing duplicated static
+  assertions whose behaviour another named test already proves.
 - A wheel built from a tree with a tracked change or an untracked, not-ignored file records
   `__dirty__ = True`; `mergecraft --version` prints `(<short-sha>, dirty)`, `version --format json`
   reports `"dirty"`, and the release workflow refuses a dirty or unstamped wheel. The wheel ships
@@ -108,6 +145,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The mergeCraft skill's install text names the shared package and the OpenCode and Hermes release
+  assets instead of per-harness directories that no longer exist, and `make agent-packages-check`
+  validates the OpenCode package again before a release builds it.
 - An OpenCode review no longer stops when the model asks to search the web. The review
   configuration now denies web search up front, so the request is refused at once instead of
   waiting for an answer a CI run cannot give, which failed the attempt or held it until the job

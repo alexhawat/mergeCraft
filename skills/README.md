@@ -1,8 +1,11 @@
 # Per-harness Agent Skills packages
 
-mergeCraft ships one **source** skill at [`mergecraft/SKILL.md`](mergecraft/SKILL.md).
-Every harness-specific copy under `skills/<harness-id>/` is **generated** — do not edit
-those files by hand.
+mergeCraft ships one **source** skill at [`mergecraft/SKILL.md`](mergecraft/SKILL.md)
+and one **shared generated package** at [`shared/mergecraft/SKILL.md`](shared/mergecraft/SKILL.md)
+for every harness whose rendered body is identical. Do not edit the generated
+package by hand. Harnesses whose installer needs their own path (OpenCode and
+Hermes) are marked `release_only` in `harnesses.yaml`; their packages are built
+as release assets (`mergecraft-skill-<harness>.tar.gz`) and are not tracked.
 
 Regenerate after changing the source skill or `harnesses.yaml`:
 
@@ -13,7 +16,8 @@ make agent-packages
 CI enforces drift with `make agent-packages-check`, which runs
 `scripts/gen_agent_packages.py --check` and `agentskills validate` (from the
 [`skills-ref`](https://github.com/agentskills/agentskills/tree/main/skills-ref) package)
-over each generated directory.
+over the generated tracked directory. It also validates release-only packages from a
+temporary directory, except those marked `skip_validate` in `harnesses.yaml` (Hermes).
 
 ## Install matrix (G2 verified 2026-08-21)
 

@@ -210,7 +210,7 @@ in the workflow so that changes can be checked against this inventory.
 | `findings-carryover.yml` | `carryover` | 2 | Carry review findings to the next revision |
 | `ruleset-drift.yml` | `drift` | 3 | Verify protections on the main branch |
 | `security-sweep.yml` | `python-audit`, `image-scan`, `report` | 3 | Check dependencies (pip and npm) and images on a schedule |
-| `test-durations.yml` | `durations` | 3 | Measure the full suite for shard balancing |
+| `test-durations.yml` | `durations` | 3 | Measure the full suite, validate the 95% rule, and save the shard cache on `main` |
 | `action-pin-staleness.yml` | `staleness` | 3 | Check the deployed reviewer's age |
 | `catalog-pins.yml` | `catalog-pins` | 3 | Check the catalog's generated copies of locked tool versions on `main` |
 | `bump-action-pin.yml` | `prepare` | 4 | Prepare deployment of a signed image |

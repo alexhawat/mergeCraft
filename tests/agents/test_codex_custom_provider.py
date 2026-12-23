@@ -36,17 +36,13 @@ from typing import Any
 import pytest
 from tests.agents.conftest import make_agent_run_context
 
+from mergecraft.agents import codex as codex_module
+
 # -- module loader -----------------------------------------------------------
 
 
 def _load_codex_module() -> ModuleType:
-    try:
-        from mergecraft.agents import codex
-
-        return codex
-    except ImportError as exc:
-        pytest.fail(f"mergecraft.agents.codex not implemented: {exc}")
-        raise AssertionError from exc
+    return codex_module
 
 
 # -- constants (operator-locked W1 multi-provider convention) ---------------

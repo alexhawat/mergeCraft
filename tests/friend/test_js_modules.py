@@ -58,6 +58,10 @@ def test_forms_and_stages_modules_under_node() -> None:
     _run("forms.test.js")
 
 
+def test_extensions_module_under_node() -> None:
+    _run("extensions.test.js")
+
+
 def test_stream_module_under_node() -> None:
     _run("stream.test.js")
 

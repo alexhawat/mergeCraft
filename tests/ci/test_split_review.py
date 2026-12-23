@@ -195,10 +195,12 @@ def test_a_hunk_that_removes_lines_is_never_cut() -> None:
     diff = _added("a.py", 20) + mixed + removed + _added("b.py", 300)
     sections = {entry.path: entry for entry in parse_diff_toc(diff)}
     firsts = [part["first_line"] for part in split_review.plan_parts(diff, 12)]
-    whole = [(sections[path].diff_start, sections[path].diff_end) for path in ("big.py", "cut.py")]
+    whole = [
+        (sections[path].diff_start, sections[path].diff_end)
+        for path in ("a.py", "big.py", "cut.py", "b.py")
+    ]
     assert [line for line in firsts for start, end in whole if start < line <= end] == []
-    # A hunk that only adds lines can still be cut.
-    assert [line for line in firsts if line > sections["b.py"].diff_start] != []
+    assert [line for line in firsts if line in {start for start, _end in whole}] == firsts
 
 
 def test_every_part_reading_its_own_lines_is_an_approval() -> None:
@@ -663,7 +665,8 @@ def test_the_plan_uses_the_pull_requests_own_diff_and_ignore_paths(
     assert plan["merge_base"] == git("rev-parse", "base")
     assert plan["ignored_paths"] == ["uv.lock"]
     assert plan["added_lines_total"] == 80
-    assert len(plan["parts"]) == 2
+    # One file with one hunk is indivisible, so the fitting file stays whole.
+    assert len(plan["parts"]) == 1
     for parts in (0, 1, 21):
         with pytest.raises(split_review.SplitReviewError, match="between 2 and 20"):
             split_review.build_plan(base="base", head="HEAD", parts=parts)
@@ -761,7 +764,7 @@ def test_a_missing_or_unread_part_is_reviewed_again() -> None:
 
 
 def test_a_file_shared_with_an_objecting_part_is_reviewed_again() -> None:
-    diff = _diff_of({"a.py": 20, "big.py": 300, "c.py": 20})
+    diff = _added("a.py", 20) + _multi_hunk_added("big.py", count=80, hunks=4) + _added("c.py", 20)
     earlier = _earlier(diff, parts=3)
     spread = [part["part"] for part in earlier["plan"]["parts"] if "big.py" in str(part["rows"])]
     assert len(spread) >= 2
@@ -1365,3 +1368,216 @@ def test_trial_cannot_approve_even_if_carry_leaves_one_part() -> None:
     records = {part["part"]: _record(part, ranges=part["ranges"])}
     assert _verdict(plan, records) == ("success", "")
     assert _verdict({**plan, "trial": True}, records)[0] == "neutral"
+
+
+# ── file-preserving cuts and crossing manifest ───────────────────────────────
+
+
+def _multi_hunk_added(path: str, *, count: int, hunks: int) -> str:
+    lines = [
+        f"diff --git a/{path} b/{path}",
+        f"--- a/{path}",
+        f"+++ b/{path}",
+    ]
+    for index in range(hunks):
+        start = index * count + 1
+        lines.append(f"@@ -0,0 +{start},{count} @@")
+        lines.extend(f"+hunk {index} line {line}" for line in range(count))
+    return "\n".join(lines) + "\n"
+
+
+def _hunk_file(path: str, specs: list[tuple[int, int]]) -> str:
+    lines = [
+        f"diff --git a/{path} b/{path}",
+        f"--- a/{path}",
+        f"+++ b/{path}",
+    ]
+    old_start = 1
+    new_start = 1
+    for index, (removed, added) in enumerate(specs):
+        lines.append(f"@@ -{old_start},{removed} +{new_start},{added} @@")
+        lines.extend(f"-removed {index} {line}" for line in range(removed))
+        lines.extend(f"+added {index} {line}" for line in range(added))
+        old_start += removed + 1
+        new_start += added + 1
+    return "\n".join(lines) + "\n"
+
+
+def _owners_by_path(parts: list[dict[str, Any]]) -> dict[str, list[int]]:
+    owners: dict[str, set[int]] = {}
+    for part in parts:
+        for path, _start, _end in part["rows"]:
+            owners.setdefault(path, set()).add(part["part"])
+    return {path: sorted(numbers) for path, numbers in sorted(owners.items())}
+
+
+def test_a_fitting_small_file_straddling_a_balanced_cut_stays_whole() -> None:
+    diff = _added("f0.py", 5) + _added("f1.py", 5) + _added("f2.py", 25) + _added("f3.py", 10)
+    parts = split_review.plan_parts(diff, 4)
+    assert _owners_by_path(parts) == {
+        "f0.py": [1],
+        "f1.py": [2],
+        "f2.py": [3],
+        "f3.py": [4],
+    }
+    sections = {entry.path: (entry.diff_start, entry.diff_end) for entry in parse_diff_toc(diff)}
+    start, end = sections["f3.py"]
+    assert [part["part"] for part in parts if start < part["first_line"] <= end] == []
+    assert [part["part"] for part in parts] == [1, 2, 3, 4]
+    assert split_review.plan_parts(diff, 4) == parts
+
+
+def test_an_oversized_multi_hunk_file_is_split_only_between_hunks() -> None:
+    diff = _multi_hunk_added("big.py", count=80, hunks=3)
+    parts = split_review.plan_parts(diff, 3)
+    assert [part["part"] for part in parts] == [1, 2, 3]
+    header_lines = set(split_review._diff_hunk_lines(diff))
+    assert all(part["first_line"] in header_lines for part in parts[1:])
+    hunks = coverage_universe(diff)
+    owner_lists = [
+        [
+            part["part"]
+            for part in parts
+            if any(
+                path == hunk.path and start <= hunk.start_line and end >= hunk.end_line
+                for path, start, end in part["rows"]
+            )
+        ]
+        for hunk in hunks
+    ]
+    assert [len(containing) for containing in owner_lists] == [1] * len(hunks)
+    assert [containing[0] for containing in owner_lists] == [1, 2, 3]
+    assert split_review.plan_parts(diff, 3) == parts
+
+
+def test_deletion_only_and_mixed_hunks_stay_whole_and_keep_their_rows() -> None:
+    diff = (
+        _added("before.py", 30)
+        + _DELETED_FILE
+        + _hunk_file("mixed.py", [(10, 10), (5, 0), (10, 10), (10, 10)])
+    )
+    parts = split_review.plan_parts(diff, 2)
+    assert [part["part"] for part in parts] == [1, 2]
+    kept_hunks = [hunk for hunk in coverage_universe(diff) if hunk.path != "before.py"]
+    owner_lists = [
+        [
+            part["part"]
+            for part in parts
+            if any(
+                path == hunk.path and start <= hunk.start_line and end >= hunk.end_line
+                for path, start, end in part["rows"]
+            )
+        ]
+        for hunk in kept_hunks
+    ]
+    assert [len(containing) for containing in owner_lists] == [1] * len(kept_hunks)
+    rows = [
+        tuple(row) for part in parts for row in part["rows"] if row[0] in {"gone.py", "mixed.py"}
+    ]
+    assert ("gone.py", 0, 0) in rows
+    assert ("mixed.py", 12, 12) in rows
+    assert split_review.plan_parts(diff, 2) == parts
+
+
+def test_a_single_hunk_larger_than_the_part_cap_stays_whole() -> None:
+    diff = _added("small.py", 20) + _added("huge.py", 250)
+    parts = split_review.plan_parts(diff, 4)
+    assert _owners_by_path(parts) == {"huge.py": [2], "small.py": [1]}
+    assert [part["part"] for part in parts] == [1, 2]
+    huge = parts[1]
+    assert huge["rows"] == [["huge.py", 1, 250]]
+    assert split_review.plan_parts(diff, 4) == parts
+
+
+def test_a_hunk_larger_than_configured_limits_reports_no_safe_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def git(*args: str) -> str:
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+        return subprocess.run(
+            ["git", *identity, *args], cwd=tmp_path, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    git("init", "-q", "-b", "base")
+    (tmp_path / ".mergecraft").mkdir()
+    (tmp_path / ".mergecraft/config.yaml").write_text(
+        "review:\n  splitReview:\n    mode: shadow\n    threshold:\n      hunks: 1\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "README.md").write_text("base\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD")
+    git("switch", "-qc", "head")
+    (tmp_path / "huge.py").write_text(
+        "".join(f"line {number}\n" for number in range(120)), encoding="utf-8"
+    )
+    (tmp_path / "other.py").write_text("x\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-qm", "head")
+    head = git("rev-parse", "HEAD")
+    monkeypatch.chdir(tmp_path)
+    binding = {
+        "model": "opencode-go/deepseek-v4.1-flash",
+        "harness": "opencode",
+        "harness_version": "2.5.1",
+        "action_image": "sha256:" + "1" * 64,
+        "coverage_implementation": "mergecraft-coverage-v1",
+    }
+    sizing = split_review.SizingResult(
+        max_part_hunks=10,
+        max_part_diff_lines=10,
+        completed_parts=190,
+        measured_parts=200,
+        cost_per_part_usd=0.25,
+        provenance="synthetic",
+    )
+    result = split_review.build_shadow_plan(
+        repo="acme/demo", pr=7, base=base, head=head, binding=binding, sizing=sizing
+    )
+    assert result["status"] == "no_valid_plan"
+    reasons = " ".join(result["reasons"]).lower()
+    assert "no safe plan" in reasons
+    assert "hunk" in reasons
+
+
+def test_plan_coverage_problems_check_union_disjointness_rename_and_ignored_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def git(*args: str) -> str:
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+        return subprocess.run(
+            ["git", *identity, *args], cwd=tmp_path, check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    git("init", "-q", "-b", "base")
+    (tmp_path / ".mergecraft").mkdir()
+    (tmp_path / ".mergecraft/config.yaml").write_text(
+        "review:\n  splitReview:\n    mode: manual\n  ignorePaths:\n    - ignored.py\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "old.py").write_text("one\ntwo\nthree\n", encoding="utf-8")
+    (tmp_path / "ignored.py").write_text("one\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    git("switch", "-qc", "head")
+    git("mv", "old.py", "new.py")
+    (tmp_path / "new.py").write_text("one\nchanged\nthree\n", encoding="utf-8")
+    (tmp_path / "ignored.py").write_text("changed\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-qm", "rename and ignored")
+    monkeypatch.chdir(tmp_path)
+    plan = split_review.build_plan(base="base", head="HEAD", parts=2)
+    assert plan["ignored_paths"] == ["ignored.py"]
+    assert all(row[0] != "ignored.py" for part in plan["parts"] for row in part["rows"])
+    checker = getattr(split_review, "plan_coverage_problems", None)
+    assert callable(checker), "plan_coverage_problems is not implemented"
+    filtered = split_review._reviewed_diff(
+        base=git("rev-parse", "base"), merge_base=plan["merge_base"], head=plan["head_sha"]
+    )
+    assert checker(filtered.text, plan["parts"]) == []
+    broken = [dict(part) for part in plan["parts"]]
+    broken[-1] = {**broken[-1], "rows": []}
+    assert checker(filtered.text, broken)
+    overlapping = [dict(plan["parts"][0]), {**plan["parts"][0], "part": 2}]
+    assert checker(filtered.text, overlapping)

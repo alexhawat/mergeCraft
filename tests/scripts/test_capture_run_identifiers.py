@@ -13,14 +13,24 @@ Every identifier below is invented for this test.
 
 from __future__ import annotations
 
+import importlib
 import json
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
-from tests.scripts.test_capture_external_shapes import _capture, _env, _fake_cli, _script
+from tests.scripts.test_capture_external_shapes import _capture, _env, _fake_cli
 from tests.scripts.test_capture_sanitiser import _sanitiser
+
+if TYPE_CHECKING:
+    from types import ModuleType
+
+
+def _script() -> ModuleType:
+    """Load a fresh copy of the capture script module."""
+    return importlib.reload(importlib.import_module("scripts.capture_external_shapes"))
+
 
 _SESSION = "3f2a9c4e-8b1d-4e7a-9c55-0d1e2f3a4b5c"
 _EVENTS = (

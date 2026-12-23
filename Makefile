@@ -35,7 +35,7 @@ SHELL := /bin/bash
 	bench-detect evals-check diagrams diagrams-check \
 	test-integration test-integration-live test-otlp-collector test-durations test-durations-check coverage-measure coverage-combine-gate coverage-gate npm-audit workflow-lint \
 	lint-ruff-advisory wheel-contents-check test-lowest hook-pins-check pins-check action-pin-check action-pin-staleness-check action-image-digest-check action-image-structure-check action-candidate-check action-images-resolve action-images-verify action-images-publish-canonical action-manifest-prepare action-pin-prepare \
-	tracked-markdown-check dead-code-check import-layer-check hosted-contract
+	tracked-markdown-check hygiene-check dead-code-check import-layer-check hosted-contract
 
 PIPELINE_D2 := docs/diagrams/pipeline.d2
 PIPELINE_LIGHT := docs/assets/diagrams/pipeline-light.svg
@@ -134,6 +134,9 @@ action-yml-hygiene-check: ## Fail when an action.yml description embeds a litera
 tracked-markdown-check: ## Fail when tracked markdown cites decision IDs or gitignored wave plans
 	$(UV) run python scripts/check_tracked_markdown.py
 
+hygiene-check: ## Fail on orphan docs, duplicate SKILL.md, process artefacts or oversized files
+	$(UV) run python scripts/check_repo_hygiene.py
+
 review-skill-taxonomy-check: ## Drift gate: code-review skill names every taxonomy constant (D8)
 	$(UV) run python scripts/check_review_skill_taxonomy.py
 
@@ -193,7 +196,7 @@ pyright-tests: ## Report Pyright diagnostics across the complete test tree
 pyright-tests-ratchet: ## Enforce the pyright tests baseline (PYRIGHT_TESTS_RATCHET_ARGS=--prune lowers entries only)
 	$(UV) run python scripts/check_test_ratchets.py --pyright $(PYRIGHT_TESTS_RATCHET_ARGS)
 
-pyright-new-tests: ## Gate Python test modules added/touched since MERGECRAFT_TEST_TYPE_BASE (default origin/main; MERGECRAFT_TEST_TYPE_SCOPE=added|touched)
+pyright-new-tests: ## Gate Python test modules added/touched since MERGECRAFT_TEST_TYPE_BASE (default origin/main; MERGECRAFT_TEST_TYPE_SCOPE=touched|added)
 	$(UV) run python scripts/check_new_test_types.py
 
 catalog-check: ## Manifest fixture/doc/severity gate (C5/C6)
@@ -215,17 +218,17 @@ test: ## Unit tests
 	$(PYTEST) $${MERGECRAFT_TEST_NODES:-tests} -v --tb=short --strict-markers -m "not integration and not coverage" $(PYTEST_XDIST) $(PYTEST_SPLIT) \
 		--randomly-seed=$${MERGECRAFT_PYTEST_RANDOM_SEED:-424242}
 
-# Least-duration sharding is only honest when the timings exist. This refreshes
-# the committed `.test_durations` from one full unit-suite run, so the selector
-# above balances by real durations instead of advertising an algorithm it lacks.
+# Least-duration sharding uses the CI cache saved by test-durations.yml on the
+# default branch. This refreshes `.test_durations` locally from one full
+# unit-suite run; the file is ignored and never tracked.
 # The selector is `not integration` (the coverage lane's), a superset of the unit
 # lane's `not integration and not coverage`, so both lanes' cases get timings.
-test-durations: ## Regenerate the committed .test_durations used by least-duration sharding
+test-durations: ## Regenerate the ignored .test_durations used by least-duration sharding
 	$(UV) run --extra dev --extra tracing pytest tests -q --tb=short --strict-markers -m "not integration" $(PYTEST_XDIST) \
 		--store-durations --durations-path=.test_durations \
 		--randomly-seed=$${MERGECRAFT_PYTEST_RANDOM_SEED:-424242}
 
-# Collection-only guard (about 35 s): runs once in the static tier, not in every test shard.
+# Collection-only guard (about 35 s): run in test-durations.yml against the regenerated cache.
 test-durations-check: ## Fail when .test_durations covers <95% of collected unit-lane ids or embeds scanner markers
 	$(UV) run --extra dev --extra tracing python scripts/check_test_durations.py
 
@@ -391,10 +394,10 @@ docs: ## Regenerate generated doc pages (CLI, action ref, docs index, llms-full)
 docs-check: llms-check diagrams-check pins-check ## Fail when generated docs drift
 	$(UV) run python scripts/gen_docs.py --check
 
-llms: ## Regenerate llms-full.txt concatenation
+llms: ## Regenerate the local ignored llms-full.txt concatenation
 	$(UV) run python scripts/gen_llms_full.py
 
-llms-check: ## Fail when llms-full.txt drifts
+llms-check: ## Validate that the llms-full generator runs and its output parses
 	$(UV) run python scripts/gen_llms_full.py --check
 
 mcp-server-json: ## Regenerate MCP Registry server.json and docs/mcp-tools.md
@@ -431,14 +434,14 @@ reference-docs-check: docs-check ## Fail when README reference tables drift (ali
 evals-check: ## Lint, typecheck, and test the repeated detection harness
 	$(MAKE) -C evals check UV="$(UV)"
 
-ci-static: lockcheck lint design-tokens-check typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check test-durations-check mcp-server-json-check ## Static/build tier
+ci-static: lockcheck lint design-tokens-check typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check hygiene-check mcp-server-json-check ## Static/build tier
 	@echo "ci-static OK"
 
 ci-cost-report: ## Measure runner-minutes per head from the Actions API (needs GITHUB_TOKEN/GH_TOKEN)
 	$(UV) run python scripts/ci_cost_report.py $(MERGECRAFT_CI_COST_ARGS)
 
 # Ordered expansion of `make ci`, consumed by the resumable runner (scripts/ci_resume.sh).
-CI_STEPS := lockcheck lint design-tokens-check typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check test-durations-check pyright-new-tests security coverage-gate mcp-server-json-check
+CI_STEPS := lockcheck lint design-tokens-check typecheck pyright evals-check catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check hygiene-check pyright-new-tests security coverage-gate mcp-server-json-check
 
 ci-steps: ## Print the ordered `make ci` step list (consumed by ci-resume)
 	@echo $(CI_STEPS)

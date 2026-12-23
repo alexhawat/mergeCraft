@@ -8,6 +8,8 @@ generated packages, README path anti-invention, and ``make agent-packages-check`
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -55,16 +57,102 @@ def test_every_declared_harness_has_a_package_or_fallback() -> None:
         harness_id = row.get("id")
         if not isinstance(harness_id, str):
             continue
-        fallback = row.get("fallback")
-        package_dir = SKILLS_ROOT / harness_id
-        if fallback == "agents-md":
+        if row.get("fallback") == "agents-md" or row.get("release_only"):
             continue
-        if not package_dir.is_dir():
+        skill_path = row.get("skill_path") or f"skills/{harness_id}/mergecraft/SKILL.md"
+        if not (REPO_ROOT / str(skill_path)).is_file():
             missing.append(harness_id)
     assert not missing, f"harnesses without package or agents-md fallback: {missing}"
 
 
-def test_packages_match_generator(tmp_path: Path) -> None:
+def test_identical_harness_rows_point_at_one_shared_package() -> None:
+    manifest = load_harness_manifest()
+    rows = {
+        str(row["id"]): row
+        for row in manifest.get("harnesses") or []
+        if isinstance(row, dict) and isinstance(row.get("id"), str)
+    }
+    shared = "skills/shared/mergecraft/SKILL.md"
+    for harness_id in (
+        "claude-code",
+        "codex",
+        "copilot",
+        "cursor",
+        "gemini-cli",
+        "grok-bot",
+        "openclaw",
+    ):
+        assert rows[harness_id].get("skill_path") == shared, harness_id
+        assert not (SKILLS_ROOT / harness_id).exists(), harness_id
+    assert (REPO_ROOT / shared).is_file()
+
+
+def test_release_only_assets_built(tmp_path: Path) -> None:  # honesty: allow text-only workflow
+    import tarfile
+
+    manifest = load_harness_manifest()
+    rows = {
+        str(row["id"]): row
+        for row in manifest.get("harnesses") or []
+        if isinstance(row, dict) and isinstance(row.get("id"), str)
+    }
+    for harness_id in ("opencode", "hermes"):
+        assert rows[harness_id].get("release_only") is True, harness_id
+        assert not (SKILLS_ROOT / harness_id / "mergecraft" / "SKILL.md").exists(), harness_id
+
+    module = load_script_module(GEN_SCRIPT)
+    assets = tmp_path / "release-assets"
+    assert module.main(["--release-assets", str(assets), "--skip-validate"]) == 0
+    for harness_id in ("opencode", "hermes"):
+        asset = assets / f"mergecraft-skill-{harness_id}.tar.gz"
+        assert asset.is_file(), asset
+        with tarfile.open(asset, "r:gz") as archive:
+            names = archive.getnames()
+        assert any(name.endswith("mergecraft/SKILL.md") for name in names), names
+
+    release = read_text(".github/workflows/release.yml")
+    assert "--release-assets" in release
+    assert "mergecraft-skill-*.tar.gz" in release or "mergecraft-skill-" in release
+
+
+def test_check_validates_release_only_packages(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--check`` validates untracked packages and fails when one is invalid."""
+    module = load_script_module(GEN_SCRIPT)
+    validated: dict[str, str] = {}
+
+    def _fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        skill_dir = Path(cmd[-1])
+        assert skill_dir.name == "mergecraft", skill_dir
+        harness_id = skill_dir.parent.name
+        validated[harness_id] = (skill_dir / "SKILL.md").read_text(encoding="utf-8")
+        failed = harness_id == "opencode"
+        return subprocess.CompletedProcess(cmd, int(failed), "", "bad frontmatter" * failed)
+
+    monkeypatch.setattr(module.subprocess, "run", _fake_run)
+
+    assert module.main(["--check"]) == 1
+    assert "opencode: bad frontmatter" in capsys.readouterr().err
+    # Hermes sets skip_validate; every other harness shares one tracked package.
+    assert set(validated) == {"shared", "opencode"}
+    assert validated["opencode"] == module.render_all()["opencode"]
+
+
+def test_skill_sources_name_only_existing_package_paths() -> None:
+    """Install text must not name the removed ``skills/<harness>/`` directories."""
+    for path in (
+        "skills/mergecraft/SKILL.md",
+        "skills/shared/mergecraft/SKILL.md",
+        ".github/CONTRIBUTING.md",
+    ):
+        text = read_text(path)
+        assert "skills/<harness>/" not in text, path
+        assert "skills/shared/mergecraft/" in text, path
+        assert "mergecraft-skill-<harness>.tar.gz" in text, path
+
+
+def test_packages_match_generator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     module = load_script_module(GEN_SCRIPT)
     assert module.main(["--check"]) == 0
 
@@ -72,18 +160,13 @@ def test_packages_match_generator(tmp_path: Path) -> None:
     if not target.is_file():
         pytest.skip("skills/mergecraft/SKILL.md missing — cannot inject drift")
     scratch_skill = tmp_path / "SKILL.md"
-    scratch_skill.write_text(target.read_text(encoding="utf-8"), encoding="utf-8")
-    original_skill_path = module.SOURCE_SKILL
-    module.SOURCE_SKILL = scratch_skill
-    try:
-        scratch_skill.write_text(
-            scratch_skill.read_text(encoding="utf-8") + "\n<!-- rv1 drift probe -->\n",
-            encoding="utf-8",
-        )
-        exit_code = module.main(["--check"])
-    finally:
-        module.SOURCE_SKILL = original_skill_path
-    assert exit_code != 0, "gen_agent_packages.py --check must fail after package drift"
+    shutil.copyfile(target, scratch_skill)
+    with scratch_skill.open("a", encoding="utf-8") as handle:
+        handle.write("\n<!-- rv1 drift probe -->\n")
+    monkeypatch.setattr(module, "SOURCE_SKILL", scratch_skill)
+    assert module.main(["--check"]) != 0, (
+        "gen_agent_packages.py --check must fail after package drift"
+    )
 
 
 def test_generated_packages_have_no_broken_relative_links() -> None:

@@ -48,7 +48,7 @@ make setup
 make install                 # wraps: uv sync --extra dev
 
 # Fast static/build tier
-make ci-static               # lockcheck lint typecheck pyright catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check mcp-server-json-check
+make ci-static               # lockcheck lint typecheck pyright catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check hygiene-check mcp-server-json-check
 
 # Full local check (what CI runs)
 make ci                      # ci-static + pyright-new-tests + security + coverage-gate
@@ -679,7 +679,7 @@ dev = ["pytest==9.0.3", "ruff==0.15.22", "mypy==1.20.2"]
 | `format` | `ruff format` + `ruff check --fix` |
 | `typecheck` | `mypy src/mergecraft` (strict) |
 | `pyright` | Supplemental Pyright pass |
-| `pyright-new-tests` | Pyright on test modules added since `MERGECRAFT_TEST_TYPE_BASE` (default `origin/main`), committed or not; `MERGECRAFT_TEST_TYPE_SCOPE=touched` also covers modified modules |
+| `pyright-new-tests` | Pyright on test modules added or modified since `MERGECRAFT_TEST_TYPE_BASE` (default `origin/main`), committed or not; `MERGECRAFT_TEST_TYPE_SCOPE=added` narrows it to added modules |
 | `pyright-tests-ratchet` | Enforce `scripts/pyright_tests_baseline.json` against a fresh `pyright --outputjson tests` scan (`PYRIGHT_TESTS_RATCHET_ARGS=--prune` lowers entries only) |
 | `lint-test-honesty` / `test-honesty-prune` | Enforce the AST honesty rules and drop stale honesty/text-only baseline entries (never adds) |
 | `catalog-check` | `python -m mergecraft.analyzers.catalog_docs` |
@@ -687,7 +687,7 @@ dev = ["pytest==9.0.3", "ruff==0.15.22", "mypy==1.20.2"]
 | `security` | `bandit -ll` + `pip-audit` (3 retries) |
 | `precommit` | `pre-commit run --all-files` |
 | `build` | `uv build` |
-| `ci-static` | `lockcheck lint typecheck pyright catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check mcp-server-json-check` |
+| `ci-static` | `lockcheck lint typecheck pyright catalog-check agents-check build example-workflows-check agent-packages-check cli-examples-check docs-check pins-check action-pin-check hygiene-check mcp-server-json-check` |
 | `ci` | `ci-static pyright-new-tests security coverage-gate` |
 | `coverage-gate` | Native combined global floor plus separate critical line and branch floors |
 | `ci-steps` / `ci-resume` / `ci-reset` | Ordered step list + resumable runner (`scripts/ci_resume.sh`) |
@@ -888,7 +888,7 @@ Workflows live in `.github/workflows/`: `ci.yml` (the gate), `ci-cd.yml`, `docke
 - run: make ci
 ```
 
-Test sharding uses `MERGECRAFT_TEST_SPLITS` / `MERGECRAFT_TEST_GROUP` (pytest-split, least-duration algorithm, balanced by the committed `.test_durations`; `make test-durations` refreshes it).
+Test sharding uses `MERGECRAFT_TEST_SPLITS` / `MERGECRAFT_TEST_GROUP` (pytest-split, least-duration algorithm, balanced by the untracked `.test_durations` CI cache; `test-durations.yml` regenerates and saves it on `main`, and `make test-durations` refreshes it locally).
 
 ### Enforcement summary
 

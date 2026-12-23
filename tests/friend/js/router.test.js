@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 
 const ROUTER = "../../../src/mergecraft/friend/static/router.js";
 const ROUTES_MODULE = "../../../src/mergecraft/friend/static/routes.js";
+const STATIC_ROOT = new URL("../../../src/mergecraft/friend/static/", import.meta.url);
 
 async function router() {
   const module = await import(ROUTER);
@@ -13,17 +15,19 @@ async function router() {
 test("every laptop route matches its own hash and no other", async () => {
   const { matchRoute, ROUTES } = await router();
   const cases = [
-    ["#/pipeline/local", "/pipeline/:workspace", { workspace: "local" }],
-    ["#/dryrun/local", "/dryrun/:workspace", { workspace: "local" }],
-    ["#/repos", "/repos", {}],
-    ["#/library", "/library", {}],
-    ["#/save/local", "/save/:workspace", { workspace: "local" }],
+    ["#/pipeline/local", "/pipeline/:workspace", { workspace: "local" }, "pages/pipeline.js"],
+    ["#/dryrun/local", "/dryrun/:workspace", { workspace: "local" }, "pages/dryrun.js"],
+    ["#/repos", "/repos", {}, "pages/repos.js"],
+    ["#/library", "/library", {}, "pages/library.js"],
+    ["#/save/local", "/save/:workspace", { workspace: "local" }, "pages/save.js"],
   ];
-  for (const [hash, path, params] of cases) {
+  for (const [hash, path, params, modulePath] of cases) {
     const matched = matchRoute(ROUTES, hash);
     assert.ok(matched, hash);
     assert.equal(matched.route.path, path);
     assert.deepEqual(matched.params, params);
+    assert.equal(matched.route.module, modulePath, `${hash} opens ${modulePath}`);
+    assert.ok(existsSync(new URL(modulePath, STATIC_ROOT)), `${modulePath} must exist`);
   }
 });
 

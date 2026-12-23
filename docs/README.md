@@ -74,6 +74,7 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [30-verification-evals-receipts](test-plans/30-verification-evals-receipts.md) | contributor | Historical test plan: 30-verification-evals-receipts. |
 | [crap-mutation-evidence](test-plans/crap-mutation-evidence.md) | contributor | Historical test plan: crap-mutation-evidence. |
 | [cross-file-deps](test-plans/cross-file-deps.md) | contributor | Historical test plan: cross-file-deps. |
+| [crossing-manifest](test-plans/crossing-manifest.md) | contributor | Test plan: file-preserving split cuts and crossing manifest. |
 | [eval-benchmark-b1-metrics](test-plans/eval-benchmark-b1-metrics.md) | contributor | Historical test plan: eval-benchmark-b1-metrics. |
 | [eval-benchmark-b2-gate](test-plans/eval-benchmark-b2-gate.md) | contributor | Historical test plan: eval-benchmark-b2-gate. |
 | [eval-benchmark-b3-live](test-plans/eval-benchmark-b3-live.md) | contributor | Historical test plan: eval-benchmark-b3-live. |
@@ -89,7 +90,6 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 | [upgrade](upgrade.md) | consumer | Move the CLI and the GitHub Action pin to a new release together, and roll back. |
 | [workflows](workflows.md) | consumer | Workflow examples 2–6, trust tiers, [security model](workflows.md#security-model), and pull_request_target placement gotchas. |
 | [evals README](../evals/README.md) | satellite | Eval bank vs ReviewBench — what each mechanism measures and how to run gates. |
-| [llms-full.txt](../llms-full.txt) | consumer | Concatenated LLM bundle of core consumer and contributor docs (generated). |
 | [llms.txt](../llms.txt) | consumer | Curated documentation map for LLM agents (llms.txt convention). |
 | [SKILL](../skills/mergecraft/SKILL.md) | consumer | Agent-Skills consumer skill — install checklist, CLI reference, troubleshooting. |
 
@@ -98,3 +98,4 @@ Map of consumer and contributor pages tracked in [`docs/manifest.yaml`](manifest
 - [.github/CONTRIBUTING.md](../.github/CONTRIBUTING.md)
 - [docs/REVIEW-CHECKS.md](REVIEW-CHECKS.md)
 - [Landing README](../README.md)
+- [llms-full.txt (latest release)](https://github.com/alexhawat/mergeCraft/releases/latest) — concatenated LLM bundle of core consumer and contributor docs.

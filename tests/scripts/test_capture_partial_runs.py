@@ -12,9 +12,11 @@ Every CLI is a fake on a temporary ``PATH``, every GitHub call an
 
 from __future__ import annotations
 
+import importlib
 import json
 import pathlib
 import shutil
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -22,14 +24,18 @@ from tests.scripts.test_capture_external_shapes import (
     _capture,
     _env,
     _FakeGitHub,
-    _script,
 )
 from tests.scripts.test_capture_provider_setup import _calls, _fake_codex, _index, _setup
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from types import ModuleType
 
     import pytest
+
+
+def _script() -> ModuleType:
+    """Load a fresh copy of the capture script module."""
+    return importlib.reload(importlib.import_module("scripts.capture_external_shapes"))
 
 
 def _row(source: str, scenario: str, reason: str | None = None) -> dict[str, Any]:
