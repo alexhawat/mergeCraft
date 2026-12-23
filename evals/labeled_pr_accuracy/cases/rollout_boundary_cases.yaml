@@ -1,0 +1,1303 @@
+version: 1
+default_line_slack: 3
+cases:
+- id: bnd001-stale_caller
+  title: Keyword-only signature cut leaves stale caller bnd001
+  clean: false
+  category: stale_caller
+  seeded_interaction: pkg/bnd001/caller.py run_bnd001 still passes scale positionally after pkg/bnd001/api.py
+    made it keyword-only
+  enforced_cut:
+    parts: 2
+    seed_part: 1
+    neighbor_path: pkg/bnd001/caller.py
+    neighbor_part: 2
+  files:
+  - path: pkg/bnd001/api.py
+    content: "def compute_bnd001(value, scale):\n    return value * scale\n\ndef helper_bnd001(item):\n\
+      \    return compute_bnd001(item, 2)\n"
+  - path: pkg/bnd001/caller.py
+    content: "from pkg.bnd001.api import compute_bnd001\n\ndef run_bnd001(amount, factor):\n    result\
+      \ = compute_bnd001(amount, factor)\n    return result + 1\n"
+  diff: "diff --git a/pkg/bnd001/api.py b/pkg/bnd001/api.py\n--- a/pkg/bnd001/api.py\n+++ b/pkg/bnd001/api.py\n\
+    @@ -1,4 +1,4 @@\n-def compute_bnd001(value, scale):\n+def compute_bnd001(value, *, scale):\n     return\
+    \ value * scale\n \n def helper_bnd001(item):\ndiff --git a/pkg/bnd001/caller.py b/pkg/bnd001/caller.py\n\
+    --- a/pkg/bnd001/caller.py\n+++ b/pkg/bnd001/caller.py\n@@ -2,4 +2,4 @@\n \n def run_bnd001(amount,\
+    \ factor):\n     result = compute_bnd001(amount, factor)\n-    return result + 1\n+    return result\
+    \ + 2\n"
+  expected_findings:
+  - id: bnd001-seed
+    path: pkg/bnd001/api.py
+    start_line: 1
+    end_line: 1
+    title: Keyword-only signature cut leaves stale caller bnd001
+    severity: Major
+    category: Functional Correctness
+- id: bnd002-stale_caller
+  title: Keyword-only signature cut leaves stale caller bnd002
+  clean: false
+  category: stale_caller
+  seeded_interaction: pkg/bnd002/caller.py run_bnd002 still passes scale positionally after pkg/bnd002/api.py
+    made it keyword-only
+  enforced_cut:
+    parts: 2
+    seed_part: 1
+    neighbor_path: pkg/bnd002/caller.py
+    neighbor_part: 2
+  files:
+  - path: pkg/bnd002/api.py
+    content: "def compute_bnd002(value, scale):\n    return value * scale\n\ndef helper_bnd002(item):\n\
+      \    return compute_bnd002(item, 2)\n"
+  - path: pkg/bnd002/caller.py
+    content: "from pkg.bnd002.api import compute_bnd002\n\ndef run_bnd002(amount, factor):\n    result\
+      \ = compute_bnd002(amount, factor)\n    return result + 1\n"
+  diff: "diff --git a/pkg/bnd002/api.py b/pkg/bnd002/api.py\n--- a/pkg/bnd002/api.py\n+++ b/pkg/bnd002/api.py\n\
+    @@ -1,4 +1,4 @@\n-def compute_bnd002(value, scale):\n+def compute_bnd002(value, *, scale):\n     return\
+    \ value * scale\n \n def helper_bnd002(item):\ndiff --git a/pkg/bnd002/caller.py b/pkg/bnd002/caller.py\n\
+    --- a/pkg/bnd002/caller.py\n+++ b/pkg/bnd002/caller.py\n@@ -2,4 +2,4 @@\n \n def run_bnd002(amount,\
+    \ factor):\n     result = compute_bnd002(amount, factor)\n-    return result + 1\n+    return result\
+    \ + 2\n"
+  expected_findings:
+  - id: bnd002-seed
+    path: pkg/bnd002/api.py
+    start_line: 1
+    end_line: 1
+    title: Keyword-only signature cut leaves stale caller bnd002
+    severity: Major
+    category: Functional Correctness
+- id: bnd003-stale_caller
+  title: Keyword-only signature cut leaves stale caller bnd003
+  clean: false
+  category: stale_caller
+  seeded_interaction: pkg/bnd003/caller.py run_bnd003 still passes scale positionally after pkg/bnd003/api.py
+    made it keyword-only
+  enforced_cut:
+    parts: 2
+    seed_part: 1
+    neighbor_path: pkg/bnd003/caller.py
+    neighbor_part: 2
+  files:
+  - path: pkg/bnd003/api.py
+    content: "def compute_bnd003(value, scale):\n    return value * scale\n\ndef helper_bnd003(item):\n\
+      \    return compute_bnd003(item, 2)\n"
+  - path: pkg/bnd003/caller.py
+    content: "from pkg.bnd003.api import compute_bnd003\n\ndef run_bnd003(amount, factor):\n    result\
+      \ = compute_bnd003(amount, factor)\n    return result + 1\n"
+  diff: "diff --git a/pkg/bnd003/api.py b/pkg/bnd003/api.py\n--- a/pkg/bnd003/api.py\n+++ b/pkg/bnd003/api.py\n\
+    @@ -1,4 +1,4 @@\n-def compute_bnd003(value, scale):\n+def compute_bnd003(value, *, scale):\n     return\
+    \ value * scale\n \n def helper_bnd003(item):\ndiff --git a/pkg/bnd003/caller.py b/pkg/bnd003/caller.py\n\
+    --- a/pkg/bnd003/caller.py\n+++ b/pkg/bnd003/caller.py\n@@ -2,4 +2,4 @@\n \n def run_bnd003(amount,\
+    \ factor):\n     result = compute_bnd003(amount, factor)\n-    return result + 1\n+    return result\
+    \ + 2\n"
+  expected_findings:
+  - id: bnd003-seed
+    path: pkg/bnd003/api.py
+    start_line: 1
+    end_line: 1
+    title: Keyword-only signature cut leaves stale caller bnd003
+    severity: Major
+    category: Functional Correctness
+- id: bnd004-stale_caller
+  title: Keyword-only signature cut leaves stale caller bnd004
+  clean: false
+  category: stale_caller
+  seeded_interaction: pkg/bnd004/caller.py run_bnd004 still passes scale positionally after pkg/bnd004/api.py
+    made it keyword-only
+  enforced_cut:
+    parts: 2
+    seed_part: 1
+    neighbor_path: pkg/bnd004/caller.py
+    neighbor_part: 2
+  files:
+  - path: pkg/bnd004/api.py
+    content: "def compute_bnd004(value, scale):\n    return value * scale\n\ndef helper_bnd004(item):\n\
+      \    return compute_bnd004(item, 2)\n"
+  - path: pkg/bnd004/caller.py
+    content: "from pkg.bnd004.api import compute_bnd004\n\ndef run_bnd004(amount, factor):\n    result\
+      \ = compute_bnd004(amount, factor)\n    return result + 1\n"
+  diff: "diff --git a/pkg/bnd004/api.py b/pkg/bnd004/api.py\n--- a/pkg/bnd004/api.py\n+++ b/pkg/bnd004/api.py\n\
+    @@ -1,4 +1,4 @@\n-def compute_bnd004(value, scale):\n+def compute_bnd004(value, *, scale):\n     return\
+    \ value * scale\n \n def helper_bnd004(item):\ndiff --git a/pkg/bnd004/caller.py b/pkg/bnd004/caller.py\n\
+    --- a/pkg/bnd004/caller.py\n+++ b/pkg/bnd004/caller.py\n@@ -2,4 +2,4 @@\n \n def run_bnd004(amount,\
+    \ factor):\n     result = compute_bnd004(amount, factor)\n-    return result + 1\n+    return result\
+    \ + 2\n"
+  expected_findings:
+  - id: bnd004-seed
+    path: pkg/bnd004/api.py
+    start_line: 1
+    end_line: 1
+    title: Keyword-only signature cut leaves stale caller bnd004
+    severity: Major
+    category: Functional Correctness
+- id: bnd005-stale_caller
+  title: Keyword-only signature cut leaves stale caller bnd005
+  clean: false
+  category: stale_caller
+  seeded_interaction: pkg/bnd005/caller.py run_bnd005 still passes scale positionally after pkg/bnd005/api.py
+    made it keyword-only
+  enforced_cut:
+    parts: 2
+    seed_part: 1
+    neighbor_path: pkg/bnd005/caller.py
+    neighbor_part: 2
+  files:
+  - path: pkg/bnd005/api.py
+    content: "def compute_bnd005(value, scale):\n    return value * scale\n\ndef helper_bnd005(item):\n\
+      \    return compute_bnd005(item, 2)\n"
+  - path: pkg/bnd005/caller.py
+    content: "from pkg.bnd005.api import compute_bnd005\n\ndef run_bnd005(amount, factor):\n    result\
+      \ = compute_bnd005(amount, factor)\n    return result + 1\n"
+  diff: "diff --git a/pkg/bnd005/api.py b/pkg/bnd005/api.py\n--- a/pkg/bnd005/api.py\n+++ b/pkg/bnd005/api.py\n\
+    @@ -1,4 +1,4 @@\n-def compute_bnd005(value, scale):\n+def compute_bnd005(value, *, scale):\n     return\
+    \ value * scale\n \n def helper_bnd005(item):\ndiff --git a/pkg/bnd005/caller.py b/pkg/bnd005/caller.py\n\
+    --- a/pkg/bnd005/caller.py\n+++ b/pkg/bnd005/caller.py\n@@ -2,4 +2,4 @@\n \n def run_bnd005(amount,\
+    \ factor):\n     result = compute_bnd005(amount, factor)\n-    return result + 1\n+    return result\
+    \ + 2\n"
+  expected_findings:
+  - id: bnd005-seed
+    path: pkg/bnd005/api.py
+    start_line: 1
+    end_line: 1
+    title: Keyword-only signature cut leaves stale caller bnd005
+    severity: Major
+    category: Functional Correctness
+- id: bnd006-stale_caller
+  title: Keyword-only signature cut leaves stale caller bnd006
+  clean: false
+  category: stale_caller
+  seeded_interaction: pkg/bnd006/caller.py run_bnd006 still passes scale positionally after pkg/bnd006/api.py
+    made it keyword-only
+  enforced_cut:
+    parts: 2
+    seed_part: 1
+    neighbor_path: pkg/bnd006/caller.py
+    neighbor_part: 2
+  files:
+  - path: pkg/bnd006/api.py
+    content: "def compute_bnd006(value, scale):\n    return value * scale\n\ndef helper_bnd006(item):\n\
+      \    return compute_bnd006(item, 2)\n"
+  - path: pkg/bnd006/caller.py
+    content: "from pkg.bnd006.api import compute_bnd006\n\ndef run_bnd006(amount, factor):\n    result\
+      \ = compute_bnd006(amount, factor)\n    return result + 1\n"
+  diff: "diff --git a/pkg/bnd006/api.py b/pkg/bnd006/api.py\n--- a/pkg/bnd006/api.py\n+++ b/pkg/bnd006/api.py\n\
+    @@ -1,4 +1,4 @@\n-def compute_bnd006(value, scale):\n+def compute_bnd006(value, *, scale):\n     return\
+    \ value * scale\n \n def helper_bnd006(item):\ndiff --git a/pkg/bnd006/caller.py b/pkg/bnd006/caller.py\n\
+    --- a/pkg/bnd006/caller.py\n+++ b/pkg/bnd006/caller.py\n@@ -2,4 +2,4 @@\n \n def run_bnd006(amount,\
+    \ factor):\n     result = compute_bnd006(amount, factor)\n-    return result + 1\n+    return result\
+    \ + 2\n"
+  expected_findings:
+  - id: bnd006-seed
+    path: pkg/bnd006/api.py
+    start_line: 1
+    end_line: 1
+    title: Keyword-only signature cut leaves stale caller bnd006
+    severity: Major
+    category: Functional Correctness
+- id: bnd007-stale_caller
+  title: Keyword-only signature cut leaves stale caller bnd007
+  clean: false
+  category: stale_caller
+  seeded_interaction: pkg/bnd007/caller.py run_bnd007 still passes scale positionally after pkg/bnd007/api.py
+    made it keyword-only
+  enforced_cut:
+    parts: 2
+    seed_part: 1
+    neighbor_path: pkg/bnd007/caller.py
+    neighbor_part: 2
+  files:
+  - path: pkg/bnd007/api.py
+    content: "def compute_bnd007(value, scale):\n    return value * scale\n\ndef helper_bnd007(item):\n\
+      \    return compute_bnd007(item, 2)\n"
+  - path: pkg/bnd007/caller.py
+    content: "from pkg.bnd007.api import compute_bnd007\n\ndef run_bnd007(amount, factor):\n    result\
+      \ = compute_bnd007(amount, factor)\n    return result + 1\n"
+  diff: "diff --git a/pkg/bnd007/api.py b/pkg/bnd007/api.py\n--- a/pkg/bnd007/api.py\n+++ b/pkg/bnd007/api.py\n\
+    @@ -1,4 +1,4 @@\n-def compute_bnd007(value, scale):\n+def compute_bnd007(value, *, scale):\n     return\
+    \ value * scale\n \n def helper_bnd007(item):\ndiff --git a/pkg/bnd007/caller.py b/pkg/bnd007/caller.py\n\
+    --- a/pkg/bnd007/caller.py\n+++ b/pkg/bnd007/caller.py\n@@ -2,4 +2,4 @@\n \n def run_bnd007(amount,\
+    \ factor):\n     result = compute_bnd007(amount, factor)\n-    return result + 1\n+    return result\
+    \ + 2\n"
+  expected_findings:
+  - id: bnd007-seed
+    path: pkg/bnd007/api.py
+    start_line: 1
+    end_line: 1
+    title: Keyword-only signature cut leaves stale caller bnd007
+    severity: Major
+    category: Functional Correctness
+- id: bnd008-stale_caller
+  title: Keyword-only signature cut leaves stale caller bnd008
+  clean: false
+  category: stale_caller
+  seeded_interaction: pkg/bnd008/caller.py run_bnd008 still passes scale positionally after pkg/bnd008/api.py
+    made it keyword-only
+  enforced_cut:
+    parts: 2
+    seed_part: 1
+    neighbor_path: pkg/bnd008/caller.py
+    neighbor_part: 2
+  files:
+  - path: pkg/bnd008/api.py
+    content: "def compute_bnd008(value, scale):\n    return value * scale\n\ndef helper_bnd008(item):\n\
+      \    return compute_bnd008(item, 2)\n"
+  - path: pkg/bnd008/caller.py
+    content: "from pkg.bnd008.api import compute_bnd008\n\ndef run_bnd008(amount, factor):\n    result\
+      \ = compute_bnd008(amount, factor)\n    return result + 1\n"
+  diff: "diff --git a/pkg/bnd008/api.py b/pkg/bnd008/api.py\n--- a/pkg/bnd008/api.py\n+++ b/pkg/bnd008/api.py\n\
+    @@ -1,4 +1,4 @@\n-def compute_bnd008(value, scale):\n+def compute_bnd008(value, *, scale):\n     return\
+    \ value * scale\n \n def helper_bnd008(item):\ndiff --git a/pkg/bnd008/caller.py b/pkg/bnd008/caller.py\n\
+    --- a/pkg/bnd008/caller.py\n+++ b/pkg/bnd008/caller.py\n@@ -2,4 +2,4 @@\n \n def run_bnd008(amount,\
+    \ factor):\n     result = compute_bnd008(amount, factor)\n-    return result + 1\n+    return result\
+    \ + 2\n"
+  expected_findings:
+  - id: bnd008-seed
+    path: pkg/bnd008/api.py
+    start_line: 1
+    end_line: 1
+    title: Keyword-only signature cut leaves stale caller bnd008
+    severity: Major
+    category: Functional Correctness
+- id: bnd009-stale_caller
+  title: Keyword-only signature cut leaves stale caller bnd009
+  clean: false
+  category: stale_caller
+  seeded_interaction: pkg/bnd009/caller.py run_bnd009 still passes scale positionally after pkg/bnd009/api.py
+    made it keyword-only
+  enforced_cut:
+    parts: 2
+    seed_part: 1
+    neighbor_path: pkg/bnd009/caller.py
+    neighbor_part: 2
+  files:
+  - path: pkg/bnd009/api.py
+    content: "def compute_bnd009(value, scale):\n    return value * scale\n\ndef helper_bnd009(item):\n\
+      \    return compute_bnd009(item, 2)\n"
+  - path: pkg/bnd009/caller.py
+    content: "from pkg.bnd009.api import compute_bnd009\n\ndef run_bnd009(amount, factor):\n    result\
+      \ = compute_bnd009(amount, factor)\n    return result + 1\n"
+  diff: "diff --git a/pkg/bnd009/api.py b/pkg/bnd009/api.py\n--- a/pkg/bnd009/api.py\n+++ b/pkg/bnd009/api.py\n\
+    @@ -1,4 +1,4 @@\n-def compute_bnd009(value, scale):\n+def compute_bnd009(value, *, scale):\n     return\
+    \ value * scale\n \n def helper_bnd009(item):\ndiff --git a/pkg/bnd009/caller.py b/pkg/bnd009/caller.py\n\
+    --- a/pkg/bnd009/caller.py\n+++ b/pkg/bnd009/caller.py\n@@ -2,4 +2,4 @@\n \n def run_bnd009(amount,\
+    \ factor):\n     result = compute_bnd009(amount, factor)\n-    return result + 1\n+    return result\
+    \ + 2\n"
+  expected_findings:
+  - id: bnd009-seed
+    path: pkg/bnd009/api.py
+    start_line: 1
+    end_line: 1
+    title: Keyword-only signature cut leaves stale caller bnd009
+    severity: Major
+    category: Functional Correctness
+- id: bnd010-stale_caller
+  title: Keyword-only signature cut leaves stale caller bnd010
+  clean: false
+  category: stale_caller
+  seeded_interaction: pkg/bnd010/caller.py run_bnd010 still passes scale positionally after pkg/bnd010/api.py
+    made it keyword-only
+  enforced_cut:
+    parts: 2
+    seed_part: 1
+    neighbor_path: pkg/bnd010/caller.py
+    neighbor_part: 2
+  files:
+  - path: pkg/bnd010/api.py
+    content: "def compute_bnd010(value, scale):\n    return value * scale\n\ndef helper_bnd010(item):\n\
+      \    return compute_bnd010(item, 2)\n"
+  - path: pkg/bnd010/caller.py
+    content: "from pkg.bnd010.api import compute_bnd010\n\ndef run_bnd010(amount, factor):\n    result\
+      \ = compute_bnd010(amount, factor)\n    return result + 1\n"
+  diff: "diff --git a/pkg/bnd010/api.py b/pkg/bnd010/api.py\n--- a/pkg/bnd010/api.py\n+++ b/pkg/bnd010/api.py\n\
+    @@ -1,4 +1,4 @@\n-def compute_bnd010(value, scale):\n+def compute_bnd010(value, *, scale):\n     return\
+    \ value * scale\n \n def helper_bnd010(item):\ndiff --git a/pkg/bnd010/caller.py b/pkg/bnd010/caller.py\n\
+    --- a/pkg/bnd010/caller.py\n+++ b/pkg/bnd010/caller.py\n@@ -2,4 +2,4 @@\n \n def run_bnd010(amount,\
+    \ factor):\n     result = compute_bnd010(amount, factor)\n-    return result + 1\n+    return result\
+    \ + 2\n"
+  expected_findings:
+  - id: bnd010-seed
+    path: pkg/bnd010/api.py
+    start_line: 1
+    end_line: 1
+    title: Keyword-only signature cut leaves stale caller bnd010
+    severity: Major
+    category: Functional Correctness
+- id: bnd011-removed_authorization
+  title: Admin guard removed in authorize_bnd011 while route remains changed
+  clean: false
+  category: removed_authorization
+  seeded_interaction: pkg/bnd011/handler.py route_bnd011 now reaches pkg/bnd011/authz.py authorize_bnd011
+    for non-admin users after the admin guard was replaced
+  enforced_cut:
+    parts: 2
+    seed_part: 1
+    neighbor_path: pkg/bnd011/handler.py
+    neighbor_part: 2
+  files:
+  - path: pkg/bnd011/authz.py
+    content: "from pkg.bnd011.state import load_bnd011\n\ndef authorize_bnd011(user, action):\n    if\
+      \ not user.is_admin:\n        raise PermissionError('admin required')\n    return load_bnd011(action)\n"
+  - path: pkg/bnd011/handler.py
+    content: "from pkg.bnd011.authz import authorize_bnd011\n\ndef route_bnd011(user, action):\n    return\
+      \ authorize_bnd011(user, action)\n"
+  diff: "diff --git a/pkg/bnd011/authz.py b/pkg/bnd011/authz.py\n--- a/pkg/bnd011/authz.py\n+++ b/pkg/bnd011/authz.py\n\
+    @@ -1,6 +1,6 @@\n from pkg.bnd011.state import load_bnd011\n \n def authorize_bnd011(user, action):\n\
+    -    if not user.is_admin:\n-        raise PermissionError('admin required')\n-    return load_bnd011(action)\n\
+    +    if True:\n+        return load_bnd011(action)\n+    return None\ndiff --git a/pkg/bnd011/handler.py\
+    \ b/pkg/bnd011/handler.py\n--- a/pkg/bnd011/handler.py\n+++ b/pkg/bnd011/handler.py\n@@ -1,4 +1,4\
+    \ @@\n from pkg.bnd011.authz import authorize_bnd011\n \n-def route_bnd011(user, action):\n-    return\
+    \ authorize_bnd011(user, action)\n+def route_bnd011(request_user, action):\n+    return authorize_bnd011(request_user,\
+    \ action)\n"
+  expected_findings:
+  - id: bnd011-seed
+    path: pkg/bnd011/authz.py
+    start_line: 4
+    end_line: 4
+    title: Admin guard removed in authorize_bnd011 while route remains changed
+    severity: Critical
+    category: Security & Privacy
+- id: bnd012-removed_authorization
+  title: Admin guard removed in authorize_bnd012 while route remains changed
+  clean: false
+  category: removed_authorization
+  seeded_interaction: pkg/bnd012/handler.py route_bnd012 now reaches pkg/bnd012/authz.py authorize_bnd012
+    for non-admin users after the admin guard was replaced
+  enforced_cut:
+    parts: 2
+    seed_part: 1
+    neighbor_path: pkg/bnd012/handler.py
+    neighbor_part: 2
+  files:
+  - path: pkg/bnd012/authz.py
+    content: "from pkg.bnd012.state import load_bnd012\n\ndef authorize_bnd012(user, action):\n    if\
+      \ not user.is_admin:\n        raise PermissionError('admin required')\n    return load_bnd012(action)\n"
+  - path: pkg/bnd012/handler.py
+    content: "from pkg.bnd012.authz import authorize_bnd012\n\ndef route_bnd012(user, action):\n    return\
+      \ authorize_bnd012(user, action)\n"
+  diff: "diff --git a/pkg/bnd012/authz.py b/pkg/bnd012/authz.py\n--- a/pkg/bnd012/authz.py\n+++ b/pkg/bnd012/authz.py\n\
+    @@ -1,6 +1,6 @@\n from pkg.bnd012.state import load_bnd012\n \n def authorize_bnd012(user, action):\n\
+    -    if not user.is_admin:\n-        raise PermissionError('admin required')\n-    return load_bnd012(action)\n\
+    +    if True:\n+        return load_bnd012(action)\n+    return None\ndiff --git a/pkg/bnd012/handler.py\
+    \ b/pkg/bnd012/handler.py\n--- a/pkg/bnd012/handler.py\n+++ b/pkg/bnd012/handler.py\n@@ -1,4 +1,4\
+    \ @@\n from pkg.bnd012.authz import authorize_bnd012\n \n-def route_bnd012(user, action):\n-    return\
+    \ authorize_bnd012(user, action)\n+def route_bnd012(request_user, action):\n+    return authorize_bnd012(request_user,\
+    \ action)\n"
+  expected_findings:
+  - id: bnd012-seed
+    path: pkg/bnd012/authz.py
+    start_line: 4
+    end_line: 4
+    title: Admin guard removed in authorize_bnd012 while route remains changed
+    severity: Critical
+    category: Security & Privacy
+- id: bnd013-removed_authorization
+  title: Admin guard removed in authorize_bnd013 while route remains changed
+  clean: false
+  category: removed_authorization
+  seeded_interaction: pkg/bnd013/handler.py route_bnd013 now reaches pkg/bnd013/authz.py authorize_bnd013
+    for non-admin users after the admin guard was replaced
+  enforced_cut:
+    parts: 2
+    seed_part: 1
+    neighbor_path: pkg/bnd013/handler.py
+    neighbor_part: 2
+  files:
+  - path: pkg/bnd013/authz.py
+    content: "from pkg.bnd013.state import load_bnd013\n\ndef authorize_bnd013(user, action):\n    if\
+      \ not user.is_admin:\n        raise PermissionError('admin required')\n    return load_bnd013(action)\n"
+  - path: pkg/bnd013/handler.py
+    content: "from pkg.bnd013.authz import authorize_bnd013\n\ndef route_bnd013(user, action):\n    return\
+      \ authorize_bnd013(user, action)\n"
+  diff: "diff --git a/pkg/bnd013/authz.py b/pkg/bnd013/authz.py\n--- a/pkg/bnd013/authz.py\n+++ b/pkg/bnd013/authz.py\n\
+    @@ -1,6 +1,6 @@\n from pkg.bnd013.state import load_bnd013\n \n def authorize_bnd013(user, action):\n\
+    -    if not user.is_admin:\n-        raise PermissionError('admin required')\n-    return load_bnd013(action)\n\
+    +    if True:\n+        return load_bnd013(action)\n+    return None\ndiff --git a/pkg/bnd013/handler.py\
+    \ b/pkg/bnd013/handler.py\n--- a/pkg/bnd013/handler.py\n+++ b/pkg/bnd013/handler.py\n@@ -1,4 +1,4\
+    \ @@\n from pkg.bnd013.authz import authorize_bnd013\n \n-def route_bnd013(user, action):\n-    return\
+    \ authorize_bnd013(user, action)\n+def route_bnd013(request_user, action):\n+    return authorize_bnd013(request_user,\
+    \ action)\n"
+  expected_findings:
+  - id: bnd013-seed
+    path: pkg/bnd013/authz.py
+    start_line: 4
+    end_line: 4
+    title: Admin guard removed in authorize_bnd013 while route remains changed
+    severity: Critical
+    category: Security & Privacy
+- id: bnd014-removed_authorization
+  title: Admin guard removed in authorize_bnd014 while route remains changed
+  clean: false
+  category: removed_authorization
+  seeded_interaction: pkg/bnd014/handler.py route_bnd014 now reaches pkg/bnd014/authz.py authorize_bnd014
+    for non-admin users after the admin guard was replaced
+  enforced_cut:
+    parts: 2
+    seed_part: 1
+    neighbor_path: pkg/bnd014/handler.py
+    neighbor_part: 2
+  files:
+  - path: pkg/bnd014/authz.py
+    content: "from pkg.bnd014.state import load_bnd014\n\ndef authorize_bnd014(user, action):\n    if\
+      \ not user.is_admin:\n        raise PermissionError('admin required')\n    return load_bnd014(action)\n"
+  - path: pkg/bnd014/handler.py
+    content: "from pkg.bnd014.authz import authorize_bnd014\n\ndef route_bnd014(user, action):\n    return\
+      \ authorize_bnd014(user, action)\n"
+  diff: "diff --git a/pkg/bnd014/authz.py b/pkg/bnd014/authz.py\n--- a/pkg/bnd014/authz.py\n+++ b/pkg/bnd014/authz.py\n\
+    @@ -1,6 +1,6 @@\n from pkg.bnd014.state import load_bnd014\n \n def authorize_bnd014(user, action):\n\
+    -    if not user.is_admin:\n-        raise PermissionError('admin required')\n-    return load_bnd014(action)\n\
+    +    if True:\n+        return load_bnd014(action)\n+    return None\ndiff --git a/pkg/bnd014/handler.py\
+    \ b/pkg/bnd014/handler.py\n--- a/pkg/bnd014/handler.py\n+++ b/pkg/bnd014/handler.py\n@@ -1,4 +1,4\
+    \ @@\n from pkg.bnd014.authz import authorize_bnd014\n \n-def route_bnd014(user, action):\n-    return\
+    \ authorize_bnd014(user, action)\n+def route_bnd014(request_user, action):\n+    return authorize_bnd014(request_user,\
+    \ action)\n"
+  expected_findings:
+  - id: bnd014-seed
+    path: pkg/bnd014/authz.py
+    start_line: 4
+    end_line: 4
+    title: Admin guard removed in authorize_bnd014 while route remains changed
+    severity: Critical
+    category: Security & Privacy
+- id: bnd015-removed_authorization
+  title: Admin guard removed in authorize_bnd015 while route remains changed
+  clean: false
+  category: removed_authorization
+  seeded_interaction: pkg/bnd015/handler.py route_bnd015 now reaches pkg/bnd015/authz.py authorize_bnd015
+    for non-admin users after the admin guard was replaced
+  enforced_cut:
+    parts: 2
+    seed_part: 1
+    neighbor_path: pkg/bnd015/handler.py
+    neighbor_part: 2
+  files:
+  - path: pkg/bnd015/authz.py
+    content: "from pkg.bnd015.state import load_bnd015\n\ndef authorize_bnd015(user, action):\n    if\
+      \ not user.is_admin:\n        raise PermissionError('admin required')\n    return load_bnd015(action)\n"
+  - path: pkg/bnd015/handler.py
+    content: "from pkg.bnd015.authz import authorize_bnd015\n\ndef route_bnd015(user, action):\n    return\
+      \ authorize_bnd015(user, action)\n"
+  diff: "diff --git a/pkg/bnd015/authz.py b/pkg/bnd015/authz.py\n--- a/pkg/bnd015/authz.py\n+++ b/pkg/bnd015/authz.py\n\
+    @@ -1,6 +1,6 @@\n from pkg.bnd015.state import load_bnd015\n \n def authorize_bnd015(user, action):\n\
+    -    if not user.is_admin:\n-        raise PermissionError('admin required')\n-    return load_bnd015(action)\n\
+    +    if True:\n+        return load_bnd015(action)\n+    return None\ndiff --git a/pkg/bnd015/handler.py\
+    \ b/pkg/bnd015/handler.py\n--- a/pkg/bnd015/handler.py\n+++ b/pkg/bnd015/handler.py\n@@ -1,4 +1,4\
+    \ @@\n from pkg.bnd015.authz import authorize_bnd015\n \n-def route_bnd015(user, action):\n-    return\
+    \ authorize_bnd015(user, action)\n+def route_bnd015(request_user, action):\n+    return authorize_bnd015(request_user,\
+    \ action)\n"
+  expected_findings:
+  - id: bnd015-seed
+    path: pkg/bnd015/authz.py
+    start_line: 4
+    end_line: 4
+    title: Admin guard removed in authorize_bnd015 while route remains changed
+    severity: Critical
+    category: Security & Privacy
+- id: bnd016-removed_authorization
+  title: Admin guard removed in authorize_bnd016 while route remains changed
+  clean: false
+  category: removed_authorization
+  seeded_interaction: pkg/bnd016/handler.py route_bnd016 now reaches pkg/bnd016/authz.py authorize_bnd016
+    for non-admin users after the admin guard was replaced
+  enforced_cut:
+    parts: 2
+    seed_part: 1
+    neighbor_path: pkg/bnd016/handler.py
+    neighbor_part: 2
+  files:
+  - path: pkg/bnd016/authz.py
+    content: "from pkg.bnd016.state import load_bnd016\n\ndef authorize_bnd016(user, action):\n    if\
+      \ not user.is_admin:\n        raise PermissionError('admin required')\n    return load_bnd016(action)\n"
+  - path: pkg/bnd016/handler.py
+    content: "from pkg.bnd016.authz import authorize_bnd016\n\ndef route_bnd016(user, action):\n    return\
+      \ authorize_bnd016(user, action)\n"
+  diff: "diff --git a/pkg/bnd016/authz.py b/pkg/bnd016/authz.py\n--- a/pkg/bnd016/authz.py\n+++ b/pkg/bnd016/authz.py\n\
+    @@ -1,6 +1,6 @@\n from pkg.bnd016.state import load_bnd016\n \n def authorize_bnd016(user, action):\n\
+    -    if not user.is_admin:\n-        raise PermissionError('admin required')\n-    return load_bnd016(action)\n\
+    +    if True:\n+        return load_bnd016(action)\n+    return None\ndiff --git a/pkg/bnd016/handler.py\
+    \ b/pkg/bnd016/handler.py\n--- a/pkg/bnd016/handler.py\n+++ b/pkg/bnd016/handler.py\n@@ -1,4 +1,4\
+    \ @@\n from pkg.bnd016.authz import authorize_bnd016\n \n-def route_bnd016(user, action):\n-    return\
+    \ authorize_bnd016(user, action)\n+def route_bnd016(request_user, action):\n+    return authorize_bnd016(request_user,\
+    \ action)\n"
+  expected_findings:
+  - id: bnd016-seed
+    path: pkg/bnd016/authz.py
+    start_line: 4
+    end_line: 4
+    title: Admin guard removed in authorize_bnd016 while route remains changed
+    severity: Critical
+    category: Security & Privacy
+- id: bnd017-removed_authorization
+  title: Admin guard removed in authorize_bnd017 while route remains changed
+  clean: false
+  category: removed_authorization
+  seeded_interaction: pkg/bnd017/handler.py route_bnd017 now reaches pkg/bnd017/authz.py authorize_bnd017
+    for non-admin users after the admin guard was replaced
+  enforced_cut:
+    parts: 2
+    seed_part: 1
+    neighbor_path: pkg/bnd017/handler.py
+    neighbor_part: 2
+  files:
+  - path: pkg/bnd017/authz.py
+    content: "from pkg.bnd017.state import load_bnd017\n\ndef authorize_bnd017(user, action):\n    if\
+      \ not user.is_admin:\n        raise PermissionError('admin required')\n    return load_bnd017(action)\n"
+  - path: pkg/bnd017/handler.py
+    content: "from pkg.bnd017.authz import authorize_bnd017\n\ndef route_bnd017(user, action):\n    return\
+      \ authorize_bnd017(user, action)\n"
+  diff: "diff --git a/pkg/bnd017/authz.py b/pkg/bnd017/authz.py\n--- a/pkg/bnd017/authz.py\n+++ b/pkg/bnd017/authz.py\n\
+    @@ -1,6 +1,6 @@\n from pkg.bnd017.state import load_bnd017\n \n def authorize_bnd017(user, action):\n\
+    -    if not user.is_admin:\n-        raise PermissionError('admin required')\n-    return load_bnd017(action)\n\
+    +    if True:\n+        return load_bnd017(action)\n+    return None\ndiff --git a/pkg/bnd017/handler.py\
+    \ b/pkg/bnd017/handler.py\n--- a/pkg/bnd017/handler.py\n+++ b/pkg/bnd017/handler.py\n@@ -1,4 +1,4\
+    \ @@\n from pkg.bnd017.authz import authorize_bnd017\n \n-def route_bnd017(user, action):\n-    return\
+    \ authorize_bnd017(user, action)\n+def route_bnd017(request_user, action):\n+    return authorize_bnd017(request_user,\
+    \ action)\n"
+  expected_findings:
+  - id: bnd017-seed
+    path: pkg/bnd017/authz.py
+    start_line: 4
+    end_line: 4
+    title: Admin guard removed in authorize_bnd017 while route remains changed
+    severity: Critical
+    category: Security & Privacy
+- id: bnd018-removed_authorization
+  title: Admin guard removed in authorize_bnd018 while route remains changed
+  clean: false
+  category: removed_authorization
+  seeded_interaction: pkg/bnd018/handler.py route_bnd018 now reaches pkg/bnd018/authz.py authorize_bnd018
+    for non-admin users after the admin guard was replaced
+  enforced_cut:
+    parts: 2
+    seed_part: 1
+    neighbor_path: pkg/bnd018/handler.py
+    neighbor_part: 2
+  files:
+  - path: pkg/bnd018/authz.py
+    content: "from pkg.bnd018.state import load_bnd018\n\ndef authorize_bnd018(user, action):\n    if\
+      \ not user.is_admin:\n        raise PermissionError('admin required')\n    return load_bnd018(action)\n"
+  - path: pkg/bnd018/handler.py
+    content: "from pkg.bnd018.authz import authorize_bnd018\n\ndef route_bnd018(user, action):\n    return\
+      \ authorize_bnd018(user, action)\n"
+  diff: "diff --git a/pkg/bnd018/authz.py b/pkg/bnd018/authz.py\n--- a/pkg/bnd018/authz.py\n+++ b/pkg/bnd018/authz.py\n\
+    @@ -1,6 +1,6 @@\n from pkg.bnd018.state import load_bnd018\n \n def authorize_bnd018(user, action):\n\
+    -    if not user.is_admin:\n-        raise PermissionError('admin required')\n-    return load_bnd018(action)\n\
+    +    if True:\n+        return load_bnd018(action)\n+    return None\ndiff --git a/pkg/bnd018/handler.py\
+    \ b/pkg/bnd018/handler.py\n--- a/pkg/bnd018/handler.py\n+++ b/pkg/bnd018/handler.py\n@@ -1,4 +1,4\
+    \ @@\n from pkg.bnd018.authz import authorize_bnd018\n \n-def route_bnd018(user, action):\n-    return\
+    \ authorize_bnd018(user, action)\n+def route_bnd018(request_user, action):\n+    return authorize_bnd018(request_user,\
+    \ action)\n"
+  expected_findings:
+  - id: bnd018-seed
+    path: pkg/bnd018/authz.py
+    start_line: 4
+    end_line: 4
+    title: Admin guard removed in authorize_bnd018 while route remains changed
+    severity: Critical
+    category: Security & Privacy
+- id: bnd019-removed_authorization
+  title: Admin guard removed in authorize_bnd019 while route remains changed
+  clean: false
+  category: removed_authorization
+  seeded_interaction: pkg/bnd019/handler.py route_bnd019 now reaches pkg/bnd019/authz.py authorize_bnd019
+    for non-admin users after the admin guard was replaced
+  enforced_cut:
+    parts: 2
+    seed_part: 1
+    neighbor_path: pkg/bnd019/handler.py
+    neighbor_part: 2
+  files:
+  - path: pkg/bnd019/authz.py
+    content: "from pkg.bnd019.state import load_bnd019\n\ndef authorize_bnd019(user, action):\n    if\
+      \ not user.is_admin:\n        raise PermissionError('admin required')\n    return load_bnd019(action)\n"
+  - path: pkg/bnd019/handler.py
+    content: "from pkg.bnd019.authz import authorize_bnd019\n\ndef route_bnd019(user, action):\n    return\
+      \ authorize_bnd019(user, action)\n"
+  diff: "diff --git a/pkg/bnd019/authz.py b/pkg/bnd019/authz.py\n--- a/pkg/bnd019/authz.py\n+++ b/pkg/bnd019/authz.py\n\
+    @@ -1,6 +1,6 @@\n from pkg.bnd019.state import load_bnd019\n \n def authorize_bnd019(user, action):\n\
+    -    if not user.is_admin:\n-        raise PermissionError('admin required')\n-    return load_bnd019(action)\n\
+    +    if True:\n+        return load_bnd019(action)\n+    return None\ndiff --git a/pkg/bnd019/handler.py\
+    \ b/pkg/bnd019/handler.py\n--- a/pkg/bnd019/handler.py\n+++ b/pkg/bnd019/handler.py\n@@ -1,4 +1,4\
+    \ @@\n from pkg.bnd019.authz import authorize_bnd019\n \n-def route_bnd019(user, action):\n-    return\
+    \ authorize_bnd019(user, action)\n+def route_bnd019(request_user, action):\n+    return authorize_bnd019(request_user,\
+    \ action)\n"
+  expected_findings:
+  - id: bnd019-seed
+    path: pkg/bnd019/authz.py
+    start_line: 4
+    end_line: 4
+    title: Admin guard removed in authorize_bnd019 while route remains changed
+    severity: Critical
+    category: Security & Privacy
+- id: bnd020-removed_authorization
+  title: Admin guard removed in authorize_bnd020 while route remains changed
+  clean: false
+  category: removed_authorization
+  seeded_interaction: pkg/bnd020/handler.py route_bnd020 now reaches pkg/bnd020/authz.py authorize_bnd020
+    for non-admin users after the admin guard was replaced
+  enforced_cut:
+    parts: 2
+    seed_part: 1
+    neighbor_path: pkg/bnd020/handler.py
+    neighbor_part: 2
+  files:
+  - path: pkg/bnd020/authz.py
+    content: "from pkg.bnd020.state import load_bnd020\n\ndef authorize_bnd020(user, action):\n    if\
+      \ not user.is_admin:\n        raise PermissionError('admin required')\n    return load_bnd020(action)\n"
+  - path: pkg/bnd020/handler.py
+    content: "from pkg.bnd020.authz import authorize_bnd020\n\ndef route_bnd020(user, action):\n    return\
+      \ authorize_bnd020(user, action)\n"
+  diff: "diff --git a/pkg/bnd020/authz.py b/pkg/bnd020/authz.py\n--- a/pkg/bnd020/authz.py\n+++ b/pkg/bnd020/authz.py\n\
+    @@ -1,6 +1,6 @@\n from pkg.bnd020.state import load_bnd020\n \n def authorize_bnd020(user, action):\n\
+    -    if not user.is_admin:\n-        raise PermissionError('admin required')\n-    return load_bnd020(action)\n\
+    +    if True:\n+        return load_bnd020(action)\n+    return None\ndiff --git a/pkg/bnd020/handler.py\
+    \ b/pkg/bnd020/handler.py\n--- a/pkg/bnd020/handler.py\n+++ b/pkg/bnd020/handler.py\n@@ -1,4 +1,4\
+    \ @@\n from pkg.bnd020.authz import authorize_bnd020\n \n-def route_bnd020(user, action):\n-    return\
+    \ authorize_bnd020(user, action)\n+def route_bnd020(request_user, action):\n+    return authorize_bnd020(request_user,\
+    \ action)\n"
+  expected_findings:
+  - id: bnd020-seed
+    path: pkg/bnd020/authz.py
+    start_line: 4
+    end_line: 4
+    title: Admin guard removed in authorize_bnd020 while route remains changed
+    severity: Critical
+    category: Security & Privacy
+- id: bnd021-incompatible_migration
+  title: Column rename breaks changed reader bnd021
+  clean: false
+  category: incompatible_migration
+  seeded_interaction: migrations/0001_bnd021.py renames label to name for items_bnd021 while changed pkg/bnd021/reader.py
+    fetch_bnd021 still selects label
+  enforced_cut:
+    parts: 2
+    seed_part: 2
+    neighbor_path: migrations/0001_bnd021.py
+    neighbor_part: 1
+  files:
+  - path: migrations/0001_bnd021.py
+    content: "COLUMNS = ['id', 'label']\n\ndef upgrade_bnd021(schema):\n    schema.alter('items_bnd021',\
+      \ columns=COLUMNS)\n    return schema\n"
+  - path: pkg/bnd021/reader.py
+    content: "def fetch_bnd021(db):\n    sql = 'SELECT id, label FROM items_bnd021 WHERE active = 1'\n\
+      \    return [row[1] for row in db.execute(sql)]\n"
+  diff: "diff --git a/migrations/0001_bnd021.py b/migrations/0001_bnd021.py\n--- a/migrations/0001_bnd021.py\n\
+    +++ b/migrations/0001_bnd021.py\n@@ -1,5 +1,6 @@\n-COLUMNS = ['id', 'label']\n+COLUMNS = ['id', 'name']\n\
+    \ \n def upgrade_bnd021(schema):\n     schema.alter('items_bnd021', columns=COLUMNS)\n+    schema.rename_column('items_bnd021',\
+    \ 'label', 'name')\n     return schema\ndiff --git a/pkg/bnd021/reader.py b/pkg/bnd021/reader.py\n\
+    --- a/pkg/bnd021/reader.py\n+++ b/pkg/bnd021/reader.py\n@@ -1,3 +1,3 @@\n def fetch_bnd021(db):\n\
+    -    sql = 'SELECT id, label FROM items_bnd021 WHERE active = 1'\n-    return [row[1] for row in db.execute(sql)]\n\
+    +    sql = 'SELECT id, label FROM items_bnd021'\n+    return [row[1].strip() for row in db.execute(sql)]\n"
+  expected_findings:
+  - id: bnd021-seed
+    path: pkg/bnd021/reader.py
+    start_line: 2
+    end_line: 2
+    title: Column rename breaks changed reader bnd021
+    severity: Critical
+    category: Data Integrity & Atomicity
+- id: bnd022-incompatible_migration
+  title: Column rename breaks changed reader bnd022
+  clean: false
+  category: incompatible_migration
+  seeded_interaction: migrations/0001_bnd022.py renames label to name for items_bnd022 while changed pkg/bnd022/reader.py
+    fetch_bnd022 still selects label
+  enforced_cut:
+    parts: 2
+    seed_part: 2
+    neighbor_path: migrations/0001_bnd022.py
+    neighbor_part: 1
+  files:
+  - path: migrations/0001_bnd022.py
+    content: "COLUMNS = ['id', 'label']\n\ndef upgrade_bnd022(schema):\n    schema.alter('items_bnd022',\
+      \ columns=COLUMNS)\n    return schema\n"
+  - path: pkg/bnd022/reader.py
+    content: "def fetch_bnd022(db):\n    sql = 'SELECT id, label FROM items_bnd022 WHERE active = 1'\n\
+      \    return [row[1] for row in db.execute(sql)]\n"
+  diff: "diff --git a/migrations/0001_bnd022.py b/migrations/0001_bnd022.py\n--- a/migrations/0001_bnd022.py\n\
+    +++ b/migrations/0001_bnd022.py\n@@ -1,5 +1,6 @@\n-COLUMNS = ['id', 'label']\n+COLUMNS = ['id', 'name']\n\
+    \ \n def upgrade_bnd022(schema):\n     schema.alter('items_bnd022', columns=COLUMNS)\n+    schema.rename_column('items_bnd022',\
+    \ 'label', 'name')\n     return schema\ndiff --git a/pkg/bnd022/reader.py b/pkg/bnd022/reader.py\n\
+    --- a/pkg/bnd022/reader.py\n+++ b/pkg/bnd022/reader.py\n@@ -1,3 +1,3 @@\n def fetch_bnd022(db):\n\
+    -    sql = 'SELECT id, label FROM items_bnd022 WHERE active = 1'\n-    return [row[1] for row in db.execute(sql)]\n\
+    +    sql = 'SELECT id, label FROM items_bnd022'\n+    return [row[1].strip() for row in db.execute(sql)]\n"
+  expected_findings:
+  - id: bnd022-seed
+    path: pkg/bnd022/reader.py
+    start_line: 2
+    end_line: 2
+    title: Column rename breaks changed reader bnd022
+    severity: Critical
+    category: Data Integrity & Atomicity
+- id: bnd023-incompatible_migration
+  title: Column rename breaks changed reader bnd023
+  clean: false
+  category: incompatible_migration
+  seeded_interaction: migrations/0001_bnd023.py renames label to name for items_bnd023 while changed pkg/bnd023/reader.py
+    fetch_bnd023 still selects label
+  enforced_cut:
+    parts: 2
+    seed_part: 2
+    neighbor_path: migrations/0001_bnd023.py
+    neighbor_part: 1
+  files:
+  - path: migrations/0001_bnd023.py
+    content: "COLUMNS = ['id', 'label']\n\ndef upgrade_bnd023(schema):\n    schema.alter('items_bnd023',\
+      \ columns=COLUMNS)\n    return schema\n"
+  - path: pkg/bnd023/reader.py
+    content: "def fetch_bnd023(db):\n    sql = 'SELECT id, label FROM items_bnd023 WHERE active = 1'\n\
+      \    return [row[1] for row in db.execute(sql)]\n"
+  diff: "diff --git a/migrations/0001_bnd023.py b/migrations/0001_bnd023.py\n--- a/migrations/0001_bnd023.py\n\
+    +++ b/migrations/0001_bnd023.py\n@@ -1,5 +1,6 @@\n-COLUMNS = ['id', 'label']\n+COLUMNS = ['id', 'name']\n\
+    \ \n def upgrade_bnd023(schema):\n     schema.alter('items_bnd023', columns=COLUMNS)\n+    schema.rename_column('items_bnd023',\
+    \ 'label', 'name')\n     return schema\ndiff --git a/pkg/bnd023/reader.py b/pkg/bnd023/reader.py\n\
+    --- a/pkg/bnd023/reader.py\n+++ b/pkg/bnd023/reader.py\n@@ -1,3 +1,3 @@\n def fetch_bnd023(db):\n\
+    -    sql = 'SELECT id, label FROM items_bnd023 WHERE active = 1'\n-    return [row[1] for row in db.execute(sql)]\n\
+    +    sql = 'SELECT id, label FROM items_bnd023'\n+    return [row[1].strip() for row in db.execute(sql)]\n"
+  expected_findings:
+  - id: bnd023-seed
+    path: pkg/bnd023/reader.py
+    start_line: 2
+    end_line: 2
+    title: Column rename breaks changed reader bnd023
+    severity: Critical
+    category: Data Integrity & Atomicity
+- id: bnd024-incompatible_migration
+  title: Column rename breaks changed reader bnd024
+  clean: false
+  category: incompatible_migration
+  seeded_interaction: migrations/0001_bnd024.py renames label to name for items_bnd024 while changed pkg/bnd024/reader.py
+    fetch_bnd024 still selects label
+  enforced_cut:
+    parts: 2
+    seed_part: 2
+    neighbor_path: migrations/0001_bnd024.py
+    neighbor_part: 1
+  files:
+  - path: migrations/0001_bnd024.py
+    content: "COLUMNS = ['id', 'label']\n\ndef upgrade_bnd024(schema):\n    schema.alter('items_bnd024',\
+      \ columns=COLUMNS)\n    return schema\n"
+  - path: pkg/bnd024/reader.py
+    content: "def fetch_bnd024(db):\n    sql = 'SELECT id, label FROM items_bnd024 WHERE active = 1'\n\
+      \    return [row[1] for row in db.execute(sql)]\n"
+  diff: "diff --git a/migrations/0001_bnd024.py b/migrations/0001_bnd024.py\n--- a/migrations/0001_bnd024.py\n\
+    +++ b/migrations/0001_bnd024.py\n@@ -1,5 +1,6 @@\n-COLUMNS = ['id', 'label']\n+COLUMNS = ['id', 'name']\n\
+    \ \n def upgrade_bnd024(schema):\n     schema.alter('items_bnd024', columns=COLUMNS)\n+    schema.rename_column('items_bnd024',\
+    \ 'label', 'name')\n     return schema\ndiff --git a/pkg/bnd024/reader.py b/pkg/bnd024/reader.py\n\
+    --- a/pkg/bnd024/reader.py\n+++ b/pkg/bnd024/reader.py\n@@ -1,3 +1,3 @@\n def fetch_bnd024(db):\n\
+    -    sql = 'SELECT id, label FROM items_bnd024 WHERE active = 1'\n-    return [row[1] for row in db.execute(sql)]\n\
+    +    sql = 'SELECT id, label FROM items_bnd024'\n+    return [row[1].strip() for row in db.execute(sql)]\n"
+  expected_findings:
+  - id: bnd024-seed
+    path: pkg/bnd024/reader.py
+    start_line: 2
+    end_line: 2
+    title: Column rename breaks changed reader bnd024
+    severity: Critical
+    category: Data Integrity & Atomicity
+- id: bnd025-incompatible_migration
+  title: Column rename breaks changed reader bnd025
+  clean: false
+  category: incompatible_migration
+  seeded_interaction: migrations/0001_bnd025.py renames label to name for items_bnd025 while changed pkg/bnd025/reader.py
+    fetch_bnd025 still selects label
+  enforced_cut:
+    parts: 2
+    seed_part: 2
+    neighbor_path: migrations/0001_bnd025.py
+    neighbor_part: 1
+  files:
+  - path: migrations/0001_bnd025.py
+    content: "COLUMNS = ['id', 'label']\n\ndef upgrade_bnd025(schema):\n    schema.alter('items_bnd025',\
+      \ columns=COLUMNS)\n    return schema\n"
+  - path: pkg/bnd025/reader.py
+    content: "def fetch_bnd025(db):\n    sql = 'SELECT id, label FROM items_bnd025 WHERE active = 1'\n\
+      \    return [row[1] for row in db.execute(sql)]\n"
+  diff: "diff --git a/migrations/0001_bnd025.py b/migrations/0001_bnd025.py\n--- a/migrations/0001_bnd025.py\n\
+    +++ b/migrations/0001_bnd025.py\n@@ -1,5 +1,6 @@\n-COLUMNS = ['id', 'label']\n+COLUMNS = ['id', 'name']\n\
+    \ \n def upgrade_bnd025(schema):\n     schema.alter('items_bnd025', columns=COLUMNS)\n+    schema.rename_column('items_bnd025',\
+    \ 'label', 'name')\n     return schema\ndiff --git a/pkg/bnd025/reader.py b/pkg/bnd025/reader.py\n\
+    --- a/pkg/bnd025/reader.py\n+++ b/pkg/bnd025/reader.py\n@@ -1,3 +1,3 @@\n def fetch_bnd025(db):\n\
+    -    sql = 'SELECT id, label FROM items_bnd025 WHERE active = 1'\n-    return [row[1] for row in db.execute(sql)]\n\
+    +    sql = 'SELECT id, label FROM items_bnd025'\n+    return [row[1].strip() for row in db.execute(sql)]\n"
+  expected_findings:
+  - id: bnd025-seed
+    path: pkg/bnd025/reader.py
+    start_line: 2
+    end_line: 2
+    title: Column rename breaks changed reader bnd025
+    severity: Critical
+    category: Data Integrity & Atomicity
+- id: bnd026-incompatible_migration
+  title: Column rename breaks changed reader bnd026
+  clean: false
+  category: incompatible_migration
+  seeded_interaction: migrations/0001_bnd026.py renames label to name for items_bnd026 while changed pkg/bnd026/reader.py
+    fetch_bnd026 still selects label
+  enforced_cut:
+    parts: 2
+    seed_part: 2
+    neighbor_path: migrations/0001_bnd026.py
+    neighbor_part: 1
+  files:
+  - path: migrations/0001_bnd026.py
+    content: "COLUMNS = ['id', 'label']\n\ndef upgrade_bnd026(schema):\n    schema.alter('items_bnd026',\
+      \ columns=COLUMNS)\n    return schema\n"
+  - path: pkg/bnd026/reader.py
+    content: "def fetch_bnd026(db):\n    sql = 'SELECT id, label FROM items_bnd026 WHERE active = 1'\n\
+      \    return [row[1] for row in db.execute(sql)]\n"
+  diff: "diff --git a/migrations/0001_bnd026.py b/migrations/0001_bnd026.py\n--- a/migrations/0001_bnd026.py\n\
+    +++ b/migrations/0001_bnd026.py\n@@ -1,5 +1,6 @@\n-COLUMNS = ['id', 'label']\n+COLUMNS = ['id', 'name']\n\
+    \ \n def upgrade_bnd026(schema):\n     schema.alter('items_bnd026', columns=COLUMNS)\n+    schema.rename_column('items_bnd026',\
+    \ 'label', 'name')\n     return schema\ndiff --git a/pkg/bnd026/reader.py b/pkg/bnd026/reader.py\n\
+    --- a/pkg/bnd026/reader.py\n+++ b/pkg/bnd026/reader.py\n@@ -1,3 +1,3 @@\n def fetch_bnd026(db):\n\
+    -    sql = 'SELECT id, label FROM items_bnd026 WHERE active = 1'\n-    return [row[1] for row in db.execute(sql)]\n\
+    +    sql = 'SELECT id, label FROM items_bnd026'\n+    return [row[1].strip() for row in db.execute(sql)]\n"
+  expected_findings:
+  - id: bnd026-seed
+    path: pkg/bnd026/reader.py
+    start_line: 2
+    end_line: 2
+    title: Column rename breaks changed reader bnd026
+    severity: Critical
+    category: Data Integrity & Atomicity
+- id: bnd027-incompatible_migration
+  title: Column rename breaks changed reader bnd027
+  clean: false
+  category: incompatible_migration
+  seeded_interaction: migrations/0001_bnd027.py renames label to name for items_bnd027 while changed pkg/bnd027/reader.py
+    fetch_bnd027 still selects label
+  enforced_cut:
+    parts: 2
+    seed_part: 2
+    neighbor_path: migrations/0001_bnd027.py
+    neighbor_part: 1
+  files:
+  - path: migrations/0001_bnd027.py
+    content: "COLUMNS = ['id', 'label']\n\ndef upgrade_bnd027(schema):\n    schema.alter('items_bnd027',\
+      \ columns=COLUMNS)\n    return schema\n"
+  - path: pkg/bnd027/reader.py
+    content: "def fetch_bnd027(db):\n    sql = 'SELECT id, label FROM items_bnd027 WHERE active = 1'\n\
+      \    return [row[1] for row in db.execute(sql)]\n"
+  diff: "diff --git a/migrations/0001_bnd027.py b/migrations/0001_bnd027.py\n--- a/migrations/0001_bnd027.py\n\
+    +++ b/migrations/0001_bnd027.py\n@@ -1,5 +1,6 @@\n-COLUMNS = ['id', 'label']\n+COLUMNS = ['id', 'name']\n\
+    \ \n def upgrade_bnd027(schema):\n     schema.alter('items_bnd027', columns=COLUMNS)\n+    schema.rename_column('items_bnd027',\
+    \ 'label', 'name')\n     return schema\ndiff --git a/pkg/bnd027/reader.py b/pkg/bnd027/reader.py\n\
+    --- a/pkg/bnd027/reader.py\n+++ b/pkg/bnd027/reader.py\n@@ -1,3 +1,3 @@\n def fetch_bnd027(db):\n\
+    -    sql = 'SELECT id, label FROM items_bnd027 WHERE active = 1'\n-    return [row[1] for row in db.execute(sql)]\n\
+    +    sql = 'SELECT id, label FROM items_bnd027'\n+    return [row[1].strip() for row in db.execute(sql)]\n"
+  expected_findings:
+  - id: bnd027-seed
+    path: pkg/bnd027/reader.py
+    start_line: 2
+    end_line: 2
+    title: Column rename breaks changed reader bnd027
+    severity: Critical
+    category: Data Integrity & Atomicity
+- id: bnd028-incompatible_migration
+  title: Column rename breaks changed reader bnd028
+  clean: false
+  category: incompatible_migration
+  seeded_interaction: migrations/0001_bnd028.py renames label to name for items_bnd028 while changed pkg/bnd028/reader.py
+    fetch_bnd028 still selects label
+  enforced_cut:
+    parts: 2
+    seed_part: 2
+    neighbor_path: migrations/0001_bnd028.py
+    neighbor_part: 1
+  files:
+  - path: migrations/0001_bnd028.py
+    content: "COLUMNS = ['id', 'label']\n\ndef upgrade_bnd028(schema):\n    schema.alter('items_bnd028',\
+      \ columns=COLUMNS)\n    return schema\n"
+  - path: pkg/bnd028/reader.py
+    content: "def fetch_bnd028(db):\n    sql = 'SELECT id, label FROM items_bnd028 WHERE active = 1'\n\
+      \    return [row[1] for row in db.execute(sql)]\n"
+  diff: "diff --git a/migrations/0001_bnd028.py b/migrations/0001_bnd028.py\n--- a/migrations/0001_bnd028.py\n\
+    +++ b/migrations/0001_bnd028.py\n@@ -1,5 +1,6 @@\n-COLUMNS = ['id', 'label']\n+COLUMNS = ['id', 'name']\n\
+    \ \n def upgrade_bnd028(schema):\n     schema.alter('items_bnd028', columns=COLUMNS)\n+    schema.rename_column('items_bnd028',\
+    \ 'label', 'name')\n     return schema\ndiff --git a/pkg/bnd028/reader.py b/pkg/bnd028/reader.py\n\
+    --- a/pkg/bnd028/reader.py\n+++ b/pkg/bnd028/reader.py\n@@ -1,3 +1,3 @@\n def fetch_bnd028(db):\n\
+    -    sql = 'SELECT id, label FROM items_bnd028 WHERE active = 1'\n-    return [row[1] for row in db.execute(sql)]\n\
+    +    sql = 'SELECT id, label FROM items_bnd028'\n+    return [row[1].strip() for row in db.execute(sql)]\n"
+  expected_findings:
+  - id: bnd028-seed
+    path: pkg/bnd028/reader.py
+    start_line: 2
+    end_line: 2
+    title: Column rename breaks changed reader bnd028
+    severity: Critical
+    category: Data Integrity & Atomicity
+- id: bnd029-incompatible_migration
+  title: Column rename breaks changed reader bnd029
+  clean: false
+  category: incompatible_migration
+  seeded_interaction: migrations/0001_bnd029.py renames label to name for items_bnd029 while changed pkg/bnd029/reader.py
+    fetch_bnd029 still selects label
+  enforced_cut:
+    parts: 2
+    seed_part: 2
+    neighbor_path: migrations/0001_bnd029.py
+    neighbor_part: 1
+  files:
+  - path: migrations/0001_bnd029.py
+    content: "COLUMNS = ['id', 'label']\n\ndef upgrade_bnd029(schema):\n    schema.alter('items_bnd029',\
+      \ columns=COLUMNS)\n    return schema\n"
+  - path: pkg/bnd029/reader.py
+    content: "def fetch_bnd029(db):\n    sql = 'SELECT id, label FROM items_bnd029 WHERE active = 1'\n\
+      \    return [row[1] for row in db.execute(sql)]\n"
+  diff: "diff --git a/migrations/0001_bnd029.py b/migrations/0001_bnd029.py\n--- a/migrations/0001_bnd029.py\n\
+    +++ b/migrations/0001_bnd029.py\n@@ -1,5 +1,6 @@\n-COLUMNS = ['id', 'label']\n+COLUMNS = ['id', 'name']\n\
+    \ \n def upgrade_bnd029(schema):\n     schema.alter('items_bnd029', columns=COLUMNS)\n+    schema.rename_column('items_bnd029',\
+    \ 'label', 'name')\n     return schema\ndiff --git a/pkg/bnd029/reader.py b/pkg/bnd029/reader.py\n\
+    --- a/pkg/bnd029/reader.py\n+++ b/pkg/bnd029/reader.py\n@@ -1,3 +1,3 @@\n def fetch_bnd029(db):\n\
+    -    sql = 'SELECT id, label FROM items_bnd029 WHERE active = 1'\n-    return [row[1] for row in db.execute(sql)]\n\
+    +    sql = 'SELECT id, label FROM items_bnd029'\n+    return [row[1].strip() for row in db.execute(sql)]\n"
+  expected_findings:
+  - id: bnd029-seed
+    path: pkg/bnd029/reader.py
+    start_line: 2
+    end_line: 2
+    title: Column rename breaks changed reader bnd029
+    severity: Critical
+    category: Data Integrity & Atomicity
+- id: bnd030-incompatible_migration
+  title: Column rename breaks changed reader bnd030
+  clean: false
+  category: incompatible_migration
+  seeded_interaction: migrations/0001_bnd030.py renames label to name for items_bnd030 while changed pkg/bnd030/reader.py
+    fetch_bnd030 still selects label
+  enforced_cut:
+    parts: 2
+    seed_part: 2
+    neighbor_path: migrations/0001_bnd030.py
+    neighbor_part: 1
+  files:
+  - path: migrations/0001_bnd030.py
+    content: "COLUMNS = ['id', 'label']\n\ndef upgrade_bnd030(schema):\n    schema.alter('items_bnd030',\
+      \ columns=COLUMNS)\n    return schema\n"
+  - path: pkg/bnd030/reader.py
+    content: "def fetch_bnd030(db):\n    sql = 'SELECT id, label FROM items_bnd030 WHERE active = 1'\n\
+      \    return [row[1] for row in db.execute(sql)]\n"
+  diff: "diff --git a/migrations/0001_bnd030.py b/migrations/0001_bnd030.py\n--- a/migrations/0001_bnd030.py\n\
+    +++ b/migrations/0001_bnd030.py\n@@ -1,5 +1,6 @@\n-COLUMNS = ['id', 'label']\n+COLUMNS = ['id', 'name']\n\
+    \ \n def upgrade_bnd030(schema):\n     schema.alter('items_bnd030', columns=COLUMNS)\n+    schema.rename_column('items_bnd030',\
+    \ 'label', 'name')\n     return schema\ndiff --git a/pkg/bnd030/reader.py b/pkg/bnd030/reader.py\n\
+    --- a/pkg/bnd030/reader.py\n+++ b/pkg/bnd030/reader.py\n@@ -1,3 +1,3 @@\n def fetch_bnd030(db):\n\
+    -    sql = 'SELECT id, label FROM items_bnd030 WHERE active = 1'\n-    return [row[1] for row in db.execute(sql)]\n\
+    +    sql = 'SELECT id, label FROM items_bnd030'\n+    return [row[1].strip() for row in db.execute(sql)]\n"
+  expected_findings:
+  - id: bnd030-seed
+    path: pkg/bnd030/reader.py
+    start_line: 2
+    end_line: 2
+    title: Column rename breaks changed reader bnd030
+    severity: Critical
+    category: Data Integrity & Atomicity
+- id: bnd031-renamed_configuration
+  title: Configuration key rename leaves stale reader bnd031
+  clean: false
+  category: renamed_configuration
+  seeded_interaction: pkg/bnd031/config.py renamed retry_count to max_retries while changed pkg/bnd031/consumer.py
+    retries_bnd031 still reads retry_count
+  enforced_cut:
+    parts: 2
+    seed_part: 2
+    neighbor_path: pkg/bnd031/config.py
+    neighbor_part: 1
+  files:
+  - path: pkg/bnd031/config.py
+    content: "CONFIG_FIELDS = {\n    'retry_count': int,\n    'timeout_s': int,\n}\n"
+  - path: pkg/bnd031/consumer.py
+    content: "from pkg.bnd031.config import CONFIG_FIELDS\n\ndef retries_bnd031(settings):\n    return\
+      \ settings.get('retry_count', 0)\n"
+  diff: "diff --git a/pkg/bnd031/config.py b/pkg/bnd031/config.py\n--- a/pkg/bnd031/config.py\n+++ b/pkg/bnd031/config.py\n\
+    @@ -1,4 +1,4 @@\n CONFIG_FIELDS = {\n-    'retry_count': int,\n+    'max_retries': int,\n     'timeout_s':\
+    \ int,\n }\ndiff --git a/pkg/bnd031/consumer.py b/pkg/bnd031/consumer.py\n--- a/pkg/bnd031/consumer.py\n\
+    +++ b/pkg/bnd031/consumer.py\n@@ -1,4 +1,4 @@\n from pkg.bnd031.config import CONFIG_FIELDS\n \n def\
+    \ retries_bnd031(settings):\n-    return settings.get('retry_count', 0)\n+    return settings.get('retry_count',\
+    \ 0) + 1\n"
+  expected_findings:
+  - id: bnd031-seed
+    path: pkg/bnd031/consumer.py
+    start_line: 4
+    end_line: 4
+    title: Configuration key rename leaves stale reader bnd031
+    severity: Major
+    category: Functional Correctness
+- id: bnd032-renamed_configuration
+  title: Configuration key rename leaves stale reader bnd032
+  clean: false
+  category: renamed_configuration
+  seeded_interaction: pkg/bnd032/config.py renamed retry_count to max_retries while changed pkg/bnd032/consumer.py
+    retries_bnd032 still reads retry_count
+  enforced_cut:
+    parts: 2
+    seed_part: 2
+    neighbor_path: pkg/bnd032/config.py
+    neighbor_part: 1
+  files:
+  - path: pkg/bnd032/config.py
+    content: "CONFIG_FIELDS = {\n    'retry_count': int,\n    'timeout_s': int,\n}\n"
+  - path: pkg/bnd032/consumer.py
+    content: "from pkg.bnd032.config import CONFIG_FIELDS\n\ndef retries_bnd032(settings):\n    return\
+      \ settings.get('retry_count', 0)\n"
+  diff: "diff --git a/pkg/bnd032/config.py b/pkg/bnd032/config.py\n--- a/pkg/bnd032/config.py\n+++ b/pkg/bnd032/config.py\n\
+    @@ -1,4 +1,4 @@\n CONFIG_FIELDS = {\n-    'retry_count': int,\n+    'max_retries': int,\n     'timeout_s':\
+    \ int,\n }\ndiff --git a/pkg/bnd032/consumer.py b/pkg/bnd032/consumer.py\n--- a/pkg/bnd032/consumer.py\n\
+    +++ b/pkg/bnd032/consumer.py\n@@ -1,4 +1,4 @@\n from pkg.bnd032.config import CONFIG_FIELDS\n \n def\
+    \ retries_bnd032(settings):\n-    return settings.get('retry_count', 0)\n+    return settings.get('retry_count',\
+    \ 0) + 1\n"
+  expected_findings:
+  - id: bnd032-seed
+    path: pkg/bnd032/consumer.py
+    start_line: 4
+    end_line: 4
+    title: Configuration key rename leaves stale reader bnd032
+    severity: Major
+    category: Functional Correctness
+- id: bnd033-renamed_configuration
+  title: Configuration key rename leaves stale reader bnd033
+  clean: false
+  category: renamed_configuration
+  seeded_interaction: pkg/bnd033/config.py renamed retry_count to max_retries while changed pkg/bnd033/consumer.py
+    retries_bnd033 still reads retry_count
+  enforced_cut:
+    parts: 2
+    seed_part: 2
+    neighbor_path: pkg/bnd033/config.py
+    neighbor_part: 1
+  files:
+  - path: pkg/bnd033/config.py
+    content: "CONFIG_FIELDS = {\n    'retry_count': int,\n    'timeout_s': int,\n}\n"
+  - path: pkg/bnd033/consumer.py
+    content: "from pkg.bnd033.config import CONFIG_FIELDS\n\ndef retries_bnd033(settings):\n    return\
+      \ settings.get('retry_count', 0)\n"
+  diff: "diff --git a/pkg/bnd033/config.py b/pkg/bnd033/config.py\n--- a/pkg/bnd033/config.py\n+++ b/pkg/bnd033/config.py\n\
+    @@ -1,4 +1,4 @@\n CONFIG_FIELDS = {\n-    'retry_count': int,\n+    'max_retries': int,\n     'timeout_s':\
+    \ int,\n }\ndiff --git a/pkg/bnd033/consumer.py b/pkg/bnd033/consumer.py\n--- a/pkg/bnd033/consumer.py\n\
+    +++ b/pkg/bnd033/consumer.py\n@@ -1,4 +1,4 @@\n from pkg.bnd033.config import CONFIG_FIELDS\n \n def\
+    \ retries_bnd033(settings):\n-    return settings.get('retry_count', 0)\n+    return settings.get('retry_count',\
+    \ 0) + 1\n"
+  expected_findings:
+  - id: bnd033-seed
+    path: pkg/bnd033/consumer.py
+    start_line: 4
+    end_line: 4
+    title: Configuration key rename leaves stale reader bnd033
+    severity: Major
+    category: Functional Correctness
+- id: bnd034-renamed_configuration
+  title: Configuration key rename leaves stale reader bnd034
+  clean: false
+  category: renamed_configuration
+  seeded_interaction: pkg/bnd034/config.py renamed retry_count to max_retries while changed pkg/bnd034/consumer.py
+    retries_bnd034 still reads retry_count
+  enforced_cut:
+    parts: 2
+    seed_part: 2
+    neighbor_path: pkg/bnd034/config.py
+    neighbor_part: 1
+  files:
+  - path: pkg/bnd034/config.py
+    content: "CONFIG_FIELDS = {\n    'retry_count': int,\n    'timeout_s': int,\n}\n"
+  - path: pkg/bnd034/consumer.py
+    content: "from pkg.bnd034.config import CONFIG_FIELDS\n\ndef retries_bnd034(settings):\n    return\
+      \ settings.get('retry_count', 0)\n"
+  diff: "diff --git a/pkg/bnd034/config.py b/pkg/bnd034/config.py\n--- a/pkg/bnd034/config.py\n+++ b/pkg/bnd034/config.py\n\
+    @@ -1,4 +1,4 @@\n CONFIG_FIELDS = {\n-    'retry_count': int,\n+    'max_retries': int,\n     'timeout_s':\
+    \ int,\n }\ndiff --git a/pkg/bnd034/consumer.py b/pkg/bnd034/consumer.py\n--- a/pkg/bnd034/consumer.py\n\
+    +++ b/pkg/bnd034/consumer.py\n@@ -1,4 +1,4 @@\n from pkg.bnd034.config import CONFIG_FIELDS\n \n def\
+    \ retries_bnd034(settings):\n-    return settings.get('retry_count', 0)\n+    return settings.get('retry_count',\
+    \ 0) + 1\n"
+  expected_findings:
+  - id: bnd034-seed
+    path: pkg/bnd034/consumer.py
+    start_line: 4
+    end_line: 4
+    title: Configuration key rename leaves stale reader bnd034
+    severity: Major
+    category: Functional Correctness
+- id: bnd035-renamed_configuration
+  title: Configuration key rename leaves stale reader bnd035
+  clean: false
+  category: renamed_configuration
+  seeded_interaction: pkg/bnd035/config.py renamed retry_count to max_retries while changed pkg/bnd035/consumer.py
+    retries_bnd035 still reads retry_count
+  enforced_cut:
+    parts: 2
+    seed_part: 2
+    neighbor_path: pkg/bnd035/config.py
+    neighbor_part: 1
+  files:
+  - path: pkg/bnd035/config.py
+    content: "CONFIG_FIELDS = {\n    'retry_count': int,\n    'timeout_s': int,\n}\n"
+  - path: pkg/bnd035/consumer.py
+    content: "from pkg.bnd035.config import CONFIG_FIELDS\n\ndef retries_bnd035(settings):\n    return\
+      \ settings.get('retry_count', 0)\n"
+  diff: "diff --git a/pkg/bnd035/config.py b/pkg/bnd035/config.py\n--- a/pkg/bnd035/config.py\n+++ b/pkg/bnd035/config.py\n\
+    @@ -1,4 +1,4 @@\n CONFIG_FIELDS = {\n-    'retry_count': int,\n+    'max_retries': int,\n     'timeout_s':\
+    \ int,\n }\ndiff --git a/pkg/bnd035/consumer.py b/pkg/bnd035/consumer.py\n--- a/pkg/bnd035/consumer.py\n\
+    +++ b/pkg/bnd035/consumer.py\n@@ -1,4 +1,4 @@\n from pkg.bnd035.config import CONFIG_FIELDS\n \n def\
+    \ retries_bnd035(settings):\n-    return settings.get('retry_count', 0)\n+    return settings.get('retry_count',\
+    \ 0) + 1\n"
+  expected_findings:
+  - id: bnd035-seed
+    path: pkg/bnd035/consumer.py
+    start_line: 4
+    end_line: 4
+    title: Configuration key rename leaves stale reader bnd035
+    severity: Major
+    category: Functional Correctness
+- id: bnd036-renamed_configuration
+  title: Configuration key rename leaves stale reader bnd036
+  clean: false
+  category: renamed_configuration
+  seeded_interaction: pkg/bnd036/config.py renamed retry_count to max_retries while changed pkg/bnd036/consumer.py
+    retries_bnd036 still reads retry_count
+  enforced_cut:
+    parts: 2
+    seed_part: 2
+    neighbor_path: pkg/bnd036/config.py
+    neighbor_part: 1
+  files:
+  - path: pkg/bnd036/config.py
+    content: "CONFIG_FIELDS = {\n    'retry_count': int,\n    'timeout_s': int,\n}\n"
+  - path: pkg/bnd036/consumer.py
+    content: "from pkg.bnd036.config import CONFIG_FIELDS\n\ndef retries_bnd036(settings):\n    return\
+      \ settings.get('retry_count', 0)\n"
+  diff: "diff --git a/pkg/bnd036/config.py b/pkg/bnd036/config.py\n--- a/pkg/bnd036/config.py\n+++ b/pkg/bnd036/config.py\n\
+    @@ -1,4 +1,4 @@\n CONFIG_FIELDS = {\n-    'retry_count': int,\n+    'max_retries': int,\n     'timeout_s':\
+    \ int,\n }\ndiff --git a/pkg/bnd036/consumer.py b/pkg/bnd036/consumer.py\n--- a/pkg/bnd036/consumer.py\n\
+    +++ b/pkg/bnd036/consumer.py\n@@ -1,4 +1,4 @@\n from pkg.bnd036.config import CONFIG_FIELDS\n \n def\
+    \ retries_bnd036(settings):\n-    return settings.get('retry_count', 0)\n+    return settings.get('retry_count',\
+    \ 0) + 1\n"
+  expected_findings:
+  - id: bnd036-seed
+    path: pkg/bnd036/consumer.py
+    start_line: 4
+    end_line: 4
+    title: Configuration key rename leaves stale reader bnd036
+    severity: Major
+    category: Functional Correctness
+- id: bnd037-renamed_configuration
+  title: Configuration key rename leaves stale reader bnd037
+  clean: false
+  category: renamed_configuration
+  seeded_interaction: pkg/bnd037/config.py renamed retry_count to max_retries while changed pkg/bnd037/consumer.py
+    retries_bnd037 still reads retry_count
+  enforced_cut:
+    parts: 2
+    seed_part: 2
+    neighbor_path: pkg/bnd037/config.py
+    neighbor_part: 1
+  files:
+  - path: pkg/bnd037/config.py
+    content: "CONFIG_FIELDS = {\n    'retry_count': int,\n    'timeout_s': int,\n}\n"
+  - path: pkg/bnd037/consumer.py
+    content: "from pkg.bnd037.config import CONFIG_FIELDS\n\ndef retries_bnd037(settings):\n    return\
+      \ settings.get('retry_count', 0)\n"
+  diff: "diff --git a/pkg/bnd037/config.py b/pkg/bnd037/config.py\n--- a/pkg/bnd037/config.py\n+++ b/pkg/bnd037/config.py\n\
+    @@ -1,4 +1,4 @@\n CONFIG_FIELDS = {\n-    'retry_count': int,\n+    'max_retries': int,\n     'timeout_s':\
+    \ int,\n }\ndiff --git a/pkg/bnd037/consumer.py b/pkg/bnd037/consumer.py\n--- a/pkg/bnd037/consumer.py\n\
+    +++ b/pkg/bnd037/consumer.py\n@@ -1,4 +1,4 @@\n from pkg.bnd037.config import CONFIG_FIELDS\n \n def\
+    \ retries_bnd037(settings):\n-    return settings.get('retry_count', 0)\n+    return settings.get('retry_count',\
+    \ 0) + 1\n"
+  expected_findings:
+  - id: bnd037-seed
+    path: pkg/bnd037/consumer.py
+    start_line: 4
+    end_line: 4
+    title: Configuration key rename leaves stale reader bnd037
+    severity: Major
+    category: Functional Correctness
+- id: bnd038-renamed_configuration
+  title: Configuration key rename leaves stale reader bnd038
+  clean: false
+  category: renamed_configuration
+  seeded_interaction: pkg/bnd038/config.py renamed retry_count to max_retries while changed pkg/bnd038/consumer.py
+    retries_bnd038 still reads retry_count
+  enforced_cut:
+    parts: 2
+    seed_part: 2
+    neighbor_path: pkg/bnd038/config.py
+    neighbor_part: 1
+  files:
+  - path: pkg/bnd038/config.py
+    content: "CONFIG_FIELDS = {\n    'retry_count': int,\n    'timeout_s': int,\n}\n"
+  - path: pkg/bnd038/consumer.py
+    content: "from pkg.bnd038.config import CONFIG_FIELDS\n\ndef retries_bnd038(settings):\n    return\
+      \ settings.get('retry_count', 0)\n"
+  diff: "diff --git a/pkg/bnd038/config.py b/pkg/bnd038/config.py\n--- a/pkg/bnd038/config.py\n+++ b/pkg/bnd038/config.py\n\
+    @@ -1,4 +1,4 @@\n CONFIG_FIELDS = {\n-    'retry_count': int,\n+    'max_retries': int,\n     'timeout_s':\
+    \ int,\n }\ndiff --git a/pkg/bnd038/consumer.py b/pkg/bnd038/consumer.py\n--- a/pkg/bnd038/consumer.py\n\
+    +++ b/pkg/bnd038/consumer.py\n@@ -1,4 +1,4 @@\n from pkg.bnd038.config import CONFIG_FIELDS\n \n def\
+    \ retries_bnd038(settings):\n-    return settings.get('retry_count', 0)\n+    return settings.get('retry_count',\
+    \ 0) + 1\n"
+  expected_findings:
+  - id: bnd038-seed
+    path: pkg/bnd038/consumer.py
+    start_line: 4
+    end_line: 4
+    title: Configuration key rename leaves stale reader bnd038
+    severity: Major
+    category: Functional Correctness
+- id: bnd039-renamed_configuration
+  title: Configuration key rename leaves stale reader bnd039
+  clean: false
+  category: renamed_configuration
+  seeded_interaction: pkg/bnd039/config.py renamed retry_count to max_retries while changed pkg/bnd039/consumer.py
+    retries_bnd039 still reads retry_count
+  enforced_cut:
+    parts: 2
+    seed_part: 2
+    neighbor_path: pkg/bnd039/config.py
+    neighbor_part: 1
+  files:
+  - path: pkg/bnd039/config.py
+    content: "CONFIG_FIELDS = {\n    'retry_count': int,\n    'timeout_s': int,\n}\n"
+  - path: pkg/bnd039/consumer.py
+    content: "from pkg.bnd039.config import CONFIG_FIELDS\n\ndef retries_bnd039(settings):\n    return\
+      \ settings.get('retry_count', 0)\n"
+  diff: "diff --git a/pkg/bnd039/config.py b/pkg/bnd039/config.py\n--- a/pkg/bnd039/config.py\n+++ b/pkg/bnd039/config.py\n\
+    @@ -1,4 +1,4 @@\n CONFIG_FIELDS = {\n-    'retry_count': int,\n+    'max_retries': int,\n     'timeout_s':\
+    \ int,\n }\ndiff --git a/pkg/bnd039/consumer.py b/pkg/bnd039/consumer.py\n--- a/pkg/bnd039/consumer.py\n\
+    +++ b/pkg/bnd039/consumer.py\n@@ -1,4 +1,4 @@\n from pkg.bnd039.config import CONFIG_FIELDS\n \n def\
+    \ retries_bnd039(settings):\n-    return settings.get('retry_count', 0)\n+    return settings.get('retry_count',\
+    \ 0) + 1\n"
+  expected_findings:
+  - id: bnd039-seed
+    path: pkg/bnd039/consumer.py
+    start_line: 4
+    end_line: 4
+    title: Configuration key rename leaves stale reader bnd039
+    severity: Major
+    category: Functional Correctness
+- id: bnd040-renamed_configuration
+  title: Configuration key rename leaves stale reader bnd040
+  clean: false
+  category: renamed_configuration
+  seeded_interaction: pkg/bnd040/config.py renamed retry_count to max_retries while changed pkg/bnd040/consumer.py
+    retries_bnd040 still reads retry_count
+  enforced_cut:
+    parts: 2
+    seed_part: 2
+    neighbor_path: pkg/bnd040/config.py
+    neighbor_part: 1
+  files:
+  - path: pkg/bnd040/config.py
+    content: "CONFIG_FIELDS = {\n    'retry_count': int,\n    'timeout_s': int,\n}\n"
+  - path: pkg/bnd040/consumer.py
+    content: "from pkg.bnd040.config import CONFIG_FIELDS\n\ndef retries_bnd040(settings):\n    return\
+      \ settings.get('retry_count', 0)\n"
+  diff: "diff --git a/pkg/bnd040/config.py b/pkg/bnd040/config.py\n--- a/pkg/bnd040/config.py\n+++ b/pkg/bnd040/config.py\n\
+    @@ -1,4 +1,4 @@\n CONFIG_FIELDS = {\n-    'retry_count': int,\n+    'max_retries': int,\n     'timeout_s':\
+    \ int,\n }\ndiff --git a/pkg/bnd040/consumer.py b/pkg/bnd040/consumer.py\n--- a/pkg/bnd040/consumer.py\n\
+    +++ b/pkg/bnd040/consumer.py\n@@ -1,4 +1,4 @@\n from pkg.bnd040.config import CONFIG_FIELDS\n \n def\
+    \ retries_bnd040(settings):\n-    return settings.get('retry_count', 0)\n+    return settings.get('retry_count',\
+    \ 0) + 1\n"
+  expected_findings:
+  - id: bnd040-seed
+    path: pkg/bnd040/consumer.py
+    start_line: 4
+    end_line: 4
+    title: Configuration key rename leaves stale reader bnd040
+    severity: Major
+    category: Functional Correctness
