@@ -267,7 +267,10 @@ Every CLI `--json` payload carries a top-level `schema_version` field, currently
 and of the agent JSONL protocol: bumping it announces a change to the shape of
 CLI JSON output only, and does **not** by itself mean the review snapshot or the
 agent wire format changed. The converse also holds — a change to either of those
-contracts does not move the CLI stamp.
+contracts does not move the CLI stamp. The `review --dry-run` JSON preview
+envelope is the one payload at `"1.1.0"`: the minor bump covers its additive
+`dry_run: true` and nullable `outcome: null` fields, while other commands keep
+the default `"1.0.0"`.
 
 ## Version startup
 

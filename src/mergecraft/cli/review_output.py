@@ -61,7 +61,7 @@ def emit_review_json_stdout(
         "output": output_text,
     }
     if dry_run:
-        payload.update(dry_run=True, outcome=None)
+        payload.update(dry_run=True, outcome=None, schema_version="1.1.0")
     if llm_review_timing is not None:
         payload["llm_review_timing"] = llm_review_timing
     emit_cli_json(payload)

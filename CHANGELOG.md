@@ -203,8 +203,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Review rejects ignored input flags, uses the default branch for head comparisons,
-  and excludes more new credential files. Dry runs report no verdict outcome.
-  Doctor reports invalid settings and broken workflows without printing rejected values.
+  and excludes more new credential files. Dry runs report no verdict outcome and the
+  CLI JSON preview envelope moves to `schema_version` `1.1.0`. Doctor reports invalid
+  settings and broken workflows without printing rejected values.
 
 - The editor refuses YAML documents whose aliases expand past the size limit or
   that reference themselves, returning a 422 fixed message on every loader and

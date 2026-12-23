@@ -38,6 +38,7 @@ relative to the comparison base (see :mod:`mergecraft.utils.offline_diff`).
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path, PurePosixPath
 
 _LOCAL_CONFIG_REL = ".mergecraft/config.local.yaml"
@@ -123,6 +124,72 @@ _SECRETS_DATA_SUFFIXES: frozenset[str] = frozenset(
     {"yaml", "yml", "json", "toml", "ini", "properties", "env"}
 )
 
+#: Source and document extensions that keep a ``kubeconfig`` name ordinary code or docs.
+_KUBECONFIG_SOURCE_TOKENS: frozenset[str] = frozenset(
+    {
+        "go",
+        "py",
+        "pyi",
+        "ts",
+        "tsx",
+        "js",
+        "jsx",
+        "mjs",
+        "cjs",
+        "md",
+        "mdx",
+        "rst",
+        "txt",
+        "adoc",
+        "rs",
+        "rb",
+        "java",
+        "kt",
+        "kts",
+        "scala",
+        "swift",
+        "c",
+        "h",
+        "cc",
+        "cpp",
+        "cxx",
+        "hpp",
+        "hh",
+        "cs",
+        "php",
+        "pl",
+        "pm",
+        "lua",
+        "sh",
+        "bash",
+        "zsh",
+        "fish",
+        "ps1",
+        "bat",
+        "cmd",
+        "sql",
+        "html",
+        "htm",
+        "css",
+        "scss",
+        "sass",
+        "less",
+        "vue",
+        "svelte",
+        "xml",
+    }
+)
+
+
+def _names_kubeconfig(name: str) -> bool:
+    """Return whether *name* is a kubeconfig data file, not its source or docs."""
+    if name.endswith((".pub", ".sample", ".template", ".example")):
+        return False
+    tokens = [token for token in re.split(r"[._-]+", name) if token]
+    if "kubeconfig" not in tokens:
+        return False
+    return not any(token in _KUBECONFIG_SOURCE_TOKENS for token in tokens)
+
 
 def _normalized(part: str) -> str:
     """Lower-case a name part and drop trailing spaces and dots.
@@ -149,7 +216,7 @@ def _named_as_credential_store(path: PurePosixPath) -> bool:
         return not name.endswith(".pub") and name not in _SSH_PUBLIC_NAMES
     if parent == "gh" and name == "hosts.yml" and _normalized(path.parent.parent.name) == ".config":
         return True
-    if "kubeconfig" in name and not name.endswith((".pub", ".sample", ".template", ".example")):
+    if _names_kubeconfig(name):
         return True
     if name.startswith(("service-account", "client_secret")) and name.endswith(".json"):
         return True

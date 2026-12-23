@@ -170,7 +170,25 @@ def _config_probe(cwd: Path) -> ProbeResult:
         merged = merge_config_dicts(merged, loaded)
 
     try:
-        RepoSettings.model_validate(migrate_config(merged))
+        migrated = migrate_config(merged)
+    except ValueError:
+        key = (
+            "schemaVersion"
+            if "schemaVersion" in merged and "schema_version" not in merged
+            else "schema_version"
+        )
+        return ProbeResult(
+            "config",
+            "fail",
+            f"validation error: {key}: unsupported config schema version",
+            hard_failure=True,
+        )
+    except TypeError:
+        return ProbeResult(
+            "config", "fail", "validation error: config root must be a mapping", hard_failure=True
+        )
+    try:
+        RepoSettings.model_validate(migrated)
     except ValidationError as exc:
         errors = exc.errors(include_input=False, include_context=False)
         detail = ", ".join(
