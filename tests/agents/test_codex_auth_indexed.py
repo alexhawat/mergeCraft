@@ -151,9 +151,7 @@ def test_mixed_indexed_api_key_and_flat_auth_prefers_registry_api_key(
     codex._build_env(ctx)
 
     auth_path = _auth_path(codex, ctx)
-    assert not auth_path.is_file() or auth_path.read_text(encoding="utf-8") != _FLAT_AUTH, (
-        "the stale flat subscription payload was written as the run home's auth.json"
-    )
+    assert not auth_path.exists(), "API key mode should not write auth.json"
 
 
 def test_flat_codex_auth_json_fallback_survives_empty_codex_registry(

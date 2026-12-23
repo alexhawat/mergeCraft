@@ -49,7 +49,10 @@ _TRACE_ENV_KEYS = (
 
 
 def _ensure_real_tracer_provider() -> None:
-    pytest.importorskip("opentelemetry")
+    pytest.importorskip(
+        "opentelemetry.exporter.otlp.proto.http.trace_exporter",
+        reason="requires the tracing extra for OTLP",
+    )
 
     from opentelemetry import trace
     from opentelemetry.sdk.trace import TracerProvider
@@ -60,7 +63,9 @@ def _ensure_real_tracer_provider() -> None:
 
 
 def _bind_eu() -> None:
-    bind_enterprise_from_settings(EnterpriseSettings(allowed_regions=_EU_REGIONS))
+    bind_enterprise_from_settings(
+        EnterpriseSettings.model_validate({"allowed_regions": _EU_REGIONS})
+    )
 
 
 def _assert_eu_binding_holds() -> None:

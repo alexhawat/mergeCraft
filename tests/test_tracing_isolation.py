@@ -20,9 +20,19 @@ def test_cli_redaction_stays_inside_test() -> None:
 
 
 def test_ci_refuses_missing_exporter(monkeypatch: pytest.MonkeyPatch) -> None:
-    from tests.support.tracing import require_otlp
+    from tests.conftest import _check_tracing_skip
 
+    report = pytest.TestReport(
+        nodeid="test_export",
+        location=("test_export.py", 1, "test_export"),
+        keywords={},
+        outcome="skipped",
+        longrepr=("test_export.py", 1, "Skipped: requires the tracing extra for OTLP"),
+        when="call",
+    )
+    monkeypatch.delenv("CI", raising=False)
+    _check_tracing_skip(report)
+    assert report.skipped
     monkeypatch.setenv("CI", "true")
-    monkeypatch.setitem(__import__("sys").modules, "opentelemetry.exporter.otlp.proto.http.trace_exporter", None)
-    with pytest.raises(ImportError):
-        require_otlp()
+    _check_tracing_skip(report)
+    assert report.failed

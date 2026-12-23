@@ -21,7 +21,10 @@ if TYPE_CHECKING:
 
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    pytest.importorskip("opentelemetry")
+    pytest.importorskip(
+        "opentelemetry.exporter.otlp.proto.http.trace_exporter",
+        reason="requires the tracing extra for OTLP",
+    )
     from mergecraft.tracing.exporters import _reset_test_seam
 
     for key in ("MERGECRAFT_OTEL_ENDPOINT", "MERGECRAFT_TRACING_REGION", "INPUT_OTEL_ENDPOINT"):
@@ -44,7 +47,9 @@ def _remote_children(sink_entry: dict[str, Any]) -> list[Any]:
 
 
 def _bind(allowed: tuple[str, ...]) -> None:
-    bind_enterprise_from_settings(EnterpriseSettings(allowed_regions=allowed), apply_network=False)
+    bind_enterprise_from_settings(
+        EnterpriseSettings.model_validate({"allowed_regions": allowed}), apply_network=False
+    )
 
 
 def test_logfire_default_region_refused_under_eu_allow_list() -> None:

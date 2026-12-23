@@ -30,7 +30,10 @@ _OPERATOR_ENDPOINT = "https://operator-collector.example.invalid/v1/traces"
 
 @pytest.fixture(autouse=True)
 def _isolate(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    pytest.importorskip("opentelemetry")
+    pytest.importorskip(
+        "opentelemetry.exporter.otlp.proto.http.trace_exporter",
+        reason="requires the tracing extra for OTLP",
+    )
     from mergecraft.enterprise.runtime import reset_enterprise_runtime
     from mergecraft.tracing.exporters import _reset_test_seam
 

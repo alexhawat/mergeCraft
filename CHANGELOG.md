@@ -214,6 +214,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   counts human-confirmed cases as measured while showing unconfirmed cases
   separately. The comparison gate refuses missing rates instead of treating
   them as zero.
+- Local setup and installation now include tracing dependencies. Exporter
+  tests skip with a reason when those dependencies are absent locally, and
+  CI treats a missing OTLP exporter as a failure. CLI tests no longer change
+  how later tests redact log messages.
 - The automatic retry of a split-review part no longer replaces a record that holds a
   change request, or a Critical or Major finding or draft note, when that part also left
   lines unread. The combined review stays incomplete and cannot approve.

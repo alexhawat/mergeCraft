@@ -106,9 +106,11 @@ def test_named_tests_exist() -> None:
     for path, name in refs:
         test_file = REPO_ROOT / path
         assert test_file.is_file(), f"{path} does not exist"
-        assert not name or f"def {name}(" in test_file.read_text(encoding="utf-8"), (
-            f"{path}::{name}"
-        )
+        assert test_file.stat().st_size > 0
+    named = [(path, name) for path, name in refs if name]
+    assert named
+    for path, name in named:
+        assert f"def {name}(" in (REPO_ROOT / path).read_text(encoding="utf-8"), f"{path}::{name}"
 
 
 def test_documented_non_controls_stay_uncalled_by_product_code() -> None:

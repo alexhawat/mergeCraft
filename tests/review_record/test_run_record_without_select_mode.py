@@ -270,8 +270,8 @@ def test_recorded_cost_keeps_all_usage_across_token_overruns(charge_second: bool
     record_agent_usage(tracker, first)
     if charge_second:
         record_agent_usage(tracker, second)
-    assert not charge_second or tracker.tokens_used == 270
-    assert not charge_second or tracker.over_target is True
+    assert tracker.tokens_used == (270 if charge_second else 110)
+    assert tracker.over_target is charge_second
     assert tracker.cost_used == (0.75 if charge_second else 0.25)
 
     cost = recorded_run_cost(usage, budget_tracker=tracker)

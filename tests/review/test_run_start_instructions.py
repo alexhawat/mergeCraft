@@ -280,8 +280,10 @@ review:
         assert REPO_INSTRUCTIONS_HEADER not in prompt
         assert "HEAD_SCOPED_RULE" not in prompt
         assert "UNMATCHED_RULE" not in prompt
-        assert not bound_scope or any("BASE_SCOPED_RULE" in block for block in blocks)
-        assert not bound_scope or any("NEAREST_PACKAGE_RULE" in block for block in blocks)
+        assert any("BASE_SCOPED_RULE" in block for block in blocks) is bound_scope
+        assert any("NEAREST_PACKAGE_RULE" in block for block in blocks) is (
+            bound_scope or scope == "missing-base"
+        )
         assert bound_scope or "BASE_SCOPED_RULE" not in prompt
     expected_file_calls = (
         [] if scope == "base-drift" else (list(range(1, 31)) if scope == "incomplete" else [1])

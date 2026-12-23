@@ -352,11 +352,10 @@ def test_main_push_runs_of_artifact_publishers_are_never_cancelled(workflow: str
     key = group["group"]
     assert "github.sha" in key, f"{workflow}: non-PR runs must not share a concurrency group"
     cancel = group["cancel-in-progress"]
-    assert (
-        cancel is False
-        if workflow == "ci-cd.yml"
-        else cancel == "${{ github.event_name == 'pull_request' }}"
-    ), f"{workflow}: unexpected cancel-in-progress {cancel!r}"
+    expected_cancel = (
+        False if workflow == "ci-cd.yml" else "${{ github.event_name == 'pull_request' }}"
+    )
+    assert cancel == expected_cancel
     assert workflow == "ci-cd.yml" or (
         "github.event_name == 'pull_request' && github.ref || github.sha" in key
     ), f"{workflow}: PR runs must share a per-ref group and fall back to the SHA"

@@ -72,11 +72,9 @@ def _assert_setpriv_prefix(joined: str) -> None:
         "--ambient-caps=-all",
         "--bounding-set=-all",
     )
-    assert not is_root or (isinstance(prefix, str) and all(flag in prefix for flag in flags)), (
-        joined
-    )
-    assert not is_root or "--reuid=" in prefix, joined
-    assert not is_root or "--regid=" in prefix, joined
+    assert all(flag in prefix for flag in flags), joined
+    assert ("--reuid=" in prefix) is is_root, joined
+    assert ("--regid=" in prefix) is is_root, joined
     assert (
         is_root
         or (

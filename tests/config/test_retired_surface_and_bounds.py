@@ -86,7 +86,7 @@ def test_retired_signed_commits_file_loads_with_nondefault_warning(
         logger.remove(sink)
     warnings = [message for message in messages if key in message]
     assert len(warnings) == int(enabled), warnings
-    assert not enabled or "has no effect" in warnings[0]
+    assert ["has no effect" in message for message in warnings] == ([True] if enabled else [])
     assert "signedCommits" not in settings.model_dump(by_alias=True)
     assert "signed_commits" not in settings.model_dump()
     assert not hasattr(settings, "signed_commits")

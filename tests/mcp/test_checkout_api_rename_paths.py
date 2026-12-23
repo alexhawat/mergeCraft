@@ -53,6 +53,6 @@ async def test_files_api_rename_roundtrips_scope(
     assert set(changed_paths_from_diff(diff)) == {previous, filename}
     assert "rename from " in diff
     assert "rename to " in diff
-    assert not patch or parse_diff_scope(diff).hunk_ranges == {filename: [(1, 1)]}
+    assert parse_diff_scope(diff).hunk_ranges == ({filename: [(1, 1)]} if patch else {})
     assert not diff.unreviewable_paths
     assert not diff.truncated

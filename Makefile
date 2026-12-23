@@ -57,7 +57,7 @@ ensure-uv: ## Install the pinned uv when missing (MERGECRAFT_NO_UV_INSTALL=1 sto
 	test -x "$(HOME)/.local/bin/uv" || { echo "uv $(UV_VERSION) install failed; see $(UV_INSTALL_PAGE)" >&2; exit 1; }
 
 setup: ensure-uv ## Fresh checkout: sync deps and pre-commit hooks
-	$(UV) sync $(UV_SYNC_FLAGS) --extra dev $(if $(MERGECRAFT_UV_EXTRAS),--extra $(MERGECRAFT_UV_EXTRAS),)
+	$(UV) sync $(UV_SYNC_FLAGS) --extra dev --extra tracing $(if $(MERGECRAFT_UV_EXTRAS),--extra $(MERGECRAFT_UV_EXTRAS),)
 	@$(MAKE) setup-local-analyzers
 	@if [ -n "$${CI}$${MERGECRAFT_SKIP_PRECOMMIT}" ]; then \
 	  echo "skipping pre-commit install (CI / MERGECRAFT_SKIP_PRECOMMIT)"; \
@@ -78,7 +78,7 @@ setup-local-analyzers: ## Install pinned repo-native analyzer npm CLIs (#427)
 	fi
 
 install: ## Sync dev environment after dependency changes
-	$(UV) sync --extra dev
+	$(UV) sync --extra dev --extra tracing
 	@$(MAKE) setup-local-analyzers
 
 lockcheck: ## Fail if uv.lock is out of date

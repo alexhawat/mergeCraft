@@ -78,11 +78,11 @@ def test_markdown_render_preserves_core_semantics(case_id: str) -> None:
     assert finding.path in rendered
     assert finding.rule_id in rendered
     assert finding.severity in rendered
-    assert (
-        f"{finding.path}:{finding.start_line}" in rendered
-        if finding.start_line is not None
-        else f"{finding.path}:" not in rendered
+    expected_location = (
+        finding.path if finding.start_line is None else f"{finding.path}:{finding.start_line}"
     )
+    assert expected_location in rendered
+    assert (f"{finding.path}:" in rendered) is (finding.start_line is not None)
 
 
 @pytest.mark.parametrize("case_id", corpus_case_ids())
@@ -145,11 +145,12 @@ def test_hunk_default_export_respects_file_level_drop(
     payload = export_hunk_comments([finding])
     comments = payload["comments"]
     assert len(comments) == (1 if expects_export else 0)
-    comment = comments[0] if comments else {}
-    assert not expects_export or (
-        comment["filePath"] == finding.path
-        and comment["newLine"] == finding.start_line
-        and finding.message in str(comment["rationale"])
+    assert [item["filePath"] for item in comments] == ([finding.path] if expects_export else [])
+    assert [item["newLine"] for item in comments] == (
+        [finding.start_line] if expects_export else []
+    )
+    assert [finding.message in str(item["rationale"]) for item in comments] == (
+        [True] if expects_export else []
     )
 
 
