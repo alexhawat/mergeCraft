@@ -167,7 +167,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the `describe` command; use `mergecraft review` for the review output.
 - Removed the `explain` command; read the finding's evidence packet or use the public MCP `explain_finding` tool.
 - Removed the `analyzers` command; analyzers run inside `mergecraft review` and the catalog is in `docs/ANALYZERS.md`.
-- Removed the `support-bundle` command; the Action keeps audit events in its run container and the audit log is under the local data directory.
+- Removed the `support-bundle` command; the enterprise audit log it exported is no longer written.
+- Removed the enterprise audit log writer, its module and the `MERGECRAFT_AUDIT_ROOT` setting. mergeCraft no longer writes `.mergecraft/audit.jsonl`, and the documentation no longer promises one. `mergecraft init` still ignores the legacy path so existing files are never touched.
 - Removed the `trust` command; edit `trust.agentSandbox` and `trust.selfReview` in `.mergecraft/config.yaml`.
 - Removed the `policy` command; review enforces `.mergecraft/policy/rules.yaml` and its rules are edited directly.
 - Removed the `lens` command; the bundled lens registry serves `mergecraft review` and is documented with the review lenses.
@@ -182,7 +183,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removed the `context` command; review still retrieves repository context and records it in the evidence packet.
 - Removed the `requirements` command; requirements are ingested during `mergecraft review`.
 - Removed the `xrepo` command; linked-repo review runs inside `mergecraft review` from `.mergecraft/linked-repos.yaml`.
-- Removed the `audit` command; the enterprise audit JSONL stays on disk for direct inspection.
+- Removed the `audit` command; the enterprise audit log is no longer written.
 - Removed the `ask` command; use the read tools during `mergecraft review`.
 - Removed the `capabilities` command; read `docs/mcp-tools.md` or call the public MCP `get_capabilities` tool.
 - Removed the `health` command; use `mergecraft doctor` for diagnostics.
@@ -197,6 +198,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The editor refuses YAML documents whose aliases expand past the size limit or
+  that reference themselves, returning a 422 fixed message on every loader and
+  route and leaving the file unchanged. Validation errors on the editor's routes
+  return the field location and message without repeating submitted input, and a
+  launch from a subdirectory opens the git root.
+- A configured enterprise `caFile` now reaches git and the trusted client stack
+  through a generated bundle in the run's temporary directory (the default CAs
+  plus the configured certificate), while `NODE_EXTRA_CA_CERTS` keeps the
+  configured file alone. The bundle is removed with the run directory, and an
+  unreadable CA file is a configuration error.
 - The automatic retry of a split-review part no longer replaces a record that holds a
   change request, or a Critical or Major finding or draft note, when that part also left
   lines unread. The combined review stays incomplete and cannot approve.
