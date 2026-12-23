@@ -5,9 +5,10 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from importlib.resources import files
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -35,6 +36,14 @@ def yaml_limit_response(_request: Request, _exc: Exception) -> JSONResponse:
         {"error": {"code": "yaml-limit", "message": YAML_LIMIT_MESSAGE}},
         status_code=422,
     )
+
+
+async def validation_error(_request: Request, exc: Exception) -> JSONResponse:
+    """Answer a bad body with its first error's location and message, never a value."""
+    first = cast("RequestValidationError", exc).errors()[0]  # reason: this error only
+    location = ".".join(str(part) for part in first.get("loc", ()))
+    message = f"{location}: {first.get('msg', 'invalid request')}"
+    return JSONResponse({"error": {"code": "bad-request", "message": message}}, status_code=422)
 
 
 def static_directory() -> Path:
@@ -65,6 +74,7 @@ def create_friend_app(state: FriendState) -> FastAPI:
     app.state.features = [name for name, _router in routers]
     app.add_exception_handler(UnsafePath, unsafe_path_response)
     app.add_exception_handler(YamlLimitError, yaml_limit_response)
+    app.add_exception_handler(RequestValidationError, validation_error)
 
     for _name, router in routers:
         app.include_router(router, prefix="/api")
