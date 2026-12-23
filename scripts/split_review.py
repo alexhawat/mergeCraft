@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -189,14 +190,33 @@ def _git(*args: str) -> str:
 
 
 def cut_lines(
-    sizes: list[int], *, files: set[int], hunks: set[int], inside: set[int], parts: int
+    sizes: list[int],
+    *,
+    files: set[int],
+    hunks: set[int],
+    inside: set[int] = frozenset(),
+    parts: int,
 ) -> list[int]:
     """Return the first line (1-based) of each part, at most ``parts`` of them.
 
-    Parts are balanced by size and start at a file, at a hunk, or at a line in ``inside``.
-    A file start is preferred, then a hunk start, when the part before it is at least half
-    full. A part grows past the balanced size when there is no allowed line to cut at.
+    A file's section is kept in one part when it fits the part capacity. Larger files
+    are cut only at hunk starts, so a hunk (addition, deletion or mixed) always has one
+    owner. Parts are balanced by size; a file start is preferred, then an allowed hunk
+    start, when the part before it is at least half full. A part grows past the balanced
+    size when there is no allowed line to cut at. ``inside`` is kept for callers of the
+    previous interface and never provides a cut point.
     """
+    del inside
+
+    file_starts = sorted(files) or [1]
+    file_sizes: list[int] = []
+    for index, first in enumerate(file_starts):
+        last = file_starts[index + 1] - 1 if index + 1 < len(file_starts) else len(sizes)
+        file_sizes.append(sum(sizes[first - 1 : last]))
+
+    def file_size_at(line: int) -> int:
+        index = bisect_right(file_starts, line) - 1
+        return file_sizes[index] if index >= 0 else sum(sizes)
 
     def starts_for(capacity: int) -> list[int]:
         # ``done`` is the size before the current line, ``cut_at`` the size before the part.
@@ -205,9 +225,10 @@ def cut_lines(
         for line, size in enumerate(sizes, start=1):
             if line in files:
                 last_file = (line, done)
-            if line in hunks:
                 last_hunk = (line, done)
-            if line in files or line in hunks or line in inside:
+                last_any = (line, done)
+            if line in hunks and file_size_at(line) > capacity:
+                last_hunk = (line, done)
                 last_any = (line, done)
             if done + size - cut_at > capacity and last_any[0] > starts[-1]:
                 cut = last_any
@@ -256,7 +277,6 @@ def plan_parts(
     added: list[tuple[int, str, int]] = []
     deletions: list[tuple[int, str, int, int]] = []
     hunk_starts: set[int] = set()
-    inside: set[int] = set()
     skipped: set[int] = set()
     for entry in entries:
         if entry.path in carried:
@@ -272,12 +292,9 @@ def plan_parts(
         hunk_starts.update(headers[1:])
         added.extend((line, entry.path, new_line) for line, new_line in entry.line_map)
         changed = {new_line for _line, new_line in entry.line_map}
-        for position, (header, (start, end)) in enumerate(zip(headers, ranges, strict=True)):
-            after = headers[position + 1] if position + 1 < len(headers) else entry.diff_end + 1
+        for header, (start, end) in zip(headers, ranges, strict=True):
             if changed.isdisjoint(range(start, end + 1)):
                 deletions.append((header, entry.path, start, end))
-            elif not any(line.startswith("-") for line in lines[header : after - 1]):
-                inside.update(range(header + 2, after))
     if by_path:
         msg = f"the diff index has no section for {len(by_path)} changed file(s)"
         raise SplitReviewError(msg)
@@ -296,7 +313,6 @@ def plan_parts(
         kept_sizes,
         files={place[entry.diff_start] for entry in entries if entry.diff_start in place},
         hunks={place[line] for line in hunk_starts},
-        inside={place[line] for line in inside},
         parts=parts,
     )
     planned: list[dict[str, Any]] = []
@@ -324,7 +340,95 @@ def plan_parts(
                 "rows": rows,
             }
         )
+    problems = plan_coverage_problems(diff_text, planned, carried=carried)
+    if problems:
+        msg = "the split plan does not cover the filtered diff safely: " + "; ".join(problems[:5])
+        raise SplitReviewError(msg)
     return planned
+
+
+def plan_coverage_problems(
+    diff_text: str, parts: list[dict[str, Any]], *, carried: frozenset[str] = frozenset()
+) -> list[str]:
+    """Return coverage-union and pairwise-disjointness problems for one plan.
+
+    The coverage universe of ``diff_text`` is the independent oracle: every diff line
+    not skipped by ``carried`` belongs to exactly one part range, every added line is
+    listed once, and every changed hunk has one owning part. Renamed and ignored paths
+    are those of the filtered diff the caller supplies.
+    """
+    from mergecraft.diff import diff_lines
+    from mergecraft.evidence.coverage import coverage_universe
+    from mergecraft.evidence.diff_coverage import parse_diff_toc
+
+    problems: list[str] = []
+    lines = diff_lines(diff_text, strip_cr=True)
+    entries = parse_diff_toc(diff_text)
+    skipped: set[int] = set()
+    for entry in entries:
+        if entry.path in carried:
+            skipped.update(range(entry.diff_start, entry.diff_end + 1))
+    expected_lines = {line for line in range(1, len(lines) + 1) if line not in skipped}
+    covered_lines: dict[int, int] = {}
+    for part in parts:
+        ranges = part.get("ranges") or [[part["first_line"], part["last_line"]]]
+        for first, last in ranges:
+            if first > last or first < 1 or last > len(lines):
+                problems.append(f"part {part.get('part')} has an invalid range {first}-{last}")
+                continue
+            for line in range(first, last + 1):
+                covered_lines[line] = covered_lines.get(line, 0) + 1
+    missing = sorted(expected_lines - set(covered_lines))
+    extra = sorted(set(covered_lines) - expected_lines)
+    duplicate = sorted(line for line, count in covered_lines.items() if count > 1)
+    if missing:
+        problems.append(f"diff lines {missing[:5]} are owned by no part")
+    if extra:
+        problems.append(f"diff lines {extra[:5]} are outside the filtered diff")
+    if duplicate:
+        problems.append(f"diff lines {duplicate[:5]} are owned by more than one part")
+    row_cells: dict[tuple[str, int], int] = {}
+    for part in parts:
+        for row in part.get("rows") or []:
+            if not isinstance(row, list) or len(row) != 3:
+                problems.append(f"part {part.get('part')} has a malformed row {row!r}")
+                continue
+            path, start, end = row
+            for line in range(int(start), int(end) + 1):
+                key = (str(path), line)
+                row_cells[key] = row_cells.get(key, 0) + 1
+    duplicated_cells = sorted(key for key, count in row_cells.items() if count > 1)
+    if duplicated_cells:
+        problems.append(f"changed rows overlap at {duplicated_cells[:5]}")
+    for hunk in coverage_universe(diff_text):
+        if hunk.path in carried:
+            continue
+        owners = [
+            part.get("part")
+            for part in parts
+            if any(
+                str(row[0]) == hunk.path
+                and int(row[1]) <= hunk.end_line
+                and int(row[2]) >= hunk.start_line
+                for row in (part.get("rows") or [])
+                if isinstance(row, list) and len(row) == 3
+            )
+        ]
+        if len(owners) != 1:
+            problems.append(
+                f"hunk {hunk.path}:{hunk.start_line}-{hunk.end_line} has {len(owners)} owners"
+            )
+    for entry in entries:
+        if entry.path in carried:
+            continue
+        for _diff_line, new_line in entry.line_map:
+            cell = (entry.path, new_line)
+            if row_cells.get(cell, 0) != 1:
+                problems.append(
+                    f"added line {entry.path}:{new_line} is listed {row_cells.get(cell, 0)} times"
+                )
+                break
+    return problems
 
 
 def _ranges(lines: list[int]) -> list[list[int]]:
@@ -421,6 +525,206 @@ def _reviewed_diff(*, base: str, merge_base: str, head: str, review: Any = None)
     return filter_diff(_git("diff", merge_base, head), ignore)
 
 
+def _manifest_module() -> Any:
+    """Return the sibling ``split_manifest`` module without importing reviewed code."""
+    try:
+        if __package__:
+            from . import split_manifest
+
+            return split_manifest
+        path = Path(__file__).resolve().with_name("split_manifest.py")
+        spec = importlib.util.spec_from_file_location("_mergecraft_split_manifest", path)
+        if spec is None or spec.loader is None:
+            msg = f"the split manifest module could not be loaded from {path.name}"
+            raise ImportError(msg)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except (ImportError, OSError) as err:
+        msg = "the split manifest module is unavailable"
+        raise SplitReviewError(msg) from err
+
+
+def _git_bytes(*args: str) -> bytes:
+    """Run git and return raw stdout bytes without path quoting or text decoding."""
+    try:
+        done = subprocess.run(["git", *args], check=False, capture_output=True, timeout=120)
+    except subprocess.TimeoutExpired as err:
+        msg = f"git {args[0]} timed out while reading the pinned tree"
+        raise SplitReviewError(msg) from err
+    if done.returncode != 0:
+        msg = f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()}"
+        raise SplitReviewError(msg)
+    return done.stdout
+
+
+def _tree_blobs(ref: str) -> dict[str, str]:
+    """Return ``path -> blob sha`` for every blob in one pinned tree."""
+    raw = _git_bytes("ls-tree", "-r", "-z", "--full-tree", ref)
+    blobs: dict[str, str] = {}
+    for record in raw.split(b"\0"):
+        if not record:
+            continue
+        meta, separator, path_bytes = record.partition(b"\t")
+        if not separator:
+            continue
+        fields = meta.decode("ascii", errors="replace").split()
+        if len(fields) < 3 or fields[1] != "blob":
+            continue
+        blobs[path_bytes.decode("utf-8", errors="surrogateescape")] = fields[2]
+    return blobs
+
+
+def _cat_file_blobs(shas: list[str]) -> dict[str, bytes]:
+    """Read many blobs in one bounded ``git cat-file --batch`` call."""
+    wanted = sorted(set(shas))
+    if not wanted:
+        return {}
+    try:
+        done = subprocess.run(
+            ["git", "cat-file", "--batch"],
+            input=("\n".join(wanted) + "\n").encode("ascii"),
+            check=False,
+            capture_output=True,
+            timeout=120,
+        )
+    except subprocess.TimeoutExpired as err:
+        msg = "git cat-file timed out while reading the pinned tree"
+        raise SplitReviewError(msg) from err
+    if done.returncode != 0:
+        msg = f"git cat-file failed: {done.stderr.decode(errors='replace').strip()}"
+        raise SplitReviewError(msg)
+    data = done.stdout
+    position = 0
+    found: dict[str, bytes] = {}
+    for sha in wanted:
+        newline = data.find(b"\n", position)
+        if newline < 0:
+            msg = "git cat-file returned a truncated object header"
+            raise SplitReviewError(msg)
+        header = data[position:newline].decode("ascii", errors="replace").split()
+        position = newline + 1
+        if len(header) < 3 or header[1] == "missing":
+            continue
+        try:
+            size = int(header[2])
+        except ValueError as err:
+            msg = "git cat-file returned an invalid object size"
+            raise SplitReviewError(msg) from err
+        content = data[position : position + size]
+        if len(content) != size:
+            msg = "git cat-file returned a truncated object body"
+            raise SplitReviewError(msg)
+        position += size
+        if data[position : position + 1] == b"\n":
+            position += 1
+        found[sha] = content
+    return found
+
+
+def _decode_blob(content: bytes) -> str | None:
+    """Return decoded text, or None for binary or undecodable content."""
+    if b"\x00" in content:
+        return None
+    try:
+        return content.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _diff_rename_sources(diff_text: str) -> dict[str, str]:
+    """Return new-path -> old-path for renamed and copied diff sections."""
+    from mergecraft.diff import parse_diff
+
+    found: dict[str, str] = {}
+    for section in parse_diff(diff_text).files:
+        if section.status in {"renamed", "copied"} and section.new_path and section.old_path:
+            found[str(section.new_path)] = str(section.old_path)
+    return found
+
+
+def _manifest_tree_files(
+    merge_base: str,
+    head: str,
+    changed_paths: list[str],
+    rename_sources: Mapping[str, str],
+) -> tuple[dict[str, str], dict[str, str], set[str]]:
+    """Read changed base/head files and head Python files in batched git calls.
+
+    Binary, undecodable or non-blob changed entries are returned as unreadable so the
+    manifest marks them ``edges: unknown`` instead of decoding them as text. A renamed
+    path reads its base content from the pre-image path under the post-image key.
+    """
+    changed = set(changed_paths)
+    base_blobs = _tree_blobs(merge_base)
+    head_blobs = _tree_blobs(head)
+    base_wanted: dict[str, str] = {}
+    for path in changed:
+        source = rename_sources.get(path, path)
+        if source in base_blobs:
+            base_wanted[path] = base_blobs[source]
+    head_wanted = {path: head_blobs[path] for path in changed if path in head_blobs}
+    for path, sha in head_blobs.items():
+        if path.endswith(".py") and path not in head_wanted:
+            head_wanted[path] = sha
+    contents = _cat_file_blobs([*base_wanted.values(), *head_wanted.values()])
+    unreadable: set[str] = set()
+    base_files: dict[str, str] = {}
+    head_files: dict[str, str] = {}
+    for path, sha in sorted(base_wanted.items()):
+        text = _decode_blob(contents.get(sha, b"")) if sha in contents else None
+        if text is None:
+            unreadable.add(path)
+        else:
+            base_files[path] = text
+    for path, sha in sorted(head_wanted.items()):
+        text = _decode_blob(contents.get(sha, b"")) if sha in contents else None
+        if text is None:
+            if path in changed:
+                unreadable.add(path)
+        else:
+            head_files[path] = text
+    for path in changed:
+        if path not in base_wanted and path not in head_wanted:
+            unreadable.add(path)
+    return base_files, head_files, unreadable
+
+
+def _build_manifest_for_plan(
+    *,
+    merge_base: str,
+    head: str,
+    diff_text: str,
+    parts: list[dict[str, Any]],
+    changed_paths: list[str] | None = None,
+    additional_questions: list[str] | None = None,
+) -> dict[str, Any]:
+    """Build the crossing manifest for one partition of the filtered diff."""
+    from mergecraft.evidence.diff_coverage import parse_diff_toc
+
+    changed = (
+        list(changed_paths)
+        if changed_paths is not None
+        else [entry.path for entry in parse_diff_toc(diff_text)]
+    )
+    rename_sources = _diff_rename_sources(diff_text)
+    base_files, head_files, unreadable = _manifest_tree_files(
+        merge_base, head, changed, rename_sources
+    )
+    module = _manifest_module()
+    manifest: dict[str, Any] = module.build_manifest(
+        parts=parts,
+        diff_text=diff_text,
+        changed_paths=changed,
+        base_files=base_files,
+        head_files=head_files,
+        additional_questions=additional_questions or [],
+        unreadable_paths=sorted(unreadable),
+        rename_sources=rename_sources,
+    )
+    return manifest
+
+
 def cut_partitions(
     diff_text: str, parts: int, *, carried: frozenset[str] = frozenset()
 ) -> list[dict[str, Any]]:
@@ -474,8 +778,18 @@ def build_plan(
         carried, notes = keep_approvals(
             earlier, before=before.text, ignored=before.ignored_paths, now=filtered.text
         )
+    head_sha = _git("rev-parse", f"{head}^{{commit}}").strip()
+    planned_parts = cut_partitions(
+        filtered.text, parts, carried=frozenset(row["path"] for row in carried)
+    )
+    manifest = _build_manifest_for_plan(
+        merge_base=merge_bases[0],
+        head=head_sha,
+        diff_text=filtered.text,
+        parts=planned_parts,
+    )
     return {
-        "head_sha": _git("rev-parse", f"{head}^{{commit}}").strip(),
+        "head_sha": head_sha,
         "merge_base": merge_bases[0],
         "change_id": change_id,
         "hunks_total": len(coverage_universe(filtered.text)),
@@ -487,9 +801,8 @@ def build_plan(
         ],
         "carried": carried,
         "carried_findings": notes,
-        "parts": cut_partitions(
-            filtered.text, parts, carried=frozenset(row["path"] for row in carried)
-        ),
+        "parts": planned_parts,
+        "manifest": manifest,
     }
 
 
@@ -802,6 +1115,58 @@ def _diff_hunk_lines(diff_text: str) -> list[int]:
     return sorted(found)
 
 
+def partition_limit_problems(
+    parts: list[dict[str, Any]],
+    diff_text: str,
+    *,
+    max_part_hunks: int,
+    max_part_diff_lines: int,
+    hunk_lines: list[int] | None = None,
+) -> list[str]:
+    """Return size-limit problems after packing ``parts``, checking both limits."""
+    if not parts:
+        return ["the plan has no parts"]
+    lines = _diff_hunk_lines(diff_text) if hunk_lines is None else hunk_lines
+    entry = _candidate_entry(parts, lines)
+    problems: list[str] = []
+    if entry["max_part_hunks"] > max_part_hunks:
+        problems.append(
+            f"a part has {entry['max_part_hunks']} hunks, more than max_part_hunks {max_part_hunks}"
+        )
+    if entry["max_part_diff_lines"] > max_part_diff_lines:
+        problems.append(
+            f"a part has {entry['max_part_diff_lines']} diff lines, more than "
+            f"max_part_diff_lines {max_part_diff_lines}"
+        )
+    return problems
+
+
+def _oversized_hunk_problem(diff_text: str, sizing: SizingResult | None) -> str | None:
+    """Return why one indivisible hunk exceeds a sizing limit, or ``None``."""
+    if sizing is None:
+        return None
+    if sizing.max_part_hunks < 1:
+        return f"a single hunk cannot fit max_part_hunks {sizing.max_part_hunks}"
+    from mergecraft.diff import diff_lines
+    from mergecraft.evidence.diff_coverage import parse_diff_toc
+
+    lines = diff_lines(diff_text, strip_cr=True)
+    for entry in parse_diff_toc(diff_text):
+        headers = _hunk_headers(lines, entry.diff_start, entry.diff_end)
+        if not headers:
+            continue
+        starts = [entry.diff_start, *headers[1:]]
+        for index, start in enumerate(starts):
+            after = headers[index + 1] if index + 1 < len(headers) else entry.diff_end + 1
+            needed = after - start
+            if needed > sizing.max_part_diff_lines:
+                return (
+                    f"a hunk in {entry.path} needs {needed} diff lines, more than "
+                    f"max_part_diff_lines {sizing.max_part_diff_lines}"
+                )
+    return None
+
+
 def _candidate_entry(parts: list[dict[str, Any]], hunk_lines: list[int]) -> dict[str, Any]:
     """Return the compact measurement view of one candidate partition."""
     rows: list[dict[str, Any]] = []
@@ -965,6 +1330,34 @@ def build_shadow_plan(
     if not qualifies:
         return result
 
+    def attach_manifest(parts_used: list[dict[str, Any]]) -> None:
+        manifest = _build_manifest_for_plan(
+            merge_base=merge_bases[0],
+            head=head,
+            diff_text=filtered.text,
+            parts=parts_used,
+        )
+        result["manifest"] = manifest
+        result["crossing"] = {
+            "import_edges": manifest["import_edges"],
+            "cost": manifest["cost"],
+            "part_count": len(parts_used),
+        }
+
+    def finish(
+        status: str,
+        reasons: list[str],
+        predicted: dict[str, Any],
+        parts_used: list[dict[str, Any]],
+        *,
+        runnable_plan: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        result.update(status=status, reasons=reasons, predicted=predicted)
+        if runnable_plan is not None:
+            result["runnable_plan"] = runnable_plan
+        attach_manifest(parts_used)
+        return result
+
     _reduced, omission = apply_diff_line_budget(
         filtered.text, max_lines=settings.run_bounds.max_diff_lines
     )
@@ -974,8 +1367,12 @@ def build_shadow_plan(
             f"{settings.run_bounds.max_diff_lines}, so the reviewers would not be shown "
             f"{len(omission.omitted_paths)} file(s); raise the limit or promote less at once"
         )
-        result.update(status="blocked", reasons=[reason], predicted=_unknown_predictions(reason))
-        return result
+        return finish(
+            "blocked",
+            [reason],
+            _unknown_predictions(reason),
+            cutter(filtered.text, MIN_PARTS),
+        )
 
     hunk_lines = _diff_hunk_lines(filtered.text)
     raw_candidates: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
@@ -988,16 +1385,17 @@ def build_shadow_plan(
         seen.add(signature)
         raw_candidates.append((_candidate_entry(parts, hunk_lines), parts))
     result["candidate_partitions"] = [entry for entry, _parts in raw_candidates]
+    representative_parts = raw_candidates[0][1] if raw_candidates else []
 
     problem = _sizing_problem(sizing)
     if problem is not None or sizing is None:
         reason = sizing_reason or problem or "no valid sizing row for the reviewer binding"
-        result.update(
-            status="no_valid_sizing",
-            reasons=[reason],
-            predicted=_unknown_predictions(reason),
+        return finish(
+            "no_valid_sizing",
+            [reason],
+            _unknown_predictions(reason),
+            representative_parts,
         )
-        return result
 
     completion_rate = sizing.completed_parts / sizing.measured_parts
     completion_prediction = {
@@ -1011,24 +1409,34 @@ def build_shadow_plan(
     fits = [
         (entry, parts)
         for entry, parts in raw_candidates
-        if entry["max_part_hunks"] <= sizing.max_part_hunks
-        and entry["max_part_diff_lines"] <= sizing.max_part_diff_lines
+        if not partition_limit_problems(
+            parts,
+            filtered.text,
+            max_part_hunks=sizing.max_part_hunks,
+            max_part_diff_lines=sizing.max_part_diff_lines,
+            hunk_lines=hunk_lines,
+        )
     ]
     if not fits:
-        reason = (
-            f"no candidate partition fits the sizing row (max {sizing.max_part_hunks} "
-            f"hunks and {sizing.max_part_diff_lines} diff lines per part)"
-        )
-        result.update(
-            status="no_valid_plan",
-            reasons=[f"{reason} (tried counts through maxParts={policy.max_parts})"],
-            predicted={
+        oversized = _oversized_hunk_problem(filtered.text, sizing)
+        if oversized is not None:
+            reason = f"no safe plan: {oversized}"
+        else:
+            reason = (
+                "no safe plan: no candidate partition fits the sizing row without splitting "
+                f"a hunk (max {sizing.max_part_hunks} hunks and "
+                f"{sizing.max_part_diff_lines} diff lines per part)"
+            )
+        return finish(
+            "no_valid_plan",
+            [f"{reason} (tried counts through maxParts={policy.max_parts})"],
+            {
                 "part_count": _unknown_prediction("parts", reason),
                 "completion": completion_prediction,
                 "cost": _unknown_prediction("USD", reason),
             },
+            representative_parts,
         )
-        return result
 
     chosen_entry, chosen_parts = min(fits, key=lambda item: item[0]["part_count"])
     part_count = int(chosen_entry["part_count"])
@@ -1058,27 +1466,27 @@ def build_shadow_plan(
             f"a runnable plan needs at least {min_runs} runs (parts + reserved "
             f"integration run) but review.splitReview.maxRuns is {policy.max_runs}"
         )
-        result.update(
-            status="no_valid_plan",
-            reasons=[reason],
-            predicted={
+        return finish(
+            "no_valid_plan",
+            [reason],
+            {
                 "part_count": _unknown_prediction("parts", reason),
                 "completion": completion_prediction,
                 "cost": _unknown_prediction("USD", reason),
             },
+            chosen_parts,
         )
-        return result
-    result.update(
-        status="planned",
-        reasons=[],
-        predicted=predictions,
+    return finish(
+        "planned",
+        [],
+        predictions,
+        chosen_parts,
         runnable_plan={
             "part_count": part_count,
             "estimated_runs": min_runs,
             "parts": chosen_parts,
         },
     )
-    return result
 
 
 def _shadow_failure_result(
@@ -1180,6 +1588,26 @@ def render_shadow_summary(result: Mapping[str, Any]) -> str:
                 f"- {label}: {_summary_text(entry['value'])} "
                 f"{_summary_text(entry.get('unit', ''))} — {reason}"
             )
+    manifest = result.get("manifest") or {}
+    if manifest:
+        edges = manifest.get("edges") or []
+        crossing = result.get("crossing") or {}
+        import_edges = crossing.get("import_edges", manifest.get("import_edges", 0))
+        cost = crossing.get("cost") or manifest.get("cost") or {}
+        files = manifest.get("files") or []
+        unknown = sum(1 for entry in files if entry.get("edges") == "unknown")
+        lines.extend(
+            [
+                "",
+                "#### Crossing manifest",
+                "",
+                f"- Import edges: {import_edges} of {len(edges)} deterministic crossing "
+                "edge(s) required",
+                f"- Parsing cost: {int(cost.get('files_parsed', 0))} files parsed, "
+                f"{int(cost.get('bytes_parsed', 0))} bytes; "
+                f"{unknown} changed files have edges: unknown",
+            ]
+        )
     candidates = result.get("candidate_partitions") or []
     lines.extend(["", "#### Candidate partitions (measurement only)", ""])
     if candidates:
