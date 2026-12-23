@@ -37,7 +37,6 @@ def _assert_readable_everywhere(text: str) -> None:
     assert redact_secrets(f"comment: {text}") == f"comment: {text}"
 
 
-@pytest.mark.xfail(reason="green after W3: command-aware redaction patterns", strict=True)
 @pytest.mark.parametrize(
     ("text", "secret"),
     [
@@ -107,7 +106,6 @@ def test_command_password_forms_are_redacted(text: str, secret: str) -> None:
     _assert_redacted_everywhere(text, secret)
 
 
-@pytest.mark.xfail(reason="green after W3: x-access-token is a readable URL user name", strict=True)
 def test_url_user_exception_x_access_token_stays_readable() -> None:
     text = "https://x-access-token@github.com/org/repo.git"
 
